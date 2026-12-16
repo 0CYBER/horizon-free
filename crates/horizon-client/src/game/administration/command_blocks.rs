@@ -1184,21 +1184,24 @@ impl Game<'_> {
         if old_mode != s.mode && s.mode == Mode::Auto && (powered || s.auto) {
             self.schedule_command_block_tick(pos);
         }
+        let enabled = self
+            .ui
+            .rules
+            .bool_at(horizon_client::gamerules::vanilla::COMMAND_BLOCKS_WORK);
         if !command.is_empty() {
-            let key = if self
-                .ui
-                .rules
-                .bool_at(horizon_client::gamerules::vanilla::COMMAND_BLOCKS_WORK)
-            {
+            let key = if enabled {
                 "advMode.setCommand.success"
             } else {
                 "advMode.setCommand.disabled"
             };
             self.system_message(Text::translate(key, &[Text::literal(command)]));
         }
-        // `BaseCommandBlock.onUpdated`: the edited block entity is saved and
-        // its clients (and comparators) see the new command.
-        self.mark_block_entity_updated(pos);
+        // `BaseCommandBlock.onUpdated` (only when command blocks are enabled):
+        // the edited block entity is saved and its clients (and comparators)
+        // see the new command.
+        if enabled {
+            self.mark_block_entity_updated(pos);
+        }
     }
 }
 

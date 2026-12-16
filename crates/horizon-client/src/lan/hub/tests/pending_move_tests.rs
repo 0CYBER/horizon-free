@@ -582,6 +582,50 @@ fn waiting_packets_are_dropped_when_the_guest_is_frozen_for_a_transfer() {
     assert!(hub.guests[0].move_packet_queue.is_empty());
 }
 
+/// `handlePlayerPositionChange` calls `jumpFromGround` on a move up off the
+/// ground with no spectator exemption: a spectator's server copy jumps too
+/// (its jump statistic and exhaustion are the copy's, as any player's).
+#[test]
+fn a_spectator_move_up_off_the_ground_jumps() {
+    let up = S::MovePlayerPos(play::MovePlayerPos {
+        x: 0.0,
+        y: 64.5,
+        z: 0.0,
+        flags: 0,
+    });
+    let mut hub = standing(false, vec![up]);
+    hub.guests.update(0, |g| {
+        g.on_ground = true;
+        g.change_game_mode(3);
+    });
+    assert!(hub.guests[0].spectator());
+    let events = drain(&mut hub);
+    assert!(
+        events.iter().any(|e| matches!(e, HostEvent::Jump { .. })),
+        "a spectator's move up off the ground jumps"
+    );
+}
+
+/// The packet's `horizontalCollision` claim (flags bit 1) reaches the server
+/// body's `setOnGroundWithMovement`, kept on the committed move.
+#[test]
+fn the_packet_horizontal_collision_claim_is_kept_on_the_move() {
+    for (flags, want) in [(3, true), (1, false)] {
+        let packet = S::MovePlayerPos(play::MovePlayerPos {
+            x: 1.0,
+            y: 64.0,
+            z: 0.0,
+            flags,
+        });
+        let mut hub = standing(false, vec![packet]);
+        let _ = drain(&mut hub);
+        let moves = &hub.guests[0].moves;
+        assert_eq!(moves.len(), 1, "flags {flags}");
+        assert_eq!(moves[0].horizontal_collision, want, "flags {flags}");
+        assert_eq!(moves[0].on_ground, flags & 1 != 0, "flags {flags}");
+    }
+}
+
 #[test]
 fn waiting_packets_from_before_a_level_change_are_dropped() {
     let total = MOVE_PACKET_BUDGET + 3;

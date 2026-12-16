@@ -143,6 +143,42 @@ fn editing_a_command_block_marks_its_chunk() {
     );
 }
 
+/// `handleSetCommandBlock` calls `onUpdated` (the mark that saves the block
+/// entity and sends its update) only when command blocks are enabled: with
+/// the gamerule off the edit lands but the chunk is not marked.
+#[test]
+#[ignore = "daily"]
+fn editing_a_command_block_does_not_mark_its_chunk_when_command_blocks_are_off() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    run(&mut game, &["setblock 5 100 2 command_block[facing=up]"]);
+    let edit = super::command_blocks::CommandBlockEdit {
+        pos: (5, 100, 2),
+        command: "say hi".into(),
+        track_output: false,
+        mode: horizon_client::command_block::Mode::Redstone,
+        conditional: false,
+        auto: false,
+    };
+    assert!(game.run_command("gamerule command_blocks_work false"));
+    game.world.modified.clear();
+    if let Some(log) = game.world.block_log.as_mut() {
+        log.clear();
+    }
+    game.apply_command_block(&edit);
+    assert!(
+        !game.world.modified.contains(&(0, 0)),
+        "no onUpdated while command blocks are off"
+    );
+    assert!(game.run_command("gamerule command_blocks_work true"));
+    game.world.modified.clear();
+    game.apply_command_block(&edit);
+    assert!(
+        game.world.modified.contains(&(0, 0)),
+        "the same edit marks the chunk when command blocks are on"
+    );
+}
+
 /// `TestBlock.ownSignal` reads the block state's `mode`, not the block
 /// entity's saved copy: a `start` state with a powered block entity answers
 /// 15 even when `/data merge` left a different mode in the entity.

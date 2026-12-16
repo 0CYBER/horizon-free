@@ -274,7 +274,7 @@ impl Hub {
             g.moved = true;
             let moved = [0, 1, 2].map(|k| g.position[k] - g.previous_position[k]);
             let on_ground = flags & 1 != 0;
-            if g.on_ground && !on_ground && moved[1] > 0.0 && !g.spectator() {
+            if g.on_ground && !on_ground && moved[1] > 0.0 {
                 events.push(HostEvent::Jump {
                     conn: g.conn,
                     from: g.previous_position,
@@ -285,6 +285,7 @@ impl Hub {
                 from: g.previous_position,
                 to,
                 on_ground,
+                horizontal_collision: flags & 2 != 0,
                 rests_on_ground: stands,
                 boundary,
             });

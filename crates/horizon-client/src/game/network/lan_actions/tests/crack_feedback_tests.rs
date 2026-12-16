@@ -78,6 +78,33 @@ fn block_updates(rx: &mpsc::Receiver<Out>) -> Vec<[i32; 3]> {
     result
 }
 
+/// One line of the above-build-limit trace the crack-feedback parity harness
+/// compares with vanilla (`tools/test_crack_feedback_parity.py`): the
+/// corrections' heights, then the destroy clock conn 1's dig last set
+/// (`digY`/`digStart`: `destroy_pos`/`dig_start`, retained after a dig ends
+/// until the next START sets them, `-1`/`0` before any dig).
+fn append_above_limit_trace(line: String) {
+    if let Some(path) = std::env::var_os("HORIZON_ABOVE_LIMIT_TRACE") {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        use std::io::Write as _;
+        writeln!(file, "{line}").unwrap();
+    }
+}
+
+fn dig_trace(game: &Game<'_>) -> (i32, i64) {
+    match game.lan.as_ref().and_then(|host| host.play.get(&1)) {
+        Some(play) => (
+            play.destroy_pos.map(|pos| pos[1]).unwrap_or(-1),
+            play.dig_start as i64,
+        ),
+        None => (-1, 0),
+    }
+}
+
 /// A LAN host with a stone block at `[0, 100, 0]` and `guests` joined (conn 1 first), its
 /// world in a scratch folder removed afterwards.
 fn with_dig_game(
@@ -421,6 +448,137 @@ fn a_dig_cracks_off_the_face_the_client_turned_to() {
             game.lan_guest_packet(1, action(1, [0, 100, 40], 5));
             tick(game);
             assert_eq!(dig_event_faces(&receivers[1]), [2]);
+        },
+    );
+}
+
+/// `ServerPlayerGameMode.handleBlockBreakAction` tests reach first, then
+/// fails a dig above the build limit, sending the block back
+/// (`ClientboundBlockUpdatePacket` with the current state) and returning
+/// before the action switch: every destroy action from above the limit (in
+/// reach) is corrected, starts no dig of its own, and leaves a dig already
+/// in progress untouched.
+#[test]
+#[ignore = "daily"]
+fn a_dig_above_the_build_limit_is_sent_back() {
+    with_dig_game(
+        "above-build-limit",
+        &[([0.5, 320.0, 0.5], "minecraft:overworld")],
+        |game, receivers, pos, stone| {
+            let above = [pos[0], game.world.shape.max_y(), pos[2]];
+            let dig = [pos[0], game.world.shape.max_y() - 1, pos[2]];
+            let action = |action, at, direction| {
+                S::PlayerAction(play::PlayerAction {
+                    action,
+                    pos: at,
+                    direction,
+                    sequence: 0,
+                })
+            };
+            set_game_ticks(game, 100);
+            // A dig already in progress just below the limit, in reach.
+            game.world.set(dig[0], dig[1], dig[2], stone).unwrap();
+            game.lan_guest_packet(1, action(0, dig, 1));
+            let _ = block_updates(&receivers[0]);
+            assert_eq!(
+                game.lan
+                    .as_ref()
+                    .unwrap()
+                    .play
+                    .get(&1)
+                    .and_then(|p| p.digging.map(|(at, _)| at)),
+                Some(dig),
+                "the in-reach START began a dig below the limit"
+            );
+            assert_eq!(dig_trace(game), (dig[1], 100));
+            for (kind, name) in [(0, "start"), (1, "change"), (3, "stop"), (2, "abort")] {
+                game.lan_guest_packet(1, action(kind, above, 1));
+                let corrections = block_updates(&receivers[0]);
+                assert_eq!(
+                    corrections,
+                    vec![above],
+                    "destroy action {kind} above the build limit"
+                );
+                assert_eq!(
+                    dig_trace(game),
+                    (dig[1], 100),
+                    "destroy action {kind} above the build limit leaves the dig untouched"
+                );
+                let heights: Vec<i32> = corrections.iter().map(|at| at[1]).collect();
+                let (dig_y, dig_start) = dig_trace(game);
+                append_above_limit_trace(format!(
+                    "in {name} corrections={heights:?} digY={dig_y} digStart={dig_start}"
+                ));
+            }
+        },
+    );
+}
+
+/// `handleBlockBreakAction` tests reach before the build limit: an ABORT
+/// above the limit from out of reach still ends the dig in progress and is
+/// sent no correction (the in-reach correction is the test above).
+#[test]
+#[ignore = "daily"]
+fn an_abort_above_the_build_limit_from_out_of_reach_ends_the_dig_without_a_correction() {
+    with_dig_game(
+        "above-build-limit-out-of-reach",
+        &[([0.5, 100.0, 0.5], "minecraft:overworld")],
+        |game, receivers, pos, _stone| {
+            let above = [pos[0], game.world.shape.max_y(), pos[2]];
+            let action = |action, at| {
+                S::PlayerAction(play::PlayerAction {
+                    action,
+                    pos: at,
+                    direction: 1,
+                    sequence: 0,
+                })
+            };
+            set_game_ticks(game, 100);
+            // Out of reach above the limit: no correction, no dig.
+            game.lan_guest_packet(1, action(0, above));
+            let corrections = block_updates(&receivers[0]);
+            assert!(
+                corrections.is_empty(),
+                "an out-of-reach START above the build limit is not corrected"
+            );
+            let heights: Vec<i32> = corrections.iter().map(|at| at[1]).collect();
+            let (dig_y, dig_start) = dig_trace(game);
+            append_above_limit_trace(format!(
+                "out start corrections={heights:?} digY={dig_y} digStart={dig_start}"
+            ));
+            // A dig in reach, then an ABORT above the limit from out of it:
+            // the dig ends and no correction is sent.
+            game.lan_guest_packet(1, action(0, pos));
+            let _ = block_updates(&receivers[0]);
+            assert!(
+                game.lan
+                    .as_ref()
+                    .unwrap()
+                    .play
+                    .get(&1)
+                    .is_some_and(|p| p.digging.is_some()),
+                "the in-reach START began a dig"
+            );
+            game.lan_guest_packet(1, action(2, above));
+            let corrections = block_updates(&receivers[0]);
+            assert!(
+                corrections.is_empty(),
+                "an out-of-reach ABORT is not corrected"
+            );
+            assert!(
+                game.lan
+                    .as_ref()
+                    .unwrap()
+                    .play
+                    .get(&1)
+                    .is_none_or(|p| p.digging.is_none()),
+                "the out-of-reach ABORT ended the dig"
+            );
+            let heights: Vec<i32> = corrections.iter().map(|at| at[1]).collect();
+            let (dig_y, dig_start) = dig_trace(game);
+            append_above_limit_trace(format!(
+                "out abort corrections={heights:?} digY={dig_y} digStart={dig_start}"
+            ));
         },
     );
 }

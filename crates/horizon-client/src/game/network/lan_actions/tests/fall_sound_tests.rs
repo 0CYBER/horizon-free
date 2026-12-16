@@ -28,6 +28,7 @@ fn run(distance: f64, expected: usize) {
                 from: [1.5, 64.0 + distance, 1.5],
                 to: landing.position,
                 on_ground: true,
+                horizontal_collision: false,
                 rests_on_ground: true,
                 boundary: None,
             });

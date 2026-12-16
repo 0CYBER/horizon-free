@@ -1,2 +1,6 @@
 # A guest's dig cracks off the face CHANGE_DESTROY_DIRECTION named (#20765), using prepared vanilla resources.
 horizon-client game::lan_actions::crack_feedback_tests::a_dig_cracks_off_the_face_the_client_turned_to lib daily resources
+# Destroy actions above the build limit are sent the block back and start no dig, using prepared vanilla resources.
+horizon-client game::lan_actions::crack_feedback_tests::a_dig_above_the_build_limit_is_sent_back lib daily resources
+# An ABORT above the build limit from out of reach ends the dig with no correction, using prepared vanilla resources.
+horizon-client game::lan_actions::crack_feedback_tests::an_abort_above_the_build_limit_from_out_of_reach_ends_the_dig_without_a_correction lib daily resources

@@ -1,0 +1,2 @@
+# Editing a command block marks its chunk only when command blocks are enabled, using prepared vanilla resources.
+horizon-client game::setblock_order_tests::editing_a_command_block_does_not_mark_its_chunk_when_command_blocks_are_off lib daily resources

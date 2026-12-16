@@ -674,7 +674,7 @@ impl Game<'_> {
                             && (m.kind.flags.flying || m.has_effect("minecraft:levitation"))),
                 )
             }
-            None => (0.04, false),
+            None => (0.04, boat.is_some_and(|i| self.boats[i].no_gravity)),
         };
         let around = moved_box
             .inflate(Vec3::new(0.0625, 0.0625, 0.0625))
@@ -1700,6 +1700,43 @@ mod controller_tests {
         assert_eq!(
             game.boats[0].fall_distance, 0.0,
             "a cobweb resets the fall of a boat its guest drives"
+        );
+        // `clientVehicleIsFloating`: a boat held in the air with nothing around
+        // it floats -- unless it is NoGravity, which never floats.
+        for _ in 0..20 {
+            let cur = game.boats[0].position;
+            game.guest_move_vehicle(
+                3,
+                &play::MoveVehicleRequest {
+                    position: [cur.x, cur.y + 0.5, cur.z],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    on_ground: false,
+                },
+            );
+        }
+        let level = |game: &mut Game<'_>| {
+            let cur = game.boats[0].position;
+            game.guest_move_vehicle(
+                3,
+                &play::MoveVehicleRequest {
+                    position: [cur.x, cur.y, cur.z],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    on_ground: false,
+                },
+            );
+        };
+        level(&mut game);
+        assert!(
+            game.lan.as_ref().unwrap().hub.guests[1].vehicle_floating,
+            "a boat held in the air floats"
+        );
+        game.boats.update(0, |b| b.no_gravity = true);
+        level(&mut game);
+        assert!(
+            !game.lan.as_ref().unwrap().hub.guests[1].vehicle_floating,
+            "a NoGravity boat never floats"
         );
     }
 

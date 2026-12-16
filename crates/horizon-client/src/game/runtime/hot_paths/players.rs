@@ -188,6 +188,7 @@ impl Game<'_> {
                     from: guest.position,
                     to,
                     on_ground: true,
+                    horizontal_collision: false,
                     rests_on_ground: true,
                     boundary: None,
                 });

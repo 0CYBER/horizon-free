@@ -10,6 +10,12 @@ world/player providers, including the out-of-reach STOP-then-ABORT sequence.
 Observer distance is checked by the Rust integration fixture against
 ServerLevel.destroyBlockProgress's strict radius; Java networking and early-STOP
 delayed destruction are outside this harness.
+
+Java also calls the real handleBlockBreakAction for all four destroy actions
+above the build limit, in reach (each is sent the block back and leaves the
+dig in progress untouched) and out of reach (a START starts nothing, an ABORT
+ends the dig, neither is corrected); the Rust above-limit daily tests record
+the same corrections and dig state for comparison.
 """
 import argparse
 import json
@@ -49,7 +55,7 @@ def main():
         build, 'VanillaCrackFeedbackOracle', jars, baking.client_libraries(),
         lock['minecraft']['java_major'])
     harness.java_run(build, classes, dependencies, 'VanillaCrackFeedbackOracle',
-                     [build / 'java.json'], 'java')
+                     [build / 'java.json', build / 'above-java.txt'], 'java')
     env = lab.game_env(HORIZON_TEST_RESOURCES=args.resources.resolve(),
                        HORIZON_CRACK_TRACE=build / 'rust.json')
     with (build / 'rust.log').open('w') as log:
@@ -59,17 +65,33 @@ def main():
              '--', '--ignored', '--nocapture'],
             cwd=lab.ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
             check=True, timeout=1800)
+    above_env = dict(env, HORIZON_ABOVE_LIMIT_TRACE=str(build / 'above-rust.txt'))
+    (build / 'above-rust.txt').unlink(missing_ok=True)
+    with (build / 'above-rust.log').open('w') as log:
+        for test in ('a_dig_above_the_build_limit_is_sent_back',
+                     'an_abort_above_the_build_limit_from_out_of_reach_ends_the_dig_without_a_correction'):
+            subprocess.run(
+                ['cargo', 'test', '-p', 'horizon-client', '--lib', test,
+                 '--', '--ignored', '--nocapture'],
+                cwd=lab.ROOT, env=above_env, stdout=log, stderr=subprocess.STDOUT,
+                check=True, timeout=1800)
     java = json.loads((build / 'java.json').read_text())
     rust = json.loads((build / 'rust.json').read_text())
     if rust != java or len(java) != 8:
         raise AssertionError(f'Crack sequence differs: Java {java}; Rust {rust}')
+    above_java = (build / 'above-java.txt').read_text()
+    above_rust = (build / 'above-rust.txt').read_text()
+    if above_rust != above_java or len(above_java.splitlines()) != 6:
+        raise AssertionError(
+            f'Above-limit trace differs:\nJava:\n{above_java}\nRust:\n{above_rust}')
     base.ensure_sources_unchanged(sources, hashes)
     lab.write_json(report, dict(minecraft=lock['minecraft']['version'],
-                               stages=len(java), observers=5,
+                               stages=len(java), observers=5, above_limit_actions=6,
                                sources_sha256=hashes,
                                client_jar_sha256=lab.digest(jars['client'], 'sha256'),
                                scope=__doc__))
-    print(f'8 crack stages match vanilla; 5 observer destinations verified: {report}')
+    print(f'8 crack stages match vanilla; 5 observer destinations verified; '
+          f'6 above-build-limit actions match vanilla: {report}')
 
 
 if __name__ == '__main__':

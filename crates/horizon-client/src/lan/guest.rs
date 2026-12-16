@@ -228,6 +228,9 @@ pub struct GuestMove {
     pub from: [f64; 3],
     pub to: [f64; 3],
     pub on_ground: bool,
+    /// The packet's `horizontalCollision` claim (flags bit 1), for the server
+    /// body's `setOnGroundWithMovement`.
+    pub horizontal_collision: bool,
     pub rests_on_ground: bool,
     pub boundary: Option<MoveBoundary>,
 }
