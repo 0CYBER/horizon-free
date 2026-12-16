@@ -4016,6 +4016,9 @@ impl Game<'_> {
         pos: [f64; 3],
         natural: bool,
     ) {
+        if !mod_api::__private::listened(mod_api::HookId::MobSpawned) {
+            return;
+        }
         self.fire_mob_spawned(dimension, kind, pos, natural);
     }
     /// An entity leaves the server level `dimension` (NeoForge's

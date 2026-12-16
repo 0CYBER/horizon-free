@@ -107,6 +107,7 @@ pub fn install(mods: Mods) {
 }
 
 /// Whether an installed mod subscribes to `hook`.
+#[inline]
 pub fn listened(hook: HookId) -> bool {
     crate::listened(hook)
 }

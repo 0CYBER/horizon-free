@@ -14,6 +14,11 @@ impl Game<'_> {
         entries: &mut Vec<SpawnEntry>,
         canceled: &mut bool,
     ) {
+        // With no listener the dispatch returns at once, leaving `canceled` false:
+        // branch here instead of paying the dispatch call on every spawn pass.
+        if !mod_api::__private::listened(mod_api::HookId::PotentialSpawns) {
+            return;
+        }
         self.fire_potential_spawns(dimension, category, pos, entries, canceled);
     }
 }

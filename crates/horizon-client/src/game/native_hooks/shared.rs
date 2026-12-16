@@ -3045,6 +3045,9 @@ impl Game<'_> {
     }
     /// `entity_tame` for the pet at `index`, just tamed by its owner.
     pub(super) fn pet_tamed(&mut self, index: usize) {
+        if !mod_api::__private::listened(mod_api::HookId::EntityTame) {
+            return;
+        }
         let m = &self.mobs[index];
         let (entity, kind) = (m.id, mob_kind(m));
         let owner = m
@@ -3148,6 +3151,11 @@ impl Game<'_> {
         self.join_spawn_tags(from);
         // A mod can keep a mob out; it is then taken out and not told of.
         self.native_joins_flush(false, 0);
+        // One branch for the whole batch, before any kind string is built: with no
+        // `mob_spawned` listener the dispatch would only build nothing and return.
+        if !mod_api::__private::listened(mod_api::HookId::MobSpawned) {
+            return;
+        }
         for i in from..self.mobs.len() {
             let m = &self.mobs[i];
             let (kind, pos) = (mob_kind(m), [m.position.x, m.position.y, m.position.z]);
@@ -3156,8 +3164,15 @@ impl Game<'_> {
     }
     /// The acting player's blow killed mob `index`.
     pub(super) fn native_kill_event(&mut self, index: usize) {
-        let (entity, kind) = (self.mobs[index].id, mob_kind(&self.mobs[index]));
+        // Resolve the acting player first, listener or not: for the host this
+        // lazily creates `level.player_uuid`, which the kill's caller reads
+        // next (e.g. thorns' `remember_mob_player_credit`, a no-op while the
+        // UUID is still `None`). Only the kind string and dispatch are skipped.
         let player = self.native_acting_id();
+        if !mod_api::__private::listened(mod_api::HookId::MobKilled) {
+            return;
+        }
+        let (entity, kind) = (self.mobs[index].id, mob_kind(&self.mobs[index]));
         self.native_mob_killed(player, entity, &kind);
     }
     /// The acting player's hit landed on mob `index`, holding `stack`.
