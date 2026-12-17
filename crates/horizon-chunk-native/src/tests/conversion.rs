@@ -1472,6 +1472,7 @@ fn keeps_staging_if_a_journal_cannot_be_published() {
                 .starts_with(".chunk-convert-staging-")
         })
         .unwrap();
+    let retained = fs::canonicalize(retained).unwrap();
     assert!(
         error
             .to_string()
