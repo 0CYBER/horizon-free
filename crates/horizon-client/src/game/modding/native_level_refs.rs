@@ -1327,7 +1327,7 @@ impl Game<'_> {
         {
             return false;
         }
-        self.after_commit(super::transactions::After::Capabilities((x, y, z)));
+        self.after_commit_here(super::transactions::After::Capabilities((x, y, z)));
         true
     }
     /// Apply one brush stroke to the brushable block entity at `pos` on `face`

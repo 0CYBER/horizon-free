@@ -432,7 +432,7 @@ impl Game<'_> {
         slot: u32,
         stack: Option<ItemStack>,
     ) -> Result<bool, BlockEntityItemError> {
-        if !self.transaction_holds(tx) {
+        if !self.transaction_holds(tx) || !self.transaction_open_here() {
             return Ok(false);
         }
         let key = self
@@ -555,7 +555,7 @@ impl Game<'_> {
         }
         self.block_entity_updated(key);
         if block == horizon_client::block_entity_types::WATER_CAULDRON {
-            self.after_commit(super::transactions::After::Changed(key));
+            self.after_commit_here(super::transactions::After::Changed(key));
         } else {
             self.container_changed(key);
         }

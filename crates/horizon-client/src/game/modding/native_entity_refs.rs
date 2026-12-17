@@ -665,7 +665,7 @@ impl Game<'_> {
             return Ok(false);
         }
         use horizon_client::block_entity_types::{WATER_CAULDRON, type_for};
-        if !self.transactions.is_empty() && type_for(WATER_CAULDRON).is_some() {
+        if self.transaction_open_here() && type_for(WATER_CAULDRON).is_some() {
             let old = self.world.block(pos[0], pos[1], pos[2]);
             let facts = self.res.facts();
             let was = facts.get(old).name.as_ref();
@@ -1216,7 +1216,7 @@ impl Game<'_> {
         }
         // One resend for each changed column, however many of its cells changed.
         for key in columns {
-            self.after_commit(crate::game::transactions::After::Biome(key));
+            self.after_commit_here(crate::game::transactions::After::Biome(key));
         }
         Ok(changed)
     }

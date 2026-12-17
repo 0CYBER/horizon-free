@@ -164,7 +164,7 @@ impl Game<'_> {
     pub(in crate::game) fn set_biome_at(&mut self, pos: [i32; 3], biome: &str) -> bool {
         match self.write_biome_at(pos, biome) {
             Some(key) => {
-                self.after_commit(super::super::transactions::After::Biome(key));
+                self.after_commit_here(super::super::transactions::After::Biome(key));
                 true
             }
             None => false,
