@@ -151,6 +151,11 @@ impl Game<'_> {
             .and_then(|r| r.pending_items.get_mut(&id))
         {
             p.velocity = v;
+        } else if self
+            .remote
+            .as_mut()
+            .is_some_and(|r| r.general_entities.set_motion(id, velocity))
+        {
         } else if !self.potions.remote_thrown_motion(id as u32, v) {
             self.end.remote_eye_motion(id as u32, velocity);
         }

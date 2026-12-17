@@ -11,7 +11,7 @@
 //! stays reserved, so no mod may declare it (`Local::capture`), and the generic packet API
 //! still refuses it.
 use horizon_protocol::{
-    attachment_sync,
+    attachment_sync, general_entity,
     payload_negotiation::{Error, Flow, ManifestBuilder, Phase, RegistrationPhase},
     player_displacement,
 };
@@ -31,6 +31,12 @@ pub(super) const DECLARATIONS: &[Declaration] = &[
         id: attachment_sync::CHANNEL,
         flow: Flow::ToClient,
         version: attachment_sync::VERSION,
+    },
+    Declaration {
+        phase: Phase::Play,
+        id: general_entity::CHANNEL,
+        flow: Flow::ToClient,
+        version: general_entity::VERSION,
     },
     Declaration {
         phase: Phase::Play,

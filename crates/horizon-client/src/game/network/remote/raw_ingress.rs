@@ -370,6 +370,7 @@ impl Game<'_> {
                     self.clear_waypoints();
                     if let Some(r) = self.remote.as_mut() {
                         r.attachments.clear();
+                        r.general_entities.clear();
                         r.players.clear();
                         r.tab_players.clear();
                         r.listed.clear();

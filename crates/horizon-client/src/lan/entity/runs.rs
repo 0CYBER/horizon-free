@@ -134,14 +134,8 @@ impl Entities {
                 if m.tracked || (m.sees && m.synced) {
                     m.changes.encode(&packets);
                 }
-                if m.sees
-                    && pairs[m.index]
-                    && !e.bare
-                    && let Some(kind) = s.kind
-                {
-                    packets.clear();
-                    s.pairing(e, kind, riding, &mut packets);
-                    m.pairing = Some(Bodies::of(&packets));
+                if m.sees && pairs[m.index] && !e.bare {
+                    m.pairing = s.pairing_bodies(e, riding, &mut packets);
                 }
             }
         };

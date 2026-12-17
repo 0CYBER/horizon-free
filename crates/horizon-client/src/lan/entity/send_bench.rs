@@ -72,6 +72,7 @@ impl Scene {
             .map(|(i, (tracker, out))| Viewer {
                 entity_id: i as i32 + 1,
                 horizon: true,
+                general_entity: false,
                 sources: None,
                 spectator: false,
                 permission: 0,

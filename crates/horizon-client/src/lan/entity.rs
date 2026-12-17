@@ -110,6 +110,11 @@ pub struct EntityState {
     /// A tracking range in blocks a mod gave the entity, in place of its type's
     /// (`entity_set_tracking_range`). None: the type's.
     pub tracking_range: Option<f64>,
+    /// A mod-declared general entity row (`GeneralRow`): paired with
+    /// `horizon:general_entity` instead of vanilla `AddEntity`, and only with
+    /// Horizon clients that negotiated both `horizon:general_entity` and
+    /// `horizon:attachment_sync`.
+    pub general: bool,
 }
 
 impl EntityState {
@@ -139,6 +144,7 @@ impl EntityState {
         self.watching = false;
         self.hidden = None;
         self.tracking_range = None;
+        self.general = false;
     }
 
     /// The entity `id` of type `kind` as a fresh state has it: at the origin,
@@ -389,6 +395,8 @@ struct ServerEntity {
     watching: bool,
     /// Likewise for a player a native mod hid.
     hidden: Option<u8>,
+    /// A mod-declared general entity row (`EntityState::general`).
+    general: bool,
 }
 
 /// SectionPos.of(entity).
@@ -463,25 +471,35 @@ fn override_blocks(blocks: Option<f64>) -> Option<i32> {
 }
 
 impl ServerEntity {
-    /// The tracking range in blocks: a mod's, or the type's chunks.
-    fn range_blocks(&self) -> i32 {
-        self.range_override.unwrap_or(self.range * 16)
+    /// The tracking range in blocks: a mod's, or the type's chunks (in `i64`
+    /// so wide declared ranges scale before clamping).
+    fn range_blocks(&self) -> i64 {
+        self.range_override
+            .map_or(i64::from(self.range) * 16, i64::from)
     }
     /// `new ServerEntity`: the entity as it is when it joins the level.
     fn new(e: &EntityState, kind: Option<i32>, riding: &Riding) -> Self {
-        let (range, interval, track_deltas) = tracking::settings(&e.kind);
+        let (range, interval, track_deltas) = if e.general {
+            tracking::general(&e.kind).unwrap_or((5, 3, true))
+        } else {
+            tracking::settings(&e.kind)
+        };
         Self {
             tracked: Arc::new(Tracked {
                 uuid: e.uuid,
                 kind: Arc::from(e.kind.as_str()),
             }),
-            kind,
-            range: i32::from(range),
+            kind: if e.general { None } else { kind },
+            range,
             range_override: override_blocks(e.tracking_range),
             interval,
             track_deltas,
-            arrow: is_arrow(&e.kind),
-            power: e.acceleration_power.or_else(|| acceleration_power(&e.kind)),
+            arrow: !e.general && is_arrow(&e.kind),
+            power: if e.general {
+                None
+            } else {
+                e.acceleration_power.or_else(|| acceleration_power(&e.kind))
+            },
             base: e.position,
             rotation: (pack_degrees(e.pitch), pack_degrees(e.yaw)),
             head: pack_degrees(e.head_yaw),
@@ -505,7 +523,69 @@ impl ServerEntity {
             spectator: e.spectator,
             watching: e.watching,
             hidden: e.hidden,
+            general: e.general,
         }
+    }
+
+    /// Encode the pairing packets for this entity: `horizon:general_entity` for
+    /// a general row (using `self.base` so a client paired between updates
+    /// decodes the next relative move like everyone else), or vanilla
+    /// `AddEntity` for ordinary types. Returns `None` if the entity cannot be
+    /// paired (unknown vanilla type or unencodable general spawn), in which
+    /// case no client tracks it.
+    fn pairing_bodies(
+        &self,
+        e: &EntityState,
+        riding: &Riding,
+        packets: &mut Vec<play::Clientbound>,
+    ) -> Option<Bodies> {
+        packets.clear();
+        if self.general {
+            let spawn = horizon_protocol::general_entity::Message::Spawn(
+                horizon_protocol::general_entity::Spawn {
+                    id: e.id,
+                    uuid: e.uuid,
+                    kind: e.kind.clone(),
+                    position: self.base,
+                    yaw: e.yaw,
+                    pitch: e.pitch,
+                    velocity: self.velocity,
+                },
+            );
+            let data = match horizon_protocol::general_entity::encode(&spawn) {
+                Ok(data) => data,
+                Err(err) => {
+                    log::debug!(
+                        "Horizon: general entity spawn not sent for {} ({}): {err}",
+                        e.id,
+                        e.kind
+                    );
+                    return None;
+                }
+            };
+            packets.push(play::Clientbound::CustomPayload(
+                horizon_protocol::packets::custom_payload::CustomPayload {
+                    channel: horizon_protocol::general_entity::CHANNEL.into(),
+                    data,
+                },
+            ));
+            if !riding.passengers(e.id).is_empty() {
+                packets.push(riding.set_passengers(e.id));
+            }
+            if let Some(&vehicle) = riding.vehicle.get(&e.id) {
+                packets.push(riding.set_passengers(vehicle));
+            }
+            if let Some(dest) = e.leash {
+                packets.push(play::Clientbound::SetEntityLink(SetEntityLink {
+                    source: e.id,
+                    dest,
+                }));
+            }
+            return Some(Bodies::of(packets));
+        }
+        let kind = self.kind?;
+        self.pairing(e, kind, riding, packets);
+        Some(Bodies::of(packets))
     }
 
     /// ServerEntity.sendPairingData: the packets that introduce the entity
@@ -938,6 +1018,9 @@ pub struct TrackEvent {
 #[derive(Default)]
 pub struct Tracker {
     seen: crate::fast_hash::FxHashMap<i32, Arc<Tracked>>,
+    /// A failed initial general-entity snapshot is retried on its next change,
+    /// only for this tracking lifetime and connection.
+    pub pending_general_snapshots: crate::fast_hash::FxHashSet<u32>,
     events: Vec<TrackEvent>,
     /// The cells this client tracks whole (`cells`).
     verified: crate::fast_hash::FxHashMap<(i32, i32), cells::Verified>,
@@ -1041,6 +1124,7 @@ impl Tracker {
     pub fn heap_bytes(&self) -> usize {
         use std::mem::size_of;
         self.seen.capacity() * (size_of::<(i32, Arc<Tracked>)>() + 1)
+            + self.pending_general_snapshots.capacity() * (size_of::<u32>() + 1)
             + self.events.capacity() * size_of::<TrackEvent>()
     }
     pub fn is_tracking(&self, id: i32) -> bool {
@@ -1054,6 +1138,7 @@ impl Tracker {
     pub fn clear(&mut self) {
         self.verified.clear();
         self.hide_added.clear();
+        self.pending_general_snapshots.clear();
         let events = &mut self.events;
         events.extend(self.seen.drain().map(|(entity, tracked)| TrackEvent {
             start: false,
@@ -1076,6 +1161,7 @@ impl Tracker {
             return false;
         };
         self.verified.clear();
+        self.pending_general_snapshots.remove(&(id as u32));
         self.events.push(TrackEvent {
             start: false,
             entity: id,
@@ -1110,6 +1196,10 @@ pub struct Viewer<'a> {
     pub permission: u8,
     /// Its client is Horizon's (`Guest::is_horizon`): it may receive Horizon-only data.
     pub horizon: bool,
+    /// Its client negotiated both `horizon:general_entity` and
+    /// `horizon:attachment_sync` (`Guest::negotiated_general_entity`): it may
+    /// be paired with mod-declared general entities.
+    pub general_entity: bool,
     /// It accepted a move since the last tick (ChunkMap.move): every pair
     /// of it is checked again.
     pub moved: bool,
@@ -1147,6 +1237,7 @@ struct Probe {
     spectator: bool,
     watching: bool,
     hidden: Option<u8>,
+    general: bool,
 }
 
 /// One level's tracked entities (ChunkMap.entityMap).
@@ -1428,9 +1519,14 @@ impl Entities {
                 if let Some(passenger) = self.states.get(&id) {
                     range = range.max(passenger.range_blocks());
                 } else if let Some(passenger) = entities.iter().find(|p| p.id == id) {
+                    let p_range = if passenger.general {
+                        tracking::general(&passenger.kind).map_or(5, |t| t.0)
+                    } else {
+                        tracking::settings(&passenger.kind).0
+                    };
                     range = range.max(
                         override_blocks(passenger.tracking_range)
-                            .unwrap_or(i32::from(tracking::settings(&passenger.kind).0) * 16),
+                            .map_or(i64::from(p_range) * 16, i64::from),
                     );
                 }
                 pending.extend_from_slice(riding.passengers(id));
@@ -1440,18 +1536,19 @@ impl Entities {
                 z: e.position[2],
                 id: e.id,
                 uuid: e.uuid,
-                range: self.range_percent.map_or(range, |p| p * range / 100),
+                range: tracking::scale_range_blocks(range, self.range_percent),
                 never: s.range == 0 && s.range_override.is_none(),
                 chunk: 0,
                 spectator: e.spectator,
                 watching: e.watching,
                 hidden: e.hidden,
+                general: s.general,
             };
             let chunks = [(
                 (e.position[0].floor() as i32) >> 4,
                 (e.position[2].floor() as i32) >> 4,
             )];
-            let mut bodies = None;
+            let mut bodies: Option<Option<Bodies>> = None;
             for v in &mut *viewers {
                 if v.entity_id == e.id
                     || v.tracker.is_tracking(e.id)
@@ -1459,14 +1556,11 @@ impl Entities {
                 {
                     continue;
                 }
-                let Some(kind) = s.kind else {
+                let Some(bodies) =
+                    bodies.get_or_insert_with(|| s.pairing_bodies(e, riding, &mut self.packets))
+                else {
                     continue;
                 };
-                let bodies = bodies.get_or_insert_with(|| {
-                    let mut packets = Vec::new();
-                    s.pairing(e, kind, riding, &mut packets);
-                    Bodies::of(&packets)
-                });
                 v.out.extend(bodies.to(v).iter().cloned());
                 v.tracker.seen.insert(e.id, Arc::clone(&s.tracked));
                 v.tracker.events.push(TrackEvent {
@@ -1707,14 +1801,13 @@ impl Entities {
                 z: e.position[2],
                 id: e.id,
                 uuid: e.uuid,
-                range: self
-                    .range_percent
-                    .map_or(s.range_blocks(), |p| p * s.range_blocks() / 100),
+                range: tracking::scale_range_blocks(s.range_blocks(), self.range_percent),
                 never: s.range == 0 && s.range_override.is_none(),
                 chunk,
                 spectator: e.spectator,
                 watching: e.watching,
                 hidden: e.hidden,
+                general: s.general,
             });
         }
         self.states.end();
@@ -1732,7 +1825,7 @@ impl Entities {
                 }
                 pending.extend_from_slice(riding.passengers(id));
             }
-            self.probes[index].range = self.range_percent.map_or(range, |p| p * range / 100);
+            self.probes[index].range = tracking::scale_range_blocks(range, self.range_percent);
         }
         self.cells.update(
             now,
@@ -1913,6 +2006,11 @@ impl Entities {
                         });
                     }
                     if !removed.is_empty() {
+                        if !v.tracker.pending_general_snapshots.is_empty() {
+                            for &id in &removed {
+                                v.tracker.pending_general_snapshots.remove(&(id as u32));
+                            }
+                        }
                         v.out.push(
                             play::Clientbound::RemoveEntities(play::RemoveEntities {
                                 ids: removed,
@@ -2008,7 +2106,7 @@ impl Entities {
                 continue;
             }
             let mut encoded = false;
-            let mut pairing: Option<Bodies> = None;
+            let mut pairing: Option<Option<Bodies>> = None;
             for (v, flags) in viewers.iter_mut().zip(&self.flags) {
                 let f = flags[index];
                 if f & TRACKS != 0 {
@@ -2022,13 +2120,9 @@ impl Entities {
                     v.out.extend(self.bodies.to(v).iter().cloned());
                 } else if f & SEES != 0
                     && !e.bare
-                    && let Some(kind) = s.kind
+                    && let Some(bodies) =
+                        pairing.get_or_insert_with(|| s.pairing_bodies(e, riding, &mut Vec::new()))
                 {
-                    let bodies = pairing.get_or_insert_with(|| {
-                        let mut packets = Vec::new();
-                        s.pairing(e, kind, riding, &mut packets);
-                        Bodies::of(&packets)
-                    });
                     v.out.extend(bodies.to(v).iter().cloned());
                     if synced && !self.packets.is_empty() {
                         if !encoded {
@@ -2055,6 +2149,8 @@ impl Entities {
 }
 
 mod cells;
+#[cfg(test)]
+mod general_pair_tests;
 #[cfg(test)]
 mod late_pair_tests;
 mod runs;
@@ -2111,6 +2207,7 @@ mod tests {
             watching: false,
             hidden: None,
             tracking_range: None,
+            general: false,
         }
     }
 
@@ -2206,6 +2303,7 @@ mod tests {
                         .map(|(k, (tracker, out))| Viewer {
                             entity_id: 1 + k as i32,
                             horizon: true,
+                            general_entity: false,
                             sources: None,
                             spectator: false,
                             permission: 0,
@@ -3004,6 +3102,7 @@ mod tests {
                     spectator: self.spectators[0],
                     permission: self.permissions[0],
                     horizon: true,
+                    general_entity: false,
                     moved: self.moved[0],
                     position: self.positions[0],
                     view_distance: 10,
@@ -3018,6 +3117,7 @@ mod tests {
                     spectator: self.spectators[1],
                     permission: self.permissions[1],
                     horizon: true,
+                    general_entity: false,
                     moved: self.moved[1],
                     position: self.positions[1],
                     view_distance: 10,
@@ -3914,6 +4014,7 @@ mod tests {
                 .map(|(k, ((tracker, out), chunks))| Viewer {
                     entity_id: 1 + k as i32,
                     horizon: true,
+                    general_entity: false,
                     sources: None,
                     spectator: false,
                     permission: 0,
@@ -3983,6 +4084,7 @@ mod tests {
                 Viewer {
                     entity_id: 1,
                     horizon: true,
+                    general_entity: false,
                     sources: None,
                     spectator: false,
                     permission: 0,
@@ -3997,6 +4099,7 @@ mod tests {
                 Viewer {
                     entity_id: 2,
                     horizon: true,
+                    general_entity: false,
                     sources: None,
                     spectator: false,
                     permission: 0,
@@ -4030,6 +4133,7 @@ mod tests {
             let mut viewers = vec![Viewer {
                 entity_id: 2,
                 horizon: true,
+                general_entity: false,
                 sources: None,
                 spectator: false,
                 permission: 0,

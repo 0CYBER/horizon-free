@@ -47,10 +47,26 @@ static BLOB: AttachmentType<Vec<u8>> = AttachmentType {
     sync: true,
 };
 
-/// A mod with no hooks: with a mod loaded, the server sends joining players snapshots.
+/// A type whose spawn waits for the recipient's first attachment snapshot.
 pub(super) struct Route;
 #[mod_api::__subscriptions]
-impl mod_api::Hooks for Route {}
+impl mod_api::Hooks for Route {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        r.declare_general_entity(
+            "widget",
+            mod_api::GeneralEntityCategory::Misc,
+            0.8,
+            1.2,
+            mod_api::GeneralSavePolicy::NoSave,
+            true,
+            8,
+            3,
+            1,
+            &[],
+        )
+        .unwrap();
+    }
+}
 
 /// The server's own attachment store.
 pub(super) fn store<'a>(server: &'a mut Game<'_>) -> &'a mut dyn AttachmentStore {
@@ -211,7 +227,20 @@ pub(super) fn values_until(c: &mut Connection, holder: Holder, last: i32) -> Vec
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut seen = Vec::new();
     while seen.last() != Some(&last) {
-        assert!(Instant::now() < deadline, "never sent {last}: {seen:?}");
+        let message = next_sync(c, holder, deadline);
+        seen.extend(message.changes.iter().filter_map(|change| {
+            match change.value.as_ref()?.get(&"n".into())? {
+                Tag::Int(n) if change.name.to_string().ok()? == "value" => Some(*n),
+                _ => None,
+            }
+        }));
+    }
+    seen
+}
+
+fn next_sync(c: &mut Connection, holder: Holder, deadline: Instant) -> attachment_sync::Message {
+    loop {
+        assert!(Instant::now() < deadline, "never sent {holder:?}");
         let (id, body) = match c.recv() {
             Ok(packet) => packet,
             Err(error) if error.is_timed_out() => continue,
@@ -222,12 +251,7 @@ pub(super) fn values_until(c: &mut Connection, holder: Holder, last: i32) -> Vec
             if Ident::read(&mut reader).unwrap() == attachment_sync::CHANNEL {
                 let message = attachment_sync::decode(reader.rest()).unwrap();
                 if message.holder == holder {
-                    seen.extend(message.changes.iter().filter_map(|change| {
-                        match change.value.as_ref()?.get(&"n".into())? {
-                            Tag::Int(n) if change.name.to_string().ok()? == "value" => Some(*n),
-                            _ => None,
-                        }
-                    }));
+                    return message;
                 }
                 continue;
             }
@@ -240,7 +264,6 @@ pub(super) fn values_until(c: &mut Connection, holder: Holder, last: i32) -> Vec
             _ => {}
         }
     }
-    seen
 }
 
 /// How many attachment sync payloads a peer is sent in `window`; a disconnect fails.
@@ -272,6 +295,12 @@ pub(super) fn sync_packets_within(c: &mut Connection, window: Duration) -> usize
         }
     }
     count
+}
+
+fn oversized_blob() -> Vec<u8> {
+    (0u32..9 << 20)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect()
 }
 
 #[test]
@@ -351,6 +380,61 @@ fn attachment_sync_follows_the_negotiated_route() {
             // A vanilla peer is sent nothing, before or after.
             assert_eq!(sync_packets_within(&mut vanilla, Duration::from_secs(2)), 0);
 
+            // The first snapshot of a general entity is too large for TCP. Shrinking just
+            // the blob must deliver the unchanged value too, then resume ordinary deltas.
+            let integrated = game.integrated.as_ref().unwrap();
+            let id = integrated
+                .call(|server| {
+                    let slot = crate::game::general::general_type_catalog()
+                        .slot("sync_route:widget")
+                        .unwrap();
+                    let pos = server
+                        .lan
+                        .as_ref()
+                        .unwrap()
+                        .hub
+                        .guests
+                        .iter()
+                        .find(|g| g.name == "SyncHorizon")
+                        .unwrap()
+                        .position;
+                    let id = server
+                        .spawn_fresh_general_row(slot, pos, [0.0; 3], [0.0; 2])
+                        .unwrap();
+                    let holder = Holder::Entity(id);
+                    VALUE.set(store(server), holder, 41).unwrap();
+                    BLOB.set(store(server), holder, oversized_blob()).unwrap();
+                    id
+                })
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !integrated
+                .call(move |server| {
+                    server.lan.as_ref().unwrap().hub.guests.iter().any(|g| {
+                        g.name == "SyncHorizon" && g.tracker.pending_general_snapshots.contains(&id)
+                    })
+                })
+                .unwrap()
+            {
+                assert!(Instant::now() < deadline, "never paired the general entity");
+                wait_server_ticks(game, 1);
+            }
+            let holder = Holder::Entity(id);
+            integrated
+                .call(move |server| BLOB.set(store(server), holder, vec![1]).unwrap())
+                .unwrap();
+            let snapshot = next_sync(&mut horizon, holder, deadline);
+            assert!(snapshot.replace);
+            assert!(snapshot.changes.iter().any(|change| {
+                change.value.as_ref().and_then(|v| v.get(&"n".into())) == Some(&Tag::Int(41))
+            }));
+            integrated
+                .call(move |server| VALUE.set(store(server), holder, 42).unwrap())
+                .unwrap();
+            let delta = next_sync(&mut horizon, holder, deadline);
+            assert!(!delta.replace);
+            assert_eq!(delta.changes.len(), 1);
+
             // Past the network frame limits: refused by name, the peer stays joined and is
             // sent the next value. The memory connection has no frame limit.
             let refused = game
@@ -358,9 +442,7 @@ fn attachment_sync_follows_the_negotiated_route() {
                 .as_ref()
                 .unwrap()
                 .call(|server| {
-                    let blob: Vec<u8> = (0u32..9 << 20)
-                        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
-                        .collect();
+                    let blob = oversized_blob();
                     let message = attachment_sync::Message {
                         holder: Holder::Level,
                         replace: false,

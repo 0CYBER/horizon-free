@@ -197,6 +197,7 @@ impl Game<'_> {
             self.clear_client_particles();
             if let Some(r) = self.remote.as_mut() {
                 r.entities.clear();
+                r.general_entities.clear();
                 r.entity_mirror.clear();
                 r.passenger_vehicles.clear();
                 r.lerps.clear();

@@ -4,6 +4,10 @@
 /// Payload ingress deadlines must exceed this so a load call cannot exhaust a queued payload.
 pub const MAX_GUEST_CALL_BUDGET_MILLIS: u64 = 30_000;
 
+/// Maximum UTF-8 byte length of a declared general entity type key (`namespace:path`), shared
+/// between registration and the `horizon:general_entity` network payload.
+pub const GENERAL_ENTITY_MAX_KEY_BYTES: usize = 256;
+
 pub mod attachments;
 pub mod byte_channel;
 /// A level's capability generations, which kept capabilities compare (arismoko/horizon#3446).

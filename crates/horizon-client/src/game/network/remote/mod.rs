@@ -11,6 +11,7 @@ use selector_metadata::hurt_sound_for;
 mod attack_target;
 mod break_prediction;
 mod fall_sound;
+mod general;
 mod interaction_actions;
 mod interaction_prediction;
 mod level_format;
@@ -592,6 +593,9 @@ pub(super) struct Remote {
     pub custom_books: bool,
     /// The synced attachments the server sent, by holder.
     pub attachments: HashMap<Holder, ResidentAttachments>,
+    /// Mod-declared general entities the server paired with this client
+    /// (`horizon:general_entity`).
+    pub(in crate::game) general_entities: general::RemoteGeneralEntities,
     /// The server samples far terrain for us, this far at most (`lod_net`).
     pub far_terrain: Option<horizon_client::lod_net::Offer>,
     /// Where an older release's server last broke a potion, whose sound this client played

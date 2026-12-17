@@ -26,7 +26,15 @@ impl GeneralTypesRegistrar for PartRegistrar {
             return Err(Error::Frozen);
         }
         let id = match self.owned_declaration_id(path) {
-            Ok(id) => id,
+            Ok(id) if id.len() <= horizon_mod_runtime::GENERAL_ENTITY_MAX_KEY_BYTES => id,
+            Ok(id) => {
+                self.refused.push(format!(
+                    "mod {} declares general entity type {id:?} longer than {} bytes",
+                    self.mod_id,
+                    horizon_mod_runtime::GENERAL_ENTITY_MAX_KEY_BYTES,
+                ));
+                return Err(Error::InvalidId);
+            }
             Err(reason) => {
                 self.refused.push(reason);
                 return Err(Error::InvalidId);
@@ -316,5 +324,24 @@ mod tests {
             )
             .unwrap();
         assert_eq!(registrar.general_entity_types.len(), 1);
+    }
+
+    #[test]
+    fn general_entity_key_length_bound() {
+        crate::__private::initialize().unwrap();
+        let (_scope, mut registrar) = registrar();
+        let prefix = "mymod:".len();
+        let at_limit = "a".repeat(horizon_mod_runtime::GENERAL_ENTITY_MAX_KEY_BYTES - prefix);
+        let over_limit = "a".repeat(horizon_mod_runtime::GENERAL_ENTITY_MAX_KEY_BYTES - prefix + 1);
+        assert_eq!(
+            declare(&mut registrar, &at_limit, 0.6, 1.2, 5, 3, &[]),
+            Ok(())
+        );
+        assert_eq!(
+            declare(&mut registrar, &over_limit, 0.6, 1.2, 5, 3, &[]),
+            Err(Error::InvalidId)
+        );
+        assert_eq!(registrar.general_entity_types.len(), 1);
+        assert_eq!(registrar.refused.len(), 1);
     }
 }

@@ -936,6 +936,9 @@ impl Game<'_> {
                 },
             );
             self.tick_remote_projectiles(&mut step);
+            if let Some(r) = self.remote.as_mut() {
+                r.general_entities.tick(&mut lerps);
+            }
             // LightningBolt.tick on a client.
             self.tick_bolts();
         }

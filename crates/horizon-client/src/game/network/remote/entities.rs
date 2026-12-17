@@ -465,6 +465,7 @@ impl Game<'_> {
                 // AbstractInterpolationHandler.interpolateTo: without a
                 // rotation, the one it was heading for.
                 let rotation = rotation.or_else(|| r.lerps.get(&id).and_then(|l| l.rotation));
+                r.general_entities.set_on_ground(id, on_ground);
                 r.lerps.insert(
                     id,
                     Lerp {

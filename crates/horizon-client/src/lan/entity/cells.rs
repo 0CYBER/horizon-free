@@ -55,7 +55,7 @@ pub(super) fn sees(
     // `ChunkMap.addEntity` never registers a range-0 type, so no client
     // pairs with it at any distance (a marker never reaches `sees`'s
     // distance test, which 0 would pass only exactly on top of it).
-    if p.never {
+    if p.never || (p.general && (!v.general_entity || v.sources.is_some())) {
         return false;
     }
     let near = match v.sources {
@@ -167,7 +167,8 @@ impl Cells {
                 rmin = rmin.min(p.range);
                 // A never-paired entity keeps its cell from being met whole:
                 // `skip` would flag it tracked without a `sees` check.
-                plain &= !p.spectator && !p.watching && p.hidden.is_none() && !p.never;
+                plain &=
+                    !p.spectator && !p.watching && p.hidden.is_none() && !p.never && !p.general;
                 changed |= is_moved[i as usize];
                 sum = sum.wrapping_add(mix(p.id));
             }

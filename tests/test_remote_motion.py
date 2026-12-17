@@ -34,9 +34,12 @@ trait EditEntity { fn update<R>(&mut self, i: usize, edit: impl FnOnce(&mut Enti
 impl EditEntity for Vec<Entity> { fn update<R>(&mut self, i: usize, edit: impl FnOnce(&mut Entity) -> R) -> R { edit(&mut self[i]) }
 }
 #[derive(Default)]
+struct GeneralEntities;
+impl GeneralEntities { fn set_motion(&mut self, _id: i32, _velocity: [f64; 3]) -> bool { false } }
+#[derive(Default)]
 struct PendingItem { position: [f64; 3], velocity: Vec3, no_gravity: bool }
 #[derive(Default)]
-struct Remote { pending_items: HashMap<i32, PendingItem> }
+struct Remote { pending_items: HashMap<i32, PendingItem>, general_entities: GeneralEntities }
 #[derive(Default)]
 struct Creatures { projectiles: Vec<Entity> }
 #[derive(Default)]

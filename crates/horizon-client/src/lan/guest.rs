@@ -1250,6 +1250,15 @@ impl Guest {
     pub fn negotiated_attachment_sync(&self) -> bool {
         crate::raw_payloads::negotiated(self.sender.payload_transport(), attachment_sync::CHANNEL)
     }
+    /// Whether the guest's play epoch has both `horizon:general_entity` and
+    /// `horizon:attachment_sync` negotiated: only such clients are paired with
+    /// mod-declared general entities.
+    pub fn negotiated_general_entity(&self) -> bool {
+        crate::raw_payloads::negotiated(
+            self.sender.payload_transport(),
+            horizon_protocol::general_entity::CHANNEL,
+        ) && self.negotiated_attachment_sync()
+    }
     /// A connected, loaded player we can move without using a teleport.
     pub fn next_player_displacement(&self) -> Option<u64> {
         const MAX_IN_FLIGHT: usize = 64;

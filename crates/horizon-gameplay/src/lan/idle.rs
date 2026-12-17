@@ -118,7 +118,10 @@ impl<'a> IdlePass<'a> {
         match &mut self.last_kind {
             Some((last, range)) if last.as_str() == kind => *range,
             last => {
-                let range = self.percent * (i32::from(tracking::settings(kind).0) * 16) / 100;
+                let range = tracking::scale_range_blocks(
+                    i64::from(tracking::settings(kind).0) * 16,
+                    Some(self.percent),
+                );
                 *last = Some((kind.to_owned(), range));
                 range
             }

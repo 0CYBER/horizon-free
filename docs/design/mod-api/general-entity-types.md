@@ -52,6 +52,27 @@ own types tick their family paths, and bringing them to one walk is #6509's,
 extendable later if Ari wants it wider. Wasm crossing is stage 4b; a wasm mod naming
 the hook is refused at load with that reason, never silently skipped.
 
+## Implemented: tracking and the client table
+
+Stage 5a ships server tracking, the `horizon:general_entity` play/clientbound spawn
+payload (negotiated as an optional engine declaration alongside `horizon:attachment_sync`),
+and the client-side tracked table (`game/network/remote/general.rs`):
+
+- Resident general rows (`lan_general_states`) enter the entity tracker marked `general`,
+  using their declared tracking range (scaled in `i64` by `entity-broadcast-range-percentage`
+  before clamping) and update interval (`i32::MAX` or `< 1` never sends periodic updates).
+  Quarantined or non-general records are never paired.
+- Only Horizon clients that negotiated both `horizon:general_entity` and
+  `horizon:attachment_sync` in the current level (never vanilla clients or viewed-level
+  viewers) are paired. Pairing sends `horizon:general_entity` `Spawn` carrying the
+  tracker's codec base so late-paired clients decode relative moves identically to existing
+  viewers, followed by a full `replace = true` attachment snapshot; subsequent moves,
+  teleports, velocity updates and removals reuse vanilla id-keyed play packets.
+- The client resolves the type key against its frozen catalog, gates row visibility until
+  both the spawn and the first attachment snapshot have arrived (in either order), steps
+  3-tick non-living interpolation each client tick, drops rows on `RemoveEntities`, and
+  clears the table on world change, login, or reconfiguration.
+
 The remaining sections describe the wider design, not shipped lifecycle support.
 
 ## Evidence and limits

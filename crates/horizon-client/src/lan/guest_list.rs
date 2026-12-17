@@ -375,7 +375,8 @@ impl GuestList {
         let (mut outputs, mut views) = (outputs.into_iter(), views.iter_mut());
         let mut viewers = Vec::with_capacity(self.rows.len());
         for g in self.rows.iter_mut() {
-            let (spectator, horizon) = (g.spectator(), g.is_horizon());
+            let (spectator, horizon, negotiated_general) =
+                (g.spectator(), g.is_horizon(), g.negotiated_general_entity());
             let (chunks, sources, tracker, out, gone, moved) = if visible(g) {
                 let Some((out, gone)) = outputs.next() else {
                     continue;
@@ -399,11 +400,13 @@ impl GuestList {
             } else {
                 continue;
             };
+            let general_entity = sources.is_none() && negotiated_general;
             viewers.push(super::entity::Viewer {
                 entity_id: g.entity_id,
                 spectator,
                 permission: g.permission,
                 horizon,
+                general_entity,
                 moved,
                 position: g.position,
                 view_distance: g.view_distance,

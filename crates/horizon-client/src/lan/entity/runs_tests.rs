@@ -29,6 +29,7 @@ fn entity(id: i32, kind: &str, at: [f64; 2]) -> EntityState {
         stepped: false,
         idle: false,
         bare: false,
+        general: false,
         leash: None,
         spectator: false,
         watching: false,
@@ -164,6 +165,7 @@ fn ranges_hold_the_packets_bodies_did() {
                     .map(|(k, (tracker, out))| Viewer {
                         entity_id: 1 + k as i32,
                         horizon: k % 3 != 2,
+                        general_entity: false,
                         sources: None,
                         spectator: all[k].spectator,
                         permission: (k % 3) as u8,
@@ -270,6 +272,7 @@ fn scattered_runs_charge_their_chunk_once() {
             .map(|(k, (tracker, out))| Viewer {
                 entity_id: 1 + k as i32,
                 horizon: true,
+                general_entity: false,
                 sources: None,
                 spectator: false,
                 permission: 0,

@@ -97,7 +97,11 @@ impl<'a> RecipientIndex<'a> {
         }
     }
 
-    fn senders(&self, holder: Holder) -> Vec<PlayerSender> {
+    fn senders(
+        &self,
+        holder: Holder,
+        retries: &mut Vec<(u32, u32, PlayerSender)>,
+    ) -> Vec<PlayerSender> {
         if self.readers.is_empty() {
             return Vec::new();
         }
@@ -108,7 +112,16 @@ impl<'a> RecipientIndex<'a> {
         self.readers
             .iter()
             .filter(|g| receives(self.hub, holder, owner, g))
-            .map(|g| g.sender.clone())
+            .filter_map(|g| {
+                if let Holder::Entity(id) = holder
+                    && g.tracker.pending_general_snapshots.contains(&id)
+                {
+                    retries.push((id, g.conn, g.sender.clone()));
+                    None
+                } else {
+                    Some(g.sender.clone())
+                }
+            })
             .collect()
     }
 }
@@ -120,7 +133,7 @@ impl<'a> RecipientIndex<'a> {
 fn plan_snapshots(
     hub: &mut Hub,
     snapshots: Vec<AttachmentSnapshot>,
-) -> Vec<(Holder, PlayerSender)> {
+) -> Vec<(Holder, u32, PlayerSender)> {
     if snapshots.is_empty() {
         return Vec::new();
     }
@@ -169,7 +182,7 @@ fn plan_snapshots(
                 map
             });
             if let Some(g) = first.get(&snapshot.player) {
-                planned.push((holder, g.sender.clone()));
+                planned.push((holder, g.conn, g.sender.clone()));
             }
         }
     }
@@ -178,10 +191,29 @@ fn plan_snapshots(
 }
 
 impl Game<'_> {
+    /// Whether `id` is a resident general entity row in this level.
+    fn is_resident_general_entity(&self, id: u32) -> bool {
+        if self.resident_entities.general.rows.is_empty() {
+            return false;
+        }
+        matches!(
+            self.indexed_walk_entity(id),
+            Some(crate::game::entity::EntityHandle::General(_))
+        ) || self
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .any(|row| row.id == id)
+    }
+
     /// The messages that give a player `holder`'s synced attachments whole: its
-    /// own, and for a chunk those of its block entities. A player holder with
-    /// none still gives one, to drop what the client holds.
+    /// own, and for a chunk those of its block entities. A player holder or a
+    /// resident general entity with none still gives one, to drop what the
+    /// client holds or mark a newly spawned general entity ready to show.
     fn attachment_snapshot(&mut self, holder: Holder) -> Vec<Message> {
+        let general_entity =
+            matches!(holder, Holder::Entity(id) if self.is_resident_general_entity(id));
         let changes = match holder {
             // Read in place: a chunk lent to a mod is copied and saved.
             Holder::Chunk([x, z]) => self
@@ -210,7 +242,9 @@ impl Game<'_> {
         }
         holders
             .into_iter()
-            .filter(|(holder, changes)| !changes.is_empty() || matches!(holder, Holder::Player(_)))
+            .filter(|(holder, changes)| {
+                !changes.is_empty() || matches!(holder, Holder::Player(_)) || general_entity
+            })
             .map(|(holder, changes)| Message {
                 holder,
                 replace: true,
@@ -230,10 +264,19 @@ impl Game<'_> {
             return;
         };
         let snapshots = std::mem::take(&mut host.hub.attachment_snapshots);
-        for (holder, sender) in plan_snapshots(&mut host.hub, snapshots) {
-            let messages = self.attachment_snapshot(holder);
-            for message in &messages {
-                self.send_attachment_sync(std::slice::from_ref(&sender), message);
+        for (holder, conn, sender) in plan_snapshots(&mut host.hub, snapshots) {
+            for message in self.attachment_snapshot(holder) {
+                if !self.send_attachment_sync(std::slice::from_ref(&sender), &message)
+                    && let Holder::Entity(id) = holder
+                    && self.is_resident_general_entity(id)
+                    && let Some(host) = self.lan.as_mut()
+                {
+                    host.hub.update_guest(conn, |g| {
+                        if g.tracker.is_tracking(id as i32) {
+                            g.tracker.pending_general_snapshots.insert(id);
+                        }
+                    });
+                }
             }
         }
         // A landed block entity is a new holder: what its clients held of it
@@ -267,18 +310,32 @@ impl Game<'_> {
         if messages.is_empty() {
             return;
         }
+        // An oversized initial snapshot cannot become sendable until the
+        // holder changes. Only the affected viewers need a full replacement.
+        let mut retries = Vec::new();
         let batches: Vec<(Vec<PlayerSender>, Message)> = match self.lan.as_ref() {
             Some(host) => {
                 let index = RecipientIndex::new(&host.hub);
                 messages
                     .into_iter()
-                    .map(|message| (index.senders(message.holder), message))
+                    .map(|message| (index.senders(message.holder, &mut retries), message))
                     .collect()
             }
             None => return,
         };
         for (senders, message) in &batches {
             self.send_attachment_sync(senders, message);
+        }
+        for (id, conn, sender) in retries {
+            for message in self.attachment_snapshot(Holder::Entity(id)) {
+                if self.send_attachment_sync(std::slice::from_ref(&sender), &message)
+                    && let Some(host) = self.lan.as_mut()
+                {
+                    host.hub.update_guest(conn, |g| {
+                        g.tracker.pending_general_snapshots.remove(&id);
+                    });
+                }
+            }
         }
     }
 
@@ -288,15 +345,18 @@ impl Game<'_> {
     /// past the connection's frame limits or one that cannot be written is not sent and the
     /// player stays joined; a full outgoing queue closes the connection, as a full queue
     /// did before, since the replica would miss the update.
-    fn send_attachment_sync(&mut self, senders: &[PlayerSender], message: &Message) {
+    /// Returns whether every sender accepted the message.
+    fn send_attachment_sync(&mut self, senders: &[PlayerSender], message: &Message) -> bool {
         if senders.is_empty() {
-            return;
+            return true;
         }
+        let mut sent = true;
         let body = attachment_sync::encode(message).map_err(|e| e.to_string());
         for sender in senders {
             let Err(error) = self.queue_attachment_sync(sender, &body) else {
                 continue;
             };
+            sent = false;
             if !refused(&error) {
                 continue;
             }
@@ -314,6 +374,7 @@ impl Game<'_> {
                 sender.close();
             }
         }
+        sent
     }
 
     /// Queue one encoded message (or its encoding failure) for one connection: the
@@ -364,6 +425,11 @@ impl Game<'_> {
         }
         for change in message.changes {
             map.apply_sync(change);
+        }
+        if message.replace
+            && let Holder::Entity(id) = message.holder
+        {
+            remote.general_entities.note_attachment_snapshot(id as i32);
         }
         self.bind_remote_attachment(message.holder);
     }
