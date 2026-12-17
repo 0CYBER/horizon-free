@@ -671,7 +671,9 @@ fails when:
   after one it brings in, as long as they keep their order. A handler trait (a mod's object the game calls back,
   `Arc<dyn Trait>`) that an added call takes may add its own view line and its methods' dispatch arms. A new
   method on an existing held object must add both its named import and the matching dispatch arm with a fresh
-  id for that receiver and method. Every existing view, forwarder and dispatch arm stays as it was.
+  id for that receiver and method. A global hook can add an `ItemPart` override under the same `HookId`
+  (`part = "item"`): only the dispatch id and receiver of the new arm may differ from the global arm. The
+  global arm and every other existing view, forwarder and dispatch arm stay as they were.
 
 A generated registration line for a new `crates/horizon-mod-api/src/parts/<name>.rs` module is accepted with that new source file.
 

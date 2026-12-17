@@ -119,6 +119,9 @@ pub struct Hook {
     /// back to what the game requested (arismoko/horizon#2414 ruling).
     pub isolate: bool,
     pub scope: Option<PartScope>,
+    /// Optional Part trait (`"item"`) that shares this plain global `cancel` hook's `HookId`
+    /// when the dispatch key varies by phase.
+    pub part: Option<PartKind>,
     pub host: Option<HostAccess>,
     pub context: Option<PhaseContext>,
     pub counterparts: Counterparts,
@@ -275,6 +278,7 @@ struct ModApiEntry {
     out: Option<String>,
     scope: Option<PartKind>,
     key: Option<String>,
+    part: Option<PartKind>,
     answered_by: Option<AnsweredBy>,
     owner: Option<String>,
     collect_validator: Option<String>,
@@ -376,6 +380,20 @@ impl Hook {
                 error: "isolate is for a global cancel hook".into(),
             });
         }
+        if let Some(part) = api.part
+            && (part != PartKind::Item
+                || api.contract != Contract::Cancel
+                || scope.is_some()
+                || answered_by_mod
+                || api.owner.is_some()
+                || isolate
+                || entry.context == Some(PhaseContext::Worldgen))
+        {
+            return Err(CatalogError::InvalidHook {
+                hook: name.clone(),
+                error: "part = \"item\" requires a non-worldgen plain global cancel hook".into(),
+            });
+        }
         let counterparts = Counterparts {
             neoforge: counterparts(&name, "neoforge", entry.neoforge)?,
             fabric: counterparts(&name, "fabric", entry.fabric)?,
@@ -394,6 +412,7 @@ impl Hook {
             collect_validator: api.collect_validator,
             isolate,
             scope,
+            part: api.part,
             host: entry.host,
             context: entry.context,
             counterparts,
@@ -646,6 +665,7 @@ impl Declared {
                             "out",
                             "scope",
                             "key",
+                            "part",
                             "answered_by",
                             "owner",
                             "collect_validator",
@@ -848,6 +868,7 @@ impl Hook {
             collect_validator: None,
             isolate: false,
             scope: None,
+            part: None,
             host: None,
             context: None,
             counterparts: Counterparts::default(),
@@ -1311,5 +1332,43 @@ mod stack_count_tests {
         )
         .unwrap();
         assert_eq!(catalog.hooks[0].stack_count, Some(StackCount::Trim));
+    }
+
+    #[test]
+    fn part_option_requires_a_plain_global_cancel_hook() {
+        let parse = |declaration: &str| Catalog::parse(&[("test.rs".into(), declaration.into())]);
+        let ok = parse(
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="cancel", out="canceled", part="item")]
+            fn stacked(); }"#,
+        )
+        .unwrap();
+        assert_eq!(ok.hooks[0].part, Some(PartKind::Item));
+
+        for bad in [
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="listen", part="item")]
+            fn stacked(); }"#,
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="cancel", out="canceled", part="block")]
+            fn stacked(); }"#,
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="cancel", out="canceled", scope="item", key="stack", part="item")]
+            fn stacked(); }"#,
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="cancel", out="canceled", isolate=true, part="item")]
+            fn stacked(); }"#,
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="cancel", out="canceled", owner="owner", part="item")]
+            fn stacked(); }"#,
+            r#"trait Hooks { /// Doc.
+            #[hook(side="both", contract="cancel", out="canceled", answered_by="mod", part="item")]
+            fn stacked(); }"#,
+            r#"trait Hooks { /// Doc.
+            #[hook(side="server", contract="cancel", out="canceled", context="worldgen", part="item")]
+            fn stacked(); }"#,
+        ] {
+            assert!(parse(bad).is_err(), "expected error for {bad}");
+        }
     }
 }

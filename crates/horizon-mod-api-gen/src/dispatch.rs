@@ -811,6 +811,24 @@ pub(super) fn emit<'a>(
             )),
             _ => {}
         }
+        let mut part_method_source = String::new();
+        if hook.part == Some(PartKind::Item) {
+            for line in hook.doc.trim().lines() {
+                part_method_source.push_str(&format!(
+                    "///{}{line}\n",
+                    if line.is_empty() { "" } else { " " }
+                ));
+            }
+            part_method_source.push_str(&format!("/// Side: {side}.\n"));
+            if let Some(out) = out {
+                part_method_source.push_str(&format!(
+                    "///\n/// Return `Flow::Cancel` to take it: this sets `{out}`, and later parts are skipped.\n"
+                ));
+            }
+            part_method_source.push_str(&format!(
+                "fn {name}({trait_params}){result} {{ {unused} {default} }}\n"
+            ));
+        }
         method_source.push_str(&format!(
             "fn {name}({trait_params}){result} {{ {unused} {default} }}\n"
         ));
@@ -819,7 +837,15 @@ pub(super) fn emit<'a>(
                 .entry(*part_trait)
                 .or_default()
                 .push_str(&method_source),
-            None => traits.push_str(&method_source),
+            None => {
+                traits.push_str(&method_source);
+                if hook.part == Some(PartKind::Item) {
+                    part_traits
+                        .entry("ItemPart")
+                        .or_default()
+                        .push_str(&part_method_source);
+                }
+            }
         }
         let trait_name = scoped
             .as_ref()
@@ -1057,6 +1083,25 @@ pub(super) fn emit<'a>(
         dispatch.push_str(&format!(
             "#[doc(hidden)] pub fn dispatch_{name}({dispatch_params}) {{ {unpack}{early_return}\n{body} }}\n"
         ));
+        if hook.part == Some(PartKind::Item) {
+            let part_key = fresh_name("item", &mut used);
+            let o = out.unwrap();
+            let part_params = if dispatch_params.is_empty() {
+                format!("{part_key}: &str")
+            } else {
+                format!("{part_key}: &str, {dispatch_params}")
+            };
+            let part_lookup = format!(
+                "if *{o} || !super::has_part_hook(HookId::{hook_id}) {{ return; }} let {part_table} = super::parts(HookId::{hook_id}, \"{name}\"); let {part_list} = {part_table}.for_hook(HookId::{hook_id}).map_or(&[][..], |table| table.item(|| Some({part_key}))); if {part_list}.is_empty() {{ return; }}"
+            );
+            let part_calls = format!(
+                "for {part_item} in super::entered_parts({part_list}, \"{name}\") {{ {} }}",
+                call(&part_item, "break"),
+            );
+            dispatch.push_str(&format!(
+                "#[doc(hidden)] pub fn dispatch_{name}_part({part_params}) {{ {unpack}{part_lookup} {build} {part_calls} {write_back} }}\n"
+            ));
+        }
     }
     if !calls.is_empty() {
         dispatch.push_str(&format!(
@@ -2513,6 +2558,47 @@ fn main() {{
             dispatch(&compact, "is_ladder")
                 .contains("=super::parts(HookId::IsLadder,\"is_ladder\");")
         );
+    }
+
+    #[test]
+    fn part_cancel_hook_emits_global_and_part_dispatch_under_one_hook_id() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let hook = Hook {
+            name: "stacked".into(),
+            contract: Contract::Cancel,
+            out: Some("canceled".into()),
+            part: Some(PartKind::Item),
+            ..Hook::sample(
+                "horizon_client::game::native_hooks::stacked::Game<'_>::native_stacked",
+                Side::Both,
+            )
+        };
+        let method: syn::ItemFn = syn::parse_quote! {
+            fn native_stacked(&mut self, canceled: &mut bool) {
+                let _ = (canceled,);
+            }
+        };
+        let generated = emit(&root, std::iter::once(&hook), &[method], &[]).unwrap();
+        assert!(generated.traits.contains("fn stacked("));
+        assert!(
+            generated
+                .part_traits
+                .get("ItemPart")
+                .is_some_and(|s| s.contains("fn stacked("))
+        );
+        assert!(generated.dispatch.contains("pub fn dispatch_stacked("));
+        assert!(
+            generated
+                .dispatch
+                .contains("pub fn dispatch_stacked_part(item: &str,")
+        );
+        assert!(
+            generated
+                .dispatch
+                .contains("has_part_hook(HookId::Stacked)")
+        );
+        assert!(generated.dispatch.contains("table.item(|| Some(item))"));
+        assert_eq!(generated.hook_ids.matches("Stacked,").count(), 1);
     }
 }
 fn contains_boundary(ty: &Type, names: &[&str]) -> bool {

@@ -498,9 +498,13 @@ pub(crate) fn install_stack_hooks() {
 
 struct ApiSlot<'a> {
     engine: &'a mut dyn crate::menu::SlotView,
+    direction: mod_api::StackedOnOtherDirection,
     invalid: bool,
 }
 impl mod_api::item::menu::SlotView for ApiSlot<'_> {
+    fn stacking_direction(&self) -> mod_api::StackedOnOtherDirection {
+        self.direction
+    }
     fn item(&self) -> Option<ApiStack> {
         self.engine.item().and_then(|s| s.try_into_api().ok())
     }
@@ -512,6 +516,20 @@ impl mod_api::item::menu::SlotView for ApiSlot<'_> {
     }
     fn allow_modification(&self) -> bool {
         self.engine.allow_modification()
+    }
+    fn set(&mut self, stack: Option<ApiStack>) {
+        let value = match stack
+            .as_ref()
+            .map(|s| s.try_into_engine(self.engine.items()))
+            .transpose()
+        {
+            Ok(s) => s,
+            Err(_) => {
+                self.invalid = true;
+                return;
+            }
+        };
+        self.engine.set(value);
     }
     fn safe_insert(&mut self, stack: Option<ApiStack>, count: u32) -> Option<ApiStack> {
         let value = match stack
@@ -577,9 +595,32 @@ pub(crate) fn stacked_on_other(
     event: &mut crate::menu::StackedOnOther<'_>,
     canceled: &mut bool,
 ) {
-    if !mod_api::__private::listened(mod_api::HookId::ItemStackedOnOther) {
-        return;
-    }
+    let target_item: Option<std::sync::Arc<str>> = match event.direction {
+        mod_api::StackedOnOtherDirection::Event => {
+            if !mod_api::__private::listened(mod_api::HookId::ItemStackedOnOther) {
+                return;
+            }
+            None
+        }
+        mod_api::StackedOnOtherDirection::CarriedOnOther => {
+            if !mod_api::__private::has_part_hook(mod_api::HookId::ItemStackedOnOther) {
+                return;
+            }
+            let Some(item) = event.carried.0.as_ref().map(|s| s.item.clone()) else {
+                return;
+            };
+            Some(item)
+        }
+        mod_api::StackedOnOtherDirection::OtherStackedOnMe => {
+            if !mod_api::__private::has_part_hook(mod_api::HookId::ItemStackedOnOther) {
+                return;
+            }
+            let Some(item) = event.clicked.item().map(|s| s.item) else {
+                return;
+            };
+            Some(item)
+        }
+    };
     let Ok(mut carried) = event.carried.0.try_into_api() else {
         return;
     };
@@ -589,6 +630,7 @@ pub(crate) fn stacked_on_other(
     let mut run = |clicked: &mut dyn crate::menu::SlotView| {
         let mut slot = ApiSlot {
             engine: clicked,
+            direction: event.direction,
             invalid: false,
         };
         let mut api = mod_api::item::menu::StackedOnOther {
@@ -602,11 +644,21 @@ pub(crate) fn stacked_on_other(
             clicked: &mut slot,
             cancellation_result,
         };
-        mod_api::dispatch_item_stacked_on_other(
-            &horizon_client_render::api_context::LoopReader(context).context(),
-            &mut api,
-            &mut candidate_canceled,
-        );
+        let reader = horizon_client_render::api_context::LoopReader(context);
+        let loop_ctx = reader.context();
+        match target_item.as_deref() {
+            None => mod_api::dispatch_item_stacked_on_other(
+                &loop_ctx,
+                &mut api,
+                &mut candidate_canceled,
+            ),
+            Some(item) => mod_api::dispatch_item_stacked_on_other_part(
+                item,
+                &loop_ctx,
+                &mut api,
+                &mut candidate_canceled,
+            ),
+        }
         cancellation_result = api.cancellation_result;
         if slot.invalid {
             return false;

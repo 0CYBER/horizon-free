@@ -290,6 +290,25 @@ class CompareTests(unittest.TestCase):
                                         allow_added=True)
         self.assertEqual(status, 0, text)
 
+    def test_shared_item_override_keeps_the_global_wire_contract(self):
+        body = ('let mut p = crate::__wire_record_52(value);\n'
+                ' let answer = receiver.stack(&mut p); out.put_owned(answer); }\n')
+        original = '12 => { let receiver = super::hooks(); ' + body
+        part = '27 => { let receiver = crate::wire::guest::handler::<dyn crate :: ItemPart>(input.take()?)?; ' + body
+        fallback = '_ => return Err(crate::wire::WireError::Tag(id)) }\n'
+
+        def compare(before, after, allow=True):
+            wire = "wire_guest_generated.rs"
+            return self.run_compare({wire: before + fallback}, {wire: after + fallback}, allow_added=allow)[0]
+
+        self.assertEqual(compare(original, original + part), 0)
+        self.assertEqual(compare(original, original + part, False), 1)
+        self.assertEqual(compare(original, original + part.replace("27 =>", "12 =>")), 1)
+        self.assertEqual(compare(original, original + part.replace("_52", "_53")), 1)
+        self.assertEqual(compare(original, original + part.replace("ItemPart", "BlockPart")), 1)
+        self.assertEqual(compare(original, (original + part).replace("&mut p", "&mut other")), 1)
+        self.assertEqual(compare(original + part, original + part.replace("27 =>", "28 =>")), 1)
+
     def test_scoped_part_hook_addition_preserves_existing_guest_dispatch(self):
         old_hook = {"name": "existing", "neoforge": "existing event"}
         new_hook = {"name": "can_place_item", "scope": "block_entity", "neoforge": "none"}

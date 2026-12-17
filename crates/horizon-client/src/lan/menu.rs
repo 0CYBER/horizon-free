@@ -806,6 +806,19 @@ impl crate::menu::SlotView for HostedSlotView<'_, '_> {
             .unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
         self.may_pickup() && self.may_place(&item)
     }
+    fn set(&mut self, stack: Option<ItemStack>) {
+        let mut stack = stack.filter(|s| s.count > 0);
+        // As in Menu::put, only the backing container clamps a direct set.
+        // Player inventory slots and placement rules are not involved.
+        if matches!(&self.view.container, Some(c) if self.slot < c.len())
+            && let Some(item) = &mut stack
+        {
+            let max =
+                crate::menu::item_max_stack(Some(self.view.loop_context), self.rules.items(), item);
+            item.count = item.count.min(max);
+        }
+        HostedSlotView::set(self, stack);
+    }
     fn safe_insert(&mut self, mut stack: Option<ItemStack>, count: u32) -> Option<ItemStack> {
         let Some(input) = stack.as_mut() else {
             return stack;
@@ -1133,52 +1146,54 @@ fn pickup(view: &mut View, slot: i32, button: i32, rules: &dyn Rules) {
         return;
     }
     let right = button == 1;
-    let mut canceled = false;
-    let mut handled = false;
-    if crate::native_client_hooks::has_mods() {
-        let (container, container_slot) = match &view.container {
-            Some(c) if i < c.len() => (crate::menu::MAIN, i),
-            Some(c) => (crate::menu::PLAYER, player_slot(i - c.len())),
-            None => (
-                crate::menu::PLAYER,
-                match i {
-                    5..=8 => 44 - i,
-                    9..=35 => i,
-                    36..=44 => i - 36,
-                    45 => 40,
-                    _ => i,
-                },
-            ),
-        };
-        let context = view.loop_context;
-        let player = view.guest.uuid;
-        let player_entity_id = view.guest.entity_id;
-        let mut carried = view.guest.carried.take();
-        let mut slot_view = HostedSlotView {
+    let has_mods = crate::native_client_hooks::has_mods();
+    let (event_canceled, event_handled) = if has_mods {
+        dispatch_hosted_stacked_on_other(
             view,
-            slot: i,
+            i,
+            right,
             rules,
-            staged: None,
-        };
-        let mut event = crate::menu::StackedOnOther {
-            player: Some(player),
-            player_entity_id: Some(player_entity_id),
-            slot: i,
-            container,
-            container_slot,
-            primary: !right,
-            carried: crate::menu::CarriedAccess(&mut carried),
-            clicked: &mut slot_view,
-            cancellation_result: false,
-        };
-        crate::menu::native_item_stacked_on_other(context, &mut event, &mut canceled);
-        handled = event.cancellation_result;
-        view.guest.carried = carried;
-    }
-    let handled = if canceled {
-        handled
+            mod_api::StackedOnOtherDirection::Event,
+        )
     } else {
-        bundle_click(view, i, right, rules)
+        (false, false)
+    };
+    let handled = if event_canceled {
+        event_handled
+    } else {
+        let (carried_canceled, carried_handled) = if has_mods && view.guest.carried.is_some() {
+            dispatch_hosted_stacked_on_other(
+                view,
+                i,
+                right,
+                rules,
+                mod_api::StackedOnOtherDirection::CarriedOnOther,
+            )
+        } else {
+            (false, false)
+        };
+        if carried_canceled {
+            carried_handled
+        } else if carried_bundle_click(view, i, right, rules) {
+            true
+        } else {
+            let (clicked_canceled, clicked_handled) = if has_mods && view.get(i).is_some() {
+                dispatch_hosted_stacked_on_other(
+                    view,
+                    i,
+                    right,
+                    rules,
+                    mod_api::StackedOnOtherDirection::OtherStackedOnMe,
+                )
+            } else {
+                (false, false)
+            };
+            if clicked_canceled {
+                clicked_handled
+            } else {
+                clicked_bundle_click(view, i, right, rules)
+            }
+        }
     };
     if handled {
         return;
@@ -1262,10 +1277,58 @@ fn pickup(view: &mut View, slot: i32, button: i32, rules: &dyn Rules) {
     }
 }
 
-/// `tryItemClickBehaviourOverride`: the carried stack's
-/// `BundleItem.overrideStackedOnOther`, then the clicked one's
-/// `overrideOtherStackedOnMe`. True when a bundle took the click.
-fn bundle_click(view: &mut View, i: usize, right: bool, rules: &dyn Rules) -> bool {
+fn dispatch_hosted_stacked_on_other(
+    view: &mut View,
+    i: usize,
+    right: bool,
+    rules: &dyn Rules,
+    direction: mod_api::StackedOnOtherDirection,
+) -> (bool, bool) {
+    let (container, container_slot) = match &view.container {
+        Some(c) if i < c.len() => (crate::menu::MAIN, i),
+        Some(c) => (crate::menu::PLAYER, player_slot(i - c.len())),
+        None => (
+            crate::menu::PLAYER,
+            match i {
+                5..=8 => 44 - i,
+                9..=35 => i,
+                36..=44 => i - 36,
+                45 => 40,
+                _ => i,
+            },
+        ),
+    };
+    let context = view.loop_context;
+    let player = view.guest.uuid;
+    let player_entity_id = view.guest.entity_id;
+    let mut carried = view.guest.carried.take();
+    let mut slot_view = HostedSlotView {
+        view,
+        slot: i,
+        rules,
+        staged: None,
+    };
+    let mut canceled = false;
+    let mut event = crate::menu::StackedOnOther {
+        player: Some(player),
+        player_entity_id: Some(player_entity_id),
+        slot: i,
+        container,
+        container_slot,
+        primary: !right,
+        direction,
+        carried: crate::menu::CarriedAccess(&mut carried),
+        clicked: &mut slot_view,
+        cancellation_result: false,
+    };
+    crate::menu::native_item_stacked_on_other(context, &mut event, &mut canceled);
+    let handled = event.cancellation_result;
+    view.guest.carried = carried;
+    (canceled, handled)
+}
+
+/// `BundleItem.overrideStackedOnOther`: the carried bundle on a slot.
+fn carried_bundle_click(view: &mut View, i: usize, right: bool, rules: &dyn Rules) -> bool {
     use crate::menu::container_items::{can_be_in_bundle, fits_inside_container_items};
     let items = rules.items();
     let context = view.loop_context;
@@ -1325,7 +1388,15 @@ fn bundle_click(view: &mut View, i: usize, right: bool, rules: &dyn Rules) -> bo
         view.guest.carried = Some(carried);
         return true;
     }
-    let Some(mut bundle) = other else {
+    false
+}
+
+/// `BundleItem.overrideOtherStackedOnMe`: a click on a bundle in a slot.
+fn clicked_bundle_click(view: &mut View, i: usize, right: bool, rules: &dyn Rules) -> bool {
+    use crate::menu::container_items::fits_inside_container_items;
+    let items = rules.items();
+    let context = view.loop_context;
+    let Some(mut bundle) = view.get(i) else {
         return false;
     };
     let Some(mut contents) = Contents::of(items, &bundle) else {
@@ -1694,6 +1765,99 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn hosted_slot_set_clamps_staged_container_but_not_player_inventory() {
+        use crate::menu::SlotView;
+        use crate::native_client_hooks::test_hooks;
+
+        test_hooks::install();
+        let context = test_hooks::answering("max_stack_size", "16");
+        let rules = ItemRules(Items::for_tests(Default::default()));
+        let mut chest = [None];
+        let mut view = View {
+            guest: &mut guest(),
+            container: Some(&mut chest),
+            shulker: false,
+            container_limits: Vec::new(),
+            hidden: &[],
+            sounds: Vec::new(),
+            slot_snapshot: Default::default(),
+            loop_context: &context,
+        };
+        for (slot, expected) in [(0, 16), (1, 32)] {
+            let mut hosted = HostedSlotView {
+                view: &mut view,
+                slot,
+                rules: &rules,
+                staged: None,
+            };
+            assert!(hosted.with_staged(&mut |edit| {
+                edit.set(Some(ItemStack::new("minecraft:stone", 32)));
+                assert_eq!(edit.item().unwrap().count, expected);
+                true
+            }));
+            assert_eq!(view.get(slot).unwrap().count, expected);
+        }
+    }
+
+    #[test]
+    fn carried_cancel_false_skips_clicked_bundle_in_local_and_hosted_pickup() {
+        use crate::menu::{Env, Input, Kind, Menu};
+        use crate::native_client_hooks::test_hooks;
+
+        test_hooks::install();
+        let mut items = Items::for_tests(Default::default());
+        Arc::make_mut(&mut items.items).insert(
+            "minecraft:bundle".into(),
+            crate::items::ItemInfo {
+                bundle: true,
+                max_stack: 1,
+                components: vec!["minecraft:bundle_contents".into()],
+                ..Default::default()
+            },
+        );
+        let rules = ItemRules(items);
+        crate::menu::tests::bare_env(|env| {
+            let env = Env {
+                items: rules.items(),
+                ..*env
+            };
+            for cancel in [false, true] {
+                test_hooks::CANCEL_CARRIED.set(cancel);
+                let bundle = Some(ItemStack::new("minecraft:bundle", 1));
+                let stone = Some(ItemStack::new("minecraft:stone", 1));
+                let mut local = Menu::new(Kind::Chest(1));
+                local.load_slot(0, bundle.clone());
+                local.carried = stone.clone();
+                local.click(&env, 0, 0, Input::Pickup).unwrap();
+
+                let mut chest = [bundle.clone()];
+                let mut view = View {
+                    guest: &mut guest(),
+                    container: Some(&mut chest),
+                    shulker: false,
+                    container_limits: Vec::new(),
+                    hidden: &[],
+                    sounds: Vec::new(),
+                    slot_snapshot: Default::default(),
+                    loop_context: env.loop_context,
+                };
+                view.guest.carried = stone.clone();
+                click(&mut view, &mut None, 0, 0, input::PICKUP, &rules);
+                if cancel {
+                    assert_eq!(view.guest.carried, bundle);
+                    assert_eq!(view.get(0), stone);
+                } else {
+                    assert_eq!(view.guest.carried, None);
+                    assert_eq!(contents(&view.get(0)), [("minecraft:stone".into(), 1)]);
+                }
+                assert_eq!(local.carried, view.guest.carried);
+                assert_eq!(local.slot(0), view.get(0).as_ref());
+            }
+            test_hooks::CANCEL_CARRIED.set(false);
+        });
+    }
+
+    #[test]
     fn hosted_slot_view_respects_limits_and_transfers() {
         use crate::menu::SlotView;
         let Some(rules) = rules() else { return };
@@ -2009,14 +2173,14 @@ pub(crate) mod tests {
             refuse: &[0],
             drops: true,
         };
-        bundle_click(&mut view, 0, false, &refused);
+        carried_bundle_click(&mut view, 0, false, &refused);
         assert_eq!(view.get(0).unwrap().count, 8);
         assert_eq!(
             contents(&view.guest.carried),
             [("minecraft:stone".into(), 60)]
         );
         let allowed = ItemRules(items);
-        bundle_click(&mut view, 0, false, &allowed);
+        carried_bundle_click(&mut view, 0, false, &allowed);
         assert_eq!(view.get(0).unwrap().count, 4);
         assert_eq!(
             contents(&view.guest.carried),

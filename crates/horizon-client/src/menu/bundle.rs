@@ -5,22 +5,8 @@ use super::{Env, Menu, tidy};
 use crate::bundle::{Contents, INSERT, INSERT_FAIL, REMOVE_ONE, toggle_selected};
 
 impl Menu {
-    /// The carried stack's `overrideStackedOnOther`, then the clicked
-    /// one's `overrideOtherStackedOnMe`. True when a bundle took the click.
-    pub(super) fn bundle_click(&mut self, env: &Env, s: usize, primary: bool) -> bool {
-        self.touch();
-        let took = self.carried_bundle_click(env, s, primary)
-            || self.clicked_bundle_click(env, s, primary);
-        if took {
-            // broadcastChangesOnContainerMenu: the open menu's
-            // slotsChanged for the player's inventory.
-            self.inventory_slots_changed(env);
-        }
-        took
-    }
-
     /// `BundleItem.overrideStackedOnOther`: the carried bundle on a slot.
-    fn carried_bundle_click(&mut self, env: &Env, s: usize, primary: bool) -> bool {
+    pub(super) fn carried_bundle_click(&mut self, env: &Env, s: usize, primary: bool) -> bool {
         self.touch();
         let Some(mut contents) = self
             .carried
@@ -63,11 +49,12 @@ impl Menu {
         if let Some(carried) = self.state.carried.as_mut() {
             contents.store(carried);
         }
+        self.inventory_slots_changed(env);
         true
     }
 
     /// `BundleItem.overrideOtherStackedOnMe`: a click on a bundle in a slot.
-    fn clicked_bundle_click(&mut self, env: &Env, s: usize, primary: bool) -> bool {
+    pub(super) fn clicked_bundle_click(&mut self, env: &Env, s: usize, primary: bool) -> bool {
         self.touch();
         let Some(mut bundle) = self.slot(s).cloned() else {
             return false;
@@ -109,6 +96,7 @@ impl Menu {
         contents.store(&mut bundle);
         let slot = self.state.slots[s];
         self.state.containers[slot.container][slot.index] = Some(bundle);
+        self.inventory_slots_changed(env);
         true
     }
 }

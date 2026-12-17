@@ -1,0 +1,10 @@
+ids = [
+    "hook:item_stacked_on_other",
+    "method:ItemPart::item_stacked_on_other",
+    "method:item::menu::SlotView::set",
+    "method:item::menu::SlotView::stacking_direction",
+    "handle:StackedOnOther::direction",
+    "type:StackedOnOtherDirection",
+]
+why = "Lets attached `ItemPart`s participate in menu click-stacking alongside global `Hooks::item_stacked_on_other` listeners, following vanilla `AbstractContainerMenu.tryItemClickBehaviourOverride`: global `Event`, then carried item's `ItemPart::item_stacked_on_other` (`CarriedOnOther`), then vanilla carried-bundle handling, then clicked item's `ItemPart::item_stacked_on_other` (`OtherStackedOnMe`), then vanilla clicked-bundle handling. Adds `SlotView::set` to replace the clicked slot's stack directly without running take side effects, and bumps `item_stacked_on_other` to version 3."
+migrate = "Read `StackedOnOther::direction()` to distinguish the global event from the two item overrides. Existing global listeners keep their wire layout. Implementors of `SlotView` provide `stacking_direction` and `set` (direct replacement, distinct from `safe_take`)."

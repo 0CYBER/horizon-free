@@ -24,6 +24,7 @@
 //! | `contract` | `"listen"`, `"cancel"`, `"collect"` or `"replace"`; required |
 //! | `out` | the event field a cancel, collect or replace hook writes; not for `"listen"` |
 //! | `scope`, `key` | a Part method: the kind of Part (`"block"`, `"block_entity"`, `"item"`, `"menu"`, `"fluid"`, `"entity"`) and the hook argument naming what it is attached to |
+//! | `part` | `"item"` on a plain global `cancel` hook: also emits an `ItemPart` method and `dispatch_<name>_part` sharing the hook's `HookId` when the dispatch key varies by phase |
 //! | `answered_by` | `"mod"`: a global replace hook whose output also names the mod that answered, or a global collect hook whose output is `Vec<Answered<T>>`: each mod pushes `T`s into its own empty batch and dispatch names that mod on each entry |
 //! | `owner` | a global listener, or an `answered_by = "mod"` replace hook: the event argument that names the one mod (its `[mod] id`) the hook is called on; every other mod is skipped before the call and never sees the arguments |
 //! | `isolate` | `true` on a global cancel hook: its dispatch runs every listener inside `catch_unwind` — one that unwinds keeps the **requested** outputs (its writes roll back), is skipped by this hook for the session, and no later listener runs on that invocation (arismoko/horizon#2414 ruling) |

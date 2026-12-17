@@ -253,39 +253,84 @@ impl Menu {
         Ok(())
     }
 
-    /// The PICKUP branch of `doClick`: a bundle's override, else the
-    /// plain click, ending with `slot.setChanged()`.
+    fn dispatch_stacked_on_other(
+        &mut self,
+        env: &Env,
+        s: usize,
+        primary: bool,
+        direction: mod_api::StackedOnOtherDirection,
+    ) -> (bool, bool) {
+        let mut canceled = false;
+        let slot = self.state.slots[s];
+        let mut carried = self.state.carried.take();
+        let mut view = MenuSlotView {
+            menu: self,
+            env,
+            slot: s,
+        };
+        let mut event = StackedOnOther {
+            player: env.player,
+            player_entity_id: env.player_entity_id,
+            slot: s,
+            container: slot.container,
+            container_slot: slot.index,
+            primary,
+            direction,
+            carried: CarriedAccess(&mut carried),
+            clicked: &mut view,
+            cancellation_result: false,
+        };
+        native_item_stacked_on_other(env.loop_context, &mut event, &mut canceled);
+        let handled = event.cancellation_result;
+        self.state.carried = carried;
+        (canceled, handled)
+    }
+
+    /// The PICKUP branch of `doClick`: `tryItemClickBehaviourOverride` (global listener,
+    /// carried item part / bundle, clicked item part / bundle), else the plain click,
+    /// ending with `slot.setChanged()`.
     pub(super) fn pickup(&mut self, env: &Env, s: usize, primary: bool) {
         self.touch();
-        let mut canceled = false;
-        let mut handled = false;
-        if crate::native_client_hooks::has_mods() {
-            let slot = self.state.slots[s];
-            let mut carried = self.state.carried.take();
-            let mut view = MenuSlotView {
-                menu: self,
-                env,
-                slot: s,
-            };
-            let mut event = StackedOnOther {
-                player: env.player,
-                player_entity_id: env.player_entity_id,
-                slot: s,
-                container: slot.container,
-                container_slot: slot.index,
-                primary,
-                carried: CarriedAccess(&mut carried),
-                clicked: &mut view,
-                cancellation_result: false,
-            };
-            native_item_stacked_on_other(env.loop_context, &mut event, &mut canceled);
-            handled = event.cancellation_result;
-            self.state.carried = carried;
-        }
-        let handled = if canceled {
-            handled
+        let has_mods = crate::native_client_hooks::has_mods();
+        let (event_canceled, event_handled) = if has_mods {
+            self.dispatch_stacked_on_other(env, s, primary, mod_api::StackedOnOtherDirection::Event)
         } else {
-            self.bundle_click(env, s, primary)
+            (false, false)
+        };
+        let handled = if event_canceled {
+            event_handled
+        } else {
+            let (carried_canceled, carried_handled) = if has_mods && self.state.carried.is_some() {
+                self.dispatch_stacked_on_other(
+                    env,
+                    s,
+                    primary,
+                    mod_api::StackedOnOtherDirection::CarriedOnOther,
+                )
+            } else {
+                (false, false)
+            };
+            if carried_canceled {
+                carried_handled
+            } else if self.carried_bundle_click(env, s, primary) {
+                true
+            } else {
+                let (clicked_canceled, clicked_handled) = if has_mods && self.slot(s).is_some() {
+                    self.dispatch_stacked_on_other(
+                        env,
+                        s,
+                        primary,
+                        mod_api::StackedOnOtherDirection::OtherStackedOnMe,
+                    )
+                } else {
+                    (false, false)
+                };
+                if clicked_canceled {
+                    clicked_handled
+                } else {
+                    self.clicked_bundle_click(env, s, primary)
+                }
+            }
         };
         if !handled {
             self.pickup_inner(env, s, primary);

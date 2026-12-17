@@ -1439,11 +1439,17 @@ start and again after each resource reload, and a server builds one when it star
 mods and again on each `/reload`, so a reload captures fresh settings. A LAN or dedicated server's hub holds the server's
 current one, so its Tab list and chat names, and the clicks of its players, see it too.
 
-`item_stacked_on_other(context, event, canceled)` is NeoForge's `ItemStackedOnOtherEvent`, fired inside a pickup click on
-either side. The event no longer carries a side: `context.side()` says it. `player_name_format(context, username,
-displayname)` and `player_tab_list_name_format(context, player, name, display_name)` format a player's name for chat and
-commands (both sides) and for the Tab list (server). All three are contract version `2`: a mod written for `1` takes the
-context as a new first argument of the `Hooks` method, and reads the side from it instead of `event.side`.
+`item_stacked_on_other(context, event, canceled)` runs on either side of a pickup click. In contract version `3`,
+`event.direction()` identifies the global `Hooks` event (`Event`), the carried item's `ItemPart` (`CarriedOnOther`)
+or the clicked item's `ItemPart` (`OtherStackedOnMe`). The global event runs first. Each part runs before its item's
+vanilla bundle override, carried before clicked. `Flow::Cancel` skips the remaining overrides: set `cancellation_result`
+to `true` to handle the click, or leave it `false` for plain pickup. `clicked.set` replaces the stack without `safe_take`'s
+take effects.
+
+`player_name_format(context, username, displayname)` and `player_tab_list_name_format(context, player, name, display_name)`
+format a player's name for chat and commands (both sides) and for the Tab list (server). Both are contract version `2`.
+Since version `2`, all three hooks take the context as their first argument and read the side from `context.side()`
+instead of `event.side`.
 
 `ingredient_test(context, kind, data, stack, accept)` is the match-time half of a mod's own ingredient kind: it runs when recipe matching tests a concrete stack against the kind, with `accept` already true. `context` is the loop context of the side that matches: the server's for the server's crafting grids, furnaces, stations and recipe tables, the client's for the client's own grid prediction, recipe book and ghost recipes. It fires inside recipe matching, so it takes no `Host` (a deferred call would reorder matching). Matching passes the context explicitly from the game or menu environment that holds it; there is no global. A mod reads an ingredient with `Ingredient::test(host, stack)` (`&dyn Host`, as handle reads do): the game answers with its own loop context, a mod never builds one, and the old `test(stack)` is gone. `Ingredient` is plain data. `ingredient` (load, `DataLoadContext`) and `ingredient_test` stay separate hooks and the load path is unchanged. Contract version `2`: a mod written for `1` takes the context as a new first argument of the `Hooks` method. With no listener the cost is one `listened` branch per test; the context is one pointer, with no allocation. Recipe matching tests every slot change on both sides (per tick for a furnace) and on each click.
 

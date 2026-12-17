@@ -9,6 +9,7 @@ pub trait SlotView {
     fn may_place(&self, stack: &ItemStack) -> bool;
     fn may_pickup(&self) -> bool;
     fn allow_modification(&self) -> bool;
+    fn set(&mut self, stack: Option<ItemStack>);
     fn safe_insert(&mut self, stack: Option<ItemStack>, count: u32) -> Option<ItemStack>;
     fn safe_take(&mut self, count: u32, max: u32) -> Option<ItemStack>;
 }
@@ -32,6 +33,7 @@ pub struct StackedOnOther<'a> {
     pub container: usize,
     pub container_slot: usize,
     pub primary: bool,
+    pub direction: mod_api::StackedOnOtherDirection,
     pub carried: CarriedAccess<'a>,
     pub clicked: &'a mut dyn SlotView,
     pub cancellation_result: bool,

@@ -10,6 +10,8 @@ use horizon_world::native_load_context::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 thread_local! {
+    /// Cancel just the carried item's override, leaving plain pickup enabled.
+    pub(crate) static CANCEL_CARRIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The server-side jumps the installed `living_jump` heard on this thread. Per thread, as the
     /// hooks are process-wide: every other test's mobs jump through them too.
     static JUMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -93,8 +95,10 @@ pub(crate) fn install() {
             menu_still_valid_listens: |menu| matches!(menu, "test:rules" | "minecraft:generic_9x3"),
             blockless_menu_still_valid: |_, _, _, _, _, _| {},
             blockless_menu_still_valid_listens: |_| false,
-            item_stacked_on_other: |context, _, canceled| {
-                *canceled = context.setting("rules_mod", "stack").is_some();
+            item_stacked_on_other: |context, event, canceled| {
+                *canceled = context.setting("rules_mod", "stack").is_some()
+                    || (CANCEL_CARRIED.get()
+                        && event.direction == mod_api::StackedOnOtherDirection::CarriedOnOther);
             },
             living_heal: |context, _, amount, cancel| {
                 if context.setting("rules_mod", "stack").is_some() {
@@ -140,7 +144,7 @@ pub(crate) fn install() {
             farmland_trample: |context, _, _, _, _, cancel| {
                 *cancel = context.setting("rules_mod", "stack").is_some();
             },
-            has_mods: || false,
+            has_mods: || CANCEL_CARRIED.get(),
             player_name_format: |context, _, displayname| {
                 if let Some(value) = context.setting("rules_mod", "stack") {
                     *displayname = crate::text::Text::literal(&value);
@@ -249,7 +253,11 @@ pub(crate) fn install() {
             can_fit_inside_container_items: |context, stack, fits| {
                 item_part(context, "can_fit_inside_container_items", stack, fits);
             },
-            max_stack_size: |_, _, _| {},
+            max_stack_size: |context, _, max| {
+                if let Some(value) = context.setting("item_parts", "max_stack_size") {
+                    *max = value.parse().unwrap();
+                }
+            },
             // Every match is listed, so the matcher's choosing path runs in every test (unless
             // a test turns `NOT_LISTENING` on); the choice stays the first unless a test's
             // `recipe_choice` setting names a recipe.
