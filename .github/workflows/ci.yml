@@ -671,15 +671,29 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
-  # Exercise Windows file handles and ACLs in the cache and directory flushes in the chunk store.
+  # Exercise Windows file handles and ACLs in the cache and directory flushes in the chunk store. The two
+  # packages ran as serial cargo tests on one windows-latest runner (10.33 min in the 2026-12 sample); as
+  # parallel matrix legs each runs its own test on its own runner, and verify reads the job's one result, which
+  # passes only when both legs did. Each leg's Rust cache is a shared-key cache saved only from main's pushes,
+  # as native-clippy's is, so nothing a pull request builds is restored by another; a pull request restores
+  # main's. The legs therefore also run on main's pushes, which save the caches, and never in the merge queue
+  # or a hand-started run. On a pull request verify-scope still selects them.
   verify-windows-wasm-cache:
-    name: verify (Windows Wasm cache)
+    name: verify (Windows Wasm cache, ${{ matrix.leg }})
     needs: verify-scope
-    if: github.event_name == 'pull_request' && needs.verify-scope.outputs.windows_wasm_cache != 'false'
+    if: (github.event_name == 'pull_request' || github.event_name == 'push') && needs.verify-scope.outputs.windows_wasm_cache != 'false'
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: mod-wasm
+            cache-key: windows-mod-wasm-cache
+          - leg: chunk-store
+            cache-key: windows-chunk-store-cache
     defaults:
       run:
         shell: bash
@@ -692,9 +706,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable, 2026-11
         with:
           toolchain: ${{ steps.rust.outputs.version }}-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.cache-key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test the Windows Wasm module cache
+        if: ${{ matrix.leg == 'mod-wasm' }}
         run: cargo test --locked --target x86_64-pc-windows-msvc -p horizon-mod-wasm --lib module_cache
       - name: Test the Windows chunk store
+        if: ${{ matrix.leg == 'chunk-store' }}
         env:
           CARGO_PROFILE_TEST_OPT_LEVEL: "2"
         run: cargo test --locked --target x86_64-pc-windows-msvc -p horizon-chunk-store --features test-support

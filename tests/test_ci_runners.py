@@ -1002,18 +1002,30 @@ class VerifyGateTests(unittest.TestCase):
                                                "MOD_API": "${{ steps.rust.outputs.mod_api }}",
                                                "WINDOWS_WASM_CACHE": "${{ steps.rust.outputs.windows_wasm_cache }}"})
 
-    def test_windows_cache_and_store_tests_run_natively_only_on_selected_pull_requests(self):
+    def test_windows_cache_and_store_tests_run_as_parallel_legs_on_selected_pull_requests_and_pushes(self):
         job = self.jobs[WINDOWS_WASM_JOB]
         self.assertEqual(job["needs"], "verify-scope")
+        # A push (main's own) is what saves each leg's cache; verify-scope still selects the legs on a pull request.
         self.assertEqual(job["if"],
-                         "github.event_name == 'pull_request' && needs.verify-scope.outputs.windows_wasm_cache != 'false'")
+                         "(github.event_name == 'pull_request' || github.event_name == 'push') && "
+                         "needs.verify-scope.outputs.windows_wasm_cache != 'false'")
+        self.assertEqual(job["name"], "verify (Windows Wasm cache, ${{ matrix.leg }})")
         self.assertEqual(job["runs-on"], "windows-latest")
         self.assertEqual(job["permissions"], {"contents": "read"})
-        checkout, version, toolchain, test, store_test = job["steps"]
+        self.assertEqual(job["strategy"], {"fail-fast": False, "matrix": {"include": [
+            {"leg": "mod-wasm", "cache-key": "windows-mod-wasm-cache"},
+            {"leg": "chunk-store", "cache-key": "windows-chunk-store-cache"}]}})
+        checkout, version, toolchain, cache, test, store_test = job["steps"]
         self.assertIs(checkout["with"]["persist-credentials"], False)
         self.assertIn("tools/ci/rust-version", version["run"])
         self.assertEqual(toolchain["with"]["toolchain"], "${{ steps.rust.outputs.version }}-x86_64-pc-windows-msvc")
+        # Each leg restores its own shared-key cache, saved only from main's pushes, as native-clippy's is.
+        self.assertTrue(cache["uses"].startswith("Swatinem/rust-cache@"), cache["uses"])
+        self.assertEqual(cache["with"], {"shared-key": "${{ matrix.cache-key }}",
+                                         "save-if": "${{ github.ref == 'refs/heads/main' }}"})
+        self.assertEqual(test["if"], "${{ matrix.leg == 'mod-wasm' }}")
         self.assertEqual(test["run"], "cargo test --locked --target x86_64-pc-windows-msvc -p horizon-mod-wasm --lib module_cache")
+        self.assertEqual(store_test["if"], "${{ matrix.leg == 'chunk-store' }}")
         self.assertEqual(store_test["env"]["CARGO_PROFILE_TEST_OPT_LEVEL"], "2")
         self.assertEqual(store_test["run"], "cargo test --locked --target x86_64-pc-windows-msvc -p horizon-chunk-store --features test-support")
 
