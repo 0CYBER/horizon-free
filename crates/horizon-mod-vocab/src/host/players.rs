@@ -1972,6 +1972,39 @@ pub trait PlayersBackendMut {
         pos: [i32; 3],
         into_inventory: bool,
     ) -> bool;
+    /// Side: server.
+    /// Whether breaking the block at `pos` as this player would be stopped without changing the
+    /// level (`CommonHooks.fireBlockBreak`, asked where `ServerPlayerGameMode.destroyBlock` asks
+    /// it). Runs the player's break checks (a held item's `can_destroy_block`,
+    /// `blockActionRestricted` — spectator or adventure without a matching tool — and game master
+    /// blocks without the permission) and then `break_block` listeners as this player, without
+    /// removing the block or wearing the tool. Answers `Some(true)` when a check refuses the break
+    /// or a `break_block` listener cancels it, and `Some(false)` when it would proceed. A held
+    /// debug stick answers `Some(true)` as in vanilla (`DebugStickItem.canDestroyBlock`), without
+    /// selecting a property on the held stack. Shares the nesting limit of `destroy_block` (eight breaks or
+    /// asks inside one another on the server thread): a listener that asks again at the limit is
+    /// refused (`Some(true)`). None for a stale handle, a player who isn't here, is dead or is in
+    /// another level than the one in place, an unloaded block, and on a client.
+    #[access(WorldOnly)]
+    fn player_break_canceled(&mut self, player: PlayerRef, pos: [i32; 3]) -> Option<bool>;
+    /// Side: server.
+    /// Whether an `entity_place` listener would cancel this player placing `state` at `pos`
+    /// against the block at `pos` shifted by `face`'s opposite (`EventHooks.onBlockPlace`). Posts
+    /// `entity_place` as a single placement by this player of `state` at `pos` against that
+    /// neighbour, and answers `Some(true)` when a listener cancels it and `Some(false)` otherwise.
+    /// Nothing is placed and no game placement rule is checked (use `may_use_item_at` for the
+    /// game's own rule). Shares the nesting limit of `destroy_block` (eight breaks or asks inside
+    /// one another on the server thread): a listener that asks again at the limit is refused
+    /// (`Some(true)`). None for a stale handle, a player who isn't here, is dead or is in another
+    /// level than the one in place, an unloaded block, an unknown state, and on a client.
+    #[access(WorldOnly)]
+    fn player_place_canceled(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        face: BlockFace,
+        state: BlockState,
+    ) -> Option<bool>;
     /// Side: both.
     /// Simulate one client movement tick for this server player or fake player without
     /// changing it. Refuses stale, absent, dead, spectator or riding players and invalid

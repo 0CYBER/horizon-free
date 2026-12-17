@@ -3723,6 +3723,18 @@ impl Game<'_> {
         self.fire_break_block(pos, state, canceled, exp_to_drop);
         *exp_to_drop = exp_to_drop.or(initial);
     }
+    /// `break_block` listeners only, for `PlayerRef::break_canceled`: skips
+    /// `prepare_part_break_experience` so a veto ask neither fires scoped `exp_drop`
+    /// listeners nor advances `level.world.random` on uniform/spawner XP blocks.
+    pub(in crate::game) fn native_break_block_veto(
+        &mut self,
+        pos: [i32; 3],
+        state: BlockStateId,
+        canceled: &mut bool,
+    ) {
+        let mut exp_to_drop = None;
+        self.fire_break_block(pos, state, canceled, &mut exp_to_drop);
+    }
     /// A player right clicks a block (NeoForge's
     /// `PlayerInteractEvent.RightClickBlock`): once per hand, where
     /// `useItemOn` starts, on the clicking client and on the server (`click`

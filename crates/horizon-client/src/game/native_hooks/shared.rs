@@ -2933,7 +2933,7 @@ impl Game<'_> {
     }
     /// Whether a mod canceled the block the player's `ctx` would place
     /// (`entity_place`): nothing is previewed unless a mod listens.
-    pub(super) fn player_place_canceled(&mut self, ctx: &PlaceContext) -> bool {
+    pub(super) fn player_placement_canceled(&mut self, ctx: &PlaceContext) -> bool {
         if !mod_api::__private::listened(mod_api::HookId::EntityPlace) {
             return false;
         }

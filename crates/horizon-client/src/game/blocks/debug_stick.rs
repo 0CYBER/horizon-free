@@ -47,12 +47,16 @@ impl Game<'_> {
     }
 
     /// `DebugStickItem.canDestroyBlock`: a left click selects the next
-    /// property and never destroys the block.
-    pub(super) fn debug_stick_can_destroy(&mut self, pos: [i32; 3]) -> Result<bool> {
+    /// property and never destroys the block. With `apply` false (a mod's
+    /// break veto ask) the refusal is answered without selecting a property
+    /// or sending its feedback, so the held stack is unchanged.
+    pub(super) fn debug_stick_can_destroy(&mut self, pos: [i32; 3], apply: bool) -> Result<bool> {
         if !self.held().is_some_and(is_debug_stick) {
             return Ok(true);
         }
-        let _ = self.debug_stick_interact(pos, false)?;
+        if apply {
+            let _ = self.debug_stick_interact(pos, false)?;
+        }
         Ok(false)
     }
 

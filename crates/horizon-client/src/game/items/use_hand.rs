@@ -652,7 +652,7 @@ impl Game<'_> {
             item: stack.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
-        let outcome = if self.player_place_canceled(&ctx) {
+        let outcome = if self.player_placement_canceled(&ctx) {
             PlaceOutcome::Failed
         } else {
             self.sculk_prepare();

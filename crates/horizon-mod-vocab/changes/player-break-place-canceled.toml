@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::break_canceled", "handle:PlayerRef::place_canceled"]
+why = "Lets server mods ask whether breaking or placing a block as a player would be vetoed by game checks or break_block / entity_place listeners without changing the level or inventories."
+migrate = "Additive methods on PlayerRef; no existing callers need changes."
