@@ -108,13 +108,13 @@ BannerBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTra
 BannerBlock.mirror	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::mirror	mirror through the state transform table
 BaseCoralPlantTypeBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	waterlogged when the clicked cell is full water
 BaseCoralPlantTypeBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	goes to air when it cannot survive below
-BaseCoralPlantTypeBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	needs a sturdy top face below
+BaseCoralPlantTypeBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	needs a sturdy top face below
 BaseCoralPlantTypeBlock.getFluidState	skip:other		waterlogged water comes from the block state in the generic fluid code
 BaseFireBlock.inPortalDimension	inline	crates/horizon-world/src/level/portal.rs::Sim::fire_can_be_placed_at	the Overworld or Nether check is inside fire_can_be_placed_at
 BaseFireBlock.playerWillDestroy	port	crates/horizon-world/src/level/hooks.rs::Sim::player_destroy	fire broken by a player emits level event 1009
 BaseFireBlock.isPortal	inline	crates/horizon-world/src/level/portal.rs::Sim::fire_can_be_placed_at	the portal frame check and axis pick are inside fire_can_be_placed_at
 BasePressurePlateBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	goes to air when it cannot survive below
-BasePressurePlateBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	rigid block or centre support below
+BasePressurePlateBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	rigid block or centre support below
 BasePressurePlateBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	re-checks the pressed signal on the scheduled tick
 BasePressurePlateBlock.entityInside	port	crates/horizon-world/src/level/hooks.rs::Sim::entity_inside	an entity pressing an unpowered plate runs the pressed check
 BasePressurePlateBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	a powered plate removed updates its neighbours

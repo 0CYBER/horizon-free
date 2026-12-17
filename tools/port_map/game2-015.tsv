@@ -96,8 +96,8 @@ SculkVeinBlock.SculkVeinSpreaderConfig.stateCanBeReplaced	port	crates/horizon-wo
 SelectableSlotContainer.getRelativeHitCoordinatesForBlockFace	inline	crates/horizon-world/src/level/interact.rs::hit_slot	face coordinates of the click, folded into hit_slot
 SelectableSlotContainer.getSection	inline	crates/horizon-world/src/level/interact.rs::hit_slot	section clamp folded into hit_slot
 SeaPickleBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	adds a pickle to a same block; waterlogged from the clicked fluid
-SeaPickleBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Sim::may_place_on
-SeaPickleBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	sea pickle arm, checks the block below
+SeaPickleBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Signals::may_place_on
+SeaPickleBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	sea pickle arm, checks the block below
 SeaPickleBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SeaPickleBlock.canBeReplaced	port	crates/horizon-world/src/level/place.rs::Sim::can_be_replaced	a pickle is replaceable when stacking one more
 SeaPickleBlock.getShape	skip:data		per-state shape table from the vanilla data

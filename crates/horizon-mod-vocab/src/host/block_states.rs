@@ -417,4 +417,21 @@ pub trait BlockStatesBackend {
     /// or while an `enchant_power_bonus` provider is active.
     #[access(Metadata)]
     fn block_state_enchant_power_bonus(&self, state: BlockState) -> Option<f32>;
+    /// Side: server.
+    /// Whether `state` would survive at `pos` (`BlockState.canSurvive(level, pos)`),
+    /// using the same gameplay support, light (sky and block) and `BlockPart`
+    /// (`can_survive`, `can_sustain_plant`, `may_place_on`, `fire_odds`) rules as
+    /// placement and shape updates. Read-only: changes nothing and loads no chunks.
+    /// Reads active and parked server levels. Returns `Err(LevelReadError::Stale)`
+    /// for a stale or closed level handle, and `Err(LevelReadError::Unavailable)` on
+    /// a client, for an unloaded or out-of-height position, an unloaded dependency,
+    /// an unknown state, or when recursion prevents a complete Part evaluation.
+    #[access(WorldOnly)]
+    #[game_method(level_can_survive_read)]
+    fn level_can_survive(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+    ) -> Result<bool, LevelReadError>;
 }

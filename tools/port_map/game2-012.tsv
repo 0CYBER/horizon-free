@@ -4,7 +4,7 @@ BellBlock.isProperHit	inline	crates/horizon-world/src/level/redstone.rs::Sim::be
 BellBlock.getVoxelShape	skip:data		Shape precomputed from the extracted block shapes (level/data.rs).
 BellBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Class::Bell arm picks attachment and facing.
 BellBlock.onExplosionHit	port	crates/horizon-client/src/game/interface/wind.rs::Game::wind_trigger_block	the bell has its own arm: attemptToRing with no direction, so it rings toward its facing, powered or not; the other trigger blocks take the Up-face use. TNT does not reach this (canTriggerBlocks is false).
-BellBlock.getConnectedDirection	port	crates/horizon-world/src/level/survive.rs::Sim::bell_connected_direction	Same floor/ceiling/wall mapping.
+BellBlock.getConnectedDirection	port	crates/horizon-world/src/level/survive.rs::Signals::bell_connected_direction	Same floor/ceiling/wall mapping.
 BellBlock.createBlockStateDefinition	skip:data		Block state properties come from extracted data.
 BellBlock.rotate	skip:data		Rotation is a precomputed table from extracted data (worldgen/structure.rs rotate).
 BigDripleafBlock.makeShapes	skip:data		Shape precomputed from the extracted block shapes (level/data.rs).
@@ -57,7 +57,7 @@ ButtonBlock.updateNeighbours	port	crates/horizon-world/src/level/redstone.rs::Si
 ButtonBlock.createBlockStateDefinition	skip:data		Block state properties come from extracted data.
 CactusBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::cactus_random_tick	Growth, cactus flower chance and reset at age 15.
 CactusBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Class::Cactus arm schedules a 1-tick survival check.
-CactusBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Solid or lava side neighbours block it; needs cactus or support tag below and no liquid above.
+CactusBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Solid or lava side neighbours block it; needs cactus or support tag below and no liquid above.
 CampfireBlock.entityInside	inline	crates/horizon-client/src/motion.rs::PlayerInside::entity_inside	lit campfire 1.0, soul campfire 2.0 through environment_hurt's campfire source; the mob walk's MobInside::entity_inside (mobs/ai.rs) does the same for mobs
 CampfireBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Waterlogged, lit, signal fire from hay below, facing from the player.
 CampfireBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Waterlogged tick and signal fire from the block below.
@@ -107,13 +107,13 @@ ChorusFlowerBlock.placeGrownFlower	inline	crates/horizon-world/src/level/tick.rs
 ChorusFlowerBlock.placeDeadFlower	inline	crates/horizon-world/src/level/tick.rs::Sim::chorus_flower_random_tick	Sets age 5 and level event 1034 inside the random tick.
 ChorusFlowerBlock.allNeighborsEmpty	inline	crates/horizon-world/src/level/tick.rs::Sim::chorus_flower_random_tick	The all_empty check of the random tick; the worldgen copy is ChorusPlantFeature::neighbors_empty.
 ChorusFlowerBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Class::ChorusFlower arm schedules a survival check when the side or below changes.
-ChorusFlowerBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Needs a chorus plant or support tag below, or a single plant neighbour in the air.
+ChorusFlowerBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Needs a chorus plant or support tag below, or a single plant neighbour in the air.
 ChorusFlowerBlock.generatePlant	port	crates/horizon-world/src/worldgen/chorus_plant.rs::ChorusPlantFeature::place	Connects the base plant and grows the tree.
 ChorusFlowerBlock.growTreeRecursive	port	crates/horizon-world/src/worldgen/chorus_plant.rs::ChorusPlantFeature::grow	Random height, stems and flowers at the tips.
 ChorusFlowerBlock.onProjectileHit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_breaks_block	an impact projectile breaks and drops the flower under the mayBreak rules
 ChorusPlantBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Class::ChorusPlant arm updates the side connection and schedules the survival check.
 ChorusPlantBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	Destroys the plant when it cannot survive.
-ChorusPlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Plant or support tag below, or a plant neighbour with support under it.
+ChorusPlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Plant or support tag below, or a plant neighbour with support under it.
 ChorusPlantBlock.createBlockStateDefinition	skip:data		Block state properties come from extracted data.
 CommandBlock.neighborChanged	port	crates/horizon-client/src/game/administration/command_blocks.rs::set_powered	Stores the redstone power and marks the condition when it turns on.
 CommandBlock.getAnalogOutputSignal	port	crates/horizon-client/src/game/administration/command_blocks.rs::analog_signal	Success count of the command block.

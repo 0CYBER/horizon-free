@@ -30,7 +30,7 @@ CreakingHeartBlock.createBlockStateDefinition	skip:data		axis, creaking_heart_st
 CreakingHeartBlock.tryAwardExperience	inline	crates/horizon-client/src/game/mobs/creaking.rs::Game::creaking_heart_broken	natural heart drops 20-24 xp orbs when broken by a player outside creative and spectator
 CreakingHeartBlock.getAnalogOutputSignal	port	crates/horizon-client/src/mobs/creaking_heart.rs::output_signal	gap: minor: distance-based signal, no explicit uprooted check; a heart with no creaking or protector gives 0
 CropBlock.growCrops	inline	crates/horizon-world/src/level/bonemeal.rs::Sim::perform_bonemeal	crop arm adds the bonemeal age increase capped at max age and sets the state
-CropBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Crop arm: raw light of at least 8 and the supports_crops ground check
+CropBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Crop arm: raw light of at least 8 and the supports_crops ground check
 CropBlock.entityInside	port	crates/horizon-client/src/mobs/ravager.rs::ai_step	ticked in #3516; `CropBlock.entityInside` is cited at crates/horizon-client/src/mobs/ravager.rs:134 (in a comment, so `where` names the enclosing fn)
 DaylightDetectorBlock.useWithoutItem	port	crates/horizon-world/src/level/interact.rs::Sim::use_without_item	DaylightDetector arm checks mayBuild, cycles inverted, sends block change and updates the signal
 DaylightDetectorBlock.getTicker	port	crates/horizon-world/src/level/mod.rs::Behaviours::tick_daylight_detector	only where the dimension type has sky light (`dimension_type().height.has_skylight`: neither the Nether nor the End), then every 20 game ticks
@@ -52,7 +52,7 @@ DetectorRailBlock.getSearchBB	inline	crates/horizon-world/src/level/rails.rs::Si
 DetectorRailBlock.rotate	skip:data		rail shape rotation comes from the exported BlockState rotate table (worldgen/structure.rs)
 DetectorRailBlock.mirror	skip:data		rail shape mirror comes from the exported BlockState mirror table (worldgen/structure.rs)
 DetectorRailBlock.createBlockStateDefinition	skip:data		shape, powered and waterlogged properties come from the block state tables
-DiodeBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Diode arm: the block below must be a rigid sturdy face
+DiodeBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Diode arm: the block below must be a rigid sturdy face
 DiodeBlock.getInputSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::diode_input_signal	input from the facing target, wire power, comparator analog and conductor cases
 DiodeBlock.getAlternateSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::diode_alternate_signal	maximum of the two side control inputs
 DiodeBlock.ownSignal	skip:data		the output while powered comes from the per-state weak signal facts (state_signal default arm)
@@ -71,7 +71,7 @@ DoorBlock.playerWillDestroy	port	crates/horizon-world/src/level/hooks.rs::Sim::p
 DoorBlock.isPathfindable	skip:data		path types come from the per-state path data (mobs/path.rs)
 DoorBlock.setPlacedBy	port	crates/horizon-world/src/level/place.rs::Sim::set_placed_by	Door branch places the upper half
 DoorBlock.neighborChanged	port	crates/horizon-world/src/level/redstone.rs::Sim::door_neighbor_changed	redstone power toggles the door open and plays the sound
-DoorBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Door arm: lower half needs a sturdy face below, upper half needs the same door below
+DoorBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Door arm: lower half needs a sturdy face below, upper half needs the same door below
 DoorBlock.playSound	port	crates/horizon-world/src/level/redstone.rs::Sim::door_sound	open or close sound from the block set type with a random pitch
 DoorBlock.rotate	skip:data		rotation results come from the exported BlockState rotate table (worldgen/structure.rs)
 DoorBlock.mirror	skip:data		mirror results come from the exported BlockState mirror table (worldgen/structure.rs)
@@ -80,7 +80,7 @@ DoorBlock.createBlockStateDefinition	skip:data		half, facing, open, hinge and po
 DoublePlantBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	DoublePlant arm: the partner half follows, and the lower half breaks when unsupported
 DoublePlantBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	DoublePlant arm: needs room below the build limit and a replaceable block above
 DoublePlantBlock.setPlacedBy	port	crates/horizon-world/src/level/place.rs::Sim::set_placed_by	DoublePlant branch places the upper half, waterlogged from its own spot
-DoublePlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	DoublePlant arm: upper half needs the lower half of the same block below
+DoublePlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	DoublePlant arm: upper half needs the lower half of the same block below
 DoublePlantBlock.copyWaterloggedFrom	inline	crates/horizon-world/src/level/place.rs::Sim::set_placed_by	upper half waterlogged from the water at its spot, inline in set_placed_by
 DoublePlantBlock.playerWillDestroy	port	crates/horizon-world/src/level/hooks.rs::Sim::player_destroy	gap: minor: only the creative bottom-half removal is read here, the drop branch is not
 DoublePlantBlock.preventDropFromBottomPart	inline	crates/horizon-world/src/level/hooks.rs::Sim::player_destroy	bottom half removed without drops on a creative break of the upper half
@@ -98,12 +98,12 @@ EndPortalFrameBlock.rotate	skip:data		rotation results come from the exported Bl
 EndPortalFrameBlock.createBlockStateDefinition	skip:data		facing and eye properties come from the block state tables
 EntityBlock.getListener	inline	crates/horizon-client/src/game/blocks/sculk.rs::Game::post_game_event	gap: minor: listeners within reach are found in post_game_event, which reads only the sculk listener tables
 EyeblossomBlock.randomTick	port	crates/horizon-world/src/level/timeline.rs::Sim::eyeblossom_tick	random tick runs tryChangingState and picks the long switch sound
-FaceAttachedHorizontalDirectionalBlock.canAttach	inline	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	the sturdy-face test on the attached side is inline in the FaceAttached arm
+FaceAttachedHorizontalDirectionalBlock.canAttach	inline	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	the sturdy-face test on the attached side is inline in the FaceAttached arm
 FaceAttachedHorizontalDirectionalBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	FaceAttached arm: tries the nearest looking directions and keeps the first that survives
 FaceAttachedHorizontalDirectionalBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	FaceAttached arm: breaks when the attached side is no longer sturdy
 FallingBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	FallingBlock arm schedules the falling tick (2, or 5 for dragon egg) then the default shape
 FarmlandBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Farmland arm schedules a 1-tick check when the block above changes and farmland cannot survive
-FarmlandBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Farmland arm: survives when the block above is not solid or maintains farmland
+FarmlandBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Farmland arm: survives when the block above is not solid or maintains farmland
 FarmlandBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Farmland arm: the base block when farmland cannot survive at the spot
 FarmlandBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	Farmland arm turns the block to its base when it cannot survive
 FarmlandBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::farmland_random_tick	moisture falls or rises with water in reach and rain above, else turns to base
@@ -116,9 +116,9 @@ FenceBlock.createBlockStateDefinition	skip:data		north, east, south, west and wa
 FireBlock.makeShapes	skip:data		the per-age and per-side outline shapes come from the per-state shape table
 FireBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Fire arm: keeps the fire with its age when it can survive, else air
 FireBlock.getStateForPlacement	port	crates/horizon-world/src/level/shapes.rs::Sim::fire_state_for	fire state from the sides that can catch fire, or the plain fire when the spot below is sturdy
-FireBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Fire arm: a sturdy block below or a valid fire location
+FireBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Fire arm: a sturdy block below or a valid fire location
 FireBlock.isNearRain	port	crates/horizon-world/src/level/tick.rs::Sim::fire_near_rain	rain at the spot or on one of its four sides
-FireBlock.getBurnOdds	port	crates/horizon-world/src/level/survive.rs::Sim::burn_odds	waterlogged blocks never burn, else the burn odds table
+FireBlock.getBurnOdds	port	crates/horizon-world/src/level/survive.rs::Signals::burn_odds	waterlogged blocks never burn, else the burn odds table
 FireBlock.checkBurnOut	port	crates/horizon-world/src/level/tick.rs::Sim::fire_check_burn_out	burn-out roll that either ages the fire or removes the block
 FireBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_place	Fire arm: base fire placement, then the fire tick scheduled at 30 plus a random 0 to 9
 FireBlock.createBlockStateDefinition	skip:data		age and the per-side properties come from the block state tables
@@ -130,7 +130,7 @@ FlowerPotBlock.getCloneItemStack	port	crates/horizon-client/src/game/blocks/bloc
 FlowerPotBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	FlowerPot arm: breaks when the block under it stops supporting it
 GrassBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	grass arm: air above and inside build height
 GrassBlock.stopBonemealSpread	inline	crates/horizon-world/src/level/bonemeal.rs::Sim::grass_bonemeal	the per-step stop test (grass below, full collision at the spot) is inline in the attempt loop
-GrowingPlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	GrowingPlant arm: attached to a supporting face, a body or a head on the growth side
+GrowingPlantBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	GrowingPlant arm: attached to a supporting face, a body or a head on the growth side
 GrowingPlantBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	GrowingPlant is in the tick list that breaks the plant when it cannot survive
 GrowingPlantBodyBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	GrowingPlantBody arm: 1-tick survival check, and a random-age head replaces the body when the growth side opens
 GrowingPlantBodyBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	PlantBody arm: finds the head and checks its growth spot
@@ -141,7 +141,7 @@ GrowingPlantHeadBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Si
 GrowingPlantHeadBlock.isMaxAge	skip:other		other: an AGE == 25 predicate that no pinned game code calls for plant heads (only crop, loot and villager code use isMaxAge)
 GrowingPlantHeadBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	GrowingPlantHead arm: 1-tick survival check, and turns to body when the head or body sits on the growth side
 GrowingPlantHeadBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	PlantHead arm: the growth spot is free and inside build height
-HangingMossBlock.canStayAtPosition	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	HangingMoss arm: attaches above to a multiface or to another moss
+HangingMossBlock.canStayAtPosition	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	HangingMoss arm: attaches above to a multiface or to another moss
 HangingMossBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	HangingMoss arm: 1-tick check when unattached, and the tip follows the block below
 HangingMossBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	HangingMoss arm breaks the moss when it cannot stay
 HangingMossBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	HangingMoss arm: air below the tip inside build height

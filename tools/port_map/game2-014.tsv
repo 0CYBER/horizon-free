@@ -80,7 +80,7 @@ Mirror.mirror	inline	crates/horizon-world/src/worldgen/structure/processor.rs::t
 Mirror.getRotation	inline	crates/horizon-world/src/worldgen/structure/processor.rs::turn_facing_3d	the rotation that an axis-flipped facing implies is applied after rotating first in turn_facing_3d / turn_facing_2d; for a block state it is already in the exported mirror table
 MossyCarpetBlock.makeShapes	skip:data	-	collision and outline shapes are precomputed from the data
 MossyCarpetBlock.getCollisionShape	skip:data	-	collision shape per state comes from the data table
-MossyCarpetBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	base needs a non-air block below; a topper needs a moss carpet below
+MossyCarpetBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	base needs a non-air block below; a topper needs a moss carpet below
 MossyCarpetBlock.hasFaces	port	crates/horizon-world/src/level/shapes.rs::Sim::mossy_carpet_has_faces
 MossyCarpetBlock.placeAt	port	crates/horizon-world/src/block_placement.rs::BlockPlacement::topper	carpet and topper placement for worldgen; the topper rule is shared
 MossyCarpetBlock.setPlacedBy	port	crates/horizon-world/src/level/place.rs::Sim::set_placed_by	gap: minor: the topper is placed above a new carpet; the placed-carpet update path is the same
@@ -94,13 +94,13 @@ MultifaceBlock.makeShapes	skip:data	-	collision and outline shapes are precomput
 MultifaceBlock.createBlockStateDefinition	skip:data	-	state properties come from the data tables
 MultifaceBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	removes a face that lost its neighbour, air when none left
 MultifaceBlock.getFluidState	port	crates/horizon-world/src/level/update.rs::Sim::fluid_at	waterlogged fluid from block data
-MultifaceBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	every face needs an attachable neighbour
+MultifaceBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	every face needs an attachable neighbour
 MultifaceBlock.canBeReplaced	port	crates/horizon-world/src/level/place.rs::Sim::can_be_replaced	replaceable by the same item only with a vacant face
 MultifaceBlock.isValidStateForPlacement	port	crates/horizon-world/src/level/sculk.rs::Sim::sculk_valid_for_placement	gap: minor: sculk vein form only; the supported-face check is not repeated
 MultifaceBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	face properties through the rotate table
 MultifaceBlock.mirror	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::mirror	face properties through the mirror table
 MultifaceBlock.mapDirections	inline	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	face property permutation is folded into the rotate table
-MultifaceBlock.hasFace	port	crates/horizon-world/src/level/survive.rs::Sim::multiface_has_face
+MultifaceBlock.hasFace	port	crates/horizon-world/src/level/survive.rs::Signals::multiface_has_face
 MultifaceBlock.removeFace	port	crates/horizon-world/src/level/sculk.rs::Sim::vein_with_face	gap: minor: clears the face only; the air result when no face is left is not here
 MultifaceBlock.getDefaultMultifaceState	skip:data	-	default state comes from the data tables
 MultifaceBlock.hasAnyFace	port	crates/horizon-world/src/level/sculk.rs::Sim::available_faces	the caller tests the list for emptiness
@@ -129,16 +129,16 @@ NoteBlock.createBlockStateDefinition	skip:data	-	state properties come from the 
 PathBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	pushes entities up when the path would not survive
 PathBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	schedules a tick when the block above changes
 PathBlock.turnToBaseBlock	port	crates/horizon-world/src/level/tick.rs::Sim::turn_to_base_block
-PathBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	solid block above turns the path back to dirt
+PathBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	solid block above turns the path back to dirt
 PitcherCropBlock.makeShapes	skip:data	-	collision and outline shapes are precomputed from the data
 PitcherCropBlock.getCollisionShape	skip:data	-	collision shape per state comes from the data table
 PitcherCropBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
-PitcherCropBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+PitcherCropBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 PitcherCropBlock.createBlockStateDefinition	skip:data	-	state properties come from the data tables
 PitcherCropBlock.entityInside	port	crates/horizon-client/src/mobs/ravager.rs::ai_step	ticked in #3516; `PitcherCropBlock.entityInside` is cited at crates/horizon-client/src/mobs/ravager.rs:136 (in a comment, so `where` names the enclosing fn)
 PitcherCropBlock.isRandomlyTicking	inline	crates/horizon-world/src/level/tick.rs::Sim::random_tick_block	the lower half and not max age test gates the pitcher arm
 PitcherCropBlock.canGrowInto	port	crates/horizon-world/src/level/bonemeal.rs::Sim::pitcher_can_grow
-PitcherCropBlock.isLower	inline	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	lower-half test used by the survival check
+PitcherCropBlock.isLower	inline	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	lower-half test used by the survival check
 PitcherCropBlock.isMaxAge	port	crates/horizon-world/src/level/bonemeal.rs::Sim::crop_max_age
 PitcherCropBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/bonemeal.rs::Sim::bonemeal_valid	pitcher arm
 PitcherCropBlock.performBonemeal	port	crates/horizon-world/src/level/bonemeal.rs::Sim::perform_bonemeal	pitcher growth

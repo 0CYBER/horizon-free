@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::can_survive"]
+why = "Adds LevelRef::can_survive so mods can query read-only whether a candidate block state would survive at a position using gameplay's support, sky/block light, and BlockPart rules, distinguishing unavailable reads from a negative answer."
+migrate = "Nothing to change: additive."

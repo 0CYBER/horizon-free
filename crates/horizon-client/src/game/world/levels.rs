@@ -140,7 +140,7 @@ pub(super) struct Parked {
     pub(super) streaming: Streaming,
     locator: Option<Arc<VanillaTerrain>>,
     save: Arc<SaveDir>,
-    block_ticks: Ticks,
+    pub(super) block_ticks: Ticks,
     tick_chunks: TickChunkMembership,
     tickets: ChunkTickets,
     random_tick_sections: RandomTickSections,

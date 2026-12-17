@@ -4,14 +4,14 @@ RootedDirtBlock.isValidBonemealTarget	port	crates/horizon-world/src/level/boneme
 RotatedPillarBlock.rotatePillar	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	axis swap is in the rotate table
 SandBlock.animateTick	port	crates/horizon-client/src/animate_tick.rs::block_animate_tick	desert sand ambient sound
 SeagrassBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
-SeagrassBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Sim::may_place_on
+SeagrassBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Signals::may_place_on
 SeagrassBlock.performBonemeal	port	crates/horizon-world/src/level/bonemeal.rs::Sim::perform_bonemeal
 SeagrassBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SegmentableBlock.canBeReplaced	port	crates/horizon-world/src/level/place.rs::Sim::can_be_replaced	leaf litter and flower bed segments
 SegmentableBlock.getShapeCalculator	port	crates/horizon-world/src/interaction_shapes.rs::InteractionShapes::shape	shape per state from the table
 SegmentableBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 ShelfMushroomBlock.bounceOn	port	crates/horizon-world/src/block_landing.rs::BlockLandingRegistry::fall_on	shelf bounce flag of the landing rule
-ShelfMushroomBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+ShelfMushroomBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 ShelfMushroomBlock.createBlockStateDefinition	skip:data		states come from the generated block state table
 ShelfMushroomBlock.getShape	port	crates/horizon-world/src/interaction_shapes.rs::InteractionShapes::shape	shape per state from the table
 ShelfMushroomBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
@@ -34,11 +34,11 @@ SlabBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim
 SlabBlock.isPathfindable	skip:data		per-state path type is exported state data (StateData.path)
 SlabBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SlimeBlock.fallOn	port	crates/horizon-world/src/block_landing.rs::BlockLandingRegistry::fall_on	slime landing rule
-SmallDripleafBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+SmallDripleafBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 SmallDripleafBlock.createBlockStateDefinition	skip:data		states come from the generated block state table
 SmallDripleafBlock.getFluidState	port	crates/horizon-world/src/fluid.rs::FluidStateTable::get
 SmallDripleafBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
-SmallDripleafBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Sim::may_place_on
+SmallDripleafBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Signals::may_place_on
 SmallDripleafBlock.performBonemeal	port	crates/horizon-world/src/level/bonemeal.rs::Sim::perform_bonemeal
 SmallDripleafBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 SmallDripleafBlock.setPlacedBy	port	crates/horizon-world/src/level/place.rs::Sim::set_placed_by
@@ -51,7 +51,7 @@ SnowyBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Si
 SnowyBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SoulFireBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SporeBlossomBlock.animateTick	port	crates/horizon-client/src/animate_tick.rs::block_animate_tick
-SporeBlossomBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+SporeBlossomBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 SporeBlossomBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SpreadingSnowyBlock.canPropagate	inline	crates/horizon-world/src/level/tick.rs::Sim::spreading_snowy_tick	spread test folded into the tick
 SpreadingSnowyBlock.canStayAlive	inline	crates/horizon-world/src/level/tick.rs::Sim::spreading_snowy_tick	survival test folded into the tick
@@ -72,9 +72,9 @@ SugarCaneBlock.randomTick	port	crates/horizon-world/src/level/tick.rs::Sim::rand
 SugarCaneBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block
 SugarCaneBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 SuspiciousEffectHolder.tryGet	port	crates/horizon-items/src/flowers.rs::stew_effect	the item's block is looked up in the flower table
-TallSeagrassBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+TallSeagrassBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 TallSeagrassBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
-TallSeagrassBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Sim::may_place_on
+TallSeagrassBlock.mayPlaceOn	port	crates/horizon-world/src/level/survive.rs::Signals::may_place_on
 TestBlock	skip:debug		game-test tooling: an operator's test block runs a structure when triggered and Horizon keeps only its block entity NBT
 TestInstanceBlock	skip:debug		game-test tooling: the instance block runs and exports a test structure; Horizon keeps its NBT
 TintedParticleLeavesBlock.spawnFallingLeavesParticle	port	crates/horizon-client/src/animate_tick.rs::block_animate_tick	falling tinted leaf particle
@@ -92,7 +92,7 @@ TrapDoorBlock.toggle	inline	crates/horizon-world/src/level/interact.rs::Sim::use
 TrapDoorBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 TrapDoorBlock.useWithoutItem	port	crates/horizon-world/src/level/interact.rs::Sim::use_without_item
 TrappedChestBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal
-WallBannerBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+WallBannerBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 WallBannerBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 WallBannerBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 WallBannerBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
@@ -105,7 +105,7 @@ WallHangingSignBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs:
 WallHangingSignBlock.shouldTryToChainAnotherHangingSign	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::chains_hanging_sign	chains_hanging_sign checks the hanging-sign item, the free (editable-edge) side, and sign_can_execute_click_commands before chaining
 WallHangingSignBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 WallHangingSignBlock.useItemOn	port	crates/horizon-client/src/game/interface/sign_edit.rs::Game::chains_hanging_sign	Game-side chaining gate (chains_hanging_sign in use_hand) replaces the Sim arm; see shouldTryToChainAnotherHangingSign row
-WallSignBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+WallSignBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 WallSignBlock.createBlockStateDefinition	skip:data		states come from the generated block state table
 WallSignBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 WallSignBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
@@ -114,7 +114,7 @@ WallSkullBlock.createBlockStateDefinition	skip:data		states come from the genera
 WallSkullBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 WallSkullBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 WallTorchBlock.animateTick	port	crates/horizon-client/src/animate_tick.rs::block_animate_tick	wall torch flame
-WallTorchBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
+WallTorchBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class
 WallTorchBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 WallTorchBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 WallTorchBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class

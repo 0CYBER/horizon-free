@@ -994,6 +994,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
 
     // ---- PistonHeadBlock ----
     pub(crate) fn piston_head_fitting_base(&self, head: BlockStateId, base: BlockStateId) -> bool {
+        self.signals().piston_head_fitting_base(head, base)
+    }
+}
+
+impl<L: LevelAccess + ?Sized> super::Signals<'_, L> {
+    pub(crate) fn piston_head_fitting_base(&self, head: BlockStateId, base: BlockStateId) -> bool {
         let b = self.b;
         let expected = if b.table.text(head, b.props.kind) == "sticky" {
             b.named.sticky_piston

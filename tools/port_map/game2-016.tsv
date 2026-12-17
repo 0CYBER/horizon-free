@@ -61,7 +61,7 @@ TripWireBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	
 TripWireBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 TripWireBlock.mirror	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::mirror
 TripWireBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
-TripWireHookBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	TripWireHook arm: sturdy face behind the hook.
+TripWireHookBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	TripWireHook arm: sturdy face behind the hook.
 TripWireHookBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Hook arm: breaks off when it cannot survive.
 TripWireHookBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Hook arm picks a facing that can survive.
 TripWireHookBlock.notifyNeighbors	port	crates/horizon-world/src/level/rails.rs::Sim::tripwire_hook_notify
@@ -83,10 +83,10 @@ VaultBlock.createBlockStateDefinition	skip:data		block state definition is data 
 VaultBlock.getTicker	port	crates/horizon-client/src/game/blocks/vault.rs::Game::tick_vault	the per-tick vault update
 VaultBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 VegetationBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Vegetation arm: breaks when it cannot survive.
-VegetationBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class	Vegetation arm: checks the block below.
+VegetationBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Signals::can_survive_class	Vegetation arm: checks the block below.
 VegetationBlock.isPathfindable	skip:data		per-state path type is exported state data (StateData.path)
 VineBlock.makeShapes	skip:java		builds the VoxelShape arrays; shapes are data
-VineBlock.countFaces	port	crates/horizon-world/src/level/survive.rs::Sim::vine_count_faces
+VineBlock.countFaces	port	crates/horizon-world/src/level/survive.rs::Signals::vine_count_faces
 VineBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Vine arm: horizontal faces from the neighbour.
 VineBlock.copyRandomFaces	inline	crates/horizon-world/src/level/tick.rs::Sim::vine_random_tick	Random face copy is the spread step of vine_random_tick.
 VineBlock.hasHorizontalConnection	inline	crates/horizon-world/src/level/tick.rs::Sim::vine_random_tick	Check after the copy, inside vine_random_tick.
