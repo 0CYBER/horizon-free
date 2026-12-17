@@ -12,7 +12,9 @@ pub(in crate::game) use fire::{
     BlockDropsCall, BlockScreenEffectDrawCall, ConnectsToCall, EntityChangeBlockPreCall,
     ItemAfterVerticalCollisionCall, OnPlaceCall, UpdateShapeCall,
 };
-use mod_api::{BlockEntityDataSource, BlockEntityRef, ClockAdjustment};
+use mod_api::{
+    BlockEntityDataSource, BlockEntityRef, BlockSoundCause, BlockSoundType, ClockAdjustment,
+};
 
 use super::native_data_maps::DataMapType;
 use super::{
@@ -154,6 +156,7 @@ pub(in crate::game) use fishing_medium::NativeFishingMedium;
 pub(in crate::game) use living_change_target::NativeHookHost;
 pub(in crate::game) use living_death::death_listened;
 pub(in crate::game) use resolve_player_skin::ActiveLocalPlayerSkin;
+pub(in crate::game) use sound_type::SoundView;
 include!("shared.rs");
 
 use mod_api::ModBlockEntity;

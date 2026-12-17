@@ -225,7 +225,19 @@ pub(crate) fn install() {
                     && cause == mod_api::BlockSoundCause::Step
                 {
                     sound.step = "rules_mod:block.rules.step".into();
-                    sound.volume = 2.0;
+                }
+            },
+            sound_type_v2: |level, pos, state, entity, cause, sound| {
+                crate::block_sounds::native_sound_type(
+                    level.loop_context,
+                    pos,
+                    state,
+                    entity,
+                    cause,
+                    sound,
+                );
+                if sound.step.as_ref() == "rules_mod:block.rules.step" {
+                    sound.volume *= 2.0;
                 }
             },
             can_grindstone_repair: |context, stack, can_repair| {

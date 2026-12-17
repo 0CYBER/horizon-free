@@ -62,6 +62,14 @@ pub struct NativeClientHooks {
         BlockSoundCause,
         &mut BlockSoundType,
     ),
+    pub sound_type_v2: fn(
+        &crate::block_sounds::SoundLevel<'_>,
+        BlockPos,
+        BlockStateId,
+        Option<(u32, &str)>,
+        BlockSoundCause,
+        &mut BlockSoundType,
+    ),
     /// `ItemPart::can_grindstone_repair` of the stack's item; `can_repair` arrives with
     /// vanilla's.
     pub can_grindstone_repair: fn(&LoopContext, &ItemStack, &mut bool),
@@ -423,6 +431,19 @@ pub(crate) fn sound_type(
 ) {
     if let Some(hooks) = HOOKS.get() {
         (hooks.sound_type)(context, pos, state, entity, cause, sound);
+    }
+}
+
+pub(crate) fn sound_type_v2(
+    level: &crate::block_sounds::SoundLevel<'_>,
+    pos: BlockPos,
+    state: BlockStateId,
+    entity: Option<(u32, &str)>,
+    cause: BlockSoundCause,
+    sound: &mut BlockSoundType,
+) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.sound_type_v2)(level, pos, state, entity, cause, sound);
     }
 }
 

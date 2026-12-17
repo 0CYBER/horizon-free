@@ -70,6 +70,10 @@ impl Game<'_> {
             entity_tags: self.world_entity_tags(),
             landing: &self.motion.landing,
             biomes: world_biomes!(self),
+            behaviours: Some(self.res.behaviours()),
+            block_registries: Some(&self.pack.block_registries),
+            enabled_features: Some(self.enabled_feature_ids()),
+            api_level: self.level(self.dim.id()),
             mob_griefing: self
                 .ui
                 .rules

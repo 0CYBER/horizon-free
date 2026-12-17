@@ -37,6 +37,31 @@ fn weather_flags((rain, thunder): (f32, f32)) -> (bool, bool) {
     (rain > 0.2, thunder > 0.9)
 }
 
+/// `Level.isRainingAt(pos)` over a borrowed read-only world and its biomes/behaviours.
+/// Returns false when `pos` is not loaded or it is not raining; never loads a chunk.
+pub(super) fn is_raining_at_world(
+    world: &World,
+    facts: &horizon_client::blocks::BlockFacts,
+    biomes: &horizon_client::biome::Biomes,
+    behaviours: &horizon_world::level::Behaviours,
+    dimension: LevelDimension,
+    raining: bool,
+    pos: [i32; 3],
+) -> bool {
+    if !raining || !world.is_loaded_at(pos[0], pos[1], pos[2]) {
+        return false;
+    }
+    let view = RainView {
+        world,
+        facts,
+        biomes,
+        dimension,
+        raining,
+        random: LegacyRandom::new(0),
+    };
+    behaviours.is_raining_at(&view, BlockPos::new(pos[0], pos[1], pos[2]))
+}
+
 /// A read-only view of one level's column for `Level.isRainingAt`, so a level parked
 /// while the server ticks another answers like the one in place.
 struct RainView<'a> {

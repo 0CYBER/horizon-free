@@ -363,6 +363,160 @@ impl SidedLevel for super::native_hooks::HitLevel<'_> {
     }
 }
 
+impl SidedLevel for super::native_hooks::SoundView<'_> {
+    fn client_side(&self) -> bool {
+        self.0.client_side
+    }
+}
+
+super::native_tags::impl_tags!(super::native_hooks::SoundView<'_>, level, level.0.items);
+
+impl mod_api::LevelHost for super::native_hooks::SoundView<'_> {
+    fn block_entity_data(&self, entity: mod_api::BlockEntityRef) -> Option<mod_api::Compound> {
+        use mod_api::__private::game::Fields;
+        let fields = entity.fields();
+        if self.0.api_level != Some(fields.level) {
+            return None;
+        }
+        let [x, y, z] = fields.position;
+        let key = (x, y, z);
+        if self.0.world.block_entities.generation(&key) != Some(fields.generation) {
+            return Some(
+                self.0
+                    .world
+                    .block_entities
+                    .broken(&key, fields.generation)?
+                    .data
+                    .clone(),
+            );
+        }
+        let entity = self.0.world.block_entities.get(&key)?;
+        let facts = self.0.facts?;
+        let name = &facts.get(self.0.world.block(x, y, z)).name;
+        super::native_block_entity_refs::save_without_metadata(self.0.world, key, entity, name)
+    }
+    fn block_state_id(&self, name: &str) -> Option<mod_api::BlockState> {
+        super::native_block_states::parse(self.0.block_registries?, self.0.registry, name)?
+            .try_into_api()
+            .ok()
+    }
+    fn block_state_default(&self, block: mod_api::BlockKey) -> Option<mod_api::BlockState> {
+        super::api_values::default_state(block)?.try_into_api().ok()
+    }
+    fn block_state(&self, [x, y, z]: [i32; 3]) -> Option<mod_api::BlockState> {
+        self.0.world.block(x, y, z).try_into_api().ok()
+    }
+    fn state_block(&self, state: mod_api::BlockState) -> Option<&str> {
+        self.0
+            .registry
+            .state(state.try_into_engine(&()).ok()?)
+            .map(|s| &*s.name)
+    }
+    fn state_property(&self, state: mod_api::BlockState, key: &str) -> Option<&str> {
+        super::native_hooks::state_property(self.0.registry, state.try_into_engine(&()).ok()?, key)
+    }
+    fn state_string(&self, state: mod_api::BlockState) -> Option<String> {
+        self.0
+            .registry
+            .state(state.try_into_engine(&()).ok()?)
+            .map(super::native_block_states::serialize)
+    }
+    fn min_y(&self) -> i32 {
+        self.0.world.shape.min_y
+    }
+    fn height(&self) -> i32 {
+        self.0.world.shape.height
+    }
+    fn block_in_tag(&self, block: mod_api::BlockKey, tag: &str) -> Option<bool> {
+        self.0.items?;
+        super::native_world_read::block_in_tag(block, tag)
+    }
+    fn tags(&self) -> &dyn mod_api::Tags {
+        self
+    }
+    fn fluid_state(&self, [x, y, z]: [i32; 3]) -> Option<mod_api::FluidState> {
+        if !self.0.world.is_loaded_at(x, y, z) {
+            return None;
+        }
+        let state = self.0.world.block(x, y, z);
+        if let Some(behaviours) = self.0.behaviours {
+            super::native_world_read::state_fluid(behaviours, self.0.registry, state)
+        } else if let Some(fluids) = self.0.fluid_tables {
+            self.0.registry.state(state)?;
+            super::native_world_read::api_fluid_state(fluids.fluid(state))
+        } else {
+            None
+        }
+    }
+    fn state_fluid_state(&self, state: mod_api::BlockState) -> Option<mod_api::FluidState> {
+        let state = state.try_into_engine(&()).ok()?;
+        if let Some(behaviours) = self.0.behaviours {
+            super::native_world_read::state_fluid(behaviours, self.0.registry, state)
+        } else if let Some(fluids) = self.0.fluid_tables {
+            self.0.registry.state(state)?;
+            super::native_world_read::api_fluid_state(fluids.fluid(state))
+        } else {
+            None
+        }
+    }
+    fn fluid_in_tag(&self, fluid: &str, tag: &str) -> Option<bool> {
+        Some(super::native_world_read::fluid_in_tag(
+            self.0.items?,
+            fluid,
+            tag,
+        ))
+    }
+    fn state_with_property(
+        &self,
+        state: mod_api::BlockState,
+        key: &str,
+        value: &str,
+    ) -> Option<mod_api::BlockState> {
+        super::native_hooks::with_property(
+            self.0.registry,
+            state.try_into_engine(&()).ok()?,
+            key,
+            value,
+        )?
+        .try_into_api()
+        .ok()
+    }
+    fn brightness(&self, layer: mod_api::LightLayer, pos: [i32; 3]) -> i32 {
+        super::native_level_refs::world_brightness(self.0.world, layer, pos)
+    }
+    fn raw_brightness(&self, pos: [i32; 3], sky_darken: i32) -> i32 {
+        self.brightness(mod_api::LightLayer::Block, pos)
+            .max(self.brightness(mod_api::LightLayer::Sky, pos) - sky_darken)
+    }
+    fn is_loaded(&self, [x, y, z]: [i32; 3]) -> bool {
+        self.0.world.is_loaded_at(x, y, z)
+    }
+    fn is_raining_at(&self, pos: [i32; 3]) -> bool {
+        let (Some(facts), Some(biomes), Some(behaviours)) =
+            (self.0.facts, self.0.biomes, self.0.behaviours)
+        else {
+            return false;
+        };
+        super::native_level_world::is_raining_at_world(
+            self.0.world,
+            facts,
+            biomes,
+            behaviours,
+            self.0.dimension,
+            self.0.raining,
+            pos,
+        )
+    }
+    fn enabled_features(&self) -> mod_api::FeatureFlags {
+        mod_api::FeatureFlags::new(
+            self.0
+                .enabled_features
+                .map(std::sync::Arc::clone)
+                .unwrap_or_else(|| std::sync::Arc::from([])),
+        )
+    }
+}
+
 pub(super) fn level_side(level: &impl SidedLevel) -> mod_api::LevelSide<'_> {
     if level.client_side() {
         mod_api::LevelSide::Client(level)

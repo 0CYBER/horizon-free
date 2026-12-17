@@ -4828,10 +4828,31 @@ pub(crate) mod tests {
             hit: "minecraft:block.stone.hit".into(),
             fall: "minecraft:block.stone.fall".into(),
         };
+        let sound_world = crate::world::World::new(horizon_world::registry::BlockStateId(0), 0);
+        let sound_registry = horizon_world::registry::BlockRegistry::from_facts_json(
+            br#"{"defaults":{"minecraft:air":0},"states":[["",true,false,"",{"id":"minecraft:air"}]]}"#.as_slice(),
+        )
+        .unwrap();
         let step = |context: &LoopContext, kind: &str, cause| {
+            let level = crate::block_sounds::SoundLevel {
+                loop_context: context,
+                world: &sound_world,
+                registry: &sound_registry,
+                facts: None,
+                fluid_tables: None,
+                behaviours: None,
+                biomes: None,
+                items: None,
+                block_registries: None,
+                enabled_features: None,
+                api_level: None,
+                dimension: horizon_core::dimension::Dimension::Overworld,
+                raining: false,
+                client_side: context.side() == LoopSide::Client,
+            };
             let mut sound = crate::block_sounds::own(&stone);
-            crate::block_sounds::native_sound_type(
-                context,
+            crate::native_client_hooks::sound_type_v2(
+                &level,
                 horizon_core::position::BlockPos::new(0, 0, 0),
                 horizon_world::registry::BlockStateId(0),
                 Some((1, kind)),
