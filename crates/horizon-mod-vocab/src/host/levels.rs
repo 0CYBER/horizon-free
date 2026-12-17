@@ -1308,6 +1308,29 @@ pub trait LevelsBackendMut {
         natural_spawning: bool,
     ) -> bool;
     /// Side: server.
+    /// The state `block` would take if placed with `context` (`Block.getStateForPlacement`),
+    /// without writing the level, notifying neighbours, loading chunks, advancing the level
+    /// random or scheduling live ticks. Uses `context` as written (without item placement's
+    /// survival, obstruction or permission checks), and runs `state_for_placement` Parts with
+    /// the queried block's default state. Random properties such as a growing plant's age
+    /// use a seed-zero scratch generator and may differ from a subsequent placement.
+    ///
+    /// - `Err(LevelReadError::Stale)`: the level handle is stale or the level has closed.
+    /// - `Err(LevelReadError::Unavailable)`: called on a client, outside the World phase, for a
+    ///   parked level rather than the level in play, or the candidate cannot be represented as a
+    ///   mod API state.
+    /// - `Ok(None)`: vanilla returns `null`, a Part returns `Some(None)`, `block` or a supplied
+    ///   `context.item` key is unknown (`None` means an empty hand), `context.pos` is unloaded
+    ///   or outside the dimension's logical build bounds, or `context.hit`, `context.yaw` or
+    ///   `context.pitch` is non-finite.
+    #[access(WorldOnly)]
+    fn level_state_for_placement(
+        &mut self,
+        level: LevelRef,
+        block: BlockKey,
+        context: &PlacementContext,
+    ) -> Result<Option<BlockState>, LevelReadError>;
+    /// Side: server.
     /// Set a block (`Level.setBlock`). Stale/unavailable levels and invalid states return
     /// typed errors without mutation. Ok(false) means vanilla refused an unchanged,
     /// unloaded or out-of-height write. Notification follows the supplied update flags.

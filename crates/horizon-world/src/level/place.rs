@@ -1895,6 +1895,27 @@ impl Behaviours {
         }
         sim.state_for_placement(block, &ctx)
     }
+    /// `Block.getStateForPlacement(context)` for `block` using the supplied
+    /// `PlacementContext` as written, borrowing `signal_ticks` for read-only
+    /// signal inputs (comparator outputs and moving pistons) while keeping any
+    /// scheduled ticks in an empty scratch `Ticks`.
+    pub fn state_for_placement_context<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        signal_ticks: &Ticks,
+        block: BlockId,
+        ctx: &PlacementContext,
+    ) -> Option<BlockStateId> {
+        let mut scratch_ticks = Ticks::new(0);
+        let mut sim = Sim {
+            b: self,
+            level,
+            ticks: &mut scratch_ticks,
+            signal_ticks: Some(signal_ticks),
+            wire_signal_off: std::cell::Cell::new(false),
+        };
+        sim.state_for_placement(block, ctx)
+    }
 }
 
 #[cfg(test)]

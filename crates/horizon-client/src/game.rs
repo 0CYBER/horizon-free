@@ -389,6 +389,20 @@ struct InteractTarget {
 }
 
 /// The client world as seen by the vanilla block-behaviour library.
+struct LevelViewSnapshots<'a> {
+    player_box: Option<([f64; 3], [f64; 3])>,
+    guest_boxes: Vec<([f64; 3], [f64; 3])>,
+    building_player_boxes: Option<Vec<([f64; 3], [f64; 3])>>,
+    player_collision: Option<PlayerCollision>,
+    cart_boxes: Vec<([f64; 3], [f64; 3])>,
+    arrow_boxes: Vec<([f64; 3], [f64; 3])>,
+    fire_players: Vec<[f64; 3]>,
+    trigger_hooks: Vec<(Aabb, bool)>,
+    trigger_extras: Vec<Aabb>,
+    open_containers: &'a [(i32, i32, i32)],
+    golem_chests: &'a [(i32, i32, i32)],
+}
+
 struct GameLevel<'w> {
     provenance_mint: Option<provenance_mint::MintHost<'w>>,
     cake_probe: bool,
@@ -3201,14 +3215,40 @@ impl Game<'_> {
     ) -> R {
         self.with_level_players(false, f)
     }
+    /// Read-only `GameLevel` view for dry-run queries (such as `LevelRef::state_for_placement`):
+    /// shares `GameLevel` construction with [`with_level`](Self::with_level), but skips entity/trigger/
+    /// container snapshots and `ensure_stateful_entity_table`, passes `&GameLevel` and `&Ticks` shared,
+    /// and never drains queued spills, LAN particles, or native sounds.
+    pub(super) fn with_level_dry<R>(
+        &mut self,
+        f: impl FnOnce(&Behaviours, &GameLevel<'_>, &Ticks) -> R,
+    ) -> R {
+        let open_containers: Vec<(i32, i32, i32)> = Vec::new();
+        let golem_chests: Vec<(i32, i32, i32)> = Vec::new();
+        self.with_level_inner(
+            LevelViewSnapshots {
+                player_box: None,
+                guest_boxes: Default::default(),
+                building_player_boxes: None,
+                player_collision: None,
+                cart_boxes: Vec::new(),
+                arrow_boxes: Vec::new(),
+                fire_players: Vec::new(),
+                trigger_hooks: Vec::new(),
+                trigger_extras: Vec::new(),
+                open_containers: &open_containers,
+                golem_chests: &golem_chests,
+            },
+            |behaviours, level, ticks| f(behaviours, level, ticks),
+        )
+        .0
+    }
     fn with_level_players<R>(
         &mut self,
         players: bool,
         f: impl FnOnce(&Behaviours, &mut GameLevel<'_>, &mut Ticks) -> R,
     ) -> R {
         self.ensure_stateful_entity_table();
-        let darken = self.sky_darken();
-        let (rain, thunder) = self.weather_levels(1.0);
         // Spectators ignore block triggers (Entity.isIgnoringBlockTriggers).
         let spectator = self.spectator();
         let player_box = self.player.as_ref().filter(|_| !spectator).map(|p| {
@@ -3266,8 +3306,6 @@ impl Game<'_> {
         };
         let building_player_boxes =
             (players && self.lan_acting.is_some()).then(|| self.lan_building_boxes.boxes(self.dim));
-        let dimension = self.dim.level();
-        let rules = self.level_rules();
         let fire_players: Vec<[f64; 3]> = self
             .player
             .iter()
@@ -3312,6 +3350,41 @@ impl Game<'_> {
             golem_chests.push(key);
             golem_chests.extend(self.chest_other_half(key));
         }
+        let (result, client_block_changes) = self.with_level_inner(
+            LevelViewSnapshots {
+                player_box,
+                guest_boxes,
+                building_player_boxes,
+                player_collision,
+                cart_boxes,
+                arrow_boxes,
+                fire_players,
+                trigger_hooks,
+                trigger_extras,
+                open_containers: &open_containers,
+                golem_chests: &golem_chests,
+            },
+            f,
+        );
+        for (pos, old, new) in client_block_changes {
+            self.deferred_client_block_changed(pos, old, new);
+        }
+        self.flush_spill();
+        if self.lan.is_some() {
+            self.flush_lan_particles();
+            self.flush_native_sounds();
+        }
+        result
+    }
+    fn with_level_inner<R>(
+        &mut self,
+        snapshots: LevelViewSnapshots<'_>,
+        f: impl FnOnce(&Behaviours, &mut GameLevel<'_>, &mut Ticks) -> R,
+    ) -> (R, Vec<(BlockPos, BlockStateId, BlockStateId)>) {
+        let darken = self.sky_darken();
+        let (rain, thunder) = self.weather_levels(1.0);
+        let dimension = self.dim.level();
+        let rules = self.level_rules();
         let native_authoritative = self.native_authoritative();
         // The selection `level_environment_in` makes, by field so the level
         // below can still borrow the world mutably: a server's own stack for
@@ -3373,14 +3446,14 @@ impl Game<'_> {
                 .iter()
                 .any(|feature| feature == "minecraft:redstone_experiments"),
             exploits: self.exploits,
-            cart_boxes,
+            cart_boxes: snapshots.cart_boxes,
             item_frames: &self.item_frames,
             carts: &mut self.carts,
-            arrow_boxes,
+            arrow_boxes: snapshots.arrow_boxes,
             other_entities,
             crystals: &self.crystals,
-            trigger_hooks,
-            trigger_extras,
+            trigger_hooks: snapshots.trigger_hooks,
+            trigger_extras: snapshots.trigger_extras,
             world: &mut self.world,
             client_random: self.particles.level_random(),
             facts: self.res.facts(),
@@ -3396,10 +3469,10 @@ impl Game<'_> {
                 .remote
                 .as_ref()
                 .map_or(&self.level.enabled_features, |remote| &remote.features),
-            player_box,
-            guest_boxes,
-            building_player_boxes,
-            player_collision,
+            player_box: snapshots.player_box,
+            guest_boxes: snapshots.guest_boxes,
+            building_player_boxes: snapshots.building_player_boxes,
+            player_collision: snapshots.player_collision,
             biomes: world_biomes!(self),
             seed: self.level.seed,
             behaviours: self.res.behaviours(),
@@ -3437,7 +3510,7 @@ impl Game<'_> {
             },
             rules,
             difficulty: i32::from(self.ui.difficulty),
-            fire_players,
+            fire_players: snapshots.fire_players,
             rand_sequences: &mut self.rand_sequences,
             pending: &mut self.pending,
             spill: &mut self.spill,
@@ -3445,8 +3518,8 @@ impl Game<'_> {
             command_harness_scheduled_tick_range: self.command_harness_scheduled_tick_range,
             random_tick_sections: &mut self.random_tick_sections,
             lid_openers: &mut self.lid_openers,
-            open_containers: &open_containers,
-            golem_chests: &golem_chests,
+            open_containers: snapshots.open_containers,
+            golem_chests: snapshots.golem_chests,
             client_side: self.remote.is_some(),
             client_block_changes: Vec::new(),
             native_authoritative,
@@ -3463,15 +3536,7 @@ impl Game<'_> {
             drop_into: None,
         };
         let result = f(self.res.behaviours(), &mut level, &mut self.block_ticks);
-        for (pos, old, new) in level.client_block_changes {
-            self.deferred_client_block_changed(pos, old, new);
-        }
-        self.flush_spill();
-        if self.lan.is_some() {
-            self.flush_lan_particles();
-            self.flush_native_sounds();
-        }
-        result
+        (result, level.client_block_changes)
     }
     /// [`with_level`](Self::with_level) for a callback that does something only at a block of `class`
     /// (a bell's, a big dripleaf's or a target block's projectile hit: each answers `false` or `None` at

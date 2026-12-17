@@ -1824,8 +1824,10 @@ still go on each event or registrar.
   `BlockPlaceContext`: the clicked face, the placer's rotation, the clicked position, whether the clicked block is
   being replaced and the item in hand. `fluid` is the fluid in the position the block would go in, which a
   waterlogged block reads. It is asked for every placer that goes through vanilla's placement (a player's
-  `BlockItem.place`, a dispenser's `DirectionalPlaceContext`), and the answer still takes its survival and entity
-  obstruction checks. `native_state_with_property(state, key, value)` builds the state from `state` and one of its
+  `BlockItem.place`, a dispenser's `DirectionalPlaceContext`) and by read-only placement queries
+  (`LevelRef::state_for_placement`, which asks for a candidate state without placing it). Real placements still take
+  their survival and entity obstruction checks. The Part receives a read-only `LevelHost`, and `context.item` carries
+  an `Option<ItemKey>` rather than an item stack. `native_state_with_property(state, key, value)` builds the state from `state` and one of its
   properties, its own declared ones included. Authoritative servers only.
 
 - A `minecraft:post_attack` enchantment effect of a mod's own kind on any landed melee hit (player or armed mob attacking a mob or player): `enchant_effect_v2` (see

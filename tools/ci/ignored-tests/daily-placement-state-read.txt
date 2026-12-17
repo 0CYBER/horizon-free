@@ -1,0 +1,3 @@
+horizon-client game::native_placement_state_tests::vanilla_placement_candidates_nether_bounds_and_no_side_effects lib daily resources
+horizon-client game::native_placement_state_tests::part_substitution_refusal_fallback_and_fluid_context lib daily resources
+horizon-client game::native_placement_state_tests::refusals_for_stale_unavailable_parked_phase_and_invalid_context lib daily resources

@@ -2031,7 +2031,7 @@ pub(super) fn input_ordinal(input: Input) -> i32 {
     }
 }
 
-mod dry_level;
+pub(in crate::game) mod dry_level;
 use dry_level::DryLevel;
 
 type DrySound = (

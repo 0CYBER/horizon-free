@@ -1,0 +1,2 @@
+ids = ["handle:LevelRef::state_for_placement"]
+why = "Adds LevelRef::state_for_placement(host, block, &context) -> Result<Option<BlockState>, LevelReadError>: a server-only dry-run query of Block.getStateForPlacement(BlockPlaceContext) without writing the level, notifying neighbours, loading chunks, advancing the level random, or enqueueing live ticks. Lets camouflage and framed-block mods ask what state a held block would take (such as a stair's facing or a log's axis) while running ordinary state_for_placement Parts and signal/connection reads against the level in play."
