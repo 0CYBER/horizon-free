@@ -4,6 +4,10 @@ mod predicted_block_notice_tests {
     include!("predicted_block_notice_tests.rs");
 }
 
+mod client_living_hurt_tests {
+    include!("client_living_hurt_tests.rs");
+}
+
 #[test]
 #[ignore = "daily"]
 fn vehicle_tick_groups_boat_pushes_and_preserves_the_drivers_codec() {
