@@ -14,6 +14,7 @@ pub struct Features {
     pub entity: Set,
     /// `OIT_TEXT_POLYGON_OFFSET`.
     pub text: Set,
+    pub normal_text: Set,
     /// `OIT_CRUMBLING`.
     pub crumbling: Set,
     /// `OIT_ENTITY_SHADOW`.
@@ -201,6 +202,12 @@ impl Features {
                 entities,
                 &entity_buffers,
                 kind("text", "entity", Some(wgpu::Face::Back), offset),
+            ),
+            normal_text: set(
+                &entity_module,
+                entities,
+                &entity_buffers,
+                kind("text", "entity", Some(wgpu::Face::Back), PLAIN),
             ),
             crumbling: set(
                 &entity_module,

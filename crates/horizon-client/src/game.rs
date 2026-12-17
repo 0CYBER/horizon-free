@@ -8688,6 +8688,7 @@ impl Game<'_> {
         if self.pack.environments.is_some()
             || self.pack.polytone_particles.is_some()
             || self.pack.polytone_post.is_some()
+            || self.gui.atlas.text_shaders.needs_frame()
         {
             let light = self.world.light(block[0], block[1], block[2]);
             let frame = horizon_client::environment::Frame {
@@ -8987,8 +8988,9 @@ impl Game<'_> {
         let game_ticks = self.world.game_time as f64 + alpha;
         let delta_ticks = (game_ticks - self.polytone_post_ticks).clamp(0.0, 20.0) as f32;
         self.polytone_post_ticks = game_ticks;
-        let mut polytone_extras = match (&self.pack.polytone_post, &polytone_frame) {
-            (Some(post), Some(frame)) => {
+        let text_shaders = &self.gui.atlas.text_shaders;
+        let mut polytone_extras = match &polytone_frame {
+            Some(frame) if self.pack.polytone_post.is_some() || text_shaders.needs_frame() => {
                 let view = bob * spin * horizon_client::camera::view_matrix(yaw, pitch);
                 let globals = horizon_client::polytone_post::PolyGlobals {
                     // 26.3's reverse-Z projection, as the world's (and its depth) is.
@@ -9006,9 +9008,14 @@ impl Game<'_> {
                         [p.position.x, p.position.y, p.position.z]
                     }),
                 };
-                let (effects, extras) = post.frame(frame, &globals);
-                requested_post_effects.extend(effects);
-                Some(extras)
+                if !title {
+                    text_shaders.prepare_frame(&mut hud, frame, &globals);
+                }
+                self.pack.polytone_post.as_ref().map(|post| {
+                    let (effects, extras) = post.frame(frame, &globals);
+                    requested_post_effects.extend(effects);
+                    extras
+                })
             }
             _ => None,
         };

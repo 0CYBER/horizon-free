@@ -1,0 +1,3 @@
+# World lettering: prepared shader includes and GPU readback of text and block programs.
+horizon-client-render gfx::core_text::tests::text_modifiers_discard_and_glow_follow_world_and_oit_fragments lib daily resources
+horizon-client-render gfx::pack_post::material_route_tests::block_text_offset_wins_but_discard_reveals_outline_in_final lib daily resources

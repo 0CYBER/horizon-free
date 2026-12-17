@@ -20,6 +20,36 @@ const COEFFICIENT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float
 /// The shader's bind group: `terrain.wgsl` holds groups 0 and 1.
 const GROUP: u32 = 2;
 
+/// Shared by the native pipelines and the resource pack's text programs (group 2).
+pub(super) fn stage_layouts(device: &wgpu::Device) -> [wgpu::BindGroupLayout; 4] {
+    [0, 1, 3, 4].map(|textures| {
+        let mut entries = vec![wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }];
+        entries.extend((1..=textures).map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }));
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Improved transparency"),
+            entries: &entries,
+        })
+    })
+}
+
 /// `OitStage`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -336,50 +366,7 @@ impl Oit {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let entry = |binding: u32, ty| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty,
-            count: None,
-        };
-        let texture = |binding| {
-            entry(
-                binding,
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-            )
-        };
-        let params = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some(label),
-                entries,
-            })
-        };
-        let layouts = [
-            layout("Improved transparency", &[params]),
-            layout("Improved transparency bounds", &[params, texture(1)]),
-            layout(
-                "Improved transparency coefficients",
-                &[params, texture(1), texture(2), texture(3)],
-            ),
-            layout(
-                "Improved transparency composite",
-                &[params, texture(1), texture(2), texture(3), texture(4)],
-            ),
-        ];
+        let layouts = stage_layouts(device);
         let pipeline_layout = |first: Option<&wgpu::BindGroupLayout>, group: usize| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Improved transparency"),

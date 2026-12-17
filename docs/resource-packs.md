@@ -126,6 +126,16 @@ spacing and UV inset. This applies to ordinary, polygon-offset, and see-through 
 With no replacement shader those draws still use Horizon's shared glyph atlas. Font rasterization
 and glyph selection are unchanged.
 
+Sign outlines use the ordinary text program and the letters use polygon offset. When a
+shader pack draws the sign with `gbuffers_block`, it also draws the lettering. With
+Improved Transparency, the depth-tested text variants must support all three OIT stages;
+an unsupported variant uses native text. See-through text is drawn separately.
+
+`core/text` can `#include <polytone_globals.glsl>` and use expression uniforms from
+`assets/minecraft/polytone/shader_modifiers/core/text.json`. For example, `{"Weather":"g.rain"}`
+feeds `layout(std140) uniform Weather { float rain; };` each frame. These values do not
+require a post chain. Outside a world the blocks are zero.
+
 ## Polytone packs
 
 [Polytone](https://github.com/MehVahdJukaar/polytone) is a Java mod whose resource packs change colours,

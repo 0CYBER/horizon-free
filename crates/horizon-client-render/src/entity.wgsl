@@ -324,6 +324,15 @@ struct ClippedEntity {
     let color = entity_written_color(in, entity_color(in, front));
     return ClippedEntity(color, min(in.clip.z + globals.world_view.y / in.proj.w, 1.0));
 }
+// Plain text has no source gain. Glow ink still carries its tier if one of a
+// pack's page programs was refused and we draw the shared atlas instead.
+fn world_text_color(in: Out, color: vec4<f32>) -> vec4<f32> {
+    if in.tier != 0u { return entity_written_color(in, color); }
+    return frame_stored(color);
+}
+@fragment fn fs_world_text(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return world_text_color(in, entity_color(in, front));
+}
 @fragment fn fs_entity_unmarked(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     return frame_stored(entity_color(in, front));
 }

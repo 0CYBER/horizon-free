@@ -44,23 +44,24 @@ pub struct PolyGlobals {
 impl PolyGlobals {
     /// The std140 block: `mat4, mat4, float, float, float, ivec3, vec3`.
     pub fn bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(176);
-        for m in [self.projection, self.model_view] {
-            out.extend(m.to_cols_array().iter().flat_map(|v| v.to_le_bytes()));
-        }
-        for v in [self.sun_angle, self.day_time, self.delta_time, 0.0] {
-            out.extend(v.to_le_bytes());
-        }
-        let block = self.player.map(f64::floor);
-        for v in block {
-            out.extend((v as i32).to_le_bytes());
-        }
-        out.extend(0i32.to_le_bytes());
-        for i in 0..3 {
-            out.extend(((block[i] - self.player[i]) as f32).to_le_bytes());
-        }
-        out.extend(0f32.to_le_bytes());
+        let mut out = vec![0; 176];
+        self.write_block(&mut out);
         out
+    }
+
+    /// Write straight into a frame's zeroed slot, including when there is no post chain.
+    pub(crate) fn write_block(&self, out: &mut [u8]) {
+        let block = self.player.map(f64::floor);
+        let words = out.as_chunks_mut::<4>().0;
+        words[..16].copy_from_slice(&self.projection.to_cols_array().map(f32::to_le_bytes));
+        words[16..32].copy_from_slice(&self.model_view.to_cols_array().map(f32::to_le_bytes));
+        words[32..35].copy_from_slice(
+            &[self.sun_angle, self.day_time, self.delta_time].map(f32::to_le_bytes),
+        );
+        for (i, coord) in block.into_iter().enumerate() {
+            words[36 + i] = (coord as i32).to_le_bytes();
+            words[40 + i] = ((coord - self.player[i]) as f32).to_le_bytes();
+        }
     }
 }
 

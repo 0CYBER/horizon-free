@@ -1849,6 +1849,7 @@ mod tests {
             }
             .bytes([SIZE, SIZE], 0),
             fog: [0.0; 6],
+            text_frame: [0.0; 3],
         };
         let view = crate::gfx::View {
             view: Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0)),

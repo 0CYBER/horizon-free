@@ -4664,7 +4664,7 @@ impl Renderer {
             blend: alpha_blend,
             clouds: false,
             vertex: "vs_entity",
-            fragment: "fs_entity_unmarked",
+            fragment: "fs_world_text",
             write_mask: wgpu::ColorWrites::ALL,
         });
         let world_text_pipeline = world_text::pipeline(
@@ -11619,7 +11619,7 @@ impl Renderer {
             frame.weather,
             frame.weather_time,
         );
-        let pack = self.pack_blocks(frame, fog, globals.fog_ends);
+        let pack = self.pack_blocks(frame, fog, globals.fog_ends, &globals);
         // Draw native world primitives with the world’s jittered projection and pixel widths.
         let world_primitives = !frame.title && {
             let (uploads, encoder) = (&mut self.uploads, &mut encoder);
@@ -11636,7 +11636,7 @@ impl Renderer {
                 &self.entity_atlas,
             )
         };
-        self.write_core_text(&pack, views.primary(), pose, jitter, fog_color);
+        self.write_core_text(&pack, frame.hud, views.primary(), pose, jitter, fog_color);
         let outline_edges = frame.outline.len().min(MAX_OUTLINE_EDGES as usize);
         if outline_edges > 0 {
             // The same per-line colour and pixel width layout as the gizmo lines. A high
@@ -11905,6 +11905,11 @@ impl Renderer {
             oit_on,
             particle_room,
         );
+        let oit_world_text = oit_on
+            && self
+                .core_text
+                .as_ref()
+                .is_some_and(core_text::CoreText::routes_normal);
         // A Horizon pack's entity stage lights the first-person hand where Horizon draws it, over
         // the finished frame (`draw_overlay`), with the stage's colour-only pipeline built in the
         // overlays' format. Only where that frame holds vanilla's gamma (no linear blend) and is
@@ -11922,10 +11927,6 @@ impl Renderer {
         if stage_hand {
             self.entity_batch.stage_hand(&self.hand_materials);
         }
-        let pack_polygon_text = self
-            .core_text
-            .as_ref()
-            .is_some_and(core_text::CoreText::has_polygon_offset);
         self.entity_batch.append_shadow_only(frame.shadow_only);
         // The posed models' vertices come first: the ordinary entities' draw takes them in.
         let posed = if pack_skin {
@@ -14545,7 +14546,12 @@ impl Renderer {
                     let has_oit_terrain =
                         flat.map_or(translucent_draws > 0, |f| !f.translucent_calls().is_empty());
                     let has_oit_features = oit::FeatureCounts {
-                        text_quads: if pack_polygon_text { 0 } else { text_quads },
+                        text_quads: text_quads
+                            + if oit_world_text {
+                                world_text_quads + world_text_offset_quads
+                            } else {
+                                0
+                            },
                         crumbling_quads: if hdr_gain {
                             0
                         } else {
@@ -14601,6 +14607,8 @@ impl Renderer {
                                     pass.draw_indexed(range.clone(), 0, 0..1);
                                 }
                             };
+                        // Both draw closures borrow all of `self`.
+                        let mut own_timing = self.own_timing.take();
                         // "Features, World Border, Weather": what follows the opaque
                         // world in the classic pass, one stage at a time.
                         let features = |pass: &mut wgpu::RenderPass<'_>, stage: oit::Stage| {
@@ -14622,9 +14630,40 @@ impl Renderer {
                                     pass.draw_indexed(0..count * 6, (first * 4) as i32, 0..1);
                                 }
                             };
-                            if !pack_polygon_text {
-                                quads(pass, &f.text[s], text_quads, entity_quads);
+                            if text_quads > 0 {
+                                self.draw_world_text(
+                                    pass,
+                                    core_text::Mode::Oit(stage, true),
+                                    &f.text[s],
+                                    entity_quads,
+                                    text_quads,
+                                    posed,
+                                );
                             }
+                            if oit_world_text {
+                                let first = base_quads + oit_entity_quads + fluid_quads;
+                                if world_text_quads > 0 {
+                                    self.draw_world_text(
+                                        pass,
+                                        core_text::Mode::Oit(stage, false),
+                                        &f.normal_text[s],
+                                        first,
+                                        world_text_quads,
+                                        posed,
+                                    );
+                                }
+                                if world_text_offset_quads > 0 {
+                                    self.draw_world_text(
+                                        pass,
+                                        core_text::Mode::Oit(stage, true),
+                                        &f.text[s],
+                                        first + world_text_quads,
+                                        world_text_offset_quads,
+                                        posed,
+                                    );
+                                }
+                            }
+                            pass.set_bind_group(0, &self.entity_group, &[]);
                             if !hdr_gain {
                                 quads(
                                     pass,
@@ -14710,8 +14749,6 @@ impl Renderer {
                             features: has_oit_features.then_some(&features as _),
                             weather: has_oit_weather.then_some(&weather as _),
                         };
-                        // The draw closure below borrows all of `self`, so the timer is taken out.
-                        let mut own_timing = self.own_timing.take();
                         oit.run_stages(
                             &mut encoder,
                             world_view,
@@ -14845,22 +14882,10 @@ impl Renderer {
             // Native world text is an ordinary depth-tested overlay, after
             // particles (also after the OIT composite) and before the hand.
             // Its own geometry is independent of block-entity lifetime.
-            if world_text_quads + world_text_offset_quads > 0
-                || oit_on && pack_polygon_text && text_quads > 0
-            {
+            if !oit_world_text && world_text_quads + world_text_offset_quads > 0 {
                 pass.stage(self.own_timing.as_mut(), "world text");
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
-                if oit_on && pack_polygon_text && text_quads > 0 {
-                    self.draw_world_text(
-                        &mut pass,
-                        core_text::Mode::PolygonOffset,
-                        &self.text_polygon_offset_pipeline,
-                        entity_quads,
-                        text_quads,
-                        posed,
-                    );
-                }
                 let first = base_quads + oit_entity_quads + fluid_quads;
                 for (mode, pipeline, count, offset) in [
                     (

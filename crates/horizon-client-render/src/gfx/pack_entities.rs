@@ -240,6 +240,7 @@ pub(super) struct Draw {
     /// (`RenderTypes.bannerPattern`) after the flags, which that pipeline of `gbuffers_block` also
     /// blends.
     pub no_depth_write: bool,
+    pub text_offset: bool,
 }
 
 /// Which entity runs a pack's shadow pass draws (2.4, 3.2).
@@ -610,7 +611,7 @@ impl PackEntities {
                     as_portal_texture(&mut self.scratch[start as usize..]);
                 }
                 let vertices = self.scratch.len() as u32 - start;
-                let overlay = self.scratch[start as usize].layer & 0xffff;
+                let overlay = self.scratch[start as usize].layer;
                 self.push_draw(
                     span,
                     posed + start,
@@ -717,6 +718,7 @@ impl PackEntities {
             portal: part == Part::Portal,
             water_mask: part == Part::WaterMask,
             no_depth_write: matches!(part, Part::BeamGlow | Part::Pattern),
+            text_offset: program == BLOCK && text_offset(overlay),
         });
     }
 }
@@ -888,6 +890,11 @@ fn material_program(span: &EntitySpan, layer: u32, drawn: [bool; PROGRAMS]) -> O
     })
 }
 
+fn text_offset(layer: u32) -> bool {
+    layer & crate::block_entity_render::SIGN_OFFSET != 0
+        || layer & 0xffff == super::WORLD_TEXT_POLYGON_OFFSET_OVERLAY
+}
+
 /// Split only where an available variant changes a quad's program. Keep contiguous runs,
 /// their vertex order and the original single draw when no material variant is usable.
 fn material_runs<'a>(
@@ -897,7 +904,7 @@ fn material_runs<'a>(
 ) -> impl Iterator<Item = (EntitySpan, Range<usize>, Option<usize>)> + 'a {
     runs(vertices.len(), spans).flat_map(move |(span, range)| {
         let split = match program_of(&span) {
-            Some(BLOCK) => drawn[BLOCK_TRANSLUCENT],
+            Some(BLOCK) => drawn[BLOCK_TRANSLUCENT] || drawn[BLOCK],
             Some(PARTICLE) => drawn[PARTICLE_TRANSLUCENT],
             _ => false,
         };
@@ -911,7 +918,12 @@ fn material_runs<'a>(
                 (start..range.end)
                     .step_by(4)
                     .skip(1)
-                    .find(|&i| material_program(&span, vertices[i].layer, drawn) != program)
+                    .find(|&i| {
+                        material_program(&span, vertices[i].layer, drawn) != program
+                            || (program == Some(BLOCK)
+                                && text_offset(vertices[i].layer)
+                                    != text_offset(vertices[start].layer))
+                    })
                     .unwrap_or(range.end)
             } else {
                 range.end

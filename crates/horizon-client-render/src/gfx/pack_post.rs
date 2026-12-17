@@ -509,6 +509,7 @@ struct Pass {
     /// (`RenderTypes.beaconBeam(true)`); the opaque core keeps the program's own pipeline. The
     /// block program's also blends, for banner patterns (`ExtraPipeline::TranslucentPart`).
     no_depth_write: Option<Slot<wgpu::RenderPipeline>>,
+    text_offset: Option<Slot<wgpu::RenderPipeline>>,
     layout: wgpu::BindGroupLayout,
     ubo: wgpu::Buffer,
     block: Vec<u8>,
@@ -2347,15 +2348,34 @@ fn build_pass(
                 },
             )
         });
+        // `gbuffers_block` writes GL depth, so the offset is negative. Keep every
+        // attachment, blend and discard of the original program.
+        let text_offset = (extra == ExtraPipeline::TranslucentPart).then(|| {
+            pack.render_pipeline(
+                device,
+                RenderJob {
+                    depth_stencil: job.depth_stencil.clone().map(|d| wgpu::DepthStencilState {
+                        bias: wgpu::DepthBiasState {
+                            constant: -10,
+                            slope_scale: -1.0,
+                            clamp: 0.0,
+                        },
+                        ..d
+                    }),
+                    ..job.clone()
+                },
+            )
+        });
         (
             layout,
             pack.render_pipeline(device, job),
             sky_parts,
             water_mask,
             no_depth_write,
+            text_offset,
         )
     });
-    let (layout, pipeline, sky_parts, water_mask, no_depth_write) = match created {
+    let (layout, pipeline, sky_parts, water_mask, no_depth_write, text_offset) = match created {
         Ok(created) => created,
         Err(e) => {
             notes.push(format!("{}: skipped: {e}", p.name));
@@ -2398,6 +2418,7 @@ fn build_pass(
         sky_parts,
         water_mask,
         no_depth_write,
+        text_offset,
         layout,
         samplers,
         writes,
@@ -2549,6 +2570,7 @@ fn build_compute(
         sky_parts: None,
         water_mask: None,
         no_depth_write: None,
+        text_offset: None,
         layout,
         samplers,
         writes: Vec::new(),
@@ -4467,8 +4489,19 @@ impl PackPost {
                 rp.set_bind_group(1, &geometry.table_group, &[]);
                 rp.set_vertex_buffer(0, geometry.vertices());
                 rp.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let mut on_offset = false;
                 let mut on_portal = false;
                 for d in draws {
+                    if let Some(offset) = &pass.text_offset
+                        && d.text_offset != on_offset
+                    {
+                        rp.set_pipeline(if d.text_offset {
+                            offset.get().expect("compiled block text")
+                        } else {
+                            pass.render()
+                        });
+                        on_offset = d.text_offset;
+                    }
                     if let Some(portal) = &portal_group
                         && d.portal != on_portal
                     {
