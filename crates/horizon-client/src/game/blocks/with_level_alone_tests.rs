@@ -123,5 +123,10 @@ fn a_part_s_level_answers_the_face_support_of_its_blocks() {
             "fence post"
         );
         assert_eq!(sturdy([0, 70, 0], SupportType::Center), Some(false), "air");
+        assert_eq!(
+            sturdy([1600, 64, 1600], SupportType::Full),
+            None,
+            "an unloaded position"
+        );
     });
 }

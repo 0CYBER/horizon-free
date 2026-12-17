@@ -532,6 +532,9 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
         face: mod_api::BlockFace,
         support: mod_api::SupportType,
     ) -> Option<bool> {
+        if !self.world.is_loaded_at(pos[0], pos[1], pos[2]) {
+            return None;
+        }
         let state = self.world.block(pos[0], pos[1], pos[2]);
         super::native_entity_refs::face_sturdy_in(
             self.world,
