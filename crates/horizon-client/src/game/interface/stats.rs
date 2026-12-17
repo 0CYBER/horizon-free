@@ -147,17 +147,32 @@ impl Game<'_> {
         } else {
             self.lan_acting_uuid.zip(self.lan_acting_name.clone())
         };
+        // The queued event only feeds the scoreboard's statistic criteria, which read nothing
+        // while the board has no objective: queue it only when the board has one (as
+        // `count_tick_stats`'s tick mask does), and the award's two strings are not allocated
+        // to be dropped at the turn's end. The board is read only after the listener (which
+        // may have created the first objective) and after its one-time load: an empty board
+        // before either could be an unloaded saved one (a frozen `HORIZON_STILL` start loads
+        // it on neither the guest nor the host award path), not a board without objectives.
         if let Some((player, name)) = acting {
             let award = namespaced(ty, |stat_type| {
                 self.edited_stat_award(player, &name, stat_type, key, n)
             });
             if let Some((ty, key, amount)) = award {
-                self.stats
-                    .add(ty.strip_prefix("minecraft:").unwrap_or(&ty), &key, amount);
+                self.load_scoreboard();
+                let record = !self.score.board.objectives.is_empty();
+                self.stats.add_recorded(
+                    ty.strip_prefix("minecraft:").unwrap_or(&ty),
+                    &key,
+                    amount,
+                    record,
+                );
             }
             return;
         }
-        self.stats.add(ty, key, n);
+        self.load_scoreboard();
+        let record = !self.score.board.objectives.is_empty();
+        self.stats.add_recorded(ty, key, n, record);
     }
     /// `Player.awardStat(Identifier)`: `n` more of the custom statistic `key`.
     pub(super) fn award_custom_stat(&mut self, key: &str, n: i32) {
@@ -213,6 +228,9 @@ impl Game<'_> {
             if !sleeping {
                 mask |= 1 << 4;
             }
+            // As in `award_stat`: load the board before reading it, or a saved
+            // objective is missed until the tick's later scoreboard pass.
+            self.load_scoreboard();
             let record_events = !self.score.board.objectives.is_empty();
             self.stats.add_tick_mask(mask, record_events);
             return;

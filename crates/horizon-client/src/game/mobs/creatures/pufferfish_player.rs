@@ -10,6 +10,16 @@ use horizon_protocol::packets::play::{Clientbound, GameEvent};
 /// `ClientboundGameEventPacket.PUFFER_FISH_STING`.
 const PUFFER_FISH_STING: u8 = 9;
 
+thread_local! {
+    /// Whether the mob list at its stamp holds a pufferfish (a superset of the ones that can
+    /// sting: the scan below still asks alive and inflated). One entry: the level in place
+    /// changes with the tick's passes, and a miss only costs the scan.
+    static PUFFERFISH_PRESENT: std::cell::RefCell<
+        Option<(horizon_client::join_seq::ListStamp, bool)>,
+    > =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl Game<'_> {
     /// `Pufferfish.playerTouch`: accepted player damage, the sting game event, then poison with
     /// this fish as source.
@@ -20,6 +30,27 @@ impl Game<'_> {
         let Some(player) = self.player.as_ref().filter(|p| !p.health.dead_or_dying()) else {
             return;
         };
+        // One scan for the whole guest loop: whether any pufferfish is in the level at all,
+        // kept for the mob list as it stands (its stamp changes on any write to the list, as
+        // the cramming grid's does). Absent, this guest's scan would only re-walk every mob.
+        let present = PUFFERFISH_PRESENT.with(|cache| {
+            let stamp = self.mobs.stamp();
+            let mut cache = cache.borrow_mut();
+            match cache.as_ref().filter(|(s, _)| *s == stamp) {
+                Some((_, present)) => *present,
+                None => {
+                    let present = self
+                        .mobs
+                        .iter()
+                        .any(|m| m.species() == Species::Pufferfish);
+                    *cache = Some((stamp, present));
+                    present
+                }
+            }
+        });
+        if !present {
+            return;
+        }
         let mut fish = self
             .mobs
             .iter()

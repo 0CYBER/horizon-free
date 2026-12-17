@@ -1,0 +1,5 @@
+# A listener-created objective receives the award's criteria event, and an award before the scoreboard load queues for a saved objective: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::stats::stat_award_tests::a_listener_created_objective_receives_the_awards_criteria_event lib daily resources
+horizon-client game::stats::stat_award_tests::an_award_before_scoreboard_load_queues_its_criteria_event lib daily resources
+horizon-client game::stats::stat_award_tests::an_award_without_objectives_counts_without_queueing_a_criteria_event lib daily resources

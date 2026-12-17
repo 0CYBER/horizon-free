@@ -461,6 +461,7 @@ horizon-client game::creatures::mob_subscription_tests::empty_mod_never_defers_t
 horizon-client game::creatures::projectile_batch_tests::a_projectile_removed_in_its_impact_hook_stays_removed_after_replay lib daily resources
 horizon-client game::creatures::projectile_batch_tests::canceled_impacts_keep_projectile_batch_joins_and_survivor_order lib daily resources
 horizon-client game::creatures::projectile_batch_tests::no_impact_expiration_retires_only_the_expired_owner lib daily resources
+horizon-client game::creatures::pufferfish_player::pufferfish_sting_tests::a_fish_spawning_after_an_absent_touch_stings_on_the_next_touch lib daily resources
 horizon-client game::creatures::pufferfish_player::pufferfish_sting_tests::a_silent_fish_damages_and_poisons_without_the_sting lib daily resources
 horizon-client game::creatures::pufferfish_player::pufferfish_sting_tests::the_sting_event_goes_out_once_per_accepted_hit lib daily resources
 horizon-client game::creatures::retained_limits_tests::interrupted_refusal_stays_latched_until_empty lib daily resources

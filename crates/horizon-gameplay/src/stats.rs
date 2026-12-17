@@ -89,17 +89,28 @@ impl Stats {
         self.phantom_tick += ticks;
     }
     pub fn add(&mut self, ty: &str, key: &str, n: i32) {
+        self.add_recorded(ty, key, n, true);
+    }
+    /// [`Self::add`] with the scoreboard-criteria event queued only when `record` says so: the
+    /// caller knows whether any objective could read it (none ever does when the board has none,
+    /// as in [`Self::add_tick_mask`]'s `record_events`), and an unqueued event allocates two
+    /// strings nobody reads.
+    pub fn add_recorded(&mut self, ty: &str, key: &str, n: i32, record: bool) {
         namespaced(ty, |ty| {
             if let Some(idx) = tick_index(ty, key) {
                 self.tick_present |= 1 << idx;
                 self.tick_counters[idx] = self.tick_counters[idx].saturating_add(n);
                 self.tick_dirty |= 1 << idx;
-                self.events.push((ty.to_owned(), key.to_owned(), Some(n)));
+                if record {
+                    self.events.push((ty.to_owned(), key.to_owned(), Some(n)));
+                }
                 return;
             }
             let v = entry(entry(&mut self.values, ty), key);
             *v = v.saturating_add(n);
-            self.events.push((ty.to_owned(), key.to_owned(), Some(n)));
+            if record {
+                self.events.push((ty.to_owned(), key.to_owned(), Some(n)));
+            }
             self.mark_dirty(ty, key);
         });
     }
