@@ -62,6 +62,8 @@ fn camera_wrap_offset(origin: DVec3, camera: DVec3, previous: DVec3) -> DVec3 {
 /// What the game passes for the pack's uniforms, beyond what `Frame` carries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PackInputs {
+    /// Crosshair block corner and its particle sprite's atlas layer.
+    pub selected_block: Option<([i32; 3], Option<u32>)>,
     /// `Level.getDayTime`.
     pub day_time: i64,
     /// The interpolated rain and thunder levels, 0..1.

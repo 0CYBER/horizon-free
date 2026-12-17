@@ -342,6 +342,9 @@ An overlay showing what each pass draws (F3 already shows what each costs).
 - 2026-12-14: API 0.2 (addition, experimental): `frame.boss_battle` (`u32`) reports which boss bar shows:
   0 none, 1 the ender dragon, 2 the Wither, 3 a raid, 4 another, mapped from Horizon's boss bar classification
   (`BossOverlay::boss_battle`). Only a pack whose files name `boss_battle` has the field (#21391).
+- 2026-12-13: API 0.2 (addition, experimental): `frame.selected_block.xyz` is the selected block's corner
+  relative to the camera, in world axes. `w` is 1 when a block is selected. `frame.selected_block_material` is
+  the pack's material ID for that block's particle sprite. Both fields clear to zero when there is no selection.
 - 2026-12-12: API 0.2 (addition, experimental): `frame.lightning.xyz` is the nearest active lightning bolt's foot
   relative to the camera, in world axes. `frame.lightning.w` is 1 while a bolt is present. All components are
   zero when there are no bolts. Packs that name the field can use it to light surfaces facing the bolt.

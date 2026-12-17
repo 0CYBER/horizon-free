@@ -464,6 +464,7 @@ impl NativePack {
             chosen_sun_path_rotation(s, &report.manifest.options, constants)
         });
         frame.set_sun_path_rotation(sun_path_rotation);
+        frame.sprite_materials = terrain.sprite_materials.iter().copied().collect();
         // `[sky] moon_period`, unless its option is off.
         frame.set_moon_period(report.sky.as_ref().and_then(|s| {
             s.moon_period

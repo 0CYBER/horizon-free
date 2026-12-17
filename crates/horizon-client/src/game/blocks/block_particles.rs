@@ -46,8 +46,13 @@ impl Game<'_> {
         pack: &PackResources,
         state: BlockStateId,
     ) -> Option<String> {
+        let layer = Self::block_particle_layer(pack, state)?;
+        pack.layer_names.get(&layer).cloned()
+    }
+
+    pub(super) fn block_particle_layer(pack: &PackResources, state: BlockStateId) -> Option<u32> {
         let catalog = &pack.render.model_catalog;
-        let layer = catalog.particle(state).or_else(|| {
+        catalog.particle(state).or_else(|| {
             let models = catalog
                 .collect(state, horizon_core::position::BlockPos::new(0, 0, 0))
                 .ok()?;
@@ -56,8 +61,7 @@ impl Game<'_> {
                 .flat_map(|(_, m)| m.faces.iter())
                 .next()
                 .map(|f| f.layer)
-        })?;
-        pack.layer_names.get(&layer).cloned()
+        })
     }
 
     /// `Hud.extractPortalOverlay`: the particle sprite of the nether

@@ -227,6 +227,33 @@ file = "post.wgsl"
 }
 
 #[test]
+fn naming_either_block_selection_field_declares_both() {
+    let manifest = r#"
+schema = 1
+id = "selection"
+name = "Selection"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+"#;
+    for expression in [
+        "frame.selected_block",
+        "vec4<f32>(f32(frame.selected_block_material))",
+    ] {
+        let post = format!("fn post(input: PostInput) -> vec4<f32> {{ return {expression}; }}");
+        let files = [(MANIFEST, manifest), ("post.wgsl", post.as_str())]
+            .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+            .into();
+        let pack = Pack::from_files(files).unwrap();
+        check(&pack).unwrap();
+        let composed = horizon_shader_api::compose(&pack, StageKind::Post, "post.wgsl").text;
+        assert!(composed.contains("selected_block: vec4<f32>"));
+        assert!(composed.contains("selected_block_material: u32"));
+    }
+}
+
+#[test]
 fn naming_boss_battle_exposes_the_field() {
     let manifest = r#"
 schema = 1
