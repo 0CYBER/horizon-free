@@ -271,4 +271,30 @@ impl LevelHost for ReadLevel<'_, '_> {
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.game.enabled_feature_ids().clone())
     }
+    fn face_sturdy(
+        &self,
+        pos: [i32; 3],
+        face: mod_api::BlockFace,
+        support: mod_api::SupportType,
+    ) -> Option<bool> {
+        if !self.game.world.is_loaded_at(pos[0], pos[1], pos[2]) {
+            return None;
+        }
+        let state = self.game.world.block(pos[0], pos[1], pos[2]);
+        super::native_entity_refs::face_sturdy_in(
+            &self.game.world,
+            self.game.res.behaviours(),
+            self.game.res.collision(),
+            state,
+            pos,
+            face,
+            support,
+        )
+    }
+    fn can_see_sky(&self, pos: [i32; 3]) -> Option<bool> {
+        Some(super::native_viewed_levels::world_can_see_sky(
+            &self.game.world,
+            pos,
+        ))
+    }
 }

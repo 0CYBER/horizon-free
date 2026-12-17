@@ -1,0 +1,149 @@
+use crate::*;
+
+/// Read-only level services, like vanilla's `LevelReader`.
+///
+/// A level host cannot be used as a game host:
+/// ```compile_fail
+/// use mod_api::{Host, LevelHost};
+/// fn game(_: &dyn Host) {}
+/// fn level(host: &dyn LevelHost) { game(host); }
+/// ```
+/// ```compile_fail
+/// use mod_api::{ClientHost, LevelHost, ServerHost};
+/// fn server(_: &mut dyn ServerHost) {}
+/// fn client(_: &dyn ClientHost) {}
+/// fn level(host: &mut dyn LevelHost) { server(host); client(host); }
+/// ```
+/// A client-side level cannot write:
+/// ```compile_fail
+/// use mod_api::LevelSide;
+/// fn write(side: LevelSide<'_>) {
+///     if let LevelSide::Client(level) = side { level.set_block_property([0, 0, 0], "a", "b", 0); }
+/// }
+/// ```
+pub trait LevelHost {
+    /// `BlockState.isFaceSturdy(level, pos, face, support)` of the block at `pos`: whether its
+    /// `face` gives `support` (a full face, a centre post as a lantern or torch needs, a rigid
+    /// rim), from its shape in this level (slabs and stairs by state, dynamic shapes with their
+    /// block entity). None when the level cannot answer (unloaded, or a level view without
+    /// shapes): decide as if unsupported, or from the state.
+    fn face_sturdy(
+        &self,
+        _pos: [i32; 3],
+        _face: crate::BlockFace,
+        _support: crate::SupportType,
+    ) -> Option<bool> {
+        None
+    }
+    /// Read a block entity's saved data without identity metadata from this level.
+    /// Stale generations and handles from another level or world return None.
+    fn block_entity_data(&self, _entity: crate::BlockEntityRef) -> Option<crate::Compound> {
+        None
+    }
+
+    /// Read an owned block state through the level's engine read.
+    /// Out-of-height or unloaded engine reads retain vanilla's air as `Some(air)`.
+    /// Returns `None` when the owning state index is unavailable or refuses the state;
+    /// this never substitutes an air state for a failed conversion.
+    fn block_state(&self, _pos: [i32; 3]) -> Option<BlockState> {
+        None
+    }
+    /// The block `state` is a state of (`BlockState.getBlock()`): `mymod:shaft`. None for an
+    /// unknown state.
+    fn state_block(&self, _state: BlockState) -> Option<&str> {
+        unimplemented!("LevelHost::state_block")
+    }
+    /// Property `key` of block state `state` (a machine's `facing`), if it has one. A registry
+    /// lookup, no access to the world: cheap even from a hook that only gets a `LevelHost`
+    /// (`block_signal`, `is_signal_source`). None for an unknown state or a property it doesn't
+    /// have.
+    fn state_property(&self, _state: BlockState, _key: &str) -> Option<&str> {
+        unimplemented!("LevelHost::state_property")
+    }
+    /// Parse a block name and properties as `BlockStateParser.parseForBlock`; None for invalid input or unavailable context.
+    fn block_state_id(&self, _name: &str) -> Option<BlockState> {
+        unimplemented!("LevelHost::block_state_id")
+    }
+    /// The block's default state (`Block.defaultBlockState`), or None for an unknown block.
+    fn block_state_default(&self, _block: BlockKey) -> Option<BlockState> {
+        unimplemented!("LevelHost::block_state_default")
+    }
+    /// The full block state name and properties, as `BlockStateParser.serialize`; None for an unknown id.
+    fn state_string(&self, _state: BlockState) -> Option<String> {
+        unimplemented!("LevelHost::state_string")
+    }
+    /// Lowest build Y (`LevelHeightAccessor.getMinY`).
+    fn min_y(&self) -> i32 {
+        unimplemented!("LevelHost::min_y")
+    }
+    /// Build height (`LevelHeightAccessor.getHeight`).
+    fn height(&self) -> i32 {
+        unimplemented!("LevelHost::height")
+    }
+    /// `BlockState.is(TagKey)`: numeric membership of the resolved block in the merged block tag.
+    /// Unknown tags return false; unavailable authoritative tags or block mappings return None.
+    fn block_in_tag(&self, _block: BlockKey, _tag: &str) -> Option<bool> {
+        unimplemented!("LevelHost::block_in_tag")
+    }
+    /// The merged-tag service for this level's owning-thread context.
+    /// Not on wasm: a frame resource; its methods are the imports.
+    fn tags(&self) -> &dyn Tags {
+        unimplemented!("LevelHost::tags")
+    }
+    /// `BlockGetter.getFluidState`: the fluid at `pos`, the empty fluid where there is none.
+    /// None where the position is not loaded or outside the build height; it never loads a chunk.
+    fn fluid_state(&self, _pos: [i32; 3]) -> Option<FluidState> {
+        unimplemented!("LevelHost::fluid_state")
+    }
+    /// `BlockState.getFluidState`: the fluid a state holds (water for a waterlogged one). None
+    /// for an id no state has.
+    fn state_fluid_state(&self, _state: BlockState) -> Option<FluidState> {
+        unimplemented!("LevelHost::state_fluid_state")
+    }
+    /// `FluidState.is(TagKey)`: whether the fluid registry name is in the merged fluid tag, as `block_in_tag` reads.
+    fn fluid_in_tag(&self, _fluid: &str, _tag: &str) -> Option<bool> {
+        unimplemented!("LevelHost::fluid_in_tag")
+    }
+    /// `BlockState.setValue`, through `native_state_with_property`; None if invalid.
+    fn state_with_property(
+        &self,
+        _state: BlockState,
+        _key: &str,
+        _value: &str,
+    ) -> Option<BlockState> {
+        unimplemented!("LevelHost::state_with_property")
+    }
+    /// The stored light of one layer at `pos` (`BlockAndLightGetter.getBrightness`), 0 to 15.
+    /// It reads the game's own light query: above the build height the sky is 15 and below it 0,
+    /// and a chunk that isn't loaded reads as full sky and no block light. It never loads a chunk.
+    fn brightness(&self, _layer: LightLayer, _pos: [i32; 3]) -> i32 {
+        unimplemented!("LevelHost::brightness")
+    }
+    /// `BlockAndLightGetter.getRawBrightness(pos, darkening)`: the brighter of the block light
+    /// and the sky light less `sky_darken`. `CropBlock.randomTick` asks it with 0.
+    fn raw_brightness(&self, _pos: [i32; 3], _sky_darken: i32) -> i32 {
+        unimplemented!("LevelHost::raw_brightness")
+    }
+    /// `Level.isLoaded`: `pos` is inside the build height and its chunk is loaded. Asking never
+    /// loads the chunk.
+    fn is_loaded(&self, _pos: [i32; 3]) -> bool {
+        unimplemented!("LevelHost::is_loaded")
+    }
+    /// `Level.isRainingAt`: it rains in this level and `pos` is open to the sky (full sky light,
+    /// nothing motion-blocking or fluid above it) in a biome whose precipitation there is rain,
+    /// not snow or none. False where `pos` is not loaded, the chunk is never loaded for it.
+    fn is_raining_at(&self, _pos: [i32; 3]) -> bool {
+        unimplemented!("LevelHost::is_raining_at")
+    }
+    /// `LevelReader.enabledFeatures`: the feature flags the world enables.
+    fn enabled_features(&self) -> FeatureFlags {
+        unimplemented!("LevelHost::enabled_features")
+    }
+    /// Whether `pos` sees the sky (`BlockAndLightGetter.canSeeSky`): the published sky light
+    /// is full (15). `Some(false)` in dimensions without a sky layer; in skylit dimensions
+    /// storage gives full sky above the allocated column and where no column is resident.
+    /// Does not load chunks. `None` for unavailable views.
+    fn can_see_sky(&self, _pos: [i32; 3]) -> Option<bool> {
+        None
+    }
+}

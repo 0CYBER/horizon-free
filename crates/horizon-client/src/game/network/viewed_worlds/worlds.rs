@@ -81,7 +81,7 @@ impl ViewedWorld {
 
     /// A wrapped packet of the level, as `ClientPacketListener` handles it with that level
     /// current: what the world keeps of its chunks, light, biomes, blocks, time, weather and
-    /// entities. Block events, destruction progress and level events change nothing yet: what
+    /// entities. The router handles shulker events. Destruction progress and level events change nothing yet: what
     /// they show is drawn, and drawing a viewed level is gap 13. A chunk of a new column past
     /// its cap ([`Self::columns`]) is refused before it is decoded.
     pub(in crate::game) fn apply(&mut self, packet: C) -> Result<(), RouteError> {
@@ -193,11 +193,15 @@ impl ViewedWorld {
         if let Some(infos) = self.block_entities.get_mut(&(x >> 4, z >> 4)) {
             infos.retain(|info| (info.packed_xz, i32::from(info.y)) != (packed_xz, y));
         }
+        self.world.shulkers.remove(&[x, y, z]);
         self.world.block_entities.remove(&(x, y, z));
     }
 
     /// The column `key` goes, or is sent again: so do its block entities.
     fn unload_block_entities(&mut self, key: (i32, i32)) {
+        self.world
+            .shulkers
+            .retain(|[x, _, z], _| (*x >> 4, *z >> 4) != key);
         self.block_entities.remove(&key);
         if !self.world.block_entities.is_empty() {
             self.world.block_entities.unload_chunks(&[key]);
@@ -390,6 +394,26 @@ pub(in crate::game) enum Binding {
 }
 
 impl ViewedWorlds {
+    /// A viewed lid stays non-sturdy through its closing animation. No local entities are pushed.
+    pub(in crate::game) fn tick_shulkers(
+        &mut self,
+        anims: &horizon_client::block_entity_anim::BlockEntityAnims,
+    ) {
+        use horizon_client::block_entity_anim::{ShulkerStatus, Ticker};
+        for (_, view) in self.worlds.values_mut() {
+            let mut lids = std::mem::take(&mut view.world.shulkers);
+            lids.retain(|&pos, lid| {
+                let [x, y, z] = pos;
+                let Some(Ticker::Shulker { facing }) = anims.ticker(view.world.block(x, y, z).0)
+                else {
+                    return false;
+                };
+                lid.tick(pos, facing);
+                lid.status != ShulkerStatus::Closed
+            });
+            view.world.shulkers = lids;
+        }
+    }
     /// Where a `run` or `close` of `slot` at `epoch` goes.
     pub(in crate::game) fn binding(&self, slot: i32, epoch: i32) -> Binding {
         if self.latest.is_none_or(|latest| epoch > latest) {

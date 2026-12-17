@@ -663,6 +663,11 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.enabled_features.clone())
     }
+    fn can_see_sky(&self, pos: [i32; 3]) -> Option<bool> {
+        Some(super::native_viewed_levels::world_can_see_sky(
+            self.world, pos,
+        ))
+    }
 }
 
 impl mod_api::AttachmentHost for Game<'_> {
@@ -991,6 +996,17 @@ impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::Lev
     }
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::LevelHost::enabled_features(&*self.level)
+    }
+    fn face_sturdy(
+        &self,
+        pos: [i32; 3],
+        face: mod_api::BlockFace,
+        support: mod_api::SupportType,
+    ) -> Option<bool> {
+        mod_api::LevelHost::face_sturdy(&*self.level, pos, face, support)
+    }
+    fn can_see_sky(&self, pos: [i32; 3]) -> Option<bool> {
+        mod_api::LevelHost::can_see_sky(&*self.level, pos)
     }
 }
 

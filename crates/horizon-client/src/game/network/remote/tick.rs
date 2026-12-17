@@ -101,6 +101,9 @@ impl Game<'_> {
         // ClientLevel.tick: the border's size change, while the level runs.
         if running {
             self.border.tick();
+            if let Some(remote) = &mut self.remote {
+                remote.viewed.tick_shulkers(&self.be_anims);
+            }
         }
         // ClientLevel.tick: the End's sky flash, frozen or not.
         self.tick_end_flash();

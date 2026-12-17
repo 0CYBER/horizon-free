@@ -43,6 +43,7 @@ pub(crate) mod holder_set_type;
 pub(crate) mod http;
 pub(crate) mod inside_write;
 pub(crate) mod landing_write;
+pub(crate) mod level_host;
 pub(crate) mod level_write_error;
 pub(crate) mod map_decoration_types;
 // hidden: a module of game-side types; mods use their re-exports

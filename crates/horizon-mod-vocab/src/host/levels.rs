@@ -663,10 +663,10 @@ pub trait LevelsBackend {
         fluids: ClipFluid,
         context: CollisionContext,
     ) -> Result<ClipOutcome, ClipError>;
-    /// Side: server.
-    /// Gameplay's face support in the current or a parked server level, including
-    /// live block entities for dynamic shapes. None for stale or closed levels,
-    /// unloaded blocks, unsupported states or a shape query error.
+    /// Side: both.
+    /// Face support in an open server level or a client own/viewed level, including live block
+    /// entities for dynamic shapes. Loads no chunks; None for stale/closed levels, unloaded or
+    /// out-of-height positions, unsupported states, or shape query errors.
     #[access(WorldOnly)]
     fn level_block_face_sturdy(
         &self,
@@ -911,9 +911,9 @@ pub trait LevelsBackend {
     /// map the client holds or sees framed. None for a missing map, missing key, or stale handle.
     #[access(WorldOnly)]
     fn level_map_custom_data(&self, level: LevelRef, id: i32, key: &str) -> Option<Compound>;
-    /// Side: server.
-    /// `BlockAndTintGetter.canSeeSky`: the sky light at `pos` is full (15), so nothing above
-    /// blocks it. None as for `brightness`.
+    /// Side: both.
+    /// `BlockAndLightGetter.canSeeSky`: published sky light is 15 (false without a sky layer).
+    /// Reads open server or client own/viewed levels without loading chunks; None if stale.
     #[access(WorldOnly)]
     fn level_can_see_sky(&self, level: LevelRef, pos: [i32; 3]) -> Option<bool>;
     /// Side: server.

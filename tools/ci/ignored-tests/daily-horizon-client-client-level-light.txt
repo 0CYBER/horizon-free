@@ -1,3 +1,4 @@
 # Client and viewed-level light reads need prepared resources.
 # PACKAGE TEST TARGET daily REASON
 horizon-client game::native_viewed_levels::tests::a_client_reads_the_light_of_the_level_it_shows_and_of_one_it_views lib daily resources
+horizon-client game::native_viewed_levels::tests::a_client_reads_block_face_sturdy_and_can_see_sky lib daily resources
