@@ -6,4 +6,8 @@ horizon-client game::native_block_state_reads::tests::block_state_path_type_read
 horizon-client game::native_block_state_reads::tests::block_state_poi_type_reads_vanilla_and_mod_extensions lib daily resources
 horizon-client game::native_block_state_reads::tests::block_state_push_reaction_and_enchant_power_bonus_host_reads lib daily resources
 horizon-client game::native_block_state_reads::tests::block_state_reads_answer_vanillas_facts_through_the_host lib daily resources
+horizon-client game::native_block_state_reads::tests::player_destroy_progress_from_inside_hooks_returns_none lib daily resources
+horizon-client game::native_block_state_reads::tests::player_destroy_progress_matches_digging_for_supplied_state lib daily resources
+horizon-client game::native_block_state_reads::tests::player_destroy_progress_on_a_remote_client_refuses_a_dead_local_player lib daily resources
+horizon-client game::native_block_state_reads::tests::player_destroy_progress_refuses_a_guest_in_another_dimension lib daily resources
 horizon-client game::native_block_state_reads::tests::the_acting_players_tool_rule_reads_the_selected_slot_during_an_off_hand_use lib daily resources

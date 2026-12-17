@@ -12,6 +12,29 @@ use horizon_client::{
     interaction_input::{Button, click_queue},
     items::ItemStack,
 };
+use std::cell::Cell;
+
+thread_local! {
+    /// Nesting depth of `can_harvest_block`, `player_harvest_check`, and `player_break_speed`
+    /// hook dispatches on this thread. `PlayerRef::destroy_progress` returns `None` while nonzero
+    /// so a listener cannot re-enter itself without bound.
+    static DESTROY_PROGRESS_HOOK_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+struct DestroyProgressHookGuard;
+
+impl DestroyProgressHookGuard {
+    fn enter() -> Self {
+        DESTROY_PROGRESS_HOOK_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+impl Drop for DestroyProgressHookGuard {
+    fn drop(&mut self) {
+        DESTROY_PROGRESS_HOOK_DEPTH.with(|depth| depth.set(depth.get() - 1));
+    }
+}
 
 /// The local player's empty attack and use click queues, bounded as a server's client's are
 /// (`CLICK_QUEUES`).
@@ -594,11 +617,17 @@ impl Game<'_> {
         state: horizon_world::registry::BlockStateId,
         harvest: &mut bool,
     ) {
+        let _guard = DestroyProgressHookGuard::enter();
         let player = self.own_entity_id() as u32;
         self.native_can_harvest_block(player, pos, state, harvest);
         if mod_api::__private::listened(mod_api::HookId::PlayerHarvestCheck) {
             self.native_player_harvest_check(player, pos, state.0, harvest);
         }
+    }
+    /// Whether this thread is currently inside `can_harvest_block`, `player_harvest_check`, or
+    /// `player_break_speed`, so `PlayerRef::destroy_progress` refuses to re-enter them.
+    pub(in crate::game) fn in_destroy_progress_hook() -> bool {
+        DESTROY_PROGRESS_HOOK_DEPTH.with(|depth| depth.get() > 0)
     }
     /// `BlockBehaviour.getDestroyProgress` with `Player.getDestroySpeed`, whose
     /// end asks the mods' `native_player_break_speed`. Every dig's progress comes from
@@ -651,17 +680,29 @@ impl Game<'_> {
         pos: [i32; 3],
         state: horizon_world::registry::BlockStateId,
     ) -> f32 {
+        self.destroy_progress_for_state(pos, state)
+    }
+    /// `BlockBehaviour.getDestroyProgress`'s own rule (before any block part) for a supplied
+    /// `state` at `pos`, using the acting player's selected hotbar slot (never the offhand),
+    /// efficiency, effects, mining modifiers, and harvest / break-speed hooks.
+    pub(in crate::game) fn destroy_progress_for_state(
+        &mut self,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) -> f32 {
         let facts = self.res.facts().get(state);
         if facts.hardness == -1.0 {
             return 0.0;
         }
+        let selected = self.stack_in(self.selected);
         let mut harvest =
-            !facts.requires_tool || self.items().correct_for_drops(self.held(), &facts.name);
+            !facts.requires_tool || self.items().correct_for_drops(selected, &facts.name);
         let hardness = facts.hardness;
         self.mod_harvest_check(pos, state, &mut harvest);
         let block_break_speed = self.block_break_speed();
         let facts = self.res.facts().get(state);
-        let tool_speed = self.items().mining_speed(self.held(), &facts.name);
+        let selected = self.stack_in(self.selected);
+        let tool_speed = self.items().mining_speed(selected, &facts.name);
         let player = horizon_items::mining::DestroySpeedModifiers {
             // Vanilla reads the attribute (recomputing a dirty one) only then.
             mining_efficiency: if tool_speed > 1.0 {
@@ -680,6 +721,7 @@ impl Game<'_> {
         let mut speed = horizon_items::mining::destroy_speed(tool_speed, &player);
         let mut canceled = false;
         if mod_api::__private::listened(mod_api::HookId::PlayerBreakSpeed) {
+            let _guard = DestroyProgressHookGuard::enter();
             self.native_player_break_speed(
                 self.own_entity_id() as u32,
                 pos,

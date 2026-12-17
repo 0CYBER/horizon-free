@@ -2460,4 +2460,22 @@ pub trait PlayersBackendMut {
         pos: [i32; 3],
         include_data: bool,
     ) -> Option<ItemStack>;
+    /// Side: both.
+    /// `BlockBehaviour.getDestroyProgress(state, player, level, pos)` with `Player.getDestroySpeed`
+    /// and the `can_harvest_block`, `player_harvest_check` and `player_break_speed` hooks: the
+    /// share of `state` one tick of mining at `pos` removes using the player's selected hotbar
+    /// slot (never the offhand), efficiency, effects, block-break speed, submerged mining and the
+    /// on-ground penalty. Returns `0.0` for an unbreakable state (hardness `-1.0`); `pos` need not
+    /// currently hold `state`. On a client, answers for the local player only. Returns `None` for
+    /// a stale, unavailable or dead player, an unknown state, a level other than the one in place
+    /// (or than the player's own level), or a call from inside a `can_harvest_block`,
+    /// `player_harvest_check` or `player_break_speed` listener.
+    #[access(WorldOnly)]
+    fn player_destroy_progress(
+        &mut self,
+        player: PlayerRef,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+    ) -> Option<f32>;
 }

@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::destroy_progress"]
+why = "PlayerRef::destroy_progress computes vanilla's BlockBehaviour.getDestroyProgress(state, player, level, pos) for a supplied BlockState using the player's selected hotbar tool, effects, mining modifiers, and harvest / break-speed hooks, so mods planning a dig do not need the block to be placed at pos."
+migrate = "Additive. Returns None for unknown states, stale/unavailable/dead players, a level other than the active one, or calls from inside can_harvest_block, player_harvest_check or player_break_speed listeners."
