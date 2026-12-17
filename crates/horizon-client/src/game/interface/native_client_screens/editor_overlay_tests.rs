@@ -28,7 +28,7 @@ use mod_api::{
 };
 use std::sync::{Arc, Mutex};
 use winit::{
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::PhysicalSize,
     event::{DeviceId, ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     window::Window,
@@ -188,12 +188,12 @@ fn send_event(game: &mut Game<'_>, event: WindowEvent) {
 }
 
 fn move_to(game: &mut Game<'_>, x: f32, y: f32) {
-    let scale = game.gui_batch().unwrap().scale;
+    let position = game.pointer_metrics().unwrap().window_position((x, y));
     send_event(
         game,
         WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
-            position: PhysicalPosition::new(f64::from(x * scale), f64::from(y * scale)),
+            position,
         },
     );
 }

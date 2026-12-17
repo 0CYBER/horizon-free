@@ -938,7 +938,7 @@ impl Game<'_> {
     pub(super) fn sign_edit_click(&mut self, size: [u32; 2]) {
         let b = HudBatch::new(size, self.settings.gui_scale_inputs());
         let (x, y) = done_button(b.width, b.height);
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.input();
         if mx >= x && mx < x + 200.0 && my >= y && my < y + 20.0 {
             self.audio.play_button_click();
             self.close_sign_editor();
@@ -1132,7 +1132,7 @@ impl Game<'_> {
             horizon_client::widgets::Narratable::button(done_label(), [bx, by, 200.0, 20.0], true)
         });
         // AbstractButton.renderDefaultSprite: the highlighted sprite while hovered.
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.pixel();
         let hovered = mx >= bx && mx < bx + 200.0 && my >= by && my < by + 20.0;
         batch.sprite_scaled(
             atlas,

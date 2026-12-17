@@ -258,7 +258,6 @@ impl Game<'_> {
         let warp = |window: &Window| {
             let _ = window.set_cursor_position(centre);
         };
-        let scale = HudBatch::new(size, self.settings.gui_scale_inputs()).scale;
         let was_grabbed = self.captured;
         if self.internal_grab() {
             // Its grab is internal (an agent turns the view with `mouse-move`). A grab the
@@ -320,13 +319,11 @@ impl Game<'_> {
         // the window's centre whenever the pointer's grab state changes, so
         // a screen opened from gameplay starts with the cursor in the middle
         // and the game starts with it away from the screen's last spot.
-        if let Some(pos) = horizon_client::mouse::mouse_position_after_grab_change(
-            capture,
-            was_grabbed,
-            size,
-            scale,
-        ) {
-            self.cursor = pos;
+        if let Some(pos) =
+            horizon_client::mouse::mouse_position_after_grab_change(capture, was_grabbed, size)
+        {
+            let metrics = Self::gui_metrics(size, self.settings.gui_scale_inputs());
+            self.cursor = metrics.project(pos.into());
         }
         if !self.internal_grab() {
             window.set_cursor_visible(!self.captured);

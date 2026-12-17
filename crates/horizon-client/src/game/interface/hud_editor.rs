@@ -105,7 +105,7 @@ impl Game<'_> {
     }
     /// The topmost widget under the cursor.
     fn widget_under_cursor(&self) -> Option<(WidgetId, [f32; 4])> {
-        let (cx, cy) = self.cursor;
+        let (cx, cy) = self.cursor.input();
         self.pvp
             .boxes
             .iter()
@@ -153,16 +153,17 @@ impl Game<'_> {
         let boxes = self.settings.extras.pvp.hud.background;
         for (i, (label, &(x, y))) in labels.iter().chain(&rest).zip(&places).enumerate() {
             let active = i != 3 || boxes;
-            let hover = active && ui::hovered(self.cursor, x, y, BUTTON_W, BUTTON_H);
+            let hover = active && ui::hovered(self.cursor.pixel(), x, y, BUTTON_W, BUTTON_H);
             ui::button(batch, atlas, x, y, BUTTON_W, BUTTON_H, label, active, hover);
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
     }
     /// A press: a button, else the widget under the cursor (right button: back to its corner).
     pub(super) fn hud_editor_press(&mut self, right: bool) {
+        let cursor = self.cursor.input();
         let size = self.gui_size();
         for (i, &(x, y)) in buttons(size).iter().enumerate() {
-            if right || !ui::hovered(self.cursor, x, y, BUTTON_W, BUTTON_H) {
+            if right || !ui::hovered(cursor, x, y, BUTTON_W, BUTTON_H) {
                 continue;
             }
             let back = self.has_shift_down();
@@ -188,11 +189,12 @@ impl Game<'_> {
             *self.settings.extras.pvp.layout.get_mut(id) = Place::default();
             self.settings.save(&Self::options_path());
         } else if let Some(e) = &mut self.pvp.editor {
-            e.drag = Some((id, self.cursor.0 - x, self.cursor.1 - y));
+            e.drag = Some((id, cursor.0 - x, cursor.1 - y));
         }
     }
     /// The cursor moved: the held widget follows, snapping to edges near it.
     pub(super) fn hud_editor_drag(&mut self) {
+        let cursor = self.cursor.input();
         let Some((id, dx, dy)) = self.pvp.editor.as_ref().and_then(|e| e.drag) else {
             return;
         };
@@ -203,8 +205,8 @@ impl Game<'_> {
         let others = || self.pvp.boxes.iter().filter(|(b, _)| *b != id);
         let xs: Vec<(f32, f32)> = others().map(|(_, r)| (r[0], r[2])).collect();
         let ys: Vec<(f32, f32)> = others().map(|(_, r)| (r[1], r[3])).collect();
-        let (x, gx) = pvp_hud::snap(self.cursor.0 - dx, w, screen.0, &xs);
-        let (y, gy) = pvp_hud::snap(self.cursor.1 - dy, h, screen.1, &ys);
+        let (x, gx) = pvp_hud::snap(cursor.0 - dx, w, screen.0, &xs);
+        let (y, gy) = pvp_hud::snap(cursor.1 - dy, h, screen.1, &ys);
         let at = pvp_hud::to_fractions((x, y), (w, h), screen);
         self.settings.extras.pvp.layout.get_mut(id).at = Some(at);
         if let Some(e) = &mut self.pvp.editor {

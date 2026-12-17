@@ -73,7 +73,7 @@ fn a_title_confirmation_click_answers_it_and_returns_to_options() {
         title_confirmation(game);
         let layout = confirm_link_layout(&game.gui.atlas, game.gui_size(), URL, false);
         let (x, y) = layout.buttons[2];
-        game.cursor = (x + 50.0, y + 10.0);
+        game.cursor = (x + 50.0, y + 10.0).into();
         game.handle_window_event_inner(&TestLoop, left_press());
         assert_eq!(
             game.screen,

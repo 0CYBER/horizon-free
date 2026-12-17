@@ -155,7 +155,7 @@ fn a_controller_reaches_a_mod_screens_hooks_as_the_mouse_and_keyboard_do() {
             )
             .unwrap(),
     );
-    let rows: [Row; 12] = [
+    let rows: [Row; 13] = [
         (
             "the mouse's click",
             |game, _, _| {
@@ -274,6 +274,41 @@ fn a_controller_reaches_a_mod_screens_hooks_as_the_mouse_and_keyboard_do() {
                 "key key.keyboard.backspace",
                 "key key.keyboard.enter",
             ],
+        ),
+        (
+            "a GUI scale change is not a mouse takeover",
+            |game, _, row| {
+                game.renderer.as_mut().unwrap().resize(1282, 721);
+                game.settings.force_unicode = false;
+                game.settings.gui_scale = 2;
+                game.notify_window_resize();
+                game.settings.controller.enabled = true;
+                game.pad.in_use = true;
+                game.pad_pointer_to(&NoEventLoop, (214.0, 120.5));
+                game.pad_follow_resize(&NoEventLoop);
+                game.settings.gui_scale = 3;
+                game.notify_window_resize();
+                game.pad_menu_frame(&NoEventLoop);
+                assert!(game.pad.in_use, "{row}");
+                assert_eq!(game.cursor.input(), (214.0, 120.5), "{row}");
+                assert_eq!(game.pad.menu.pos, Some(game.cursor.input()), "{row}");
+
+                // A real move to that same GUI point hands the pointer back
+                // even if the scale changes again before the next poll.
+                let id = game.window.as_ref().unwrap().id();
+                let moved = WindowEvent::CursorMoved {
+                    device_id: DeviceId::dummy(),
+                    position: PhysicalPosition::new(160.0, 120.0),
+                };
+                game.handle_window_event(&NoEventLoop, id, moved, InputOrigin::User);
+                game.settings.gui_scale = 2;
+                game.notify_window_resize();
+                game.pad_menu_frame(&NoEventLoop);
+                assert!(!game.pad.in_use, "{row}");
+                assert_eq!(game.pad.menu.pos, None, "{row}");
+                assert_eq!(game.cursor.input(), (320.5, 180.5), "{row}");
+            },
+            &[],
         ),
         (
             "B, Escape kept by the screen",

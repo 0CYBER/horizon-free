@@ -201,7 +201,7 @@ impl Game<'_> {
         }
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.player.is_some());
         let layout = prompt.layout(&atlas.font, (w, h));
-        let cursor = self.cursor;
+        let cursor = self.cursor.pixel();
         let [ax, ay, aw, ah] = layout.area;
         let offset = prompt
             .scroll
@@ -274,7 +274,7 @@ impl Game<'_> {
     /// A left click: the box toggles, a button answers.
     pub(super) fn code_of_conduct_click(&mut self) -> Result<()> {
         let size = self.gui_size();
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         let Some(prompt) = self.code_of_conduct.as_mut() else {
             return Ok(());
         };

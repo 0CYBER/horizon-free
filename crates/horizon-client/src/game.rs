@@ -1221,7 +1221,7 @@ struct Game<'a> {
     right_click_emulation: horizon_client_input::mouse::RightClickEmulation,
     left: bool,
     right: bool,
-    cursor: (f32, f32),
+    cursor: GuiPointer,
     /// The cursor icon the window shows (`widgets::take_cursor` each frame).
     cursor_icon: horizon_client::widgets::Cursor,
     captured: bool,
@@ -8326,7 +8326,7 @@ impl Game<'_> {
                         &mut hud,
                         &self.gui.atlas,
                         upgrade,
-                        self.cursor,
+                        self.cursor.pixel(),
                     );
                     pr.lap("pr_loading");
                     drop(prepare);
@@ -9651,7 +9651,7 @@ impl Game<'_> {
         // The screen's narration hears of the input before the screen takes
         // it; the pointer events the keyboard's focus sends aren't the mouse.
         if !self.key_focus_quiet() {
-            narrator::narrate_input(&mut self.narration, &event, self.cursor);
+            narrator::narrate_input(&mut self.narration, &event, self.cursor.input());
         }
         // MouseHandler.onButton: a mouse-bound global key (fullscreen,
         // screenshot) is taken before the screen, the grab or any mapping
@@ -9702,12 +9702,8 @@ impl Game<'_> {
             let upgrade = starting.handle.upgrade();
             match &event {
                 WindowEvent::CursorMoved { position, .. } => {
-                    if let Some(r) = &self.renderer {
-                        let b = Self::gui_metrics(
-                            [r.config.width, r.config.height],
-                            self.settings.gui_scale_inputs(),
-                        );
-                        self.cursor = (position.x as f32 / b.scale, position.y as f32 / b.scale);
+                    if let Some(metrics) = self.pointer_metrics() {
+                        self.cursor = metrics.project(*position);
                     }
                 }
                 WindowEvent::MouseInput {
@@ -9717,7 +9713,7 @@ impl Game<'_> {
                 } if !upgrade.is_canceled() => {
                     let (w, h) = self.gui_size();
                     let (x, y) = horizon_client::level_loading::file_fixer_cancel(w, h);
-                    if horizon_client::ui::hovered(self.cursor, x, y, 200.0, 20.0) {
+                    if horizon_client::ui::hovered(self.cursor.input(), x, y, 200.0, 20.0) {
                         self.audio.play_button_click();
                         upgrade.set_canceled();
                     }
@@ -10048,16 +10044,14 @@ impl Game<'_> {
                     }
                 }
                 WindowEvent::CursorMoved { position, .. } => {
-                    if let Some(r) = &self.renderer {
-                        let dim = [r.config.width, r.config.height];
-                        let b = Self::gui_metrics(dim, self.settings.gui_scale_inputs());
+                    if let Some(b) = self.pointer_metrics() {
                         let previous = self.cursor;
-                        self.cursor = (position.x as f32 / b.scale, position.y as f32 / b.scale);
+                        self.cursor = b.project(position);
                         let editor_active = self.active_editor_overlay().is_some();
                         if !editor_active && self.studio_mouse_dragged(b.width) {
                             return Ok(());
                         }
-                        match self.screen_mouse_dragged(previous) {
+                        match self.screen_mouse_dragged(previous, b) {
                             native_hooks::ScreenMousePre::Canceled => return Ok(()),
                             native_hooks::ScreenMousePre::Passed(post) => {
                                 if self.container_mouse_input_pre(&post) {
@@ -10067,7 +10061,7 @@ impl Game<'_> {
                                 mouse_post = Some(post);
                             }
                             native_hooks::ScreenMousePre::NotFired => {
-                                if self.screen_mouse_moved_canceled(previous) {
+                                if self.screen_mouse_moved_canceled(previous, b) {
                                     return Ok(());
                                 }
                             }
@@ -10097,9 +10091,11 @@ impl Game<'_> {
                             self.world_options_drag();
                         }
                         if self.screen == Screen::Creative {
-                            let batch = HudBatch::new(dim, self.settings.gui_scale_inputs());
+                            let mut batch = HudBatch::scratch(b.gui.size);
+                            batch.reset_with_gui_size(b.gui);
                             let (_, oy) = Self::creative_origin(&batch);
-                            self.creative_screen.drag_scrollbar(self.cursor.1 - oy);
+                            self.creative_screen
+                                .drag_scrollbar(self.cursor.input().1 - oy);
                         }
                         if self.screen == Screen::Inventory {
                             self.station_drag();
@@ -10111,8 +10107,8 @@ impl Game<'_> {
                         if self.title_input_active()
                             && let Some(title) = &mut self.title
                         {
-                            title.drag(self.cursor, (b.width, b.height));
-                            title.drag_field(&self.gui.atlas, self.cursor.0);
+                            title.drag(self.cursor.input(), (b.width, b.height));
+                            title.drag_field(&self.gui.atlas, self.cursor.input().0);
                         }
                         if self.dragging && self.screen == Screen::Options {
                             self.options_drag()?;
@@ -10197,11 +10193,11 @@ impl Game<'_> {
                         );
                         let gui = (batch.width, batch.height);
                         if step_scroll {
-                            title.step_scroll(d, self.cursor, gui);
+                            title.step_scroll(d, self.cursor.input(), gui);
                         } else if stick_scroll {
-                            title.stick_scroll(d, self.cursor, gui);
+                            title.stick_scroll(d, self.cursor.input(), gui);
                         } else {
-                            title.scroll_worlds(d, self.cursor, gui);
+                            title.scroll_worlds(d, self.cursor.input(), gui);
                         }
                     }
                     // MouseHandler.onScroll: the hotbar (or the spectator
@@ -10355,9 +10351,13 @@ impl Game<'_> {
                     let atlas = &self.gui.atlas;
                     let shift = self.has_shift_down();
                     let (action, sound) = self.title.as_mut().map_or((Action::None, false), |t| {
-                        let clicked = t.click(self.cursor.0, self.cursor.1, (b.width, b.height));
-                        t.press_field(atlas, self.cursor, (b.width, b.height), shift);
-                        let rules = t.press_rules(atlas, self.cursor, (b.width, b.height));
+                        let clicked = t.click(
+                            self.cursor.input().0,
+                            self.cursor.input().1,
+                            (b.width, b.height),
+                        );
+                        t.press_field(atlas, self.cursor.input(), (b.width, b.height), shift);
+                        let rules = t.press_rules(atlas, self.cursor.input(), (b.width, b.height));
                         (clicked.0, clicked.1 || rules)
                     });
                     self.save_title_options();
@@ -10383,7 +10383,11 @@ impl Game<'_> {
                         .unwrap_or([1, 1]);
                     let b = Self::gui_metrics(size, self.settings.gui_scale_inputs());
                     if let Some(title) = self.title.as_mut() {
-                        title.select_world_at(self.cursor.0, self.cursor.1, (b.width, b.height));
+                        title.select_world_at(
+                            self.cursor.input().0,
+                            self.cursor.input().1,
+                            (b.width, b.height),
+                        );
                     }
                 }
                 WindowEvent::MouseInput { .. } if self.title_input_active() => {}
@@ -11425,7 +11429,7 @@ impl<'a> Game<'a> {
             right_click_emulation: Default::default(),
             left: false,
             right: false,
-            cursor: (0.0, 0.0),
+            cursor: GuiPointer::default(),
             cursor_icon: horizon_client::widgets::Cursor::Arrow,
             captured: false,
             capture_mode: None,
@@ -12605,10 +12609,160 @@ mod level_event_sound_share_tests;
 /// Stack-only GUI metrics computed without allocating a scratch [`HudBatch`].
 #[derive(Clone, Copy)]
 struct GuiMetrics {
+    /// Window extent in the same units as the pointer, not necessarily the framebuffer.
+    screen: [u32; 2],
     gui: horizon_client_input::window::GuiSize,
     scale: f32,
     width: f32,
     height: f32,
+}
+
+/// The physical pointer and its projection. Keep both through resize and drag; only
+/// the existing widget and mod interfaces take single-precision coordinates.
+#[derive(Clone, Copy, Default)]
+struct GuiPointer {
+    physical: Option<winit::dpi::PhysicalPosition<f64>>,
+    position: (f64, f64),
+}
+
+impl From<(f32, f32)> for GuiPointer {
+    fn from((x, y): (f32, f32)) -> Self {
+        Self {
+            physical: None,
+            position: (x.into(), y.into()),
+        }
+    }
+}
+
+impl GuiPointer {
+    /// Drawing uses a pixel, truncated toward zero even outside the window.
+    fn pixel_i32(self) -> (i32, i32) {
+        // Gui.extractRenderState casts each scaled double to int.
+        (self.position.0 as i32, self.position.1 as i32)
+    }
+
+    fn pixel(self) -> (f32, f32) {
+        let (x, y) = self.pixel_i32();
+        (x as f32, y as f32)
+    }
+
+    /// Keep a point just inside a half-open widget from rounding onto its far edge.
+    fn input(self) -> (f32, f32) {
+        let narrow = |v: f64| {
+            let f = v as f32;
+            if f.fract() == 0.0 && f64::from(f) > v {
+                f.next_down()
+            } else {
+                f
+            }
+        };
+        (narrow(self.position.0), narrow(self.position.1))
+    }
+}
+
+impl GuiMetrics {
+    /// `MouseHandler.getScaledXPos` / `getScaledYPos`. winit reports physical positions,
+    /// so use the physical window extent too: no second DPI conversion. The GUI size
+    /// comes separately from the framebuffer, rounded up by `Window.setGuiScale`.
+    fn project(self, point: winit::dpi::PhysicalPosition<f64>) -> GuiPointer {
+        use horizon_client_input::window::scaled_pos;
+        let [w, h] = self.gui.size;
+        let [sw, sh] = self.screen;
+        GuiPointer {
+            physical: Some(point),
+            position: (
+                scaled_pos(point.x, w as i32, sw as i32),
+                scaled_pos(point.y, h as i32, sh as i32),
+            ),
+        }
+    }
+
+    /// Scale the movement itself, even when both ends round to the same widget point.
+    fn drag_delta(self, previous: GuiPointer, current: GuiPointer) -> [f32; 2] {
+        // MouseHandler.handleAccumulatedMovement projects the delta before dispatch.
+        let (dx, dy) = match (previous.physical, current.physical) {
+            (Some(from), Some(to)) => self.project((to.x - from.x, to.y - from.y).into()).position,
+            _ => (
+                current.position.0 - previous.position.0,
+                current.position.1 - previous.position.1,
+            ),
+        };
+        [dx as f32, dy as f32]
+    }
+
+    /// Controller and control-socket points already name GUI pixels. Send the inverse
+    /// through winit, keeping an exact edge on that edge's inclusive side after division.
+    fn window_position(self, (x, y): (f32, f32)) -> winit::dpi::PhysicalPosition<f64> {
+        use horizon_client_input::window::scaled_pos;
+        let axis = |v: f32, i: usize| {
+            let gui = self.gui.size[i] as i32;
+            let screen = self.screen[i] as i32;
+            let pos = scaled_pos(f64::from(v), screen, gui);
+            if scaled_pos(pos, gui, screen) < f64::from(v) {
+                pos.next_up()
+            } else {
+                pos
+            }
+        };
+        winit::dpi::PhysicalPosition::new(axis(x, 0), axis(y, 1))
+    }
+}
+
+#[cfg(test)]
+mod gui_pointer_tests {
+    use super::*;
+    use horizon_client_render::hud::GuiScale;
+    use winit::dpi::PhysicalPosition;
+
+    #[test]
+    fn odd_window_projects_the_whole_gui_and_keeps_fractional_input() {
+        let metrics = Game::gui_metrics(
+            [1282, 721],
+            GuiScale {
+                requested: 3,
+                unicode: false,
+            },
+        );
+        let at = |x, y| metrics.project(PhysicalPosition::new(x, y));
+        let inside = at(940.0, 350.0);
+        assert_eq!(inside.position, (402320.0 / 1282.0, 84350.0 / 721.0));
+        assert_eq!(inside.pixel(), (313.0, 116.0));
+        assert_ne!(inside.input(), inside.pixel());
+        let hovered = |p| horizon_client::ui::hovered(p, 114.0, 108.0, 200.0, 20.0);
+        assert!(hovered(inside.pixel()));
+        assert!(!hovered(at(941.0, 350.0).pixel()));
+        assert!(!hovered(at(941.0, 350.0).input()));
+        assert_eq!(at(1282.0, 721.0).pixel(), (428.0, 241.0));
+        assert_eq!(at(-1.0, -4.0).pixel(), (0.0, -1.0));
+        let almost = at(314.0 * 1282.0 / 428.0 - 1e-8, 350.0);
+        assert!(hovered(almost.pixel()));
+        assert!(hovered(almost.input()));
+        let from = at(940.0, 350.0);
+        let to = at(940.0 + 1.0 / 65536.0, 350.0);
+        assert_eq!(
+            metrics.drag_delta(from, to),
+            [428.0 / 1282.0 / 65536.0, 0.0]
+        );
+        let edge = metrics.project(metrics.window_position((314.0, 108.5)));
+        assert_eq!(edge.input(), (314.0, 108.5));
+        assert!(!hovered(edge.pixel()));
+    }
+
+    #[test]
+    fn hidpi_window_and_framebuffer_use_their_own_units() {
+        let mut metrics = Game::gui_metrics(
+            [2564, 1442],
+            GuiScale {
+                requested: 3,
+                unicode: false,
+            },
+        );
+        let physical = metrics.project(PhysicalPosition::new(1282.0, 721.0));
+        assert_eq!(physical.position, (427.5, 240.5));
+        metrics.screen = [1282, 721];
+        let logical = metrics.project(PhysicalPosition::new(641.0, 360.5));
+        assert_eq!(logical.position, physical.position);
+    }
 }
 
 #[cfg(test)]

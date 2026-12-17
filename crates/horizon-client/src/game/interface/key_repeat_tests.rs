@@ -117,9 +117,9 @@ fn a_shared_offhand_key_swaps_the_hovered_stack_once() {
         let batch = HudBatch::new(size, game.settings.gui_scale_inputs());
         let (x, y) = game.inventory_origin(&batch);
         let (sx, sy) = game.slot_position(slot);
-        game.cursor = (x + sx + 8.0, y + sy + 8.0);
+        game.cursor = (x + sx + 8.0, y + sy + 8.0).into();
         assert_eq!(
-            game.slot_at(&batch, game.cursor.0, game.cursor.1),
+            game.slot_at(&batch, game.cursor.input().0, game.cursor.input().1),
             Some(slot)
         );
 

@@ -930,7 +930,7 @@ impl Game<'_> {
             return;
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
-        let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1) else {
+        let Some(slot) = self.slot_at(&batch, self.cursor.input().0, self.cursor.input().1) else {
             return;
         };
         let held_shift = self.has_shift_down();

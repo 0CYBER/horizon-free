@@ -450,7 +450,7 @@ impl Game<'_> {
         ];
         let mut layout = self.command_prompt_layout(prompt, (w, h));
         layout.declare_no(1);
-        layout.draw(batch, atlas, self.cursor, &labels);
+        layout.draw(batch, atlas, self.cursor.pixel(), &labels);
     }
 
     /// The confirmation's answer; on no, what was behind it is back.
@@ -516,7 +516,7 @@ impl Game<'_> {
         };
         let pressed = self
             .command_prompt_layout(prompt, self.gui_size())
-            .pressed_at(self.cursor);
+            .pressed_at(self.cursor.input());
         if let Some(button) = pressed {
             self.audio.play_button_click();
             self.answer_command_prompt(button == 0);

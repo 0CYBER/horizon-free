@@ -2252,7 +2252,8 @@ impl Game<'_> {
             }
             keep
         });
-        self.breath_clouds.restore(clouds, RestoreOrder::SpawnsFirst);
+        self.breath_clouds
+            .restore(clouds, RestoreOrder::SpawnsFirst);
         // A cloud that expired on its own takes its `noPhysics` write with it.
         for id in expired {
             self.forget_entity(id);
@@ -2331,7 +2332,8 @@ impl Game<'_> {
                 inside.push((Victim::Player(p.who), p.position.x, p.position.z));
             }
         }
-        if first_mob.is_some_and(|first| first < c.join) && !self.cloud_dose_needs_mods(&potion.effects)
+        if first_mob.is_some_and(|first| first < c.join)
+            && !self.cloud_dose_needs_mods(&potion.effects)
         {
             // A mob joined before this cloud: its mob doses wait for their place in the
             // mob loop. The players' are given here, as `ServerPlayer.doTick` runs
@@ -2353,7 +2355,14 @@ impl Game<'_> {
                 break;
             };
             let looks = (&p.hidden[..], &p.ambient[..], p.settings.duration_scale);
-            self.cloud_affect(victim, &p.effects, looks, c.at, &p.source, (p.owner, p.guest));
+            self.cloud_affect(
+                victim,
+                &p.effects,
+                looks,
+                c.at,
+                &p.source,
+                (p.owner, p.guest),
+            );
             if !used(c) {
                 return false;
             }
@@ -2505,10 +2514,8 @@ impl Game<'_> {
                                     && owner == Some(Who::Player)
                                     && let Some(uuid) = credit_uuid
                                 {
-                                    self.last_hurt_by_player.insert(
-                                        mob,
-                                        PlayerCredit(ints_uuid(uuid)),
-                                    );
+                                    self.last_hurt_by_player
+                                        .insert(mob, PlayerCredit(ints_uuid(uuid)));
                                 }
                                 // What the mob's Resistance and absorption took goes to the
                                 // cloud's owner, as a projectile's does.
@@ -3056,7 +3063,7 @@ impl Game<'_> {
             batch,
             &self.gui.atlas,
             &panels,
-            [self.cursor.0 as i32, self.cursor.1 as i32],
+            self.cursor.pixel_i32().into(),
         )?;
         Some(self.effect_tooltip(batch, hovered))
     }
@@ -4208,7 +4215,7 @@ mod tests {
                     let left = 102 + image_width;
                     let origin = (100.0, 50.0);
                     let mut batch = HudBatch::scratch([(left + case.room) as u32, 480]);
-                    game.cursor = ((left + 7) as f32, 57.0);
+                    game.cursor = ((left + 7) as f32, 57.0).into();
                     let vanilla = if case.default_tooltip {
                         vec![
                             (case.name.to_owned(), u32::MAX),
@@ -4230,7 +4237,12 @@ mod tests {
                     // The existing shared renderer draws nothing for an unchanged
                     // empty list, without running other tooltip hooks.
                     let painted = batch.vertices.len();
-                    game.draw_tooltip_lines(&mut batch, &lines, game.cursor.0, game.cursor.1);
+                    game.draw_tooltip_lines(
+                        &mut batch,
+                        &lines,
+                        game.cursor.input().0,
+                        game.cursor.input().1,
+                    );
                     assert_eq!(batch.vertices.len() > painted, case.default_tooltip);
 
                     for suppress in [false, true] {
@@ -4263,19 +4275,19 @@ mod tests {
                             game.draw_tooltip_lines(
                                 &mut batch,
                                 &lines,
-                                game.cursor.0,
-                                game.cursor.1,
+                                game.cursor.input().0,
+                                game.cursor.input().1,
                             );
                             assert_eq!(batch.vertices.len() > painted, !suppress);
 
                             // A miss, a hidden layout and too little room must
                             // never gather tooltips, even with a subscriber.
-                            game.cursor = (0.0, 0.0);
+                            game.cursor = (0.0, 0.0).into();
                             assert!(
                                 game.draw_inventory_effects(&mut batch, origin, image_width)
                                     .is_none()
                             );
-                            game.cursor = ((left + 7) as f32, 57.0);
+                            game.cursor = ((left + 7) as f32, 57.0).into();
                             let hidden: Mods = vec![
                                 ModEntry::new("effect-tips", Box::new(listener.clone())),
                                 ModEntry::new("hide-panels", Box::new(HidePanels)),
@@ -4299,7 +4311,10 @@ mod tests {
                                         &mut batch,
                                         &game.gui.atlas,
                                         &panels,
-                                        [game.cursor.0 as i32, game.cursor.1 as i32],
+                                        [
+                                            game.cursor.input().0 as i32,
+                                            game.cursor.input().1 as i32
+                                        ],
                                     )
                                     .is_none()
                                 );

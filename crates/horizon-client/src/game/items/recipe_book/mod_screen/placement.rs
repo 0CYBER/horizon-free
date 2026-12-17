@@ -54,7 +54,7 @@ impl Game<'_> {
             for (n, source) in overlay.sources.iter().enumerate() {
                 let x = overlay.view.x as f32 + 4.0 + 25.0 * (n % columns) as f32;
                 let y = overlay.view.y as f32 + 5.0 + 25.0 * (n / columns) as f32;
-                if inside(self.cursor, x, y, 24.0, 24.0) {
+                if inside(self.cursor.input(), x, y, 24.0, 24.0) {
                     self.request_mod_book_recipe(overlay.recipe, *source);
                     break;
                 }

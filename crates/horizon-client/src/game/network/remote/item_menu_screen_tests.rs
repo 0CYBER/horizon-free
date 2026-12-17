@@ -413,7 +413,7 @@ fn check_client_menus(game: &mut Game<'_>, packets: MenuPackets) {
     assert_eq!(BLOCK_DRAWS.load(Ordering::Relaxed), 1);
     assert_eq!(ITEM_DRAWS.load(Ordering::Relaxed), 0);
     let (x, y) = game.inventory_origin(&batch);
-    game.cursor = (x + 14.0, y + 12.0);
+    game.cursor = (x + 14.0, y + 12.0).into();
     assert_eq!(game.native_screen_button(&batch, true), Some(5));
     assert_eq!(game.native_screen_tooltip_lines(&batch), [MACHINE]);
     assert!(!batch.vertices.iter().any(|v| v.color == 0xff12_3412));
@@ -437,11 +437,11 @@ fn check_client_menus(game: &mut Game<'_>, packets: MenuPackets) {
             .any(|v| v.color == 0xff12_3412 && v.pos == [52.0, 38.0])
     );
     let (x, y) = game.inventory_origin(&batch);
-    game.cursor = (x + 14.0, y + 12.0);
+    game.cursor = (x + 14.0, y + 12.0).into();
     assert_eq!(game.native_screen_button(&batch, true), Some(37));
     assert_eq!(game.native_screen_button(&batch, false), None);
     assert_eq!(game.native_screen_tooltip_lines(&batch), ["Storage 37"]);
-    game.cursor = (x + 30.0, y + 21.0);
+    game.cursor = (x + 30.0, y + 21.0).into();
     assert_eq!(game.native_screen_button(&batch, true), None);
     assert_eq!(game.native_screen_tooltip_lines(&batch), ["Storage 37"]);
     let view = game.screen_view(&batch, Screen::Inventory);

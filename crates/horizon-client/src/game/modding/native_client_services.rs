@@ -158,7 +158,7 @@ impl Game<'_> {
         edit.suggestion = field.suggestion.clone();
         edit.message = field.message.clone();
         // Vanilla's hovered also requires the point in the active scissor.
-        let hovered = inside_clip && edit.hovered_at(self.cursor);
+        let hovered = inside_clip && edit.hovered_at(self.cursor.pixel());
         edit.draw_with_caret_hovered(batch, &self.gui.atlas, None, field.caret_shown, hovered);
         let (scroll, edges) = edit.shown_edges(&self.gui.atlas);
         TextFieldLayout::new(scroll, edges)

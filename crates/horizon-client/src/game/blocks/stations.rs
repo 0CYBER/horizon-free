@@ -566,7 +566,9 @@ impl Game<'_> {
         self.station_changed();
         self.beacon_opened();
         // The block's interaction statistic.
-        if award_stat && let Some(stat) = station_open_stat(name) { self.award_custom_stat(stat, 1); }
+        if award_stat && let Some(stat) = station_open_stat(name) {
+            self.award_custom_stat(stat, 1);
+        }
         true
     }
     /// `AbstractContainerMenu.clearContainer`: inputs go back to the player.
@@ -1169,6 +1171,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn station_click(&mut self, right: bool) -> bool {
+        let cursor = self.cursor.input();
         // A server's brewing stand: its slots are the server's.
         if self.station.is_none() && (!self.brewing_open() || self.remote.is_some()) {
             return false;
@@ -1182,11 +1185,11 @@ impl Game<'_> {
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         let (ox, oy) = self.inventory_origin(&batch);
-        let local = (self.cursor.0 - ox, self.cursor.1 - oy);
+        let local = (cursor.0 - ox, cursor.1 - oy);
         let shift = self.has_shift_down();
         // A slot a mod moved (`set_screen_slot`) is clicked where it is drawn, even
         // over a station button; with no moved slot hit, buttons keep their order.
-        let slot = self.slot_at(&batch, self.cursor.0, self.cursor.1);
+        let slot = self.slot_at(&batch, cursor.0, cursor.1);
         let moved_hit = slot.is_some_and(|slot| self.moved_slot(slot).is_some());
         if let Some(kind) = self.station.as_ref().map(|s| s.kind) {
             if kind == Kind::Merchant && !right && !moved_hit && self.merchant_click(local) {
@@ -1309,7 +1312,7 @@ impl Game<'_> {
             return false;
         };
         let (ox, oy) = self.inventory_origin(&batch);
-        let local = (self.cursor.0 - ox, self.cursor.1 - oy);
+        let local = (self.cursor.input().0 - ox, self.cursor.input().1 - oy);
         if !off_visible_rows(&self.station_targets(), local, up) {
             return false;
         }
@@ -1349,7 +1352,7 @@ impl Game<'_> {
             return;
         };
         let (_, oy) = self.inventory_origin(&HudBatch::new(size, self.settings.gui_scale_inputs()));
-        let y = self.cursor.1 - oy;
+        let y = self.cursor.input().1 - oy;
         // `StonecutterScreen.mouseDragged`.
         if let Some(s) = self.station.as_mut()
             && s.kind == Kind::Stonecutter
@@ -1434,7 +1437,7 @@ impl Game<'_> {
             return false;
         }
         let (x, y, w, h) = (ox + 62.0, oy + 24.0, 103.0, 12.0);
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.input();
         if mx < x || my < y || mx >= x + w || my >= y + h {
             return false;
         }
@@ -1462,7 +1465,7 @@ impl Game<'_> {
         edit.focused = true;
         edit.text_color = u32::MAX;
         edit.max_length = anvil::NAME_CHARS;
-        let hovered = edit.hovered_at(self.cursor);
+        let hovered = edit.hovered_at(self.cursor.pixel());
         edit.draw_hovered(batch, &self.gui.atlas, None, hovered);
     }
 
@@ -2541,12 +2544,13 @@ impl Game<'_> {
     }
     /// Hovered-slot tooltip on the plain inventory, crafting and container screens.
     pub(super) fn draw_slot_tooltip(&mut self, batch: &mut HudBatch) {
-        let Some(slot) = self.slot_at(batch, self.cursor.0, self.cursor.1) else {
+        let cursor = self.cursor.pixel();
+        let Some(slot) = self.slot_at(batch, cursor.0, cursor.1) else {
             return;
         };
         // The recipe book's tooltip is drawn after the slot's own, so a ghost wins.
         if let Some(ghost) = self.ghost_stack(slot) {
-            self.draw_stack_tooltip(batch, &ghost, self.cursor.0, self.cursor.1);
+            self.draw_stack_tooltip(batch, &ghost, cursor.0, cursor.1);
             return;
         }
         let stack = self.slot_view(slot);
@@ -2554,13 +2558,13 @@ impl Game<'_> {
             return;
         }
         if let Some(stack) = stack {
-            self.draw_stack_tooltip(batch, &stack, self.cursor.0, self.cursor.1);
+            self.draw_stack_tooltip(batch, &stack, cursor.0, cursor.1);
         } else if let Some(text) = self.crafter_tooltip(slot) {
             self.draw_tooltip_lines(
                 batch,
                 &[(horizon_client::text::Text::literal(text), u32::MAX)],
-                self.cursor.0,
-                self.cursor.1,
+                cursor.0,
+                cursor.1,
             );
         }
     }

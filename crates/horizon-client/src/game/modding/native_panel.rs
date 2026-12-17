@@ -546,7 +546,7 @@ impl Game<'_> {
         let first = self.panel.page * layout.per_page();
         (0..layout.per_page()).find_map(|n| {
             let (x, y) = layout.slot(n);
-            if !inside(self.cursor, [x, y, SLOT, SLOT]) {
+            if !inside(self.cursor.input(), [x, y, SLOT, SLOT]) {
                 return None;
             }
             let stack = self.panel.stacks.get(first + n)?.clone()?;
@@ -575,7 +575,7 @@ impl Game<'_> {
     ) {
         let atlas = &self.gui.atlas;
         for (i, (rect @ [x, y, w, h], on)) in rects.into_iter().zip(enabled).enumerate() {
-            let hovered = inside(self.cursor, rect);
+            let hovered = inside(self.cursor.pixel(), rect);
             if square {
                 let background = match (on, hovered) {
                     (false, _) => "horizon/jei/button_disabled_v2",
@@ -617,7 +617,7 @@ impl Game<'_> {
         let pages = self.browser_pages(layout);
         self.panel.page = self.panel.page.min(pages - 1);
         let page = self.panel.page;
-        let cursor = self.cursor;
+        let cursor = self.cursor.pixel();
         let square = self
             .panel
             .of
@@ -704,7 +704,7 @@ impl Game<'_> {
         self.browser_searched();
         self.browser_sync()?;
         let layout = self.browser_layout(batch)?;
-        let cursor = self.cursor;
+        let cursor = self.cursor.pixel();
         if self.panel.recipes.is_some() {
             self.draw_browser_recipes(batch, &layout);
         } else {
@@ -735,8 +735,8 @@ impl Game<'_> {
         // The classic layout overlaps the search box and the settings button
         // by a pixel, and the press handles settings first there: the button
         // must not read as editable text.
-        let hovered = search.hovered_at(cursor)
-            && layout.settings.is_none_or(|rect| !inside(cursor, rect));
+        let hovered =
+            search.hovered_at(cursor) && layout.settings.is_none_or(|rect| !inside(cursor, rect));
         search.draw_with_skin_hovered(batch, &self.gui.atlas, None, skin, hovered);
         self.panel.search = Some(search);
         if let Some(rect @ [x, y, width, height]) = layout.settings {
@@ -791,18 +791,19 @@ impl Game<'_> {
         batch: &mut HudBatch,
         tooltip: BrowserTooltip,
     ) {
+        let cursor = self.cursor.pixel();
         match tooltip {
             BrowserTooltip::Text(text) => {
-                self.draw_tooltip_lines(batch, &[(text, u32::MAX)], self.cursor.0, self.cursor.1);
+                self.draw_tooltip_lines(batch, &[(text, u32::MAX)], cursor.0, cursor.1);
             }
             BrowserTooltip::Stack(stack) => {
-                self.draw_stack_tooltip(batch, &stack, self.cursor.0, self.cursor.1);
+                self.draw_stack_tooltip(batch, &stack, cursor.0, cursor.1);
             }
             BrowserTooltip::Fluid(fluid) => {
-                self.draw_fluid_tooltip(batch, &fluid, self.cursor.0, self.cursor.1);
+                self.draw_fluid_tooltip(batch, &fluid, cursor.0, cursor.1);
             }
             BrowserTooltip::Lines(lines) => {
-                self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+                self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
             }
         }
     }
@@ -820,7 +821,7 @@ impl Game<'_> {
         let Some(layout) = self.browser_layout(&batch) else {
             return false;
         };
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         if layout.settings.is_some_and(|rect| inside(cursor, rect)) {
             if !right {
                 self.list_native_mods();
@@ -979,17 +980,18 @@ impl Game<'_> {
     /// The item under the pointer on a container screen, for the mods' keys
     /// (the `Key` event): the panel's, else a slot's.
     pub(super) fn mod_browser_pointed(&mut self) -> Option<BrowserStack> {
+        let cursor = self.cursor.input();
         let batch = self.browser_batch()?;
         let stack = match self
             .browser_sync()
             .and_then(|_| self.browser_layout(&batch))
         {
             // The panel's stacks as the mod sent them.
-            Some(layout) if inside(self.cursor, layout.area) => {
+            Some(layout) if inside(cursor, layout.area) => {
                 return Some(self.browser_pointed_stack(&layout)?.0);
             }
             _ => {
-                let slot = self.slot_at(&batch, self.cursor.0, self.cursor.1)?;
+                let slot = self.slot_at(&batch, cursor.0, cursor.1)?;
                 self.slot_view(slot)?
             }
         };

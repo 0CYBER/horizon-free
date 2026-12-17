@@ -57,12 +57,9 @@ impl Missing {
     fn with_ui<R>(
         &self,
         batch: &mut HudBatch,
+        cursor: (f32, f32),
         f: impl FnOnce(&mut horizon_client::ui_theme::Ui) -> R,
     ) -> R {
-        let cursor = (
-            self.pointer.0 as f32 / batch.scale,
-            self.pointer.1 as f32 / batch.scale,
-        );
         let mut ui = horizon_client::ui_theme::Ui::new(&self.gui.atlas, batch, cursor);
         let result = f(&mut ui);
         ui.finish();
@@ -71,7 +68,9 @@ impl Missing {
 
     fn draw(&mut self) {
         let mut batch = HudBatch::new(self.size(), self.settings.gui_scale_inputs());
-        self.with_ui(&mut batch, |ui| self.screen.draw(ui));
+        let cursor = Game::gui_metrics(self.size(), self.settings.gui_scale_inputs())
+            .project(self.pointer.into());
+        self.with_ui(&mut batch, cursor.pixel(), |ui| self.screen.draw(ui));
         let Some(renderer) = &mut self.renderer else {
             return;
         };
@@ -90,7 +89,9 @@ impl Missing {
 
     fn click(&mut self, event_loop: &ActiveEventLoop) {
         let mut batch = HudBatch::new(self.size(), self.settings.gui_scale_inputs());
-        match self.with_ui(&mut batch, |ui| self.screen.click(ui)) {
+        let cursor = Game::gui_metrics(self.size(), self.settings.gui_scale_inputs())
+            .project(self.pointer.into());
+        match self.with_ui(&mut batch, cursor.input(), |ui| self.screen.click(ui)) {
             Some(Action::Open(address)) => packs::open_uri(address),
             Some(Action::Quit) => event_loop.exit(),
             None => {}

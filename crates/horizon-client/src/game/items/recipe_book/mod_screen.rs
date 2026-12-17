@@ -266,12 +266,13 @@ impl Game<'_> {
             })
     }
     pub(super) fn draw_mod_book(&mut self, batch: &mut HudBatch) -> Option<Vec<(Text, u32)>> {
+        let cursor = self.cursor.pixel();
         self.refresh_mod_book();
         let (open, filtering) = self.mod_book_flags()?;
         let (bx, by) = self.mod_book_button(batch);
         batch.sprite(
             &self.gui.atlas,
-            &sprite(if inside(self.cursor, bx, by, 20.0, 18.0) {
+            &sprite(if inside(cursor, bx, by, 20.0, 18.0) {
                 "button_highlighted"
             } else {
                 "button"
@@ -322,7 +323,7 @@ impl Game<'_> {
         let layout = Layout {
             book: BookType::Crafting,
             origin: (xo as i32, yo as i32),
-            mouse: (self.cursor.0 as i32, self.cursor.1 as i32),
+            mouse: self.cursor.pixel_i32(),
             index: self.swap_index(),
             filtering,
             search: &search,
@@ -338,7 +339,7 @@ impl Game<'_> {
         let mut calls = screen::draw(&layout);
         if ui.overlay.is_none() {
             for (_, [x, y, w, h], name, key) in tab_arrows(ui, xo, yo) {
-                let hover = inside(self.cursor, x, y, w, h);
+                let hover = inside(cursor, x, y, w, h);
                 let id = format!(
                     "recipe_book/{name}{}",
                     if hover { "_highlighted" } else { "" }
@@ -375,7 +376,7 @@ impl Game<'_> {
             return false;
         };
         let (bx, by) = self.mod_book_button(&batch);
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         if inside(cursor, bx, by, 20.0, 18.0) {
             if let Some(book) = self.native_screen_book().cloned() {
                 self.request_custom_book_settings(
@@ -492,23 +493,18 @@ impl Game<'_> {
         narrow
     }
     pub(super) fn mod_book_area(&self, batch: &HudBatch) -> Option<(bool, bool)> {
+        let cursor = self.cursor.input();
         let (open, _) = self.mod_book_flags()?;
         let (xo, yo) = self.book_origin(batch);
         let ui = &self.recipe_ui.custom;
         let hovered = ui.presentation.as_ref().is_some_and(|p| {
             ui.visible_tabs().into_iter().enumerate().any(|(n, index)| {
                 p.tabs[index].selected
-                    && inside(
-                        self.cursor,
-                        xo - 30.0,
-                        yo + 3.0 + 27.0 * n as f32,
-                        35.0,
-                        27.0,
-                    )
+                    && inside(cursor, xo - 30.0, yo + 3.0 + 27.0 * n as f32, 35.0, 27.0)
             })
         });
         let arrow =
-            tab_arrows(ui, xo, yo).any(|(_, [x, y, w, h], _, _)| inside(self.cursor, x, y, w, h));
+            tab_arrows(ui, xo, yo).any(|(_, [x, y, w, h], _, _)| inside(cursor, x, y, w, h));
         Some((open, open && (hovered || arrow)))
     }
     pub(super) fn mod_book_targets(&self) -> Vec<horizon_client::widgets::Target> {

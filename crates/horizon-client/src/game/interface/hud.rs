@@ -16,11 +16,28 @@ impl Game<'_> {
         let gui =
             horizon_client_input::window::GuiSize::new(size, inputs.requested, inputs.unicode);
         GuiMetrics {
+            screen: size,
             gui,
             scale: gui.scale as f32,
             width: gui.size[0] as f32,
             height: gui.size[1] as f32,
         }
+    }
+
+    pub(super) fn pointer_metrics(&self) -> Option<GuiMetrics> {
+        let renderer = self.renderer.as_ref()?;
+        let viewport = [renderer.config.width, renderer.config.height];
+        let mut metrics = Self::gui_metrics(viewport, self.settings.gui_scale_inputs());
+        // Split windows already sent a position relative to this player's viewport.
+        if !self.options.paced_by_split
+            && let Some(state) = self.resize_state
+        {
+            let size = state.size;
+            if size.width != 0 && size.height != 0 {
+                metrics.screen = [size.width, size.height];
+            }
+        }
+        Some(metrics)
     }
     #[cfg(test)]
     pub(super) fn hud(&mut self, size: [u32; 2]) -> HudBatch {
@@ -232,7 +249,7 @@ impl Game<'_> {
                     &self.gui.atlas,
                     Some(&self.pack.item_renderer),
                     batch,
-                    self.cursor,
+                    self.cursor.pixel(),
                     self.settings.file.bool("hideSplashTexts"),
                     self.settings.file.bool("hideServerAddress"),
                     &mut |phase, batch| self.draw_screen_phase(batch, phase),

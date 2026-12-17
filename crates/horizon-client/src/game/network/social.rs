@@ -228,6 +228,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_social_screen(&mut self, batch: &mut horizon_client::hud::HudBatch) {
+        let cursor = self.cursor.pixel();
         let view = self.social_view();
         horizon_client::widgets::begin_screen(|| {
             horizon_client::widgets::ScreenInfo::new("social", social_screen::TITLE)
@@ -237,19 +238,19 @@ impl Game<'_> {
         let tooltip = social_screen::draw_contents(
             batch,
             &self.gui.atlas,
-            self.cursor,
+            cursor,
             &view,
             &mut self.social.search,
             &mut self.social.tooltip,
         );
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         if let Some(tooltip) = tooltip {
-            horizon_client::ui::tooltip(batch, &self.gui.atlas, &[tooltip], self.cursor);
+            horizon_client::ui::tooltip(batch, &self.gui.atlas, &[tooltip], cursor);
         }
     }
     pub(super) fn social_click(&mut self) {
         let size = self.gui_size();
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         let view = self.social_view();
         let Some(kind) = social_screen::click_kind(size, cursor, &view) else {
             return;

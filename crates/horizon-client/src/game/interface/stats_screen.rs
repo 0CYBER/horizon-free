@@ -418,6 +418,7 @@ impl Game<'_> {
         (name, k, b, colors)
     }
     pub(super) fn draw_stats(&mut self, batch: &mut HudBatch) {
+        let cursor = self.cursor.pixel();
         horizon_client::widgets::begin_screen(|| {
             horizon_client::widgets::ScreenInfo::new(
                 "stats",
@@ -443,8 +444,8 @@ impl Game<'_> {
                 row.hint = Some(String::new());
                 row
             };
-            let hovered = (0..TABS.len())
-                .find(|&i| ui::hovered(self.cursor, x0 + tw * i as f32, 0.0, tw, TAB_H));
+            let hovered =
+                (0..TABS.len()).find(|&i| ui::hovered(cursor, x0 + tw * i as f32, 0.0, tw, TAB_H));
             Narratable::new(
                 What::List {
                     kind: ListKind::Tabs,
@@ -467,7 +468,7 @@ impl Game<'_> {
                     horizon_client::widgets::Kind::Tab(selected),
                 );
             }
-            let hover = ui::hovered(self.cursor, x, 0.0, tw, TAB_H);
+            let hover = ui::hovered(cursor, x, 0.0, tw, TAB_H);
             if hover && !active {
                 tab_tip = true;
             }
@@ -501,7 +502,7 @@ impl Game<'_> {
         let visible = |y: f32| y >= top && y + row_h <= bottom;
         // The list's row under the mouse (`getHovered`).
         let hovered_row = {
-            let (cx, cy) = self.cursor;
+            let (cx, cy) = cursor;
             let i = ((cy - (top + 4.0) + scroll) / row_h).floor();
             let inside = cy >= top && cy < bottom && cx >= left && cx < left + 280.0;
             (inside && i >= 0.0 && (i as usize) < rows).then_some(i as usize)
@@ -579,7 +580,7 @@ impl Game<'_> {
                 if visible(y) {
                     for (c, (ty, sprite)) in COLUMNS.iter().enumerate() {
                         let x = left + 75.0 + 40.0 * c as f32 - 18.0;
-                        let hover = ui::hovered(self.cursor, x, y + 1.0, 18.0, 18.0);
+                        let hover = ui::hovered(cursor, x, y + 1.0, 18.0, 18.0);
                         // StatSortButton: an ImageButton named by its stat
                         // type, which is its tooltip too.
                         horizon_client::widgets::narratable(|| {
@@ -637,7 +638,7 @@ impl Game<'_> {
                     );
                     self.draw_item(batch, &stack, left + 2.0, y + 2.0);
                     // `ItemRowWidget.extractTooltip`: the item's tooltip at the slot's corner.
-                    if ui::hovered(self.cursor, left + 1.0, y + 1.0, 18.0, 18.0) {
+                    if ui::hovered(cursor, left + 1.0, y + 1.0, 18.0, 18.0) {
                         tip = Some((stack.clone(), left + 19.0, y + 19.0));
                     }
                     let atlas = &self.gui.atlas;
@@ -699,13 +700,13 @@ impl Game<'_> {
             let atlas = &self.gui.atlas;
             let tip = Text::translate("gui.stats.none_found", &[]);
             // Tooltip.splitTooltip: font.split(message, 170).
-            ui::tooltip(batch, atlas, &atlas.font.split(&tip, 170.0), self.cursor);
+            ui::tooltip(batch, atlas, &atlas.font.split(&tip, 170.0), cursor);
         }
     }
     fn draw_stats_footer(&self, batch: &mut HudBatch, w: f32, h: f32) {
         let atlas = &self.gui.atlas;
         let (bx, by) = ((w / 2.0 - 100.0).floor(), h - FOOTER + 6.0);
-        let hover = ui::hovered(self.cursor, bx, by, 200.0, 20.0);
+        let hover = ui::hovered(self.cursor.pixel(), bx, by, 200.0, 20.0);
         ui::action_button(
             batch,
             atlas,
@@ -734,6 +735,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn stats_click(&mut self, size: [u32; 2]) {
+        let cursor = self.cursor.input();
         // A press on the scrollbar holds it and clicks nothing else.
         if self.stats_press_scrollbar(size) {
             return;
@@ -742,7 +744,7 @@ impl Game<'_> {
         let (w, h) = (b.width, b.height);
         let (x0, tw) = tabs(w);
         for i in 0..3 {
-            if ui::hovered(self.cursor, x0 + tw * i as f32, 0.0, tw, TAB_H)
+            if ui::hovered(cursor, x0 + tw * i as f32, 0.0, tw, TAB_H)
                 && self.stats_ui.tab != i
                 && self.stats_tab_active(i)
             {
@@ -754,7 +756,7 @@ impl Game<'_> {
             }
         }
         if ui::hovered(
-            self.cursor,
+            cursor,
             (w / 2.0 - 100.0).floor(),
             h - FOOTER + 6.0,
             200.0,
@@ -770,7 +772,7 @@ impl Game<'_> {
             let y = TAB_H + 4.0 - self.stats_ui.scroll.amount;
             for c in 0..COLUMNS.len() {
                 let x = left + 75.0 + 40.0 * c as f32 - 18.0;
-                if ui::hovered(self.cursor, x, y + 1.0, 18.0, 18.0) {
+                if ui::hovered(cursor, x, y + 1.0, 18.0, 18.0) {
                     // sortByColumn: descending, ascending, off.
                     self.stats_ui.sort = match self.stats_ui.sort {
                         Some((sc, -1)) if sc == c => Some((c, 1)),
@@ -797,9 +799,13 @@ impl Game<'_> {
         let b = HudBatch::new(size, self.settings.gui_scale_inputs());
         let (w, h) = (b.width, b.height);
         let content = self.stats_content();
-        self.stats_ui
-            .scroll
-            .press(self.cursor, Self::stats_bar(w), TAB_H, h - FOOTER, content)
+        self.stats_ui.scroll.press(
+            self.cursor.input(),
+            Self::stats_bar(w),
+            TAB_H,
+            h - FOOTER,
+            content,
+        )
     }
     /// The pointer moved while the scrollbar is held.
     pub(super) fn stats_drag(&mut self) {
@@ -810,7 +816,7 @@ impl Game<'_> {
         let content = self.stats_content();
         self.stats_ui
             .scroll
-            .drag(self.cursor.1, TAB_H, h - FOOTER, content);
+            .drag(self.cursor.input().1, TAB_H, h - FOOTER, content);
     }
     /// The button came up: the scrollbar lets go.
     pub(super) fn stats_release(&mut self) {

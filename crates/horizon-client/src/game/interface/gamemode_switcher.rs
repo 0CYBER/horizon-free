@@ -57,7 +57,7 @@ impl Game<'_> {
         horizon_client::widgets::begin_screen(|| {
             horizon_client::widgets::ScreenInfo::new("gamemode_switcher", "")
         });
-        switcher.hover(w, h, (self.cursor.0 as i32, self.cursor.1 as i32));
+        switcher.hover(w, h, self.cursor.pixel_i32());
         let selected = switcher.selected;
         let atlas = &self.gui.atlas;
         // `GameModeSwitcherScreen.extractBackground` blits the original texture.

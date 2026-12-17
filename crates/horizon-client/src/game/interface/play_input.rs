@@ -470,7 +470,7 @@ impl Game<'_> {
                 self.physical_buttons.contains(&MouseButton::Middle),
                 self.physical_buttons.contains(&MouseButton::Right),
             ],
-            [self.cursor.0, self.cursor.1],
+            [self.cursor.input().0, self.cursor.input().1],
             glfw_modifiers(self.modifiers),
             &mut canceled,
         );

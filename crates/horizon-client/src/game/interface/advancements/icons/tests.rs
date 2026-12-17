@@ -204,14 +204,14 @@ fn advancement_icons_reach_local_and_remote_ui_surfaces() {
         assert_icon(&toast_batch, 488.0, 8.0, !refused, !refused);
 
         game.open_advancements(false);
-        game.cursor = (0.0, 0.0);
+        game.cursor = (0.0, 0.0).into();
         let mut screen = batch();
         game.draw_advancements(&mut screen);
         assert_icon(&screen, 314.0, 236.0, !refused, !refused); // widget
         assert_icon(&screen, 200.0, 151.0, !refused, !refused); // glint tab
         assert_icon(&screen, 232.0, 151.0, false, !refused); // plain control tab
         let widget_glint = glint_vertices(&screen, 314.0, 236.0);
-        game.cursor = (320.0, 240.0);
+        game.cursor = (320.0, 240.0).into();
         let mut hover = batch();
         game.draw_advancements(&mut hover);
         assert_icon(&hover, 314.0, 236.0, !refused, !refused);
@@ -272,7 +272,11 @@ fn orphan_remote_advancements_are_not_inserted() {
                     Some("horizon_test:late_parent"),
                     (1.0, 1.0),
                 ),
-                wire("horizon_test:orphan", Some("horizon_test:missing"), (2.0, 2.0)),
+                wire(
+                    "horizon_test:orphan",
+                    Some("horizon_test:missing"),
+                    (2.0, 2.0),
+                ),
                 wire(
                     "horizon_test:orphan_child",
                     Some("horizon_test:orphan"),
@@ -291,13 +295,7 @@ fn orphan_remote_advancements_are_not_inserted() {
             ],
             show: true,
         });
-        let ids: Vec<&str> = game
-            .adv
-            .tree
-            .list
-            .iter()
-            .map(|a| a.id.as_str())
-            .collect();
+        let ids: Vec<&str> = game.adv.tree.list.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(
             ids,
             [

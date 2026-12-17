@@ -46,7 +46,7 @@ impl Game<'_> {
     fn click_at(&mut self, x: f32, y: f32, right: bool, shift: bool) {
         use winit::keyboard::KeyCode;
         let saved = self.cursor;
-        self.cursor = (x, y);
+        self.cursor = (x, y).into();
         let held = shift.then(|| {
             horizon_client_input::modifiers::hold(
                 &mut self.modifiers,

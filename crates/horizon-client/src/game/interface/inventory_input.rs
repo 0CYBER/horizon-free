@@ -28,7 +28,7 @@ impl Game<'_> {
             return false;
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
-        let hover = match self.slot_at(&batch, self.cursor.0, self.cursor.1) {
+        let hover = match self.slot_at(&batch, self.cursor.input().0, self.cursor.input().1) {
             None => Hover::Nothing,
             Some(slot) if slot >= Creative::DISPLAY => Hover::Display {
                 filled: self
@@ -54,7 +54,7 @@ impl Game<'_> {
             return false;
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
-        let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1) else {
+        let Some(slot) = self.slot_at(&batch, self.cursor.input().0, self.cursor.input().1) else {
             return false;
         };
         let hotbar = HOTBAR_DIGITS
@@ -94,7 +94,7 @@ impl Game<'_> {
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         let Some(slot) = self
-            .slot_at(&batch, self.cursor.0, self.cursor.1)
+            .slot_at(&batch, self.cursor.input().0, self.cursor.input().1)
             .filter(|_| menu)
         else {
             return;
@@ -243,7 +243,7 @@ impl Game<'_> {
             [r.config.width, r.config.height],
             self.settings.gui_scale_inputs(),
         );
-        if let Some(slot) = self.slot_at(&batch, self.cursor.0, self.cursor.1)
+        if let Some(slot) = self.slot_at(&batch, self.cursor.input().0, self.cursor.input().1)
             && slot != 200
             && slot < Creative::DISPLAY
             && !slots.contains(&slot)
@@ -276,7 +276,8 @@ impl Game<'_> {
             [r.config.width, r.config.height],
             self.settings.gui_scale_inputs(),
         );
-        let slot = self.slot_at(&batch, self.cursor.0, self.cursor.1);
+        let cursor = self.cursor.input();
+        let slot = self.slot_at(&batch, cursor.0, cursor.1);
         let moved = slot.is_some_and(|slot| self.moved_slot(slot).is_some());
         (slot, !moved && self.clicked_outside(&batch))
     }
@@ -321,12 +322,7 @@ impl Game<'_> {
                 visible,
                 selected_tab_hovered: tab_hovered,
             });
-        clicked_outside(
-            f64::from(self.cursor.0),
-            f64::from(self.cursor.1),
-            image,
-            book,
-        )
+        clicked_outside(self.cursor.position.0, self.cursor.position.1, image, book)
     }
     /// The open container screen's window: its place and size.
     pub(super) fn container_image(

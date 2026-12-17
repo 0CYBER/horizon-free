@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_world_input_capture import method
+from test_world_input_capture import gui_pointer_source, method
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,7 +35,7 @@ struct Target { rect: [f32; 4] }
 struct Menu { synthetic: bool, origin: Option<[f32; 4]> }
 struct Pad { menu: Menu }
 struct Game {
-    pad: Pad, cursor: (f32, f32), modifiers: u8,
+    pad: Pad, cursor: GuiPointer, modifiers: u8,
     cancel_screen: bool, cancel_container: bool, handled: bool,
 }
 impl Game {
@@ -70,7 +70,7 @@ fn cancellation_leaves_focus_and_widgets_unchanged() {
     let old = Some([20., 20., 10., 10.]);
     for (cancel_screen, cancel_container) in [(true, false), (false, true), (false, false)] {
         let mut game = Game {
-            pad: Pad { menu: Menu { synthetic: false, origin: old } }, cursor: (5., 5.),
+            pad: Pad { menu: Menu { synthetic: false, origin: old } }, cursor: (5., 5.).into(),
             modifiers: 0, cancel_screen, cancel_container, handled: false,
         };
         let post = game.press();
@@ -89,7 +89,7 @@ fn cancellation_leaves_focus_and_widgets_unchanged() {
         with tempfile.TemporaryDirectory() as folder:
             src = Path(folder) / "cancel.rs"
             exe = Path(folder) / "cancel.exe"
-            src.write_text(fixture)
+            src.write_text(fixture + gui_pointer_source())
             subprocess.run(["rustc", "--edition=2024", "--test", str(src), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
@@ -107,7 +107,7 @@ enum WindowEvent { MouseInput { state: ElementState, button: MouseButton }, Mous
 struct Target { rect: [f32; 4] }
 struct Menu { synthetic: bool, origin: Option<[f32; 4]> }
 struct Pad { menu: Menu }
-struct Game { pad: Pad, cursor: (f32, f32), in_menu: bool }
+struct Game { pad: Pad, cursor: GuiPointer, in_menu: bool }
 impl Game {
     fn pad_in_menu(&self) -> bool { self.in_menu }
     fn key_focus_screen(&self) -> bool { self.in_menu }
@@ -118,7 +118,7 @@ impl Game {
 fn accepted_and_ignored_presses() {
     let old = Some([20., 20., 10., 10.]);
     let mut game = Game { pad: Pad { menu: Menu { synthetic: false, origin: old } },
-                          cursor: (5., 5.), in_menu: true };
+                          cursor: (5., 5.).into(), in_menu: true };
     for event in [WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left },
                   WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right },
                   WindowEvent::MouseWheel] {
@@ -136,7 +136,7 @@ fn accepted_and_ignored_presses() {
     game.in_menu = true;
     game.key_focus_mouse_press(&press);
     assert_eq!(game.pad.menu.origin, Some([0., 0., 10., 10.]));
-    game.cursor = (10., 5.);
+    game.cursor = (10., 5.).into();
     game.key_focus_mouse_press(&press);
     assert_eq!(game.pad.menu.origin, None);
 }
@@ -144,6 +144,6 @@ fn accepted_and_ignored_presses() {
         with tempfile.TemporaryDirectory() as folder:
             src = Path(folder) / "focus.rs"
             exe = Path(folder) / "focus.exe"
-            src.write_text(fixture)
+            src.write_text(fixture + gui_pointer_source())
             subprocess.run(["rustc", "--edition=2024", "--test", str(src), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)

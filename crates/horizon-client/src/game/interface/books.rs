@@ -201,7 +201,7 @@ impl Game<'_> {
     /// `ActiveTextCollector` over the page: the style of the character
     /// under the cursor, for its click and hover events.
     fn book_style_at(&self, page: &Text, left: f32) -> Option<horizon_client::text::Style> {
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.input();
         let row = ((my - 32.0) / 9.0).floor();
         if row < 0.0 || row >= LINES as f32 {
             return None;
@@ -610,13 +610,13 @@ impl Game<'_> {
             });
             *stack = written;
         } else {
-            stack.data_mut().set_writable_pages(
-                if pages.iter().all(String::is_empty) {
+            stack
+                .data_mut()
+                .set_writable_pages(if pages.iter().all(String::is_empty) {
                     Vec::new()
                 } else {
                     pages
-                },
-            );
+                });
             stack.tidy();
         }
     }
@@ -1271,7 +1271,9 @@ impl Game<'_> {
         if let Some(BlockEntity::Lectern(l)) = self.world.block_entities.get_mut(&key) {
             l.book = Some(book);
         }
-        if award_stat { self.award_custom_stat("interact_with_lectern", 1); }
+        if award_stat {
+            self.award_custom_stat("interact_with_lectern", 1);
+        }
         self.open_book(BookScreen::View {
             pages,
             page,
@@ -1514,7 +1516,7 @@ impl Game<'_> {
     pub(super) fn book_click(&mut self, size: [u32; 2]) {
         let b = HudBatch::new(size, self.settings.gui_scale_inputs());
         let (w, left) = (b.width, ((b.width - 192.0) / 2.0).floor());
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.input();
         // MouseHandler: a click within 250 ms of the last one on this screen is a double click.
         let now = std::time::Instant::now();
         let double = self
@@ -1604,7 +1606,7 @@ impl Game<'_> {
         let Some(book) = &self.book else { return };
         let atlas = &self.gui.atlas;
         let w = batch.width;
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.pixel();
         let hover =
             |x: f32, y: f32, bw: f32, bh: f32| mx >= x && my >= y && mx < x + bw && my < y + bh;
         self.render_transparent_background("book", batch);

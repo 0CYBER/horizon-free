@@ -148,14 +148,14 @@ impl Game<'_> {
         menu.focus = focus;
         menu.slider_edit = slider_edit;
         if menu.pos.is_none() {
-            menu.pos = Some(self.cursor);
+            menu.pos = Some(self.cursor.input());
         }
         self.key_focus_sends(|game| match (act, focus) {
             (Act::Focus(i), _) => {
-                let hovered = game.cursor;
+                let hovered = game.cursor.input();
                 game.focus_on(event_loop, targets[i], !drop_with_tab);
                 // Focusing a text field may synthesize a click at its caret.
-                if drop_with_tab && game.cursor != hovered {
+                if drop_with_tab && game.cursor.input() != hovered {
                     game.pad_pointer_to(event_loop, hovered);
                 }
                 game.pad.menu.slider_edit = key_focus::slider_edit_on_focus(nav);
@@ -338,7 +338,7 @@ impl Game<'_> {
                 }
             )
         {
-            let (cx, cy) = self.cursor;
+            let (cx, cy) = self.cursor.input();
             self.pad.menu.origin = self
                 .key_targets()
                 .into_iter()
@@ -404,6 +404,6 @@ impl Game<'_> {
         menu.keyboard = true;
         menu.focus = Some(focus);
         menu.slider_edit = slider_edit;
-        menu.pos = Some(self.cursor);
+        menu.pos = Some(self.cursor.input());
     }
 }

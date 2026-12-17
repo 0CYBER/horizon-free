@@ -213,6 +213,7 @@ impl Game<'_> {
         self.settings.save(&Self::options_path());
     }
     pub(super) fn draw_debug_options(&mut self, batch: &mut HudBatch) {
+        let cursor = self.cursor.pixel();
         let Some(s) = self.debug_options.as_ref() else {
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
@@ -246,7 +247,7 @@ impl Game<'_> {
         let s = self.debug_options.as_mut().unwrap();
         let first = batch.vertices.len();
         let left = row_left(w);
-        let inside = self.cursor.1 >= top && self.cursor.1 < bottom;
+        let inside = cursor.1 >= top && cursor.1 < bottom;
         let mut tooltip = None;
         for (i, row) in rows.iter().enumerate() {
             let y = top + 2.0 - s.scroll.amount.trunc() + i as f32 * ITEM;
@@ -280,10 +281,10 @@ impl Game<'_> {
                         } else {
                             UNSELECTED
                         });
-                        let hover = inside && ui::hovered(self.cursor, x, cy, BUTTON, 16.0);
+                        let hover = inside && ui::hovered(cursor, x, cy, BUTTON, 16.0);
                         ui::button(batch, atlas, x, cy, BUTTON, 16.0, &label, !selected, hover);
                     }
-                    if !allowed && inside && ui::hovered(self.cursor, cx, y, xs[0] - cx, ITEM) {
+                    if !allowed && inside && ui::hovered(cursor, cx, y, xs[0] - cx, ITEM) {
                         tooltip = Some(Text::translate("debug.options.notAllowed.tooltip", &[]));
                     }
                 }
@@ -304,7 +305,7 @@ impl Game<'_> {
         batch.text_styled(atlas, &title, title_x, header_top + 5.0, u32::MAX, true);
         s.search.x = title_x + atlas.font.width_text(&title) + 8.0;
         s.search.y = header_top;
-        let hovered = s.search.hovered_at(self.cursor);
+        let hovered = s.search.hovered_at(cursor);
         s.search.draw_hovered(batch, atlas, None, hovered);
         if s.search.value.is_empty() {
             let hint = Text::translate("debug.options.search", &[])
@@ -338,7 +339,7 @@ impl Game<'_> {
             true,
         ];
         for (i, label) in labels.iter().enumerate() {
-            let hover = ui::hovered(self.cursor, xs[i], fy, FOOTER_BUTTONS[i], 20.0);
+            let hover = ui::hovered(cursor, xs[i], fy, FOOTER_BUTTONS[i], 20.0);
             if i == 3 {
                 horizon_client::widgets::declare_action(
                     horizon_client::widgets::Action::Done,
@@ -364,11 +365,12 @@ impl Game<'_> {
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         if let Some(tooltip) = tooltip {
             let lines = atlas.font.split(&tooltip, 200.0);
-            ui::tooltip(batch, atlas, &lines, self.cursor);
+            ui::tooltip(batch, atlas, &lines, cursor);
         }
     }
     /// A left click: a status button, the search box, a footer button.
     pub(super) fn debug_options_click(&mut self) {
+        let cursor = self.cursor.input();
         let Some(mut s) = self.debug_options.take() else {
             return;
         };
@@ -378,7 +380,7 @@ impl Game<'_> {
         let left = row_left(w);
         // A press on the scrollbar holds it and clicks nothing else.
         if s.scroll.press(
-            self.cursor,
+            cursor,
             left + ROW_WIDTH + 8.0,
             top,
             bottom,
@@ -389,16 +391,16 @@ impl Game<'_> {
         }
         let shift = self.has_shift_down();
         s.search.focused = ui::hovered(
-            self.cursor,
+            cursor,
             s.search.x,
             s.search.y,
             s.search.width,
             s.search.height,
         );
         if s.search.focused {
-            s.search.click(&self.gui.atlas, self.cursor.0, shift, false);
+            s.search.click(&self.gui.atlas, cursor.0, shift, false);
         }
-        let inside = self.cursor.1 >= top && self.cursor.1 < bottom;
+        let inside = cursor.1 >= top && cursor.1 < bottom;
         let mut clicked = None;
         if inside {
             for (i, row) in rows.iter().enumerate() {
@@ -406,7 +408,7 @@ impl Game<'_> {
                 let cy = top + 2.0 - s.scroll.amount.trunc() + i as f32 * ITEM + 2.0;
                 let status = self.debug_entries.status(entry.path);
                 for ((status_of, _, _), x) in BUTTONS.into_iter().zip(button_xs(left + 2.0)) {
-                    if status != status_of && ui::hovered(self.cursor, x, cy, BUTTON, 16.0) {
+                    if status != status_of && ui::hovered(cursor, x, cy, BUTTON, 16.0) {
                         clicked = Some((entry.path, status_of));
                     }
                 }
@@ -420,8 +422,7 @@ impl Game<'_> {
             return;
         }
         let (xs, fy) = footer(w, h);
-        let Some(i) =
-            (0..4).find(|&i| ui::hovered(self.cursor, xs[i], fy, FOOTER_BUTTONS[i], 20.0))
+        let Some(i) = (0..4).find(|&i| ui::hovered(cursor, xs[i], fy, FOOTER_BUTTONS[i], 20.0))
         else {
             return;
         };
@@ -460,7 +461,7 @@ impl Game<'_> {
     /// The pointer moved while the list's scrollbar is held.
     pub(super) fn debug_options_drag(&mut self) {
         let (_, h) = self.gui_size();
-        let y = self.cursor.1;
+        let y = self.cursor.input().1;
         if let Some(s) = &mut self.debug_options
             && s.scroll.held()
         {
@@ -799,7 +800,7 @@ mod tests {
         game.debug_key(KeyCode::F6, KeyAction::Press);
         let (w, h) = game.gui_size();
         let (xs, y) = footer(w, h);
-        game.cursor = (xs[3] + 1.0, y + 1.0);
+        game.cursor = (xs[3] + 1.0, y + 1.0).into();
         game.debug_options_click();
         assert!(game.title.is_some() && game.debug_options.is_none());
         assert!(

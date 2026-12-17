@@ -432,10 +432,7 @@ impl Game<'_> {
         let Some(index) = self.mobs.iter().position(|m| m.id == mob) else {
             return;
         };
-        let (game_time, day) = (
-            self.world.game_time,
-            self.world.day_time.div_euclid(24000),
-        );
+        let (game_time, day) = (self.world.game_time, self.world.day_time.div_euclid(24000));
         // Vanilla `shouldRestock` rolls a not-yet-made offer list only when
         // it asks for the offers: catch-up demand on a new day, or
         // `needsToRestock` when restocking is allowed. Otherwise the offers
@@ -458,12 +455,7 @@ impl Game<'_> {
             return;
         }
         self.ensure_offers(index);
-        let Some(t) = self.mobs[index]
-            .extra
-            .trade
-            .as_mut()
-            .filter(|t| !t.unset)
-        else {
+        let Some(t) = self.mobs[index].extra.trade.as_mut().filter(|t| !t.unset) else {
             return;
         };
         let before = t.offers.clone();
@@ -473,10 +465,7 @@ impl Game<'_> {
             t.restock(game_time);
         }
         // shouldRestock also catches up missed demand on a new day.
-        if restock
-            || t.offers != before
-            || (t.last_restock, t.restocks_today) != before_restock
-        {
+        if restock || t.offers != before || (t.last_restock, t.restocks_today) != before_restock {
             self.merchant_restocked(mob);
         }
     }
@@ -817,7 +806,7 @@ impl Game<'_> {
             return;
         };
         let (_, oy) = self.inventory_origin(&HudBatch::new(size, self.settings.gui_scale_inputs()));
-        let y = self.cursor.1 - oy;
+        let y = self.cursor.input().1 - oy;
         if let Some(m) = self.station.as_mut().and_then(|s| s.merchant.as_mut())
             && m.dragging
         {
@@ -835,8 +824,9 @@ impl Game<'_> {
     }
     /// `MerchantScreen` rendering.
     pub(super) fn draw_merchant(&mut self, batch: &mut HudBatch) -> bool {
+        let cursor = self.cursor.pixel();
         let (ox, oy) = self.inventory_origin(batch);
-        let local = (self.cursor.0 - ox, self.cursor.1 - oy);
+        let local = (cursor.0 - ox, cursor.1 - oy);
         let Some(m) = self.station.as_ref().and_then(|s| s.merchant.as_ref()) else {
             return false;
         };
@@ -1059,7 +1049,7 @@ impl Game<'_> {
             self.draw_slot_item(batch, drag.as_ref(), i, &stack, ox + sx, oy + sy);
         }
         self.draw_hovered_slot_highlight(batch, true, ox, oy);
-        if let Some(slot) = self.slot_at(batch, self.cursor.0, self.cursor.1)
+        if let Some(slot) = self.slot_at(batch, cursor.0, cursor.1)
             && tooltip.is_none()
         {
             tooltip = self.slot_mut(slot).clone();
@@ -1077,7 +1067,7 @@ impl Game<'_> {
         if self.carried.is_some() {
             self.draw_carried(batch);
             if let Some(stack) = tooltip.filter(|s| self.tooltip_with_carried(s)) {
-                self.draw_stack_tooltip(batch, &stack, self.cursor.0, self.cursor.1);
+                self.draw_stack_tooltip(batch, &stack, cursor.0, cursor.1);
             }
         } else if deprecated {
             let text = horizon_client::lang::get_or(
@@ -1086,9 +1076,9 @@ impl Game<'_> {
             );
             let lines: Vec<(String, u32)> =
                 text.split('\n').map(|l| (l.to_owned(), u32::MAX)).collect();
-            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+            self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
         } else if let Some(stack) = tooltip {
-            self.draw_stack_tooltip(batch, &stack, self.cursor.0, self.cursor.1);
+            self.draw_stack_tooltip(batch, &stack, cursor.0, cursor.1);
         }
         if let Some(tooltip) = browser_tip {
             self.draw_mod_browser_tooltip(batch, tooltip);

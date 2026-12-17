@@ -252,7 +252,7 @@ impl Game<'_> {
         }
         let pad_focus = self.pad_focus_rect();
         let gui = self.gui_size();
-        self.narration.frame(gui, self.cursor, pad_focus);
+        self.narration.frame(gui, self.cursor.pixel(), pad_focus);
     }
     /// `hasNoEditboxFocused`'s opposite: the open screen's focus is an
     /// `EditBox` that `canConsumeInput`. The chat, command block, anvil

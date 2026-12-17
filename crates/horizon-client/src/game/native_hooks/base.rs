@@ -5061,7 +5061,7 @@ impl Game<'_> {
     }
     /// Where the mouse is, in GUI pixels.
     pub(in crate::game) fn cursor(&self) -> [f32; 2] {
-        [self.cursor.0, self.cursor.1]
+        self.cursor.input().into()
     }
     /// A line of text at `(x, y)` in GUI pixels, in `argb` as vanilla's `GuiGraphics` takes it
     /// (`0xFFFFFFFF` is opaque white). Fully transparent text draws nothing, as vanilla's.

@@ -655,7 +655,7 @@ impl Game<'_> {
         });
         let mut layout = prompt.layout(atlas, (w, h));
         layout.declare_no();
-        layout.draw(batch, atlas, self.cursor, [&yes, &no]);
+        layout.draw(batch, atlas, self.cursor.pixel(), [&yes, &no]);
     }
     /// `IntegratedServer.reportChunkLoadFailure` and the like: what the server
     /// thread reported since the last frame, each in `SystemToast.addOrUpdate`
@@ -735,7 +735,7 @@ impl Game<'_> {
         };
         let answer = prompt
             .layout(&self.gui.atlas, self.gui_size())
-            .answer_at(self.cursor);
+            .answer_at(self.cursor.input());
         match answer {
             Some(yes) => {
                 self.audio.play_button_click();

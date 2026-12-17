@@ -44,7 +44,8 @@ impl Game<'_> {
         right: bool,
     ) -> Option<i32> {
         let screen = self.shown_native_screen()?;
-        if self.slot_at(batch, self.cursor.0, self.cursor.1).is_some() {
+        let (x, y) = self.cursor.input();
+        if self.slot_at(batch, x, y).is_some() {
             return None;
         }
         let mut button = None;
@@ -65,7 +66,8 @@ impl Game<'_> {
             return lines;
         };
         // An empty slot can have a hint, but an item's own tooltip takes priority.
-        let slot = self.slot_at(batch, self.cursor.0, self.cursor.1);
+        let (x, y) = self.cursor.pixel();
+        let slot = self.slot_at(batch, x, y);
         if slot.is_some_and(|i| self.slot_view(i).is_some()) {
             return lines;
         }

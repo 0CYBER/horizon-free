@@ -101,7 +101,7 @@ fn inventory_animation_draw_book_and_controls() {
             // The book button still opens it, and page arrows and the filter still own input.
             let (x, _) = game.inventory_origin(&batch);
             let (bx, by) = game.book_button_pos(book, x, &batch);
-            game.cursor = (bx + 2.0, by + 2.0);
+            game.cursor = (bx + 2.0, by + 2.0).into();
             assert!(game.recipe_book_click(false));
             let [x, y, w, h] = game.recipe_book_rect(&batch).unwrap();
             game.level.recipe_book.recipes.extend(
@@ -113,19 +113,19 @@ fn inventory_animation_draw_book_and_controls() {
                     .iter()
                     .map(|entry| entry.id.clone()),
             );
-            game.cursor = (2.0, 2.0);
+            game.cursor = (2.0, 2.0).into();
             let vanilla = frame(game, SIZE);
             assert_eq!(seen(), [([x, y, w, h], true)]);
             assert!(
                 game.recipe_ui.view.buttons.len() > 20,
                 "prepared recipes occupy several pages"
             );
-            game.cursor = (x + 94.0, y + 138.0);
+            game.cursor = (x + 94.0, y + 138.0).into();
             assert!(game.recipe_book_click(false));
             assert_eq!(game.recipe_ui.page, 1);
 
             probe.paint.store(true, Ordering::Relaxed);
-            game.cursor = (2.0, 2.0);
+            game.cursor = (2.0, 2.0).into();
             let painted = frame(game, SIZE);
             assert_eq!(seen(), [([x, y, w, h], true)]);
             let (mx, my) = (x as u32 + 9, y as u32 + 9);
@@ -133,7 +133,7 @@ fn inventory_animation_draw_book_and_controls() {
             assert_eq!(pixel(&painted, SIZE, mx, my), GREEN);
             assert_eq!(pixel(&painted, SIZE, mx + 6, my), MAGENTA);
 
-            game.cursor = (x + 111.0, y + 13.0);
+            game.cursor = (x + 111.0, y + 13.0).into();
             let hovered = frame(game, SIZE);
             assert_eq!(seen(), [([x, y, w, h], true)]);
             assert_ne!(
@@ -145,7 +145,7 @@ fn inventory_animation_draw_book_and_controls() {
             assert_eq!(game.recipe_ui.page, 0);
 
             let wide = [500, SIZE[1]];
-            game.cursor = (2.0, 2.0);
+            game.cursor = (2.0, 2.0).into();
             let wide_rect = game.recipe_book_rect(&HudBatch::scratch(wide)).unwrap();
             game.hud_layers(wide);
             assert_eq!(seen(), [(wide_rect, false)]);
@@ -379,7 +379,7 @@ fn recipe_book_time_advances_by_the_clocks_delta_ticks() {
         game.hud_layers(SIZE);
         let (x, _) = game.inventory_origin(&batch);
         let (bx, by) = game.book_button_pos(book, x, &batch);
-        game.cursor = (bx + 2.0, by + 2.0);
+        game.cursor = (bx + 2.0, by + 2.0).into();
         assert!(game.recipe_book_click(false));
         assert!(game.book_open(book));
         game.recipe_ui.time = 0.0;

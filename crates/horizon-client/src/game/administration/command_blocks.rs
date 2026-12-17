@@ -758,6 +758,7 @@ impl Game<'_> {
         self.capture(true);
     }
     pub(super) fn draw_command_block(&mut self, batch: &mut HudBatch) {
+        let cursor = self.cursor.pixel();
         let Some(s) = self.command_block_screen.as_ref() else {
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
@@ -812,7 +813,7 @@ impl Game<'_> {
             // 75 + 5 * 9 + 1 + getPreviousY() - 135, then the label's 4.
             let y = 125.0 + previous_y(s.cart.is_some()) - 135.0;
             batch.text_styled(atlas, &label, mid - 149.0, y, grey, true);
-            let hovered = s.previous.hovered_at(self.cursor);
+            let hovered = s.previous.hovered_at(cursor);
             s.previous.draw_hovered(batch, atlas, None, hovered);
         }
         let s = self.command_block_screen.as_ref().unwrap();
@@ -825,7 +826,7 @@ impl Game<'_> {
             }
         };
         for &(b, x, y, bw) in buttons {
-            let hover = ui::hovered(self.cursor, x, y, bw, 20.0);
+            let hover = ui::hovered(cursor, x, y, bw, 20.0);
             let action = match b {
                 Button::Done => Some(horizon_client::widgets::Action::Done),
                 Button::Cancel => Some(horizon_client::widgets::Action::Cancel),
@@ -850,7 +851,7 @@ impl Game<'_> {
         // The command box, then its suggestions over the widgets: the build
         // made it at this size.
         let m = Measure(&atlas.font);
-        let mouse = (self.cursor.0.floor() as i32, self.cursor.1.floor() as i32);
+        let mouse = self.cursor.pixel_i32();
         let blink = s.opened.elapsed().as_millis() as u64;
         // The command box is added first.
         let mark = horizon_client::widgets::narratables_mark();
@@ -863,7 +864,10 @@ impl Game<'_> {
     }
     /// The wheel over the suggestion list (`CommandSuggestions.mouseScrolled`).
     pub(super) fn command_block_scroll(&mut self, amount: f32) {
-        let mouse = (self.cursor.0.floor() as i32, self.cursor.1.floor() as i32);
+        let mouse = (
+            self.cursor.input().0.floor() as i32,
+            self.cursor.input().1.floor() as i32,
+        );
         if let Some(s) = self.command_block_screen.as_mut() {
             s.command.scroll(mouse, f64::from(amount));
         }
@@ -901,7 +905,7 @@ impl Game<'_> {
                 dispatcher: super::chat::chat_tree(&self.remote),
                 registries: &self.ui.registries,
             };
-            let (x, y) = (f64::from(self.cursor.0), f64::from(self.cursor.1));
+            let (x, y) = (self.cursor.position.0, self.cursor.position.1);
             if s.command.click(&m, &c, x, y) {
                 self.command_block_screen = Some(s);
                 return;
@@ -922,7 +926,7 @@ impl Game<'_> {
         };
         let hit = buttons
             .iter()
-            .find(|(_, x, y, bw)| ui::hovered(self.cursor, *x, *y, *bw, 20.0))
+            .find(|(_, x, y, bw)| ui::hovered(self.cursor.input(), *x, *y, *bw, 20.0))
             .map(|b| b.0);
         if hit.is_some() {
             self.audio.play_button_click();

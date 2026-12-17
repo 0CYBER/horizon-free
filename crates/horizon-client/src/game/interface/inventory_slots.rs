@@ -83,7 +83,7 @@ impl Game<'_> {
             }
             stack.count = left;
         }
-        let (x, y) = (self.cursor.0 - 8.0, self.cursor.1 - 8.0);
+        let (x, y) = (self.cursor.pixel().0 - 8.0, self.cursor.pixel().1 - 8.0);
         self.draw_item_icon(batch, &stack, x, y, -1, true);
         self.draw_item_decorations(batch, &stack, x, y, None);
     }
@@ -355,7 +355,7 @@ impl Game<'_> {
         ox: f32,
         oy: f32,
     ) {
-        let Some(slot) = self.slot_at(batch, self.cursor.0, self.cursor.1) else {
+        let Some(slot) = self.slot_at(batch, self.cursor.pixel().0, self.cursor.pixel().1) else {
             return;
         };
         if slot == 309 && matches!(self.container_kind(), Some(BlockEntity::Crafter(_))) {
@@ -465,6 +465,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn draw_inventory(&mut self, batch: &mut HudBatch) {
+        let cursor = self.cursor.pixel();
         screen_info::begin_container("container");
         if self.draw_station(batch) {
             return;
@@ -656,13 +657,13 @@ impl Game<'_> {
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         if let Some(lines) = book_tip {
-            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+            self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
         }
         self.draw_carried(batch);
         self.draw_slot_tooltip(batch);
         self.draw_native_screen_tooltip(batch);
         if let Some(lines) = effect_tip {
-            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+            self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
         }
         if let Some(tooltip) = browser_tip {
             self.draw_mod_browser_tooltip(batch, tooltip);

@@ -17,22 +17,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def method(source, name):
-    # A method moved out of game.rs is `pub(super)` in its own file; the fixtures paste it as a
-    # private one.
-    plain, moved = f"    fn {name}(", f"    pub(super) fn {name}("
-    start = source.index(plain if plain in source else moved)
-    opening = source.index("{", start)
-    depth = 1
-    end = opening + 1
-    while depth:
-        depth += (source[end] == "{") - (source[end] == "}")
-        end += 1
-    return source[start:end].replace("pub(super) fn", "fn", 1)
-
-
-def function(source, name):
-    start = source.index(f"pub fn {name}(")
+def _block(source, signature):
+    start = source.index(signature)
     opening = source.index("{", start)
     depth = 1
     end = opening + 1
@@ -40,6 +26,52 @@ def function(source, name):
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
+
+
+def method(source, name):
+    # A method moved out of game.rs is `pub(super)` in its own file; the fixtures paste it as a
+    # private one.
+    plain, moved = f"    fn {name}(", f"    pub(super) fn {name}("
+    return _block(source, plain if plain in source else moved).replace("pub(super) fn", "fn", 1)
+
+
+def function(source, name):
+    return _block(source, f"pub fn {name}(")
+
+
+def gui_pointer_source():
+    """Use the game's actual GUI sizing, projection and input adapters in the window fixtures."""
+    game = (ROOT / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+    game_hud = (ROOT / "crates/horizon-client/src/game/interface/hud.rs").read_text(
+        encoding="utf-8"
+    )
+    window = (ROOT / "crates/horizon-client-input/src/window.rs").read_text(encoding="utf-8")
+    hud = (ROOT / "crates/horizon-client-render/src/hud.rs").read_text(encoding="utf-8")
+    return "\n".join([
+        # Only the OS position type is supplied by the fixture.
+        r"""
+extern crate self as winit;
+pub mod dpi {
+    #[derive(Clone, Copy)]
+    pub struct PhysicalPosition<T> { pub x: T, pub y: T }
+    impl<T> PhysicalPosition<T> { pub fn new(x: T, y: T) -> Self { Self { x, y } } }
+    impl<T> From<(T, T)> for PhysicalPosition<T> {
+        fn from((x, y): (T, T)) -> Self { Self { x, y } }
+    }
+}
+""",
+        "mod horizon_client_render { pub mod hud {", _block(hud, "pub struct GuiScale {"), "} }",
+        "use horizon_client_render::hud::GuiScale;",
+        "mod horizon_client_input { pub mod window {",
+        function(window, "calculate_scale"), function(window, "gui_scaled_size"), function(window, "scaled_pos"),
+        "#[derive(Clone, Copy)]", _block(window, "pub struct GuiSize {"), _block(window, "impl GuiSize {"),
+        "} }",
+        "#[derive(Clone, Copy)]", _block(game, "struct GuiMetrics {"),
+        "#[derive(Clone, Copy, Default)]", _block(game, "struct GuiPointer {"),
+        _block(game, "impl From<(f32, f32)> for GuiPointer {"),
+        _block(game, "impl GuiPointer {"), _block(game, "impl GuiMetrics {"),
+        "impl Game {", method(game_hud, "gui_metrics"), "}",
+    ])
 
 
 class WorldInputCaptureTests(unittest.TestCase):
@@ -60,23 +92,13 @@ REFOCUS
 }
 #[derive(Clone, Copy)]
 enum CursorGrabMode { Locked, Confined, None }
-mod winit {
-    pub mod dpi {
-        #[derive(Clone, Copy)]
-        pub struct PhysicalPosition<T> { pub x: T, pub y: T }
-        impl<T> PhysicalPosition<T> { pub fn new(x: T, y: T) -> Self { Self { x, y } } }
-        pub struct PhysicalSize<T> { pub width: T, pub height: T }
-        impl From<PhysicalSize<u32>> for [u32; 2] {
-            fn from(size: PhysicalSize<u32>) -> Self { [size.width, size.height] }
-        }
-    }
+use winit::dpi::PhysicalPosition;
+struct PhysicalSize<T> { width: T, height: T }
+impl From<PhysicalSize<u32>> for [u32; 2] {
+    fn from(size: PhysicalSize<u32>) -> Self { [size.width, size.height] }
 }
-use winit::dpi::{PhysicalPosition, PhysicalSize};
-struct HudBatch { scale: f32 }
-struct GuiScale;
 struct Settings;
-impl Settings { fn gui_scale_inputs(&self) -> GuiScale { GuiScale } }
-impl HudBatch { fn new(_size: [u32; 2], _inputs: GuiScale) -> Self { Self { scale: 2.0 } } }
+impl Settings { fn gui_scale_inputs(&self) -> GuiScale { GuiScale { requested: 2, unicode: false } } }
 struct Config { width: u32, height: u32 }
 struct Renderer { config: Config }
 #[derive(Default)]
@@ -131,7 +153,7 @@ struct Game {
     captured: bool, capture_mode: Option<CursorGrabMode>, regrab_on_refocus: bool, title: Option<()>, screen: Screen,
     remote: Option<Remote>,
     studio: Studio, replay: Replay,
-    mining: bool, lan_acting: Option<u32>, renderer: Option<Renderer>, cursor: (f32, f32),
+    mining: bool, lan_acting: Option<u32>, renderer: Option<Renderer>, cursor: GuiPointer,
     server_packs: ServerPacks, command_prompt: Option<()>, options: Options, settings: Settings,
     unclaimed_window: bool, scripted: bool, focus_after_run: Option<bool>, applied_focus: Vec<bool>,
     unclaimed_modifiers: Option<u8>, applied_modifiers: Vec<u8>, native_screen_pointer: ModScreenPointer,
@@ -146,7 +168,7 @@ impl Default for Game {
             mouse: Mouse::default(), captured: false, capture_mode: None, regrab_on_refocus: false, title: None,
             screen: Screen::Playing, remote: None, studio: Studio::default(), replay: Replay::default(),
             mining: false, lan_acting: None,
-            renderer: None, cursor: (0.0, 0.0), server_packs: ServerPacks::default(),
+            renderer: None, cursor: GuiPointer::default(), server_packs: ServerPacks::default(),
             command_prompt: None, options: Options::default(), settings: Settings,
             unclaimed_window: false, scripted: false, focus_after_run: None, applied_focus: Vec::new(),
             unclaimed_modifiers: None, applied_modifiers: Vec::new(),
@@ -293,7 +315,7 @@ fn main() {
         assert!(!game.captured); // Setting the flag is not a grab: `capture` is.
         game.capture(true); // `regrab_on_refocus`, or a click on the world.
         assert!(game.captured);
-        assert_eq!(game.cursor, (213.5, 120.0)); // The grab puts the mouse at the centre.
+        assert_eq!(game.cursor.position, (213.5, 120.0)); // The grab puts the mouse at the centre.
     }
     // A window that held the pointer asks for it back when the focus returns:
     // the system drops a grabbed pointer with the focus and vanilla's grab
@@ -386,11 +408,11 @@ fn main() {
         game.capture(true);
         assert!(game.captured);
         assert_eq!(game.window.as_ref().unwrap().at.get(), (1700.0, 700.0));
-        assert_eq!(game.cursor, (250.0, 150.0));
+        assert_eq!(game.cursor.position, (250.0, 150.0));
         game.capture(false);
         assert!(!game.captured);
         assert_eq!(game.window.as_ref().unwrap().at.get(), (1700.0, 700.0));
-        assert_eq!(game.cursor, (250.0, 150.0));
+        assert_eq!(game.cursor.position, (250.0, 150.0));
     }
     // A composited view still has a visible native window. Its owner must grab,
     // hide and release the real pointer even though its renderer is offscreen.
@@ -564,11 +586,18 @@ fn main() {
     game.capture(false);
     let window = game.window.as_ref().unwrap();
     assert_eq!(window.warps.get(), grab_warps + 2);
-    assert_eq!(game.cursor, (250.0, 150.0));
-    game.cursor = (1.0, 1.0);
+    assert_eq!(game.cursor.position, (250.0, 150.0));
+    game.cursor = (1.0, 1.0).into();
     game.capture(false);
     assert_eq!(game.window.as_ref().unwrap().warps.get(), grab_warps + 2);
-    assert_eq!(game.cursor, (1.0, 1.0));
+    assert_eq!(game.cursor.position, (1.0, 1.0));
+    // The warp uses physical pixels, but the GUI size rounds each odd axis up.
+    game.renderer = Some(Renderer { config: Config { width: 1001, height: 601 } });
+    game.capture(true);
+    assert_eq!(game.window.as_ref().unwrap().at.get(), (500.5, 300.5));
+    assert_eq!(game.cursor.position, (250.5, 150.5));
+    game.capture(false);
+    assert_eq!(game.cursor.position, (250.5, 150.5));
     game.renderer = None;
     game.window.as_mut().unwrap().fail = true;
     game.capture_loaded_world();
@@ -687,14 +716,7 @@ fn main() {
                                   method(source, "settle_after_run") + "\n" +
                                   method(source, "mouse_grabbed") + "\n" +
                                   method(source, "set_mouse_grabbed"))
-        with tempfile.TemporaryDirectory(prefix="horizon-input-") as folder:
-            folder = Path(folder)
-            rust = folder / "capture.rs"
-            binary = folder / ("capture.exe" if os.name == "nt" else "capture")
-            rust.write_text(fixture, encoding="utf-8")
-            subprocess.run(["rustc", "--edition=2024", str(rust), "-o", str(binary)],
-                           check=True, capture_output=True, text=True, timeout=60)
-            subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
+        self.run_fixture(fixture + gui_pointer_source(), "capture")
 
 
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")

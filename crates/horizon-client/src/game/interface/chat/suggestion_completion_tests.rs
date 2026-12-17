@@ -115,7 +115,7 @@ fn chat_completion_reaches_mods_from_keyboard_and_mouse_isolated() {
                 _ => None,
             })
             .expect("Steve is a visible suggestion");
-        game.cursor = at;
+        game.cursor = at.into();
         game.chat_click();
         assert_eq!(
             *calls.lock().unwrap(),

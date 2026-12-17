@@ -696,7 +696,7 @@ impl Game<'_> {
         let pages = self.panel.recipes.as_ref()?;
         let places = tab_places(pages, layout);
         places.iter().enumerate().find_map(|(i, &(x, y))| {
-            if !inside(self.cursor, [x, y, SLOT, SLOT]) {
+            if !inside(self.cursor.input(), [x, y, SLOT, SLOT]) {
                 return None;
             }
             let (sent, stack) = pages.tabs.get(i)?;
@@ -710,7 +710,7 @@ impl Game<'_> {
         layout: &Layout,
     ) -> Option<(BrowserStack, ItemStack)> {
         let pages = self.panel.recipes.as_ref()?;
-        match pages.hover_at(layout, self.cursor)? {
+        match pages.hover_at(layout, self.cursor.input())? {
             RecipeHover::Slot { sent, stack, .. } => Some((sent, stack)),
             RecipeHover::ExtraWell { well, .. } => well.pointed_stack(),
             RecipeHover::FluidWell { .. } => None,
@@ -722,7 +722,7 @@ impl Game<'_> {
             return Some(BrowserTooltip::Stack(stack));
         }
         let pages = self.panel.recipes.as_ref()?;
-        match pages.hover_at(layout, self.cursor)? {
+        match pages.hover_at(layout, self.cursor.pixel())? {
             RecipeHover::Slot { stack, .. } => Some(BrowserTooltip::Stack(stack)),
             RecipeHover::FluidWell { fluid } => Some(BrowserTooltip::Fluid(fluid)),
             RecipeHover::ExtraWell { well, .. } => well.tooltip_value(),
@@ -734,7 +734,7 @@ impl Game<'_> {
         let Some(pages) = &self.panel.recipes else {
             return;
         };
-        let cursor = self.cursor;
+        let cursor = self.cursor.pixel();
         let (title, pages_n, page, slice, view_top, view_bottom, shown_recipes) = {
             let cached = pages.cached(layout);
             let pages_n = cached.slices.len();
@@ -1168,7 +1168,7 @@ impl Game<'_> {
                 batch.fill(atlas, x - 1.0, y, 1.0, SLOT, white);
                 batch.fill(atlas, x + SLOT, y, 1.0, SLOT, white);
             }
-            if inside(self.cursor, [x, y, SLOT, SLOT]) {
+            if inside(self.cursor.pixel(), [x, y, SLOT, SLOT]) {
                 batch.fill(
                     &self.gui.atlas,
                     x + 1.0,
@@ -1197,7 +1197,7 @@ impl Game<'_> {
         let Some(pages) = &self.panel.recipes else {
             return false;
         };
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         let (pages_n, page, turn_target) = {
             let cached = pages.cached(layout);
             let pages_n = cached.slices.len();

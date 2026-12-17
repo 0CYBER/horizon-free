@@ -106,6 +106,7 @@ impl Game<'_> {
     /// `CreativeModeInventoryScreen.extractRenderState`: item slots share the
     /// container screen's hover target for their highlight and tooltip.
     pub(super) fn draw_creative(&mut self, batch: &mut HudBatch) {
+        let cursor = self.cursor.pixel();
         // CreativeModeInventoryScreen: `CommonComponents.EMPTY` for a title.
         screen_info::begin_container("creative");
         // The search indexes the normal creative tooltip - mod edits
@@ -144,7 +145,7 @@ impl Game<'_> {
             if i != selected && self.creative_screen.on_page(t) {
                 let (tx, ty) = Creative::tab_position(t);
                 batch.sprite(&self.gui.atlas, &tab_sprite(t, false), ox + tx, oy + ty);
-                let mouse = (self.cursor.0 - ox, self.cursor.1 - oy);
+                let mouse = (cursor.0 - ox, cursor.1 - oy);
                 if Creative::tab_wants_hand(t, false, mouse) {
                     horizon_client::widgets::request_cursor(
                         horizon_client::widgets::Cursor::PointingHand,
@@ -153,7 +154,7 @@ impl Game<'_> {
             }
         }
         // The scrollbar comes after the tabs, so its request wins where they meet.
-        let scroll_mouse = (self.cursor.0 - ox, self.cursor.1 - oy);
+        let scroll_mouse = (cursor.0 - ox, cursor.1 - oy);
         if let Some(cursor) = self
             .creative_screen
             .scrollbar_cursor(scroll_mouse, &self.pack.names)
@@ -224,14 +225,14 @@ impl Game<'_> {
             if horizon_client::widgets::narrating() {
                 search.message = screen_info::tr("itemGroup.search", &[]);
             }
-            let hovered = search.hovered_at(self.cursor);
+            let hovered = search.hovered_at(cursor);
             search.draw_hovered(batch, atlas, None, hovered);
         }
         // The hovered stack, and whether it is a grid slot (`CustomCreativeSlot`).
         let mut hovered: Option<(ItemStack, bool)> = None;
         // Use the same padded slot bounds as clicks and the other menus, so
         // highlights and tooltips remain visible between adjacent items.
-        let hovered_slot = self.slot_at(batch, self.cursor.0, self.cursor.1);
+        let hovered_slot = self.slot_at(batch, cursor.0, cursor.1);
         if tab.inventory {
             self.draw_player_preview(
                 batch,
@@ -242,7 +243,7 @@ impl Game<'_> {
                 20.0,
                 0.0625,
             );
-            let trash = Self::creative_trash_hovered(batch, self.cursor);
+            let trash = Self::creative_trash_hovered(batch, cursor);
             let (tx, ty) = Creative::TRASH_POSITION;
             if trash {
                 self.draw_slot_highlight(batch, false, ox + tx, oy + ty);
@@ -302,42 +303,34 @@ impl Game<'_> {
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         self.draw_carried(batch);
         if tab.inventory {
-            if Self::creative_trash_hovered(batch, self.cursor) {
+            if Self::creative_trash_hovered(batch, cursor) {
                 // `CreativeModeInventoryScreen`: the destroy slot's tooltip is
                 // `inventory.binSlot`, not an English literal.
                 let destroy = self.translate_with_fallback("inventory.binSlot", "Destroy Item");
-                self.tooltip(batch, &destroy, self.cursor.0, self.cursor.1);
-            } else if let Some(slot) = self.slot_at(batch, self.cursor.0, self.cursor.1)
+                self.tooltip(batch, &destroy, cursor.0, cursor.1);
+            } else if let Some(slot) = self.slot_at(batch, cursor.0, cursor.1)
                 && let Some(stack) = self.slot_view(slot)
                 && self.tooltip_with_carried(&stack)
             {
                 let tabs = self.creative_tooltip_tabs(&stack, false);
-                self.draw_stack_tooltip_with(
-                    batch,
-                    &stack,
-                    false,
-                    self.cursor.0,
-                    self.cursor.1,
-                    tabs,
-                );
+                self.draw_stack_tooltip_with(batch, &stack, false, cursor.0, cursor.1, tabs);
             }
         } else if let Some((item, grid)) = hovered
             && self.tooltip_with_carried(&item)
         {
             let tabs = self.creative_tooltip_tabs(&item, grid);
             // A `CustomCreativeSlot`: TooltipFlag.asCreative.
-            self.draw_stack_tooltip_with(batch, &item, grid, self.cursor.0, self.cursor.1, tabs);
+            self.draw_stack_tooltip_with(batch, &item, grid, cursor.0, cursor.1, tabs);
         }
         if let Some(lines) = effect_tip {
-            self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
+            self.draw_tooltip_lines(batch, &lines, cursor.0, cursor.1);
         }
         // CreativeModeInventoryScreen.checkTabHovering: a tab says its name.
-        if let Some(i) =
-            Creative::hovered_tab(&tabs, self.creative_screen.page, (ox, oy), self.cursor)
+        if let Some(i) = Creative::hovered_tab(&tabs, self.creative_screen.page, (ox, oy), cursor)
             && let Some(t) = tabs.get(i)
         {
             let title = self.creative_tab_title(t);
-            self.tooltip(batch, &title, self.cursor.0, self.cursor.1);
+            self.tooltip(batch, &title, cursor.0, cursor.1);
         }
         if let Some(tooltip) = browser_tip {
             self.draw_mod_browser_tooltip(batch, tooltip);
@@ -383,7 +376,8 @@ impl Game<'_> {
         let atlas = &self.gui.atlas;
         let y = oy - 50.0;
         for (x, label, step) in [(ox, "<", -1), (ox + Creative::WIDTH - 20.0, ">", 1)] {
-            let hover = Self::creative_page_button(ox, oy, self.cursor, pages) == Some(step);
+            let hover =
+                Self::creative_page_button(ox, oy, self.cursor.pixel(), pages) == Some(step);
             let page = self.creative_screen.page as i64 + step;
             let active = (0..pages as i64).contains(&page);
             let sprite = match (active, hover) {
@@ -412,6 +406,7 @@ impl Game<'_> {
         );
     }
     pub(super) fn click_creative(&mut self, right: bool) {
+        let cursor = self.cursor.input();
         if self.mod_browser_press(right) {
             return;
         }
@@ -424,7 +419,7 @@ impl Game<'_> {
         };
         let batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         let (ox, oy) = Self::creative_origin(&batch);
-        let (cx, cy) = self.cursor;
+        let (cx, cy) = cursor;
         // NeoForge's page buttons, when mods add tabs.
         if let Some(step) =
             Self::creative_page_button(ox, oy, (cx, cy), self.creative_screen.pages())
@@ -460,7 +455,7 @@ impl Game<'_> {
             return;
         }
         if self.creative_inventory_open() {
-            if Self::creative_trash_hovered(&batch, self.cursor) {
+            if Self::creative_trash_hovered(&batch, cursor) {
                 if self.has_shift_down() {
                     let before = self.player_equipment();
                     self.inventory.fill(None);
@@ -501,7 +496,7 @@ impl Game<'_> {
             return false;
         }
         let (x, y, w, h) = (ox + 82.0, oy + 6.0, 80.0, 9.0);
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.input();
         if mx < x || my < y || mx >= x + w || my >= y + h {
             return false;
         }

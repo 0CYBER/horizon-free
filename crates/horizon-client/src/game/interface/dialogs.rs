@@ -477,7 +477,7 @@ impl Game<'_> {
         }
         widgets::cover_frame();
         let (w, h) = (batch.width, batch.height);
-        let cursor = self.cursor;
+        let cursor = self.cursor.pixel();
         let atlas = &self.gui.atlas;
         draw_background(batch, atlas, self.player.is_some());
         if self.dialogs.warning {
@@ -814,7 +814,7 @@ impl Game<'_> {
 
     /// A left click on a dialog screen.
     pub(super) fn dialog_click(&mut self) -> Result<()> {
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         if self.dialogs.warning {
             let (title, message, _) = warning_texts();
             let answer = Confirm::new(&self.gui.atlas.font, self.gui_size(), &title, &message)
@@ -999,7 +999,7 @@ impl Game<'_> {
         let Some(layout) = self.dialog_layout() else {
             return;
         };
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         let stick_scroll = self.pad_stick_scroll();
         // A focus step past the body's edge scrolls the body, not a box it's leaving.
         let step_scroll = self.pad_step_scroll();
@@ -1055,7 +1055,8 @@ impl Game<'_> {
 
     /// The pointer moved with a slider held (`AbstractSliderButton.onDrag`).
     pub(super) fn dialog_drag(&mut self) {
-        let (cursor, shift) = (self.cursor, self.modifiers.shift_key());
+        let cursor = self.cursor.input();
+        let (cursor, shift) = (cursor, self.modifiers.shift_key());
         if let Some(open) = self.dialogs.open.as_mut()
             && let Some(Some(Field::Multi(edit))) =
                 open.selecting.and_then(|i| open.fields.get_mut(i))
@@ -1069,7 +1070,7 @@ impl Game<'_> {
         let Some(layout) = self.dialog_layout() else {
             return;
         };
-        let x = self.cursor.0;
+        let x = cursor.0;
         let Some(open) = self.dialogs.open.as_mut() else {
             return;
         };
@@ -1520,12 +1521,12 @@ mod hover_tests {
                 })
                 .expect("dialog body has a text line");
 
-            game.cursor = (0.0, 0.0);
+            game.cursor = (0.0, 0.0).into();
             let _ = widgets::take_cursor();
             let baseline = game.hud([640, 480]).vertices.len();
             assert_eq!(widgets::take_cursor(), Cursor::Arrow);
 
-            game.cursor = (line_x + 8.0, line_y + 4.0);
+            game.cursor = (line_x + 8.0, line_y + 4.0).into();
             let hovered_verts = game.hud([640, 480]).vertices.len();
             let cursor_after = widgets::take_cursor();
 

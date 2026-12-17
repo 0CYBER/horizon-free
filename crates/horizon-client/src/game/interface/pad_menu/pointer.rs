@@ -8,7 +8,6 @@ use horizon_client::gamepad::Button;
 use horizon_client::widgets::{self, Target};
 use std::time::Instant;
 use winit::{
-    dpi::PhysicalPosition,
     event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
     keyboard::KeyCode,
     window::WindowId,
@@ -17,7 +16,7 @@ use winit::{
 impl Game<'_> {
     /// The pointer is over a slot or control.
     pub(super) fn pad_over_target(&self) -> bool {
-        let (x, y) = self.cursor;
+        let (x, y) = self.cursor.input();
         self.pad_targets().iter().any(|t| {
             let [tx, ty, w, h] = t.rect;
             (tx..tx + w).contains(&x) && (ty..ty + h).contains(&y)
@@ -26,12 +25,12 @@ impl Game<'_> {
 
     /// Start the cursor's glide onto `to` (GUI pixels), from wherever it is.
     pub(super) fn pad_glide_to(&mut self, to: (f32, f32)) {
-        self.pad.menu.glide = Some((self.cursor, to, Instant::now()));
+        self.pad.menu.glide = Some((self.cursor.input(), to, Instant::now()));
     }
 
     /// Send the window a pointer move to `at` (GUI pixels), as the mouse would.
     pub(super) fn pad_pointer_to(&mut self, event_loop: &dyn EventLoopCtl, at: (f32, f32)) {
-        let (Some(window), Some(batch)) = (self.window.as_ref(), self.gui_batch()) else {
+        let (Some(window), Some(batch)) = (self.window.as_ref(), self.pointer_metrics()) else {
             return;
         };
         let id = window.id();
@@ -39,8 +38,7 @@ impl Game<'_> {
             at.0.clamp(0.0, batch.width - 1.0),
             at.1.clamp(0.0, batch.height - 1.0),
         );
-        let position =
-            PhysicalPosition::new(f64::from(at.0 * batch.scale), f64::from(at.1 * batch.scale));
+        let position = batch.window_position(at);
         self.pad_synthetic_event(
             event_loop,
             id,
@@ -50,7 +48,7 @@ impl Game<'_> {
             },
         );
         // Read back what the window made of it, so a real mouse move shows.
-        self.pad.menu.pos = Some(self.cursor);
+        self.pad.menu.pos = Some(self.cursor.input());
     }
 
     pub(super) fn pad_pointer_button(
@@ -235,7 +233,7 @@ impl Game<'_> {
                 self.pad_focus_selects_row(target);
             }
         }
-        let at = first.map_or(self.cursor, |t| t.center());
+        let at = first.map_or(self.cursor.input(), |t| t.center());
         self.pad_pointer_to(event_loop, at);
     }
 

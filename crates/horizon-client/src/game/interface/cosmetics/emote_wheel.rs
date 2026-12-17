@@ -127,7 +127,7 @@ impl Game<'_> {
         let (cx, cy) = (w / 2.0, h / 2.0);
         let n = names.len();
         // The cursor is in GUI pixels, as the batch.
-        let (mx, my) = self.cursor;
+        let (mx, my) = self.cursor.input();
         self.cosmetics.wheel.hovered = slice_at(mx - cx, my - cy, n);
         let hovered = self.cosmetics.wheel.hovered;
         let atlas = &self.gui.atlas;

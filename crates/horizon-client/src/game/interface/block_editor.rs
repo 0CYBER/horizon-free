@@ -309,7 +309,7 @@ impl Game<'_> {
     }
 
     pub(super) fn draw_block_editor(&mut self, batch: &mut HudBatch) {
-        let cursor = self.cursor;
+        let cursor = self.cursor.pixel();
         let Some(items) = self.with_block_editor(|s, e| {
             let items = s.editor.items(e, batch.width, batch.height);
             for (i, edit) in s.editor.edits().iter_mut().enumerate() {
@@ -445,7 +445,7 @@ impl Game<'_> {
             .as_ref()
             .map_or([1, 1], |r| [r.config.width, r.config.height]);
         let b = HudBatch::new(size, self.settings.gui_scale_inputs());
-        let cursor = self.cursor;
+        let cursor = self.cursor.input();
         let shift = self.has_shift_down();
         let alt = self.keys.raw(&KeyCode::AltLeft);
         let atlas_click = |game: &Game<'_>, edit: &mut EditBox| {
@@ -505,7 +505,7 @@ impl Game<'_> {
 
     /// The cursor moved with a slider held (`AbstractSliderButton.onDrag`).
     pub(super) fn block_editor_drag(&mut self) {
-        let x = self.cursor.0;
+        let x = self.cursor.input().0;
         if let Some(screen) = self.block_editor.as_mut()
             && let Some((id, sx, sw)) = screen.dragging
         {

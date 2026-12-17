@@ -127,7 +127,7 @@ impl Game<'_> {
             .into_iter()
             .zip(["demo.help.buy", "demo.help.later"])
         {
-            let hover = ui::hovered(self.cursor, x, y, POPUP_BUTTON, 20.0);
+            let hover = ui::hovered(self.cursor.pixel(), x, y, POPUP_BUTTON, 20.0);
             ui::button(
                 batch,
                 atlas,
@@ -151,7 +151,7 @@ impl Game<'_> {
         let Some(i) = popup
             .buttons
             .iter()
-            .position(|&(x, y)| ui::hovered(self.cursor, x, y, POPUP_BUTTON, 20.0))
+            .position(|&(x, y)| ui::hovered(self.cursor.input(), x, y, POPUP_BUTTON, 20.0))
         else {
             return;
         };

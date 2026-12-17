@@ -199,6 +199,7 @@ impl Game<'_> {
     /// DialogScreen over the pause menu: `menu.server_links.title`, the
     /// scrollable link buttons and `gui.back` in the footer.
     pub(super) fn draw_server_links(&mut self, batch: &mut HudBatch) {
+        let cursor = self.cursor.pixel();
         // ServerLinksDialogScreen: the dialog's title.
         horizon_client::widgets::begin_screen(|| {
             horizon_client::widgets::ScreenInfo::new(
@@ -222,7 +223,7 @@ impl Game<'_> {
         let tx = ((w - tw - 30.0) / 2.0).floor();
         batch.text_styled(atlas, &title, tx, 12.0, u32::MAX, true);
         let (wx, wy) = warning_button(w, h, tw);
-        let wh = ui::hovered(self.cursor, wx, wy, WARNING_BUTTON, WARNING_BUTTON);
+        let wh = ui::hovered(cursor, wx, wy, WARNING_BUTTON, WARNING_BUTTON);
         // DialogScreen.createWarningButton: an ImageButton with its own
         // message and its tooltip.
         horizon_client::widgets::narratable(|| {
@@ -256,9 +257,9 @@ impl Game<'_> {
             u32::MAX,
         );
         let first = batch.vertices.len();
-        let inside = self.cursor.1 >= HEADER && self.cursor.1 < h - FOOTER;
+        let inside = cursor.1 >= HEADER && cursor.1 < h - FOOTER;
         for (link, (x, y)) in links.iter().zip(link_buttons(w, top, links.len())) {
-            let hover = inside && ui::hovered(self.cursor, x, y, LINK_WIDTH, 20.0);
+            let hover = inside && ui::hovered(cursor, x, y, LINK_WIDTH, 20.0);
             ui::button(
                 batch,
                 atlas,
@@ -282,7 +283,7 @@ impl Game<'_> {
             self.links_ui.scroll.trunc(),
         );
         let (bx, by) = back_button(w, h);
-        let hover = ui::hovered(self.cursor, bx, by, 200.0, 20.0);
+        let hover = ui::hovered(cursor, bx, by, 200.0, 20.0);
         ui::action_button(
             batch,
             atlas,
@@ -301,20 +302,21 @@ impl Game<'_> {
                 batch,
                 atlas,
                 &[Text::translate("menu.custom_screen_info.tooltip", &[])],
-                self.cursor,
+                cursor,
             );
         }
     }
     /// A click on `Screen::ServerLinks`: a link, the warning button or Back.
     pub(super) fn server_links_click(&mut self) -> Result<()> {
+        let cursor = self.cursor.input();
         let (w, h) = self.gui_size();
         let links = self.server_links().to_vec();
         let top = list_top(h, links.len()) - self.links_ui.scroll.trunc();
-        let inside = self.cursor.1 >= HEADER && self.cursor.1 < h - FOOTER;
+        let inside = cursor.1 >= HEADER && cursor.1 < h - FOOTER;
         if inside
             && let Some(i) = link_buttons(w, top, links.len())
                 .iter()
-                .position(|(x, y)| ui::hovered(self.cursor, *x, *y, LINK_WIDTH, 20.0))
+                .position(|(x, y)| ui::hovered(cursor, *x, *y, LINK_WIDTH, 20.0))
         {
             self.audio.play_button_click();
             self.click_link(&links[i].link);
@@ -323,13 +325,13 @@ impl Game<'_> {
         let title = Text::translate("menu.server_links.title", &[]);
         let tw = self.gui.atlas.font.width_text(&title);
         let (wx, wy) = warning_button(w, h, tw);
-        if ui::hovered(self.cursor, wx, wy, WARNING_BUTTON, WARNING_BUTTON) {
+        if ui::hovered(cursor, wx, wy, WARNING_BUTTON, WARNING_BUTTON) {
             self.audio.play_button_click();
             self.set_screen(Screen::DialogWarning);
             return Ok(());
         }
         let (bx, by) = back_button(w, h);
-        if ui::hovered(self.cursor, bx, by, 200.0, 20.0) {
+        if ui::hovered(cursor, bx, by, 200.0, 20.0) {
             self.audio.play_button_click();
             self.set_screen(Screen::Paused);
         }
@@ -414,7 +416,7 @@ impl Game<'_> {
             );
         }
         for ((x, y), key) in layout.buttons.iter().zip(labels) {
-            let hover = ui::hovered(self.cursor, *x, *y, 100.0, 20.0);
+            let hover = ui::hovered(self.cursor.pixel(), *x, *y, 100.0, 20.0);
             ui::button(
                 batch,
                 atlas,
@@ -436,7 +438,7 @@ impl Game<'_> {
         let url = self.links_ui.confirm.clone().unwrap_or_default();
         let layout = confirm_link_layout(&self.gui.atlas, (w, h), &url, self.links_ui.trusted);
         for (i, (x, y)) in layout.buttons.iter().enumerate() {
-            if !ui::hovered(self.cursor, *x, *y, 100.0, 20.0) {
+            if !ui::hovered(self.cursor.input(), *x, *y, 100.0, 20.0) {
                 continue;
             }
             self.audio.play_button_click();
@@ -484,7 +486,7 @@ impl Game<'_> {
             "menu.returnToMenu"
         };
         for ((x, y), key) in layout.buttons.into_iter().zip([quit, "gui.back"]) {
-            let hover = ui::hovered(self.cursor, x, y, 150.0, 20.0);
+            let hover = ui::hovered(self.cursor.pixel(), x, y, 150.0, 20.0);
             if key == "gui.back" {
                 horizon_client::widgets::declare_action(
                     horizon_client::widgets::Action::Back,
@@ -511,7 +513,7 @@ impl Game<'_> {
         let (w, h) = self.gui_size();
         let layout = dialog_warning_layout(&self.gui.atlas, (w, h));
         for (i, (x, y)) in layout.buttons.iter().enumerate() {
-            if !ui::hovered(self.cursor, *x, *y, 150.0, 20.0) {
+            if !ui::hovered(self.cursor.input(), *x, *y, 150.0, 20.0) {
                 continue;
             }
             self.audio.play_button_click();

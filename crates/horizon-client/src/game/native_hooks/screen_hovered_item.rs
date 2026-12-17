@@ -12,7 +12,8 @@ impl Game<'_> {
         if !matches!(self.screen, Screen::Inventory | Screen::Creative) {
             return None;
         }
-        let slot = self.slot_at(batch, self.cursor.0, self.cursor.1)?;
+        let (x, y) = self.cursor.pixel();
+        let slot = self.slot_at(batch, x, y)?;
         if slot >= Creative::DISPLAY {
             self.creative_screen
                 .display_window(&self.pack.names)
