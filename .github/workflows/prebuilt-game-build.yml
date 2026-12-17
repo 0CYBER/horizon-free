@@ -50,10 +50,10 @@ jobs:
       matrix:
         include:
           - name: linux
-            os: ubuntu-22.04
+            os: blacksmith-16vcpu-ubuntu-2204
             target: x86_64-unknown-linux-gnu
           - name: linux-server
-            os: ubuntu-22.04
+            os: blacksmith-16vcpu-ubuntu-2204
             target: x86_64-unknown-linux-gnu
             server: true
           - name: windows
@@ -100,6 +100,15 @@ jobs:
           # The `cargo rustc --timings` report on dry runs only: cargo fails a build that can't write it.
           HORIZON_SDK_TIMINGS: ${{ inputs.dry_run && '1' || '' }}
         run: python tools/prebuilt_game.py build prebuilt ${{ matrix.server && '--server' || '' }}
+      - name: The newest glibc symbol each Linux program needs
+        # Print only, never fails the leg: a dry run shows the glibc baseline the 22.04 image gives (2.35).
+        if: runner.os == 'Linux'
+        run: |
+          find prebuilt -type f \( -name '*.so' -o -perm /111 \) -print0 | sort -z | while IFS= read -r -d '' file; do
+            newest=$(objdump -T "$file" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 || true)
+            [ -n "$newest" ] && echo "$file: $newest"
+          done || true
+          true
       - name: Two native starter mods link against the SDK alone
         run: python tools/prebuilt_game.py smoke prebuilt
       - name: The installed native game loads both mods

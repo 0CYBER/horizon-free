@@ -405,10 +405,13 @@ class UntrustedBuildTests(unittest.TestCase):
         self.assertIn("save-if: ${{ inputs.trusted }}", self.game)
         self.assertEqual(self.game.count("Swatinem/rust-cache"), 1)
 
-    def test_every_build_job_runs_on_githubs_own_runners(self):
-        # No machine of ours or a partner's, which keeps what an earlier job left behind (the Mac mini, gone since
-        # 2026-12): each job, and each build leg, names one of GitHub's hosted images, never a label or variable.
-        hosted = {"ubuntu-22.04", "ubuntu-24.04", "windows-latest", "windows-11-vs2026-arm", "macos-15"}
+    def test_every_build_job_runs_on_a_named_hosted_runner(self):
+        # No persistent machine of ours, which keeps what an earlier job left behind (the Mac mini, gone since
+        # 2026-12): each job, and each build leg, names one of GitHub's hosted images or the one Blacksmith Ubuntu
+        # 22.04 image the Linux legs use (ephemeral, no secret, no cache; the exporters and smoke jobs that hold
+        # secrets stay on GitHub), never a label or variable.
+        hosted = {"blacksmith-16vcpu-ubuntu-2204", "ubuntu-24.04", "windows-latest", "windows-11-vs2026-arm",
+                  "macos-15"}
 
         def problems(game):
             found = []
@@ -420,10 +423,17 @@ class UntrustedBuildTests(unittest.TestCase):
             return found
         game = yaml.safe_load(self.game)
         self.assertEqual(problems(game), [])
+        self.assertEqual(game["jobs"]["wasm-std"]["runs-on"], "blacksmith-16vcpu-ubuntu-2204")
+        # The secret-holding jobs stay on GitHub's runners, pinned, not just allowlisted.
+        self.assertEqual(game["jobs"]["exporters"]["runs-on"], "ubuntu-24.04")
+        self.assertEqual(game["jobs"]["smoke"]["runs-on"], "ubuntu-24.04")
         # Both Mac builds: Apple Silicon, and Intel cross-built on the same runner.
         legs = {entry["name"]: entry for entry in game["jobs"]["build"]["strategy"]["matrix"]["include"]}
         self.assertEqual((legs["macos"]["os"], legs["macos"].get("target")), ("macos-15", None))
         self.assertEqual((legs["macos-x64"]["os"], legs["macos-x64"]["target"]), ("macos-15", "x86_64-apple-darwin"))
+        # The Linux legs on Blacksmith's Ubuntu 22.04 image: glibc 2.35 baseline kept.
+        self.assertEqual((legs["linux"]["os"], legs["linux-musl"]["os"]),
+                         ("blacksmith-16vcpu-ubuntu-2204", "blacksmith-16vcpu-ubuntu-2204"))
         for change in ({"runs-on": ["self-hosted", "macOS", "horizon-nightly"]}, {"runs-on": "${{ vars.MAC_RUNNER }}"}):
             with self.subTest(change=change):
                 mutated = copy.deepcopy(game)
@@ -494,7 +504,7 @@ class UntrustedBuildTests(unittest.TestCase):
                 self.assertNotEqual(polytone_gate_bypasses(mutated_game, mutated_build), [])
 
     def test_self_hosted_build_jobs_read_no_machine_shared_cache(self):
-        # The route has none today (test_every_build_job_runs_on_githubs_own_runners); a self-hosted job or workflow
+        # The route has none today (test_every_build_job_runs_on_a_named_hosted_runner); a self-hosted job or workflow
         # added to it later is held to these protections, whatever `trusted` says.
         route = route_workflows("release.yml", "nightly-build.yml")
         self.assertIn("game-build.yml", route)
@@ -1246,15 +1256,21 @@ class PrebuiltGameBaseTests(unittest.TestCase):
 class PrebuiltGameCacheTests(unittest.TestCase):
     """Nothing on the prebuilt route saves a cache: a dry run's commit need not be on main, and its build scripts run
     in jobs whose cache scope is main's when it is dispatched from main. Only these actions, on GitHub's own
-    runners (no sticky disks, no machine-wide compiler cache), with no cache input; no compiler cache wrapper.
-    This reads the workflow files only: a script a step calls (tools/prebuilt_game.py, cargo build scripts) could
-    still reach a cache by itself, and nothing here sees that."""
+    runners or the Blacksmith Ubuntu 22.04 image (no sticky disks, no machine-wide compiler cache), with no cache
+    input; no compiler cache wrapper. This reads the workflow files only: a script a step calls
+    (tools/prebuilt_game.py, cargo build scripts) could still reach a cache by itself, and nothing here sees that."""
 
     ROUTE = ("prebuilt-game.yml", "prebuilt-game-build.yml", "sdk-publish.yml")
     ACTIONS = {"actions/checkout", "actions/setup-python", "actions/upload-artifact", "actions/download-artifact",
                "dtolnay/rust-toolchain"}
-    HOSTED = {"ubuntu-latest", "ubuntu-22.04", "windows-latest", "macos-15"}
+    HOSTED = {"ubuntu-latest", "windows-latest", "macos-15", "blacksmith-16vcpu-ubuntu-2204"}
     WORDS = ("sccache", "RUSTC_WRAPPER", "runner-env.sh", "compiler-cache.sh", "stickydisk", "rust-cache")
+
+    def test_the_linux_sdk_legs_use_the_blacksmith_ubuntu_2204_image(self):
+        workflow = yaml.safe_load((WORKFLOWS / "prebuilt-game-build.yml").read_text())
+        legs = {entry["name"]: entry for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]}
+        self.assertEqual(legs["linux"]["os"], "blacksmith-16vcpu-ubuntu-2204")
+        self.assertEqual(legs["linux-server"]["os"], "blacksmith-16vcpu-ubuntu-2204")
 
     def test_no_job_on_the_route_saves_a_cache(self):
         for name in self.ROUTE:

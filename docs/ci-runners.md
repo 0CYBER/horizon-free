@@ -42,10 +42,18 @@ maintainers' vanilla data.
   decide or sign what players download. `tests/test_ci_runners.py` pins it.
   Not on GitHub's own runners, as the one exception: [hosted parity](#hosted-parity)'s fetch step, on Blacksmith's,
   holds the vanilla data's two secrets. It decides, signs and publishes nothing, and its token only reads.
-- **Release builds**: Linux on `ubuntu-22.04` (players' binaries must link against its older glibc; our Linux
-  machines have newer ones), Windows on `windows-latest` (no Windows machine), macOS on `macos-15` (no Mac since
-  2026-12). The game build's `exporters` and `smoke` jobs hold the vanilla data's two secrets on GitHub's
-  `ubuntu-24.04`, by [hosted parity](#hosted-parity)'s rules ([the game build's data](#the-game-builds-data)).
+- **Release builds**: Linux on Blacksmith's `blacksmith-16vcpu-ubuntu-2204` (GitHub's Ubuntu 22.04 image, glibc
+  2.35 baseline; players' binaries must link against its older glibc, and our Linux machines have newer ones;
+  Blacksmith lists the 22.04 image as deprecated with no removal date, and a retired pool would leave jobs queued
+  and hold later Nightlies, so the way back is changing the five labels in game-build.yml and prebuilt-game-build.yml
+  back to `ubuntu-22.04`, together with the runner pins and allowlists in tests/test_nightly.py that require the
+  Blacksmith label, then cancelling any Nightly already queued on the retired pool and starting a new one from the
+  corrected revision: a queued run keeps its old workflow revision, and the train starts no new build while one
+  waits), Windows on `windows-latest` (no Windows machine), macOS on `macos-15` (no Mac since
+  2026-12). The secret-holding `exporters` and `smoke` jobs stay on GitHub's `ubuntu-24.04` for the vanilla data's two
+  secrets, by [hosted parity](#hosted-parity)'s rules ([the game build's data](#the-game-builds-data)); `smoke` still
+  executes the Blacksmith-built Linux archive against the private resources, so Blacksmith is trusted for the
+  archive's contents, not only for producing the release bytes.
 
 - **Native Clippy**: `checks` lints `horizon-client --no-default-features`, `horizon-threads`, `horizon-perf-format`,
   `horizon-perf-share` and `horizon-server` on `windows-latest` and Blacksmith's `blacksmith-6vcpu-macos-15`, with all

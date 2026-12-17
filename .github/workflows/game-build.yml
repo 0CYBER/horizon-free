@@ -1,9 +1,10 @@
 name: game build
-# Builds the game for every platform from `ref` on GitHub's runners: the Java exporters, then Linux and the Linux
-# server, Windows x64 and ARM64, and macOS: Apple Silicon, and Intel cross-built there for x86_64-apple-darwin and
-# checked under Rosetta 2 (#1161), both signed ad hoc. Then the Linux build draws a new world offscreen for 1500
-# frames (smoke-test.json). Called by nightly-build.yml (the Nightly, which release.yml starts), always from main's
-# copy of this file: the caller's commit, never the one being built.
+# Builds the game for every platform from `ref`: the Java exporters, then Linux and the Linux server on Blacksmith's
+# Ubuntu 22.04 runners, Windows x64 and ARM64, and macOS: Apple Silicon, and Intel cross-built there for
+# x86_64-apple-darwin and checked under Rosetta 2 (#1161), both signed ad hoc. The rest runs on GitHub's runners. Then
+# the Linux build draws a new world offscreen for 1500 frames (smoke-test.json). Called by nightly-build.yml (the
+# Nightly, which release.yml starts), always from main's copy of this file: the caller's commit, never the one being
+# built.
 # Two jobs need the maintainers' vanilla data: `exporters` (the pinned jars) and `smoke` (resources prepared from
 # them). Only they receive its two secrets, and they take the data by hosted parity's rules
 # (docs/ci-runners.md#hosted-parity): `plan` first checks that `ref` is main's own commit or one a dry-run/* branch
@@ -49,7 +50,7 @@ jobs:
   wasm-std:
     # One shared std member, built without credentials or shared caches. Its symbol names don't depend on the host
     # (cargo-horizon-mod gives std crates a host-free disambiguator; wasm-std-hosts.yml checks Windows against Linux).
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-16vcpu-ubuntu-2204
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -359,14 +360,14 @@ jobs:
       matrix:
         include:
           - name: linux
-            os: ubuntu-22.04
+            os: blacksmith-16vcpu-ubuntu-2204
             dir: horizon-linux-x86_64
             asset: horizon-linux-x86_64.tar.gz
             # The server build too: packaging/server/install.sh installs it on Linux.
             server_dir: horizon-server-linux-x86_64
             server_asset: horizon-server-linux-x86_64.tar.gz
           - name: linux-musl
-            os: ubuntu-22.04
+            os: blacksmith-16vcpu-ubuntu-2204
             musl: true
             dir: horizon-linux-musl-x86_64
             asset: horizon-linux-musl-x86_64.tar.gz
@@ -528,6 +529,15 @@ jobs:
             echo "$out"
             [[ "$out" == "$binary $HORIZON_VERSION" ]] || { echo "::error::expected $binary $HORIZON_VERSION"; exit 1; }
           done
+      - name: The newest glibc symbol each Linux program needs
+        # Print only, never fails the leg: a dry run shows the glibc baseline the 22.04 image gives (2.35).
+        if: runner.os == 'Linux' && !matrix.musl
+        run: |
+          for binary in horizon-client horizon-ctl horizon-prepare horizon-server; do
+            newest=$(objdump -T "$BIN/$binary" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 || true)
+            echo "$binary: ${newest:-no GLIBC symbols}"
+          done
+          true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: original-exporters
@@ -599,6 +609,15 @@ jobs:
           rm -f "${{ matrix.server_asset }}"
           tar czf "${{ matrix.server_asset }}" "${{ matrix.server_dir }}"
           ls -l "${{ matrix.server_asset }}"
+      - name: The newest glibc symbol each server program needs
+        if: matrix.server_asset
+        run: |
+          folder="dist/${{ matrix.server_dir }}"
+          for binary in horizon-engine horizon-server horizon-prepare; do
+            newest=$(objdump -T "$folder/$binary" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1 || true)
+            echo "$binary: ${newest:-no GLIBC symbols}"
+          done
+          true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.server_asset
         with:

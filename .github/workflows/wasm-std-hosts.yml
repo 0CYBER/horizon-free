@@ -1,7 +1,7 @@
 name: wasm std hosts
 # The game ships one horizon-wasm-std.wasm, built on Linux (game-build.yml), and every wasm mod links against it by
 # symbol name, wherever its author built the mod (#18261). This builds the std member with the pull request's tool on
-# Linux and on Windows, as game-build.yml does, and fails when their imported or exported names differ.
+# the Linux runner game-build.yml ships from and on Windows, and fails when their imported or exported names differ.
 on:
   pull_request:
     paths:
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [blacksmith-16vcpu-ubuntu-2204, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -62,4 +62,4 @@ jobs:
           pattern: wasm-std-*
           path: wasm-std
       - name: Both hosts name the std member's symbols the same
-        run: python3 -I tools/ci/wasm_names.py wasm-std/wasm-std-ubuntu-22.04/horizon-wasm-std.wasm wasm-std/wasm-std-windows-latest/horizon-wasm-std.wasm
+        run: python3 -I tools/ci/wasm_names.py wasm-std/wasm-std-blacksmith-16vcpu-ubuntu-2204/horizon-wasm-std.wasm wasm-std/wasm-std-windows-latest/horizon-wasm-std.wasm
