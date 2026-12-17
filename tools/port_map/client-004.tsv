@@ -12,14 +12,14 @@ EnderDragonRenderer.extractRenderState	inline	crates/horizon-client/src/game/mob
 EndermanRenderer.getRenderOffset	port	crates/horizon-client/src/mobs/render.rs::enderman_render_offset	EndermanRenderer.getRenderOffset's random side offset for a creepy enderman, 0.02 * minecraft:scale per axis
 EndermanRenderer.extractRenderState	inline	crates/horizon-client/src/mobs/enderman.rs::anim	gap: minor: carried block is drawn by game/mobs/mob_blocks.rs, not from this pose
 Entity.getLightProbePosition	port	crates/horizon-client/src/mobs/living.rs::eye_probe_cell	the eye height over Mth.lerp(partialTick, xo, x) on each axis for a mob (`Mob::light_probe`) and a projectile (`Projectile::light_probe_y`); ArmorStand's marker scan overrides it (`entities.rs::ArmorStand::light_probe`)
-EntityRenderDispatcher.getRenderer	skip:other		renderer lookup; Horizon dispatches by mob kind in game.rs::Game::entity_geometry and game/mobs/creatures/mod.rs::Game::mob_geometry
+EntityRenderDispatcher.getRenderer	skip:other		renderer lookup; Horizon dispatches by mob kind in game.rs::Game::entity_geometry and game/mobs/creatures/mod.rs::Game::mob_geometry_inner
 EntityRenderDispatcher.getAvatarRenderer	port	crates/horizon-client/src/mobs/render.rs::body	slim or wide arm model by skin
 EntityRenderDispatcher.shouldRender	skip:other		frustum culling only; Horizon culls with its own entity culler
 EntityRenderDispatcher.extractEntity	skip:other		render-state wrapper with a crash report; Horizon has no separate extraction stage
 EntityRenderDispatcher.fillRendererDetails	skip:debug		crash report detail
 EntityRenderDispatcher.onResourceManagerReload	skip:data		renderer rebuild on resource reload; Horizon loads its assets from files
 EntityRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/src/entity_occlusion.rs::cull_box	the interpolated box at the frame's position (width by height at previous.lerp(position, alpha)), the getInterpolatedBoundingBox vanilla returns
-EntityRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	burning mobs, projectiles and dropped items drawn at full block light (game/mobs/creatures/mod.rs::Game::mob_geometry, game/interface/item_draw.rs::Game::dropped_item_geometry); other entities use world light
+EntityRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry_inner	burning mobs, projectiles and dropped items drawn at full block light (game/mobs/creatures/mod.rs::Game::mob_geometry_inner, game/interface/item_draw.rs::Game::dropped_item_geometry); other entities use world light
 EntityRenderer.submit	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	leash ropes and name tags drawn in their own passes from there
 EntityRenderer.shouldShowName	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tags	named mob under the crosshair
 EntityRenderer.submitNameDisplay	port	crates/horizon-client/src/game/interface/names.rs::Game::name_tag_geometry
@@ -33,12 +33,12 @@ EntityRenderers.createAvatarRenderers	skip:data		renderer registration table
 EntityRenderers.validateRegistrations	skip:debug		startup check that every type has a renderer
 EvokerFangsRenderer.submit	port	crates/horizon-client/src/game/mobs/fangs.rs::Game::fangs_geometry	bite progress and facing
 EvokerFangsRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/fangs.rs::Game::fangs_geometry	yaw and bite progress read there
-ExperienceOrbRenderer.getBlockLightLevel	port	crates/horizon-client/src/game.rs::Game::entity_geometry	the level's block light plus seven, clamped, the sky light left alone, at the orb's eye (`ExperienceOrb::render_light`, `light_probe_y`)
-ExperienceOrbRenderer.submit	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	orb billboards with the pulsing colour, in the entity pass
-ExperienceOrbRenderer.vertex	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	vertex built inline
+ExperienceOrbRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/entities/orb_draw.rs::Game::orb_drawer	the level's block light plus seven, clamped, the sky light left alone, at the orb's eye (`ExperienceOrb::render_light`, `light_probe_y`)
+ExperienceOrbRenderer.submit	inline	crates/horizon-client/src/game/entities/orb_draw.rs::Game::orb_drawer	orb billboards with the pulsing colour, in the entity pass
+ExperienceOrbRenderer.vertex	inline	crates/horizon-client/src/game/entities/orb_draw.rs::Game::orb_drawer	vertex built inline
 FallingBlockRenderer.shouldRender	port	crates/horizon-client/src/game.rs::falling_block_visible	a falling block whose own state is the state of the cell its feet are in is not drawn, so a NoGravity block or one that has just landed shows no model; the entity draw skips it and a unit test covers both cases
-FallingBlockRenderer.submit	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	falling block pass with its baked block model
-FallingBlockRenderer.extractRenderState	inline	crates/horizon-client/src/game.rs::Game::entity_geometry	position, state, biome tint and light read there
+FallingBlockRenderer.submit	inline	crates/horizon-client/src/game/interface/entity_draw.rs::Game::falling_drawer	falling block pass with its baked block model
+FallingBlockRenderer.extractRenderState	inline	crates/horizon-client/src/game/interface/entity_draw.rs::Game::falling_drawer	position, state, biome tint and light read there
 FireworkEntityRenderer.extractRenderState	port	crates/horizon-client/src/game/entities/fireworks.rs::Game::rocket_geometry	angled rocket keeps its direction
 FishingHookRenderer.shouldRender	inline	crates/horizon-client/src/game/items/fishing.rs::Game::fishing_geometry	hook drawn only with an owner
 FishingHookRenderer.submit	port	crates/horizon-client/src/game/items/fishing.rs::Game::fishing_geometry	hook quad and line
@@ -48,7 +48,7 @@ FishingHookRenderer.extractRenderState	port	crates/horizon-client/src/game/items
 FoxRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::fox	crouch, sleep, sit, faceplant, pounce and head roll
 FrogRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::frog	jump, croak, tongue and swim animations; climate texture in mobs/render.rs::body
 GiantMobRenderer.extractRenderState	port	crates/horizon-client/src/mobs/anim.rs::humanoid	gap: minor: giant model comes from the species table (giant#main), not a separate renderer
-GlowSquidRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	gap: player: glow squid dark-tick light is not read, so its body never brightens in the dark
+GlowSquidRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry_inner	gap: player: glow squid dark-tick light is not read, so its body never brightens in the dark
 GoatRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::goat	horns and ramming head pitch
 GuardianRenderer.shouldRender	skip:other		frustum culling of the beam only; the guardian body is culled by the entity culler
 GuardianRenderer.getPosition	inline	crates/horizon-client/src/mobs/guardian.rs::beam_geometry	target and eye positions
@@ -70,7 +70,7 @@ IllusionerRenderer.getBoundingBoxForCulling	port	crates/horizon-client-gameplay/
 IllusionerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/illusioner.rs::offsets	mirror-image offsets; casting flag
 IronGolemRenderer.extractRenderState	port	crates/horizon-client/src/mobs/golem.rs::client_tick	the offered poppy is drawn by game/mobs/mob_blocks.rs::Game::golem_flower_geometry, the damage cracks by render::layers (golem::crackiness)
 IronGolemRenderer.setupRotations	port	crates/horizon-client/src/mobs/render.rs::base_transform_at	the 6.5-degree triangle wave over a 13-block walk phase
-ItemEntityRenderer.extractRenderState	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::dropped_item_geometry	bob offset, spin and spread; the light is Entity.getLightProbePosition's eye (0.2125 up, on the frame's position) over getBlockLightLevel's isOnFire rule (`entities.rs::ItemEntity::light_probe`, `render_light`)
+ItemEntityRenderer.extractRenderState	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::item_entity_geometry	bob offset, spin and spread; the light is Entity.getLightProbePosition's eye (0.2125 up, on the frame's position) over getBlockLightLevel's isOnFire rule (`entities.rs::ItemEntity::light_probe`, `render_light`)
 ItemEntityRenderer.renderMultipleFromCount	port	crates/horizon-client/src/item_render.rs::cluster_poses	copies of a stack laid out by depth
 ItemFrameRenderer.submit	port	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	frame model, item or map
 ItemFrameRenderer.getRenderOffset	inline	crates/horizon-client/src/game/entities/frames.rs::Game::frame_geometry	offset in front of the wall
@@ -84,8 +84,8 @@ LivingEntityRenderer.extractNameTags	port	crates/horizon-client/src/game/interfa
 LivingEntityRenderer.solveBodyRot	port	crates/horizon-client/src/mobs/riders.rs::solve_body_rot	mobs through anim::body_rot, the window's player through tick_player_model
 LlamaRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
 LlamaRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.rs::llama	chest flag; decor layers in mobs/render.rs::layers
-LlamaSpitRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	gap: minor: drawn as a camera-facing sprite, not the spit model with its rotation
-LlamaSpitRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	rotation read there
+LlamaSpitRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	gap: minor: drawn as a camera-facing sprite, not the spit model with its rotation
+LlamaSpitRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	rotation read there
 MobRenderer.checkMagicName	inline	crates/horizon-client/src/mobs/render.rs::body	Toast is handled here; jeb_ (rainbow wool) is matched in render::layers
 MushroomCowRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	variant and baby texture
 MushroomCowRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::body	the mushroom blocks are drawn by crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry
@@ -116,9 +116,9 @@ RabbitRenderer.extractRenderState	port	crates/horizon-client/src/mobs/body_anim.
 RavagerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/ravager.rs::anim	stun, bite and roar clocks
 SalmonRenderer.setupRotations	port	crates/horizon-client/src/mobs/aquatic.rs::rotations	the 4.3-amplitude swim wiggle and the flop
 SheepRenderer.extractRenderState	inline	crates/horizon-client/src/mobs/render.rs::layers	the sheep's extra layers: a jeb_ custom name takes jeb_wool_rgb(age), else pack_dyes::sheep_wool(color); the undercoat and sheared rules are in the same arm, head eat and age elsewhere
-ShulkerBulletRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	gap: minor: drawn as a spark sprite, not the spinning two-layer model
-ShulkerBulletRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	15 block light wherever the bullet flies; the same pass carries `EntityRenderer.getBlockLightLevel`'s isOnFire rule and `getPackedLightCoords`' eye probe
-ShulkerBulletRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	rotation read there
+ShulkerBulletRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	gap: minor: drawn as a spark sprite, not the spinning two-layer model
+ShulkerBulletRenderer.getBlockLightLevel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	15 block light wherever the bullet flies; the same pass carries `EntityRenderer.getBlockLightLevel`'s isOnFire rule and `getPackedLightCoords`' eye probe
+ShulkerBulletRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	rotation read there
 ShulkerRenderer.shouldRender	skip:other		frustum culling only
 ShulkerRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/shulker.rs::texture	colour texture
 ShulkerRenderer.extractRenderState	port	crates/horizon-client/src/mobs/shulker.rs::rotations	peek and head angles
@@ -134,10 +134,10 @@ StriderRenderer.isShaking	port	crates/horizon-client/src/mobs/render.rs::shaking
 SulfurCubeRenderer.submit	port	crates/horizon-client/src/mobs/sulfur_cube.rs::body	normal or small model
 SulfurCubeRenderer.extractRenderState	port	crates/horizon-client/src/game/mobs/sulfur_cubes.rs::Game::sulfur_cube_body_geometry	fuse flash, contained block and worn head
 SulfurCubeRenderer.applySizeAndSquish	port	crates/horizon-client/src/mobs/sulfur_cube.rs::scale	size and squish scale
-ThrownItemRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	thrown item sprite at its scale; a fireball's stack, and a snowball's or egg's synced stack, is drawn as the item model (`DisplayContext.Ground`) at its scale (3 or 0.75 for fireballs, full bright)
-ThrownItemRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	item sprite read there; a fireball's, snowball's or egg's stack is `Projectile.item` (`Fireball`/`ThrowableItemProjectile.getItem`)
-ThrownTridentRenderer.submit	port	crates/horizon-client/src/game/items/trident.rs::Game::trident_geometry	gap: minor: foil glint is not drawn on a thrown trident
-ThrownTridentRenderer.extractRenderState	inline	crates/horizon-client/src/game/items/trident.rs::Game::trident_geometry	yaw, pitch and foil read there
+ThrownItemRenderer.submit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	thrown item sprite at its scale; a fireball's stack, and a snowball's or egg's synced stack, is drawn as the item model (`DisplayContext.Ground`) at its scale (3 or 0.75 for fireballs, full bright)
+ThrownItemRenderer.extractRenderState	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::projectile_geometry	item sprite read there; a fireball's, snowball's or egg's stack is `Projectile.item` (`Fireball`/`ThrowableItemProjectile.getItem`)
+ThrownTridentRenderer.submit	port	crates/horizon-client/src/game/items/trident.rs::Game::draw_tridents	gap: minor: foil glint is not drawn on a thrown trident
+ThrownTridentRenderer.extractRenderState	inline	crates/horizon-client/src/game/items/trident.rs::Game::draw_tridents	yaw, pitch and foil read there
 TippableArrowRenderer.extractRenderState	port	crates/horizon-client/src/projectiles.rs::Projectile::arrow_effect_color	brewing::potion_color gives a tipped arrow its potion colour
 TntMinecartRenderer.submitMinecartContents	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	TNT block swell and white flash
 TntMinecartRenderer.submitWhiteSolidBlock	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	white overlay built inline

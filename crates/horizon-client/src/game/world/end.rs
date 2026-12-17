@@ -195,7 +195,7 @@ pub(super) struct EndState {
     /// The Overworld generator, for stronghold positions (ServerLevel.findNearestMapStructure).
     locator: std::sync::Mutex<Option<Arc<VanillaTerrain>>>,
     /// Thrown eyes of ender in flight.
-    eyes: Vec<EyeOfEnder>,
+    pub(super) eyes: Vec<EyeOfEnder>,
     flash: EndFlash,
     /// Gateways waiting for their 3x3 footprint chunks to load before placing.
     pub(super) pending_gateways: Vec<[i32; 3]>,
@@ -293,6 +293,7 @@ impl EndState {
         self.eyes.retain(|e| e.id != id);
         let at = glam::DVec3::from_array(at);
         self.eyes.push(EyeOfEnder {
+            join: horizon_client::join_seq::JoinSeq::next(),
             id,
             position: at,
             previous: at,
@@ -581,7 +582,8 @@ impl Game<'_> {
 }
 
 /// The EyeOfEnder entity.
-struct EyeOfEnder {
+pub(super) struct EyeOfEnder {
+    join: horizon_client::join_seq::JoinSeq,
     /// Its entity id once a server's clients track it (0 until then).
     id: u32,
     position: glam::DVec3,
@@ -594,6 +596,7 @@ struct EyeOfEnder {
     /// drawn as and drops back.
     item: ItemStack,
 }
+horizon_client::impl_joined!(EyeOfEnder);
 impl EyeOfEnder {
     /// `EyeOfEnder.getDefaultItem`.
     fn default_item() -> ItemStack {
@@ -1670,35 +1673,32 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// End crystals (on the spikes, or placed in any dimension) and thrown
-    /// eyes of ender, as camera-relative entity geometry (End portals and
-    /// gateways are block entities).
-    pub(super) fn end_geometry(&self, camera: glam::DVec3, out: &mut Vec<Vertex>) {
-        self.end_crystal_geometry(camera, out);
-        self.eye_geometry(camera, out);
-    }
-
     /// EndCrystalRenderer and EndCrystalModel for the end crystals, and the
     /// beam to a crystal's target (the spikes being summoned back).
-    fn end_crystal_geometry(&self, camera: glam::DVec3, out: &mut Vec<Vertex>) {
-        let (Some(model), Some(r)) = (
-            self.crystal_model.as_ref(),
-            self.gui
-                .atlas
-                .sprites
-                .get("entity/end_crystal/end_crystal")
-                .copied(),
-        ) else {
-            return;
-        };
-        let uv = [r.u0, r.v0, r.u1, r.v1];
+    pub(super) fn end_crystal_geometry(
+        &self,
+        camera: glam::DVec3,
+    ) -> impl FnMut(&super::dragon::Crystal, &mut Vec<Vertex>) + '_ {
+        let model = self.crystal_model.as_ref();
+        let sprite = self
+            .gui
+            .atlas
+            .sprites
+            .get("entity/end_crystal/end_crystal")
+            .copied();
         let partial = self.clock.fraction() as f32;
-        for crystal in &self.crystals {
+        move |crystal, out| {
+            let (Some(model), Some(r)) = (model, sprite) else {
+                return;
+            };
+            let uv = [r.u0, r.v0, r.u1, r.v1];
             let feet = glam::DVec3::new(crystal.position.x, crystal.position.y, crystal.position.z);
             let rel = feet - camera;
             if rel.length_squared() > 256.0 * 256.0 {
-                continue;
+                return;
             }
+            self.mark_entity(out.len(), "minecraft:end_crystal");
+            self.mark_object_motion(out.len(), crystal.id);
             let age = crystal.time as f32 + partial;
             let light = self.world.light(
                 feet.x.floor() as i32,
@@ -1802,6 +1802,7 @@ impl Game<'_> {
         );
         let id = self.take_entity_id();
         self.end.eyes.push(EyeOfEnder {
+            join: horizon_client::join_seq::JoinSeq::next(),
             id,
             position: start,
             previous: start,
@@ -1923,14 +1924,16 @@ impl Game<'_> {
     /// `ThrownItemRenderer` (scale 1, full-bright) for the eyes in flight: the
     /// stack each carries (`ItemSupplier.getItem`, `DATA_ITEM_STACK`) as its
     /// GROUND item model, turned to face the camera.
-    fn eye_geometry(&self, camera: glam::DVec3, out: &mut Vec<Vertex>) {
-        if self.end.eyes.is_empty() {
-            return;
-        }
+    pub(super) fn eye_geometry(
+        &self,
+        camera: glam::DVec3,
+    ) -> impl FnMut(&EyeOfEnder, &mut Vec<Vertex>) + '_ {
         let alpha = self.clock.fraction();
         let orientation = glam::Mat4::from_quat(self.camera_orientation());
         let light = horizon_client::block_entity_render::vertex_light(0xFF);
-        for eye in &self.end.eyes {
+        move |eye, out| {
+            self.mark_entity(out.len(), "minecraft:eye_of_ender");
+            self.mark_object_motion(out.len(), eye.id);
             let p = eye.previous + (eye.position - eye.previous) * alpha;
             let owner = super::item_draw::owner_at(p.to_array(), 0.0, "minecraft:eye_of_ender");
             let state = self.resolve_item(
@@ -1940,7 +1943,7 @@ impl Game<'_> {
                 0,
             );
             if state.is_empty() {
-                continue;
+                return;
             }
             let pose = glam::Mat4::from_translation((p - camera).as_vec3()) * orientation;
             self.submit_item_world(&state, pose, light, out);

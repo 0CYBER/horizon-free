@@ -1745,10 +1745,12 @@ impl Game<'_> {
         Some(destroyed)
     }
     /// AbstractBoatRenderer.
-    pub(super) fn boat_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<Vertex>) {
-        if self.boats.is_empty() {
-            return;
-        }
+    pub(super) fn boat_geometry<'a>(
+        &'a self,
+        camera: glam::DVec3,
+        alpha: f64,
+        sprite: &'a mut String,
+    ) -> impl FnMut(&Boat, &mut Vec<Vertex>) + 'a {
         let a = alpha as f32;
         let range = super::entity_culling::default_range(
             glam::DVec3::new(WIDTH, HEIGHT, WIDTH),
@@ -1756,22 +1758,21 @@ impl Game<'_> {
         );
         let mut poses = Poses::pooled();
         let mut patch_poses = Option::<horizon_client::mobs::anim::PooledPoses>::None;
-        let mut sprite = String::with_capacity(32);
-        for b in &self.boats {
+        move |b, out| {
             // LevelExtractor: the camera entity is not drawn from its own eyes.
             if self.hides_as_camera(b.id) {
-                continue;
+                return;
             }
             // EntityRenderer.shouldRender.
             let (previous, position) = (at(b.previous), at(b.position));
             let Some(sight) = self.standing_entity_sight(
                 camera, previous, position, alpha, WIDTH, HEIGHT, range, 0.0,
             ) else {
-                continue;
+                return;
             };
             let culling = self.sighted_decision(sight, || self.entity_cull_decision(b, alpha));
             if culling.hides_entity() {
-                continue;
+                return;
             }
             let entity_start = out.len();
             self.mark_motion(entity_start, Self::MOTION_OBJECT | u64::from(b.id));
@@ -1781,7 +1782,7 @@ impl Game<'_> {
                 &self.boat_models.models
             };
             let Some(model) = models.get(&*b.wood) else {
-                continue;
+                return;
             };
             sprite.clear();
             sprite.push_str(if b.chest {
@@ -1797,8 +1798,11 @@ impl Game<'_> {
                 .get(sprite.as_str())
                 .map(|r| [r.u0, r.v0, r.u1, r.v1])
             else {
-                continue;
+                return;
             };
+            sprite.clear();
+            b.write_entity_type(sprite);
+            self.mark_entity(entity_start, sprite);
             let p = glam::DVec3::new(
                 b.previous.x + (b.position.x - b.previous.x) * alpha,
                 b.previous.y + (b.position.y - b.previous.y) * alpha,
@@ -1888,6 +1892,7 @@ impl Game<'_> {
                 );
             }
             self.finish_lit_entity(culling, b, out, entity_start);
+            self.lit_entity(entity_start..out.len());
         }
     }
 }

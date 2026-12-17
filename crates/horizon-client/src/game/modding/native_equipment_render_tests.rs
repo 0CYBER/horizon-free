@@ -59,7 +59,7 @@ fn with_equip(wish: &Arc<Mutex<Wish>>, check: impl FnOnce(&mut Game<'_>)) {
 fn mob_frame(game: &mut Game<'_>) -> Vec<Vertex> {
     game.prepare_entity_culling(glam::DVec3::ZERO);
     let mut out = Vec::new();
-    game.mob_geometry(CAMERA, 1.0, &mut out);
+    game.joined_geometry(CAMERA, 1.0, None, &mut out, &mut Vec::new());
     out
 }
 

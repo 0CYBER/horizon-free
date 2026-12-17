@@ -90,7 +90,7 @@ LevelRenderer.prepareChunkRenders	port	crates/horizon-client-render/src/gfx.rs::
 LevelRenderer.performTransientBlockRemovals	inline	crates/horizon-client/src/game/blocks/transient_blocks.rs::add_transient_block	transient blocks are tracked and dropped by that list
 LevelRenderer.prepareChunkRendersIndirect	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	indirect draw arguments written and multi-draw issued
 LevelRenderer.compileSections	port	crates/horizon-client-render/src/streaming.rs::Streaming::update	section meshing jobs queued for dirty sections nearest the camera
-LevelRenderer.submitEntities	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	entity models drawn with their batches
+LevelRenderer.submitEntities	port	crates/horizon-client/src/game/interface/entity_draw.rs::Game::joined_geometry	submit bodies in ClientLevel insertion order before block entities; the GPU batches are separate
 LevelRenderer.submitBlockEntities	port	crates/horizon-client-render/src/gfx.rs::Renderer::block_entities	block entity list submitted for drawing
 LevelRenderer.submitBlockDestroyAnimation	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	crumbling overlay drawn on the block being broken
 LevelRenderer.submitTransientBlocks	port	crates/horizon-client/src/game/blocks/transient_blocks.rs::Game::transient_block_geometry	the packet is handled and the block is drawn

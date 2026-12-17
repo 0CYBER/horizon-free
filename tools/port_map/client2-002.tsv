@@ -100,14 +100,14 @@ SubmitNodeCollection.submitTextBackground	inline	crates/horizon-client/src/game/
 SubmitNodeCollection.submitTextPart	inline	crates/horizon-client/src/game/entities/text_displays.rs::Game::text_display_geometry	the see-through or opaque choice for a text part
 SubmitNodeCollection.submitFlame	port	crates/horizon-client/src/fire_render.rs::flames	entity fire flames
 SubmitNodeCollection.submitLeash	port	crates/horizon-client/src/game/entities/leads.rs::Game::leash_geometry	lead rope from a leashed mob to its holder
-SubmitNodeCollection.submitModel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry	mob models
+SubmitNodeCollection.submitModel	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_geometry_inner	mob models
 SubmitNodeCollection.submitCrumblingOverlay	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::cracks	the destroy-stage crack sprites over each breaking block (own and other players', within 32 blocks), drawn by the renderer; the ordered-collector half is recorded under OrderedSubmitNodeCollector.submitCrumblingOverlay
 SubmitNodeCollection.submitMovingBlock	port	crates/horizon-client/src/game/blocks/moving_pistons.rs::Game::moving_piston_geometry	moving piston blocks
 SubmitNodeCollection.submitBlockModel	port	crates/horizon-client-render/src/block_entity_render.rs::BlockEntityRenderer::render_block	gap: minor: block models driven by block entities only
 SubmitNodeCollection.getOutlineRenderType	inline	crates/horizon-client-render/src/gfx.rs::Renderer::draw_outline	one outline pass; the render type choice is folded into it
 SubmitNodeCollection.submitBreakingBlockModel	port	crates/horizon-client/src/game/interface/frame_geometry.rs::Game::cracks	vanilla redraws the model parts with the crumbling RenderType (SheetedDecal UVs); Horizon draws the same baked quads with decal UVs and the crumbling blend (breaking::geometry), geometry-matched by tools/test_breaking_model_parity.py
 SubmitNodeCollection.submitShapeOutline	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_outline	block shape outline (selection box)
-SubmitNodeCollection.submitItem	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::dropped_item_geometry	dropped item entities
+SubmitNodeCollection.submitItem	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::item_entity_geometry	dropped item entities
 SubmitNodeCollection.submitCustomGeometry	port	crates/horizon-client/src/mobs/guardian.rs::beam_geometry	gap: minor: the guardian beam only; screen overlay quads are built in ScreenEffects::build
 SubmitNodeCollection.submitGizmoPrimitives	skip:debug		debug gizmo overlay
 SubmitNodeStorage.setUseImprovedTransparency	skip:other		storage toggle for the transparency path; Horizon fixes its path in Renderer::new

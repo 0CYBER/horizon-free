@@ -3,8 +3,8 @@ HugeExplosionParticle.Provider.createParticle	inline	crates/horizon-client-rende
 HugeExplosionSeedParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::ExplosionSeed: six EXPLOSION particles per tick, removed at lifetime
 ItemPickupParticle.tick	port	crates/horizon-client/src/game/entities/pickups.rs::Game::tick_pickups	life to LIFE_TIME (3) then removed; follows the collector
 ItemPickupParticle.saveOldPosition	inline	crates/horizon-client/src/game/entities/pickups.rs::Game::tick_pickups	target_old = target, done inside tick_pickups
-ItemPickupParticleGroup.extractRenderState	port	crates/horizon-client/src/game/entities/pickups.rs::position	gap: minor: returns the flight positions only; each kind is drawn by dropped_item_geometry (item), entity_geometry (orb) and mob_geometry (arrow)
-ItemPickupParticleGroup.State.submit	port	crates/horizon-client/src/game/interface/item_draw.rs::Game::dropped_item_geometry	gap: minor: draws the item kind only; orb and arrow pickups are drawn in entity_geometry and mob_geometry
+ItemPickupParticleGroup.extractRenderState	port	crates/horizon-client/src/game/entities/pickups.rs::position	flight positions for the pickup pass in client_particle_geometry
+ItemPickupParticleGroup.State.submit	port	crates/horizon-client/src/game.rs::Game::client_particle_geometry	pickup items, orbs, arrows and tridents use the same renderers as live entities at the pickup positions
 LargeSmokeParticle.Provider.createParticle	inline	crates/horizon-client-render/src/particles.rs::ParticleEngine::make	Smoke arm, LargeSmoke branch (scale 2.5)
 LavaParticle.getQuadSize	port	crates/horizon-client-render/src/particles.rs::Particle::quad_size	Size::Lava: size * (1 - t^2)
 LavaParticle.tick	port	crates/horizon-client-render/src/particles.rs::ParticleEngine::tick_particle	Behaviour::Lava: smoke puffs while the random draw beats age/lifetime

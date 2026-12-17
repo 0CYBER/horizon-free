@@ -255,16 +255,16 @@ impl Game<'_> {
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        out: &mut Vec<Vertex>,
-    ) {
-        for s in &self.ominous_spawners {
+    ) -> impl FnMut(&OminousItemSpawner, &mut Vec<Vertex>) + '_ {
+        move |s, out| {
+            self.mark_entity(out.len(), "minecraft:ominous_item_spawner");
             let at = glam::DVec3::from_array(s.position);
             if at.distance_squared(camera) >= 64.0 * 64.0 {
-                continue;
+                return;
             }
             let state = self.resolve_item(&s.item, DisplayContext::Ground, None, 0);
             if state.is_empty() {
-                continue;
+                return;
             }
             let age = s.tick_count as f32 + alpha as f32;
             let scale = if age <= TICKS_SCALING {

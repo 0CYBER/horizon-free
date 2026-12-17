@@ -109,13 +109,13 @@ fn a_spectator_sees_the_invisible_body() {
 
     // Anyone but a spectator sees no body at all.
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(out.is_empty(), "an invisible body is hidden from a player");
 
     // A spectator sees it forced translucent.
     game.set_mode(GameMode::Spectator);
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(!out.is_empty(), "a spectator sees the invisible body");
     assert!(
         out.iter().all(|v| v.color >> 24 == 0x26),
@@ -145,7 +145,7 @@ fn an_invisible_sulfur_cube_keeps_its_contained_block() {
 
     // 1. Normal viewer + invisible cube with contained block: only the block draws.
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(
         !out.is_empty(),
         "an invisible sulfur cube keeps its contained block visible"
@@ -159,7 +159,7 @@ fn an_invisible_sulfur_cube_keeps_its_contained_block() {
     // 2. Normal viewer + empty invisible cube: completely hidden.
     game.mobs[0].extra.set_body(None);
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(
         out.is_empty(),
         "an invisible empty sulfur cube is hidden from a normal viewer"
@@ -169,7 +169,7 @@ fn an_invisible_sulfur_cube_keeps_its_contained_block() {
     //    while a cube with a contained block shows both the opaque block and translucent shell.
     game.set_mode(GameMode::Spectator);
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(
         !out.is_empty(),
         "a spectator sees the empty invisible cube's translucent outer shell"
@@ -182,7 +182,7 @@ fn an_invisible_sulfur_cube_keeps_its_contained_block() {
 
     game.mobs[0].extra.set_body(Some("minecraft:tnt".into()));
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(
         out.iter()
             .any(|v| v.layer & horizon_client::gfx::OIT_ENTITY == 0 && v.color >> 24 == 0xFF),
@@ -200,7 +200,7 @@ fn an_invisible_sulfur_cube_keeps_its_contained_block() {
     game.mobs[0].glowing = true;
     game.glowing_vertices.borrow_mut().clear();
     let mut out = Vec::new();
-    game.mob_geometry(camera, 0.0, &mut out);
+    game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
     assert!(
         !out.is_empty(),
         "a glowing invisible sulfur cube keeps its contained block visible"
@@ -242,7 +242,7 @@ fn an_invisible_mob_keeps_its_armour_and_eyes() {
         game.mobs.clear();
         game.mobs.push(mob);
         let mut out = Vec::new();
-        game.mob_geometry(camera, 0.0, &mut out);
+        game.joined_geometry(camera, 0.0, None, &mut out, &mut Vec::new());
         out
     };
 

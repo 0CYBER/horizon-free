@@ -448,6 +448,161 @@ mod tag_source_tests {
         assert_eq!(ids.entities.id("minecraft:cow"), Some(4));
     }
 }
+#[test]
+#[ignore = "daily"]
+fn entity_bodies_reach_the_pack_in_level_insertion_order() {
+    use super::native_entity_refs::tests::{prepare_entity_ticking_neighborhood, with_client_game};
+    use horizon_core::{geometry::Vec3, position::ChunkPos};
+
+    with_client_game(|game| {
+        game.options.execution_role = super::execution_role::ExecutionRole::IntegratedServer;
+        game.build_registries();
+        game.set_allow_commands(true);
+        prepare_entity_ticking_neighborhood(game, ChunkPos::new(0, 0));
+        let spawn = |game: &mut Game<'_>, command| {
+            assert!(game.as_console(|g| g.run_command(command)), "{command}");
+        };
+        spawn(game, "summon cow 1 64 6 {NoAI:1b}");
+        spawn(game, "summon oak_boat 2 64 6");
+        spawn(
+            game,
+            r#"summon item 3 64 6 {Item:{id:"minecraft:diamond",count:1}}"#,
+        );
+        // LocalPlayer joins here but its first pose isn't extracted until after
+        // the other spawns. The second frame recreates only its visual model.
+        game.resident_entities.local_player.renew();
+        game.player =
+            Some(super::PlayerMotion::new(game.motion, Vec3::new(4.0, 64.0, 6.0)).unwrap());
+        game.view.detached = true;
+        spawn(game, "summon chest_minecart 5 64 6");
+        spawn(game, "summon tnt 6 64 6 {fuse:3000}");
+        spawn(game, "summon end_crystal 7 64 6");
+        game.crystals[0].beam = Some([7, 70, 6]);
+        spawn(game, "summon pig 8 64 6 {NoAI:1b}");
+        // A far body must not contribute vertices or steal the next body's marks.
+        let far = Vec3::new(10000.0, 64.0, 6.0);
+        let kind = game.res.mob_types().get("minecraft:sheep").unwrap().clone();
+        game.mobs.push(super::Mob::new(10001, kind, far, 0.0));
+        spawn(game, "summon birch_boat 9 64 6");
+        spawn(game, "summon ender_dragon 10 70 6");
+        spawn(game, "summon dragon_fireball 11 64 6");
+        spawn(game, "summon tnt 12 64 6 {fuse:3000}");
+        // The farther map joins first but loses the only atlas slot. The nearer
+        // frame has no backing: the map itself must precede the next projectile.
+        game.maps.slots = super::atlas_slots::AtlasSlots::new(1);
+        for map_id in [8, 9] {
+            game.remote_map_item_data(&horizon_protocol::packets::play::MapItemData {
+                map_id,
+                scale: 0,
+                locked: false,
+                decorations: None,
+                patch: None,
+            });
+        }
+        spawn(
+            game,
+            r#"summon glow_item_frame 4 64 13 {Invisible:1b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":8}}}"#,
+        );
+        spawn(
+            game,
+            r#"summon item_frame 4 64 4 {Invisible:1b,Fixed:1b,Item:{id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":9}}}"#,
+        );
+        game.potions.add_remote_thrown(
+            10002,
+            "minecraft:lingering_potion",
+            Vec3::new(3.0, 64.0, 7.0),
+            Vec3::ZERO,
+        );
+        // Metadata changes its model but never the entity id seen by a pack.
+        game.potions.remote_thrown_item(
+            10002,
+            horizon_client::items::ItemStack::new("minecraft:purple_wool", 1),
+        );
+        let names = [
+            "cow",
+            "oak_boat",
+            "item",
+            "player",
+            "chest_minecart",
+            "tnt",
+            "end_crystal",
+            "end_crystal_beam",
+            "pig",
+            "birch_boat",
+            "ender_dragon",
+            "dragon_fireball",
+            "tnt",
+            "item_frame",
+            "lingering_potion",
+        ];
+        let ids = [90, 3, 40, 67, 13, 25, 11, 72, 8, 18, 14, 39, 25, 16, 82];
+        let entity_properties: String = names
+            .into_iter()
+            .zip(ids)
+            .map(|(name, id)| format!("entity.{id}=minecraft:{name}\n"))
+            .collect();
+        game.pack_ids = Some(PackIds {
+            entities: BlockIds::parse_kind(
+                &Properties::parse(&entity_properties, &Macros::standard()),
+                "entity",
+            )
+            .into_plain(),
+            ..Default::default()
+        });
+        let camera = glam::DVec3::new(4.5, 65., 0.5);
+        for _ in 0..2 {
+            game.maps.slots.next_frame();
+            game.player_model = None;
+            game.tick_player_model();
+            game.clear_entity_marks();
+            game.prepare_entity_culling(camera);
+            let mut out = Vec::new();
+            let mut additive = Vec::new();
+            game.joined_geometry(camera, 1., None, &mut out, &mut additive);
+            assert!(
+                !additive.is_empty(),
+                "the dragon's eyes keep their additive pass"
+            );
+            let spans = game.entity_spans.borrow();
+            let motion = game.entity_motion.borrow();
+            let drawn: Vec<_> = spans
+                .iter()
+                .filter(|s| (s.start as usize) < out.len())
+                .map(|s| {
+                    let m = motion
+                        .iter()
+                        .rev()
+                        .find(|m| m.0 <= s.start)
+                        .map_or(0, |m| m.1);
+                    (s.id, s.start, m)
+                })
+                .collect();
+            eprintln!("(pack id, first vertex, motion): {drawn:?}");
+            assert_eq!(drawn.iter().map(|d| d.0).collect::<Vec<_>>(), ids);
+            assert_eq!(drawn[12].1 - drawn[11].1, 4, "one fireball quad");
+            assert_eq!(drawn[14].1 - drawn[13].1, 4, "one invisible frame's map");
+            assert_eq!(game.maps.slots.show(&9), Some(0));
+            assert_eq!(game.maps.slots.show(&8), None);
+            // Hold a reader so this probe cannot itself populate a missing entry.
+            let renderer = &game.pack.item_renderer;
+            let ground = horizon_assets::item_model::DisplayContext::Ground;
+            let _reader = renderer.static_cache_for(ground).unwrap();
+            let model = renderer
+                .resolve_static("minecraft:purple_wool", ground)
+                .unwrap();
+            assert!(
+                std::sync::Arc::strong_count(&model) > 1,
+                "projectile model was not cached"
+            );
+            assert!(spans[3].player && !spans[3].hidden);
+            assert_eq!(drawn[3].2, Game::MOTION_OWN_PLAYER);
+            assert_eq!(drawn[7].2, 0, "beam must not inherit crystal motion");
+            for (slot, boat) in [1, 9].into_iter().zip(game.boats.iter()) {
+                assert_eq!(drawn[slot].2, Game::MOTION_OBJECT | u64::from(boat.id));
+            }
+        }
+    });
+}
 
 /// The ids a pack gives entities and block entities (4.1, 5.3), for the spans of the entity
 /// geometry.

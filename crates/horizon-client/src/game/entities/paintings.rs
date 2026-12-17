@@ -664,35 +664,35 @@ impl Game<'_> {
 
     /// PaintingRenderer: the variant on the front, the back texture behind and
     /// on the edges.
-    pub(super) fn painting_geometry(&self, camera: glam::DVec3, out: &mut Vec<Vertex>) {
-        if self.paintings.is_empty() {
-            return;
-        }
+    pub(super) fn painting_geometry<'a>(
+        &'a self,
+        camera: glam::DVec3,
+        key: &'a mut String,
+    ) -> impl FnMut(&Painting, &mut Vec<Vertex>) + 'a {
         let sprites = &self.gui.atlas.sprites;
-        let Some(back) = sprites.get("painting/back").copied() else {
-            return;
-        };
-        let mut key = String::with_capacity(32);
-        for p in &self.paintings {
+        let back = sprites.get("painting/back").copied();
+        let scale = self.view_scale();
+        move |p, out| {
+            let Some(back) = back else { return };
             // EntityRenderer.shouldRender: the default range and its box,
             // measured from the box's centre (HangingEntity's position).
             let (lo, hi) = p.bounds();
             let (lo, hi) = (glam::DVec3::from(lo), glam::DVec3::from(hi));
-            let range = default_range(hi - lo, self.view_scale());
+            let range = default_range(hi - lo, scale);
             let Some(sight) = self.entity_sight(camera, (lo + hi) / 2.0, range, lo, hi) else {
-                continue;
+                return;
             };
             let culling = self.sighted_decision(sight, || self.entity_cull_decision(p, 1.0));
             if culling.hides_entity() {
-                continue;
+                return;
             }
             let Some(v) = self.painting_variants().get(&p.variant) else {
-                continue;
+                return;
             };
             key.clear();
             key.push_str(&sprite_key(&v.asset));
             let Some(front) = sprites.get(key.as_str()).copied() else {
-                continue;
+                return;
             };
             let (lo, hi) = p.bounds();
             let c = glam::DVec3::new(

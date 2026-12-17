@@ -377,24 +377,21 @@ impl Game<'_> {
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        out: &mut Vec<horizon_client_render::render_geometry::Vertex>,
-    ) {
-        let Some(model) = self.fangs.model.as_ref() else {
-            return;
-        };
-        let Some(r) = self
+    ) -> impl FnMut(&Fangs, &mut Vec<horizon_client_render::render_geometry::Vertex>) + '_ {
+        let sprite = self
             .gui
             .atlas
             .sprites
             .get("entity/illager/evoker_fangs")
-            .copied()
-        else {
-            return;
-        };
+            .copied();
         let partial = alpha as f32;
-        for f in &self.fangs.list {
+        let mut poses = Poses::pooled();
+        move |f, out| {
+            let (Some(model), Some(r)) = (self.fangs.model.as_ref(), sprite) else {
+                return;
+            };
             if !f.started {
-                continue;
+                return;
             }
             // getAnimationProgress.
             let i = f.life - 2;
@@ -404,9 +401,9 @@ impl Game<'_> {
                 1.0 - (i as f32 - partial) / 20.0
             };
             if bite == 0.0 {
-                continue;
+                return;
             }
-            let mut poses = Poses::new(model);
+            poses.reset(model);
             let amount = (bite * 2.0).min(1.0);
             let amount = 1.0 - amount * amount * amount;
             let pi = std::f32::consts::PI;

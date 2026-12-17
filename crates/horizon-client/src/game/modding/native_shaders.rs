@@ -18,7 +18,7 @@ use horizon_client::gfx::native_entity::{EntityKind, EntityRuns};
 use horizon_client::text::Text;
 use horizon_shader_api::{Manifest, Pack, Primaries, check};
 
-use super::Game;
+use super::{Game, Vertex};
 
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 const RED: u32 = 0xFF5555;
@@ -323,6 +323,20 @@ impl Game<'_> {
         self.lit_run(run, self.posed_vertices(), EntityKind::BlockEntity);
     }
 
+    /// Mark each model and its GPU-posed vertices as one lit entity span.
+    pub(super) fn lit<'a, T>(
+        &'a self,
+        name: &'static str,
+        mut draw: impl FnMut(&T, &mut Vec<Vertex>) + 'a,
+    ) -> impl FnMut(&T, &mut Vec<Vertex>) + 'a {
+        move |entity, out| {
+            let (start, posed) = (out.len(), self.posed_vertices());
+            self.mark_entity(start, name);
+            draw(entity, out);
+            self.lit_posed_entity(start..out.len(), posed);
+        }
+    }
+
     /// Vertices `run`, and the posed ones from `posed` on, are an item: a dropped one, one in a
     /// frame or an item display.
     pub(super) fn lit_item(&self, run: std::ops::Range<usize>, posed: u32) {
@@ -332,17 +346,6 @@ impl Game<'_> {
     /// Vertices `run` are particles.
     pub(super) fn lit_particles(&self, run: std::ops::Range<usize>) {
         self.lit_run(run, self.posed_vertices(), EntityKind::Particle);
-    }
-
-    /// What `draw` adds to `out` is entities' models (`lit_entity`), on the GPU too.
-    pub(super) fn lit(
-        &mut self,
-        out: &mut Vec<horizon_client::mesher::Vertex>,
-        draw: impl FnOnce(&mut Self, &mut Vec<horizon_client::mesher::Vertex>),
-    ) {
-        let (start, posed) = (out.len(), self.posed_vertices());
-        draw(self, out);
-        self.lit_posed_entity(start..out.len(), posed);
     }
 
     /// Polls any completed background native shader pack build and installs/reports its outcome.

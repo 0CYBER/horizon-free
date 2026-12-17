@@ -611,6 +611,9 @@ impl Game<'_> {
         let Some(m) = self.player_model.as_mut() else {
             return;
         };
+        // LocalPlayer entered the level at login, not at this model's first pose.
+        // Recreating it (or reusing it for a respawn) follows the resident body.
+        m.join = self.resident_entities.local_player.join();
         m.extra.ints[1] = bed;
         m.extra.model_scale = scale;
         m.set_nameplate(nameplate);

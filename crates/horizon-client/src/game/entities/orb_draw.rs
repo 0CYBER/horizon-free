@@ -11,6 +11,18 @@ impl Game<'_> {
         orb_view: Option<&horizon_client::gfx::JoinedFrusta>,
         out: &mut Vec<Vertex>,
     ) {
+        let draw = self.orb_drawer(camera, orb_view);
+        for (o, at, partial) in orbs {
+            draw(o, at, partial, out);
+        }
+    }
+
+    pub(super) fn orb_drawer<'a>(
+        &'a self,
+        camera: glam::DVec3,
+        orb_view: Option<&'a horizon_client::gfx::JoinedFrusta>,
+    ) -> impl Fn(&horizon_client::entities::ExperienceOrb, [f64; 3], f32, &mut Vec<Vertex>) + 'a
+    {
         let mod_renderer = super::native_entity_renderers::experience_orb_renderer();
         let sprite = self
             .gui
@@ -18,9 +30,6 @@ impl Game<'_> {
             .sprites
             .get("entity/experience/experience_orb")
             .copied();
-        if mod_renderer.is_none() && sprite.is_none() {
-            return;
-        }
         let (yaw, pitch) = (self.yaw.to_radians(), self.pitch.to_radians());
         let forward = glam::Vec3::new(
             -yaw.sin() * pitch.cos(),
@@ -29,13 +38,16 @@ impl Game<'_> {
         );
         let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
         let up = right.cross(forward).normalize_or_zero();
-        for (o, at, partial) in orbs {
+        move |o, at, partial, out| {
+            if mod_renderer.is_none() && sprite.is_none() {
+                return;
+            }
             let p = glam::DVec3::new(at[0], at[1] + 0.1, at[2]) - camera;
             let c = p.as_vec3();
             if orb_view.is_some_and(|view| {
                 forward.dot(c) < 0.0 && !super::entity_culling::orb_in_view(view, c)
             }) {
-                continue;
+                return;
             }
             // `ExperienceOrbRenderer.getBlockLightLevel` (the block light
             // plus 7, clamped) at the block the orb's eye is in.
@@ -74,11 +86,11 @@ impl Game<'_> {
                         self.mark_entity_material(start, "minecraft:experience_orb", false);
                         self.lit_entity(start..out.len());
                     }
-                    continue;
+                    return;
                 }
             }
             let Some(r) = sprite else {
-                continue;
+                return;
             };
             let icon = o.icon();
             let (du, dv) = ((r.u1 - r.u0) / 4.0, (r.v1 - r.v0) / 4.0);

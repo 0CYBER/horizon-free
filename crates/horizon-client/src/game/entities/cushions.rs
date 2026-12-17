@@ -763,35 +763,40 @@ impl Game<'_> {
 
     /// `CushionRenderer`: the coloured model, rotated to the nearest
     /// direction, with its bottom on the cushion's position.
-    pub(super) fn cushion_geometry(
-        &self,
+    pub(super) fn cushion_geometry<'a>(
+        &'a self,
         camera: glam::DVec3,
-        out: &mut Vec<horizon_client_render::render_geometry::Vertex>,
-    ) {
-        let Some(model) = self.cushion_model.as_ref() else {
-            return;
-        };
+        key: &'a mut String,
+    ) -> impl FnMut(&Cushion, &mut Vec<horizon_client_render::render_geometry::Vertex>) + 'a {
+        let scale = self.view_scale();
         let sprites = &self.gui.atlas.sprites;
-        for c in &self.cushions {
+        let model = self.cushion_model.as_ref();
+        let mut poses = Poses::pooled();
+        if let Some(model) = model {
+            poses.reset(model);
+        }
+        move |c, out| {
+            let Some(model) = model else { return };
             let a = aabb(c.bounds());
             let (lo, hi) = (a.min_position(), a.max_position());
             let (lo, hi) = (
                 glam::DVec3::new(lo.x, lo.y, lo.z),
                 glam::DVec3::new(hi.x, hi.y, hi.z),
             );
-            let range = default_range(hi - lo, self.view_scale());
+            let range = default_range(hi - lo, scale);
             let Some(sight) = self.entity_sight(camera, (lo + hi) / 2.0, range, lo, hi) else {
-                continue;
+                return;
             };
-            let Some(uv) = sprites
-                .get(&format!("entity/cushion/{}_cushion", c.color_name()))
-                .map(|r| [r.u0, r.v0, r.u1, r.v1])
-            else {
-                continue;
+            key.clear();
+            key.push_str("entity/cushion/");
+            key.push_str(c.color_name());
+            key.push_str("_cushion");
+            let Some(uv) = sprites.get(key.as_str()).map(|r| [r.u0, r.v0, r.u1, r.v1]) else {
+                return;
             };
             let culling = self.sighted_decision(sight, || self.entity_cull_decision(c, 1.0));
             if culling.hides_entity() {
-                continue;
+                return;
             }
             let entity_start = out.len();
             let p = glam::DVec3::new(c.position.x, c.position.y, c.position.z) - camera;
@@ -809,7 +814,7 @@ impl Game<'_> {
             horizon_client::mobs::render::draw(
                 model,
                 base,
-                &Poses::new(model),
+                &poses,
                 uv,
                 0xFFFF_FFFF,
                 packed,

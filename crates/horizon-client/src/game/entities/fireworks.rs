@@ -815,14 +815,17 @@ impl Game<'_> {
     }
     /// `FireworkEntityRenderer.submit`: the item (GROUND) facing the camera,
     /// lit at the rocket's light probe.
-    pub(super) fn rocket_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<Vertex>) {
+    pub(super) fn rocket_geometry(
+        &self,
+        camera: glam::DVec3,
+        alpha: f64,
+    ) -> impl FnMut(&Rocket, &mut Vec<Vertex>) + '_ {
         let orientation = glam::Mat4::from_quat(self.camera_orientation());
         // shouldRender: not while attached to an entity (`isAttachedToEntity`).
-        for r in self
-            .rockets
-            .iter()
-            .filter(|r| !r.attached && r.attached_to.is_none())
-        {
+        move |r, out| {
+            if r.attached || r.attached_to.is_some() {
+                return;
+            }
             // FireworkRocketEntity.shouldRenderAtSqrDistance: within 64 blocks;
             // EntityRenderer.shouldRender: its 0.25 box in the view.
             if !self.standing_entity_in_view(
@@ -835,7 +838,7 @@ impl Game<'_> {
                 64.0,
                 0.0,
             ) {
-                continue;
+                return;
             }
             let p = glam::DVec3::new(
                 r.previous.x + (r.position.x - r.previous.x) * alpha,
@@ -846,7 +849,7 @@ impl Game<'_> {
             let owner = owner_at(p.to_array(), 0.0, "minecraft:firework_rocket");
             let state = self.resolve_item(&r.item, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
-                continue;
+                return;
             }
             let mut pose = glam::Mat4::from_translation((p - camera).as_vec3()) * orientation;
             if r.angled {
@@ -861,10 +864,10 @@ impl Game<'_> {
                 p.z.floor() as i32,
             );
             // Frame generation and temporal upscaling follow its own flight.
+            self.mark_entity(out.len(), "minecraft:firework_rocket");
             self.mark_motion(out.len(), Self::MOTION_OBJECT | u64::from(r.id));
             self.submit_item_world(&state, pose, vertex_light(light), out);
         }
-        self.mark_motion(out.len(), 0);
     }
 }
 
@@ -970,7 +973,7 @@ mod tests {
         // a camera-only run (id 0) closes it so nothing drawn after takes its motion.
         game.entity_motion.borrow_mut().clear();
         let mut out = Vec::new();
-        game.rocket_geometry(camera, 1.0, &mut out);
+        game.joined_geometry(camera, 1.0, None, &mut out, &mut Vec::new());
         let marks = game.entity_motion.borrow().clone();
         let at = marks
             .iter()

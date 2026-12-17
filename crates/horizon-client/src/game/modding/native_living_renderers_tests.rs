@@ -180,7 +180,7 @@ fn frame(game: &mut Game<'_>, kind: &str, id: u32) -> Vec<Vertex> {
     game.mobs.push(mob);
     game.prepare_entity_culling(glam::DVec3::ZERO);
     let mut out = Vec::new();
-    game.mob_geometry(CAMERA, 1.0, &mut out);
+    game.joined_geometry(CAMERA, 1.0, None, &mut out, &mut Vec::new());
     out
 }
 
@@ -272,7 +272,7 @@ fn an_invisible_sulfur_cube_carrying_a_block_runs_a_registered_renderer() {
             game.mobs.push(cube);
             game.prepare_entity_culling(glam::DVec3::ZERO);
             let mut out = Vec::new();
-            game.mob_geometry(CAMERA, 1.0, &mut out);
+            game.joined_geometry(CAMERA, 1.0, None, &mut out, &mut Vec::new());
             assert_eq!(
                 quads(&out),
                 [100.0],

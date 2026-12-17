@@ -9300,11 +9300,10 @@ impl Game<'_> {
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        out: &mut Vec<Vertex>,
-    ) {
+    ) -> impl FnMut(&Mob, &mut Vec<Vertex>) + '_ {
         // The coarse mob bounds pay off only in dense async scenes; otherwise,
         // keep the existing exact mesh-culling path.
-        if self.entity_culling_mode() == EntityCullingMode::Asynchronous
+        let precheck = self.entity_culling_mode() == EntityCullingMode::Asynchronous
             && self
                 .occlusion
                 .asynchronous()
@@ -9312,22 +9311,18 @@ impl Game<'_> {
             && self.settings.horizon.entity_culling_precheck != 0
             && self.mobs.len() >= self.settings.horizon.entity_culling_precheck as usize
             && !self.occlusion.shadow_casters.0
-            && mod_api::__private::mods().is_empty()
-        {
-            self.mob_geometry_inner::<true>(camera, alpha, out);
-        } else {
-            self.mob_geometry_inner::<false>(camera, alpha, out);
-        }
+            && mod_api::__private::mods().is_empty();
+        self.mob_geometry_inner(camera, alpha, precheck)
     }
 
-    fn mob_geometry_inner<const PRECHECK: bool>(
+    fn mob_geometry_inner(
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        out: &mut Vec<Vertex>,
-    ) {
+        precheck: bool,
+    ) -> impl FnMut(&Mob, &mut Vec<Vertex>) + '_ {
         let atlas = &self.gui.atlas;
-        let lookup = |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
+        let lookup = move |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
         let scale = self.view_scale();
         // Who watches (`Entity.isInvisibleTo`): the local player's team.
         let viewer = self.player_team();
@@ -9356,11 +9351,11 @@ impl Game<'_> {
                 ..Default::default()
             });
         }
-        for mob in &self.mobs {
+        move |mob, out| {
             // LevelRenderer: the entity the view looks out of is not drawn
             // in first person.
             if self.hides_as_camera(mob.id) {
-                continue;
+                return;
             }
             let is_player = &*mob.kind.id == "minecraft:player";
             let d = glam::DVec3::new(mob.position.x, mob.position.y, mob.position.z) - camera;
@@ -9371,7 +9366,7 @@ impl Game<'_> {
             let edge = (w + h + w) / 3.0 * if is_player { 10.0 } else { 1.0 };
             let range = edge * 64.0 * scale;
             if d.length_squared() >= range * range {
-                continue;
+                return;
             }
             let beam = horizon_client::mobs::guardian::beam(mob, alpha as f32);
             // EntityRenderer.shouldRender: the renderer's interpolated culling box,
@@ -9390,7 +9385,7 @@ impl Game<'_> {
                 );
                 match self.sight(lo, hi) {
                     Some(seen) => sight = seen,
-                    None => continue,
+                    None => return,
                 }
             }
             let outline = self.mob_outline(mob).filter(|_| sight.camera);
@@ -9431,11 +9426,11 @@ impl Game<'_> {
             // A sulfur cube a mod draws stays in the loop for the mod's hooks; what its
             // renderer drew is cut below, as for any invisible mob the loop draws whole.
             if pass.skip {
-                continue;
+                return;
             }
             let layers_only = pass.layers_only;
             let illusioner_mirrors = pass.illusioner_mirrors;
-            let culling = if PRECHECK
+            let culling = if precheck
                 && sight.camera
                 && outline.is_none()
                 && !is_player
@@ -9449,7 +9444,7 @@ impl Game<'_> {
             };
             let culling = self.sighted_decision(sight, || culling);
             if culling.hides_entity() {
-                continue;
+                return;
             }
             let (entity_start, posed_start) = (out.len(), self.posed_vertices());
             self.mark_motion(entity_start, (1 << 32) | u64::from(mob.id));
@@ -9484,7 +9479,7 @@ impl Game<'_> {
                     self.culled_for_rays(|| self.cull_entity_vertices(out, entity_start));
                 }
                 self.lit_posed_entity(entity_start..out.len(), posed_start);
-                continue;
+                return;
             };
             // What it wears and holds as a mod's `render_worn_equipment` lets it be drawn, until
             // the next entity: its armour and body layers, wings, held and head items read it.
@@ -9721,14 +9716,14 @@ impl Game<'_> {
                 // renderer), without its picture.
                 if pass.truncate_after_outline && !drew_sulfur_block {
                     out.truncate(entity_start);
-                    continue;
+                    return;
                 }
             }
             // Glowing outlines and a guardian's beam remain visible independently
             // of whether the body is hidden behind terrain.
             if culling.rays_only() {
                 self.ray_only(out, entity_start);
-                continue;
+                return;
             }
             if outline.is_none() && culling.checks_vertices() && beam.is_none() {
                 // What the GPU draws of the mob counts by its bounds' corners.
@@ -9749,6 +9744,8 @@ impl Game<'_> {
                     mob.previous.y + (mob.position.y - mob.previous.y) * a + mob.eye_height(),
                     mob.previous.z + (mob.position.z - mob.previous.z) * a,
                 ) - camera;
+                self.mark_motion(out.len(), 0);
+                self.mark_entity(out.len(), "minecraft:guardian_beam");
                 horizon_client::mobs::guardian::beam_geometry(
                     eye.as_vec3(),
                     (target - camera).as_vec3(),
@@ -9759,19 +9756,24 @@ impl Game<'_> {
                 );
             }
         }
-        // What follows isn't a tracked mob: close the last one's span.
-        self.mark_motion(out.len(), 0);
-        self.elder_apparition_geometry(alpha, out);
-        self.spawner_geometry(camera, alpha, out);
-        let live = self.creatures.projectiles.iter().map(|a| {
+    }
+
+    pub(in crate::game) fn projectile_drawer(
+        &self,
+        camera: glam::DVec3,
+        alpha: f64,
+    ) -> impl FnMut(&Projectile, &mut Vec<Vertex>) + '_ {
+        let draw = self.projectile_geometry(camera, alpha);
+        move |a, out| {
             let at = [
                 a.previous.x + (a.position.x - a.previous.x) * alpha,
                 a.previous.y + (a.position.y - a.previous.y) * alpha,
                 a.previous.z + (a.position.z - a.previous.z) * alpha,
             ];
-            (a, at)
-        });
-        self.projectile_geometry(camera, alpha, live, out);
+            self.mark_entity(out.len(), a.entity_type());
+            self.mark_object_motion(out.len(), a.id);
+            draw(a, at, out);
+        }
     }
 
     pub(super) fn pickup_arrow_geometry(
@@ -9785,34 +9787,31 @@ impl Game<'_> {
             super::pickups::Taken::Arrow(a) => Some((&**a, super::pickups::position(p, alpha))),
             _ => None,
         });
-        self.projectile_geometry(camera, alpha, taken, out);
+        let draw = self.projectile_geometry(camera, alpha);
+        for (arrow, at) in taken {
+            draw(arrow, at, out);
+        }
     }
 
-    fn projectile_geometry<'a>(
+    fn projectile_geometry(
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        projectiles: impl Iterator<Item = (&'a Projectile, [f64; 3])>,
-        out: &mut Vec<Vertex>,
-    ) {
+    ) -> impl Fn(&Projectile, [f64; 3], &mut Vec<Vertex>) + '_ {
         let atlas = &self.gui.atlas;
         let (right, up) = thrown_item_axes(self.camera_type, self.yaw, self.pitch);
-        // A glowing projectile's outline: what it drew up to the next one.
-        let mut glowing = None;
-        for (a, at) in projectiles {
-            if let Some((start, rgb)) = glowing.take() {
-                self.mark_outline(&out[start..], rgb);
-            }
-            if a.id != 0
-                && let Some(rgb) = self.thing_outline(a.id, a.kind.id())
-            {
-                glowing = Some((out.len(), rgb));
-            }
+        let fireball = self.dragon_fireball_geometry();
+        let draw = move |a: &Projectile, at: [f64; 3], out: &mut Vec<Vertex>| {
             let p = glam::DVec3::from_array(at) - camera;
             let c = p.as_vec3();
             // A projectile with a model is the `[entity]` stage's (`lit_entity`); one drawn as
             // an item, and the fire on any, is Horizon's.
             let start = out.len();
+            if a.kind == ProjectileKind::DragonFireball {
+                fireball(p, out);
+                self.lit_entity(start..out.len());
+                return;
+            }
             // EntityRenderer.getPackedLightCoords: the block its light probe
             // (the eye) is in, at the position this frame draws rather than
             // this tick's, and not the one under its feet.
@@ -9830,7 +9829,7 @@ impl Game<'_> {
             }
             if a.is_arrow() {
                 let Some(model) = self.arrow_model.as_ref() else {
-                    continue;
+                    return;
                 };
                 // SpectralArrowRenderer, and TippableArrowRenderer's `getColor() > 0`.
                 let texture = if a.is_spectral_arrow() {
@@ -9841,7 +9840,7 @@ impl Game<'_> {
                     "entity/projectiles/arrow"
                 };
                 let Some(r) = atlas.sprites.get(texture).copied() else {
-                    continue;
+                    return;
                 };
                 // ArrowRenderer: `Mth.lerp(partialTick, state.yRotO, state.yRot)`
                 // and the same for the pitch, so a turning arrow is drawn
@@ -9883,15 +9882,15 @@ impl Game<'_> {
                 if a.arrow.as_ref().is_some_and(|s| s.on_fire()) {
                     flame_geometry(atlas, c, 0.5, 0.5, self.yaw, light, out);
                 }
-                continue;
+                return;
             }
             // ThrownTridentRenderer.
             if matches!(a.kind, ProjectileKind::Trident { .. }) {
                 let Some(model) = self.trident_model.as_ref() else {
-                    continue;
+                    return;
                 };
                 let Some(r) = atlas.sprites.get("entity/trident/trident").copied() else {
-                    continue;
+                    return;
                 };
                 let m = glam::Mat4::from_translation(c)
                     * glam::Mat4::from_rotation_y((a.yaw - 90.0).to_radians())
@@ -9909,7 +9908,7 @@ impl Game<'_> {
                     out,
                 );
                 self.lit_entity(start..out.len());
-                continue;
+                return;
             }
             // WindChargeRenderer.
             if matches!(
@@ -9918,7 +9917,7 @@ impl Game<'_> {
             ) {
                 self.wind_charge_geometry(a, c, packed, alpha as f32, out);
                 self.lit_entity(start..out.len());
-                continue;
+                return;
             }
             // ShulkerBulletRenderer: the tumbling bullet model, then a larger
             // translucent copy of it (colour 0x26FFFFFF); always 15 block light.
@@ -9973,7 +9972,7 @@ impl Game<'_> {
                     horizon_client::gfx::mark_oit(&mut out[shell..]);
                 }
                 self.lit_entity(start..out.len());
-                continue;
+                return;
             }
             // WitherSkullRenderer: the skull model facing its flight.
             if let Some(dangerous) = super::wither::skull_kind(a) {
@@ -10002,10 +10001,10 @@ impl Game<'_> {
                     );
                 }
                 self.lit_entity(start..out.len());
-                continue;
+                return;
             }
             if self.thrown_item_geometry(a, alpha, at, c, packed, out) {
-                continue;
+                return;
             }
             // `Entity.displayFireAnimation`: a thrown item that flew through a
             // fire block burns (`ThrowableProjectile.tick`'s
@@ -10032,13 +10031,13 @@ impl Game<'_> {
                     * glam::Mat4::from_quat(self.camera_orientation())
                     * glam::Mat4::from_scale(glam::Vec3::splat(a.sprite_scale()));
                 self.submit_item_world(&state, pose, packed, out);
-                continue;
+                return;
             }
             let Some(name) = a.item_sprite() else {
-                continue;
+                return;
             };
             let Some(r) = atlas.sprites.get(name).copied() else {
-                continue;
+                return;
             };
             let lift = is_item_billboard(&a.kind);
             let quad = thrown_item_quad(c, right, up, a.sprite_scale(), lift);
@@ -10057,9 +10056,16 @@ impl Game<'_> {
                     glint_uv: [0.0, 0.0],
                 });
             }
-        }
-        if let Some((start, rgb)) = glowing {
-            self.mark_outline(&out[start..], rgb);
+        };
+        move |a, at, out| {
+            let start = out.len();
+            let outline = (a.id != 0)
+                .then(|| self.thing_outline(a.id, a.kind.id()))
+                .flatten();
+            draw(a, at, out);
+            if let Some(rgb) = outline {
+                self.mark_outline(&out[start..], rgb);
+            }
         }
     }
 }
@@ -10655,7 +10661,13 @@ mod tests {
             game.creatures.projectiles.push(projectile);
 
             let mut out = Vec::new();
-            game.mob_geometry(glam::DVec3::new(0.5, 64.5, -4.5), 0.0, &mut out);
+            game.joined_geometry(
+                glam::DVec3::new(0.5, 64.5, -4.5),
+                0.0,
+                None,
+                &mut out,
+                &mut Vec::new(),
+            );
 
             assert_eq!(game.rendered_mobs.get(), 0);
             assert!(

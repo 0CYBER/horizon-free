@@ -92,7 +92,7 @@ fn drawn_needle(game: &mut Game<'_>, frame: ItemFrame) -> String {
     // The camera sits at the frame, so the frame passes `shouldRender`.
     let camera = glam::DVec3::from(super::center(&game.item_frames[0]));
     let mut out = Vec::new();
-    game.frame_geometry(camera, &mut out);
+    game.joined_geometry(camera, 1.0, None, &mut out, &mut Vec::new());
     let near =
         |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1.0e-5 && (a[1] - b[1]).abs() < 1.0e-5;
     let drawn: Vec<&str> = game

@@ -105,7 +105,7 @@ fn markers(out: &[Vertex]) -> usize {
 fn mob_frame(game: &mut Game<'_>) -> Vec<Vertex> {
     game.prepare_entity_culling(glam::DVec3::ZERO);
     let mut out = Vec::new();
-    game.mob_geometry(CAMERA, 1.0, &mut out);
+    game.joined_geometry(CAMERA, 1.0, None, &mut out, &mut Vec::new());
     out
 }
 
@@ -215,10 +215,12 @@ fn own_player_frame(game: &mut Game<'_>, spectator: bool) -> Vec<Vertex> {
     let mut player = horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap();
     player.entity_id = 4321;
     game.player = Some(player);
+    game.resident_entities.local_player.renew();
     if let Some(remote) = game.remote.as_mut() {
         remote.entity_id = 4321;
     }
     game.camera_type = horizon_client::camera::CameraType::ThirdPersonBack;
+    game.view.detached = true;
     game.tick_player_model();
     game.player_model.as_mut().unwrap().extra.spectator = spectator;
     game.prepare_entity_culling(glam::DVec3::ZERO);
@@ -273,6 +275,7 @@ fn first_person_listener_admits_offsets_and_filters_the_local_world_model() {
                 out
             };
             game.camera_type = CameraType::FirstPerson;
+            game.view.detached = false;
             assert!(
                 draw(game).is_empty(),
                 "a listener that doesn't opt in draws nothing"
@@ -301,6 +304,7 @@ fn first_person_listener_admits_offsets_and_filters_the_local_world_model() {
             }
 
             game.camera_type = CameraType::ThirdPersonBack;
+            game.view.detached = true;
             let third_after = draw(game);
             assert!(
                 third_person
@@ -366,7 +370,17 @@ fn a_spectator_draws_no_layers_but_gets_its_post_hooks() {
         mannequin.extra.spectator = true;
         game.mobs.push(mannequin);
         mob_frame(game);
-        assert_eq!(events(&heard), ["living_pre 94", "living_post 94"]);
+        assert_eq!(
+            events(&heard),
+            [
+                "player_pre true",
+                "living_pre 4321",
+                "living_post 4321",
+                "player_post true",
+                "living_pre 94",
+                "living_post 94"
+            ]
+        );
     });
 }
 

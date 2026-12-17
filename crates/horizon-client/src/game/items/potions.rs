@@ -69,8 +69,11 @@ impl CloudSettings {
 /// potions do keep a rotation, in `projectiles.rs`.)
 #[derive(Clone, Debug)]
 pub(super) struct ThrownPotion {
+    join: horizon_client::join_seq::JoinSeq,
     /// Its entity id once a server's clients track it (0 until then).
     pub(super) id: u32,
+    /// The spawn type is independent of the displayed DATA_ITEM_STACK.
+    kind: &'static str,
     stack: ItemStack,
     /// The position before the last tick, for drawing between ticks.
     pub(super) previous: Vec3,
@@ -93,6 +96,7 @@ pub(super) struct ThrownPotion {
     /// projectile's own source, not the level's.
     random: EntityRandom,
 }
+horizon_client::impl_joined!(ThrownPotion);
 /// The player (not one of `skip`, the thrower and who rides with them before
 /// it has left them) whose box, grown by `margin` (`ProjectileUtil.computeMargin`),
 /// holds `p` (`Projectile.canHitEntity`).
@@ -833,7 +837,7 @@ impl PotionState {
     pub(super) fn thrown_entities(&self) -> Vec<(&'static str, Vec3, Vec3)> {
         self.thrown
             .iter()
-            .map(|t| (thrown_kind(&t.stack), t.position, t.velocity))
+            .map(|t| (t.kind, t.position, t.velocity))
             .collect()
     }
     pub(super) fn clear_thrown(&mut self) {
@@ -848,27 +852,21 @@ impl PotionState {
     pub(super) fn thrown_tracked(
         &self,
     ) -> impl Iterator<Item = (u32, &'static str, &ItemStack, Vec3, Vec3)> {
-        self.thrown.iter().filter(|t| t.id != 0).map(|t| {
-            (
-                t.id,
-                thrown_kind(&t.stack),
-                &t.stack,
-                t.position,
-                t.velocity,
-            )
-        })
+        self.thrown
+            .iter()
+            .filter(|t| t.id != 0)
+            .map(|t| (t.id, t.kind, &t.stack, t.position, t.velocity))
     }
     /// `handleAddEntity` for a thrown potion or bottle on a server's client:
     /// drawn where the server says (its item comes in its entity data).
     pub(super) fn add_remote_thrown(&mut self, id: u32, kind: &str, at: Vec3, velocity: Vec3) {
         self.thrown.retain(|t| t.id != id);
-        let item = match kind {
-            "minecraft:lingering_potion" | "minecraft:experience_bottle" => kind,
-            _ => "minecraft:splash_potion",
-        };
+        let kind = thrown_kind(kind);
         self.thrown.push(ThrownPotion {
+            join: horizon_client::join_seq::JoinSeq::next(),
             id,
-            stack: ItemStack::new(item, 1),
+            kind,
+            stack: ItemStack::new(kind, 1),
             previous: at,
             position: at,
             velocity,
@@ -913,8 +911,8 @@ impl PotionState {
 }
 
 /// The entity type of a thrown potion or bottle.
-fn thrown_kind(stack: &ItemStack) -> &'static str {
-    match &*stack.item {
+fn thrown_kind(kind: &str) -> &'static str {
+    match kind {
         "minecraft:lingering_potion" => "minecraft:lingering_potion",
         "minecraft:experience_bottle" => "minecraft:experience_bottle",
         _ => "minecraft:splash_potion",
@@ -2568,7 +2566,7 @@ impl Game<'_> {
     /// come before the move: gravity 0.05 (0.07 for an experience bottle),
     /// then drag 0.99 (0.8 in water).
     fn thrown_potion_motion(&self, t: &mut ThrownPotion) {
-        let gravity = if &*t.stack.item == "minecraft:experience_bottle" {
+        let gravity = if t.kind == "minecraft:experience_bottle" {
             0.07
         } else {
             0.05
@@ -2625,16 +2623,15 @@ impl Game<'_> {
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        out: &mut Vec<Vertex>,
-    ) {
+    ) -> impl FnMut(&ThrownPotion, &mut Vec<Vertex>) + '_ {
         let orientation = glam::Mat4::from_quat(self.camera_orientation());
-        for t in &self.potions.thrown {
+        move |t, out| {
             let previous = glam::DVec3::new(t.previous.x, t.previous.y, t.previous.z);
             let position = glam::DVec3::new(t.position.x, t.position.y, t.position.z);
             // ThrowableProjectile.shouldRenderAtSqrDistance: hidden for its
             // first two ticks within 3.5 blocks (not in the thrower's face).
             if t.age < 2 && position.distance_squared(camera) < 12.25 {
-                continue;
+                return;
             }
             if !self.standing_entity_in_view(
                 camera,
@@ -2646,13 +2643,13 @@ impl Game<'_> {
                 64.0,
                 0.0,
             ) {
-                continue;
+                return;
             }
             let p = previous.lerp(position, alpha);
-            let owner = owner_at(p.to_array(), 0.0, &t.stack.item);
+            let owner = owner_at(p.to_array(), 0.0, t.kind);
             let state = self.resolve_item(&t.stack, DisplayContext::Ground, Some(&owner), 0);
             if state.is_empty() {
-                continue;
+                return;
             }
             let pose = glam::Mat4::from_translation((p - camera).as_vec3()) * orientation;
             let light = self.world.light(
@@ -2662,15 +2659,10 @@ impl Game<'_> {
             );
             // Frame generation and temporal upscaling follow its own flight; one not yet
             // given an id (0) can't be told apart from another, so it keeps the camera's.
-            let motion = if t.id == 0 {
-                0
-            } else {
-                Self::MOTION_OBJECT | u64::from(t.id)
-            };
-            self.mark_motion(out.len(), motion);
+            self.mark_entity(out.len(), t.kind);
+            self.mark_object_motion(out.len(), t.id);
             self.submit_item_world(&state, pose, vertex_light(light), out);
         }
-        self.mark_motion(out.len(), 0);
     }
     /// `HealOrHarmMobEffect.applyInstantaneousEffect` with a source (a
     /// potion or a cloud): indirectMagic, not plain magic, credited to the

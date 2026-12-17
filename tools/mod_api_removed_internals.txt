@@ -274,6 +274,21 @@ horizon_client::game::functions::Game<'_>::save_datapack_settings  #20830
 horizon_client::game::end::GATEWAY_RADIUS  #20802
 horizon_client::game::end::GATEWAY_Y  #20802
 horizon_client::game::end::Game<'_>::first_gateway  #20802
+# The late End pass is gone: crystals and eyes now submit at their own join slots.
+horizon_client::game::end::Game<'_>::end_geometry  #24023
+# TNT now submits through tnt_drawer at its join slot (tnt_geometry is test-only).
+horizon_client::game::tnt_draw::Game<'_>::tnt_geometry  #24023
+# No deferred frame-item queue: draw the borrowed stack with its frame, without a saved index.
+horizon_client::game::frames::FramedItem  #24023
+horizon_client::game::frames::FramedItem::cull  #24023
+horizon_client::game::frames::FramedItem::id  #24023
+horizon_client::game::frames::FramedItem::kind  #24023
+horizon_client::game::frames::FramedItem::light  #24023
+horizon_client::game::frames::FramedItem::matrix  #24023
+horizon_client::game::frames::FramedItem::owner  #24023
+horizon_client::game::frames::FramedItem::stack  #24023
+horizon_client::game::frames::FramedStack  #24023
+horizon_client::game::frames::FramedStack::0  #24023
 horizon_client::game::lan_far::BACKLOG  #21227
 horizon_client::game::lan_far::Game<'_>::flush_far_terrain  #21227
 horizon_client::game::lan_far::Game<'_>::guest_far_terrain  #21227

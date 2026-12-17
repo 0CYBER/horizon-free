@@ -1313,40 +1313,40 @@ impl Game<'_> {
         }
     }
     /// ThrownTridentRenderer.
-    pub(super) fn trident_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<Vertex>) {
+    pub(super) fn trident_geometry(
+        &self,
+        camera: glam::DVec3,
+        alpha: f64,
+    ) -> impl FnMut(&ThrownTrident, &mut Vec<Vertex>) + '_ {
         // AbstractArrow.shouldRenderAtSqrDistance: ten times the default.
         let range = 10.0
             * super::entity_culling::default_range(
                 glam::DVec3::splat(2.0 * HALF),
                 self.view_scale(),
             );
-        let live = self
-            .tridents
-            .iter()
-            .filter_map(|t| {
-                // EntityRenderer.shouldRender; ThrownTridentRenderer grows the box by 1.5. One
-                // only the ray scene's entity layer reaches is its alone (`ray_only`).
-                let sight = self.standing_entity_sight(
-                    camera,
-                    super::entity_culling::at(t.previous),
-                    super::entity_culling::at(t.position),
-                    alpha,
-                    2.0 * HALF,
-                    2.0 * HALF,
-                    range,
-                    1.5,
-                )?;
-                Some((t, sight.camera))
-            })
-            .map(|(t, seen)| {
-                let at = [
-                    t.previous.x + (t.position.x - t.previous.x) * alpha,
-                    t.previous.y + (t.position.y - t.previous.y) * alpha,
-                    t.previous.z + (t.position.z - t.previous.z) * alpha,
-                ];
-                (t, at, seen)
-            });
-        self.draw_tridents(camera, live, out);
+        let draw = self.draw_tridents(camera);
+        move |t, out| {
+            // EntityRenderer.shouldRender; ThrownTridentRenderer grows the box by 1.5. One
+            // only the ray scene's entity layer reaches is its alone (`ray_only`).
+            let Some(sight) = self.standing_entity_sight(
+                camera,
+                super::entity_culling::at(t.previous),
+                super::entity_culling::at(t.position),
+                alpha,
+                2.0 * HALF,
+                2.0 * HALF,
+                range,
+                1.5,
+            ) else {
+                return;
+            };
+            let at = [
+                t.previous.x + (t.position.x - t.previous.x) * alpha,
+                t.previous.y + (t.position.y - t.previous.y) * alpha,
+                t.previous.z + (t.position.z - t.previous.z) * alpha,
+            ];
+            draw(t, at, sight.camera, out);
+        }
     }
 
     pub(super) fn pickup_trident_geometry(
@@ -1363,27 +1363,23 @@ impl Game<'_> {
             }
             _ => None,
         });
-        self.draw_tridents(camera, taken, out);
+        let draw = self.draw_tridents(camera);
+        for (trident, at, seen) in taken {
+            draw(trident, at, seen, out);
+        }
+        self.mark_motion(out.len(), 0);
     }
 
-    fn draw_tridents<'a>(
+    fn draw_tridents(
         &self,
         camera: glam::DVec3,
-        tridents: impl Iterator<Item = (&'a ThrownTrident, [f64; 3], bool)>,
-        out: &mut Vec<Vertex>,
-    ) {
-        let Some(model) = &self.trident_model else {
-            return;
-        };
-        let Some(uv) = self
+    ) -> impl Fn(&ThrownTrident, [f64; 3], bool, &mut Vec<Vertex>) + '_ {
+        let uv = self
             .gui
             .atlas
             .sprites
             .get("entity/trident/trident")
-            .map(|r| [r.u0, r.v0, r.u1, r.v1])
-        else {
-            return;
-        };
+            .map(|r| [r.u0, r.v0, r.u1, r.v1]);
         // The texture's OptiFine emissive overlay, drawn again full bright.
         let glow = self
             .res
@@ -1394,8 +1390,12 @@ impl Game<'_> {
             .overlay("entity/trident/trident")
             .and_then(|e| self.gui.atlas.sprites.get(e))
             .map(|r| [r.u0, r.v0, r.u1, r.v1]);
-        for (t, at, seen) in tridents {
+        move |t, at, seen, out| {
+            let (Some(model), Some(uv)) = (&self.trident_model, uv) else {
+                return;
+            };
             // Frame generation and temporal upscaling follow its own flight and spin.
+            self.mark_entity(out.len(), "minecraft:trident");
             self.mark_motion(out.len(), Self::MOTION_OBJECT | u64::from(t.id));
             let p = glam::DVec3::from_array(at) - camera;
             let base = glam::Mat4::from_translation(p.as_vec3())
@@ -1459,7 +1459,6 @@ impl Game<'_> {
                 self.ray_only(out, start);
             }
         }
-        self.mark_motion(out.len(), 0);
     }
 }
 

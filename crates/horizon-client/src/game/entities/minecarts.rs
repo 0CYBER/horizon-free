@@ -2461,32 +2461,26 @@ impl Game<'_> {
     }
     /// `AbstractMinecartRenderer` (old render): on the rail between the
     /// front and back points, pitched on slopes, with the display block.
-    pub(in crate::game) fn cart_geometry(
+    pub(super) fn cart_geometry(
         &self,
         camera: glam::DVec3,
         alpha: f64,
-        out: &mut Vec<Vertex>,
-    ) {
-        if self.carts.is_empty() {
-            return;
-        }
+    ) -> impl FnMut(&Minecart, &mut Vec<Vertex>) + '_ {
         let a = alpha as f32;
-        let Some(uv) = self
+        let uv = self
             .gui
             .atlas
             .sprites
             .get("entity/minecart/minecart")
-            .map(|r| [r.u0, r.v0, r.u1, r.v1])
-        else {
-            return;
-        };
+            .map(|r| [r.u0, r.v0, r.u1, r.v1]);
         let mut poses = Poses::pooled();
         // Entity.shouldRenderAtSqrDistance: 64 times the bounding box's mean
         // edge, scaled by the view scale.
         let range = (WIDTH + HEIGHT + WIDTH) / 3.0 * 64.0 * self.view_scale();
-        for c in &self.carts {
+        move |c, out| {
+            let Some(uv) = uv else { return };
             let Some(model) = self.cart_models.models.get(&c.kind) else {
-                continue;
+                return;
             };
             let lerp = self.remote_minecart_lerp(c.id, a);
             let new_render = self.minecart_improvements() || lerp.is_some();
@@ -2508,7 +2502,7 @@ impl Game<'_> {
             if self.riding != Some(c.id) {
                 let d = glam::DVec3::new(c.position.x, c.position.y, c.position.z) - camera;
                 if d.length_squared() >= range * range {
-                    continue;
+                    return;
                 }
                 // Looked up once, past the distance cut: the cull and the draw both use it.
                 shown = Some(self.display_state(c));
@@ -2526,7 +2520,7 @@ impl Game<'_> {
                 let hi = p + glam::DVec3::new(WIDTH / 2.0 + 0.5, top + 0.5, WIDTH / 2.0 + 0.5);
                 match self.sight(lo.as_vec3(), hi.as_vec3()) {
                     Some(seen) => sight = seen,
-                    None => continue,
+                    None => return,
                 }
             }
             let mut yaw =
@@ -2559,9 +2553,10 @@ impl Game<'_> {
                 )
             });
             if culling.hides_entity() {
-                continue;
+                return;
             }
             let entity_start = out.len();
+            self.mark_entity(out.len(), c.kind.id());
             self.mark_motion(entity_start, Self::MOTION_OBJECT | u64::from(c.id));
             // The per-entity jitter (offsetSeed) that keeps stacked carts from z-fighting.
             let seed = i64::from(c.id).wrapping_mul(493_286_711);
@@ -2640,6 +2635,7 @@ impl Game<'_> {
             poses.reset(model);
             horizon_client::mobs::render::draw(model, m, &poses, uv, 0xFFFF_FFFF, packed, 0, out);
             self.finish_lit_entity(culling, c, out, entity_start);
+            self.lit_entity(entity_start..out.len());
         }
     }
     /// The model of a block drawn by its block-entity renderer, as a chest

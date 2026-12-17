@@ -9,10 +9,22 @@ use horizon_core::position::BlockPos;
 impl Game<'_> {
     /// `TntRenderer`: the block centred on the entity, swelling over the last
     /// 10 ticks and flashing white every 5 ticks.
+    #[cfg(test)]
     pub(super) fn tnt_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<Vertex>) {
         if self.tnts.is_empty() {
             return;
         }
+        let mut draw = self.tnt_drawer(camera, alpha);
+        for t in &self.tnts {
+            draw(t, out);
+        }
+    }
+
+    pub(super) fn tnt_drawer(
+        &self,
+        camera: glam::DVec3,
+        alpha: f64,
+    ) -> impl FnMut(&PrimedTnt, &mut Vec<Vertex>) + '_ {
         let mut fallback = None;
         let load_sprites = || {
             let state = self.pack.assets.registry.default_state("minecraft:tnt")?;
@@ -48,10 +60,10 @@ impl Game<'_> {
             glam::DVec3::splat(PrimedTnt::SIZE),
             self.view_scale(),
         );
-        for t in &self.tnts {
+        move |t, out| {
             // LevelExtractor: the camera entity is not drawn from its own eyes.
             if self.hides_as_camera(t.id) {
-                continue;
+                return;
             }
             // EntityRenderer.shouldRender.
             let Some(sight) = self.standing_entity_sight(
@@ -64,7 +76,7 @@ impl Game<'_> {
                 range,
                 0.0,
             ) else {
-                continue;
+                return;
             };
             let start = out.len();
             self.mark_motion(start, Self::MOTION_OBJECT | u64::from(t.id));
@@ -106,11 +118,11 @@ impl Game<'_> {
                     if !sight.camera {
                         self.ray_only(out, start);
                     }
-                    continue;
+                    return;
                 }
             }
             let Some(sprites) = *fallback.get_or_insert_with(load_sprites) else {
-                continue;
+                return;
             };
             let fuse = t.fuse as f32 - alpha as f32 + 1.0;
             let scale = if fuse < 10.0 {
