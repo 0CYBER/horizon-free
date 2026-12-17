@@ -68,6 +68,15 @@ impl ModRow {
     pub(super) fn has_switch(&self) -> bool {
         self.native.as_ref().is_none_or(|n| n.switch)
     }
+
+    /// Its file on disk: a turned-off Java jar is stored with `.disabled`.
+    pub(super) fn actual_file(&self) -> String {
+        if !self.on && self.file.ends_with(".jar") {
+            format!("{}{OFF}", self.file)
+        } else {
+            self.file.clone()
+        }
+    }
 }
 
 /// How long a failed icon request waits before its ids may be asked again, so a
@@ -135,6 +144,11 @@ pub(super) struct InstanceMods {
     pub(super) cull: cull::Cull,
     pub(super) shown: (usize, String),
     fingerprint: String,
+    /// Rows ticked for removal together, by file. Pruned to the list on every read, and
+    /// reset with the rest of the state when the instance changes.
+    pub(super) selected: HashSet<String>,
+    /// Remove selected was clicked once: the next click removes for good.
+    pub(super) confirm_remove_selected: bool,
     /// When the fingerprint last changed: a read only starts once it has settled, so a
     /// burst of file writes (a build finishing) does not retrigger a full rescan per draw.
     fingerprint_since: Option<Instant>,
@@ -218,6 +232,11 @@ impl InstanceMods {
         if self.home.as_deref() == Some(home) {
             self.pending_names.clear();
             self.cull.reset();
+            let (selected, changed) = selection_after_read(&self.selected, &self.list, &list);
+            if changed || selected.is_empty() {
+                self.confirm_remove_selected = false;
+            }
+            self.selected = selected;
             self.list = list;
             self.failed = None;
             self.fresh = self.fingerprint == fingerprint;
@@ -237,6 +256,68 @@ impl InstanceMods {
         } else {
             None
         }
+    }
+}
+
+/// The ticked files that are still rows of `list`: a mod removed or renamed since it was
+/// ticked drops out of the selection instead of being removed by a stale name.
+fn prune_selected(selected: &HashSet<String>, list: &[ModRow]) -> HashSet<String> {
+    list.iter()
+        .map(|r| &r.file)
+        .filter(|f| selected.contains(*f))
+        .cloned()
+        .collect()
+}
+
+fn selection_after_read(
+    selected: &HashSet<String>,
+    old: &[ModRow],
+    new: &[ModRow],
+) -> (HashSet<String>, bool) {
+    let pruned = prune_selected(selected, new);
+    let changed = &pruned != selected
+        || old
+            .iter()
+            .filter(|row| selected.contains(&row.file))
+            .any(|old_row| {
+                new.iter()
+                    .find(|new_row| new_row.file == old_row.file)
+                    .is_some_and(|new_row| new_row.missing != old_row.missing)
+            });
+    (pruned, changed)
+}
+
+/// Ticks or unticks `file` for removal together.
+fn toggle_selected(selected: &mut HashSet<String>, file: &str) {
+    if !selected.remove(file) {
+        selected.insert(file.to_string());
+    }
+}
+
+impl InstanceMods {
+    /// Ticks or unticks one row; any change disarms Remove selected's confirmation.
+    pub(super) fn toggle_select(&mut self, file: &str) {
+        toggle_selected(&mut self.selected, file);
+        self.confirm_remove_selected = false;
+    }
+
+    /// Unticks one row; disarms Remove selected's confirmation only if it was ticked.
+    pub(super) fn untick(&mut self, file: &str) {
+        if self.selected.remove(file) {
+            self.confirm_remove_selected = false;
+        }
+    }
+
+    /// Ticks every visible row, or unticks them all when they are all ticked already.
+    pub(super) fn select_visible(&mut self, visible: &[ModRow]) {
+        if visible.iter().all(|r| self.selected.contains(&r.file)) {
+            for row in visible {
+                self.selected.remove(&row.file);
+            }
+        } else {
+            self.selected.extend(visible.iter().map(|r| r.file.clone()));
+        }
+        self.confirm_remove_selected = false;
     }
 }
 
@@ -1371,6 +1452,119 @@ mod tests {
         }
         seen.sort();
         seen
+    }
+
+    #[test]
+    fn selection_ticks_unticks_and_prunes_rows_that_left_the_list() {
+        let scratch = TestHome::new();
+        let home = &scratch.0;
+        let mods = home.join("horizon-mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(mods.join("alpha.hmod"), b"alpha").unwrap();
+        std::fs::write(mods.join("beta.hmod"), b"beta").unwrap();
+        let rows = read(home, false);
+        assert_eq!(rows.len(), 2);
+        let mut selected = HashSet::new();
+        toggle_selected(&mut selected, &rows[0].file);
+        toggle_selected(&mut selected, &rows[1].file);
+        toggle_selected(&mut selected, &rows[1].file);
+        assert_eq!(selected, HashSet::from([rows[0].file.clone()]));
+        // A ticked row that left the list drops out; the rest stays ticked.
+        toggle_selected(&mut selected, &rows[1].file);
+        assert_eq!(
+            prune_selected(&selected, &rows[..1]),
+            HashSet::from([rows[0].file.clone()])
+        );
+        assert!(prune_selected(&selected, &[]).is_empty());
+    }
+
+    #[test]
+    fn pruning_one_of_two_selected_disarms_remove_confirmation() {
+        let scratch = TestHome::new();
+        let home = &scratch.0;
+        let dir = home.join("horizon-mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("alpha.hmod"), b"alpha").unwrap();
+        std::fs::write(dir.join("beta.hmod"), b"beta").unwrap();
+        let rows = read(home, false);
+        let mut mods = InstanceMods {
+            home: Some(home.clone()),
+            list: rows.clone(),
+            selected: HashSet::from([rows[0].file.clone(), rows[1].file.clone()]),
+            confirm_remove_selected: true,
+            ..InstanceMods::default()
+        };
+        let fingerprint = mods.fingerprint.clone();
+        mods.complete_read(home, &fingerprint, rows[..1].to_vec());
+        assert!(!mods.confirm_remove_selected);
+        assert_eq!(mods.selected, HashSet::from([rows[0].file.clone()]));
+    }
+
+    #[test]
+    fn selected_missing_row_becoming_present_disarms_remove_confirmation() {
+        let scratch = TestHome::new();
+        let home = &scratch.0;
+        let back = entry("back", "horizon-mods/back.hmod");
+        installed::Installed {
+            entries: vec![back],
+        }
+        .save(home)
+        .unwrap();
+        let missing = read(home, false);
+        assert!(missing[0].missing);
+        std::fs::create_dir_all(home.join("horizon-mods")).unwrap();
+        std::fs::write(home.join("horizon-mods/back.hmod"), b"back").unwrap();
+        let present = read(home, false);
+        assert!(!present[0].missing);
+        let file = missing[0].file.clone();
+        let mut mods = InstanceMods {
+            home: Some(home.clone()),
+            list: missing,
+            selected: HashSet::from([file.clone()]),
+            confirm_remove_selected: true,
+            ..InstanceMods::default()
+        };
+        mods.complete_read(home, "", present);
+        assert!(!mods.confirm_remove_selected);
+        assert_eq!(mods.selected, HashSet::from([file]));
+    }
+
+    #[test]
+    fn untick_disarms_confirmation_only_for_a_selected_file() {
+        let mut mods = InstanceMods::default();
+        mods.selected.insert("mods/a.jar".to_string());
+        mods.confirm_remove_selected = true;
+        mods.untick("mods/b.jar");
+        assert!(mods.confirm_remove_selected);
+        assert_eq!(mods.selected, HashSet::from(["mods/a.jar".to_string()]));
+        mods.untick("mods/a.jar");
+        assert!(!mods.confirm_remove_selected);
+        assert!(mods.selected.is_empty());
+    }
+
+    #[test]
+    fn java_rows_resolve_the_actual_file_of_a_disabled_jar() {
+        let scratch = TestHome::new();
+        let home = &scratch.0;
+        let dir = home.join("mods");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zeta-1.0.jar"), b"not a zip").unwrap();
+        std::fs::write(dir.join("alpha-2.0.jar.disabled"), b"not a zip").unwrap();
+        let rows = read(home, true);
+        let disabled = rows.iter().find(|r| r.name == "alpha-2.0").unwrap();
+        assert_eq!(
+            (disabled.file.as_str(), disabled.on, disabled.actual_file()),
+            (
+                "mods/alpha-2.0.jar",
+                false,
+                "mods/alpha-2.0.jar.disabled".to_string()
+            )
+        );
+        let enabled = rows.iter().find(|r| r.name == "zeta-1.0").unwrap();
+        assert_eq!(
+            (enabled.file.as_str(), enabled.on, enabled.actual_file()),
+            ("mods/zeta-1.0.jar", true, "mods/zeta-1.0.jar".to_string())
+        );
     }
 
     #[test]

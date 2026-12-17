@@ -66,6 +66,66 @@ impl Launcher {
                 cx.notify();
             }))
         });
+        let visible: Vec<ModRow> = self
+            .instance_mods
+            .list
+            .iter()
+            .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
+            .cloned()
+            .collect();
+        let selected = self.instance_mods.selected.len();
+        let all_visible_selected = !visible.is_empty()
+            && visible
+                .iter()
+                .all(|r| self.instance_mods.selected.contains(&r.file));
+        let select_all = (visible.len() > 1 && !busy).then(|| {
+            ui::quiet(
+                "instance-mods-select-all",
+                if all_visible_selected {
+                    tr("Select none")
+                } else {
+                    tr("Select all")
+                },
+                36.,
+                &t,
+            )
+            .on_click(cx.listener({
+                let visible = visible.clone();
+                move |this, _: &ClickEvent, _, cx| {
+                    this.instance_mods.select_visible(&visible);
+                    cx.notify();
+                }
+            }))
+        });
+        let confirming = self.instance_mods.confirm_remove_selected;
+        let remove_selected = (selected > 0 && !busy).then(|| {
+            ui::tabular(
+                ui::quiet(
+                    "instance-mods-remove-selected",
+                    if confirming {
+                        trf(
+                            "Remove {count} for good",
+                            &[("count", &selected.to_string())],
+                        )
+                    } else {
+                        trf(
+                            "Remove selected ({count})",
+                            &[("count", &selected.to_string())],
+                        )
+                    },
+                    36.,
+                    &t,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if this.instance_mods.confirm_remove_selected {
+                        this.remove_selected_mods();
+                    } else {
+                        this.instance_mods.confirm_remove_selected = true;
+                    }
+                    cx.notify();
+                })),
+            )
+        });
         let missing = self.missing_mods();
         let remove_missing = (missing > 0 && !busy).then(|| {
             ui::quiet(
@@ -89,6 +149,8 @@ impl Launcher {
                     .items_center()
                     .gap(px(8.))
                     .child(field)
+                    .children(select_all)
+                    .children(remove_selected)
                     .children(update_all)
                     .children(remove_missing)
                     .child(
@@ -159,13 +221,7 @@ impl Launcher {
             })
             .collect();
         body = body.children((!lines.is_empty()).then(|| self.panel().gap(px(8.)).children(lines)));
-        let rows: Vec<ModRow> = self
-            .instance_mods
-            .list
-            .iter()
-            .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
-            .cloned()
-            .collect();
+        let rows = visible;
         if rows.is_empty() {
             return body.child(ui::empty().child(tr("No mod matches.")));
         }
@@ -304,7 +360,37 @@ impl Launcher {
                 }))
             }))
         };
+        let ticked = self.instance_mods.selected.contains(&row.file);
+        let select_file = row.file.clone();
+        let select = div()
+            .id(SharedString::from(format!("mod-select-{}", row.file)))
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(22.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(white(if ticked { 0.45 } else { 0.22 }))
+            .bg(white(if ticked { 0.14 } else { 0.03 }))
+            .tooltip(ui::tip(if ticked {
+                tr("Selected for removal")
+            } else {
+                tr("Select for removal")
+            }))
+            .children(ticked.then(|| ui::icon("tick-02", 14., white(0.95)).relative()));
+        let select = match busy {
+            true => select.opacity(0.4).cursor_default(),
+            false => crate::keyboard(select.cursor_pointer(), &t).on_click(cx.listener(
+                move |this, _: &ClickEvent, _, cx| {
+                    this.instance_mods.toggle_select(&select_file);
+                    cx.notify();
+                },
+            )),
+        };
         ui::list_row(key, hovered, hover, &t)
+            .child(select)
             .child(icon)
             .child(ui::list_text(row.name.clone(), note))
             .children(row.kind.as_ref().map(|(kind, _)| {
@@ -611,26 +697,96 @@ impl Launcher {
 
     /// Takes a mod out of the instance, whatever put it there.
     fn remove_mod_row(&mut self, row: &ModRow) {
-        let home = self.mods.home();
-        let result = match (&row.native, &row.entry) {
-            (Some(n), _) if n.origin.is_some() => {
-                let Some(_lock) = horizon_launcher::browser::try_lock_home(&home) else {
-                    self.mods.message =
-                        Some(Err(tr("Wait for the current operation to finish.").into()));
-                    return;
-                };
-                github_mods::remove_installed(&home, n)
-            }
-            (None, Some(e)) => {
-                // `mods_remove` says what it did itself.
-                let _ = self.mods_remove(&e.project);
-                self.instance_mods_changed();
-                return;
-            }
-            _ => std::fs::remove_file(home.join(&row.file)).map_err(|e| e.to_string()),
-        };
+        if let Some(entry) = row
+            .entry
+            .as_ref()
+            .filter(|_| row.native.as_ref().is_none_or(|n| n.origin.is_none()))
+        {
+            // `mods_remove` says what it did itself.
+            let project = entry.project.clone();
+            let _ = self.mods_remove(&project);
+            self.instance_mods.untick(&row.file);
+            self.instance_mods_changed();
+            return;
+        }
+        let result = self.remove_one_mod(row);
         self.mods.message = Some(result.map(|()| trf("Removed {name}.", &[("name", &row.name)])));
+        self.instance_mods.untick(&row.file);
         self.instance_mods_changed();
+    }
+
+    /// One row's removal with no message of its own, for Remove selected: a GitHub mod, a
+    /// browser entry, a missing entry (list only, no file), or a local file.
+    fn remove_one_mod(&mut self, row: &ModRow) -> Result<(), String> {
+        let home = self.mods.home();
+        let Some(_lock) = horizon_launcher::browser::try_lock_home(&home) else {
+            return Err(tr("Wait for the current operation to finish.").into());
+        };
+        match (&row.native, &row.entry) {
+            (Some(n), _) if n.origin.is_some() => github_mods::remove_installed(&home, n),
+            (_, Some(e)) if row.missing => forget_missing_result(
+                horizon_launcher::browser::installed::forget_missing(&home, e),
+                &row.name,
+            ),
+            (_, Some(e)) => match self.mods.java {
+                Some(_) => {
+                    horizon_launcher::browser::java_instance::remove(&home, &e.project).map(|_| ())
+                }
+                None => horizon_launcher::browser::installed::remove(&home, &e.project).map(|_| ()),
+            },
+            _ => std::fs::remove_file(home.join(row.actual_file())).map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Remove selected, confirmed: every ticked row leaves the instance, failures are
+    /// counted and the first named, and the selection clears either way.
+    fn remove_selected_mods(&mut self) {
+        let rows: Vec<ModRow> = self
+            .instance_mods
+            .list
+            .iter()
+            .filter(|r| self.instance_mods.selected.contains(&r.file))
+            .cloned()
+            .collect();
+        self.instance_mods.selected.clear();
+        self.instance_mods.confirm_remove_selected = false;
+        let mut removed = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for row in &rows {
+            match self.remove_one_mod(row) {
+                Ok(()) => removed += 1,
+                Err(error) => failures.push(format!("{}: {error}", row.name)),
+            }
+        }
+        self.mods.message = Some(if failures.is_empty() {
+            Ok(trf(
+                "Removed {count} mods.",
+                &[("count", &removed.to_string())],
+            ))
+        } else {
+            Err(trf(
+                "Removed {removed} mods; {failed} could not be removed: {error}",
+                &[
+                    ("removed", &removed.to_string()),
+                    ("failed", &failures.len().to_string()),
+                    ("error", &failures[0]),
+                ],
+            ))
+        });
+        self.mods.reload_installed();
+        self.mods.reset_lists();
+        self.instance_mods_changed();
+    }
+}
+
+fn forget_missing_result(result: Result<bool, String>, name: &str) -> Result<(), String> {
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(trf(
+            "Kept, as its file changed since the list was read: {mods}",
+            &[("mods", name)],
+        )),
+        Err(error) => Err(error),
     }
 }
 
@@ -671,5 +827,21 @@ impl Launcher {
         }
         let card = self.native_build(cx)?;
         Some(crate::glass::plate(radius::PANEL).p(px(20.)).child(card))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_missing_row_maps_to_changed_error() {
+        assert_eq!(forget_missing_result(Ok(true), "back"), Ok(()));
+        let kept = forget_missing_result(Ok(false), "back").unwrap_err();
+        assert!(kept.contains("back"), "{kept}");
+        assert_eq!(
+            forget_missing_result(Err("disk error".into()), "back"),
+            Err("disk error".to_string())
+        );
     }
 }
