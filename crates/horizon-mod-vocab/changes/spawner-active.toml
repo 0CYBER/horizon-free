@@ -1,0 +1,3 @@
+ids = ["hook:spawner_active", "type:SpawnerActiveEvent", "type:ActiveSpawner"]
+why = "Mods can decide whether a monster spawner block or minecart is active on both server and client without rewriting saved RequiredPlayerRange (#22544)."
+migrate = "Additive. With no listener registered, monster spawner activity follows vanilla player proximity unchanged."

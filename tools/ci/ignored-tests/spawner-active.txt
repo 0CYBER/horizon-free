@@ -1,0 +1,1 @@
+horizon-client game::spawner::tests::a_mod_decides_whether_a_spawner_is_active lib daily resources

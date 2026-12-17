@@ -106,7 +106,9 @@ impl Game<'_> {
         // range (`isNearPlayer`) or with the rule off: no level to build for it.
         let at = [key.0, key.1, key.2].map(|c| f64::from(c) + 0.5);
         let range = f64::from(spawner.required_player_range);
-        if !self.alive_player_near(at[0], at[1], at[2], range)
+        let near = self.alive_player_near(at[0], at[1], at[2], range);
+        let active = self.spawner_active(key, cart, near);
+        if !active
             || !self
                 .ui
                 .rules
@@ -140,6 +142,7 @@ impl Game<'_> {
             level.spawner = cart.is_none().then_some(mod_api::Spawner::Block {
                 pos: mod_api::BlockPos::new(key.0, key.1, key.2),
             });
+            level.spawner_active = Some(active);
             let mut spawn = |l: &super::natural_spawning::GameLevel,
                              rng: &mut LevelRandom,
                              r: &SpawnerSpawn| {
@@ -555,13 +558,14 @@ impl Game<'_> {
             ];
             has_nearby_alive_player(players, center, f64::from(s.required_player_range))
         };
+        let active = self.spawner_active(key, None, near);
         let display = self.update_spawner_display(key);
         let pos = [key.0, key.1, key.2];
         let random = self.particles.level_random();
         let Some(BlockEntity::Spawner(s)) = self.world.block_entities.get_mut(&key) else {
             return;
         };
-        if let Some(p) = s.client_tick(near, display, random, pos) {
+        if let Some(p) = s.client_tick(active, display, random, pos) {
             self.particles
                 .add(&ParticleOptions::simple(ParticleType::Smoke), p, [0.0; 3]);
             self.particles
@@ -1080,6 +1084,229 @@ mod tests {
             game.tick_spawner(key).unwrap();
             assert!((200..800).contains(&delay(game)), "{}", delay(game));
             assert_ne!(game.world.random.next_long(), before.next_long());
+        });
+    }
+
+    /// `spawner_active`: with no listener, player proximity governs both server ticks and client
+    /// spin/particles; with a listener, a mod can force a far spawner (block or minecart) active
+    /// so it spawns and spins with no player near, and idle a near spawner beside a player so it
+    /// neither spawns nor spins/emits particles, without rewriting `RequiredPlayerRange`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_decides_whether_a_spawner_is_active() {
+        use std::sync::{Arc, Mutex};
+
+        let near_key = (8, 64, 10);
+        let far_key = (8, 64, 100);
+        let near_pos = mod_api::BlockPos::new(near_key.0, near_key.1, near_key.2);
+        let far_pos = mod_api::BlockPos::new(far_key.0, far_key.1, far_key.2);
+        let snbt = "{SpawnDelay:0s,SpawnData:{entity:{id:\"minecraft:zombie\"},custom_spawn_rules:{block_light_limit:{min_inclusive:0,max_inclusive:15},sky_light_limit:{min_inclusive:0,max_inclusive:15}}}}";
+        let tag = horizon_core::nbt::parse_snbt(snbt).unwrap().0;
+        let load_spawner = |delay: i32| {
+            let mut s = Spawner::load(&tag);
+            s.spawn_delay = delay;
+            s
+        };
+
+        let setup = |game: &mut Game<'_>| {
+            game.options.dedicated = Some(Vec::new());
+            for (cx, cz) in [(0, 0), (0, 6)] {
+                game.world.chunks.insert(
+                    (cx, cz),
+                    std::sync::Arc::new(horizon_client::chunk::Chunk::empty(cx, cz)),
+                );
+            }
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5))
+                    .unwrap(),
+            );
+            game.world
+                .block_entities
+                .insert(near_key, BlockEntity::Spawner(Box::new(load_spawner(1))));
+            game.world
+                .block_entities
+                .insert(far_key, BlockEntity::Spawner(Box::new(load_spawner(1))));
+        };
+        let state = |game: &Game<'_>, key: Pos| match game.world.block_entities.get(&key) {
+            Some(BlockEntity::Spawner(s)) => (s.spawn_delay, s.required_player_range, s.spin),
+            _ => panic!("spawner at {key:?} is gone"),
+        };
+
+        // Baseline without any listener: vanilla proximity rules stand.
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            setup(game);
+            game.tick_spawner(near_key).unwrap();
+            game.tick_spawner(far_key).unwrap();
+            assert_eq!(state(game, near_key).0, 0, "near spawner ticks");
+            assert_eq!(state(game, far_key).0, 1, "far spawner stays idle");
+
+            let particles_before = game.particles.len();
+            game.client_tick_spawners(&[far_key]);
+            assert_eq!(state(game, far_key).2, 0.0, "far spawner does not spin");
+            assert_eq!(
+                game.particles.len(),
+                particles_before,
+                "far spawner emits no particles"
+            );
+
+            game.client_tick_spawners(&[near_key]);
+            assert!(state(game, near_key).2 > 0.0, "near spawner spins");
+            assert!(
+                game.particles.len() > particles_before,
+                "near spawner emits particles"
+            );
+        });
+
+        // With a listener: invert near/far blocks and activate a far spawner minecart.
+        type Heard = Arc<Mutex<Vec<(String, mod_api::ActiveSpawner, bool)>>>;
+        struct ActiveControl {
+            near_pos: mod_api::BlockPos,
+            far_pos: mod_api::BlockPos,
+            heard: Heard,
+        }
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for ActiveControl {
+            fn spawner_active(
+                &self,
+                _host: &dyn mod_api::Host,
+                event: &mut mod_api::SpawnerActiveEvent<'_>,
+            ) {
+                self.heard.lock().unwrap().push((
+                    event.dimension.to_owned(),
+                    event.spawner,
+                    event.active,
+                ));
+                match event.spawner {
+                    mod_api::ActiveSpawner::Block { pos } if pos == self.near_pos => {
+                        event.active = false;
+                    }
+                    mod_api::ActiveSpawner::Block { pos } if pos == self.far_pos => {
+                        event.active = true;
+                    }
+                    mod_api::ActiveSpawner::Minecart { .. } => {
+                        event.active = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let heard = Heard::default();
+        let mods = vec![mod_api::ModEntry::new(
+            "spawner_control",
+            Box::new(ActiveControl {
+                near_pos,
+                far_pos,
+                heard: heard.clone(),
+            }),
+        )];
+        mod_platform::testing::with_mods(mods.into(), || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                setup(game);
+                game.world
+                    .block_entities
+                    .insert(near_key, BlockEntity::Spawner(Box::new(load_spawner(0))));
+                game.world
+                    .block_entities
+                    .insert(far_key, BlockEntity::Spawner(Box::new(load_spawner(0))));
+
+                // Near spawner forced inactive: no spawns, delay unchanged, range unchanged.
+                let mobs_before = game.mobs.len();
+                game.tick_spawner(near_key).unwrap();
+                assert_eq!(
+                    game.mobs.len(),
+                    mobs_before,
+                    "mod-idled near spawner does not spawn"
+                );
+                assert_eq!(state(game, near_key).0, 0, "near delay untouched");
+                assert_eq!(state(game, near_key).1, 16, "near range untouched");
+
+                // Far spawner forced active: asked once, spawns mob(s), resets delay, range unchanged.
+                let mobs_before = game.mobs.len();
+                game.tick_spawner(far_key).unwrap();
+                assert!(
+                    game.mobs.len() > mobs_before,
+                    "mod-activated far spawner spawns with no player near"
+                );
+                assert!(
+                    (200..800).contains(&state(game, far_key).0),
+                    "far delay reset after spawn: {}",
+                    state(game, far_key).0
+                );
+                assert_eq!(state(game, far_key).1, 16, "far range untouched");
+
+                // Spawner minecart at far_key forced active via shared server_tick_spawner_of path.
+                let cart_id = 777;
+                let epoch = game.native_lifecycle.epoch().unwrap();
+                let mut cart_spawner = load_spawner(2);
+                game.server_tick_spawner_of(far_key, &mut cart_spawner, Some(cart_id))
+                    .unwrap();
+                assert_eq!(cart_spawner.spawn_delay, 1, "far minecart spawner ticks");
+                assert_eq!(
+                    cart_spawner.required_player_range, 16,
+                    "minecart range untouched"
+                );
+
+                // Client tick: near spawner stays still with no particles; far spawner spins and emits.
+                let near_particles_before = game.particles.len();
+                game.client_tick_spawners(&[near_key]);
+                assert_eq!(
+                    state(game, near_key).2,
+                    0.0,
+                    "mod-idled near spawner does not spin on client"
+                );
+                assert_eq!(
+                    game.particles.len(),
+                    near_particles_before,
+                    "mod-idled near spawner emits no particles"
+                );
+
+                let far_particles_before = game.particles.len();
+                game.client_tick_spawners(&[far_key]);
+                assert!(
+                    state(game, far_key).2 > 0.0,
+                    "mod-activated far spawner spins on client"
+                );
+                assert!(
+                    game.particles.len() > far_particles_before,
+                    "mod-activated far spawner emits smoke/flame particles"
+                );
+
+                let log = heard.lock().unwrap();
+                assert_eq!(
+                    log.as_slice(),
+                    &[
+                        (
+                            "minecraft:overworld".to_owned(),
+                            mod_api::ActiveSpawner::Block { pos: near_pos },
+                            true,
+                        ),
+                        (
+                            "minecraft:overworld".to_owned(),
+                            mod_api::ActiveSpawner::Block { pos: far_pos },
+                            false,
+                        ),
+                        (
+                            "minecraft:overworld".to_owned(),
+                            mod_api::ActiveSpawner::Minecart {
+                                entity: mod_api::EntityRef::new(epoch, cart_id),
+                            },
+                            false,
+                        ),
+                        (
+                            "minecraft:overworld".to_owned(),
+                            mod_api::ActiveSpawner::Block { pos: near_pos },
+                            true,
+                        ),
+                        (
+                            "minecraft:overworld".to_owned(),
+                            mod_api::ActiveSpawner::Block { pos: far_pos },
+                            false,
+                        ),
+                    ],
+                    "each tick asks spawner_active once with vanilla's answer and dimension"
+                );
+            });
         });
     }
 }

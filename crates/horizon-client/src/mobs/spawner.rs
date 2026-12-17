@@ -242,6 +242,11 @@ pub trait SpawnerLevel: NaturalLevel {
     /// `hasNearbyAlivePlayer`: a living non-spectator closer than `range`
     /// (any distance when negative).
     fn alive_player_near(&self, x: f64, y: f64, z: f64, range: f64) -> bool;
+    /// Whether the monster spawner is active this tick (`BaseSpawner.isNearPlayer`).
+    /// `near` is vanilla's own answer from `alive_player_near`; by default it stands.
+    fn spawner_active(&self, near: bool) -> bool {
+        near
+    }
     /// The `spawner_blocks_work` game rule.
     fn spawner_blocks_work(&self) -> bool;
     /// `EntityType.byString`: the entity type exists.
@@ -478,7 +483,7 @@ impl SpawnerExt for Spawner {
         spawn: &mut dyn FnMut(&L, &mut R, &SpawnerSpawn) -> Option<SpawnerAdded>,
         events: &mut Vec<SpawnerEvent>,
     ) {
-        if !self.near_player(l, pos) || !l.spawner_blocks_work() {
+        if !l.spawner_active(self.near_player(l, pos)) || !l.spawner_blocks_work() {
             return;
         }
         if self.spawn_delay == -1 {

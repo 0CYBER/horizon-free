@@ -877,6 +877,10 @@ pub(super) struct Level<'g, H> {
     /// The spawner block whose tick this pass is, told to the spawn checks;
     /// None for natural spawning and the other passes.
     pub(super) spawner: Option<mod_api::Spawner>,
+    /// Pre-decided `spawner_active` result for a monster spawner tick, so
+    /// `BaseSpawner::server_tick` does not re-ask listeners or reject a
+    /// mod-activated spawner.
+    pub(super) spawner_active: Option<bool>,
     /// The mob a listened position check created and lent, which the spawn
     /// that follows takes rather than creating it again ([`Checked`]).
     checked: std::cell::RefCell<Option<Checked>>,
@@ -1388,6 +1392,9 @@ impl horizon_client::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
     fn alive_player_near(&self, x: f64, y: f64, z: f64, range: f64) -> bool {
         self.players.iter().any(|p| p.alive_near(x, y, z, range))
     }
+    fn spawner_active(&self, near: bool) -> bool {
+        self.spawner_active.unwrap_or(near)
+    }
     fn spawner_blocks_work(&self) -> bool {
         self.game
             .ui
@@ -1566,6 +1573,7 @@ impl<'a> Game<'a> {
             group: Default::default(),
             costed: spawn_cost_types(world_biomes!(self)),
             spawner: None,
+            spawner_active: None,
             checked: Default::default(),
         }
     }
