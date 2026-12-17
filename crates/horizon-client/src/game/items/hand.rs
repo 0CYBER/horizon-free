@@ -122,6 +122,12 @@ pub(super) fn matches_for_swap(a: Option<&ItemStack>, b: Option<&ItemStack>) -> 
     }
 }
 
+/// Whether a living hit at `living` is the crosshair's target: before any block
+/// and no non-living entity at the same or a nearer distance.
+fn crosshair_living_visible(living: f64, block: Option<f64>, other: Option<f64>) -> bool {
+    block.is_none_or(|b| b > living) && !other.is_some_and(|o| o <= living)
+}
+
 /// `AttackRange.isInRange(attacker, box, buffer)` with the reach of
 /// `attack_reach` (or `AttackRange.defaultFor`'s, from the entity interaction
 /// range): the eye's distance to the box, inclusive.
@@ -968,7 +974,7 @@ impl Game<'_> {
                 self.armor_stand_hit().map(|h| h.1),
             ])?,
         };
-        if (spear.is_none() && !self.before_block(living)) || other.is_some_and(|o| o <= living) {
+        if !crosshair_living_visible(living, self.block_distance(), other) {
             return None;
         }
         // Hud.extractCrosshair: with an attack range, the hit must be in it.
@@ -1391,6 +1397,19 @@ mod tests {
         // A block nearer than the minimum reach takes the pick.
         let wall = |from: Vec3, _: Vec3| Some(from.add_vector(Vec3::new(0.0, 0.0, 1.0)));
         assert_eq!(reach_pick(&boxes, eye, look, Vec3::ZERO, reach, wall), None);
+    }
+
+    #[test]
+    fn a_living_hit_behind_a_closer_block_is_not_the_crosshair_target() {
+        // A spear's hitbox margin can put its ray hit just past a block's face;
+        // the nearer block stays the crosshair target (no full indicator with outline).
+        assert!(!crosshair_living_visible(4.1, Some(4.0), None));
+        assert!(!crosshair_living_visible(4.0, Some(4.0), None));
+        assert!(crosshair_living_visible(3.9, Some(4.0), None));
+        assert!(crosshair_living_visible(4.1, None, None));
+        // A non-living entity at the same or a nearer distance wins.
+        assert!(!crosshair_living_visible(3.9, Some(4.0), Some(3.9)));
+        assert!(crosshair_living_visible(3.9, Some(4.0), Some(4.0)));
     }
 
     #[test]
