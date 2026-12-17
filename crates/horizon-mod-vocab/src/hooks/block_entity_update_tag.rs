@@ -2,9 +2,9 @@
 // catalog-order: 0025
 
 pub trait Hooks {
-    /// What clients get of the block entity at `pos` when its `id` is
+    /// What clients get of the block entity at `pos` in `level` when its `id` is
     /// yours (`BlockEntity.getUpdateTag`): set `tag` to it, read from
-    /// `entity` alone. Asked on the server whenever a chunk holding it is
+    /// `pos`, `level` and `entity` alone. Asked on the server whenever a chunk holding it is
     /// sent and whenever its block changes, on the server thread or, for a
     /// saved chunk sent past the view distance (`lan::far`), another one; a client's copy of the block
     /// entity (made by `block_entity` there) merges it into its `nbt`.
@@ -16,6 +16,7 @@ pub trait Hooks {
         out = "tag",
         scope = "block_entity",
         key = "entity",
+        version = 2,
         neoforge = "none (vanilla BlockEntity.getUpdateTag; NeoForge adds no event or extension for it); IBlockEntityExtension.handleUpdateTag is the client half"
     )]
     fn block_entity_update_tag();

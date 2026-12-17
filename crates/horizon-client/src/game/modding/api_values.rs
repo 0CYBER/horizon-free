@@ -1167,6 +1167,7 @@ mod anvil_craft_boundary_tests {
 impl super::Game<'_> {
     pub(in crate::game) fn api_block_entity_update_tag(
         pos: [i32; 3],
+        level: mod_api::LevelRef,
         entity: &crate::containers::ModBlockEntity,
         tag: &mut Option<horizon_core::nbt::Compound>,
     ) {
@@ -1174,7 +1175,7 @@ impl super::Game<'_> {
             return;
         }
         if let Ok(api) = entity.try_into_api() {
-            Self::native_block_entity_update_tag(pos, &api, tag);
+            Self::native_block_entity_update_tag(pos, level, &api, tag);
         }
     }
     pub(in crate::game) fn api_block_entity_submit(

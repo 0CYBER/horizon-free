@@ -1,0 +1,8 @@
+ids = [
+  "hook:block_entity_on_load",
+  "hook:block_entity_update_tag",
+  "method:BlockEntityPart::block_entity_on_load",
+  "method:BlockEntityPart::block_entity_update_tag",
+  "type:BlockEntityOnLoadEvent",
+]
+why = "block_entity_on_load gains read-only pos and level fields, and block_entity_update_tag gains read-only level alongside pos, so listeners handling block entity load and update-tag serialization can identify the entity's position and dimension while keeping BlockEntityRef fields private (#22481)."

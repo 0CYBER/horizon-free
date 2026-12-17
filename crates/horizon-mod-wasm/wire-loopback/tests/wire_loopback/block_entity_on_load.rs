@@ -30,6 +30,14 @@ impl BlockEntityPart for Loaded {
         let HostSide::Server(host) = host else {
             panic!("wrong logical side")
         };
+        assert_eq!(event.pos, [1, 64, 1]);
+        assert_eq!(
+            event.level,
+            mod_api::LevelRef::new(
+                mod_api::WorldEpoch::new(1),
+                mod_api::DimensionKey::OVERWORLD,
+            )
+        );
         assert_eq!(
             event.entity.data(host).unwrap().get(&"count".into()),
             Some(&mod_api::Tag::Int(7))
@@ -61,14 +69,11 @@ fn wire_loopback_block_entity_on_load_reads_saved_seven() {
                     corrupt: false,
                 },
             };
-            let entity = mod_api::__private::game::block_entity_ref(
-                mod_api::LevelRef::new(
-                    mod_api::WorldEpoch::new(1),
-                    mod_api::DimensionKey::OVERWORLD,
-                ),
-                [1, 64, 1],
-                1,
+            let level = mod_api::LevelRef::new(
+                mod_api::WorldEpoch::new(1),
+                mod_api::DimensionKey::OVERWORLD,
             );
+            let entity = mod_api::__private::game::block_entity_ref(level, [1, 64, 1], 1);
             let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let mut world = World(reads.clone());
             proxy.block_entity_on_load(
@@ -76,6 +81,8 @@ fn wire_loopback_block_entity_on_load_reads_saved_seven() {
                 &mut BlockEntityOnLoadEvent {
                     id: mod_api::__private::block_entity_type_key("test:holder").unwrap(),
                     entity,
+                    pos: [1, 64, 1],
+                    level,
                 },
             );
             assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);

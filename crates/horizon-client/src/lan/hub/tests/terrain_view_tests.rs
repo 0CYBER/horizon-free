@@ -69,7 +69,7 @@ fn setup() -> (Hub, [Receiver<Out>; 3], World) {
     ]
     .map(|state| (Arc::<str>::from(state), false, None));
     hub.encoder = ChunkEncoder::with_types(states, &builtin, &[], &[], Some(&types));
-    hub.encoder.mod_update_tag = Some(|_, entity| Some(entity.nbt.clone()));
+    hub.encoder.mod_update_tag = Some(|_, _, entity| Some(entity.nbt.clone()));
 
     let state = |id| {
         BlockState::from(BlockStateRecord::new(

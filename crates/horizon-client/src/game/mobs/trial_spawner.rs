@@ -74,7 +74,9 @@ impl TrialSpawnerLevel for GameLevel<'_, '_> {
         }
         // Any other family the spawner spawned (a stand, a boat, primed
         // TNT): `level.getEntity(uuid)` answers for every entity.
-        let at = self.game.target_position(self.game.level_entity(*id as i32)?)?;
+        let at = self
+            .game
+            .target_position(self.game.level_entity(*id as i32)?)?;
         Some(at.map(|v| v.floor() as i32))
     }
     fn entity_box(&self, uuid: Uuid) -> Option<([f64; 3], f32)> {
@@ -90,7 +92,9 @@ impl TrialSpawnerLevel for GameLevel<'_, '_> {
         }
         let target = self.game.level_entity(*id as i32)?;
         let at = self.game.target_position(target)?;
-        let height = self.game.registered_entity_dimensions(&self.game.target_type(target))?[1];
+        let height = self
+            .game
+            .registered_entity_dimensions(&self.game.target_type(target))?[1];
         Some((at, height))
     }
     fn no_block_collision(&self, block: [i32; 3]) -> bool {
@@ -138,9 +142,12 @@ impl Game<'_> {
         &self,
         encoder: &mut horizon_client::lan::chunks::ChunkEncoder,
     ) {
-        encoder.mod_update_tag = Some(|pos, entity| {
+        if let Some(level) = self.level(self.dim.id()) {
+            encoder.mod_level = level;
+        }
+        encoder.mod_update_tag = Some(|pos, level, entity| {
             let mut tag = None;
-            Game::api_block_entity_update_tag(pos, entity, &mut tag);
+            Game::api_block_entity_update_tag(pos, level, entity, &mut tag);
             tag
         });
         let registry = self.pack.assets.registry;

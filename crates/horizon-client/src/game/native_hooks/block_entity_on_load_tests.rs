@@ -216,4 +216,91 @@ mod tests {
             })
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn block_entity_on_load_and_update_tag_receive_position_and_level() {
+        type Seen = Arc<Mutex<Vec<(&'static str, [i32; 3], mod_api::LevelRef)>>>;
+        struct Recorder(Seen);
+        #[mod_api::horizon_part]
+        impl mod_api::BlockPart for Recorder {}
+        #[mod_api::horizon_part]
+        impl BlockEntityPart for Recorder {
+            fn block_entity_on_load(&self, _: HostSide, event: &mut BlockEntityOnLoadEvent) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(("load", event.pos, event.level));
+            }
+
+            fn block_entity_update_tag(
+                &self,
+                event: &mut mod_api::BlockEntityUpdateTagEvent<'_>,
+            ) -> Option<mod_api::Compound> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(("update_tag", event.pos, event.level));
+                Some(event.entity.nbt.clone())
+            }
+        }
+        struct RegisterRecorder(Seen);
+        #[mod_api::__subscriptions]
+        impl Hooks for RegisterRecorder {
+            fn register(&self, registrar: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let kind = registrar.block_entity_type("holder").build();
+                registrar
+                    .block_entity_part(&kind, Recorder(self.0.clone()))
+                    .unwrap();
+            }
+        }
+
+        let seen = Seen::default();
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new(
+                "test",
+                Box::new(RegisterRecorder(seen.clone())),
+            )]
+            .into(),
+            || {
+                with_game(|game| {
+                    mod_api::__private::resolve_block_entity_types(["test:holder"], |_| Some(()))
+                        .unwrap();
+                    game.options.dedicated = Some(Vec::new());
+                    game.world
+                        .chunks
+                        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                    game.world.block_entities.load_chunk(vec![saved(1, 7)]);
+                    game.fire_pending_block_entity_loads();
+
+                    let expected_level = game.level(game.dim.id()).unwrap();
+                    let builtin = horizon_protocol::registry::Builtin::default();
+                    let mut encoder = horizon_client::lan::chunks::ChunkEncoder::new(
+                        std::iter::empty::<(Arc<str>, bool)>(),
+                        &builtin,
+                        &[],
+                        &[],
+                    );
+                    game.lan_update_tag_sources(&mut encoder);
+                    let entity = game.world.block_entities.get(&(1, 64, 1)).unwrap();
+                    assert!(encoder.update_tag((1, 64, 1), 0, entity).is_some());
+                    assert!(
+                        encoder
+                            .detached()
+                            .update_tag((1, 64, 1), 0, entity)
+                            .is_some()
+                    );
+
+                    assert_eq!(
+                        *seen.lock().unwrap(),
+                        [
+                            ("load", [1, 64, 1], expected_level),
+                            ("update_tag", [1, 64, 1], expected_level),
+                            ("update_tag", [1, 64, 1], expected_level),
+                        ]
+                    );
+                });
+            },
+        );
+    }
 }

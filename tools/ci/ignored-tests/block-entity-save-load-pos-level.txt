@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::block_entity_on_load_tests::tests::block_entity_on_load_and_update_tag_receive_position_and_level lib daily resources

@@ -57,6 +57,8 @@ impl Game<'_> {
             self.native_block_entity_on_load(mod_api::__private::BlockEntityOnLoadCall {
                 id,
                 entity,
+                pos: [pos.0, pos.1, pos.2],
+                level,
             });
         }
     }

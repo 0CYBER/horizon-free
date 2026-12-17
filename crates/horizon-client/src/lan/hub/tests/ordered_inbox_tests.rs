@@ -844,6 +844,54 @@ fn a_players_anticheat_state_follows_them_across_hubs() {
     assert_eq!(second.anticheat.as_ref().unwrap().config, changed);
 }
 
+/// A reused region shell updated for another dimension's host hub picks up that host's
+/// `encoder.mod_level` so `block_entity_update_tag` receives the new dimension's `LevelRef`.
+#[test]
+fn copy_region_settings_updates_reused_shell_encoder_mod_level() {
+    use std::sync::Mutex;
+
+    static SEEN: Mutex<Option<([i32; 3], mod_api::LevelRef)>> = Mutex::new(None);
+    fn record(
+        pos: [i32; 3],
+        level: mod_api::LevelRef,
+        _: &crate::containers::ModBlockEntity,
+    ) -> Option<horizon_core::nbt::Compound> {
+        *SEEN.lock().unwrap() = Some((pos, level));
+        Some(horizon_core::nbt::Compound::new())
+    }
+
+    let overworld = mod_api::LevelRef::new(
+        mod_api::WorldEpoch::new(1),
+        mod_api::DimensionKey::OVERWORLD,
+    );
+    let nether = mod_api::LevelRef::new(mod_api::WorldEpoch::new(1), mod_api::DimensionKey::NETHER);
+
+    let (mut ow_hub, _ow_out) = hub_with_a_guest();
+    ow_hub.encoder.mod_level = overworld;
+    ow_hub.encoder.mod_update_tag = Some(record);
+
+    // Spare region shell initially detached for an Overworld region.
+    let mut shell = ow_hub.region_shell();
+    assert_eq!(shell.encoder.mod_level, overworld);
+
+    // Reused for a Nether region (`lend_region` re-dimensions and copies region settings).
+    let (mut nether_hub, _nether_out) = hub_with_a_guest();
+    nether_hub.set_dimension("minecraft:the_nether");
+    nether_hub.encoder.mod_level = nether;
+    shell.set_dimension(&nether_hub.config.dimension.clone());
+    shell.copy_region_settings(&nether_hub);
+    assert_eq!(shell.encoder.mod_level, nether);
+
+    let entity =
+        crate::containers::BlockEntity::Mod(Box::new(crate::containers::ModBlockEntity::new(
+            "test:holder".into(),
+            crate::containers::ModBlockEntityFields::default(),
+        )));
+    *SEEN.lock().unwrap() = None;
+    assert!(shell.encoder.update_tag((4, 64, -2), 0, &entity).is_some());
+    assert_eq!(*SEEN.lock().unwrap(), Some(([4, 64, -2], nether)));
+}
+
 /// Unsigned `/say`, `/me`, and console/source chat reach players in other regions via the shared
 /// roster while honoring `chat_recipient` hidden lists and client `chat_visibility`.
 #[test]

@@ -242,7 +242,7 @@ fn client_update_fields_reach_every_viewer_once_and_wait_without_viewers() {
     );
     let states = ["minecraft:air", "test:machine"].map(|n| (Arc::<str>::from(n), false, None));
     hub.encoder = ChunkEncoder::with_types(states, &builtin, &[], &[], Some(&types));
-    hub.encoder.mod_update_tag = Some(|_, entity| {
+    hub.encoder.mod_update_tag = Some(|_, _, entity| {
         BUILT.fetch_add(1, Ordering::Relaxed);
         Some(entity.nbt.clone())
     });

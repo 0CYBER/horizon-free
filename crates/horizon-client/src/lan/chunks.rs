@@ -34,7 +34,7 @@ const ENTITY: u8 = 4;
 
 /// A mod block entity's update tag (`BlockEntity.getUpdateTag`), what
 /// clients get of it; none sends no tag.
-pub type ModUpdateTag = fn([i32; 3], &ModBlockEntity) -> Option<Compound>;
+pub type ModUpdateTag = fn([i32; 3], mod_api::LevelRef, &ModBlockEntity) -> Option<Compound>;
 
 /// The vanilla block entity type of a block (BlockEntityType.validBlocks).
 pub fn block_entity_type(name: &str) -> Option<&'static str> {
@@ -112,6 +112,8 @@ pub struct ChunkEncoder {
     mod_entities: Vec<Option<Arc<str>>>,
     /// The mods' update tags (`native_block_entity_update_tag`).
     pub mod_update_tag: Option<ModUpdateTag>,
+    /// The level handle passed to `mod_update_tag` (`LevelRef`).
+    pub mod_level: mod_api::LevelRef,
     /// The states with `trial_spawner_state=active`, whose trial spawner
     /// update tag holds `next_mob_spawns_at`.
     pub trial_active: Vec<u32>,
@@ -1322,6 +1324,10 @@ impl ChunkEncoder {
             .map(|name| types.and_then(|ids| ids.id(name)).unwrap_or(-1)),
             mod_entities,
             mod_update_tag: None,
+            mod_level: mod_api::LevelRef::new(
+                mod_api::WorldEpoch::new(0),
+                mod_api::DimensionKey::OVERWORLD,
+            ),
             trial_active: Vec::new(),
             block_ids,
             tables: None,
@@ -1674,7 +1680,7 @@ impl ChunkEncoder {
             BlockEntity::Mod(m) => {
                 let tag = self
                     .mod_update_tag
-                    .and_then(|tag| tag([pos.0, pos.1, pos.2], m));
+                    .and_then(|tag| tag([pos.0, pos.1, pos.2], self.mod_level, m));
                 // The shapes it published for its block go beside the mod's tag.
                 match m.shapes_tag() {
                     Some(shapes) => {
@@ -1912,6 +1918,7 @@ impl ChunkEncoder {
             chest_types: self.chest_types,
             mod_entities: self.mod_entities.clone(),
             mod_update_tag: self.mod_update_tag,
+            mod_level: self.mod_level,
             trial_active: self.trial_active.clone(),
             block_ids: self.block_ids.clone(),
             tables: self.tables.clone(),
@@ -2779,7 +2786,7 @@ mod tests {
             None,
             "no implicit type=block fallback"
         );
-        encoder.mod_update_tag = Some(|pos, entity| {
+        encoder.mod_update_tag = Some(|pos, _, entity| {
             let mut tag = Compound::new();
             tag.insert(
                 "active".into(),
@@ -2841,7 +2848,7 @@ mod tests {
         assert_eq!(all.len(), 3);
         assert!(all.iter().all(|e| e.kind == 49));
         // An empty tag is not sent either (BlockEntityInfo.create).
-        encoder.mod_update_tag = Some(|_, _| Some(Compound::new()));
+        encoder.mod_update_tag = Some(|_, _, _| Some(Compound::new()));
         let infos = encoder.encode(&chunk, &block_entities).chunk.block_entities;
         assert_eq!(infos[0].tag, Tag::End);
         // Without the hook, nothing of it is sent.
@@ -2869,7 +2876,7 @@ mod tests {
         let states = ["minecraft:air", "test:machine"].map(|n| (Arc::<str>::from(n), false, None));
         let mut encoder = ChunkEncoder::with_types(states, &builtin, &[], &[], Some(&types));
         encoder.mod_update_tag =
-            Some(|_, entity| (!entity.nbt.is_empty()).then(|| entity.nbt.clone()));
+            Some(|_, _, entity| (!entity.nbt.is_empty()).then(|| entity.nbt.clone()));
         let mut chunk = Chunk::empty(0, 0);
         let pos = (1, MIN_Y + 2, 3);
         chunk.set(pos.0, pos.1, pos.2, 1);
