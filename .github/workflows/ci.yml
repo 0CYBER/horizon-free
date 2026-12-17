@@ -2,7 +2,7 @@ name: checks
 # verify: every pull request and every push to main, its parts side by side (below). It is the check main
 # requires, so it runs in every run of this workflow, even a cancelled one: a skipped job counts as passed, and every
 # run must report a real verify (a pull request that changes no Rust skips its Rust parts or finishes them in seconds).
-# native-clippy: Windows and macOS lint the server build and OS-specific crates after Linux lint passes; documentation-only
+# native-clippy: Windows and macOS lint the server build and OS-specific crates beside Linux lint; documentation-only
 # pull requests skip it. Disposable hosted runners keep forks away from the Mac mini's release and parity data.
 # parity: the vanilla harnesses a pull request's changes can affect, on the Mac mini's runner, which holds the
 # maintainer's own Minecraft files (Horizon never downloads the game); .github/workflows/parity.yml. Only for a pull
@@ -302,13 +302,15 @@ jobs:
         if: always()
         continue-on-error: true
         run: timeout -k 5 10 tools/ci/load_probe.sh || echo "The load probe did not run"
-  # Only after Linux lint passes, so a lint-broken or documentation-only pull request takes no native runner. Main and manual
-  # runs have no rust answer from verify-scope and still lint. Native SDKs avoid cross-build setup; no tests or release
-  # builds here. verify-lint skips the merge queue, so this dependent job does too; queued pull requests were already linted.
+  # Beside Linux lint, not after it: these legs lint a package set Linux lint does not reach, and verify still
+  # requires both jobs, so waiting for verify-lint only serialised them on the pull-request critical path (a
+  # lint-broken pull request now spends a native runner and fails both). Main and manual runs have no rust answer
+  # from verify-scope and still lint. Native SDKs avoid cross-build setup; no tests or release builds here.
+  # verify-lint skips the merge queue, so this job does too; queued pull requests were already linted.
   native-clippy:
     name: native clippy (${{ matrix.os }})
-    needs: verify-lint
-    if: needs.verify-lint.outputs.rust != 'false'
+    needs: verify-scope
+    if: github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:

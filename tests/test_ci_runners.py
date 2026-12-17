@@ -1280,8 +1280,9 @@ class TryRunTests(unittest.TestCase):
 
 
 class NativeClippyTests(unittest.TestCase):
-    """native-clippy lints the platform-specific crates on hosted Windows and Blacksmith macOS. It follows verify-lint's Rust
-    answer, and the required verify aggregate judges it like the other parts that may be left out."""
+    """native-clippy lints the platform-specific crates on hosted Windows and Blacksmith macOS. It follows verify-scope's Rust
+    answer directly, beside verify-lint rather than after it, and the required verify aggregate judges it like the other parts
+    that may be left out."""
 
     @classmethod
     def setUpClass(cls):
@@ -1294,11 +1295,11 @@ class NativeClippyTests(unittest.TestCase):
         workflow = dict(jobs((WORKFLOWS / "ci.yml").read_text()))
         native = workflow["native-clippy"]
         parsed = self.jobs["native-clippy"]
-        # verify-scope decides once; verify-lint passes its answer on to the dependent native job.
+        # verify-scope decides once; native-clippy reads that answer directly and starts beside verify-lint.
         self.assertEqual(self.jobs["verify-lint"]["outputs"], {"rust": "${{ needs.verify-scope.outputs.rust }}"})
         self.assertNotIn("outputs:", workflow["verify"])
-        self.assertIn("needs: verify-lint", native)
-        self.assertIn("if: needs.verify-lint.outputs.rust != 'false'", native)
+        self.assertIn("needs: verify-scope", native)
+        self.assertIn("if: github.event_name != 'merge_group' && needs.verify-scope.outputs.rust != 'false'", native)
         self.assertEqual(parsed["runs-on"], "${{ matrix.runner }}")
         self.assertEqual(parsed["strategy"]["matrix"]["include"], [
             {"os": "windows-latest", "runner": "windows-latest"},
