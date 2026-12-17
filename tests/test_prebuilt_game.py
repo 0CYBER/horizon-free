@@ -982,7 +982,9 @@ class PrebuiltContentsTests(unittest.TestCase):
         optional_size = 240 if pe64 else 224
         struct.pack_into("<H", data, 0x94, optional_size)
         struct.pack_into("<H", data, 0x98, 0x20B if pe64 else 0x10B)
-        struct.pack_into("<II", data, 0x98 + (112 if pe64 else 96), 0x1000, 40)
+        directories = 0x98 + (112 if pe64 else 96)
+        struct.pack_into("<I", data, directories - 4, 16)  # NumberOfRvaAndSizes
+        struct.pack_into("<II", data, directories, 0x1000, 40)
         struct.pack_into("<III", data, 0x98 + optional_size + 12, 0x1000, 0x200, 0x200)
         struct.pack_into("<I", data, 0x200 + 24, count)  # NumberOfNames
         (root / "deps" / name).write_bytes(data)
@@ -997,6 +999,31 @@ class PrebuiltContentsTests(unittest.TestCase):
             prebuilt_game.exports(root)
         for name, count in (("horizon_client", 45000), ("horizon_mod_wasm", 12000), ("serde_derive", 1)):
             self.assertIn(f"{name}.dll: {count} exported names", output.getvalue())
+
+    def test_exports_requires_a_complete_export_directory_even_for_zero_names(self):
+        root = self.folder("deps/fixture.dll")
+        dll = root / "deps/fixture.dll"
+        for pe64 in (True, False):
+            self.dll(root, dll.name, 0, pe64)
+            data = dll.read_bytes()
+            # A complete directory with no named exports is valid, including at the end of the file.
+            dll.write_bytes(data[:0x200 + 40])
+            self.assertEqual(prebuilt_game.export_count(dll), 0)
+            directories = 0x98 + (112 if pe64 else 96)
+            section = 0x98 + (240 if pe64 else 224)
+            for field, offset, size in (("directory count", directories - 4, 0),
+                                        ("export size", directories + 4, 39),
+                                        ("section size", section + 16, 39),
+                                        ("section offset", section + 20, 0)):
+                changed = bytearray(data)
+                struct.pack_into("<I", changed, offset, size)
+                dll.write_bytes(changed)
+                with self.subTest(pe64=pe64, field=field), self.assertRaisesRegex(SystemExit, r"fixture\.dll"):
+                    prebuilt_game.exports(root)
+            for length in (0x98, section + 39, 0x200 + 24, 0x200 + 26, 0x200 + 39):
+                dll.write_bytes(data[:length])
+                with self.subTest(pe64=pe64, length=length), self.assertRaisesRegex(SystemExit, r"fixture\.dll"):
+                    prebuilt_game.exports(root)
 
     def test_exports_warns_past_80_percent_without_failing(self):
         for large in ("horizon_client", "horizon_mod_wasm"):

@@ -25,6 +25,7 @@ import lzma
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -1212,16 +1213,27 @@ def export_count(library: Path) -> int:
     data = library.read_bytes()
     pe = int.from_bytes(data[0x3C:0x40], "little")
     optional = pe + 24
-    directories = optional + (112 if int.from_bytes(data[optional:optional + 2], "little") == 0x20B else 96)
-    export_rva = int.from_bytes(data[directories:directories + 4], "little")
-    sections = optional + int.from_bytes(data[pe + 20:pe + 22], "little")
-    for i in range(int.from_bytes(data[pe + 6:pe + 8], "little")):
-        at = sections + 40 * i
-        address, raw_size, raw = (int.from_bytes(data[at + o:at + o + 4], "little") for o in (12, 16, 20))
+    magic = int.from_bytes(data[optional:optional + 2], "little")
+    if data[:2] != b"MZ" or pe < 0x40 or data[pe:pe + 4] != b"PE\0\0" or magic not in (0x10B, 0x20B):
+        sys.exit(f"{library.name} has an invalid PE header")
+    directories = optional + (112 if magic == 0x20B else 96)
+    section_count, optional_size = struct.unpack_from("<H12xH", data, pe + 6)
+    sections = optional + optional_size
+    header_end = sections + 40 * section_count
+    if directories + 8 > sections or header_end > len(data):
+        sys.exit(f"{library.name} has truncated PE headers")
+    directory_count, export_rva, export_size = struct.unpack_from("<III", data, directories - 4)
+    if not directory_count or not export_rva:
+        sys.exit(f"{library.name} has no export directory")
+    for at in range(sections, header_end, 40):
+        address, raw_size, raw = struct.unpack_from("<III", data, at + 12)
         if address <= export_rva < address + raw_size:
             directory = raw + export_rva - address
-            names = int.from_bytes(data[directory + 24:directory + 28], "little")
-            return names
+            # NumberOfNames is at +24 in the 40-byte export directory. A short slice
+            # passed to int.from_bytes would silently report a smaller count, even zero.
+            if export_size < 40 or raw < header_end or directory + 40 > min(raw + raw_size, len(data)):
+                sys.exit(f"{library.name} has a truncated export directory")
+            return struct.unpack_from("<I", data, directory + 24)[0]
     sys.exit(f"{library.name} has no export directory")
 
 
