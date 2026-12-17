@@ -1,0 +1,4 @@
+horizon-world level::data::cache::tests::cache_invalidates_sources_and_recovers_from_corruption lib daily resources
+horizon-world level::data::cache::tests::registry_snapshot_roundtrips_and_recovers_from_corruption lib daily resources
+horizon-world level::data::cache::tests::resolved_hot_tag_predicates_match_named_queries_on_fresh_and_cached_loads lib daily resources
+horizon-world level::data::cache::tests::resolved_snapshot_roundtrips_all_fields lib daily resources

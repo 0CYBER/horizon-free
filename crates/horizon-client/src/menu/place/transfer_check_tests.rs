@@ -15,6 +15,7 @@ fn missing(cells: Vec<usize>) -> TransferCheck {
 
 /// The check answers as the transfer would and names the cells nothing fills.
 #[test]
+#[ignore = "daily"]
 fn a_check_answers_as_the_transfer_would() {
     with_menu(Kind::Crafting, |env, menu| {
         // A stick is two planks, one above the other.
@@ -72,6 +73,7 @@ fn a_check_answers_as_the_transfer_would() {
 /// A check counts a mod grid's sources and leaves the slots, the sources and
 /// the drops as they were, whatever it answers.
 #[test]
+#[ignore = "daily"]
 fn a_check_counts_sources_and_changes_nothing() {
     let station = &mut Menu::new(mod_crafting_table());
     with_menu(Kind::Inventory, |env, _| {
@@ -109,6 +111,7 @@ fn a_check_counts_sources_and_changes_nothing() {
 /// exact recipe cells that transfer cannot fill (preserving shaped slot
 /// indices).
 #[test]
+#[ignore = "daily"]
 fn check_transfer_reports_exact_missing_cells_for_shared_and_worn_items() {
     // Shaped recipe with empty cells and alternative ingredients:
     // wooden_pickaxe is 3x3: [P, P, P, _, S, _, _, S, _].
