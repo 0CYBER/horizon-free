@@ -3739,15 +3739,23 @@ impl Game<'_> {
             self.drop_unreturned_tick_contents(pos, taken);
         }
     }
-    /// Menu button `id` on the mod container at `pos` (`clickMenuButton`),
-    /// with the acting player's cursor stack (`carried`, read and written).
+    /// Menu button `id` on mod menu `menu` (`clickMenuButton`), with optional
+    /// block entity at `block_pos` (only for `Slots::Block`, never borrowed via
+    /// an optional `context.pos` on a blockless menu) and the acting player's
+    /// cursor stack (`carried`, read and written).
     pub(super) fn mod_menu_button(
         &mut self,
-        context: mod_api::item::menu::MenuButtonContext,
+        menu: &str,
+        block_pos: Option<Pos>,
+        context: mod_api::item::menu::MenuButtonClickContext,
         carried: &mut Option<ItemStack>,
+        valid: impl FnOnce(&Self) -> bool,
     ) {
-        let pos = (context.pos[0], context.pos[1], context.pos[2]);
-        if self.mod_menu_at(pos).is_none() {
+        let Some(pos) = block_pos else {
+            self.api_menu_button(menu, &context, None, carried, None, valid);
+            return;
+        };
+        if self.mod_menu_at(pos) != Some(menu) {
             return;
         }
         let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&pos) else {
@@ -3758,7 +3766,20 @@ impl Game<'_> {
         }
         let mut taken = std::mem::take(&mut **m);
         let items = taken.items.clone();
-        self.api_menu_button(&context, &mut taken, carried);
+        let legacy = mod_api::item::menu::MenuButtonContext {
+            player: context.player,
+            player_entity_id: context.player_entity_id,
+            pos: [pos.0, pos.1, pos.2],
+            id: context.id,
+        };
+        self.api_menu_button(
+            menu,
+            &context,
+            Some(&mut taken),
+            carried,
+            Some(&legacy),
+            valid,
+        );
         self.put_back_mod_block_entity(pos, taken, &items);
     }
     fn native_screen_cursor(&self, batch: &HudBatch) -> [f32; 2] {

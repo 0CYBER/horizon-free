@@ -1,0 +1,6 @@
+# Blockless menu button routing and recipe-book layout/placement require prepared resources.
+horizon-client game::lan_actions::blockless_menu_button_tests::blockless_menu_button_routes_without_borrowing_block_entity_and_rejects_stale_cursor lib daily resources
+horizon-client game::native_book_apply::tests::blockless_menu_recipe_book_placement_and_individual_hidden_slots lib daily resources
+horizon-client game::native_book_apply::tests::blockless_snapshot_refuses_duplicate_physical_places lib daily resources
+horizon-client game::native_book_apply::tests::blockless_held_item_recipe_book_placement_writes_physical_backing lib daily resources
+horizon-client game::native_hooks::book_screen::lifecycle_tests::blockless_open_native_screen_applies_registered_recipe_book_layout lib daily resources

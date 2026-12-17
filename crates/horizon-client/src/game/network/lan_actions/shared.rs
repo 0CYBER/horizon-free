@@ -3957,6 +3957,10 @@ mod interaction_target_box_tests;
 mod menu_still_valid_tests;
 
 #[cfg(test)]
+#[path = "tests/blockless_menu_button_tests.rs"]
+mod blockless_menu_button_tests;
+
+#[cfg(test)]
 #[path = "tests/projectile_lifecycle_tests.rs"]
 mod projectile_lifecycle_tests;
 

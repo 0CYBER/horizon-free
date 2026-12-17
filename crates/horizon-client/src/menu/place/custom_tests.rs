@@ -88,7 +88,7 @@ fn noncontiguous_roles_place_one_increment_and_max_without_granting_a_result() {
         let plan = smith();
         for (use_max, expected) in [(false, 1), (false, 2), (true, 4)] {
             assert_eq!(
-                menu.place_custom_recipe(env, &plan, use_max, false, || true),
+                menu.place_custom_recipe(env, &plan, use_max, false, None, || true),
                 Ok(PostPlace::Nothing)
             );
             for slot in [2, 5, 3] {
@@ -109,7 +109,14 @@ fn ingredient_shortage_returns_old_inputs_but_never_fills_fuel_or_output() {
         menu.load_slot(4, stack("minecraft:dirt", 1));
         menu.load_slot(7, stack("minecraft:coal", 3));
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:iron_ore"), false, false, || true),
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                false,
+                false,
+                None,
+                || true
+            ),
             Ok(PostPlace::Ghost)
         );
         assert!(menu.slot(4).is_none());
@@ -132,13 +139,42 @@ fn full_inventory_refuses_unchanged_in_survival_and_defers_creative_drops() {
         menu.load_slot(4, stack("minecraft:dirt", 1));
         let before = menu.container_items();
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:iron_ore"), false, false, || true),
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                false,
+                false,
+                None,
+                || true
+            ),
             Err(Refused::NoRoom)
         );
         assert_eq!(menu.container_items(), before);
         assert!(menu.dropped.is_empty());
+        menu.set_player_item(0, stack("minecraft:iron_ore", 1));
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:iron_ore"), false, true, || true),
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                false,
+                false,
+                Some(0),
+                || true
+            ),
+            Err(Refused::NoRoom)
+        );
+        assert_eq!(menu.container_items(), before);
+        assert_eq!(menu.player_item(0).unwrap().count, 1);
+        menu.set_player_item(0, stack("minecraft:stone", 64));
+        assert_eq!(
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                false,
+                true,
+                None,
+                || true
+            ),
             Ok(PostPlace::Ghost)
         );
         assert_eq!(menu.dropped, vec![ItemStack::new("minecraft:dirt", 1)]);
@@ -155,14 +191,28 @@ fn per_slot_caps_limit_max_and_policy_refusal_is_not_a_missing_ingredient_ghost(
         limits[4] = Some(2);
         menu.set_container_limits(limits);
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:iron_ore"), true, false, || true),
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                true,
+                false,
+                None,
+                || true
+            ),
             Ok(PostPlace::Nothing)
         );
         assert_eq!(menu.slot(4).map(|s| s.count), Some(2));
         menu.hide_slot(4);
         let before = menu.container_items();
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:iron_ore"), false, false, || true),
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                false,
+                false,
+                None,
+                || true
+            ),
             Err(Refused::Denied)
         );
         assert_eq!(menu.container_items(), before);
@@ -182,7 +232,7 @@ fn component_distinct_stacks_never_pool_into_one_destination() {
             Some(ItemStack::new("minecraft:paper", 1).with_potion("minecraft:healing")),
         );
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:paper"), true, false, || true),
+            menu.place_custom_recipe(env, &single("minecraft:paper"), true, false, None, || true),
             Ok(PostPlace::Nothing)
         );
         assert_eq!(
@@ -204,7 +254,14 @@ fn an_interrupted_context_refuses_without_applying_even_a_missing_ingredient_cle
         let mut menu = Menu::new(kind());
         menu.load_slot(4, stack("minecraft:oak_planks", 3));
         assert_eq!(
-            menu.place_custom_recipe(env, &single("minecraft:iron_ore"), false, false, || false),
+            menu.place_custom_recipe(
+                env,
+                &single("minecraft:iron_ore"),
+                false,
+                false,
+                None,
+                || false
+            ),
             Err(Refused::Changed)
         );
         assert_eq!(
@@ -254,7 +311,7 @@ fn a_persistent_six_cell_grid_preserves_cooked_output_and_fuel() {
         menu.load_slot(7, stack("minecraft:coal", 2));
         menu.load_slot(9, stack("minecraft:baked_potato", 4));
         assert_eq!(
-            menu.place_custom_recipe(env, &plan, false, false, || true),
+            menu.place_custom_recipe(env, &plan, false, false, None, || true),
             Ok(PostPlace::Nothing)
         );
         assert_eq!(
@@ -281,7 +338,7 @@ fn existing_damaged_input_is_usable_but_inventory_damaged_tools_are_not_autofill
             let mut menu = Menu::new(kind());
             menu.load_slot(4, Some(damaged.clone()));
             assert_eq!(
-                menu.place_custom_recipe(env, &plan, use_max, false, || true),
+                menu.place_custom_recipe(env, &plan, use_max, false, None, || true),
                 Ok(PostPlace::Nothing)
             );
             assert_eq!(menu.slot(4), Some(&damaged));
@@ -291,7 +348,7 @@ fn existing_damaged_input_is_usable_but_inventory_damaged_tools_are_not_autofill
         let mut menu = Menu::new(kind());
         menu.set_player_item(0, Some(damaged.clone()));
         assert_eq!(
-            menu.place_custom_recipe(env, &plan, false, false, || true),
+            menu.place_custom_recipe(env, &plan, false, false, None, || true),
             Ok(PostPlace::Ghost)
         );
         assert!(menu.slot(4).is_none());

@@ -10,6 +10,22 @@ use std::result::Result;
 
 // no wire: server-local state compared before publishing a detached placement.
 #[derive(Clone, PartialEq)]
+enum SnapshotBacking {
+    Block {
+        state: u32,
+        generation: Option<u64>,
+        id: String,
+        slots: usize,
+    },
+    Native {
+        items: Vec<Option<ItemStack>>,
+        places: Vec<mod_api::MenuSlotPlace>,
+        locked: Option<usize>,
+    },
+}
+
+// no wire: server-local state compared before publishing a detached placement.
+#[derive(Clone, PartialEq)]
 pub(super) struct MenuSnapshot {
     pub(super) conn: u32,
     pub(super) uuid: u128,
@@ -34,7 +50,15 @@ pub(super) struct MenuSnapshot {
     pub(super) health: u32,
     pub(super) xp: (i32, u32, i32, i32),
     pub(super) known: BTreeSet<String>,
-    block: (u32, Option<u64>, String, usize),
+    backing: SnapshotBacking,
+}
+impl MenuSnapshot {
+    pub(super) fn locked_hotbar(&self) -> Option<usize> {
+        match &self.backing {
+            SnapshotBacking::Native { locked, .. } => *locked,
+            SnapshotBacking::Block { .. } => None,
+        }
+    }
 }
 impl Game<'_> {
     pub(super) fn mod_book_menu_snapshot(
@@ -61,15 +85,50 @@ impl Game<'_> {
         if !m.still_valid(&host.hub.loop_context, &self.world, g) {
             return Err(Refusal::Stale);
         }
-        let Slots::Block(pos) = m.slots else {
-            return Err(Refusal::Unavailable);
+        let backing = match m.slots {
+            Slots::Block(pos) => {
+                let Some(BlockEntity::Mod(block)) = self.world.block_entities.get(&pos) else {
+                    return Err(Refusal::Unavailable);
+                };
+                if block.id().is_empty() {
+                    return Err(Refusal::Unavailable);
+                }
+                SnapshotBacking::Block {
+                    state: self.world.block(pos.0, pos.1, pos.2).0,
+                    generation: self.world.block_entities.generation(&pos),
+                    id: block.id().to_owned(),
+                    slots: block.items.len(),
+                }
+            }
+            Slots::Native => {
+                if g.native_menu.len() != m.size {
+                    return Err(Refusal::Unavailable);
+                }
+                let (places, locked) = self.menu_places_snapshot(conn, window);
+                // Native slot indices are distinct only when their physical places are,
+                // and an EntityItems place on the menu player itself aliases player stock.
+                let self_entity = self.player(g.uuid).map(|player| player.entity());
+                if places.iter().enumerate().any(|(i, place)| {
+                    places[..i].contains(place)
+                        || matches!(
+                            place,
+                            mod_api::MenuSlotPlace::EntityItems { entity, .. }
+                                if Some(*entity) == self_entity
+                        )
+                }) {
+                    return Err(Refusal::Unavailable);
+                }
+                if !places.is_empty() && !self.menu_places_held_bound(conn, g.uuid) {
+                    return Err(Refusal::Changed);
+                }
+                SnapshotBacking::Native {
+                    items: g.native_menu.clone(),
+                    places,
+                    locked,
+                }
+            }
+            _ => return Err(Refusal::Unavailable),
         };
-        let Some(BlockEntity::Mod(block)) = self.world.block_entities.get(&pos) else {
-            return Err(Refusal::Unavailable);
-        };
-        if block.id().is_empty() {
-            return Err(Refusal::Unavailable);
-        }
         Ok(MenuSnapshot {
             conn,
             uuid: g.uuid,
@@ -94,12 +153,7 @@ impl Game<'_> {
             health: g.health.to_bits(),
             xp: (g.xp_level, g.xp_progress.to_bits(), g.xp_total, g.xp_seed),
             known: g.recipe_book.recipes.clone(),
-            block: (
-                self.world.block(pos.0, pos.1, pos.2).0,
-                self.world.block_entities.generation(&pos),
-                block.id().to_owned(),
-                block.items.len(),
-            ),
+            backing,
         })
     }
     pub(super) fn mod_book_menu_unchanged(&self, before: &MenuSnapshot) -> bool {
@@ -141,15 +195,40 @@ impl Game<'_> {
         {
             return false;
         }
-        let Slots::Block(pos) = m.slots else {
-            return false;
-        };
-        let Some(BlockEntity::Mod(block)) = self.world.block_entities.get(&pos) else {
-            return false;
-        };
-        self.world.block(pos.0, pos.1, pos.2).0 == before.block.0
-            && self.world.block_entities.generation(&pos) == before.block.1
-            && block.id() == before.block.2
-            && block.items.len() == before.block.3
+        match (m.slots, &before.backing) {
+            (
+                Slots::Block(pos),
+                SnapshotBacking::Block {
+                    state,
+                    generation,
+                    id,
+                    slots,
+                },
+            ) => {
+                let Some(BlockEntity::Mod(block)) = self.world.block_entities.get(&pos) else {
+                    return false;
+                };
+                self.world.block(pos.0, pos.1, pos.2).0 == *state
+                    && self.world.block_entities.generation(&pos) == *generation
+                    && block.id() == id
+                    && block.items.len() == *slots
+            }
+            (
+                Slots::Native,
+                SnapshotBacking::Native {
+                    items,
+                    places,
+                    locked,
+                },
+            ) => {
+                let (now_places, now_locked) =
+                    self.menu_places_snapshot(before.conn, before.window);
+                g.native_menu == *items
+                    && now_places == *places
+                    && now_locked == *locked
+                    && (places.is_empty() || self.menu_places_held_bound(before.conn, g.uuid))
+            }
+            _ => false,
+        }
     }
 }

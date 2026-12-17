@@ -277,6 +277,10 @@ fn event_input(
                     && types.defs[*d].view.is_none()
                 {
                     event_input(types, *d, &path, setup, put, None);
+                } else if let Ty::Option(opt_inner) = ty
+                    && matches!(&**opt_inner, Ty::Named(d) if types.defs[*d].view.is_some())
+                {
+                    write!(put, "w.put_opt({path}.as_ref());").unwrap();
                 } else if lifetime_def(types, ty)
                     && !matches!(inner, Ty::Named(d) if types.defs[*d].view.is_some())
                 {
@@ -929,7 +933,10 @@ impl Cx {
                                         .unwrap();
                                     write!(apply, "{owner}.__wire_apply({local});").unwrap();
                                 } else if leaf.view {
-                                    if tick_reply.is_some() {
+                                    if leaf.optional {
+                                        write!(take, "if {path}.is_some() != {local}.is_some() {{ return Err(WireError::Tag(u32::MAX)); }}").unwrap();
+                                        write!(apply, "if let (Some(target), Some(snapshot)) = ({path}.as_mut(), {local}) {{ target.__wire_apply(snapshot); }}").unwrap();
+                                    } else if tick_reply.is_some() {
                                         write!(apply, "if let Some(snapshot) = {local} {{ {path}.__wire_apply(snapshot); }}").unwrap();
                                     } else {
                                         write!(apply, "{path}.__wire_apply({local});").unwrap();

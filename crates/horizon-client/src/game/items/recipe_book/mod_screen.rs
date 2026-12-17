@@ -153,11 +153,14 @@ impl Game<'_> {
             })
         {
             if !self.recipe_ui.custom.refused {
-                if let Some(block) = self.native_screen_block() {
+                if let Some(owner) = self
+                    .native_screen_block()
+                    .or_else(|| self.native_screen_menu())
+                {
                     eprintln!(
                         "{}",
                         layout::refusal(
-                            block,
+                            owner,
                             self.native_screen_menu().unwrap_or_default(),
                             self.native_screen_toggle().is_some()
                         )

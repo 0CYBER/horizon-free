@@ -1233,26 +1233,51 @@ impl super::Game<'_> {
 
     pub(in crate::game) fn api_menu_button(
         &mut self,
-        context: &mod_api::item::menu::MenuButtonContext,
-        entity: &mut crate::containers::ModBlockEntity,
+        menu: &str,
+        context: &mod_api::item::menu::MenuButtonClickContext,
+        entity: Option<&mut crate::containers::ModBlockEntity>,
         carried: &mut Option<EngineStack>,
+        legacy: Option<&mod_api::item::menu::MenuButtonContext>,
+        valid: impl FnOnce(&Self) -> bool,
     ) {
-        if !mod_api::__private::has_part_hook(mod_api::HookId::MenuButton)
-            && !mod_api::__private::has_part_hook(mod_api::HookId::MenuButtonValid)
+        if !mod_api::__private::has_part_hook(mod_api::HookId::MenuButtonClick)
+            && (legacy.is_none()
+                || (!mod_api::__private::has_part_hook(mod_api::HookId::MenuButton)
+                    && !mod_api::__private::has_part_hook(mod_api::HookId::MenuButtonValid)))
         {
             return;
         }
-        let (Ok(mut api), Ok(mut cursor)) = (entity.try_into_api(), carried.try_into_api()) else {
+        let Ok(mut cursor) = carried.try_into_api() else {
             return;
         };
-        let revision = api.revision();
+        let mut api_entity = match entity {
+            Some(entity) => {
+                let Ok(api) = entity.try_into_api() else {
+                    return;
+                };
+                let revision = api.revision();
+                Some((entity, api, revision))
+            }
+            None => None,
+        };
         let original = cursor.clone();
-        let mut cancel = false;
-        self.native_menu_button_valid(context, &mut api, &mut cancel);
-        if cancel {
+        if let (Some(context), Some((_, api, _))) = (legacy, api_entity.as_mut()) {
+            let mut cancel = false;
+            self.native_menu_button_valid(context, api, &mut cancel);
+            if cancel {
+                return;
+            }
+            self.native_menu_button(context, api, &mut cursor);
+        }
+        self.native_menu_button_click(
+            menu,
+            context,
+            api_entity.as_mut().map(|(_, api, _)| api),
+            &mut cursor,
+        );
+        if !valid(self) {
             return;
         }
-        self.native_menu_button(context, &mut api, &mut cursor);
         let cursor = if cursor == original {
             Ok(None)
         } else {
@@ -1261,15 +1286,26 @@ impl super::Game<'_> {
                 .map(Some)
                 .map_err(|_| BlockEntitySnapshotError::InvalidStack)
         };
-        if let Ok(Some(cursor)) = finish_block_entity_writeback(
-            entity,
-            &api,
-            revision,
-            self.items(),
-            "menu_button",
-            cursor,
-        ) {
-            *carried = cursor;
+        match api_entity {
+            Some((entity, api, revision)) => {
+                if let Ok(Some(cursor)) = finish_block_entity_writeback(
+                    entity,
+                    &api,
+                    revision,
+                    self.items(),
+                    "menu_button",
+                    cursor,
+                ) {
+                    *carried = cursor;
+                }
+            }
+            None => match cursor {
+                Ok(Some(cursor)) => *carried = cursor,
+                Ok(None) => {}
+                Err(error) => {
+                    log::warn!("mod menu_button cursor write refused: {error:?}");
+                }
+            },
         }
     }
     pub(in crate::game) fn api_menu_quick_move(

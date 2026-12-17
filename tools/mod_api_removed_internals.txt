@@ -5,6 +5,11 @@
 # One line per path: the path as internals.json writes it, then the issue, as `path  #issue`. A line for some of a
 # path's entries names their kind, their cfg or both: `path  kind=field  #issue`, `path  kind=fn  cfg=unix  #issue`
 # (`cfg=` alone: the unconditional ones). Lines starting with # are comments.
+horizon_client::game::native_book_backings::Key  kind=struct  #22884
+horizon_client::game::native_book_backings::Key::dimension  #22884
+horizon_client::game::native_book_backings::Key::pos  #22884
+horizon_client::game::native_book_backings::Key::slot  #22884
+horizon_client::game::native_book_scope::MenuSnapshot::block  #22884
 horizon_client_render::audio::ModAudioChunk  #18600
 horizon_client_render::audio::ModAudioSource  #18600
 horizon_client::game::permission_service::PermissionService::query  #17822

@@ -321,3 +321,25 @@ fn authoritative_custom_book_rebuilds_cached_geometry_without_observe_screen() {
         });
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn blockless_open_native_screen_applies_registered_recipe_book_layout() {
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("bound", Box::new(BoundBookMod))].into();
+    mod_platform::testing::with_mods(mods, || {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            mod_api::__private::resolve_menus(["bound:menu"]).unwrap();
+            game.open_native_screen((i32::MIN, 0, 0), None, 1, "bound:menu", None)
+                .unwrap();
+            let screen = game
+                .mod_screen
+                .as_ref()
+                .expect("registered recipe-book layout applied to blockless menu");
+            assert!(screen.block.is_none());
+            assert_eq!(
+                screen.screen,
+                mod_api::RecipeBookLayout::registered_screen("bound:menu").unwrap()
+            );
+        });
+    });
+}

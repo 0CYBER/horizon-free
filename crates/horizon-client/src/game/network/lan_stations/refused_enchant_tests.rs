@@ -23,20 +23,13 @@ fn a_refused_guest_turn_rolls_back_the_whole_enchant() {
             .iter()
             .position(|g| g.conn == 12)
             .unwrap();
-        game.lan
-            .as_mut()
-            .unwrap()
-            .hub
-            .update_guest(12, |guest| {
-                guest.xp_seed = 1234;
-                guest.xp_level = 30;
-            });
+        game.lan.as_mut().unwrap().hub.update_guest(12, |guest| {
+            guest.xp_seed = 1234;
+            guest.xp_level = 30;
+        });
         let mut menu = Box::new(Menu::new(Kind::Enchanting));
         menu.load_slot(0, Some(ItemStack::new("minecraft:diamond_sword", 1)));
-        menu.load_slot(
-            1,
-            Some(ItemStack::new("minecraft:lapis_lazuli", 3)),
-        );
+        menu.load_slot(1, Some(ItemStack::new("minecraft:lapis_lazuli", 3)));
         let mut gs = GuestStation {
             window: 1,
             state: 0,

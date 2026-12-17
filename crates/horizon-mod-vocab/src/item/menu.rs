@@ -79,6 +79,26 @@ pub struct MenuButtonContext {
     pub pos: [i32; 3],
     pub id: i32,
 }
+/// Identity and optional location of a player pressing a mod menu button.
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct MenuButtonClickContext {
+    pub player: u128,
+    pub player_entity_id: i32,
+    pub pos: Option<[i32; 3]>,
+    pub id: i32,
+}
+impl MenuButtonClickContext {
+    /// Record the pressing player, optional menu location and button id.
+    pub fn new(player: u128, player_entity_id: i32, pos: Option<[i32; 3]>, id: i32) -> Self {
+        Self {
+            player,
+            player_entity_id,
+            pos,
+            id,
+        }
+    }
+}
 /// The logical side on which a menu click runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // exhaustive: a closed set the game matches without a wildcard

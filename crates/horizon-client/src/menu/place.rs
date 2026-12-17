@@ -727,11 +727,15 @@ impl Menu {
 
     /// `Inventory.placeItemBackInInventory`.
     pub(super) fn place_back(&mut self, env: &Env, stack: &mut ItemStack) {
+        self.place_back_except(env, stack, None);
+    }
+
+    fn place_back_except(&mut self, env: &Env, stack: &mut ItemStack, locked: Option<usize>) {
         self.touch();
         while stack.count > 0 {
-            let slot = self
-                .slot_with_space(env, stack)
-                .or_else(|| (0..36).find(|&i| self.state.containers[PLAYER][i].is_none()));
+            let slot = self.slot_with_space(env, stack).or_else(|| {
+                (0..36).find(|&i| Some(i) != locked && self.state.containers[PLAYER][i].is_none())
+            });
             let Some(slot) = slot else {
                 let dropped = std::mem::replace(
                     stack,

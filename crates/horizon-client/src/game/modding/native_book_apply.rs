@@ -90,6 +90,16 @@ impl Game<'_> {
             .placement(selection.display.recipe.as_str())
             .map_err(refusal)?
             .clone();
+        let uuid = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(conn))
+            .map(|g| g.uuid);
+        if let Some(uuid) = uuid
+            && !self.recheck_and_refresh_menu_places(conn, uuid, selection.catalog.window)
+        {
+            return Err(R::Changed);
+        }
         let before = self.mod_book_menu_snapshot(
             conn,
             selection.catalog.window,
@@ -148,10 +158,16 @@ impl Game<'_> {
                     .position(|guest| guest.conn == before.conn)
             })
             .ok_or(R::Changed)?;
-        let horizon_client::lan::menu::Slots::Block(pos) = before.slots else {
-            return Err(R::Unavailable);
+        let (sources, craft_pos) = match before.slots {
+            horizon_client::lan::menu::Slots::Block(pos) => (
+                self.lan_recipe_sources(gi, before.kind, pos),
+                Some([pos.0, pos.1, pos.2]),
+            ),
+            horizon_client::lan::menu::Slots::Native => {
+                (Vec::new(), before.pos.map(|pos| [pos.0, pos.1, pos.2]))
+            }
+            _ => return Err(R::Unavailable),
         };
-        let sources = self.lan_recipe_sources(gi, before.kind, pos);
         if !self.mod_book_placement_context(before, selection) || !graph.unchanged(self) {
             return Err(R::Changed);
         }
@@ -187,19 +203,19 @@ impl Game<'_> {
                 limited_crafting: limited,
                 ..self.menu_env()
             };
-            menu.place_custom_recipe(&env, plan, use_max, before.game_mode == 1, || {
-                self.mod_book_placement_context(before, selection) && graph.unchanged(self)
-            })
+            menu.place_custom_recipe(
+                &env,
+                plan,
+                use_max,
+                before.game_mode == 1,
+                before.locked_hotbar(),
+                || self.mod_book_placement_context(before, selection) && graph.unchanged(self),
+            )
             .map_err(refusal)?
         };
         if let Some(crafting) = menu.mod_crafting() {
             let mut result = menu.slot(crafting.result).cloned();
-            self.native_prepare_item_craft(
-                before.uuid,
-                &name,
-                Some([pos.0, pos.1, pos.2]),
-                &mut result,
-            );
+            self.native_prepare_item_craft(before.uuid, &name, craft_pos, &mut result);
             if !self.mod_book_placement_context(before, selection) || !graph.unchanged(self) {
                 return Err(R::Changed);
             }
@@ -208,24 +224,55 @@ impl Game<'_> {
         if !self.native_as_player(before.uuid, |game| game.journal_player(before.uuid)) {
             return Err(R::Changed);
         }
+        if before.slots == horizon_client::lan::menu::Slots::Native
+            && !self.menu_places_still_valid(before)
+        {
+            return Err(R::Changed);
+        }
         // The guest's fields are back in the hub before comparing or storing them.
         if !self.mod_book_placement_context(before, selection) || !graph.unchanged(self) {
             return Err(R::Changed);
         }
         let changes = graph.changes(&mut menu);
-        for key in changes.keys() {
-            self.journal_block_entity(key.pos);
+        let mut native_changes = Vec::new();
+        for (key, stack) in &changes {
+            match *key {
+                super::native_book_backings::Key::Block { pos, .. } => {
+                    self.journal_block_entity(pos);
+                }
+                super::native_book_backings::Key::Native { slot } => {
+                    native_changes.push((slot, stack.clone()));
+                }
+            }
         }
         let mut changed = std::collections::BTreeSet::new();
         for (key, stack) in changes {
-            let entity = self
-                .world
-                .block_entities
-                .get_mut(&key.pos)
-                .ok_or(R::Changed)?;
-            let slot = entity.slots_mut().get_mut(key.slot).ok_or(R::Changed)?;
-            *slot = stack;
-            changed.insert(key.pos);
+            if let super::native_book_backings::Key::Block { pos, slot, .. } = key {
+                let entity = self.world.block_entities.get_mut(&pos).ok_or(R::Changed)?;
+                let cell = entity.slots_mut().get_mut(slot).ok_or(R::Changed)?;
+                *cell = stack;
+                changed.insert(pos);
+            }
+        }
+        // Publish the journaled player inventory first. A backed write can change the
+        // player's held container (or a provider-owned inventory slot) in place.
+        let host = self.lan.as_mut().ok_or(R::Changed)?;
+        let gi = host
+            .hub
+            .guests
+            .connection_index(before.conn)
+            .ok_or(R::Changed)?;
+        host.hub.guests.update(gi, |guest| {
+            super::lan_crafting::store_player(&mut menu, guest);
+        });
+        for (slot, stack) in &native_changes {
+            if self
+                .native_menu_place(before.conn, before.window, *slot)
+                .is_some()
+                && !self.write_menu_place_slot(before.uuid, before.window, *slot, stack.as_ref())
+            {
+                return Err(R::Changed);
+            }
         }
         for pos in changed {
             self.after_commit_here(super::transactions::After::Changed(pos));
@@ -251,12 +298,23 @@ impl Game<'_> {
         // No callbacks or fallible work follow these live-cache assignments.
         menu.sources.clear();
         host.hub.guests.update(gi, |guest| {
-            super::lan_crafting::store_player(&mut menu, guest);
+            if !native_changes.is_empty() {
+                super::lan_crafting::load_player(&mut menu, guest);
+            }
+            for (slot, stack) in native_changes {
+                if let Some(cell) = guest.native_menu.get_mut(slot) {
+                    *cell = stack;
+                }
+            }
             if let Some(opened) = &mut guest.menu {
                 opened.craft = craft;
             }
         });
         *host.menus.entry(before.conn).or_default().crafting.machine = Some((before.window, menu));
+        if before.slots == horizon_client::lan::menu::Slots::Native {
+            host.hub
+                .resend_menu(before.conn, before.window, &self.world);
+        }
         Ok(post)
     }
 }

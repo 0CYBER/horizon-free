@@ -108,9 +108,18 @@ impl Game<'_> {
         (opens == Some(menu)).then(|| block.to_string())
     }
 
+    /// Container slots (of `size`) omitted by a registered recipe-book screen for `menu`.
+    pub(in crate::game) fn registered_menu_hidden_slots(menu: &str, size: usize) -> Vec<usize> {
+        let Some(screen) = mod_api::RecipeBookLayout::registered_screen(menu) else {
+            return Vec::new();
+        };
+        (0..size)
+            .filter(|&i| screen.slots.get(i).is_none_or(Option::is_none))
+            .collect()
+    }
+
     /// The client layout for a content menu that has no matching block
     /// container. Every declared slot needs a finite coordinate pair.
-    /// The recipe-book layout's server placement is scoped to a block container.
     fn blockless_menu_screen(&self, menu: &str) -> Option<mod_api::Screen> {
         let menu_type = horizon_client::containers::mod_menu_type(menu)?;
         let mut screen = None;
@@ -160,16 +169,14 @@ impl Game<'_> {
         self.clear_mod_book_placement_screen();
         self.mod_screen = None;
         let block = target.and_then(|pos| self.screen_block_for_menu(pos, menu));
-        let screen = match &block {
+        let screen = mod_api::RecipeBookLayout::registered_screen(menu).or_else(|| match &block {
             Some(block) => {
-                let mut screen = mod_api::RecipeBookLayout::registered_screen(menu);
-                if screen.is_none() {
-                    self.native_screen(block, &mut screen);
-                }
+                let mut screen = None;
+                self.native_screen(block, &mut screen);
                 screen
             }
             None => self.blockless_menu_screen(menu),
-        };
+        });
         if let Some(screen) = screen {
             let player_equipment =
                 horizon_client::containers::mod_menu_type(menu).is_some_and(|t| t.player_equipment);

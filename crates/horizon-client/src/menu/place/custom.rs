@@ -42,6 +42,7 @@ impl Menu {
         plan: &MenuPlacement,
         use_max: bool,
         allow_drop: bool,
+        locked: Option<usize>,
         guard: impl Fn() -> bool,
     ) -> Result<PostPlace, Refused> {
         self.touch();
@@ -90,8 +91,12 @@ impl Menu {
                 }
                 Ok(())
             };
-            for stack in self.state.containers[PLAYER][..36].iter().flatten() {
-                account(stack, true)?;
+            for (slot, stack) in self.state.containers[PLAYER][..36].iter().enumerate() {
+                if Some(slot) != locked
+                    && let Some(stack) = stack
+                {
+                    account(stack, true)?;
+                }
             }
             for stack in self.state.sources.iter().flatten().flatten() {
                 account(stack, true)?;
@@ -125,11 +130,13 @@ impl Menu {
                     })
                 })?;
         let mut next = self.clone();
+        // The container itself must neither supply ingredients nor receive returns.
+        let held = locked.map(|slot| (slot, next.state.containers[PLAYER][slot].take()));
         let dropped = next.state.dropped.len();
         for &slot in &plan.clear {
             if let Some(mut stack) = next.slot(slot).cloned() {
                 next.load_slot(slot, None);
-                next.place_back(env, &mut stack);
+                next.place_back_except(env, &mut stack, locked);
             }
         }
         if !guard() {
@@ -172,6 +179,9 @@ impl Menu {
                 compatible[candidate * ingredients.len() + ingredient]
             });
         if !raw_available {
+            if let Some((slot, stack)) = held {
+                next.state.containers[PLAYER][slot] = stack;
+            }
             if plan.virtual_result.is_some() {
                 next.recompute(env);
             }
@@ -230,6 +240,9 @@ impl Menu {
                     ..prototype.clone()
                 }),
             );
+        }
+        if let Some((slot, stack)) = held {
+            next.state.containers[PLAYER][slot] = stack;
         }
         if plan.virtual_result.is_some() {
             next.recompute(env);

@@ -1,0 +1,3 @@
+ids = ["hook:menu_button_click", "method:MenuPart::menu_button_click", "type:MenuButtonClickEvent", "type:item::menu::MenuButtonClickContext"]
+why = "MenuPart::menu_button_click handles buttons by menu type, including blockless menus. Only a block-backed menu supplies an entity."
+migrate = "Existing BlockEntityPart::menu_button implementations need no changes. For menu-scoped buttons, register a MenuPart, validate context.id, and handle optional context.pos and entity. Avoid handling the same button in both hooks."
