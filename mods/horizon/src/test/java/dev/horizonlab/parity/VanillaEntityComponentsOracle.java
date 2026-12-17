@@ -64,8 +64,7 @@ public final class VanillaEntityComponentsOracle {
         @Override public DifficultyInstance getCurrentDifficultyAt(BlockPos pos) { return new DifficultyInstance(net.minecraft.world.Difficulty.NORMAL, 0L, 0L, 0.0F); }
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public static void main(String[] args) throws Exception {
+    static Lvl createLevel() throws Exception {
         ParityData.init();
         var unsafeField = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
         unsafeField.setAccessible(true);
@@ -85,6 +84,13 @@ public final class VanillaEntityComponentsOracle {
         level.rules = new GameRules(net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags());
         put(level, Level.class, "damageSources", new DamageSources(access));
         put(level, Level.class, "random", RandomSource.create(0L));
+        return level;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static void main(String[] args) throws Exception {
+        Lvl level = createLevel();
+        RegistryAccess access = ParityData.access;
         var ops = RegistryOps.create(JsonOps.INSTANCE, ParityData.lookup);
         try (var out = new PrintWriter(Files.newBufferedWriter(Path.of(args[1]), StandardCharsets.UTF_8));
              var lines = Files.lines(Path.of(args[0]))) {

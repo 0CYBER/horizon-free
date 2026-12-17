@@ -639,6 +639,173 @@ fn a_villager_raid_sweat_event_draws_particles() {
     assert!(made(&game) > before, "event 42 draws the sweat");
 }
 
+#[test]
+#[ignore = "daily"]
+fn client_entity_piston_push_reaction_and_hanging_reads() {
+    use mod_api::PushReaction;
+
+    let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    crate::game::api_values::register_game_keys([]);
+    crate::game::mods::register_iterated_registries(&root).unwrap();
+    let settings = Settings::default();
+    let loaded = load_resources(
+        horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+        Vec::new(),
+        None,
+        &root,
+        &settings,
+        std::time::Instant::now(),
+        false,
+        ExecutionRole::Client,
+        &Progress::new(),
+        &mut |_, _| unreachable!(),
+    )
+    .unwrap();
+    let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+    options.resources = root.clone();
+    let mut game = Game::new(
+        &loaded.resources,
+        loaded.pack,
+        loaded.gui.unwrap(),
+        options,
+        settings,
+        Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+            root.to_path_buf(),
+        )),
+        None,
+    )
+    .unwrap();
+    let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
+    game.connect_local(pipe, "Steve").unwrap();
+    let builtin = game.remote.as_ref().unwrap().builtin.clone();
+    let add = |id: i32, kind: &str, position: [f64; 3]| {
+        C::AddEntity(play::AddEntity {
+            id,
+            uuid: id as u128,
+            kind: builtin
+                .get("minecraft:entity_type")
+                .unwrap()
+                .id(kind)
+                .unwrap(),
+            position,
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        })
+    };
+    game.handle_packet(C::Login(play::Login {
+        player_id: 7,
+        hardcore: false,
+        levels: vec!["minecraft:overworld".into()],
+        max_players: 20,
+        chunk_radius: 8,
+        simulation_distance: 8,
+        reduced_debug_info: false,
+        show_death_screen: true,
+        limited_crafting: false,
+        spawn: spawn("minecraft:overworld"),
+        online_mode: false,
+        enforces_secure_chat: false,
+    }))
+    .unwrap();
+
+    // Armor stand: add packet defaults to PushPull; metadata marker flag toggles to IgnoreEntity.
+    game.handle_packet(add(20, "minecraft:armor_stand", [1.5, 64.0, 2.5]))
+        .unwrap();
+    let stand = game.entity(20).expect("tracked armor stand");
+    assert_eq!(
+        stand.piston_push_reaction(&game as &dyn mod_api::ClientHost),
+        Some(PushReaction::PushPull)
+    );
+    assert_eq!(
+        stand.is_hanging(&game as &dyn mod_api::ClientHost),
+        Some(false)
+    );
+    // ArmorStand.DATA_CLIENT_FLAGS = 15, marker bit = 16.
+    game.handle_packet(C::SetEntityData(play::SetEntityData {
+        id: 20,
+        values: vec![(15, 0, Value::Byte(16))],
+    }))
+    .unwrap();
+    assert_eq!(
+        stand.piston_push_reaction(&game as &dyn mod_api::ClientHost),
+        Some(PushReaction::IgnoreEntity)
+    );
+    game.handle_packet(C::SetEntityData(play::SetEntityData {
+        id: 20,
+        values: vec![(15, 0, Value::Byte(0))],
+    }))
+    .unwrap();
+    assert_eq!(
+        stand.piston_push_reaction(&game as &dyn mod_api::ClientHost),
+        Some(PushReaction::PushPull)
+    );
+
+    // Hanging entities vs leash knot and text display on the client.
+    for (id, kind, hanging, reaction) in [
+        (21, "minecraft:painting", true, PushReaction::PushPull),
+        (22, "minecraft:item_frame", true, PushReaction::PushPull),
+        (
+            23,
+            "minecraft:glow_item_frame",
+            true,
+            PushReaction::PushPull,
+        ),
+        (24, "minecraft:leash_knot", false, PushReaction::PushPull),
+        (
+            25,
+            "minecraft:text_display",
+            false,
+            PushReaction::IgnoreEntity,
+        ),
+    ] {
+        game.handle_packet(add(id, kind, [2.5, 64.0, 2.5])).unwrap();
+        let handle = game.entity(id as u32).expect(kind);
+        let host = &game as &dyn mod_api::ClientHost;
+        assert_eq!(handle.is_hanging(host), Some(hanging), "{kind}");
+        assert_eq!(handle.piston_push_reaction(host), Some(reaction), "{kind}");
+    }
+
+    // Tracked general entity row without a simulated body reads the catalog's reaction.
+    let general_decl = mod_api::__private::GeneralEntityTypeDeclaration {
+        mod_id: "testmod".into(),
+        id: "testmod:anchored".into(),
+        push_reaction: PushReaction::IgnoreEntity,
+        ..Default::default()
+    };
+    crate::game::general::with_test_general_catalog(&[general_decl], || {
+        game.remote.as_mut().unwrap().entities.insert(
+            26,
+            super::Tracked {
+                uuid: 26,
+                kind: "testmod:anchored".into(),
+                position: [3.5, 64.0, 2.5],
+                codec_base: [3.5, 64.0, 2.5],
+                silent: false,
+                spawn_data: 0,
+                vehicle: None,
+                tick_count: 0,
+            },
+        );
+        let general = game.entity(26).expect("tracked general row");
+        let host = &game as &dyn mod_api::ClientHost;
+        assert_eq!(
+            general.piston_push_reaction(host),
+            Some(PushReaction::IgnoreEntity)
+        );
+        assert_eq!(general.is_hanging(host), Some(false));
+    });
+
+    // Removed / stale handles refuse both reads.
+    game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![20] }))
+        .unwrap();
+    let host = &game as &dyn mod_api::ClientHost;
+    assert_eq!(stand.piston_push_reaction(host), None);
+    assert_eq!(stand.is_hanging(host), None);
+}
+
 impl super::Remote {
     /// Lists this client's own player with `latency`, as the server's player info update does.
     pub(in crate::game) fn list_self(&mut self, latency: i32) {

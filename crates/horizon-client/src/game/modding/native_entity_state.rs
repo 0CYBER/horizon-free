@@ -727,6 +727,74 @@ impl Game<'_> {
             _ => false,
         }
     }
+    /// `Entity.getPistonPushReaction`: reads the live `Entity` body on either
+    /// logical side (including an armor stand's live marker flag and a general
+    /// row's catalog reaction), falling back to vanilla's non-body overrides
+    /// and the general-type catalog for tracked rows without a simulated body.
+    pub(super) fn entity_piston_push_reaction(
+        &self,
+        entity: EntityRef,
+    ) -> Option<mod_api::PushReaction> {
+        use super::entity::{Entity as _, entity_lists_of, for_each_entity};
+        if let Some(target) = self.native_entity_read_target(entity) {
+            return match target {
+                Target::Mob(id)
+                | Target::Item(id)
+                | Target::Orb(id)
+                | Target::Projectile(id)
+                | Target::Stand(id)
+                | Target::Boat(id)
+                | Target::Cart(id)
+                | Target::Tnt(id)
+                | Target::Falling(id)
+                | Target::Rocket(id)
+                | Target::Trident(id)
+                | Target::General(id) => {
+                    for_each_entity!(entity_lists_of!(self), body => {
+                        if body.id() == id {
+                            return Some(world_push_reaction_to_api(body.get_piston_push_reaction()));
+                        }
+                    });
+                    None
+                }
+                Target::Spawner(_) | Target::Cloud(_) => Some(mod_api::PushReaction::IgnoreEntity),
+                Target::Other(id) => {
+                    let other = self.others.iter().find(|o| o.id == id)?;
+                    Some(push_reaction_for_non_body_kind(&other.kind))
+                }
+                Target::Player
+                | Target::Guest(_)
+                | Target::Frame(_)
+                | Target::Painting(_)
+                | Target::Cushion(_)
+                | Target::Knot(_)
+                | Target::Crystal(_)
+                | Target::Dragon(_)
+                | Target::DragonPart(_)
+                | Target::Fangs(_)
+                | Target::Hook(_) => Some(mod_api::PushReaction::PushPull),
+            };
+        }
+        let (kind, _) = self.native_client_tracked(entity)?;
+        Some(push_reaction_for_non_body_kind(kind))
+    }
+    /// Whether the entity is an instance of vanilla's `HangingEntity`:
+    /// paintings, item frames and glow item frames (`true`); leash knots,
+    /// cushions and all other entities (`false`).
+    pub(super) fn entity_is_hanging(&self, entity: EntityRef) -> Option<bool> {
+        if let Some(target) = self.native_entity_read_target(entity) {
+            return match target {
+                Target::Frame(_) | Target::Painting(_) => Some(true),
+                Target::Other(id) => {
+                    let other = self.others.iter().find(|o| o.id == id)?;
+                    Some(is_hanging_kind(&other.kind))
+                }
+                _ => Some(false),
+            };
+        }
+        let (kind, _) = self.native_client_tracked(entity)?;
+        Some(is_hanging_kind(kind))
+    }
     /// Locates a live mob by id without scanning `self.mobs` when the resident
     /// table or client mob index already points to its row.
     fn native_mob_by_id(&self, id: u32) -> Option<&Mob> {
@@ -788,6 +856,49 @@ impl Game<'_> {
             _ => None,
         }
     }
+}
+
+
+fn world_push_reaction_to_api(
+    reaction: horizon_world::level::data::PushReaction,
+) -> mod_api::PushReaction {
+    use horizon_world::level::data::PushReaction as World;
+    match reaction {
+        World::PushPull => mod_api::PushReaction::PushPull,
+        World::Push => mod_api::PushReaction::Push,
+        World::Popped => mod_api::PushReaction::Popped,
+        World::Immoveable => mod_api::PushReaction::Immoveable,
+        World::IgnoreEntity => mod_api::PushReaction::IgnoreEntity,
+    }
+}
+
+/// Vanilla's `Entity.getPistonPushReaction` for entity kinds with no
+/// piston-pushed `Entity` body, plus the general-type catalog for tracked
+/// general rows without a simulated body.
+fn push_reaction_for_non_body_kind(kind: &str) -> mod_api::PushReaction {
+    let catalog = super::general::general_type_catalog();
+    if let Some(slot) = catalog.slot(kind) {
+        return catalog.push_reaction(slot);
+    }
+    match kind {
+        "minecraft:area_effect_cloud"
+        | "minecraft:block_display"
+        | "minecraft:item_display"
+        | "minecraft:text_display"
+        | "minecraft:interaction"
+        | "minecraft:marker"
+        | "minecraft:ominous_item_spawner" => mod_api::PushReaction::IgnoreEntity,
+        _ => mod_api::PushReaction::PushPull,
+    }
+}
+
+/// Vanilla's `instanceof HangingEntity`: `Painting`, `ItemFrame` and `GlowItemFrame`.
+/// `LeashFenceKnotEntity` and `Cushion` extend `BlockAttachedEntity` directly.
+fn is_hanging_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "minecraft:painting" | "minecraft:item_frame" | "minecraft:glow_item_frame"
+    )
 }
 
 /// `(fluid, height)` for each fluid `(height, touched)` the entity touched, highest first;
@@ -2050,6 +2161,357 @@ mod tests {
         assert_eq!(max_air(Some(Species::Dolphin)), 4800);
         assert_eq!(max_air(Some(Species::Axolotl)), 6000);
         assert_eq!(max_air(Some(Species::Zombie)), 300);
+    }
+
+    #[test]
+    fn non_body_piston_reaction_and_hanging_kind_follow_vanilla_and_general_catalog() {
+        use super::super::entity::Entity as _;
+        use horizon_client::entities::ArmorStand;
+        use horizon_core::geometry::Vec3;
+        use mod_api::PushReaction;
+
+        // Consumed by tools/test_entity_piston_parity.py, in oracle order.
+        fn report(kind: &str, reaction: PushReaction) {
+            let name = kind.strip_prefix("minecraft:").unwrap();
+            let reaction = match reaction {
+                PushReaction::PushPull => "PUSH_PULL",
+                PushReaction::IgnoreEntity => "IGNORE_ENTITY",
+                other => panic!("unexpected {other:?} for {kind}"),
+            };
+            println!("piston: {name} {reaction} {}", is_hanging_kind(kind));
+        }
+        for kind in [
+            "minecraft:area_effect_cloud",
+            "minecraft:block_display",
+            "minecraft:item_display",
+            "minecraft:text_display",
+            "minecraft:interaction",
+            "minecraft:marker",
+            "minecraft:ominous_item_spawner",
+        ] {
+            assert_eq!(
+                push_reaction_for_non_body_kind(kind),
+                PushReaction::IgnoreEntity,
+                "{kind}"
+            );
+            assert!(!is_hanging_kind(kind), "{kind}");
+            report(kind, push_reaction_for_non_body_kind(kind));
+        }
+        for kind in [
+            "minecraft:painting",
+            "minecraft:item_frame",
+            "minecraft:glow_item_frame",
+        ] {
+            assert_eq!(
+                push_reaction_for_non_body_kind(kind),
+                PushReaction::PushPull,
+                "{kind}"
+            );
+            assert!(is_hanging_kind(kind), "{kind}");
+            report(kind, push_reaction_for_non_body_kind(kind));
+        }
+        for kind in ["minecraft:leash_knot", "minecraft:cushion", "minecraft:pig"] {
+            assert_eq!(
+                push_reaction_for_non_body_kind(kind),
+                PushReaction::PushPull,
+                "{kind}"
+            );
+            assert!(!is_hanging_kind(kind), "{kind}");
+            report(kind, push_reaction_for_non_body_kind(kind));
+        }
+        let mut stand = ArmorStand::new(41, Vec3::ZERO, 0.0);
+        for marker in [false, true, false] {
+            stand.marker = marker;
+            let reaction = world_push_reaction_to_api(stand.get_piston_push_reaction());
+            if !marker {
+                assert_eq!(
+                    reaction,
+                    push_reaction_for_non_body_kind("minecraft:armor_stand")
+                );
+            }
+            report("minecraft:armor_stand", reaction);
+        }
+        let default_row = mod_api::__private::GeneralEntityTypeDeclaration {
+            mod_id: "testmod".into(),
+            id: "testmod:default_row".into(),
+            ..Default::default()
+        };
+        let ignored_row = mod_api::__private::GeneralEntityTypeDeclaration {
+            mod_id: "testmod".into(),
+            id: "testmod:ignored_row".into(),
+            push_reaction: PushReaction::IgnoreEntity,
+            ..Default::default()
+        };
+        super::super::general::with_test_general_catalog(&[default_row, ignored_row], || {
+            assert_eq!(
+                push_reaction_for_non_body_kind("testmod:default_row"),
+                PushReaction::PushPull
+            );
+            assert_eq!(
+                push_reaction_for_non_body_kind("testmod:ignored_row"),
+                PushReaction::IgnoreEntity
+            );
+            assert!(!is_hanging_kind("testmod:ignored_row"));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn entity_piston_push_reaction_and_is_hanging_server_general_and_stale() {
+        use super::super::general::{
+            GeneralEntityRecord, GeneralTypeEnvelope, with_test_general_catalog,
+        };
+        use super::super::native_entity_refs::tests::with_game;
+        use horizon_client::entities::ArmorStand;
+        use horizon_core::geometry::Vec3;
+        use mod_api::PushReaction;
+
+        let default_decl = mod_api::__private::GeneralEntityTypeDeclaration {
+            mod_id: "testmod".into(),
+            id: "testmod:pushable".into(),
+            ..Default::default()
+        };
+        let ignored_decl = mod_api::__private::GeneralEntityTypeDeclaration {
+            mod_id: "testmod".into(),
+            id: "testmod:anchored".into(),
+            push_reaction: PushReaction::IgnoreEntity,
+            ..Default::default()
+        };
+
+        with_test_general_catalog(&[default_decl, ignored_decl], || {
+            with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                game.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+                );
+
+                // Mob: PushPull, not hanging.
+                let zombie_kind = game
+                    .res
+                    .mob_types()
+                    .get("minecraft:zombie")
+                    .unwrap()
+                    .clone();
+                game.mobs.push(Mob::new(40, zombie_kind, Vec3::ZERO, 0.0));
+                let zombie = game.entity(40).unwrap();
+                assert_eq!(
+                    zombie.piston_push_reaction(game),
+                    Some(PushReaction::PushPull)
+                );
+                assert_eq!(zombie.is_hanging(game), Some(false));
+
+                // Armor stand: live marker flag toggles PushPull <-> IgnoreEntity.
+                game.armor_stands.push(ArmorStand::new(41, Vec3::ZERO, 0.0));
+                let stand = game.entity(41).unwrap();
+                assert_eq!(
+                    stand.piston_push_reaction(game),
+                    Some(PushReaction::PushPull)
+                );
+                assert_eq!(stand.is_hanging(game), Some(false));
+                game.armor_stands[0].marker = true;
+                assert_eq!(
+                    stand.piston_push_reaction(game),
+                    Some(PushReaction::IgnoreEntity)
+                );
+                assert_eq!(stand.is_hanging(game), Some(false));
+
+                // Painting, item frame, glow item frame: PushPull, hanging.
+                // Pushed directly (as in native_hanging_tests): a bare
+                // `/summon` of a hanging entity needs a solid block behind
+                // it (`ItemFrame.survives`) and a facing in its NBT.
+                game.item_frames.push(horizon_client::entities::ItemFrame {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    size_answer: None,
+                    id: 42,
+                    pos: [1, 64, 1],
+                    facing: 3,
+                    glow: false,
+                    item: None,
+                    rotation: 0,
+                    drop_chance: 1.0,
+                    fixed: false,
+                    invisible: false,
+                    custom_name: None,
+                    random: horizon_core::random::EntityRandom::own(
+                        horizon_core::random::LegacyRandom::new(0),
+                    ),
+                    check_interval: 0,
+                });
+                game.item_frames.push(horizon_client::entities::ItemFrame {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    size_answer: None,
+                    id: 43,
+                    pos: [2, 64, 1],
+                    facing: 3,
+                    glow: true,
+                    item: None,
+                    rotation: 0,
+                    drop_chance: 1.0,
+                    fixed: false,
+                    invisible: false,
+                    custom_name: None,
+                    random: horizon_core::random::EntityRandom::own(
+                        horizon_core::random::LegacyRandom::new(0),
+                    ),
+                    check_interval: 0,
+                });
+                game.paintings.push(horizon_client::entities::Painting {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    size_answer: None,
+                    id: 44,
+                    pos: [3, 64, 1],
+                    facing: 0,
+                    variant: "minecraft:kebab".into(),
+                    width: 1,
+                    height: 1,
+                    check_interval: 0,
+                });
+                game.next_entity = game.next_entity.max(44);
+                for id in [
+                    game.item_frames[0].id,
+                    game.item_frames[1].id,
+                    game.paintings[0].id,
+                ] {
+                    let h = game.entity(id).unwrap();
+                    assert_eq!(h.piston_push_reaction(game), Some(PushReaction::PushPull));
+                    assert_eq!(h.is_hanging(game), Some(true));
+                }
+
+                // Cushion: PushPull, NOT hanging. Pushed directly like the
+                // hanging entities above: it is block-attached too.
+                game.cushions.push(horizon_client::entities::Cushion {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    size_answer: None,
+                    id: 45,
+                    position: Vec3::new(4.5, 64.0, 1.5),
+                    pos: [4, 64, 1],
+                    yaw: 0.0,
+                    color: 0,
+                    check_interval: 0,
+                    custom_name: None,
+                });
+                game.next_entity = game.next_entity.max(48);
+                let cushion = game.entity(game.cushions[0].id).unwrap();
+                assert_eq!(
+                    cushion.piston_push_reaction(game),
+                    Some(PushReaction::PushPull)
+                );
+                assert_eq!(cushion.is_hanging(game), Some(false));
+
+                // AreaEffectCloud, OminousItemSpawner, Marker, TextDisplay: IgnoreEntity, not hanging.
+                // Direct pushes and an NBT spawn, as above: `/summon` does
+                // not land in this fixture's empty chunk.
+                game.breath_clouds.push(super::super::dragon::Breath {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    id: 46,
+                    at: [6.0, 64.0, 1.0],
+                    motion: [0.0; 3],
+                    radius: 3.0,
+                    age: 0,
+                    duration: 100,
+                    from_dragon: false,
+                    victims: Vec::new(),
+                    potion: None,
+                });
+                let cloud = game.entity(game.breath_clouds[0].id).unwrap();
+                assert_eq!(
+                    cloud.piston_push_reaction(game),
+                    Some(PushReaction::IgnoreEntity)
+                );
+                assert_eq!(cloud.is_hanging(game), Some(false));
+
+                assert!(game.spawn_entity_from_nbt(
+                    horizon_client::entity_nbt::ominous_item_spawner_to_nbt(
+                        &horizon_client::items::ItemStack::new("minecraft:air", 1),
+                        Vec3::new(7.0, 64.0, 1.0),
+                        0,
+                        [7, 6, 5, 4],
+                        None,
+                    )
+                ).is_some());
+                let spawner = game.entity(game.ominous_spawners[0].id).unwrap();
+                assert_eq!(
+                    spawner.piston_push_reaction(game),
+                    Some(PushReaction::IgnoreEntity)
+                );
+                assert_eq!(spawner.is_hanging(game), Some(false));
+
+                for (id, kind) in [(47, "minecraft:marker"), (48, "minecraft:text_display")] {
+                    game.others.push(super::super::commands::OtherEntity {
+                        attachment_lifetime: Default::default(),
+                        knot_check: None,
+                        eye: None,
+                        join: Default::default(),
+                        item_transformation: None,
+                        interaction: None,
+                        id,
+                        kind: kind.into(),
+                        position: Vec3::new(8.0, 64.0, 1.0),
+                        yaw: 0.0,
+                        pitch: 0.0,
+                    });
+                }
+                for other in &game.others {
+                    let h = game.entity(other.id).unwrap();
+                    assert_eq!(
+                        h.piston_push_reaction(game),
+                        Some(PushReaction::IgnoreEntity)
+                    );
+                    assert_eq!(h.is_hanging(game), Some(false));
+                }
+
+                // General entity rows: default PushPull and catalog IgnoreEntity.
+                let load_row = |game: &mut Game<'_>, kind: &str, uuid: [i32; 4]| {
+                    let record = GeneralEntityRecord {
+                        position: [4.5, 64.0, 4.5],
+                        velocity: [0.0; 3],
+                        rotation: [0.0, 0.0],
+                        uuid,
+                        base: Default::default(),
+                        custom_name: None,
+                        custom_name_visible: false,
+                        envelope: GeneralTypeEnvelope {
+                            type_key: kind.to_owned(),
+                            payload_version: 1,
+                            payload_bytes: Vec::new(),
+                        },
+                        passengers: Vec::new(),
+                    };
+                    game.load_general_tree(record.to_tag(), None).unwrap();
+                    game.resident_entities.general.rows.last().unwrap().id
+                };
+                let pushable_id = load_row(game, "testmod:pushable", [1, 2, 3, 4]);
+                let anchored_id = load_row(game, "testmod:anchored", [1, 2, 3, 5]);
+                let pushable = game.entity(pushable_id).unwrap();
+                let anchored = game.entity(anchored_id).unwrap();
+                assert_eq!(
+                    pushable.piston_push_reaction(game),
+                    Some(PushReaction::PushPull)
+                );
+                assert_eq!(pushable.is_hanging(game), Some(false));
+                assert_eq!(
+                    anchored.piston_push_reaction(game),
+                    Some(PushReaction::IgnoreEntity)
+                );
+                assert_eq!(anchored.is_hanging(game), Some(false));
+
+                // Stale handle (wrong epoch) returns None.
+                let stale = EntityRef::new(mod_api::WorldEpoch::new(0), 40);
+                assert_eq!(stale.piston_push_reaction(game), None);
+                assert_eq!(stale.is_hanging(game), None);
+
+                // No restricted-scope block here: these reads delegate to
+                // `native_entity_target`, whose tick-item narrowing
+                // (`scoped_native_entity_target`) only refuses entities with a
+                // pending tick proposal, exactly as for every sibling read.
+            });
+        });
     }
 }
 

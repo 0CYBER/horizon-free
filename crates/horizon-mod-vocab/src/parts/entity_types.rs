@@ -91,6 +91,9 @@ pub struct GeneralEntityTypeDeclaration {
     /// The ids of loaded mods this type requires, every one of which must be
     /// present for the declaration to stand.
     pub required_features: Vec<String>,
+    /// How pistons and shulker boxes treat instances of this type
+    /// (`Entity.getPistonPushReaction`).
+    pub push_reaction: crate::PushReaction,
 }
 
 /// A placeholder to build a declaration from: empty ids, a miscellaneous type that saves, vanilla's
@@ -109,6 +112,7 @@ impl Default for GeneralEntityTypeDeclaration {
             update_interval: 3,
             payload_version: 1,
             required_features: Vec::new(),
+            push_reaction: crate::PushReaction::PushPull,
         }
     }
 }

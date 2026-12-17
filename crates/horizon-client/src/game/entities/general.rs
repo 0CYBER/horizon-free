@@ -595,6 +595,39 @@ impl GeneralTypeCatalog {
     pub fn payload_version(&self, slot: usize) -> u16 {
         self.entries[slot].payload_version
     }
+
+    /// How pistons and shulker boxes treat instances of this type
+    /// (`Entity.getPistonPushReaction`).
+    pub fn push_reaction(&self, slot: usize) -> mod_api::PushReaction {
+        self.entries[slot].push_reaction.clone()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CATALOG_OVERRIDE: std::cell::RefCell<Option<&'static GeneralTypeCatalog>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `general_type_catalog()` resolving to a frozen catalog built
+/// from `declarations`, restoring any previous override on return or unwind.
+#[cfg(test)]
+pub(in crate::game) fn with_test_general_catalog<R>(
+    declarations: &[mod_api::__private::GeneralEntityTypeDeclaration],
+    f: impl FnOnce() -> R,
+) -> R {
+    let catalog: &'static GeneralTypeCatalog = Box::leak(Box::new(
+        GeneralTypeCatalog::freeze(declarations).expect("test general catalog declarations"),
+    ));
+    struct Restore(Option<&'static GeneralTypeCatalog>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_CATALOG_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0);
+        }
+    }
+    let previous = TEST_CATALOG_OVERRIDE.with(|slot| slot.borrow_mut().replace(catalog));
+    let _restore = Restore(previous);
+    f()
 }
 
 /// The game's frozen registry, built from the installed declarations: the
@@ -604,6 +637,10 @@ impl GeneralTypeCatalog {
 /// that swaps its installed parts (`TEST_PARTS`) resolves the new set
 /// instead of the first one it touched.
 pub fn general_type_catalog() -> &'static GeneralTypeCatalog {
+    #[cfg(test)]
+    if let Some(catalog) = TEST_CATALOG_OVERRIDE.with(|slot| *slot.borrow()) {
+        return catalog;
+    }
     thread_local! {
         static CACHED: std::cell::RefCell<Option<(usize, &'static GeneralTypeCatalog)>> =
             const { std::cell::RefCell::new(None) };
@@ -1306,6 +1343,12 @@ impl Entity for GeneralRow {
     fn native_type(&self) -> Cow<'static, str> {
         Cow::Owned(general_type_catalog().key(self.type_slot).to_owned())
     }
+    fn get_piston_push_reaction(&self) -> horizon_world::level::data::PushReaction {
+        crate::game::api_values::push_reaction(
+            &general_type_catalog().push_reaction(self.type_slot),
+        )
+        .1
+    }
     fn save_nbt(
         game: &mut Game<'_>,
         index: usize,
@@ -1596,6 +1639,7 @@ mod tests {
             update_interval: 3,
             payload_version: 1,
             required_features: Vec::new(),
+            push_reaction: mod_api::PushReaction::PushPull,
         }
     }
 

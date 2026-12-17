@@ -232,7 +232,7 @@ impl Game<'_> {
         let at = pushes[0].0;
         self.push_targets()
             .filter(|&target| {
-                self.push_body(target, Some(at), steps)
+                self.push_body(target, Some(at), steps, true)
                     .is_some_and(|body| body.bounds.intersects(reach))
             })
             .collect()
@@ -440,7 +440,7 @@ impl Game<'_> {
         // The armor stands' obstacles, built at the first stand the lid meets.
         let mut stand_grid = None;
         self.push_targets().for_each(|target| {
-            let Some(body) = self.push_body(target, None, &steps) else {
+            let Some(body) = self.push_body(target, None, &steps, lid.shulker().is_none()) else {
                 return;
             };
             if !body.bounds.intersects(area) {
@@ -868,7 +868,7 @@ impl Game<'_> {
             )
         });
         targets.iter().copied().for_each(|target| {
-            let Some(body) = self.push_body(target, Some(pos), steps) else {
+            let Some(body) = self.push_body(target, Some(pos), steps, true) else {
                 return;
             };
             // `level.getEntities(null, area)`: a body outside the search area
@@ -906,7 +906,7 @@ impl Game<'_> {
                 // an entity that is still inside its own block.
                 if !piston.extending
                     && piston.source
-                    && let Some(after) = self.push_body(target, Some(pos), steps)
+                    && let Some(after) = self.push_body(target, Some(pos), steps, true)
                     && let Some(fix) = piston_push::fix_within_piston_base(
                         pos,
                         after.bounds,
@@ -933,7 +933,7 @@ impl Game<'_> {
         if honey && movement.normal()[1] == 0 {
             let area = piston_push::sticky_area(pos, piston.shape_state(), sticky_top);
             for &target in targets {
-                let Some(body) = self.push_body(target, Some(pos), steps) else {
+                let Some(body) = self.push_body(target, Some(pos), steps, true) else {
                     continue;
                 };
                 if piston_push::sticky_entity_selected(
@@ -998,7 +998,7 @@ impl Game<'_> {
         };
         let steps = self.push_step_heights();
         for target in self.push_targets() {
-            let Some(body) = self.push_body(target, Some(pos), &steps) else {
+            let Some(body) = self.push_body(target, Some(pos), &steps, true) else {
                 continue;
             };
             if !body.bounds.intersects(bounds) {
@@ -1055,13 +1055,16 @@ impl Game<'_> {
     }
 
     /// What the push needs from one entity, or `None` when it is not pushed:
-    /// removed, dead, a spectator, or an armor-stand marker. `pos` is the
-    /// pushing block a body can stand on (none for a lid).
+    /// removed, dead, a spectator, or (when `respect_piston_reaction` is true)
+    /// ignores pistons. `pos` is the pushing block a body can stand on (none
+    /// for a lid). Pistons and shulker boxes pass `true`; a shulker mob's lid
+    /// uses its own exclusions (`lid_spares`) and passes `false`.
     fn push_body(
         &self,
         target: MoveWho,
         pos: Option<BlockPos>,
         steps: &StepHeights,
+        respect_piston_reaction: bool,
     ) -> Option<Body> {
         match target {
             MoveWho::Player => {
@@ -1107,7 +1110,10 @@ impl Game<'_> {
                     _ => None,
                 };
                 with_entity!(self, handle, entity => {
-                    if !entity.is_alive() || entity.get_piston_push_reaction() == IgnoreEntity {
+                    if !entity.is_alive()
+                        || (respect_piston_reaction
+                            && entity.get_piston_push_reaction() == IgnoreEntity)
+                    {
                         return None;
                     }
                     Some(Body {
@@ -3161,6 +3167,90 @@ mod lid_push_tests {
                 game.armor_stands[0].position.y, 200.25,
                 "a box's lid moves the stand"
             );
+        });
+    }
+
+    /// A general entity row with `PushReaction::IgnoreEntity` is skipped by a
+    /// piston and by a shulker box's lid (`Lid::Box`), while a shulker mob's
+    /// lid (`Lid::Shulker`) uses its own exclusions (`lid_spares`) and still
+    /// moves it.
+    #[test]
+    #[ignore = "daily"]
+    fn general_row_ignore_entity_skips_piston_and_box_but_shulker_lid_moves_it() {
+        use super::super::general::{
+            GeneralEntityRecord, GeneralTypeEnvelope, with_test_general_catalog,
+        };
+        use horizon_core::geometry::Direction;
+        use horizon_core::position::BlockPos;
+        use horizon_world::level::pistons::MovingPiston;
+        let ignored_decl = mod_api::__private::GeneralEntityTypeDeclaration {
+            mod_id: "testmod".into(),
+            id: "testmod:anchored".into(),
+            push_reaction: mod_api::PushReaction::IgnoreEntity,
+            ..Default::default()
+        };
+        with_test_general_catalog(&[ignored_decl], || {
+            with_game(|game| {
+                let shulker = shulker(game);
+                let record = GeneralEntityRecord {
+                    position: [10.5, 200.0, 10.5],
+                    velocity: [0.0; 3],
+                    rotation: [0.0, 0.0],
+                    uuid: [9, 8, 7, 6],
+                    base: Default::default(),
+                    custom_name: None,
+                    custom_name_visible: false,
+                    envelope: GeneralTypeEnvelope {
+                        type_key: "testmod:anchored".into(),
+                        payload_version: 1,
+                        payload_bytes: Vec::new(),
+                    },
+                    passengers: Vec::new(),
+                };
+                game.load_general_tree(record.to_tag(), None).unwrap();
+                let before = game.resident_entities.general.rows[0].position;
+
+                // Moving piston: ignored because push reaction is IgnoreEntity.
+                let piston_pos = BlockPos::new(10, 200, 10);
+                let piston = MovingPiston {
+                    moved_state: game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:stone")
+                        .unwrap(),
+                    direction: Direction::East,
+                    extending: true,
+                    source: false,
+                    progress: 0.0,
+                    progress_o: 0.0,
+                    last_ticked: 0,
+                    death_ticks: 0,
+                    id: 1,
+                };
+                game.push_piston_entities(vec![(piston_pos, piston, 0.5)]);
+                assert_eq!(
+                    game.resident_entities.general.rows[0].position, before,
+                    "a piston ignores a general row with IgnoreEntity"
+                );
+
+                // Shulker box lid: ignored because push reaction is IgnoreEntity.
+                let lid = area(9.0, 9.0, 12.0, 12.0);
+                let lift = Vec3::new(0.0, 0.25, 0.0);
+                game.lid_push(Lid::Box, lid, lift);
+                assert_eq!(
+                    game.resident_entities.general.rows[0].position, before,
+                    "a shulker box ignores a general row with IgnoreEntity"
+                );
+
+                // Shulker mob lid: moves the row because shulker lids do not check piston reaction.
+                game.lid_push(Lid::Shulker(shulker), lid, lift);
+                assert_eq!(
+                    game.resident_entities.general.rows[0].position.y,
+                    before.y + 0.25,
+                    "a shulker mob's lid moves a general row with IgnoreEntity"
+                );
+            });
         });
     }
 }

@@ -71,6 +71,7 @@ impl GeneralTypesRegistrar for PartRegistrar {
                     update_interval,
                     payload_version,
                     required_features: required_features.iter().map(|&f| f.to_owned()).collect(),
+                    push_reaction: crate::PushReaction::PushPull,
                 });
             Ok(())
         })();
