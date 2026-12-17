@@ -70,6 +70,7 @@ pub trait GoalHost {
         level: mod_api::LevelRef,
         from: [f64; 3],
         to: [f64; 3],
+        fluids: mod_api::ClipFluid,
     ) -> Option<mod_api::ClipHit>;
     /// Tags of a mob currently lent to the tick.
     fn mob_tags(&self, mob: &Mob) -> Option<Vec<String>>;

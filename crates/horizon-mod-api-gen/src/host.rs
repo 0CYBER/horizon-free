@@ -65,6 +65,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_sound_source",
     "entity_leash_holder",
     "entity_pick",
+    "entity_pick_with_fluids",
     "living_attribute_value",
     "living_attribute_base",
     "living_attributes",

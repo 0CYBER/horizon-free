@@ -120,7 +120,7 @@ fn existing_fieldless_enum_layouts_match_baseline() {
     );
     assert_eq!(
         <crate::world::types::ClipFluid as Wire>::layout(&mut vec![]),
-        0x93b5dfaf810e335a,
+        0x3f02fc9a2b449b62,
         "ClipFluid"
     );
     assert_eq!(

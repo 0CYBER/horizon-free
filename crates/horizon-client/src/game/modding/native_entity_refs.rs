@@ -1202,7 +1202,7 @@ impl Game<'_> {
         };
         Some(self.state_shape_boxes(world, anims, state, pos, kind))
     }
-    /// Clip a ray against collider, outline or visual shapes, without fluids, in the world
+    /// Clip a ray against collider, outline or visual shapes and optional fluids, in the world
     /// `native_level_view_world` reads, with an empty collision context. The legacy
     /// form of `level_clip_typed`: a miss answers the miss hit, and an unloaded
     /// column, a stale level or a non-finite ray answers None.
@@ -1220,7 +1220,6 @@ impl Game<'_> {
             to,
         )
     }
-
     /// Gameplay's face support in the current or a parked server level, including
     /// live block entities for dynamic shapes. None for stale or closed levels,
     /// unloaded blocks, unsupported states or a shape query error.

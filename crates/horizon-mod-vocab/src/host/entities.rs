@@ -382,15 +382,27 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_on_block(&self, entity: EntityRef) -> Option<[i32; 3]>;
     /// Side: server.
-    /// A ray from the entity's eyes along its view vector, `distance` blocks
-    /// long, against block outlines with an empty collision context and no
-    /// fluids (`Entity.pick(distance, 1.0F, false)`): what it looks at. A
-    /// miss is the hit with `miss` set. Entities are not clipped: that is
-    /// `LevelRef::ray_trace_entities`. None for a stale handle, a
-    /// `distance` that is negative or not finite, and where `LevelRef::clip`
-    /// is None.
+    /// Pick block outlines from the entity's eyes without clipping fluids.
     #[access(WorldOnly)]
     fn entity_pick(&self, entity: EntityRef, distance: f64) -> Option<ClipHit>;
+    /// Side: server.
+    /// A ray from the entity's eyes along its view vector, `distance` blocks
+    /// long, against block outlines with the entity's collision context and
+    /// optional fluids (`Entity.pick(distance, 1.0F, includeFluids)`): what it
+    /// looks at. Living entities use head yaw (`LivingEntity.getViewYRot(1.0F)`);
+    /// non-living entities use entity yaw. Negative finite distances cast along
+    /// `-view_vector`. When `include_fluids` is true, clips with
+    /// `ClipFluid::Any`, else `ClipFluid::None`. A miss is the hit with `miss`
+    /// set. Entities are not clipped: that is `LevelRef::ray_trace_entities`.
+    /// None for a stale handle, a non-finite `distance`, and where
+    /// `LevelRef::clip` is None.
+    #[access(WorldOnly)]
+    fn entity_pick_with_fluids(
+        &self,
+        entity: EntityRef,
+        distance: f64,
+        include_fluids: bool,
+    ) -> Option<ClipHit>;
     /// Side: both.
     /// Whether the entity is made of parts that are entities of their own
     /// (`Entity.isMultipartEntity`): the ender dragon. Its parts are not the

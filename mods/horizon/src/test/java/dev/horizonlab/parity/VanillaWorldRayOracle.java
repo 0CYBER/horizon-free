@@ -66,7 +66,36 @@ public final class VanillaWorldRayOracle {
     }
     public static void main(String[] args)throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();var allocator=Class.forName("sun.misc.Unsafe");var field=allocator.getDeclaredField("theUnsafe");field.setAccessible(true);unsafe=field.get(null);allocate=allocator.getMethod("allocateInstance",Class.class);
-        BuiltInRegistries.FLUID.prepareTagReload(new TagLoader.LoadResult<>(Registries.FLUID,Map.of(FluidTags.WATER,List.of(Fluids.WATER.builtInRegistryHolder())))).apply();var position=Entity.class.getDeclaredField("position");position.setAccessible(true);Path dir=Path.of(args[1]);
+        BuiltInRegistries.FLUID.prepareTagReload(new TagLoader.LoadResult<>(Registries.FLUID,Map.of(FluidTags.WATER,List.of(Fluids.WATER.builtInRegistryHolder(), Fluids.FLOWING_WATER.builtInRegistryHolder())))).apply();var position=Entity.class.getDeclaredField("position");position.setAccessible(true);Path dir=Path.of(args[1]);
+        try (var out = new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+"-pick.txt")))) {
+            var mob = make(net.minecraft.world.entity.monster.zombie.Zombie.class);
+            mob.setYRot(90.0F);
+            mob.yHeadRot = 0.0F;
+            var look = mob.getViewVector(1.0F);
+            out.println(look.x + " " + look.y + " " + look.z);
+            var cell = new BlockPos(1, 64, 1);
+            for (var liquid : List.of(Blocks.WATER, Blocks.LAVA)) {
+                for (int level : new int[]{0, 4, 8}) {
+                    if (level == 8 && liquid == Blocks.LAVA) continue;
+                    var state = liquid.defaultBlockState().setValue(LiquidBlock.LEVEL, level);
+                    var world = (BlockGetter)Proxy.newProxyInstance(BlockGetter.class.getClassLoader(),
+                        new Class<?>[]{BlockGetter.class}, (proxy, method, values) -> {
+                            if (method.isDefault()) return InvocationHandler.invokeDefault(proxy, method, values);
+                            var block = cell.equals(values[0]) ? state : Blocks.AIR.defaultBlockState();
+                            return switch (method.getName()) {
+                                case "getBlockState" -> block;
+                                case "getFluidState" -> block.getFluidState();
+                                default -> throw new AssertionError(method);
+                            };
+                        });
+                    for (var mode : ClipContext.Fluid.values()) {
+                        var hit = world.clip(new ClipContext(new Vec3(1.5,65.5,1.5), new Vec3(1.5,63.5,1.5),
+                            ClipContext.Block.OUTLINE, mode, CollisionContext.empty()));
+                        out.println(hit.getType() == HitResult.Type.MISS ? "miss" : Double.toString(hit.getLocation().y));
+                    }
+                }
+            }
+        }
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var lines=Files.lines(dir.resolve("inputs.txt"))){for(var line:(Iterable<String>)lines::iterator){
             var f=JsonParser.parseString(line).getAsJsonObject();var d=new Data();d.f=f;d.out=out;var entries=f.getAsJsonArray("states");d.states=new State[entries.size()];d.fluids=new FluidState[entries.size()];for(int i=0;i<entries.size();i++){var data=entries.get(i).getAsJsonObject();var s=make(State.class);s.d=d;s.id=i;s.shapes=new VoxelShape[]{shape(data.get("collider")),shape(data.get("outline")),shape(data.get("visual")),shape(data.get("interaction"))};d.states[i]=s;var fluid=make(Fluid.class);fluid.d=d;fluid.id=i;fluid.shape=shape(data.get("fluid_shape"));d.fluids[i]=new FluidState(fluid,new net.minecraft.world.level.block.state.properties.Property<?>[0],new Comparable<?>[0]);}
             d.rules=make(Rules.class);d.rules.d=d;BlockGetter world;if(f.get("server").getAsBoolean()){var w=make(ServerWorld.class);w.d=d;world=w;}else{world=(BlockGetter)Proxy.newProxyInstance(BlockGetter.class.getClassLoader(),new Class<?>[]{BlockGetter.class},(proxy,method,values)->{if(method.getName().equals("getBlockState"))return d.block((BlockPos)values[0]);if(method.getName().equals("getFluidState"))return d.fluid((BlockPos)values[0]);if(method.isDefault())return InvocationHandler.invokeDefault(proxy,method,values);throw new AssertionError(method);});}

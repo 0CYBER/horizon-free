@@ -49,7 +49,7 @@ def main():
     if args.prepare:lab.prepare()
     lock,jars,libraries=base.verify_artifacts()
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaWorldRayOracle.java'
-    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/world_ray_fixture.rs']
+    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/world_ray_fixture.rs',lab.ROOT/'crates/horizon-client/src/motion/fluids.rs',lab.ROOT/'crates/horizon-client/src/game/modding/native_entity_motion.rs']
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)
     def run(command,name):
@@ -66,6 +66,14 @@ def main():
     run([binary,'world_ray_fixture',build],'rust');references=[]
     for side,jar in jars.items():
         java(side,side,build);reference=build/f'{side}.txt';matched=base.compare(reference,build/'rust.txt')
+        pick=(build/f'{side}-pick.txt').read_text().splitlines()
+        for package,case,key,expected in [
+            ('horizon-client-lib','fluid_clip_matrix_matches_vanilla_modes_shapes_and_ties','HORIZON_FLUID_HITS',','.join(pick[1:])),
+            ('horizon-client','a_pick_ray_ends_a_distance_along_the_look','HORIZON_PICK_VECTOR',pick[0]),
+        ]:
+            with (build/f'{side}-{case}.log').open('w') as log:
+                subprocess.run(['cargo','test','-p',package,'--lib',case],cwd=lab.ROOT,check=True,
+                               env={**os.environ,key:expected},stdout=log,stderr=subprocess.STDOUT)
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} world-ray output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)

@@ -1274,12 +1274,21 @@ pub enum ClipBlock {
     Visual,
 }
 
-/// Fluid mode for a level ray. Only the listed modes are supported.
+/// Fluid mode for a level ray (`ClipContext.Fluid`).
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
 pub enum ClipFluid {
-    /// None.
+    /// Ignore all fluids (`ClipContext.Fluid.NONE`).
     None,
+    /// Match only source fluids (`FluidState.isSource`, `ClipContext.Fluid.SOURCE_ONLY`),
+    /// including waterlogged blocks.
+    SourceOnly,
+    /// Match any non-empty fluid (`!FluidState.isEmpty`, `ClipContext.Fluid.ANY`),
+    /// including waterlogged blocks.
+    Any,
+    /// Match fluids in the `minecraft:water` fluid tag (`FluidState.is(FluidTags.WATER)`,
+    /// `ClipContext.Fluid.WATER`), including tagged mod fluids and waterlogged blocks.
+    Water,
 }
 
 /// Result of a block ray, including the vanilla miss result.

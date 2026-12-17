@@ -1,0 +1,9 @@
+ids = [
+    "call:Backend::entity_pick_with_fluids",
+    "call:Backend::level_clip",
+    "call:Backend::level_clip_typed",
+    "handle:EntityRef::pick_with_fluids",
+    "type:ClipFluid",
+]
+why = "ClipFluid adds SourceOnly, Any, and Water for LevelRef::clip. EntityRef::pick_with_fluids supports optional fluid hits. Living entities pick with head yaw and signed finite distances are accepted."
+migrate = "Keep using EntityRef::pick for block-only picks, or use pick_with_fluids(host, distance, true) to include fluids."

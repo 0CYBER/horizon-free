@@ -617,9 +617,10 @@ pub trait LevelsBackend {
         pos: [i32; 3],
         kind: BlockShapeKind,
     ) -> Option<Vec<[f64; 6]>>;
-    /// Side: both. Clip a ray against collider, outline or visual shapes, without fluids, with an
-    /// empty collision context. A miss answers the miss hit; a stale level, a non-finite ray
-    /// or a ray entering an unloaded column answers None. Works on viewed client levels.
+    /// Side: both. Clip a ray against collider, outline or visual shapes and optional fluids,
+    /// with an empty collision context (`BlockGetter.clip`). A miss answers the miss hit;
+    /// a stale level, a non-finite ray or a ray entering an unloaded column answers None.
+    /// Works on viewed client levels.
     #[access(WorldOnly)]
     fn level_clip(
         &self,
@@ -629,10 +630,11 @@ pub trait LevelsBackend {
         blocks: ClipBlock,
         fluids: ClipFluid,
     ) -> Option<ClipHit>;
-    /// Side: both. Clip a ray against collider, outline or visual shapes, without fluids, under
-    /// `context`. Returns `Hit`, `Miss` (out-of-height cells in loaded columns read as air),
-    /// `Unloaded { at }` at the first unloaded column, or a `ClipError` if the level is stale,
-    /// coordinates are non-finite or shape evaluation fails. Works on viewed client levels.
+    /// Side: both. Clip a ray against collider, outline or visual shapes and optional fluids,
+    /// under `context` (`BlockGetter.clip`). Returns `Hit`, `Miss` (out-of-height cells in
+    /// loaded columns read as air), `Unloaded { at }` at the first unloaded column, or a
+    /// `ClipError` if the level is stale, coordinates are non-finite or shape evaluation fails.
+    /// Works on viewed client levels.
     #[access(WorldOnly)]
     fn level_clip_typed(
         &self,
