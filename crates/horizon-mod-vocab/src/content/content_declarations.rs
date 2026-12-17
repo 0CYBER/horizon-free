@@ -308,6 +308,10 @@ pub struct Block {
     /// Whether this block uses scaffolding-style collision (stand on top when above and not
     /// descending; climb up and descend through like vanilla scaffolding).
     pub scaffolding_collision: bool,
+    /// Whether its block entity publishes its outline and collision ([`crate::BlockEntityShapes`],
+    /// `BlockEntityRef::set_shapes`); the declared shapes stand until it does. A block entity type
+    /// must own the block, or the mod is refused at load.
+    pub shapes_from_block_entity: bool,
     /// Suspicious stew effects supplied by this block (`SuspiciousEffectHolder`), in list order.
     /// Used by brown mooshroom feeding, client interaction prediction, and creative inventory
     /// suspicious stew variants.
@@ -387,6 +391,7 @@ impl Default for Block {
             sign_text_glow: None,
             base_block: None,
             scaffolding_collision: false,
+            shapes_from_block_entity: false,
             suspicious_stew_effects: Vec::new(),
         }
     }

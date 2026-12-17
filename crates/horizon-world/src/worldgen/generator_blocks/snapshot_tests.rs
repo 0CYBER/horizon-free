@@ -23,7 +23,10 @@ fn a_snapshot_restores_the_tables_the_files_give() {
         "horizon-worldgen-blocks-snapshot-{}",
         std::process::id()
     ));
-    let fresh = super::super::read_tables(&dir, registry).unwrap();
+    let mut fresh = super::super::read_tables(&dir, registry).unwrap();
+    // A state taking its shapes from its block entity (a mod's: vanilla has none) decides the
+    // collision registry's facts as the files give them.
+    fresh.0.block_entity_shapes.insert(BlockStateId(1));
     assert!(
         read_from(&cache, &dir, registry).is_none(),
         "no snapshot yet"
@@ -60,6 +63,8 @@ fn a_snapshot_restores_the_tables_the_files_give() {
         assert_eq!(a.canonical_identities, b.canonical_identities);
         assert_eq!(a.contexts, b.contexts);
         assert_eq!(a.outline_edges, b.outline_edges);
+        assert_eq!(a.scaffolding_collision, b.scaffolding_collision);
+        assert_eq!(a.block_entity_shapes, b.block_entity_shapes);
     };
     same_collisions(&fresh.0, &restored.0);
     same_collisions(&fresh.2.cached.shapes, &restored.2.cached.shapes);

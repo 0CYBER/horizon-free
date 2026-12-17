@@ -94,6 +94,14 @@ impl RayWorld for LevelClipRays<'_, '_> {
         mode: RayBlockMode,
     ) -> Result<VoxelShape, ClipRayError> {
         if mode == RayBlockMode::Outline {
+            // What its block entity published for a `shapes_from_block_entity` block.
+            if self.scene.binding.has_block_entity_shapes(state)
+                && let Some(horizon_client::containers::BlockEntity::Mod(entity)) =
+                    self.scene.world.block_entities.get(&(p.x, p.y, p.z))
+                && let Some(published) = entity.shapes()
+            {
+                return Ok(published.outline_shape().clone());
+            }
             let facts = self.facts.get(state);
             let offset =
                 perspective::outline_offset(self.tables, state, p.x, p.z, facts.outline_offset);

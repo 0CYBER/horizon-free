@@ -402,6 +402,7 @@ impl Game<'_> {
         if let Some(scope) = &mut self.block_entity_tick_items {
             scope.open_transaction();
         }
+        self.tick_shapes_open_transaction();
         let (token, close_token) = (frame_token(), frame_token());
         if self.transactions.is_empty() {
             self.world.block_entities.defer_retirement();
@@ -507,6 +508,7 @@ impl Game<'_> {
         if let Some(scope) = &mut self.block_entity_tick_items {
             scope.close_transaction(commit);
         }
+        self.tick_shapes_close_transaction(commit);
         if let Some(key) = &mut self.block_entity_tick_key {
             key.unbalanced = self.transactions.len() != key.transaction_depth;
         }

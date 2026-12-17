@@ -68,8 +68,11 @@ impl Game<'_> {
                 }),
             self.block_entity_tick_items.take(),
         );
+        let parent_shapes = self.tick_shapes_begin(pos, state, &taken, placeholder_identity);
         let changed = self.api_block_entity_tick([pos.0, pos.1, pos.2], &mut taken, slots);
+        let unbalanced = self.block_entity_tick_key.is_some_and(|key| key.unbalanced);
         self.finish_tick_item_writeback(pos, taken, &items, parent, changed);
+        self.tick_shapes_end(parent_shapes, unbalanced);
     }
 
     /// Restore only this tick's original placeholder, with no tick-only effects.

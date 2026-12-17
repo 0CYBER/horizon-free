@@ -627,6 +627,24 @@ impl DynamicCollisionWorld for SceneCollisions<'_, '_> {
             progress: s.progress,
         }))
     }
+    /// The collision its block entity published (`BlockEntityShapes`); None: nothing published.
+    fn block_entity_collision_shape(
+        &mut self,
+        _: BlockStateId,
+        [x, y, z]: [i32; 3],
+    ) -> io::Result<Option<VoxelShape>> {
+        Ok(published_collision(self.world, [x, y, z]))
+    }
+}
+/// The collision boxes the mod block entity at `position` published for its block; None when
+/// there is none, or it published nothing (its block's declared shape stands).
+pub fn published_collision(world: &World, [x, y, z]: [i32; 3]) -> Option<VoxelShape> {
+    match world.block_entities.get(&(x, y, z)) {
+        Some(crate::containers::BlockEntity::Mod(entity)) => {
+            entity.shapes().map(|s| s.collision_shape().clone())
+        }
+        _ => None,
+    }
 }
 impl LiquidCollisionWorld for SceneCollisions<'_, '_> {
     type Error = io::Error;

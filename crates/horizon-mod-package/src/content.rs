@@ -669,6 +669,8 @@ struct BlockFile {
     #[serde(default)]
     scaffolding_collision: bool,
     #[serde(default)]
+    shapes_from_block_entity: bool,
+    #[serde(default)]
     suspicious_stew_effects: Vec<SuspiciousStewEffect>,
     #[serde(default = "yes")]
     item: bool,
@@ -769,6 +771,10 @@ pub struct Block {
     /// Whether this block uses scaffolding-style collision (stand on top, climb up, descend
     /// through like vanilla scaffolding).
     pub scaffolding_collision: bool,
+    /// Whether its block entity publishes its outline and collision (`BlockEntityShapes`, its
+    /// handle's `set_shapes`); the declared shapes stand until it does. Needs a block entity
+    /// type that owns the block. False when unset.
+    pub shapes_from_block_entity: bool,
     /// Suspicious stew effects supplied by this block (`SuspiciousEffectHolder`), in list order.
     pub suspicious_stew_effects: Vec<SuspiciousStewEffect>,
 }
@@ -1755,6 +1761,7 @@ impl Content {
                 sign_text_glow: file.sign_text_glow,
                 base_block: file.base_block,
                 scaffolding_collision: file.scaffolding_collision,
+                shapes_from_block_entity: file.shapes_from_block_entity,
                 suspicious_stew_effects: file.suspicious_stew_effects,
             };
             check_block(&block).map_err(|e| format!("{name}: {e}"))?;
@@ -3020,6 +3027,7 @@ capabilities = ["registries"]
                 sign_text_glow: None,
                 base_block: None,
                 scaffolding_collision: false,
+                shapes_from_block_entity: false,
                 suspicious_stew_effects: Vec::new(),
             }]
         );

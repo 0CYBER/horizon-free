@@ -1671,10 +1671,20 @@ impl ChunkEncoder {
         entity: &BlockEntity,
     ) -> Option<Tag> {
         match entity {
-            BlockEntity::Mod(m) => self
-                .mod_update_tag
-                .and_then(|tag| tag([pos.0, pos.1, pos.2], m))
-                .map(Tag::Compound),
+            BlockEntity::Mod(m) => {
+                let tag = self
+                    .mod_update_tag
+                    .and_then(|tag| tag([pos.0, pos.1, pos.2], m));
+                // The shapes it published for its block go beside the mod's tag.
+                match m.shapes_tag() {
+                    Some(shapes) => {
+                        let mut tag = tag.unwrap_or_default();
+                        tag.insert(crate::containers::SHAPES_KEY.into(), Tag::Compound(shapes));
+                        Some(Tag::Compound(tag))
+                    }
+                    None => tag.map(Tag::Compound),
+                }
+            }
             _ => entity_tag(entity, self.trial_active.contains(&state)),
         }
     }

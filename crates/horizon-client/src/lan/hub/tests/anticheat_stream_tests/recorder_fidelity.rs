@@ -64,7 +64,7 @@ fn turn(bench: &mut Bench) -> Option<Over> {
         };
         let run = |body: &mut PlayerMotion, keys, sprinting| {
             // Game::guest_replay's push out of a wall, read from the blocks before the tick.
-            body.nudge = closest_space_nudge(body, &*world, &fixture.facts);
+            body.nudge = closest_space_nudge(body, &*world, &fixture.facts, &fixture.collision);
             if body.nudge != [None; 2] {
                 NUDGED.set(NUDGED.get() + 1);
             }

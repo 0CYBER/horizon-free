@@ -119,6 +119,26 @@ pub trait BlockEntitiesBackendMut {
         data: Compound,
     ) -> Result<bool, BlockEntityError>;
     /// Side: server.
+    /// Publishes the outline and collision boxes of the block entity's block, a block whose
+    /// content declares `shapes_from_block_entity` (see [`BlockEntityShapes`] for the box rules).
+    /// The server's later queries read them at once, in the same tick; a client reads them when
+    /// the block entity's update reaches it. They are saved with the block entity, sent with it
+    /// to clients, and gone when it is removed or its block changes. `None` goes back to the
+    /// shapes the block declares, which also stand until the first publish. An entity the new
+    /// collision overlaps is not pushed out, as for a block appearing inside it. Ok(false) when
+    /// nothing changed; a change or a clear updates the neighbours at once. Inside a transaction
+    /// an abort puts the old shapes back quietly, as every storage restore here does: the
+    /// neighbours are not told again. From the block entity's own server tick, through a handle it
+    /// kept (it is out of the world for the call), the shapes land on it when the tick puts it
+    /// back, with the same effects then; an abort inside the tick undoes them, and a tick that
+    /// leaves a transaction open, or ends without the entity, publishes nothing.
+    #[access(WorldOnly)]
+    fn block_entity_set_shapes(
+        &mut self,
+        entity: BlockEntityRef,
+        shapes: Option<BlockEntityShapes>,
+    ) -> Result<bool, BlockEntityShapesError>;
+    /// Side: server.
     /// Replaces the saved payload, retaining identity and position metadata.
     /// Uses the same transactional load and client update path as `merge_data`.
     /// Ok(false) for unsupported data or no change; Stale for an invalidated handle.

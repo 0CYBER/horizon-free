@@ -2415,6 +2415,8 @@ struct Game<'a> {
     player_model: Option<Mob>,
     block_entity_tick_key: Option<block_entity_tick_items::Key>,
     block_entity_tick_items: Option<Box<block_entity_tick_items::Scope>>,
+    /// Shapes a block entity published from inside its own tick (`block_entity_tick_shapes`).
+    block_entity_tick_shapes: Option<Box<block_entity_tick_shapes::Scope>>,
     wasm_dispatch_failures: horizon_mod_runtime::dispatch_failures::DispatchFailures,
 }
 use horizon_gameplay::dim::Dim;
@@ -2652,6 +2654,7 @@ impl Game<'_> {
         player_context: bool,
     ) -> Vec<[f64; 6]> {
         self.outline_boxes_iter(
+            world,
             world.block(pos[0], pos[1], pos[2]),
             anims,
             pos,
@@ -2673,7 +2676,11 @@ impl Game<'_> {
         let facts = self.res.facts().get(state);
         let cached = self.collision.cached_shapes();
         let shape = cached.context_outline_shape(state, self.outline_context_kind());
-        let boxes: Cow<'_, [Aabb]> = if let Some(shape) = shape {
+        // A published outline is used as built, exactly where it was published: no offset.
+        let published = self.published_shapes(state, pos);
+        let boxes: Cow<'_, [Aabb]> = if let Some(published) = published {
+            Cow::Borrowed(published.outline_shape().boxes())
+        } else if let Some(shape) = shape {
             Cow::Borrowed(shape.boxes())
         } else if let Some(b) = self.context_outline(pos, state, true, &self.be_anims) {
             Cow::Owned(vec![Aabb::new(
@@ -2689,7 +2696,7 @@ impl Game<'_> {
                     .collect(),
             )
         };
-        let offset = if facts.outline_offset {
+        let offset = if facts.outline_offset && published.is_none() {
             self.pack
                 .context
                 .tables
@@ -2763,7 +2770,7 @@ impl Game<'_> {
     fn closest_space_nudge(&self) -> [Option<f64>; 2] {
         match self.player.as_ref() {
             Some(p) if !p.spectator && self.riding.is_none() => {
-                closest_space_nudge(p, &self.world, self.res.facts())
+                closest_space_nudge(p, &self.world, self.res.facts(), self.res.collision())
             }
             _ => [None; 2],
         }
@@ -8836,6 +8843,14 @@ impl Game<'_> {
                         [0.0; 3]
                     };
                     let p = h.pos.map(f64::from);
+                    if let Some(published) = self.published_shapes(state, h.pos) {
+                        return published
+                            .outline_shape()
+                            .edges()
+                            .iter()
+                            .map(|e| std::array::from_fn(|i| p[i % 3] + e[i]))
+                            .collect();
+                    }
                     if let Some(edges) = self
                         .collision
                         .cached_shapes()
@@ -11834,6 +11849,7 @@ impl<'a> Game<'a> {
             transactions: Default::default(),
             block_entity_tick_key: None,
             block_entity_tick_items: None,
+            block_entity_tick_shapes: None,
             wasm_dispatch_failures: horizon_mod_runtime::dispatch_failures::DispatchFailures,
             contents_changing: Vec::new(),
             mod_screen: None,

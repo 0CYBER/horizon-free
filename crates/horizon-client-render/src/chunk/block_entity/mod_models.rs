@@ -19,6 +19,11 @@ pub struct ModBlockEntity {
     pub(crate) numeric_id: Option<u32>,
     pub(crate) fields: ModBlockEntityFields,
     pub(crate) revision: ModRevision,
+    /// The shapes it published for its block (`BlockEntityShapes`); None: its block's declared
+    /// shapes. Saved and sent under [`super::SHAPES_KEY`], beside `fields.nbt`, never in it.
+    pub(crate) shapes: Option<std::sync::Arc<super::PublishedShapes>>,
+    /// Whether shapes were ever published here, so a clear is sent too. Not saved.
+    pub(crate) shapes_sent: bool,
 }
 /// What a `ModBlockEntity` can change: its saved compound without `id`,
 /// `x`, `y`, `z` and `Items`, its item slots
@@ -73,7 +78,41 @@ impl ModBlockEntity {
                 born: horizon_mod_runtime::block_entities::new_identity(),
                 changes: 0,
             },
+            shapes: None,
+            shapes_sent: false,
         }
+    }
+    /// The shapes it published for its block; None: the block's declared ones.
+    pub fn shapes(&self) -> Option<&super::PublishedShapes> {
+        self.shapes.as_deref()
+    }
+    /// [`Self::shapes`], shared.
+    pub fn shared_shapes(&self) -> Option<std::sync::Arc<super::PublishedShapes>> {
+        self.shapes.clone()
+    }
+    /// Publish `shapes` (None: back to the declared ones). False when they are the same.
+    pub fn set_shapes(&mut self, shapes: Option<std::sync::Arc<super::PublishedShapes>>) -> bool {
+        if self.shapes.as_deref() == shapes.as_deref() {
+            return false;
+        }
+        self.shapes_sent |= shapes.is_some();
+        self.shapes = shapes;
+        self.revision.changes += 1;
+        true
+    }
+    /// What goes to clients under [`super::SHAPES_KEY`]: the shapes, an empty compound once
+    /// they are cleared, None while none were ever published.
+    pub fn shapes_tag(&self) -> Option<Compound> {
+        match &self.shapes {
+            Some(shapes) => Some(shapes.to_tag()),
+            None => self.shapes_sent.then(Compound::new),
+        }
+    }
+    /// A client's copy takes what [`Self::shapes_tag`] sent: shapes, or an empty compound
+    /// (cleared). Shapes it can't read leave the declared ones.
+    pub fn receive_shapes_tag(&mut self, tag: &Compound) {
+        let shapes = super::PublishedShapes::from_tag(tag).map(std::sync::Arc::new);
+        self.set_shapes(shapes);
     }
     /// The block entity's immutable type id (`mymod:machine`).
     ///
@@ -138,12 +177,16 @@ impl Default for ModBlockEntity {
 }
 impl Clone for ModBlockEntity {
     fn clone(&self) -> Self {
-        Self::with_numeric_id(self.id.clone(), self.numeric_id, self.fields.clone())
+        let mut clone =
+            Self::with_numeric_id(self.id.clone(), self.numeric_id, self.fields.clone());
+        clone.shapes = self.shapes.clone();
+        clone.shapes_sent = self.shapes_sent;
+        clone
     }
 }
 impl PartialEq for ModBlockEntity {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.fields == other.fields
+        self.id == other.id && self.fields == other.fields && self.shapes == other.shapes
     }
 }
 impl std::fmt::Debug for ModBlockEntity {
@@ -151,6 +194,7 @@ impl std::fmt::Debug for ModBlockEntity {
         f.debug_struct("ModBlockEntity")
             .field("id", &self.id)
             .field("fields", &self.fields)
+            .field("shapes", &self.shapes)
             .finish()
     }
 }
@@ -169,6 +213,36 @@ impl std::ops::DerefMut for ModBlockEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_shapes_go_to_a_client_beside_the_data_and_a_clear_follows() {
+        let shapes = std::sync::Arc::new(
+            crate::chunk::block_entity::PublishedShapes::new(
+                vec![[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]],
+                vec![[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]],
+            )
+            .unwrap(),
+        );
+        let mut server = ModBlockEntity::new("test:panel".into(), Default::default());
+        let mut client = server.clone();
+        assert_eq!(server.shapes_tag(), None, "nothing published: nothing sent");
+        assert!(server.set_shapes(Some(shapes.clone())));
+        assert!(
+            !server.set_shapes(Some(shapes.clone())),
+            "the same again: no change"
+        );
+        client.receive_shapes_tag(&server.shapes_tag().unwrap());
+        assert_eq!(client.shapes(), Some(&*shapes));
+        assert!(server.set_shapes(None));
+        let cleared = server.shapes_tag().expect("a clear is sent too");
+        assert!(cleared.is_empty());
+        client.receive_shapes_tag(&cleared);
+        assert_eq!(
+            client.shapes(),
+            None,
+            "the client's copy is back to the declared shapes"
+        );
+    }
 
     #[test]
     fn a_mod_block_entitys_revision_moves_with_each_change_and_only_then() {

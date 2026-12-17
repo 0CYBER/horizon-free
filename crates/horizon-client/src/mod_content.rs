@@ -1537,6 +1537,18 @@ impl<'a> Plan<'a> {
                     Some(file) => format!("{file}: {}", decl.id),
                     None => decl.id.clone(),
                 };
+                // Its block entity publishes its shapes, so one must stand there: a block entity
+                // type's, or the one a block with a menu gets.
+                if decl.shapes_from_block_entity
+                    && !block_entity_factories.contains_key(decl.id.as_str())
+                    && decl.menu.is_none()
+                {
+                    return Err(format!(
+                        "{decl_label}: shapes_from_block_entity needs a block entity type that \
+                         owns the block"
+                    )
+                    .into());
+                }
                 for key in decl.state_properties.keys() {
                     if properties(default).is_some_and(|p| p.get(key).is_some()) {
                         return Err(format!(
@@ -2652,6 +2664,17 @@ impl<'a> Plan<'a> {
             }
             if !scaffolding.is_empty() {
                 root.insert("scaffolding_collision".into(), Tag::IntArray(scaffolding));
+            }
+            let mut published = Vec::new();
+            for block in &self.blocks {
+                if block.decl.shapes_from_block_entity {
+                    for offset in 0..block.order.len() {
+                        published.push((block.rename.first as usize + offset) as i32);
+                    }
+                }
+            }
+            if !published.is_empty() {
+                root.insert("block_entity_shapes".into(), Tag::IntArray(published));
             }
         }
         let Some(Tag::IntArray(mapping)) = root.get_mut(&JavaString::from("cached_shapes")) else {

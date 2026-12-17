@@ -25,7 +25,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HZWGBLK\0";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const FILE_NAME: &str = "worldgen-blocks-v2.bin";
 /// The files the tables are read from, under the bundle's `blocks/`.
 const SOURCES: [&str; 3] = [
@@ -61,6 +61,7 @@ struct Collision {
     contexts: Vec<(u32, [Option<u32>; 9])>,
     outline_edges: Vec<(u32, Vec<[f64; 6]>)>,
     scaffolding_collision: Vec<u32>,
+    block_entity_shapes: Vec<u32>,
 }
 
 /// A table's shape, with the identity `CachedCollisionRegistry::from_table` gave
@@ -187,6 +188,12 @@ impl Collision {
             .map(|state| state.0)
             .collect();
         scaffolding_collision.sort_unstable();
+        let mut block_entity_shapes: Vec<u32> = table
+            .block_entity_shapes
+            .iter()
+            .map(|state| state.0)
+            .collect();
+        block_entity_shapes.sort_unstable();
         Self {
             shapes,
             state_shapes: table.state_shapes.clone(),
@@ -195,6 +202,7 @@ impl Collision {
             contexts,
             outline_edges,
             scaffolding_collision,
+            block_entity_shapes,
         }
     }
 
@@ -246,6 +254,13 @@ impl Collision {
             }
             scaffolding_collision.insert(BlockStateId(state));
         }
+        let mut block_entity_shapes = std::collections::HashSet::new();
+        for state in self.block_entity_shapes {
+            if state as usize >= registry.len() {
+                return Err(invalid("block_entity_shapes state outside registry"));
+            }
+            block_entity_shapes.insert(BlockStateId(state));
+        }
         Ok(CachedCollisionRegistry {
             registry,
             shapes,
@@ -255,6 +270,7 @@ impl Collision {
             contexts,
             outline_edges,
             scaffolding_collision,
+            block_entity_shapes,
         })
     }
 }

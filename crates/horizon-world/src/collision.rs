@@ -67,6 +67,9 @@ pub struct CachedCollisionRegistry<'r> {
     pub(crate) contexts: HashMap<BlockStateId, [Option<usize>; 9]>,
     pub(crate) outline_edges: HashMap<usize, Vec<[f64; 6]>>,
     pub(crate) scaffolding_collision: std::collections::HashSet<BlockStateId>,
+    /// Declared mod states whose block takes its shapes from its block entity
+    /// (`shapes_from_block_entity`).
+    pub(crate) block_entity_shapes: std::collections::HashSet<BlockStateId>,
 }
 impl<'r> CachedCollisionRegistry<'r> {
     pub fn registry(&self) -> &'r BlockRegistry {
@@ -296,6 +299,18 @@ impl<'r> CachedCollisionRegistry<'r> {
                 scaffolding_collision.insert(BlockStateId(state as u32));
             }
         }
+        let mut block_entity_shapes = std::collections::HashSet::new();
+        if let Some(states) = tag.get("block_entity_shapes") {
+            let Tag::IntArray(states) = states else {
+                return Err(invalid("block_entity_shapes is not an int array"));
+            };
+            for &state in states {
+                if state < 0 || state as usize >= registry.len() {
+                    return Err(invalid("block_entity_shapes state outside registry"));
+                }
+                block_entity_shapes.insert(BlockStateId(state as u32));
+            }
+        }
         Ok(Self {
             registry,
             shapes,
@@ -305,7 +320,13 @@ impl<'r> CachedCollisionRegistry<'r> {
             contexts,
             outline_edges,
             scaffolding_collision,
+            block_entity_shapes,
         })
+    }
+    /// Whether `state` is a declared mod state whose block takes its shapes from its block
+    /// entity (`shapes_from_block_entity`).
+    pub fn has_block_entity_shapes(&self, state: BlockStateId) -> bool {
+        self.block_entity_shapes.contains(&state)
     }
     /// Whether `state` is a declared mod block using scaffolding-style collision.
     pub fn is_scaffolding_collision(&self, state: BlockStateId) -> bool {

@@ -387,3 +387,40 @@ fn a_code_declared_half_slab_resolves_to_block_unit_bounds() {
     }
     fs::remove_dir_all(base.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn a_block_taking_its_shapes_from_its_block_entity_needs_one_to_own_it() {
+    let base = base("published-shapes");
+    let flagged = |types: Vec<BlockEntityType>| {
+        let mut content = Content::declared("test");
+        content
+            .declare(
+                &[Block {
+                    id: "test:panel".into(),
+                    template: "minecraft:stone".into(),
+                    shapes_from_block_entity: true,
+                    ..Block::default()
+                }],
+                &[],
+            )
+            .unwrap();
+        content.block_entity_types = types;
+        [ContentMod {
+            id: "test".into(),
+            content,
+            jars: Vec::new(),
+        }]
+    };
+    let error = Plan::new(&base, &flagged(Vec::new()))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.ends_with(
+            "test:panel: shapes_from_block_entity needs a block entity type that owns the block"
+        ),
+        "{error}"
+    );
+    assert!(Plan::new(&base, &flagged(vec![kind("test:machine", &["test:panel"])])).is_ok());
+    let _ = fs::remove_dir_all(base);
+}

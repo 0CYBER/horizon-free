@@ -54,6 +54,18 @@ pub trait DynamicCollisionWorld: DynamicSupportWorld {
         &mut self,
         position: [i32; 3],
     ) -> Result<Option<ShulkerCollisionState>, Self::Error>;
+
+    /// The collision boxes the block entity at `position` published for its block
+    /// (`BlockEntityShapes`), asked only for the states
+    /// [`BlockCollisionRegistry::has_block_entity_shapes`] names. None: nothing published there,
+    /// so the declared shape stands. Worlds without such blocks keep the default.
+    fn block_entity_collision_shape(
+        &mut self,
+        _state: BlockStateId,
+        _position: [i32; 3],
+    ) -> Result<Option<VoxelShape>, Self::Error> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug)]
@@ -79,6 +91,8 @@ pub struct BlockCollisionRegistry<'r> {
     cached: Arc<CachedCollisionRegistry<'r>>,
     dynamic: HashMap<BlockStateId, DynamicSupport>,
     contextual: HashMap<BlockStateId, ContextualRule>,
+    /// Per state: 1 a shape reaching out of its cell, 2 a moving piston, 4 always empty, 8 a
+    /// context rule, 16 shapes from its block entity.
     scan_flags: Vec<u8>,
     /// Piston and piston-head states for moving-piston collision; None in
     /// registries without pistons.
@@ -123,15 +137,22 @@ impl<'r> BlockCollisionRegistry<'r> {
                     .into_iter()
                     .any(|axis| shape.min(axis) < 0.0 || shape.max(axis) > 1.0);
             }
+            // Shapes its block entity publishes: possibly anywhere, so never empty, a context
+            // rule, and reaching out of the cell.
+            let published = cached.has_block_entity_shapes(id);
+            large |= published;
             // No contextual rule and an empty cached shape: empty everywhere.
-            let empty = !declared_nonempty
+            let empty = !published
+                && !declared_nonempty
                 && !contextual.contains_key(&id)
                 && cached.cached_shape(id)?.is_some_and(VoxelShape::is_empty);
             scan_flags.push(
                 u8::from(large)
                     | (u8::from(state.name == "minecraft:moving_piston") << 1)
                     | (u8::from(empty) << 2)
-                    | (u8::from(contextual.contains_key(&id) || declared_collision) << 3),
+                    | (u8::from(contextual.contains_key(&id) || declared_collision || published)
+                        << 3)
+                    | (u8::from(published) << 4),
             );
             if cached.cached_shape(id)?.is_none()
                 && let Some(rule) =
@@ -151,6 +172,31 @@ impl<'r> BlockCollisionRegistry<'r> {
     }
     pub fn registry(&self) -> &'r BlockRegistry {
         self.cached.registry()
+    }
+    /// Whether `state`'s block takes its shapes from its block entity
+    /// (`shapes_from_block_entity`, `DynamicCollisionWorld::block_entity_collision_shape`). Those
+    /// states read the published boxes before their declared shape, never count as always
+    /// empty, have a context rule (so shortcuts that trust a state's cached shape, such as
+    /// full-cube floors, leave them to the scan) and reach out of their cell: a published box may
+    /// lie in a neighbouring cell, and a scan finds it there, one block out, as vanilla's does.
+    pub fn has_block_entity_shapes(&self, state: BlockStateId) -> bool {
+        self.scan_flags
+            .get(state.0 as usize)
+            .is_some_and(|flags| flags & 16 != 0)
+    }
+    /// The published collision for such a state; None: not one, or nothing published.
+    fn published_shape<W: DynamicCollisionWorld>(
+        &self,
+        world: &mut W,
+        state: BlockStateId,
+        position: [i32; 3],
+    ) -> Result<Option<VoxelShape>, CollisionQueryError<W::Error>> {
+        if !self.has_block_entity_shapes(state) {
+            return Ok(None);
+        }
+        world
+            .block_entity_collision_shape(state, position)
+            .map_err(CollisionQueryError::Context)
     }
     /// The piston states behind `PistonMovingBlockEntity.getCollisionShape`.
     pub fn pistons(&self) -> Option<&PistonBlockBindings<'r>> {
@@ -191,8 +237,11 @@ impl<'r> BlockCollisionRegistry<'r> {
     /// empty-context shape depends only on the state: the stable shape for scaffolding, empty for
     /// powder snow and liquids, and the cached shape when present. `None` for states whose shape
     /// depends on position or a block entity (bamboo, pointed dripstone, shulker boxes, moving
-    /// pistons).
+    /// pistons, and blocks whose shapes come from their block entity).
     pub fn empty_context_shape(&self, state: BlockStateId) -> io::Result<Option<VoxelShape>> {
+        if self.has_block_entity_shapes(state) {
+            return Ok(None);
+        }
         if let Some(rule) = self.contextual.get(&state) {
             match rule {
                 ContextualRule::Scaffolding(_) => {
@@ -218,6 +267,9 @@ impl<'r> BlockCollisionRegistry<'r> {
         state: BlockStateId,
         position: [i32; 3],
     ) -> Result<VoxelShape, CollisionQueryError<W::Error>> {
+        if let Some(shape) = self.published_shape(world, state, position)? {
+            return Ok(shape);
+        }
         if let Some(shape) = self
             .cached
             .cached_shape(state)
@@ -248,6 +300,10 @@ impl<'r> BlockCollisionRegistry<'r> {
             + LiquidCollisionWorld<Error = E>
             + PowderSnowWorld<Error = E>,
     {
+        let at = [position.x, position.y, position.z];
+        if let Some(shape) = self.published_shape(world, state, at)? {
+            return Ok(shape);
+        }
         // Most states have no contextual rule: their flag spares the lookup.
         let contextual = self
             .scan_flags
