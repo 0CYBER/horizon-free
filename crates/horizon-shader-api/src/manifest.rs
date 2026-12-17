@@ -594,6 +594,10 @@ pub struct Stage {
     /// 0.2, a compute pass only: the `[[resource]]` names it writes.
     #[serde(default)]
     pub writes: Vec<String>,
+    /// 0.2, a `[[post]]` or `[[before_world]]` entry only: the option that must not be 0 for the
+    /// pass to run.
+    #[serde(default)]
+    pub option: Option<String>,
 }
 
 /// The scales a post pass may draw at.
@@ -1049,6 +1053,20 @@ impl Manifest {
                 "`scale` and `output` are keys of [[post]] only (and `scale` of [sky])".into(),
             ));
         }
+        if raw
+            .sky
+            .iter()
+            .chain(&raw.material)
+            .chain(&raw.vertex)
+            .chain(&raw.weather)
+            .chain(&raw.tonemap)
+            .chain(&raw.entity)
+            .any(|s| s.option.is_some())
+        {
+            return Err(err(
+                "`option` is a key of [[post]], [[before_world]] and [[resource]] only".into(),
+            ));
+        }
         // `[sky] scale`: the sky is drawn at that share of the world's size and stretched over it.
         if let Some(scale) = raw.sky.as_ref().and_then(|s| s.scale)
             && !POST_SCALES.contains(&scale)
@@ -1196,6 +1214,37 @@ impl Manifest {
                 return Err(err(format!("option {id:?} is declared twice")));
             }
             options.push(option);
+        }
+        // `option` names a declared option; the last `[[post]]` entry always draws the picture.
+        let declared = |id: &str| options.iter().any(|o| o.id == id);
+        for (i, p) in raw.post.iter().enumerate() {
+            let Some(id) = &p.option else { continue };
+            if !declared(id) {
+                return Err(err(format!("{}: option: `{id}` is no option", p.file)));
+            }
+            if i + 1 == raw.post.len() {
+                return Err(err(format!(
+                    "{}: the last [[post]] pass draws the picture: no `option`",
+                    p.file
+                )));
+            }
+        }
+        for p in &kept.before_world {
+            if let Some(id) = &p.option
+                && !declared(id)
+            {
+                return Err(err(format!("{}: option: `{id}` is no option", p.file)));
+            }
+        }
+        for r in &kept.resources {
+            if let Some(id) = &r.option
+                && !declared(id)
+            {
+                return Err(err(format!(
+                    "resource {:?}: option: `{id}` is no option",
+                    r.name
+                )));
+            }
         }
         // `RayHit` has a surface's tags and material id, as `MaterialInput` does.
         if !raw.tags.is_empty() && raw.material.is_none() && traced.is_none() {

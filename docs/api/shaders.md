@@ -99,6 +99,7 @@ file = "post/grade.wgsl"
 name = "Colour grade"      # optional: the GPU time overlay's label
 output = "bloom"           # optional, not on the last pass: writes this target, read by name in later passes
 scale = 0.5                # optional, with output: 1, 0.5 or 0.25 of the world's size
+option = "bloom_on"          # optional, not on the last pass: runs only while this option is not 0
 
 [[options]]                # 64 at most; `id` is the WGSL `override` it sets
 id = "saturation"
@@ -240,6 +241,12 @@ keeps drawing. What a pack works with:
   it in `frame.jitter` and `frame.previous_jitter`, for a temporal pass of the pack's own; Horizon adds no resolve,
   history or upscaling for it. Under a pack the renderer resolves it changes nothing
   ([reference](shaders-reference-0.2.md#frame-jitter)).
+- **`option = "<option>"`**: on `[[post]]`, `[[before_world]]` and `[[resource]]` entries, the entry runs only while
+  that option is not 0 (a bool on, a number other than 0). The option does not need a WGSL `override`, and the last
+  `[[post]]` entry cannot have one. A raster post pass left out is omitted from the chain and its `output` stays
+  zeroed. A disabled compute or `[[before_world]]` pass creates no pipeline, and a disabled resource has no GPU
+  allocation. Passes that read, write or use a gated resource as their output must use the same option. Changing
+  the option rebuilds the pack.
 - **`[frame] fog`**: `"engine"` (the default) or `"pack"`, which fogs what its stages draw itself. Under `"pack"`
   Horizon skips its fog on what `material` and `entity` return, and every stage gets `vanilla_fog(position)`,
   vanilla's fog at a point, with the frame's two fog distances it reads (`fog_environment`, `fog_render`), so a pack
@@ -330,6 +337,11 @@ An overlay showing what each pass draws (F3 already shows what each costs).
   `[[entity_materials]]` ids of the items in the main hand (x) and off hand (y), 1..65535, from
   the pack's first entry whose `items` name them; 0 where a hand is empty or no entry names its
   item. Only a pack whose files name `held_item` has the field (#21385).
+- 2026-12-14: API 0.2 (addition, experimental): `option = "<option>"` on `[[post]]`, `[[before_world]]` and `[[resource]]`
+  entries skips the entry at build time while the option is 0: a raster post pass is left out of the chain (its
+  `output` stays zeroed), compute and before-world passes create no pipeline, and disabled resources have no GPU
+  allocation. Passes using a gated resource must use the same option. The option needs no `override`, and the last
+  `[[post]]` entry cannot be conditional (#21394).
 - 2026-12-14: API 0.2 (addition, experimental): `Frame` gets the player's state for screen effects (#21389):
   `health`, `food`, `air`, `armor` (0..1, -1 in creative and spectator), `max_health` (-1 in creative and
   spectator), `mood` (cave mood, 0..1), and the `u32` flags `is_hurt`, `is_burning`, `is_sneaking`,

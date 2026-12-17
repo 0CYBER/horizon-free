@@ -8,12 +8,14 @@
 use horizon_shader_api::check::{CheckedStage, Report};
 use horizon_shader_api::kept::{self, Dispatch, Format, Keep, Kept, Shape};
 use horizon_shader_api::stages::{GROUP, KeptAccess, KeptBinding, kept_bindings};
-use horizon_shader_api::{Manifest, StageKind};
+use horizon_shader_api::{Manifest, Stage, StageKind};
 
+use super::super::native_pack::option_on;
 use super::{NativePost, Writes};
 
 /// One resource: a buffer, or a texture's two versions, which swap each frame.
 pub(super) enum Held {
+    Inactive,
     Buffer(wgpu::Buffer),
     Pair([wgpu::TextureView; 2]),
 }
@@ -128,6 +130,7 @@ impl KeptStore {
         self.worlds.clear();
         for held in self.held.drain(..) {
             match held {
+                Held::Inactive => (),
                 Held::Buffer(buffer) => buffer.destroy(),
                 Held::Pair(views) => views.iter().for_each(|v| v.texture().destroy()),
             }
@@ -197,6 +200,7 @@ impl KeptStore {
                 continue;
             }
             match held {
+                Held::Inactive => (),
                 Held::Buffer(buffer) => encoder.clear_buffer(buffer, 0, None),
                 // `CLEAR_TEXTURE` is optional: a render pass clears.
                 Held::Pair(views) => {
@@ -238,6 +242,25 @@ fn before_world_binds(e: &wgpu::BindGroupLayoutEntry) -> bool {
         || (TEXTURE_BINDING..POST_TARGET_BINDING).contains(&e.binding)
 }
 
+/// Match checked stages to their declarations in order within each kind. A file may
+/// appear more than once with different options. Use the same selection for the
+/// frame's inputs and the pipelines that consume them.
+pub(in crate::gfx) fn active_stage<'a>(
+    manifest: &'a Manifest,
+    constants: &'a [(String, f64)],
+) -> impl FnMut(&CheckedStage) -> bool + 'a {
+    let mut ordinary = manifest.post.iter().filter(|p| !p.compute);
+    let mut computes = manifest.post.iter().filter(|p| p.compute);
+    let mut before = manifest.kept.before_world.iter();
+    let enabled = move |p: &Stage| option_on(constants, p.option.as_ref());
+    move |stage| match stage.kind {
+        StageKind::Post => ordinary.next().is_some_and(enabled),
+        StageKind::Compute => computes.next().is_some_and(enabled),
+        StageKind::BeforeWorld => before.next().is_some_and(enabled),
+        _ => true,
+    }
+}
+
 /// The kept resources and compute passes of the post chain `stages` (the `[[post]]` entries of
 /// `manifest`, in order, then its `[[before_world]]` ones), and its ordinary passes: each pass's
 /// layouts hold the group's `shared` entries (a `[[before_world]]` pass's of them, as
@@ -247,17 +270,23 @@ fn before_world_binds(e: &wgpu::BindGroupLayoutEntry) -> bool {
 pub(super) fn chain_cancellable(
     device: &wgpu::Device,
     manifest: &Manifest,
-    stages: Vec<CheckedStage>,
+    mut stages: Vec<CheckedStage>,
     shared: &[wgpu::BindGroupLayoutEntry],
     constants: &[(String, f64)],
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(Vec<CheckedStage>, Option<KeptStore>), super::super::native_pack::BuildError> {
     use super::super::native_pack::BuildError;
     use std::sync::atomic::Ordering;
+    let mut active = with_switched(manifest, constants);
+    stages.retain(active_stage(manifest, constants));
+    let enabled = |p: &Stage| option_on(constants, p.option.as_ref());
+    active.post.retain(enabled);
+    active.kept.before_world.retain(enabled);
+    let manifest = &active;
     let kept = &manifest.kept;
-    let computing = |s: &CheckedStage| s.kind != StageKind::Post;
     if kept.resources.is_empty() {
-        return Ok((stages.into_iter().filter(|s| !computing(s)).collect(), None));
+        let (ordinary, _) = split_stages(stages);
+        return Ok((ordinary, None));
     }
     if cancel.load(Ordering::Relaxed) {
         return Err(BuildError::Cancelled);
@@ -265,7 +294,7 @@ pub(super) fn chain_cancellable(
     if let Some(why) = unmet(device, manifest, &stages, shared) {
         return Err(BuildError::Refused(why));
     }
-    let (computes, ordinary): (Vec<_>, Vec<_>) = stages.into_iter().partition(computing);
+    let (ordinary, computes) = split_stages(stages);
     let mut store = KeptStore::declared(kept, [1, 1]);
     // The ordinary passes' layouts first, so a pass's index is its index in the chain.
     let (plain, compute): (Vec<_>, Vec<_>) = manifest.post.iter().partition(|p| !p.compute);
@@ -311,8 +340,12 @@ pub(super) fn chain_cancellable(
         (computes.into_iter()).partition(|s| s.kind == StageKind::BeforeWorld);
     let mut at = 0;
     let post = (manifest.post.iter()).filter_map(|entry| {
-        at += usize::from(!entry.compute);
-        entry.compute.then_some((entry, Some(at)))
+        if entry.compute {
+            Some((entry, Some(at)))
+        } else {
+            at += 1;
+            None
+        }
     });
     let world = kept.before_world.iter().map(|entry| (entry, None));
     let (mut computes, mut worlds) = (computes.into_iter(), worlds.into_iter());
@@ -440,16 +473,38 @@ fn record(
 }
 
 /// Where each ordinary `[[post]]` entry's `output` draws: one of the pack's `targets`
-/// (`Manifest::post_targets`), a kept texture, or nowhere of its own (the chain).
-pub(super) fn outputs(manifest: &Manifest, targets: &[(&str, f32)]) -> Vec<Option<Writes>> {
+/// (`Manifest::post_targets`), a kept texture, or nowhere of its own (the chain). Ordinary
+/// passes whose `option` option is off are left out, as their outputs stay zeroed.
+pub(super) fn outputs(
+    manifest: &Manifest,
+    targets: &[(&str, f32)],
+    constants: &[(String, f64)],
+) -> Vec<Option<Writes>> {
     let kept = |name| (manifest.kept.resources.iter()).position(|r| r.name == name);
-    (manifest.post.iter().filter(|p| !p.compute))
-        .map(|p| {
-            let name = p.output.as_deref()?;
-            let target = targets.iter().position(|t| t.0 == name).map(Writes::Target);
-            target.or_else(|| kept(name).map(Writes::Kept))
-        })
-        .collect()
+    (manifest
+        .post
+        .iter()
+        .filter(|p| !p.compute && option_on(constants, p.option.as_ref())))
+    .map(|p| {
+        let name = p.output.as_deref()?;
+        let target = targets.iter().position(|t| t.0 == name).map(Writes::Target);
+        target.or_else(|| kept(name).map(Writes::Kept))
+    })
+    .collect()
+}
+
+/// The ordinary post passes, then the compute and before-world passes.
+fn split_stages(stages: Vec<CheckedStage>) -> (Vec<CheckedStage>, Vec<CheckedStage>) {
+    stages.into_iter().partition(|s| s.kind == StageKind::Post)
+}
+
+/// Keep disabled resource slots so checked shaders retain their original binding numbers.
+fn with_switched(manifest: &Manifest, constants: &[(String, f64)]) -> Manifest {
+    let mut out = manifest.clone();
+    for r in &mut out.kept.resources {
+        r.shape = kept::switched(r, option_on(constants, r.option.as_ref()));
+    }
+    out
 }
 
 /// The format a pass that `writes` off the screen draws in: a kept texture's own, else the
@@ -493,6 +548,7 @@ fn bound<'a>(
         .map(|b| wgpu::BindGroupEntry {
             binding: b.binding,
             resource: match (&k.held[b.resource], b.access) {
+                (Held::Inactive, _) => unreachable!("active pass cannot bind a disabled resource"),
                 (Held::Buffer(buffer), _) => buffer.as_entire_binding(),
                 (Held::Pair(v), KeptAccess::Previous) => {
                     wgpu::BindingResource::TextureView(&v[1 - parity])
@@ -878,7 +934,35 @@ impl Signature {
             return None;
         }
         let mut hasher = std::hash::DefaultHasher::new();
-        format!("{kept:?}").hash(&mut hasher);
+        let mut declaration = report.manifest.kept.clone();
+        for r in &mut declaration.resources {
+            r.shape =
+                horizon_shader_api::kept::switched(r, option_on(constants, r.option.as_ref()));
+        }
+        format!("{declaration:?}").hash(&mut hasher);
+        // Which conditional entries run is part of the declaration too: toggling a `option` option
+        // changes the chain and compute dispatches, so it must not carry the old passes over.
+        let whens = report
+            .manifest
+            .post
+            .iter()
+            .chain(&report.manifest.kept.before_world)
+            .filter_map(|s| s.option.as_deref())
+            .chain(
+                report
+                    .manifest
+                    .kept
+                    .resources
+                    .iter()
+                    .filter_map(|r| r.option.as_deref()),
+            );
+        for id in whens {
+            let value = constants
+                .iter()
+                .find(|(k, _)| k == id)
+                .map_or(1.0, |(_, v)| *v);
+            (id, value.to_bits()).hash(&mut hasher);
+        }
         for s in &report.stages {
             (format!("{:?}", s.kind), &s.file, &s.source, &s.scene_source).hash(&mut hasher);
         }
@@ -1048,6 +1132,7 @@ fn make(device: &wgpu::Device, name: &str, shape: Shape, size: [u32; 2]) -> Held
         })
     };
     match shape {
+        Shape::Buffer { bytes: 0, .. } => Held::Inactive,
         Shape::Buffer { bytes, .. } => {
             Held::Buffer(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(name),

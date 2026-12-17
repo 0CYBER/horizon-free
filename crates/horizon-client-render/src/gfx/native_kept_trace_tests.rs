@@ -205,12 +205,18 @@ fn pack_with(
         sprite_views: &scene.sprites,
         ..crate::gfx::native_pack::tests::terrain_shape(&globals, &empty)
     };
+    let constants: Vec<_> = report
+        .manifest
+        .options
+        .iter()
+        .map(|o| (o.id.clone(), o.kind.default_constant()))
+        .collect();
     let (mut pack, _) = NativePack::new(
         device,
         queue,
         &terrain,
         report,
-        &[],
+        &constants,
         (Default::default(), sources),
     )
     .unwrap();
@@ -348,6 +354,29 @@ fn traces(manifest: &str, files: &[(&str, &str)], shown: impl Fn(Option<f32>) ->
     }
     let error = pollster::block_on(scope.pop());
     assert!(error.is_none(), "{error:?}");
+}
+
+#[test]
+fn a_disabled_raster_pass_leaves_the_active_traced_module_in_order() {
+    let manifest = "[ray_tracing]\n\
+                    [[options]]\nid = \"extra\"\nname = \"Extra\"\ntype = \"bool\"\ndefault = false\n\
+                    [[resource]]\nname = \"unused_data\"\nbuffer = 16\nelement = \"f32\"\nkeep = \"view\"\noption = \"extra\"\n\
+                    [[resource]]\nname = \"active_data\"\nbuffer = 16\nelement = \"f32\"\nkeep = \"view\"\n\
+                    [[post]]\nfile = \"extra.wgsl\"\noption = \"extra\"\nreads = [\"unused_data\"]\n\
+                    [[post]]\nfile = \"last.wgsl\"\nreads = [\"active_data\"]\n";
+    let extra = "fn post(input: PostInput) -> vec4<f32> {
+        return vec4<f32>(unused_data[0], 0.0, 1.0, 1.0);
+    }";
+    let last = "fn post(input: PostInput) -> vec4<f32> {
+        let d = trace(vec3<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), 8.0).distance;
+        return vec4<f32>(select(0.25, d / 8.0, d >= 0.0) + active_data[0],
+                         f32(frame.has_ray_tracing), 0.0, 1.0);
+    }";
+    traces(
+        manifest,
+        &[("extra.wgsl", extra), ("last.wgsl", last)],
+        hit_shown,
+    );
 }
 
 /// A compute `[[post]]` pass traces the scene and writes the hit's distance into a kept buffer

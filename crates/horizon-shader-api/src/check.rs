@@ -90,8 +90,8 @@ pub struct CheckedStage {
 }
 
 impl CheckedStage {
-    /// Whether the stage against the scene reads the entity layer too: its pack's files name
-    /// `RAY_ENTITY` (`names_ray_entity`), so the renderer binds the layer for it.
+    /// Whether the stage against the scene binds the entity layer. Terrain-only
+    /// passes can share the pack's `RayHit` type without those bindings.
     pub fn traces_entities(&self) -> bool {
         self.scene.as_ref().is_some_and(|module| {
             module.global_variables.iter().any(|(_, g)| {
@@ -500,8 +500,8 @@ fn decode_png_within(
 }
 
 /// Checks every stage of `pack`, and that each option is an `override` of
-/// its type in some stage, or one `[shadow]` sizes its map by. Returns every problem
-/// found, not just the first.
+/// its type in some stage, or is read by a manifest key that does not require a WGSL override.
+/// Returns every problem found.
 pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
     let m = &pack.manifest;
     let stages = m
@@ -534,10 +534,8 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
             Err(p) => problems.extend(p),
         }
     }
-    // The options the shadow map's size and entities, the sun's tilt and the moon's orbit follow
-    // need no `override`: the frame has the size, the directions and the moon, and the engine
-    // draws the entities or not.
-    let sizes: Vec<&String> = m
+    // These options are consumed by the renderer, so they need no WGSL override.
+    let renderer_options: Vec<&String> = m
         .shadow
         .iter()
         .flat_map(|s| {
@@ -547,9 +545,16 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
         })
         .chain(m.sky.iter().flat_map(|s| &s.moon_period_option))
         .chain(m.sky.iter().flat_map(|s| &s.sun_path_rotation_option))
+        .chain(m.post.iter().filter_map(|s| s.option.as_ref()))
+        .chain(m.kept.before_world.iter().filter_map(|s| s.option.as_ref()))
+        .chain(m.kept.resources.iter().filter_map(|r| r.option.as_ref()))
         .collect();
     if problems.is_empty() {
-        for option in m.options.iter().filter(|o| !sizes.contains(&&o.id)) {
+        for option in m
+            .options
+            .iter()
+            .filter(|o| !renderer_options.contains(&&o.id))
+        {
             let used = checked.iter().any(|c| {
                 c.module
                     .overrides

@@ -1368,7 +1368,7 @@ impl NativePost {
         use super::native_pack::BuildError;
         use std::sync::atomic::Ordering;
         let targets = manifest.post_targets();
-        let plan = plan(&kept::outputs(manifest, &targets));
+        let plan = plan(&kept::outputs(manifest, &targets, constants));
         let float = wgpu::TextureSampleType::Float { filterable: true };
         let mut entries = vec![
             frame_entry(wgpu::ShaderStages::FRAGMENT),

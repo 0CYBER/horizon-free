@@ -127,7 +127,7 @@ impl Metadata {
 }
 
 /// Whether the option `id` (a bool, or a number above 0) is on, or there is none to ask.
-fn option_on(constants: &[(String, f64)], id: Option<&String>) -> bool {
+pub(super) fn option_on(constants: &[(String, f64)], id: Option<&String>) -> bool {
     id.is_none_or(|id| {
         constants
             .iter()
@@ -136,33 +136,47 @@ fn option_on(constants: &[(String, f64)], id: Option<&String>) -> bool {
     })
 }
 
-/// Whether a stage of the pack reads the world before translucent terrain (`opaque_depth`,
-/// `opaque_color`), including reads through functions called by a stage.
-fn reads_opaque(stages: &[CheckedStage], post_opaque: bool) -> bool {
-    let reads = |s: &CheckedStage, function: naga::Handle<naga::Function>| {
+/// Whether this stage reads the world before translucent terrain, including
+/// reads through functions called by the stage.
+fn reads_opaque(s: &CheckedStage) -> bool {
+    let reads = |function: naga::Handle<naga::Function>| {
         s.module
             .global_variables
             .iter()
             .filter(|(_, g)| matches!(g.name.as_deref(), Some("opaque_depth" | "opaque_color")))
             .any(|(global, _)| !s.info[function][global].is_empty())
     };
-    stages
+    s.module
+        .functions
         .iter()
-        .filter(|s| {
-            s.kind == StageKind::Material
-                || (post_opaque && matches!(s.kind, StageKind::Post | StageKind::Compute))
+        .filter(|(_, f)| {
+            f.name.as_deref() == Some(s.kind.function())
+                || (s.kind == StageKind::Material && f.name.as_deref() == Some("displacement"))
         })
-        .any(|s| {
-            s.module
-                .functions
-                .iter()
-                .filter(|(_, f)| {
-                    f.name.as_deref() == Some(s.kind.function())
-                        || (s.kind == StageKind::Material
-                            && f.name.as_deref() == Some("displacement"))
-                })
-                .any(|(function, _)| reads(s, function))
-        })
+        .any(|(function, _)| reads(function))
+}
+
+/// Opaque copies and the post chain's ray entity layer are needed only for
+/// active readers. Material and entity ray pipelines have their own scene shapes.
+fn frame_inputs(report: &Report, constants: &[(String, f64)]) -> (bool, bool) {
+    let mut active = super::native_post::kept::active_stage(&report.manifest, constants);
+    let mut opaque = false;
+    let mut entities = false;
+    for stage in report.stages.iter().filter(|s| active(s)) {
+        if stage.kind == StageKind::Material
+            || (report.manifest.post_opaque
+                && matches!(stage.kind, StageKind::Post | StageKind::Compute))
+        {
+            opaque |= reads_opaque(stage);
+        }
+        if matches!(
+            stage.kind,
+            StageKind::Post | StageKind::Compute | StageKind::BeforeWorld
+        ) {
+            entities |= stage.traces_entities();
+        }
+    }
+    (opaque, entities)
 }
 
 /// `[displacement]`'s cells: the value of its `cells_option`, if any.
@@ -554,7 +568,8 @@ impl NativePack {
             .find(|s| s.kind == StageKind::Material)
             .is_some_and(|s| s.reads("reflection"))
             && option_on(constants, option);
-        frame.reads_opaque = reads_opaque(&report.stages, report.manifest.post_opaque);
+        let (opaque, entities) = frame_inputs(&report, constants);
+        frame.reads_opaque = opaque;
         let fog = report.material_fog;
         let coverage = report.manifest.material_coverage;
         let keeps = |key: fn(&horizon_shader_api::Stage) -> Option<bool>| {
@@ -661,13 +676,12 @@ impl NativePack {
         check_cancelled(cancel)?;
         // The decode and the tonemap run without a chain too.
         let tonemap = others.iter().find(|s| s.kind == StageKind::Tonemap);
-        // A `[ray_tracing]` pack's post passes as the check built them against the scene; its
-        // compute passes keep theirs (`ComputePass::scene`). Whether any of them, compute and
-        // before-world passes included, reads the entity layer.
-        let entities = post.iter().any(CheckedStage::traces_entities);
         // The light sources, once for the pack: each pass that reads them binds them.
         let lights = frame.ray_lights.as_ref().map(|l| l.buffer.clone());
+        // Raster passes hand off their scene modules here. Compute passes keep theirs.
+        let mut active = super::native_post::kept::active_stage(&report.manifest, constants);
         let scenes: Vec<(String, naga::Module)> = (post.iter_mut())
+            .filter(|s| active(s))
             .filter(|s| s.kind == StageKind::Post)
             .filter_map(|s| Some((s.label.clone(), s.scene.take()?)))
             .collect();
@@ -974,7 +988,7 @@ fn turned<'a>(turn: Mat4, bodies: &'a [Vertex], scratch: &'a mut Vec<Vertex>) ->
 #[cfg(test)]
 pub(in crate::gfx) mod tests {
     use super::{
-        Capabilities, NativePack, TerrainShape, chosen_shadow, reads_opaque, sky_turn, turned,
+        Capabilities, NativePack, TerrainShape, chosen_shadow, frame_inputs, sky_turn, turned,
     };
     use horizon_shader_api::manifest::{OptionKind, PackOption, Shadow};
 
@@ -1007,10 +1021,7 @@ file = \"material.wgsl\"
             let files = [(MANIFEST, manifest), ("material.wgsl", text.as_str())]
                 .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
                 .into();
-            reads_opaque(
-                &check(&Pack::from_files(files).unwrap()).unwrap().stages,
-                false,
-            )
+            frame_inputs(&check(&Pack::from_files(files).unwrap()).unwrap(), &[]).0
         };
         let plain = "return Surface(input.albedo);";
         let flat = "return 0.0;";
@@ -1037,13 +1048,93 @@ file = \"material.wgsl\"
             let files = [(MANIFEST, manifest), ("post.wgsl", &shader)]
                 .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
                 .into();
-            reads_opaque(
-                &check(&Pack::from_files(files).unwrap()).unwrap().stages,
-                true,
-            )
+            frame_inputs(&check(&Pack::from_files(files).unwrap()).unwrap(), &[]).0
         };
         assert!(!post_reads("return input.color;"));
         assert!(post_reads("return vec4<f32>(behind());"));
+    }
+
+    #[test]
+    fn disabled_passes_need_neither_opaque_copies_nor_the_ray_entity_layer() {
+        use horizon_shader_api::{MANIFEST, Pack, check};
+
+        let manifest = r#"
+schema = 1
+id = "t"
+name = "T"
+version = "1"
+api = "0.2"
+post_opaque = true
+[ray_tracing]
+[[options]]
+id = "capture"
+name = "Capture"
+type = "bool"
+default = false
+[[options]]
+id = "prepare"
+name = "Prepare"
+type = "bool"
+default = false
+[[options]]
+id = "both"
+name = "Both"
+type = "bool"
+default = false
+[[resource]]
+name = "hits"
+buffer = 16
+element = "f32"
+keep = "view"
+[[before_world]]
+file = "prepare.wgsl"
+option = "prepare"
+dispatch = [1, 1, 1]
+workgroup = [1, 1, 1]
+writes = ["hits"]
+[[post]]
+file = "both.wgsl"
+option = "both"
+compute = true
+dispatch = [1, 1, 1]
+workgroup = [1, 1, 1]
+writes = ["hits"]
+[[post]]
+file = "capture.wgsl"
+option = "capture"
+[[post]]
+file = "last.wgsl"
+reads = ["hits"]
+"#;
+        let files = [
+            (MANIFEST, manifest),
+            ("prepare.wgsl", "fn compute(input: ComputeInput) {
+                hits[0] = trace_layers(vec3<f32>(0.0), frame.sun_direction, 8.0, RAY_ENTITY).distance;
+            }"),
+            ("both.wgsl", "fn compute(input: ComputeInput) {
+                let h = trace_layers(vec3<f32>(0.0), frame.sun_direction, 8.0, RAY_ENTITY);
+                hits[1] = h.distance * textureLoad(opaque_depth, vec2<i32>(0), 0);
+            }"),
+            ("capture.wgsl", "fn post(input: PostInput) -> vec4<f32> {
+                return textureLoad(opaque_color, vec2<i32>(0), 0);
+            }"),
+            ("last.wgsl", "fn post(input: PostInput) -> vec4<f32> {
+                let h = trace(vec3<f32>(0.0), frame.sun_direction, 8.0);
+                return vec4<f32>(h.distance, hits[0], hits[1], select(1.0, 0.0, h.entity));
+            }"),
+        ]
+        .map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec()))
+        .into();
+        let report = check(&Pack::from_files(files).unwrap()).unwrap();
+        let inputs = |enabled: &str| {
+            let constants =
+                ["capture", "prepare", "both"].map(|id| (id.to_owned(), f64::from(id == enabled)));
+            frame_inputs(&report, &constants)
+        };
+        assert_eq!(inputs(""), (false, false));
+        assert_eq!(inputs("capture"), (true, false));
+        assert_eq!(inputs("prepare"), (false, true));
+        assert_eq!(inputs("both"), (true, true));
     }
 
     /// Without a pack the sky is not turned and the sun and moon go up as they are; a turn

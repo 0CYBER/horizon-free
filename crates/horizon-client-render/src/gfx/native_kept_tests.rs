@@ -32,6 +32,7 @@ fn every_shape() -> Kept {
         name: format!("r{i}"),
         shape,
         keep: Keep::View,
+        option: None,
     });
     Kept {
         resources: resources.collect(),
@@ -49,6 +50,7 @@ fn sizes(store: &KeptStore) -> Vec<(u64, Option<[u32; 2]>)> {
     let size = |t: &wgpu::Texture| [t.width(), t.height()];
     (store.held.iter())
         .map(|h| match h {
+            Held::Inactive => (0, None),
             Held::Buffer(b) => {
                 assert_eq!(b.usage(), B::STORAGE | B::COPY_DST);
                 (b.size(), None)
@@ -110,6 +112,7 @@ fn every_shape_allocates_and_binds_without_a_validation_error() {
                 entries: &layout_entries(&kept, &[binding], visibility),
             });
             let resource = match held {
+                Held::Inactive => panic!("unconditional resource must be allocated"),
                 Held::Buffer(b) => b.as_entire_binding(),
                 Held::Pair([view, _]) => wgpu::BindingResource::TextureView(view),
             };
@@ -601,6 +604,17 @@ impl Chain {
         manifest: &str,
         files: &[(&str, &str)],
     ) -> super::super::NativePost {
+        Self::built_with(device, frame, manifest, files, &[])
+    }
+
+    /// `built` with the option values `constants`.
+    fn built_with(
+        device: &wgpu::Device,
+        frame: &super::super::NativeFrame,
+        manifest: &str,
+        files: &[(&str, &str)],
+        constants: &[(String, f64)],
+    ) -> super::super::NativePost {
         let manifest = format!("{manifest}[tonemap]\nfile = \"t.wgsl\"\n");
         let report = report(&manifest, &[files, &[("t.wgsl", IDENTITY)]].concat());
         let (passes, others): (Vec<_>, Vec<_>) =
@@ -611,7 +625,7 @@ impl Chain {
             device,
             passes,
             &report.manifest,
-            &[],
+            constants,
             format,
             frame,
             tonemap,
@@ -950,6 +964,134 @@ fn a_compute_pass_writes_a_kept_texture_a_later_pass_shows() {
         ([2, 1], [4, 4], [0.25, 0.125, 0.6]),
     ];
     computes(manifest, &files, &frames);
+}
+
+/// A raster `[[post]]` pass whose `option` option is off is left out of the chain, and its
+/// `output` target stays zeroed; on, it writes it for the last pass to show.
+#[test]
+fn a_pass_whose_option_is_off_does_not_draw() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let manifest = "[[options]]\nid = \"extra\"\nname = \"Extra\"\ntype = \"bool\"\ndefault = true\n\
+                    [[post]]\nfile = \"a.wgsl\"\noutput = \"mark\"\noption = \"extra\"\n\
+                    [[post]]\nfile = \"last.wgsl\"\n";
+    let files = [
+        (
+            "a.wgsl",
+            "fn post(input: PostInput) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }\n",
+        ),
+        (
+            "last.wgsl",
+            "fn post(input: PostInput) -> vec4<f32> { \
+             let m = textureLoad(mark, vec2<i32>(input.pixel), 0); \
+             return vec4<f32>(m.r, 0.0, 0.0, 1.0); }\n",
+        ),
+    ];
+    let frame = Chain::frame(&device, &queue);
+    let off = [("extra".into(), 0.0)];
+    let mut post = Chain::built_with(&device, &frame, manifest, &files, &off);
+    assert_eq!(post.labels(), ["last.wgsl", "t.wgsl"]);
+    install(&device, Some(&mut post), None, [4, 4]).unwrap();
+    let mut chain = Chain::new(&device, frame, post);
+    let got = chain.next(&device, &queue, [1, 1], [4, 4]);
+    assert!(shows(got, [0.0, 0.0, 0.0]), "{got:?}");
+
+    let frame = Chain::frame(&device, &queue);
+    let on = [("extra".into(), 1.0)];
+    let mut post = Chain::built_with(&device, &frame, manifest, &files, &on);
+    assert_eq!(post.labels(), ["a.wgsl", "last.wgsl", "t.wgsl"]);
+    install(&device, Some(&mut post), None, [4, 4]).unwrap();
+    let mut chain = Chain::new(&device, frame, post);
+    let got = chain.next(&device, &queue, [1, 1], [4, 4]);
+    assert!(shows(got, [1.0, 0.0, 0.0]), "{got:?}");
+}
+
+/// Compute `[[post]]` and `[[before_world]]` passes whose `option` option is off skip their
+/// dispatch; on, they run.
+#[test]
+fn a_compute_pass_whose_option_is_off_does_not_dispatch() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let manifest = "[[options]]\nid = \"prep\"\nname = \"Prep\"\ntype = \"bool\"\ndefault = true\n\
+                    [[options]]\nid = \"add\"\nname = \"Add\"\ntype = \"bool\"\ndefault = true\n\
+                    [[resource]]\nname = \"sum\"\nbuffer = 64\nelement = \"u32\"\nkeep = \"view\"\n\
+                    [[resource]]\nname = \"pre\"\nbuffer = 64\nelement = \"u32\"\nkeep = \"view\"\n\
+                    [[before_world]]\nfile = \"w.wgsl\"\ndispatch = [1, 1, 1]\n\
+                    workgroup = [1, 1, 1]\nwrites = [\"pre\"]\noption = \"prep\"\n\
+                    [[post]]\nfile = \"c.wgsl\"\ncompute = true\ndispatch = [1, 1, 1]\n\
+                    workgroup = [1, 1, 1]\nwrites = [\"sum\"]\noption = \"add\"\n\
+                    [[post]]\nfile = \"last.wgsl\"\nreads = [\"sum\", \"pre\"]\n";
+    let files = [
+        (
+            "w.wgsl",
+            "fn compute(input: ComputeInput) { if input.in_bounds { pre[0] = 1u; } }\n",
+        ),
+        (
+            "c.wgsl",
+            "fn compute(input: ComputeInput) { if input.in_bounds { sum[0] = 1u; } }\n",
+        ),
+        (
+            "last.wgsl",
+            "fn post(input: PostInput) -> vec4<f32> { \
+             return vec4<f32>(0.25 * f32(sum[0] + pre[0]), 0.0, 0.0, 1.0); }\n",
+        ),
+    ];
+    for (prep, add, want) in [
+        (0.0, 0.0, [0.0, 0.0, 0.0]),
+        (1.0, 0.0, [0.25, 0.0, 0.0]),
+        (0.0, 1.0, [0.25, 0.0, 0.0]),
+        (1.0, 1.0, [0.5, 0.0, 0.0]),
+    ] {
+        let constants = [("prep".into(), prep), ("add".into(), add)];
+        let frame = Chain::frame(&device, &queue);
+        let mut post = Chain::built_with(&device, &frame, manifest, &files, &constants);
+        install(&device, Some(&mut post), None, [4, 4]).unwrap();
+        let mut chain = Chain::new(&device, frame, post);
+        let got = chain.next(&device, &queue, [1, 1], [4, 4]);
+        assert!(
+            shows(got, want),
+            "prep {prep}, add {add}: {got:?}, {want:?}"
+        );
+    }
+}
+
+/// An inactive resource has no backing texture, and the kept
+/// store's signature switches with it, so toggling the option recreates the store.
+#[test]
+fn a_resource_option_switches_its_shape_and_recreates_the_store() {
+    let Some((device, queue)) = device() else {
+        return;
+    };
+    let manifest = "[[options]]\nid = \"use_hist\"\nname = \"History\"\ntype = \"bool\"\n\
+                    default = true\n\
+                    [[resource]]\nname = \"hist\"\nformat = \"rgba16float\"\nscale = 1.0\n\
+                    keep = \"view\"\noption = \"use_hist\"\n\
+                    [[post]]\nfile = \"last.wgsl\"\n";
+    let files = [(
+        "last.wgsl",
+        "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n",
+    )];
+    let report = report(manifest, &files);
+    let on = Signature::of(&report, &[("use_hist".into(), 1.0)]).unwrap();
+    let off = Signature::of(&report, &[("use_hist".into(), 0.0)]).unwrap();
+    assert_ne!(on.hash, off.hash);
+    let mut epochs = Epochs::new(None);
+    assert!(!off.carry(&on, &mut epochs));
+
+    let side = |constants: &[(String, f64)]| {
+        let frame = Chain::frame(&device, &queue);
+        let mut post = Chain::built_with(&device, &frame, manifest, &files, constants);
+        install(&device, Some(&mut post), None, [4, 4]).unwrap();
+        match &post.kept.as_ref().unwrap().held[0] {
+            Held::Inactive => None,
+            Held::Pair(views) => Some([views[0].texture().width(), views[0].texture().height()]),
+            Held::Buffer(_) => panic!("hist is a texture"),
+        }
+    };
+    assert_eq!(side(&[("use_hist".into(), 0.0)]), None);
+    assert_eq!(side(&[("use_hist".into(), 1.0)]), Some([4, 4]));
 }
 
 /// A 1024×1024 fixed-size kept texture (16 MiB with both versions, past the old 1 MiB budget)
