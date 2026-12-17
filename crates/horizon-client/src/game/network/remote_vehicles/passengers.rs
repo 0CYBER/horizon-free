@@ -208,7 +208,18 @@ impl Game<'_> {
                             m.head_yaw = yaw;
                         }
                         m.yaw = self.yaw;
+                        m.extra.mount = None;
+                        m.extra.vehicle_body = None;
                     }
+                } else if let Some(mount) = self.mobs.iter().find(|m| m.id == vehicle_id) {
+                    let (prev_body, body) = (mount.previous_body_yaw, mount.body_yaw);
+                    if let Some(m) = self.player_model.as_mut() {
+                        m.extra.mount = Some(vehicle_id);
+                        m.extra.vehicle_body = Some((vehicle_id, prev_body, body));
+                    }
+                } else if let Some(m) = self.player_model.as_mut() {
+                    m.extra.mount = None;
+                    m.extra.vehicle_body = None;
                 }
                 // ClientPacketListener.handleSetEntityPassengersPacket: boarding says how to get off,
                 // on the overlay and to the narrator.
@@ -234,6 +245,10 @@ impl Game<'_> {
         } else if self.riding == Some(vehicle_id) {
             // The server takes the player out, then teleports it.
             self.riding = None;
+            if let Some(m) = self.player_model.as_mut() {
+                m.extra.mount = None;
+                m.extra.vehicle_body = None;
+            }
             if let Some(m) = self.mob_index.get_mut(&mut self.mobs, vehicle_id) {
                 m.rider = None;
             }

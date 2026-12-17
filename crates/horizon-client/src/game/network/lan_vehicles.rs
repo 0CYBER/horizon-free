@@ -367,6 +367,16 @@ impl Game<'_> {
             host.hub.guests.update(gi, |g| {
                 g.previous_position = g.position;
                 g.position = at;
+                // Use the vehicle's final rotation after positioning the rider.
+                if let Some(yaw) = boat.map(|i| self.boats[i].yaw).or_else(|| {
+                    self.mobs
+                        .iter()
+                        .find(|m| m.id == vehicle)
+                        .filter(|m| horizon_client::mobs::riders::positions_living_body(m))
+                        .map(|m| m.body_yaw)
+                }) {
+                    g.body_yaw = yaw;
+                }
                 // LivingEntity.rideTick: no vehicle's rider keeps a fall, so one that
                 // boards in mid-air gets out unhurt. A rider getting out skips it.
                 if let Some(m) = g.motion.as_mut() {
@@ -1253,10 +1263,9 @@ mod controller_tests {
         .unwrap();
         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
         options.resources = root.clone();
-        options.game_dir = Some(std::env::temp_dir().join(format!(
-            "horizon-mounted-spear-unit-{}",
-            std::process::id()
-        )));
+        options.game_dir = Some(
+            std::env::temp_dir().join(format!("horizon-mounted-spear-unit-{}", std::process::id())),
+        );
         options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
         let mut game = Game::new(
             &loaded.resources,
@@ -1293,12 +1302,7 @@ mod controller_tests {
             .find(|m| m.species() == Species::Pig)
             .unwrap()
             .id;
-        let pig_health = game
-            .mobs
-            .iter()
-            .find(|m| m.id == pig)
-            .unwrap()
-            .health;
+        let pig_health = game.mobs.iter().find(|m| m.id == pig).unwrap().health;
         game.lan_host(
             super::super::lan::LanSettings {
                 port: 0,

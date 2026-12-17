@@ -823,14 +823,14 @@ fn general_entity_custom_name_and_visibility_save_reload_and_sync() {
                 9001,
                 "mymod:robot",
                 named_state.position,
-                (named_state.yaw, named_state.pitch),
+                (named_state.yaw, named_state.pitch, named_state.yaw),
                 0,
             ));
             assert!(game.spawn_remote_object(
                 9002,
                 "mymod:robot",
                 unnamed_state.position,
-                (unnamed_state.yaw, unnamed_state.pitch),
+                (unnamed_state.yaw, unnamed_state.pitch, unnamed_state.yaw),
                 0,
             ));
             game.handle_packet(C::SetEntityData(play::SetEntityData {

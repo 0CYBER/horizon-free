@@ -98,7 +98,7 @@ ArmorStand.causeDamage	port	crates/horizon-client/src/entities.rs::ArmorStand::e
 ArmorStand.brokenByPlayer	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	stand item dropped, then the equipment
 ArmorStand.brokenByAnything	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	the hand-break path ends in break_armor_stand_with_source, whose broken_armor_stand_equipment leaves out vanishing-curse items as the burn path does
 ArmorStand.playBrokenSound	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	break sound on both break paths
-ArmorStand.setYBodyRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
+ArmorStand.setYBodyRot	port	crates/horizon-client/src/entities.rs::ArmorStand::set_body_yaw	writes the previous body and rotation samples and both head samples
 ArmorStand.setYHeadRot	skip:other		client rotation setter from packets; a stand turns only with its yaw field
 ArmorStand.kill	inline	crates/horizon-client/src/game/entities/armor_stands.rs::Game::attack_armor_stand	removes the stand; no game event
 ArmorStand.setSmall	port	crates/horizon-client/src/entity_nbt.rs::armor_stand_from_nbt	Small tag

@@ -777,9 +777,13 @@ pub fn takes_vehicle_body(vehicle: &Mob, rider: &Mob, controlling: bool) -> bool
         vehicle.species(),
         Species::Bat | Species::Ghast | Species::Phantom
     );
-    super::equine::is_equine(vehicle.species())
-        || vehicle.species() == Species::Chicken
-        || (steers && controlling && pathfinder)
+    positions_living_body(vehicle) || (steers && controlling && pathfinder)
+}
+
+/// `AbstractHorse.positionRider` and `Chicken.positionRider` assign their
+/// raw body yaw to every living passenger, including players.
+pub fn positions_living_body(vehicle: &Mob) -> bool {
+    super::equine::is_equine(vehicle.species()) || vehicle.species() == Species::Chicken
 }
 /// `LivingEntityRenderer.solveBodyRot` for the rider of a living vehicle:
 /// the body drawn from the vehicle's, at most 85 degrees off the head, and

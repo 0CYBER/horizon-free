@@ -2262,8 +2262,16 @@ pub struct ArmorStand {
     pub on_ground: bool,
     /// `yRot`, which the body follows (`ArmorStand.tickHeadTurn`: `yBodyRot`).
     pub yaw: f32,
-    /// `yBodyRotO`: the body's yaw at the start of the tick.
+    /// `yRotO`: the yaw at the start of the tick.
     pub previous_yaw: f32,
+    /// `LivingEntity.yBodyRot` on the server. Remote stands interpolate `yaw` directly.
+    pub body_yaw: f32,
+    /// `LivingEntity.yBodyRotO`: the stand's body yaw at the start of the tick.
+    pub previous_body_yaw: f32,
+    /// `LivingEntity.yHeadRot`: the stand's head yaw.
+    pub head_yaw: f32,
+    /// `LivingEntity.yHeadRotO`: the stand's head yaw at the start of the tick.
+    pub previous_head_yaw: f32,
     /// `Entity.xRotO`: the pitch at the start of the tick, snapped with
     /// `previous_yaw` so a previous rotation never mixes two poses.
     pub previous_pitch: f32,
@@ -2595,6 +2603,10 @@ impl ArmorStand {
             on_ground: false,
             yaw,
             previous_yaw: yaw,
+            body_yaw: yaw,
+            previous_body_yaw: yaw,
+            head_yaw: yaw,
+            previous_head_yaw: yaw,
             previous_pitch: 0.0,
             equipment: Default::default(),
             small: false,
@@ -2627,6 +2639,14 @@ impl ArmorStand {
             powder_snow_walkable: false,
             size_answer: None,
         }
+    }
+    /// `ArmorStand.setYBodyRot`: writes `yBodyRotO`, `yRotO`, `yHeadRot`, and
+    /// `yHeadRotO` to `yaw`, leaving `yBodyRot` itself untouched.
+    pub fn set_body_yaw(&mut self, yaw: f32) {
+        self.previous_body_yaw = yaw;
+        self.previous_yaw = yaw;
+        self.head_yaw = yaw;
+        self.previous_head_yaw = yaw;
     }
     /// `LivingEntity.addEffect` for a stand: the incoming instance updates
     /// the active one by vanilla's comparison. (Mobs keep a weaker beaten

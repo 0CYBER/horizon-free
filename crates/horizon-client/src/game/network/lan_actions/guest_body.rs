@@ -155,6 +155,9 @@ impl Game<'_> {
                 game.remove_pending_shoulder_entities();
                 game.record_combat(&events);
             });
+            if loaded && let Some(host) = self.lan.as_mut() {
+                host.hub.update_guest(conn, |g| g.tick_head_turn(false));
+            }
             return;
         }
         let at = g.position;
@@ -177,7 +180,9 @@ impl Game<'_> {
             .and_then(|host| host.hub.guest(conn))
             .map(QuietTurn::of);
         let mut merged = false;
+        let mut blocking = false;
         let events = self.as_guest(conn, |game| {
+            blocking = game.player_is_blocking();
             let (rules, motion) = (game.world.health_rules, game.motion);
             let health = &motion.health;
             let leather_boots = super::super::worn_boots::leather_boots(&game.armor);
@@ -457,6 +462,9 @@ impl Game<'_> {
         let Some((events, marked)) = events else {
             return;
         };
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.update_guest(conn, |g| g.tick_head_turn(blocking));
+        }
         #[cfg(test)]
         TRACE.with_borrow_mut(|trace| trace.push((conn, merged)));
         if let Some((at, velocity)) = soul

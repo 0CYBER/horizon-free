@@ -496,6 +496,7 @@ fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
         }
     }
 
+    impl crate::prelude::LevelsClientBackend for BackingHost {}
     impl crate::prelude::MenusClientBackend for BackingHost {}
     impl Backend for BackingHost {}
     impl BackendMut for BackingHost {}

@@ -179,6 +179,9 @@ impl Game<'_> {
                 || (host.hub.guests[gi].health <= 0.0 && host.hub.guests[gi].death_canceled)
             {
                 self.guest_tick_death(gi);
+                if let Some(host) = self.lan.as_mut() {
+                    host.hub.guests.update(gi, |g| g.tick_head_turn(false));
+                }
                 // ServerPlayer.doTick awards PLAY_TIME/TOTAL_WORLD_TIME (and
                 // TIME_SINCE_REST out of bed) and updates the score criteria
                 // dead or alive; TIME_SINCE_DEATH counts only while alive.

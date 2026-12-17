@@ -486,19 +486,27 @@ impl Game<'_> {
         if let Some(g) = self.native_target_guest(t) {
             return Some(g.head_yaw);
         }
-        if let Target::Mob(id) = t {
-            return Some(self.mobs.iter().find(|m| m.id == id)?.head_yaw);
+        match t {
+            Target::Mob(id) => Some(self.mobs.iter().find(|m| m.id == id)?.head_yaw),
+            Target::Stand(id) => Some(self.armor_stands.iter().find(|a| a.id == id)?.head_yaw),
+            Target::Dragon(id) => Some(self.dragon.as_ref().filter(|d| d.id == id)?.head_yaw),
+            _ => Some(0.0),
         }
-        Some(0.0)
     }
-    /// The yaw of a mob's body (`LivingEntity.yBodyRot`), which its model turns
-    /// with and its head turns against; `entity_head_yaw` reads the head. None
-    /// for the other kinds, whose body yaw Horizon doesn't keep.
+    /// The yaw of a living entity's stored body (`LivingEntity.yBodyRot`), which
+    /// its model turns with and its head turns against; `entity_head_yaw` reads
+    /// the head. None for non-living entities or a stale handle.
     pub(super) fn entity_body_yaw(&self, entity: EntityRef) -> Option<f32> {
-        let Target::Mob(id) = self.native_entity_target(entity)? else {
-            return None;
-        };
-        Some(self.mobs.iter().find(|m| m.id == id)?.body_yaw)
+        let t = self.native_entity_target(entity)?;
+        if let Some(g) = self.native_target_guest(t) {
+            return Some(g.body_yaw);
+        }
+        match t {
+            Target::Mob(id) => Some(self.mobs.iter().find(|m| m.id == id)?.body_yaw),
+            Target::Stand(id) => Some(self.armor_stands.iter().find(|a| a.id == id)?.body_yaw),
+            Target::Dragon(id) => Some(self.dragon.as_ref().filter(|d| d.id == id)?.body_yaw),
+            _ => None,
+        }
     }
     /// Turns a mob's head to `yaw` (`Entity.setYHeadRot`); its body follows
     /// as its AI turns it. Players' heads can turn too; false for other kinds
@@ -530,7 +538,77 @@ impl Game<'_> {
                 })
                 .is_some()
             }
+            Some(Target::Stand(id)) => {
+                let Some(stand) = self.armor_stands.iter_mut().find(|a| a.id == id) else {
+                    return false;
+                };
+                stand.head_yaw = yaw;
+                true
+            }
+            Some(Target::Dragon(id)) => {
+                let Some(dragon) = self.dragon.as_mut().filter(|d| d.id == id) else {
+                    return false;
+                };
+                dragon.head_yaw = yaw;
+                true
+            }
             _ => false,
+        }
+    }
+    /// Sets a living entity's stored body yaw (`LivingEntity.setYBodyRot`).
+    pub(super) fn entity_set_body_yaw(
+        &mut self,
+        entity: EntityRef,
+        yaw: f32,
+    ) -> Result<bool, mod_api::LevelWriteError> {
+        if !yaw.is_finite() || !self.is_logical_server() {
+            return Ok(false);
+        }
+        match self.native_entity_target(entity) {
+            Some(Target::Mob(id)) => {
+                let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) else {
+                    return Ok(false);
+                };
+                if matches!(
+                    m.species(),
+                    horizon_client::mobs::Species::Silverfish
+                        | horizon_client::mobs::Species::Endermite
+                ) {
+                    m.yaw = yaw;
+                }
+                m.body_yaw = yaw;
+                Ok(true)
+            }
+            Some(t @ (Target::Player | Target::Guest(_))) => {
+                let conn = match t {
+                    Target::Player => self.lan_acting,
+                    Target::Guest(conn) => Some(conn),
+                    _ => None,
+                };
+                Ok(conn
+                    .and_then(|conn| {
+                        self.lan
+                            .as_mut()?
+                            .hub
+                            .update_guest(conn, |g| g.body_yaw = yaw)
+                    })
+                    .is_some())
+            }
+            Some(Target::Stand(id)) => {
+                let Some(stand) = self.armor_stands.iter_mut().find(|a| a.id == id) else {
+                    return Ok(false);
+                };
+                stand.set_body_yaw(yaw);
+                Ok(true)
+            }
+            Some(Target::Dragon(id)) => {
+                let Some(dragon) = self.dragon.as_mut().filter(|d| d.id == id) else {
+                    return Ok(false);
+                };
+                dragon.body_yaw = yaw;
+                Ok(true)
+            }
+            _ => Ok(false),
         }
     }
     /// The horizontal direction the entity faces (`Entity.getDirection`):
@@ -1295,5 +1373,106 @@ mod tests {
                 input["name"]
             );
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn entity_set_body_yaw_targets_living_owners_and_respects_overrides() {
+        use super::super::native_entity_refs::tests::with_game;
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+
+        with_game(|game| {
+            let zombie_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            let mut zombie = Mob::new(12, zombie_kind, Vec3::ZERO, 10.0);
+            zombie.previous_body_yaw = 10.0;
+            zombie.needs_sync = false;
+            game.mobs.push(zombie);
+            let zombie_ref = game.entity(12).unwrap();
+            assert_eq!(zombie_ref.set_body_yaw(game, 405.0), Ok(true));
+            assert_eq!(zombie_ref.body_yaw(game), Some(405.0));
+            assert_eq!(game.mobs[0].previous_body_yaw, 10.0);
+            assert!(!game.mobs[0].needs_sync);
+            assert_eq!(zombie_ref.set_body_yaw(game, f32::NAN), Ok(false));
+            assert_eq!(zombie_ref.set_body_yaw(game, f32::INFINITY), Ok(false));
+
+            // Silverfish override also sets yaw.
+            let sf_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:silverfish")
+                .unwrap()
+                .clone();
+            let sf = Mob::new(13, sf_kind, Vec3::ZERO, 0.0);
+            game.mobs.push(sf);
+            let sf_ref = game.entity(13).unwrap();
+            assert_eq!(sf_ref.set_body_yaw(game, 77.0), Ok(true));
+            assert_eq!(game.mobs[1].body_yaw, 77.0);
+            assert_eq!(game.mobs[1].yaw, 77.0);
+
+            // Armor stand override writes yBodyRotO/yRotO/yHeadRot without touching yBodyRot.
+            let mut stand = horizon_client::entities::ArmorStand::new(14, Vec3::ZERO, 20.0);
+            stand.body_yaw = 0.0;
+            game.armor_stands.push(stand);
+            let stand_ref = game.entity(14).unwrap();
+            assert_eq!(stand_ref.set_body_yaw(game, 55.0), Ok(true));
+            assert_eq!(stand_ref.body_yaw(game), Some(0.0));
+            assert_eq!(stand_ref.head_yaw(game), Some(55.0));
+
+            if let Some(path) = std::env::var_os("HORIZON_BODY_YAW_REFERENCE") {
+                let yaw: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                for (i, kind) in ["zombie", "silverfish", "endermite"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let id = 20 + i as u32;
+                    let ty = game
+                        .res
+                        .mob_types()
+                        .get(&format!("minecraft:{kind}"))
+                        .unwrap()
+                        .clone();
+                    let mut mob = Mob::new(id, ty, Vec3::ZERO, 0.0);
+                    mob.previous_body_yaw = 10.0;
+                    game.mobs.push(mob);
+                    let entity = game.entity(id).unwrap();
+                    assert_eq!(entity.set_body_yaw(game, 405.0), Ok(true));
+                    let m = &game.mobs[2 + i];
+                    assert_eq!(
+                        serde_json::json!([m.yaw, m.body_yaw, m.previous_body_yaw]),
+                        yaw[kind],
+                        "{kind}"
+                    );
+                }
+                let stand = &mut game.armor_stands[0];
+                stand.previous_body_yaw = 10.0;
+                assert_eq!(stand_ref.set_body_yaw(game, 405.0), Ok(true));
+                let s = &game.armor_stands[0];
+                let mut samples = vec![
+                    s.yaw,
+                    s.body_yaw,
+                    s.previous_body_yaw,
+                    s.head_yaw,
+                    s.previous_head_yaw,
+                ];
+                game.tickets.update(Some(crate::ticket_levels::Sources {
+                    forced: vec![(0, 0)],
+                    ..Default::default()
+                }));
+                game.tick_armor_stands().unwrap();
+                samples.push(game.armor_stands[0].body_yaw);
+                assert_eq!(serde_json::json!(samples), yaw["armor_stand"]);
+            }
+
+            // Stale handle returns Ok(false).
+            let stale = mod_api::EntityRef::new(zombie_ref.epoch(), 9999);
+            assert_eq!(stale.set_body_yaw(game, 10.0), Ok(false));
+        });
     }
 }

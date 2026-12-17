@@ -54,6 +54,7 @@ struct BundleHost {
 
 impl mod_vocab::Backend for BundleHost {}
 crate::impl_backend_areas!(BundleHost, except(payloads, levels, entities));
+impl mod_vocab::prelude::LevelsClientBackend for BundleHost {}
 impl mod_vocab::BackendMut for BundleHost {}
 crate::impl_backend_mut_areas!(BundleHost, except(payloads));
 

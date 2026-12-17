@@ -726,6 +726,9 @@ impl Game<'_> {
                     new.join = slot.join;
                     new.vehicle = slot.vehicle;
                     new.fall_fly_ticks = slot.fall_fly_ticks;
+                    // Entity.load on a live stand does not overwrite its current body yaw.
+                    new.body_yaw = slot.body_yaw;
+                    new.previous_body_yaw = slot.previous_body_yaw;
                     horizon_client::join_seq::store_back(slot, new);
                 }
             }

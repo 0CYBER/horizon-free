@@ -278,8 +278,8 @@ fn player_mob_type(
 enum RiddenBody {
     /// The boat's yaw.
     Boat(f32),
-    /// The living vehicle's body yaw.
-    Living(f32),
+    /// The living vehicle's render samples and whether it also turns the rider.
+    Living(u32, f32, f32, bool),
 }
 
 /// Whether a shadow pass that draws the player (`shadow_draws_player`: shadowPlayer, or a
@@ -546,6 +546,10 @@ impl Game<'_> {
                 return;
             };
             let mut m = Mob::new(0, kind, p.position, self.yaw);
+            // LocalPlayer starts with zero body yaw; the first position packet
+            // sets view yaw without seeding yBodyRot from it.
+            m.body_yaw = 0.0;
+            m.previous_body_yaw = 0.0;
             m.head_pitch = self.pitch;
             self.player_model = Some(m);
         }
@@ -625,17 +629,22 @@ impl Game<'_> {
         m.head_yaw = yaw;
         m.head_pitch = pitch;
         match ridden {
-            // AbstractBoat.positionRider (clampRotation): the passenger's body
-            // is set to the boat's yaw each tick.
-            Some(RiddenBody::Boat(boat)) => m.body_yaw += wrap(boat - m.body_yaw),
-            // A living vehicle's rider is drawn from its body
-            // (`LivingEntityRenderer.solveBodyRot`).
-            Some(RiddenBody::Living(body)) => {
-                m.body_yaw +=
-                    wrap(horizon_client::mobs::riders::solve_body_rot(yaw, body) - m.body_yaw);
+            Some(RiddenBody::Living(id, prev_body, body, _)) => {
+                m.extra.mount = Some(id);
+                m.extra.vehicle_body = Some((id, prev_body, body));
             }
-            // A minecart's, a cushion's: the body turns as on foot.
-            None => {
+            _ => {
+                m.extra.mount = None;
+                m.extra.vehicle_body = None;
+            }
+        }
+        match ridden {
+            // AbstractBoat.positionRider (clampRotation): assigns the boat's
+            // raw yaw to the passenger's body yaw each tick.
+            Some(RiddenBody::Boat(boat)) => m.body_yaw = boat,
+            Some(RiddenBody::Living(_, _, body, true)) => m.body_yaw = body,
+            // Other living mounts affect only `LivingEntityRenderer.solveBodyRot`.
+            Some(RiddenBody::Living(..)) | None => {
                 let mut target = m.body_yaw;
                 if dx * dx + dz * dz > 0.002_500_000_2 {
                     // LivingEntity.tick: walking backwards the body faces away from
@@ -783,7 +792,12 @@ impl Game<'_> {
             return Some(RiddenBody::Boat(b.yaw));
         }
         let m = self.mobs.iter().find(|m| m.id == id)?;
-        Some(RiddenBody::Living(m.body_yaw))
+        Some(RiddenBody::Living(
+            m.id,
+            m.previous_body_yaw,
+            m.body_yaw,
+            horizon_client::mobs::riders::positions_living_body(m),
+        ))
     }
     /// `Entity.setOldRot` after a server sets the player's rotation
     /// (`handleRotatePlayer`): the model's yaw snaps to it instead of easing
@@ -1073,6 +1087,8 @@ impl Game<'_> {
         // `extractEntityInInventory` divides the size by the entity's scale: the
         // preview is the same size whatever the player's scale.
         m.extra.model_scale = 0.0;
+        m.extra.mount = None;
+        m.extra.vehicle_body = None;
         // The render state: still, facing out, the head toward the cursor.
         m.previous = m.position;
         m.body_yaw = 180.0 + x_angle * 20.0;

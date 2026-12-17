@@ -1453,8 +1453,18 @@ impl Game<'_> {
         {
             return Ok(());
         }
-        if self.armor_stands[i].first_tick {
-            self.armor_stands[i].first_tick = false;
+        // ArmorStand.tickHeadTurn: yBodyRotO = yRotO; yBodyRot = getYRot().
+        let stand = &self.armor_stands[i];
+        if stand.first_tick
+            || stand.previous_body_yaw != stand.previous_yaw
+            || stand.body_yaw != stand.yaw
+            || stand.previous_head_yaw != stand.head_yaw
+        {
+            let stand = &mut self.armor_stands[i];
+            stand.previous_body_yaw = stand.previous_yaw;
+            stand.body_yaw = stand.yaw;
+            stand.previous_head_yaw = stand.head_yaw;
+            stand.first_tick = false;
         }
         // Entity.baseTick: the saved invulnerability window counts down
         // (arismoko/horizon#916).
@@ -3328,17 +3338,17 @@ fn usable_equipment_slot(stand: &ArmorStand, wanted: usize) -> usize {
 #[path = "armor_stands/burn_drop_tests.rs"]
 mod burn_drop_tests;
 #[cfg(test)]
-#[path = "armor_stands/hit_event_tests.rs"]
-mod hit_event_tests;
-#[cfg(test)]
-#[path = "armor_stands/swap_tests.rs"]
-mod swap_tests;
-#[cfg(test)]
 #[path = "armor_stands/death_time_tests.rs"]
 mod death_time_tests;
 #[cfg(test)]
+#[path = "armor_stands/hit_event_tests.rs"]
+mod hit_event_tests;
+#[cfg(test)]
 #[path = "armor_stands/living_counters_tests.rs"]
 mod living_counters_tests;
+#[cfg(test)]
+#[path = "armor_stands/swap_tests.rs"]
+mod swap_tests;
 #[cfg(test)]
 mod push_tests {
     use super::super::minecarts::{CartKind, Minecart};
@@ -4703,9 +4713,7 @@ mod stand_shulker_join_order_tests {
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.build_registries();
         game.set_allow_commands(true);
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap());
         game.block_ticks
             .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
             .unwrap();
@@ -4713,14 +4721,11 @@ mod stand_shulker_join_order_tests {
         assert!(game.run_command("fill 0 199 0 15 199 15 stone"));
         assert!(game.run_command("setblock 8 203 8 stone"));
         // An unrelated shulker joins first, far from the stand to come.
-        assert!(game
-            .run_command("summon minecraft:shulker 2.5 200.0 2.5 {AttachFace:0b,NoAI:1b}"));
+        assert!(game.run_command("summon minecraft:shulker 2.5 200.0 2.5 {AttachFace:0b,NoAI:1b}"));
         // The stand joins next, resting on the floor under a ceiling block.
-        assert!(game
-            .run_command("summon minecraft:armor_stand 8.5 200.0 8.5 {Health:20f}"));
+        assert!(game.run_command("summon minecraft:armor_stand 8.5 200.0 8.5 {Health:20f}"));
         // Its shulker joins last, hanging lid-down over it.
-        assert!(game
-            .run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
+        assert!(game.run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
         assert_eq!(game.armor_stands.len(), 1);
         let stand_join = game.armor_stands[0].join;
         let paired = game
@@ -4731,7 +4736,9 @@ mod stand_shulker_join_order_tests {
             })
             .expect("the paired ceiling shulker");
         assert!(
-            game.mobs.iter().filter(|m| m.species() == horizon_client::mobs::Species::Shulker)
+            game.mobs
+                .iter()
+                .filter(|m| m.species() == horizon_client::mobs::Species::Shulker)
                 .all(|m| m.extra.variant3 == 1 || m.join < stand_join),
             "an unrelated shulker joined before the stand, its paired one after"
         );
@@ -4771,9 +4778,7 @@ mod stand_shulker_join_order_tests {
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.build_registries();
         game.set_allow_commands(true);
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap());
         game.block_ticks
             .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
             .unwrap();
@@ -4782,8 +4787,7 @@ mod stand_shulker_join_order_tests {
         assert!(game.run_command("setblock 6 200 8 stone"));
         // A west wall shulker joins first; its lid opens east, over where
         // the stand will stand.
-        assert!(game
-            .run_command("summon minecraft:shulker 7.5 200.0 8.5 {AttachFace:4b,NoAI:1b}"));
+        assert!(game.run_command("summon minecraft:shulker 7.5 200.0 8.5 {AttachFace:4b,NoAI:1b}"));
         assert!(game.run_command(
             "summon minecraft:armor_stand 8.5 200.0 8.5 {Health:20f,Motion:[0.0d,0.6d,0.0d]}"
         ));
@@ -4839,9 +4843,7 @@ mod stand_shulker_join_order_tests {
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.build_registries();
         game.set_allow_commands(true);
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap());
         game.block_ticks
             .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
             .unwrap();
@@ -4896,9 +4898,7 @@ mod stand_shulker_join_order_tests {
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.build_registries();
         game.set_allow_commands(true);
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap());
         game.block_ticks
             .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
             .unwrap();
@@ -4907,8 +4907,7 @@ mod stand_shulker_join_order_tests {
         assert!(game.run_command("setblock 8 203 8 stone"));
         // The shulker joins first, hanging lid-down from the ceiling block,
         // its lid already opening (a peek of 0.45 of its counter's 100).
-        assert!(game
-            .run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
+        assert!(game.run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
         // The stand joins after it, west of the lid's footprint (its box
         // ends at x 7.85, the reach starts at x 8), its head in the slab
         // the lid's next step sweeps, sliding east at 0.6 a tick.

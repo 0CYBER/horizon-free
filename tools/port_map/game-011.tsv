@@ -29,7 +29,7 @@ AbstractHorse.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/m
 AbstractHorse.setOffspringAttribute	port	crates/horizon-client/src/mobs/equine.rs::offspring	the per-attribute draw: both parents clamped, margin 15% of the range, reflected at the bounds; OffspringAttributes::draw calls it for max health, jump strength and speed, and apply_offspring sets them on the baby (split from the old inherit)
 AbstractHorse.onPlayerJump	inline	crates/horizon-client/src/game/mobs/mounts.rs::Game::tick_mount_riding	gap: minor: the rear and the jump sound; donkeys and mules play the horse jump sound
 AbstractHorse.handleEntityEvent	port	crates/horizon-client-render/src/particles.rs::entity_event_burst	events 7 and 6: hearts and smoke around the mount
-AbstractHorse.positionRider	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	gap: minor: the player's own body yaw is not copied (its model is drawn by solveBodyRot); mob riders take it in riders::takes_vehicle_body
+AbstractHorse.positionRider	port	crates/horizon-client/src/game/mobs/mounts.rs::Game::position_rider	riders::positions_living_body also assigns the mount's body yaw to living riders including players
 AbstractHorse.generateMaxHealth	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse_health
 AbstractHorse.generateJumpStrength	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse_jump
 AbstractHorse.generateSpeed	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::horse_speed

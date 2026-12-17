@@ -21,6 +21,7 @@ const VALUES: [(&str, EnvironmentValue); 6] = [
 struct World;
 impl mod_api::Backend for World {}
 mod_api::impl_backend_areas!(World, except(levels));
+impl mod_api::prelude::LevelsClientBackend for World {}
 impl LevelsBackend for World {
     fn level_environment_value(
         &self,

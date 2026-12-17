@@ -531,6 +531,13 @@ pub(in crate::game) struct Dragon {
     pub(super) velocity: Vec3,
     pub yaw: f32,
     pub previous_yaw: f32,
+    /// Server living-entity state. The remote dragon is drawn from its flight history.
+    pub body_yaw: f32,
+    pub previous_body_yaw: f32,
+    pub head_yaw: f32,
+    pub previous_head_yaw: f32,
+    body_last_stable_head: f32,
+    body_head_stable_time: i32,
     yaw_accel: f32,
     pub health: f32,
     pub hurt_time: i32,
@@ -808,6 +815,12 @@ impl Dragon {
             velocity: Vec3::ZERO,
             yaw,
             previous_yaw: yaw,
+            body_yaw: 0.0,
+            previous_body_yaw: 0.0,
+            head_yaw: 0.0,
+            previous_head_yaw: 0.0,
+            body_last_stable_head: 0.0,
+            body_head_stable_time: 0,
             yaw_accel: 0.0,
             health: MAX_HEALTH,
             hurt_time: 0,
@@ -846,6 +859,44 @@ impl Dragon {
             silent: false,
             random: LegacyRandom::new(seed),
             client_random: LegacyRandom::new(seed.wrapping_add(1)),
+        }
+    }
+    /// Inherited `Mob.tickHeadTurn` (`BodyRotationControl.clientTick`) with
+    /// `Mob.getMaxHeadYRot()` = 75 degrees.
+    /// Dragons do not model a mob in the first passenger seat here.
+    fn tick_body_rotation(&mut self) {
+        const ARRIVED: f64 = 2.500_000_3e-7;
+        const MAX_HEAD_Y_ROT: f32 = 75.0;
+        let dx = self.position.x - self.previous.x;
+        let dz = self.position.z - self.previous.z;
+        if dx * dx + dz * dz > ARRIVED {
+            self.body_yaw = self.yaw;
+            self.head_yaw = horizon_client::mobs::control::rotate_if_necessary(
+                self.head_yaw,
+                self.body_yaw,
+                MAX_HEAD_Y_ROT,
+            );
+            self.body_last_stable_head = self.head_yaw;
+            self.body_head_stable_time = 0;
+        } else if (self.head_yaw - self.body_last_stable_head).abs() > 15.0 {
+            self.body_head_stable_time = 0;
+            self.body_last_stable_head = self.head_yaw;
+            self.body_yaw = horizon_client::mobs::control::rotate_if_necessary(
+                self.body_yaw,
+                self.head_yaw,
+                MAX_HEAD_Y_ROT,
+            );
+        } else {
+            self.body_head_stable_time += 1;
+            if self.body_head_stable_time > 10 {
+                let t = self.body_head_stable_time - 10;
+                let fraction = (t as f32 / 10.0).clamp(0.0, 1.0);
+                self.body_yaw = horizon_client::mobs::control::rotate_if_necessary(
+                    self.body_yaw,
+                    self.head_yaw,
+                    MAX_HEAD_Y_ROT * (1.0 - fraction),
+                );
+            }
         }
     }
     /// DragonFlightHistory.record.
@@ -3139,6 +3190,8 @@ impl Game<'_> {
         };
         d.previous = d.position;
         d.previous_yaw = d.yaw;
+        d.previous_body_yaw = d.body_yaw;
+        d.previous_head_yaw = d.head_yaw;
         d.old_flap = d.flap;
         d.ticks += 1;
         d.hurt_time = (d.hurt_time - 1).max(0);
@@ -3203,9 +3256,11 @@ impl Game<'_> {
         let d = self.dragon.as_mut().expect("dragon");
         d.yaw = wrap(d.yaw);
         // EnderDragon.aiStep with isNoAi: the flap stops half way, and nothing
-        // else moves it (no flight history, phase, steering or parts).
+        // else moves it (no flight history, phase, steering or parts), but
+        // LivingEntity.tick still runs the inherited Mob.tickHeadTurn after aiStep.
         if d.no_ai {
             d.flap = 0.5;
+            d.tick_body_rotation();
             return;
         }
         d.record();
@@ -3347,6 +3402,7 @@ impl Game<'_> {
             let z = (c1 * 1.5 + cc * dd) * ct;
             set(d, 3 + i, x, y, z);
         }
+        d.tick_body_rotation();
     }
     /// `Level.getEntity`: revenge goals must resolve the dragon too.
     pub(super) fn dragon_target(&self) -> Option<(u32, horizon_client::mobs::TargetInfo)> {
@@ -5388,6 +5444,8 @@ impl Game<'_> {
         };
         d.previous = d.position;
         d.previous_yaw = d.yaw;
+        d.previous_body_yaw = d.body_yaw;
+        d.previous_head_yaw = d.head_yaw;
         d.old_flap = d.flap;
         d.ticks += 1;
         d.hurt_time = (d.hurt_time - 1).max(0);
@@ -5599,6 +5657,30 @@ impl Game<'_> {
 mod crystal;
 #[path = "dragon/death_render.rs"]
 mod death_render;
+
+#[cfg(test)]
+mod body_rotation_tests {
+    use super::Dragon;
+    use horizon_core::geometry::Vec3;
+
+    #[test]
+    fn stationary_no_ai_dragon_runs_body_rotation_control() {
+        let mut dragon = Dragon::new(Vec3::new(0.0, 128.0, 0.0), 120.0, 1);
+        dragon.no_ai = true;
+        // A fight-spawned dragon starts with zero body and head yaw.
+        assert_eq!(dragon.body_yaw, 0.0);
+        assert_eq!(dragon.head_yaw, 0.0);
+        // Jump head yaw past 75°: body_yaw clamps within 75° of head_yaw.
+        dragon.head_yaw = 100.0;
+        dragon.tick_body_rotation();
+        assert_eq!(dragon.body_yaw, 25.0);
+        // After 10 stable ticks, body_yaw eases all the way to head_yaw.
+        for _ in 0..20 {
+            dragon.tick_body_rotation();
+        }
+        assert_eq!(dragon.body_yaw, 100.0);
+    }
+}
 use death_render::{dissolve_color, dissolve_mask};
 
 /// `DragonChargePlayerPhase.doServerTick` once a target is set: true when the

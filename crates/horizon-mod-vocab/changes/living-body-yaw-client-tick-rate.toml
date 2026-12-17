@@ -1,0 +1,2 @@
+ids = ["handle:EntityRef::set_body_yaw", "handle:PlayerRef::set_body_yaw", "handle:LevelRef::tick_rate"]
+why = "Pairs EntityRef::body_yaw with server EntityRef::set_body_yaw and client PlayerRef::set_body_yaw for posing living entities, and exposes client LevelRef::tick_rate to read the displayed client level's configured tick rate (including while frozen) from client ticks and frame hooks (#22727)."

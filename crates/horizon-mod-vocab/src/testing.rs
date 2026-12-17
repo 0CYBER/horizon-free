@@ -1019,6 +1019,7 @@ crate::impl_backend_mut_areas!(
     except(entities, fluids_energy, items, levels, players)
 );
 
+impl crate::prelude::LevelsClientBackend for FakeHost {}
 impl crate::prelude::PlayersClientBackend for FakeHost {}
 
 /// Scope the controller lookup rows prepared by the API-owned registration fixture.
@@ -1068,6 +1069,40 @@ impl crate::LoopReader for TestReader {
 #[cfg(test)]
 #[path = "testing/handle_level_tests.rs"]
 mod handle_level_tests;
+
+#[cfg(test)]
+mod body_yaw_tick_rate_tests {
+    use crate::{
+        ClientHost, DimensionKey, EntityRef, Host, LevelReadError, LevelRef, LevelWriteError,
+        ServerHost, WorldEpoch,
+    };
+
+    struct NoBackendHost;
+    impl Host for NoBackendHost {}
+    crate::impl_host_areas!(NoBackendHost);
+    impl ServerHost for NoBackendHost {}
+    crate::impl_server_host_areas!(NoBackendHost);
+    impl ClientHost for NoBackendHost {}
+    crate::impl_client_host_areas!(NoBackendHost);
+
+    #[test]
+    fn body_yaw_and_tick_rate_refuse_without_backend() {
+        let mut host = NoBackendHost;
+        let epoch = WorldEpoch::new(1);
+        let entity = EntityRef::new(epoch, 7);
+        let player = crate::__private::game::player_ref(entity, 42);
+        let level = LevelRef::new(epoch, DimensionKey(0));
+        assert_eq!(
+            entity.set_body_yaw(&mut host, 45.0),
+            Err(LevelWriteError::Unavailable)
+        );
+        assert_eq!(
+            player.set_body_yaw(&mut host, 45.0),
+            Err(LevelWriteError::Unavailable)
+        );
+        assert_eq!(level.tick_rate(&host), Err(LevelReadError::Unavailable));
+    }
+}
 
 #[cfg(test)]
 mod config_tests {

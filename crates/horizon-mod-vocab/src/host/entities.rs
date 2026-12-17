@@ -441,11 +441,10 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_head_yaw(&self, entity: EntityRef) -> Option<f32>;
     /// Side: server.
-    /// The yaw of a mob's body (`LivingEntity.yBodyRot`), which its model
-    /// turns with and its head turns against; `entity_head_yaw` reads the
-    /// head. None for an entity that is gone and for the other kinds, whose
-    /// body yaw Horizon doesn't keep (a player's body trails its head, so its
-    /// facing yaw would be wrong).
+    /// The yaw of a living entity's stored body (`LivingEntity.yBodyRot`), which
+    /// its model turns with and its head turns against; `entity_head_yaw` reads the
+    /// head. Returns `Some` for mobs, server players, armor stands, and the ender
+    /// dragon; `None` for non-living entities or a stale handle.
     #[access(WorldOnly)]
     fn entity_body_yaw(&self, entity: EntityRef) -> Option<f32>;
     /// Side: server.
@@ -1196,6 +1195,16 @@ pub trait EntitiesBackendMut {
     /// or an unavailable player.
     #[access(WorldOnly)]
     fn entity_set_head_yaw(&mut self, entity: EntityRef, yaw: f32) -> bool;
+    /// Side: server.
+    /// Sets a living entity's stored body yaw (`LivingEntity.setYBodyRot`).
+    /// Writes raw `body_yaw` without wrapping, leaves `previous_body_yaw`
+    /// untouched, and sets no extra sync on ordinary mobs; preserves the
+    /// vanilla silverfish, endermite, and armor stand overrides. Returns
+    /// `Ok(false)` for a stale handle, a non-living entity, or a non-finite
+    /// `yaw`, and `Err(LevelWriteError::Unavailable)` outside a writable phase.
+    #[access(WorldOnly)]
+    fn entity_set_body_yaw(&mut self, entity: EntityRef, yaw: f32)
+    -> Result<bool, LevelWriteError>;
     /// Side: server.
     /// Adds `delta` to the entity's velocity (`Entity.push`,
     /// `addDeltaMovement`). False for an unavailable player, an entity

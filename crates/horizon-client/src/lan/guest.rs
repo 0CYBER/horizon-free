@@ -347,6 +347,8 @@ pub struct Guest {
     pub yaw: f32,
     pub pitch: f32,
     pub head_yaw: f32,
+    /// `LivingEntity.yBodyRot`: the server player's stored body yaw.
+    pub body_yaw: f32,
     pub on_ground: bool,
     pub game_mode: i32,
     /// `previousPlayerGameType`: the mode left last, which the game mode
@@ -1001,6 +1003,7 @@ impl Guest {
             yaw: 0.0,
             pitch: 0.0,
             head_yaw: 0.0,
+            body_yaw: 0.0,
             on_ground: false,
             game_mode: SURVIVAL,
             previous_game_mode: None,
@@ -1604,12 +1607,34 @@ impl Guest {
             None => pose.dimensions(1.0),
         }
     }
+    /// `LivingEntity.tickHeadTurn` for a `ServerPlayer` (`ServerPlayer.doTick`).
+    /// `ServerGamePacketListenerImpl.tickPlayer` sets `xo/yo/zo` to the player's
+    /// current position right before `doTick`, and `ServerPlayer.canSimulateMovement`
+    /// is false, so `xd`/`zd` are zero in `LivingEntity.tick()` and `yBodyRotT`
+    /// stays `body_yaw`. The head-relative clamp still runs every tick: body yaw
+    /// trails `yaw` within 50 degrees (`15` while blocking,
+    /// `Player.getMaxHeadRotationRelativeToBody`).
+    pub fn tick_head_turn(&mut self, blocking: bool) {
+        let mut head_diff = (self.yaw - self.body_yaw) % 360.0;
+        if head_diff >= 180.0 {
+            head_diff -= 360.0;
+        }
+        if head_diff < -180.0 {
+            head_diff += 360.0;
+        }
+        let max_head_rot = if blocking { 15.0 } else { 50.0 };
+        if head_diff.abs() > max_head_rot {
+            self.body_yaw += head_diff - head_diff.signum() * max_head_rot;
+        }
+    }
+
     /// The player's body is replaced (`ServerPlayer.restoreFrom`): the next
     /// one starts from the old one's attributes, all of them when it is the
     /// same player in another level (`restore_all`), only their base values
     /// after a death. The old body, for what else it hands over.
     pub fn new_body(&mut self, restore_all: bool) -> Option<Box<PlayerMotion>> {
         if !restore_all {
+            self.body_yaw = 0.0;
             self.carried_hit = None;
             self.carried_ticks = None;
             self.death_canceled = false;
@@ -4182,5 +4207,40 @@ mod tests {
         assert_eq!(guest.menu_sent[39].as_ref().map(|s| s.count), Some(63));
         guest.inventory[3].as_mut().unwrap().count = 64;
         assert_ne!(guest.menu_sent[39], guest.menu_slot(39));
+    }
+
+    #[test]
+    fn guest_body_yaw_survives_dimension_transfer_and_resets_on_respawn() {
+        let mut guest = guest_at([0.5, 64.0, 0.5]);
+        assert_eq!(guest.body_yaw, 0.0);
+        guest.body_yaw = 412.5;
+        let _ = guest.new_body(true);
+        assert_eq!(guest.body_yaw, 412.5);
+        let _ = guest.new_body(false);
+        assert_eq!(guest.body_yaw, 0.0);
+    }
+
+    #[test]
+    fn guest_tick_head_turn_clamps_body_yaw_within_head_limit() {
+        let mut guest = guest_at([0.5, 64.0, 0.5]);
+        guest.yaw = 180.0;
+        guest.tick_head_turn(false);
+        assert_eq!(guest.body_yaw, -130.0);
+
+        // Within the 50-degree deadband, body_yaw stays unchanged.
+        guest.yaw = 0.0;
+        guest.body_yaw = 30.0;
+        guest.tick_head_turn(false);
+        assert_eq!(guest.body_yaw, 30.0);
+
+        // Blocking tightens Player.getMaxHeadRotationRelativeToBody to 15 degrees.
+        guest.tick_head_turn(true);
+        assert_eq!(guest.body_yaw, 15.0);
+
+        // A mod-assigned body_yaw beyond 50 degrees is pulled back to the limit.
+        guest.yaw = 0.0;
+        guest.body_yaw = 412.5;
+        guest.tick_head_turn(false);
+        assert_eq!(guest.body_yaw, 410.0);
     }
 }

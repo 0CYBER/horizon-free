@@ -2387,6 +2387,19 @@ pub trait LevelsBackendMut {
         size: [f64; 2],
     ) -> Result<PortalExit, PortalError>;
 }
+/// The handles' client reads of the `levels` area, implemented by the game and reached through [`Backend`].
+// hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
+#[doc(hidden)]
+#[horizon_mod_api_macros::host_area]
+pub trait LevelsClientBackend {
+    /// Side: client.
+    /// The displayed client level's configured tick rate (`ClientLevel.tickRateManager().tickrate()`),
+    /// including while frozen. Returns `Ok(None)` for stale handles, other/viewed levels, or a
+    /// client without a level, and `Err(LevelReadError::Unavailable)` outside a readable phase.
+    /// Callable from both `render_frame_pre` and `render_frame_post` as well as client ticks.
+    #[access(WorldOnly)]
+    fn level_tick_rate(&self, level: LevelRef) -> Result<Option<f32>, LevelReadError>;
+}
 /// The handles' client writes of the `levels` area, implemented by the game and reached through [`ClientBackendMut`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
 #[doc(hidden)]

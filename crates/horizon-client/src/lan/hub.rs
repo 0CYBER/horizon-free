@@ -7856,6 +7856,7 @@ impl Hub {
             // The new player faces the level's respawn direction (snapTo), or
             // the one its TeleportTransition carries.
             [g.yaw, g.pitch] = rotation.unwrap_or(ctx.spawn_angle);
+            g.body_yaw = 0.0;
             g.place(at);
             g.send(&C::Respawn(play::Respawn {
                 spawn: info,

@@ -1,0 +1,2 @@
+horizon-client game::native_entity_moves::tests::entity_set_body_yaw_targets_living_owners_and_respects_overrides lib daily resources
+horizon-client game::native_client_session::tests::client_body_yaw_and_level_tick_rate_work_including_while_frozen lib daily resources

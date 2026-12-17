@@ -1367,6 +1367,13 @@ impl Game<'_> {
             host.hub.guests.update(i, |g| {
                 g.load_timeout = horizon_client::lan::guest::CLIENT_LOADED_TIMEOUT;
                 g.loading = true;
+                // PlayerList.respawn(keepAllPlayerData = true) creates a new
+                // ServerPlayer: raw body yaw and tick_count start from zero.
+                g.body_yaw = 0.0;
+                g.carried_ticks = None;
+                if let Some(m) = g.motion.as_mut() {
+                    m.health.tick_count = 0;
+                }
             });
         }
         self.bind_player_attachments(conn, false);
@@ -2295,7 +2302,11 @@ impl Game<'_> {
                 // The mods hear the teleport into another level, with the
                 // player's state swapped in.
                 // Only a pearl's owner leaves a level that is not the one in place.
-                let cause = if t.from.is_some() { "ender_pearl" } else { "command" };
+                let cause = if t.from.is_some() {
+                    "ender_pearl"
+                } else {
+                    "command"
+                };
                 g.teleported_because(uuid, &name, origin, t.at, t.dim.id(), cause);
                 // A pearl hurts its owner after the move, in the level arrived
                 // in (`ThrownEnderpearl.onHit` hurts the returned player).
