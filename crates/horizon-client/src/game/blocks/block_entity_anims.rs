@@ -113,17 +113,17 @@ impl Game<'_> {
             _ => {}
         }
     }
+    /// `ChestBlockEntity.startOpen` / `stopOpen` for a non-spectator. A
+    /// guest's installed menu owns the count, not the use that requested it.
+    pub(super) fn container_opener_event(&mut self, key: (i32, i32, i32), open: bool) -> bool {
+        self.lan_acting.is_none() && !self.spectator() && self.container_openers_changed(key, open)
+    }
     /// A player opened (`open`) or closed the container at `key`: the opener
     /// count block event (`ContainerOpenersCounter` / `ShulkerBoxBlockEntity`
     /// `startOpen`/`stopOpen`) for chests, ender chests and shulker boxes,
     /// on both halves of a double chest (`CompoundContainer`). True when the
     /// count went from 0 to 1 or back to 0: the only moments the container
     /// plays its open or close sound.
-    pub(super) fn container_opener_event(&mut self, key: (i32, i32, i32), open: bool) -> bool {
-        // Spectators never count as openers.
-        !self.spectator() && self.container_openers_changed(key, open)
-    }
-    /// `container_opener_event` for a player who is not a spectator (a guest).
     pub(super) fn container_openers_changed(&mut self, key: (i32, i32, i32), open: bool) -> bool {
         let pos = [key.0, key.1, key.2];
         let state = self.world.block(pos[0], pos[1], pos[2]).0;

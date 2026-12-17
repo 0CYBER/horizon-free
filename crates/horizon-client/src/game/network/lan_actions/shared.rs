@@ -1478,8 +1478,7 @@ mod tests {
             assert_eq!(game.lid_openers.get(&pos), Some(&1));
             game.guest_close_all(12);
             assert!(!game.lid_openers.contains_key(&pos));
-            // A block use starts before leaving the guest turn; its hand-off
-            // must not start the same opener a second time.
+            // A block use starts once, when the hand-off installs the menu.
             assert!(
                 game.as_guest(12, |game| game
                     .open_block_effect_menu([pos.0, pos.1, pos.2]))
@@ -1489,29 +1488,6 @@ mod tests {
             assert_eq!(game.lid_openers.get(&pos), Some(&1));
             game.guest_close_all(12);
             assert!(!game.lid_openers.contains_key(&pos));
-            struct StopMenu;
-            #[mod_api::__subscriptions]
-            impl mod_api::Hooks for StopMenu {
-                fn container_opened(
-                    &self,
-                    _: &mut dyn mod_api::ServerHost,
-                    _: &mut mod_api::ContainerOpenedEvent<'_>,
-                ) -> mod_api::Flow {
-                    mod_api::Flow::Cancel
-                }
-            }
-            mod_platform::testing::with_mods(
-                vec![mod_api::ModEntry::new("stop_menu", Box::new(StopMenu))].into(),
-                || {
-                    assert!(
-                        game.as_guest(12, |game| game
-                            .open_block_effect_menu([pos.0, pos.1, pos.2]))
-                            .is_some()
-                    );
-                    assert!(game.lan.as_ref().unwrap().hub.guests[0].menu.is_none());
-                    assert!(!game.lid_openers.contains_key(&pos));
-                },
-            );
             {
                 let value = 3;
                 game.lan
@@ -3925,6 +3901,10 @@ mod boat_holder_movement_tests;
 #[cfg(test)]
 #[path = "tests/bundle_slot_tests.rs"]
 mod bundle_slot_tests;
+
+#[cfg(test)]
+#[path = "tests/container_opener_tests.rs"]
+mod container_opener_tests;
 
 #[cfg(test)]
 #[path = "tests/crack_feedback_tests.rs"]

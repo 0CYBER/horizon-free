@@ -584,6 +584,8 @@ def check_chest(host, guest, out):
     guest('command', command=f'setblock {chest[0]} {chest[1]} {chest[2]} minecraft:chest')
     guest.wait(10)
     grab(host)
+    sounds = ('minecraft:block.chest.open', 'minecraft:block.chest.close')
+    before = {g.name: [heard(g, sound) for sound in sounds] for g in (host, guest)}
     guest.raw('interact', *chest)
     screen = guest.raw('wait-for', 'screen', 'container', '--timeout', 10)
     guest.wait(20)
@@ -600,7 +602,10 @@ def check_chest(host, guest, out):
     assert screen, 'no container screen on the guest'
     assert opened['guest'] > 0.9 and opened['host'] > 0.9, f'lid while open: {opened}'
     assert closed['guest'] < 0.1 and closed['host'] < 0.1, f'lid after closing: {closed}'
-    return {'open': opened, 'closed': closed}
+    edges = {g.name: [heard(g, sound) - before[g.name][i] for i, sound in enumerate(sounds)]
+             for g in (host, guest)}
+    assert all(pair == [1, 1] for pair in edges.values()), f'expected one open and one close: {edges}'
+    return {'open': opened, 'closed': closed, 'sounds': edges}
 
 
 def check_menu_transfer(host, guest, out):

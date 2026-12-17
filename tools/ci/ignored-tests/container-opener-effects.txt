@@ -1,0 +1,3 @@
+horizon-client game::lan_actions::container_opener_tests::failed_guest_uses_never_start_or_compensate_an_opener lib daily resources
+horizon-client game::lan_actions::container_opener_tests::replacing_the_block_or_menu_during_open_keeps_the_original_shulker_sound lib daily resources
+horizon-client game::lan_actions::container_opener_tests::breaking_an_open_chest_clears_lid_animation_for_replacement lib daily resources

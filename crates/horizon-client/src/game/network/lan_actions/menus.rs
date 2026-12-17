@@ -40,31 +40,29 @@ impl Game<'_> {
         if pos.1 == crate::game::minecarts::CART_KEY_Y {
             return self.lan_open_vehicle_container(conn, pos);
         }
-        let opened = self.open_block_menu_with_opener(conn, pos, true);
-        if opened == MenuOpen::Cancelled
-            && self
-                .lan
-                .as_ref()
-                .and_then(|host| host.hub.guest(conn))
-                .is_some_and(|guest| !guest.spectator())
-        {
-            // The click is spent, but no menu took ownership of the use's opener.
-            self.container_openers_changed(pos, false);
-        }
-        !matches!(opened, MenuOpen::Refused | MenuOpen::Stale)
+        // A veto spends the click; a refused or stale provider does not.
+        matches!(
+            self.open_block_menu(conn, pos),
+            MenuOpen::Opened | MenuOpen::Cancelled
+        )
     }
 
+    /// `ServerPlayer.openMenu`: a use and a direct handle both need a
+    /// successful menu before the guest can start opening the block.
     pub(in crate::game) fn open_block_menu(&mut self, conn: u32, pos: (i32, i32, i32)) -> MenuOpen {
-        self.open_block_menu_with_opener(conn, pos, false)
+        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+            return MenuOpen::Refused;
+        };
+        self.open_block_menu_with_opener(conn, pos, guest.spectator())
     }
 
-    /// A use handed over from `open_menu` already started its opener; a direct
-    /// `BlockEntityRef::open_menu` must start it after its checks succeed.
+    /// `ChestBlockEntity.startOpen`: spectators may inspect the inventory
+    /// but never acquire an opener. Both use and handle opens arrive uncounted.
     pub(super) fn open_block_menu_with_opener(
         &mut self,
         conn: u32,
         pos: (i32, i32, i32),
-        opener_started: bool,
+        spectator: bool,
     ) -> MenuOpen {
         let generation = self.world.block_entities.generation(&pos);
         let name = &self
@@ -136,14 +134,10 @@ impl Game<'_> {
             // Opened by a mod (`open_menu`), never here.
             Slots::Native => return MenuOpen::Refused,
         };
-        let Some(host) = self.lan.as_ref() else {
+        let Some(guest) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
             return MenuOpen::Refused;
         };
-        let Some(items) = host
-            .hub
-            .guest(conn)
-            .and_then(|g| slots.read(&self.world, g))
-        else {
+        let Some(items) = slots.read(&self.world, guest) else {
             return MenuOpen::Refused;
         };
         // The block entity's createMenu: a shulker box opens a ShulkerBoxMenu
@@ -156,19 +150,12 @@ impl Game<'_> {
         // provider, which asks both halves) refuses a locked container with
         // `sendChestLockedNotifications`: the action bar names it and everyone
         // near hears the locked chest; no menu opens.
-        let (spectator, hand) = host.hub.guest(conn).map_or((false, None), |g| {
-            (
-                g.spectator(),
-                g.inventory.get(g.selected).cloned().flatten(),
-            )
-        });
+        let hand = guest.inventory.get(guest.selected).cloned().flatten();
+        let (uuid, name) = (guest.uuid, guest.name.clone());
         let halves = match &slots {
             Slots::Double(first, second) => [Some(*first), Some(*second)],
             Slots::Block(k) => [Some(*k), None],
             _ => [None, None],
-        };
-        let Some((uuid, name)) = host.hub.guest(conn).map(|g| (g.uuid, g.name.clone())) else {
-            return MenuOpen::Refused;
         };
         let mut locked = false;
         for key in halves.iter().flatten().copied() {
@@ -234,10 +221,6 @@ impl Game<'_> {
             super::super::native_menus::open_menu_of(host, conn).map(|(window, ..)| window)
         });
         self.guest_close_all(conn);
-        // A hand-off from `open_menu` must not count one player twice. A direct
-        // handle open has no earlier `startOpen`; only it starts the block's lid.
-        let counts_openers =
-            !opener_started && matches!(slots, Slots::Block(_) | Slots::Double(_, _));
         let hidden = self.native_hidden_slots(pos, items.len());
         // A mod block's menu type, resolved here, where the open is known to
         // be a mod block's: a stock or vehicle menu passes `None` even when
@@ -277,36 +260,61 @@ impl Game<'_> {
             }
             _ => None,
         };
-        if self.world.block_entities.generation(&pos) != generation {
+        let Some(host) = self.lan.as_mut() else {
+            return MenuOpen::Refused;
+        };
+        let stale = self.world.block_entities.generation(&pos) != generation;
+        if stale
+            || host
+                .hub
+                .open_container(conn, menu, mod_type, title, pos, slots, items, extra)
+                .is_none()
+        {
             if let Some(container) = previous_window
-                && let Some(host) = self.lan.as_mut()
                 && super::super::native_menus::open_menu_of(host, conn).is_none()
             {
                 host.hub
                     .send_to(conn, &C::ContainerClose(play::ContainerClose { container }));
             }
-            return MenuOpen::Stale;
+            return if stale {
+                MenuOpen::Stale
+            } else {
+                MenuOpen::Refused
+            };
         }
-        let Some(host) = self.lan.as_mut() else {
-            return MenuOpen::Refused;
-        };
-        host.hub
-            .open_container(conn, menu, mod_type, title, pos, slots, items, extra);
         host.hub.set_menu_block_entity_generation(conn, generation);
+        let instance = host.hub.guest(conn).unwrap().menu_generation;
         if !hidden.is_empty() {
             host.hub.hide_menu_slots(conn, hidden);
         }
-        // `ContainerOpenersCounter.incrementOpeners`: a direct handle open
-        // starts the lid once, sounding on its first opener. A spectator's
-        // `startOpen` does nothing, so its close must have nothing to decrement.
-        if counts_openers && !spectator && self.container_openers_changed(pos, true) {
-            self.container_edge_sound(pos, true);
+        if !spectator {
+            host.menus.entry(conn).or_default().opener = Some((instance, generation));
+            if self.container_openers_changed(pos, true) {
+                self.container_edge(pos, true, Some(conn));
+            }
         }
-        // The menu is installed: only now does the guest hold the ender chest.
-        if matches!(slots, Slots::Ender) {
+
+        // A game-event hook may have closed this menu or installed and
+        // announced another one, even one with the same recycled window id.
+        let current = |game: &Self| {
+            game.lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(conn))
+                .is_some_and(|g| g.menu_generation == instance && g.menu.is_some())
+        };
+        if matches!(slots, Slots::Ender)
+            && current(self)
+            && self.world.block_entities.generation(&pos) == generation
+        {
             self.native_ender_chest_opened(uuid, [pos.0, pos.1, pos.2]);
         }
-        self.player_menu_opening(conn);
+        if current(self) {
+            if self.world.block_entities.generation(&pos) == generation {
+                self.player_menu_opening(conn);
+            } else {
+                self.guest_close_menus_and_tell(conn);
+            }
+        }
         MenuOpen::Opened
     }
 
@@ -404,8 +412,13 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return false;
         };
-        host.hub
-            .open_container(conn, menu, None, title, pos, slots, items, None);
+        if host
+            .hub
+            .open_container(conn, menu, None, title, pos, slots, items, None)
+            .is_none()
+        {
+            return false;
+        }
         self.player_menu_opening(conn);
         true
     }
@@ -416,29 +429,19 @@ impl Game<'_> {
     /// `playSound` with no player), the guest included, once the last opener
     /// has left.
     pub(in crate::game) fn guest_container_closed(&mut self, conn: u32) {
-        let pos = self.lan.as_ref().and_then(|host| {
-            let guest = host.hub.guest(conn)?;
-            (!guest.spectator())
-                .then(|| guest.menu.as_ref().and_then(|m| m.pos))
-                .flatten()
-        });
-        if let Some(pos) = pos
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        if let Some((instance, generation)) =
+            host.menus.get_mut(&conn).and_then(|m| m.opener.take())
+            && let Some(guest) = host.hub.guest(conn)
+            && guest.menu_generation == instance
+            && !guest.spectator()
+            && let Some(pos) = guest.menu.as_ref().and_then(|m| m.pos)
+            && self.world.block_entities.generation(&pos) == generation
             && self.container_openers_changed(pos, false)
         {
-            self.container_edge_sound(pos, false);
-            let post = |game: &mut Self| {
-                game.post_block_game_event(
-                    "minecraft:container_close",
-                    [pos.0, pos.1, pos.2],
-                    Some(horizon_client::mobs::Who::Player),
-                    None,
-                );
-            };
-            if self.lan_acting == Some(conn) {
-                post(self);
-            } else {
-                self.as_guest(conn, post);
-            }
+            self.container_edge(pos, false, Some(conn));
         }
     }
 

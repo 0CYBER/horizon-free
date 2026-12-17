@@ -4405,16 +4405,11 @@ impl Game<'_> {
             // EnderChestBlock.useWithoutItem
             self.award_custom_stat("open_enderchest", 1);
             self.anger_piglins(true);
-            // EnderChestBlockEntity.startOpen: the first opener's CONTAINER_OPEN
-            // (ContainerOpenersCounter.incrementOpeners), as for chests below.
             if self.container_opener_event(key, true) {
-                self.post_block_game_event(
-                    "minecraft:container_open",
-                    [key.0, key.1, key.2],
-                    Some(horizon_client::mobs::Who::Player),
-                    None,
-                );
-                self.container_edge_sound(key, true);
+                self.container_edge(key, true, None);
+            }
+            if self.container != Some(key) {
+                return;
             }
         } else if matches!(&*name, "minecraft:beacon" | "minecraft:enchanting_table")
             && self.open_station(pos, &name, true)
@@ -4436,14 +4431,8 @@ impl Game<'_> {
             });
             self.container = Some(key);
             self.open_container_slots = Some((key, self.open_container_size()));
-            let first = self.container_opener_event(key, true);
-            if first {
-                self.post_block_game_event(
-                    "minecraft:container_open",
-                    [key.0, key.1, key.2],
-                    Some(horizon_client::mobs::Who::Player),
-                    None,
-                );
+            if self.container_opener_event(key, true) {
+                self.container_edge(key, true, None);
             }
             if let Some(stat) = storage::open_stat(&name) {
                 self.award_custom_stat(stat, 1);
@@ -4452,8 +4441,10 @@ impl Game<'_> {
             if self.guarded_by_piglins(&name) {
                 self.anger_piglins(true);
             }
-            if first {
-                self.container_edge_sound(key, true);
+            // A game-event listener can remove this container synchronously.
+            // Don't put its inventory back over the screen left by removal.
+            if self.container != Some(key) {
+                return;
             }
         } else if self.open_mod_menu(key) {
             // A mod block's container (`native_block_entity_container`).
@@ -5346,15 +5337,8 @@ impl Game<'_> {
         if let Some(key) = self.container.take() {
             // A cart's or chest boat's items go back to it.
             self.close_cart_container(key);
-            let last = self.container_opener_event(key, false);
-            if last {
-                self.post_block_game_event(
-                    "minecraft:container_close",
-                    [key.0, key.1, key.2],
-                    Some(horizon_client::mobs::Who::Player),
-                    None,
-                );
-                self.container_edge_sound(key, false);
+            if self.container_opener_event(key, false) {
+                self.container_edge(key, false, None);
             }
             self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
         }
