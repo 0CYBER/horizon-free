@@ -25,6 +25,7 @@ pub(crate) mod density_function;
 pub(crate) mod diagnostics;
 pub(crate) mod dimension;
 pub(crate) mod dimension_transition;
+pub(crate) mod environment_value;
 pub(crate) mod explosion_settings;
 pub(crate) mod feature_refusal;
 pub(crate) mod feature_type;

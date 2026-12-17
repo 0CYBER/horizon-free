@@ -118,15 +118,15 @@ pub trait LevelsBackend {
     /// None for a stale or unavailable level. Does not load chunks.
     #[access(WorldOnly)]
     fn level_get_sky_darken(&self, level: LevelRef) -> Option<i32>;
-    /// Side: server.
+    /// Side: both.
     /// `level.environmentAttributes().getValue(attribute, pos)` for a float environment
     /// attribute (`visual/sky_light_factor`, `gameplay/sky_light_level`; the `minecraft:`
     /// namespace may be left out): the level's stack of dimension type, timelines on its clock
     /// and weather, with the one biome at `pos` and no spatial interpolation (the noise biome,
     /// or the block's biome for an attribute with full-resolution biomes). Reads an active or
-    /// parked server level and loads nothing; a biome layer of an unloaded column is skipped.
-    /// None on a client, for a stale or unavailable level, an unknown attribute and one that
-    /// isn't a float.
+    /// parked server level, or the client's current one as `level_environment_value` does, and
+    /// loads nothing; a biome layer of an unloaded column is skipped.
+    /// None for a stale or unavailable level, an unknown attribute and one that isn't a float.
     #[access(WorldOnly)]
     fn level_environment_float(
         &self,
@@ -134,6 +134,24 @@ pub trait LevelsBackend {
         attribute: &str,
         pos: [f64; 3],
     ) -> Option<f32>;
+    /// Side: both.
+    /// `level.environmentAttributes().getValue(attribute, pos)` as `level_environment_float`
+    /// reads it, for every attribute whose value is a boolean, a tri-state, a number, a colour or
+    /// the moon phase (`gameplay/water_evaporates`, `visual/sky_color`, `visual/moon_phase`).
+    /// On a client it is the current level's, with its server's dimension type, clocks and
+    /// weather and the resource packs' changes: the value at `pos`, not the sky's as drawn, which
+    /// mixes the biomes around the camera. A client is not sent every `gameplay/` attribute
+    /// (`EnvironmentAttribute.isSyncable`); it answers None for those, where vanilla's client
+    /// answers the default.
+    /// None too for a stale or unavailable level, an unknown attribute and one of another kind
+    /// (music, ambient sounds and particles, bed rules, villager activities).
+    #[access(WorldOnly)]
+    fn level_environment_value(
+        &self,
+        level: LevelRef,
+        attribute: &str,
+        pos: [f64; 3],
+    ) -> Option<EnvironmentValue>;
     /// Side: both.
     /// `BlockGetter.getBlockFloorHeight` with the normal collision shapes and an empty
     /// entity context. The result is relative to the block: negative infinity means no floor.

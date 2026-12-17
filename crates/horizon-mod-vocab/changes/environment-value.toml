@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::environment_value", "type:EnvironmentValue", "type:MoonPhase"]
+why = "A mod can read a level's environment attributes of every simple kind on both sides (EnvironmentAttributeSystem.getValue, #24953): LevelRef::environment_value answers an EnvironmentValue (boolean, tri-state, float, colour or moon phase), and LevelRef::environment_float, which a server alone answered, now also answers for the client's current level."
+migrate = "Additive. A mod that took None from environment_float to mean it runs on a client has to ask for the side instead."

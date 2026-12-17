@@ -8,10 +8,11 @@ use horizon_client::world::World;
 use horizon_client_core::gamerules::Value as GameRuleValue;
 use horizon_core::position::BlockPos;
 use horizon_core::random::LegacyRandom;
+use horizon_world::environment_attributes::Value as EnvironmentAttribute;
 use horizon_world::registry::BlockStateId;
 use mod_api::{
-    BoolGameRuleKey, FeatureFlags, LevelDimensionShape, LevelDimensionType, LevelReadError,
-    LevelRef,
+    BoolGameRuleKey, EnvironmentValue, FeatureFlags, LevelDimensionShape, LevelDimensionType,
+    LevelReadError, LevelRef, MoonPhase,
 };
 use std::sync::Arc;
 use {horizon_core::dimension::Dimension as LevelDimension, horizon_world::level::LevelAccess};
@@ -160,34 +161,79 @@ impl Game<'_> {
     }
 
     /// `level.environmentAttributes().getValue(attribute, pos)` of a server level, active or
-    /// parked, for a float attribute: the level's stack with the one biome at `pos` (no
-    /// interpolator). None on a client, for a stale level, an unknown id or another type.
+    /// parked, or of the client's current one: the level's stack with the one biome at `pos`
+    /// (no interpolator). None for a stale level, an unknown id and, on a client, an attribute
+    /// its server does not send.
+    fn level_environment_at(
+        &self,
+        level: LevelRef,
+        attribute: &str,
+        pos: [f64; 3],
+    ) -> Option<EnvironmentAttribute> {
+        let world = self.native_level_read_world(level)?;
+        let server = self.is_logical_server();
+        let attribute = horizon_world::environment_attributes::attribute(attribute)?;
+        if !server && !attribute.synced() {
+            return None;
+        }
+        let (gameplay, weather, _) =
+            self.level_environment_in(world, Dim::from_id(level.dimension_id()));
+        // The packs change what a client sees, never what a server plays by.
+        let environment = if server {
+            gameplay
+        } else {
+            self.view_environment()
+        };
+        // `Mth.floor` of each coordinate, as the biome layer reads the position.
+        let block = pos.map(|v| v.floor() as i32);
+        let biomes = world_biomes!(self);
+        let info = [false, true]
+            .map(|zoomed| Some(biomes.get(self.native_biome_index(level, block, zoomed)?)));
+        let maps = info
+            .map(|info| info.map(|info| environment.biome(&info.name).unwrap_or(&info.attributes)));
+        let post = info.map(|info| environment.biome_post(&info?.name).filter(|_| !server));
+        // Each timeline reads the clock it names, 0 for one the world has not met.
+        let clock = |name: &str| match server {
+            true => self.command_clock_time(name),
+            false => self.named_clock_time(name),
+        };
+        environment.value_at_post(attribute.id, &clock, weather, maps, post)
+    }
+
+    /// `level_environment_at` for a float attribute, None for another type.
     pub(super) fn level_environment_float(
         &self,
         level: LevelRef,
         attribute: &str,
         pos: [f64; 3],
     ) -> Option<f32> {
-        if !self.is_logical_server() {
-            return None;
-        }
-        let world = self.native_level_read_world(level)?;
-        let (environment, weather, _) =
-            self.level_environment_in(world, Dim::from_id(level.dimension_id()));
-        // `Mth.floor` of each coordinate, as the biome layer reads the position.
-        let block = pos.map(|v| v.floor() as i32);
-        let biomes = world_biomes!(self);
-        let map = |zoomed: bool| {
-            let info = biomes.get(self.native_biome_index(level, block, zoomed)?);
-            Some(environment.biome(&info.name).unwrap_or(&info.attributes))
-        };
-        let id = attribute.strip_prefix("minecraft:").unwrap_or(attribute);
-        // Each timeline reads the clock it names, 0 for one the world has not met.
-        let clock = |name: &str| self.command_clock_time(name);
-        match environment.value_at(id, &clock, weather, map(false), map(true))? {
-            horizon_world::environment_attributes::Value::Float(value) => Some(value),
+        match self.level_environment_at(level, attribute, pos)? {
+            EnvironmentAttribute::Float(value) => Some(value),
             _ => None,
         }
+    }
+
+    /// `level_environment_at` for the attributes a mod reads typed: of the engine's untyped ones
+    /// only the moon phase.
+    pub(super) fn level_environment_value(
+        &self,
+        level: LevelRef,
+        attribute: &str,
+        pos: [f64; 3],
+    ) -> Option<EnvironmentValue> {
+        Some(match self.level_environment_at(level, attribute, pos)? {
+            EnvironmentAttribute::Bool(value) => EnvironmentValue::Bool(value),
+            EnvironmentAttribute::TriState(value) => EnvironmentValue::TriState(value.as_bool()),
+            EnvironmentAttribute::Float(value) => EnvironmentValue::Float(value),
+            EnvironmentAttribute::Rgb(value) => EnvironmentValue::Rgb(value),
+            EnvironmentAttribute::Argb(value) => EnvironmentValue::Rgba(value),
+            EnvironmentAttribute::Other(value) => {
+                let name = value.as_str()?;
+                // The other text attributes (`gameplay/villager_activity`) name no phase.
+                let phase = MoonPhase::ALL.into_iter().find(|p| p.name() == name)?;
+                EnvironmentValue::MoonPhase(phase)
+            }
+        })
     }
 
     /// `Level.getSkyDarken` for an active or parked level, without switching dimensions.

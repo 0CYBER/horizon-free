@@ -51,7 +51,8 @@ the tick queue, which `schedule_block_tick` fills.
 clip `LivingEntity.hasLineOfSight` makes between two eyes, collider shapes and no fluids.
 `lightning_target(host, pos)` is `findLightningTargetAround`: a rod, else a living entity under
 open sky near the column picked with the level random, else the column's top. It strikes nothing.
-Environment attributes are not here: Horizon has no general server-side attribute table to read."#]
+`environment_value(host, attribute, pos)` is `environmentAttributes().getValue`: a boolean,
+number, colour or moon phase of the level at a position, on both sides."#]
     fn level_reads_note3();
     #[notes = r#"## Drops, fluid shapes, collisions and entity rays
 

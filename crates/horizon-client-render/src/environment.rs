@@ -1234,8 +1234,22 @@ impl Environment {
         noise: Option<&AttributeMap>,
         full: Option<&AttributeMap>,
     ) -> Option<Value> {
+        self.value_at_post(id, clock, weather, [noise, full], [None; 2])
+    }
+
+    /// `value_at` with the packs' post-process map of each biome over the weather, as the drawn
+    /// environment has it: `[noise, full]` of both.
+    pub fn value_at_post(
+        &self,
+        id: &str,
+        clock: &dyn Fn(&str) -> i64,
+        weather: (f32, f32),
+        biomes: [Option<&AttributeMap>; 2],
+        post: [Option<&AttributeMap>; 2],
+    ) -> Option<Value> {
         let attribute = attribute(id)?;
-        let biome = |full_resolution: bool| if full_resolution { full } else { noise };
+        let biome = |full_resolution: bool| biomes[usize::from(full_resolution)];
+        let post_biome = |full_resolution: bool| post[usize::from(full_resolution)];
         let conditions = Conditions {
             rain: weather.0,
             thunder: weather.1,
@@ -1243,7 +1257,7 @@ impl Environment {
             biome: &biome,
             clock,
             post_blend: None,
-            post_biome: None,
+            post_biome: Some(&post_biome),
         };
         self.system.value(attribute, &conditions)
     }

@@ -1,0 +1,2 @@
+# A level's environment attributes as typed values, on a server and for a client's level (LevelRef::environment_value, #24953).
+horizon-client game::native_level_refs::environment_read_tests::environment_values_are_typed_and_answer_for_a_clients_level lib daily resources
