@@ -28,17 +28,8 @@ impl Game<'_> {
     }
 
     pub(super) fn sky_darken(&self) -> i32 {
-        if self.dim == Dim::Nether {
+        if self.dim == Dim::Nether && self.bound_environment(self.dim).is_none() {
             return 11;
-        }
-        if self.dim == Dim::End {
-            // No weather in the End; Level.updateSkyBrightness truncates the raw level there too.
-            return horizon_client::environment::sky_darken(
-                self.res.end_environment(),
-                self.world.day_time,
-                0.0,
-                0.0,
-            );
         }
         let (rain, thunder) = self.weather_levels(1.0);
         // Sampled once per (dimension, time, weather): every mob asks each tick.

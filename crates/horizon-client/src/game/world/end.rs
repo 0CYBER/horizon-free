@@ -652,13 +652,8 @@ impl Game<'_> {
 
     /// The environment attributes of the current dimension.
     pub(super) fn dim_environment(&self) -> &Environment {
-        // A client of a server draws the level with the type the server sent.
-        if let Some(own) = self
-            .remote
-            .as_ref()
-            .and_then(|r| r.level_environment.as_ref())
-        {
-            return &own.base;
+        if let Some(own) = self.bound_environment(self.dim) {
+            return own;
         }
         self.res.environment_of(&self.dimension_type().id)
     }

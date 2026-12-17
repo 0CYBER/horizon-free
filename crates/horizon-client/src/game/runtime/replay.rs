@@ -420,10 +420,13 @@ impl Game<'_> {
     /// biome ids, dimension types and tags mean what they meant when it was made. Run after
     /// each fresh synthetic remote (open and standalone seek); a recording from before its
     /// registries were kept leaves the vanilla ones.
-    fn apply_replay_registries(&mut self) {
+    fn apply_replay_registries(&mut self) -> std::io::Result<()> {
         if let Some(registries) = self.replay.registries.clone() {
-            self.set_registries(registries);
+            self.set_registries(registries).map_err(|why| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_string())
+            })?;
         }
+        Ok(())
     }
 
     /// Bring replay state to a target timestamp. A seek forward plays on: only the packets
@@ -462,7 +465,8 @@ impl Game<'_> {
                     });
                     match rebuilt {
                         Ok(packets) => {
-                            self.apply_replay_registries();
+                            self.apply_replay_registries()
+                                .map_err(|why| self.fail_studio_replay(why))?;
                             self.reset_replay_world_extras();
                             packets
                         }
@@ -1028,7 +1032,16 @@ impl Game<'_> {
             self.replay.registries =
                 horizon_client::studio::configuration::registries(driver.configuration())
                     .map(std::sync::Arc::new);
-            self.apply_replay_registries();
+            if let Err(why) = self.apply_replay_registries() {
+                self.replay.registries = None;
+                if kept_standalone {
+                    return Err(self.fail_studio_replay(why).into());
+                }
+                if let Some(mut remote) = self.remote.take() {
+                    remote.session.disconnect();
+                }
+                return Ok(json!({ "ok": false, "error": why.to_string() }));
+            }
         } else {
             // A replay in a live world plays on that session's registries.
             self.replay.registries = None;

@@ -128,13 +128,8 @@ impl Game<'_> {
         world: &World,
         dimension: Dim,
     ) -> (&horizon_client::environment::Environment, (f32, f32), i64) {
-        // A client of a server has the environment its server's type made for this level.
-        let environment = match self
-            .remote
-            .as_ref()
-            .and_then(|r| r.level_environment.as_ref())
-        {
-            Some(own) => &own.base,
+        let environment = match self.bound_environment(dimension) {
+            Some(own) => own,
             None => match dimension {
                 Dim::Overworld => self.res.environment(),
                 Dim::Extra(_) => horizon_client::environment::Environment::for_level(
@@ -156,8 +151,14 @@ impl Game<'_> {
 
     /// `Level.getSkyDarken`: the same dimension, time and weather calculation used by gameplay.
     pub(super) fn sky_darken_in(&self, world: &World, dimension: Dim) -> i32 {
-        let (environment, (rain, thunder), day_time) = self.level_environment_in(world, dimension);
-        horizon_client::environment::sky_darken(environment, day_time, rain, thunder)
+        let (environment, weather, _) = self.level_environment_in(world, dimension);
+        let clock = |name: &str| self.named_clock_time(name);
+        match environment.value_at("gameplay/sky_light_level", &clock, weather, None, None) {
+            Some(horizon_world::environment_attributes::Value::Float(level)) => {
+                (15.0 - level) as i32
+            }
+            _ => 15,
+        }
     }
 
     /// `level.environmentAttributes().getValue(attribute, pos)` of a server level, active or

@@ -167,62 +167,138 @@ impl TrialConfigExt for TrialConfig {
     }
 }
 
-static REGISTRY: OnceLock<HashMap<String, TrialConfig>> = OnceLock::new();
+use horizon_client_core::identifier::parse_identifier;
+use serde_json::Value;
+use std::sync::{Arc, RwLock, Weak};
 
-/// `Registries.TRIAL_SPAWNER_CONFIG`: the configs under the resources'
-/// `data/<namespace>/trial_spawner`, read once per process.
-pub fn load_registry(root: &Path) {
-    REGISTRY.get_or_init(|| {
-        let mut out = HashMap::new();
-        let Ok(namespaces) = std::fs::read_dir(root.join("data")) else {
-            return out;
+/// Unlike TagValueInput for saved block entities, registry codecs have no
+/// partial result. Reject invalid optional fields before sharing the decoder.
+fn registry_entry(json: &Value) -> Option<TrialConfig> {
+    json.as_object()?;
+    for (field, range) in [
+        ("spawn_range", 1..=128),
+        ("ticks_between_spawn", 0..=i32::MAX),
+    ] {
+        if let Some(value) = json.get(field)
+            && !range.contains(&i32::try_from(value.as_i64()?).ok()?)
+        {
+            return None;
+        }
+    }
+    for field in [
+        "total_mobs",
+        "simultaneous_mobs",
+        "total_mobs_added_per_player",
+        "simultaneous_mobs_added_per_player",
+    ] {
+        if let Some(value) = json.get(field) {
+            let n = value.as_f64()? as f32;
+            if !n.is_finite() || n < 0.0 {
+                return None;
+            }
+        }
+    }
+    if let Some(id) = json.get("items_to_drop_when_ominous") {
+        parse_identifier(id.as_str()?)?;
+    }
+    let config = TrialConfig::decode(&crate::scoreboard::json_to_tag(json))?;
+    for (field, decoded) in [
+        ("spawn_potentials", config.spawn_potentials.len()),
+        ("loot_tables_to_eject", config.loot_tables_to_eject.len()),
+    ] {
+        let Some(list) = json.get(field) else {
+            continue;
         };
-        for ns in namespaces.flatten() {
-            let base = ns.path().join("trial_spawner");
-            let mut stack = vec![base.clone()];
-            while let Some(dir) = stack.pop() {
-                for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                    let path = entry.path();
-                    if path.is_dir() {
-                        stack.push(path);
-                        continue;
-                    }
-                    let (Ok(rel), Some(ns)) = (
-                        path.with_extension("")
-                            .strip_prefix(&base)
-                            .map(Path::to_path_buf),
-                        ns.file_name().to_str().map(str::to_owned),
-                    ) else {
-                        continue;
-                    };
-                    let config = std::fs::read(&path)
-                        .ok()
-                        .and_then(|b| serde_json::from_slice(&b).ok())
-                        .and_then(|v| TrialConfig::decode(&crate::scoreboard::json_to_tag(&v)));
-                    match config {
-                        Some(c) => {
-                            let id = rel.to_string_lossy().replace('\\', "/");
-                            out.insert(format!("{ns}:{id}"), c);
+        let list = list.as_array()?;
+        if list.len() != decoded {
+            return None;
+        }
+        let mut total = 0i32;
+        for entry in list {
+            let weight = i32::try_from(entry["weight"].as_u64()?).ok()?;
+            total = total.checked_add(weight)?;
+            if field == "loot_tables_to_eject" {
+                parse_identifier(entry["data"].as_str()?)?;
+            } else if let Some(eq) = entry["data"].get("equipment") {
+                parse_identifier(eq["loot_table"].as_str()?)?;
+                if let Some(chances) = eq.get("slot_drop_chances")
+                    && !chances.is_number()
+                {
+                    for (slot, chance) in chances.as_object()? {
+                        if !super::drops::SLOTS.contains(&slot.as_str()) || !chance.is_number() {
+                            return None;
                         }
-                        None => log::warn!("Horizon: bad trial spawner config {}", path.display()),
                     }
                 }
             }
         }
-        out
+    }
+    Some(config)
+}
+
+/// Chunk decoding can happen on a worker; the world owns the frozen registry,
+/// not the process. Dropping its last owner restores standalone probe data.
+#[derive(Default)]
+pub struct Configs(HashMap<String, TrialConfig>);
+static CURRENT: RwLock<Weak<Configs>> = RwLock::new(Weak::new());
+static PREPARED: OnceLock<Arc<Configs>> = OnceLock::new();
+
+impl Configs {
+    pub fn bind(files: &crate::lan::data::world::Definitions) -> Result<Self, String> {
+        let mut out = Self::default();
+        for (id, value) in files.entries("trial_spawner") {
+            let config = registry_entry(value)
+                .ok_or_else(|| format!("trial_spawner {id}: invalid config"))?;
+            out.0.insert(id.to_owned(), config);
+        }
+        Ok(out)
+    }
+
+    pub fn publish(self: &Arc<Self>) {
+        *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(self);
+    }
+}
+
+fn current() -> Option<Arc<Configs>> {
+    CURRENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .upgrade()
+        .or_else(|| PREPARED.get().cloned())
+}
+
+/// Standalone block entity readers without an open world.
+pub fn load_registry(root: &Path) {
+    PREPARED.get_or_init(|| {
+        let mut out = Configs::default();
+        match crate::lan::data::world::read(
+            root,
+            &horizon_world::loot::PackOverlay::NONE,
+            "trial_spawner",
+        ) {
+            Ok(entries) => {
+                for (id, value, _) in entries {
+                    if let Some(config) = registry_entry(&value) {
+                        out.0.insert(id, config);
+                    } else {
+                        log::warn!("trial_spawner {id}: invalid config");
+                    }
+                }
+            }
+            Err(why) => log::warn!("trial_spawner: {why}"),
+        }
+        Arc::new(out)
     });
 }
-/// A config of the registry by id.
+
 pub fn registry_config(id: &str) -> Option<TrialConfig> {
-    REGISTRY.get()?.get(id).cloned()
+    current()?.0.get(id).cloned()
 }
-/// The accepted, decoded trial-spawner registry identities, without cloning configurations.
 pub fn registry_contains(id: &str) -> Option<bool> {
-    Some(REGISTRY.get()?.contains_key(id))
+    Some(current()?.0.contains_key(id))
 }
-/// The identities of the same immutable registry gameplay reads.
-pub fn registry_ids() -> Option<Vec<&'static str>> {
-    Some(REGISTRY.get()?.keys().map(String::as_str).collect())
+pub fn registry_ids() -> Option<Vec<String>> {
+    Some(current()?.0.keys().cloned().collect())
 }
 
 fn float(t: &Tag) -> Option<f32> {
@@ -243,6 +319,21 @@ fn identifier(t: Option<&Tag>) -> Option<String> {
     match t? {
         Tag::String(s) => spawner::normalize_id(&s.to_string_lossy()),
         _ => None,
+    }
+}
+
+#[test]
+fn a_bad_registry_config_cannot_default_or_discard_wave_entries() {
+    use serde_json::json;
+    for value in [
+        json!({"total_mobs":-1}),
+        json!({"spawn_range":129}),
+        json!({"ticks_between_spawn":1.5}),
+        json!({"spawn_potentials":[{"weight":1,"data":{"entity":{"id":"pig"}}},{"weight":2,"data":{}}]}),
+        json!({"spawn_potentials":[{"weight":1,"data":{"entity":{},"equipment":{"loot_table":"INVALID"}}}]}),
+        json!({"loot_tables_to_eject":[{"weight":-1,"data":"example:loot"}]}),
+    ] {
+        assert!(registry_entry(&value).is_none(), "{value}");
     }
 }
 

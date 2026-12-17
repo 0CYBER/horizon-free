@@ -473,6 +473,7 @@ impl Game<'_> {
             .dim_environment()
             .sample(&horizon_client::environment::Sample {
                 day_time: self.world.day_time,
+                clock: Some(&|name| self.named_clock_time(name)),
                 ..Default::default()
             });
         LevelState {

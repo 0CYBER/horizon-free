@@ -528,6 +528,11 @@ impl Timeline {
                     .ok_or("period_ticks must be positive")?,
             ),
         };
+        for field in ["tracks", "time_markers"] {
+            if json.get(field).is_some_and(|v| !v.is_object()) {
+                return Err(format!("{field} must be a map"));
+            }
+        }
         let mut tracks = Vec::new();
         for (id, track) in json
             .get("tracks")
@@ -538,21 +543,26 @@ impl Timeline {
             let attribute = attribute(id).ok_or_else(|| format!("unknown attribute {id}"))?;
             tracks.push(Track::parse(attribute, track).map_err(|e| format!("{id}: {e}"))?);
         }
-        if let Some(period) = period {
-            for (id, marker) in json
-                .get("time_markers")
-                .and_then(Json::as_object)
-                .into_iter()
-                .flatten()
+        for (id, marker) in json["time_markers"].as_object().into_iter().flatten() {
+            if marker
+                .get("show_in_commands")
+                .is_some_and(|v| !v.is_boolean())
             {
-                let ticks = marker
-                    .as_i64()
-                    .or_else(|| marker.get("ticks").and_then(Json::as_i64))
-                    .unwrap_or(-1);
-                if ticks < 0 || ticks >= i64::from(period) {
-                    return Err(format!("Time Marker {id} must be in range [0; {period})"));
-                }
+                return Err(format!("invalid show_in_commands for {id}"));
             }
+            let ticks = marker
+                .as_i64()
+                .or_else(|| marker.get("ticks").and_then(Json::as_i64))
+                .and_then(|n| i32::try_from(n).ok())
+                .filter(|n| *n >= 0)
+                .ok_or_else(|| format!("invalid ticks for {id}"))?;
+            if let Some(period) = period
+                && ticks >= period
+            {
+                return Err(format!("Time Marker {id} must be in range [0; {period})"));
+            }
+        }
+        if let Some(period) = period {
             for track in &tracks {
                 track.validate_period(period)?;
             }

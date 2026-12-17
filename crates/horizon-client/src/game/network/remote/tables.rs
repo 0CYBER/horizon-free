@@ -245,7 +245,28 @@ mod tests {
                 ),
             ],
         );
-        game.set_registries(std::sync::Arc::new(registries));
+        game.set_registries(std::sync::Arc::new(registries))
+            .unwrap();
+        // A predicted horn is bound to the local player, not a positional sound.
+        let mut player = horizon_client::motion::PlayerMotion::new(
+            game.motion,
+            horizon_core::geometry::Vec3::ZERO,
+        )
+        .unwrap();
+        player.entity_id = 42;
+        game.player = Some(player);
+        let remote = game.remote.as_mut().unwrap();
+        remote.entity_id = 42;
+        remote.logged_in = true;
+        game.audio.engine.loaded = true;
+        game.audio.engine.registry.add_file(
+            "test",
+            br#"{
+                "ponder_override": {"sounds": ["test:ponder"]},
+                "custom_horn": {"sounds": ["test:custom"]}
+            }"#,
+            &|_, _| true,
+        );
         game.right = true;
 
         for (id, expected_sound, expected_volume, expected_ticks) in [
@@ -264,14 +285,21 @@ mod tests {
             game.inventory[game.selected] = Some(stack.clone());
             game.cooldowns.remove("minecraft:goat_horn");
             game.using = None;
-            game.audio.capture = Some(Vec::new());
-
+            // Client playback never enters the server's outbound sound queue.
+            let before = game.audio.engine.active_instances();
             game.remote_use_instrument_body(&stack);
 
-            let sounds = game.audio.capture.take().unwrap_or_default();
+            let sounds: Vec<_> = game
+                .audio
+                .engine
+                .active_instances()
+                .into_iter()
+                .filter(|id| !before.contains(id))
+                .collect();
             assert_eq!(sounds.len(), 1, "{id}: expected one predicted horn sound");
-            assert_eq!(sounds[0].event, expected_sound, "{id}");
-            assert_eq!(sounds[0].volume, expected_volume, "{id}");
+            let sound = game.audio.engine.instance(sounds[0]).unwrap();
+            assert_eq!(sound.identifier, expected_sound, "{id}");
+            assert_eq!(sound.volume, expected_volume, "{id}");
             let cooldown = game
                 .cooldowns
                 .remaining()

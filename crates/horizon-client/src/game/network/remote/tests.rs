@@ -2748,6 +2748,51 @@ fn a_server_container_close_takes_down_any_screen() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn broken_registry_configuration_stops_join_and_reconfiguration() {
+    use super::{Dynamic, Event, Received};
+    use std::{sync::Arc, time::Instant};
+    super::super::native_entity_refs::tests::with_client_game(|game| {
+        let mut broken = Dynamic::default();
+        broken.registries.insert(
+            "minecraft:timeline".into(),
+            vec![(
+                "example:day".into(),
+                Some(horizon_client::scoreboard::json_to_tag(
+                    &serde_json::json!({"clock":"example:absent"}),
+                )),
+            )],
+        );
+        let broken = Arc::new(broken);
+        for event in [
+            Event::Joined {
+                registries: broken.clone(),
+                uuid: 1,
+                name: "Player".into(),
+            },
+            Event::Reconfigured(2, broken.clone()),
+        ] {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "BrokenRegistries").unwrap();
+            let previous = game.remote.as_ref().unwrap().registries.clone();
+            let why = game.set_registries(broken.clone()).unwrap_err();
+            assert!(why.to_string().contains("example:absent"), "{why}");
+            let remote = game.remote.as_mut().unwrap();
+            assert!(Arc::ptr_eq(&previous, &remote.registries));
+            remote
+                .backlog
+                .push_back((Received::Event(event, None), Instant::now()));
+            game.poll_remote_events(crate::game::remote_chunks::Ingress::Tick)
+                .unwrap();
+            assert!(
+                game.remote.is_none(),
+                "a refused registry must end the session"
+            );
+        }
+    });
+}
+
 /// A client names the level it shows by the server's key, even where `Dim` has
 /// no name for it.
 #[test]
@@ -2791,7 +2836,7 @@ fn client_handles_reach_a_custom_level() {
                 Some(horizon_client::scoreboard::json_to_tag(&json)),
             )],
         );
-        game.set_registries(Arc::new(registries));
+        game.set_registries(Arc::new(registries)).unwrap();
         let spawn = SpawnInfo {
             dimension_type: 0,
             dimension: "test:pocket".into(),
@@ -2828,7 +2873,7 @@ fn client_handles_reach_a_custom_level() {
             .get_mut("minecraft:dimension_type")
             .unwrap()[0]
             .0 = "test:renamed".into();
-        game.set_registries(Arc::new(renamed));
+        game.set_registries(Arc::new(renamed)).unwrap();
         game.enter_remote_dimension(&spawn, false, Reason::Other);
         assert_eq!(game.dimension_type().id, "test:renamed");
         // Reject invalid server numbers and enums without failing the join.
@@ -2852,7 +2897,7 @@ fn client_handles_reach_a_custom_level() {
                     Some(horizon_client::scoreboard::json_to_tag(&invalid)),
                 )],
             );
-            game.set_registries(Arc::new(registries));
+            game.set_registries(Arc::new(registries)).unwrap();
             game.enter_remote_dimension(&spawn, false, Reason::Other);
             assert_eq!(game.dimension_type().coordinate_scale, 8.0, "{field}");
             assert!(game.dimension_type().fast_lava);
@@ -2880,7 +2925,7 @@ fn client_handles_reach_a_custom_level() {
                     Some(horizon_client::scoreboard::json_to_tag(&boundary)),
                 )],
             );
-            game.set_registries(Arc::new(registries));
+            game.set_registries(Arc::new(registries)).unwrap();
             game.enter_remote_dimension(&spawn, false, Reason::Other);
             assert_eq!(
                 game.dimension_type().coordinate_scale,
@@ -2903,7 +2948,7 @@ fn client_handles_reach_a_custom_level() {
                     Some(horizon_client::scoreboard::json_to_tag(&legal)),
                 )],
             );
-            game.set_registries(Arc::new(registries));
+            game.set_registries(Arc::new(registries)).unwrap();
             game.enter_remote_dimension(&spawn, false, Reason::Other);
             assert_eq!(game.dimension_type().coordinate_scale, 4.0);
             assert_eq!(game.dimension_type().ambient_light, ambient);
@@ -3095,7 +3140,8 @@ fn client_handle_reads_answer_from_the_clients_copy() {
                 vec![("minecraft:overworld".into(), None)],
             );
             Arc::new(registries)
-        });
+        })
+        .unwrap();
         game.handle_packet(C::SetTime(play::SetTime {
             game_time: 100,
             clocks: vec![play::ClockState {
@@ -3189,7 +3235,7 @@ fn client_day_time_reads_overworld_clock_across_packets_and_levels() {
             .registries
             .insert("minecraft:dimension_type".into(), dimensions);
         let registries = Arc::new(registries);
-        game.set_registries(registries.clone());
+        game.set_registries(registries.clone()).unwrap();
         let mut spawn = play::SpawnInfo {
             dimension_type: 1,
             dimension: "minecraft:the_end".into(),
@@ -3378,7 +3424,7 @@ fn client_day_time_reads_overworld_clock_across_packets_and_levels() {
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "ClockReadTest").unwrap();
         assert_eq!(fresh.day_time(game), None);
-        game.set_registries(registries);
+        game.set_registries(registries).unwrap();
         game.handle_packet(login(spawn)).unwrap();
         let reconnected = game.level("minecraft:the_nether").unwrap();
         assert_eq!(fresh.day_time(game), None);

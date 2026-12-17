@@ -101,7 +101,7 @@ fn replace_song(game: &mut Game<'_>, name: &str, snbt: Option<&str>) {
             }],
         })
         .unwrap();
-    game.set_registries(registries);
+    game.set_registries(registries).unwrap();
 }
 
 /// Replacing a registry changes the next 1010 but not the playing instance.

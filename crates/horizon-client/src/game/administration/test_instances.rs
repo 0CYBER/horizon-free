@@ -7,6 +7,7 @@ use super::{
     structure_blocks::{create_seed, template_size},
     test_entities::{aabb_of, inflate},
 };
+use horizon_client::lan::data::world::Definitions;
 use horizon_client::{
     block_entity_render::vertex_light,
     component::name_text,
@@ -17,8 +18,10 @@ use horizon_client::{
     test_instance_block::{Data, Status, TestInstanceBlock},
     text::{self, Text},
 };
+use horizon_client_core::identifier::parse_identifier;
 use horizon_core::{position::BlockPos, ticks::TickArea};
 use horizon_protocol::packets::play::{self, Clientbound as C};
+use std::collections::HashMap;
 use {
     horizon_core::bounding_box::BoundingBox,
     horizon_world::{
@@ -93,20 +96,38 @@ impl TestDef {
 /// `GameTestInstance`'s codec, as the game reads a `test_instance` file.
 fn parse_test_def(json: &serde_json::Value) -> Option<TestDef> {
     let string = |key: &str| json.get(key).and_then(|v| v.as_str());
-    let structure = string("structure")?.to_owned();
-    let environment = string("environment")?.to_owned();
-    let dimension = string("dimension").unwrap_or("minecraft:overworld");
-    let function = string("function");
-    // `ExtraCodecs.POSITIVE_INT`, 1 when absent.
-    let positive = |key: &str| {
-        json.get(key)
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1)
-            .clamp(1, i64::from(i32::MAX)) as i32
+    let structure = parse_identifier(string("structure")?)?;
+    let environment = parse_identifier(string("environment")?)?;
+    let dimension = match json.get("dimension") {
+        Some(id) => parse_identifier(id.as_str()?)?,
+        None => "minecraft:overworld".to_owned(),
     };
-    // GameTestInstance.describe: the type, the function (function tests
-    // only), then the structure, batch and dimension.
-    let block_based = string("type") == Some("minecraft:block_based");
+    let block_based = match parse_identifier(string("type")?)?.as_str() {
+        "minecraft:block_based" => true,
+        "minecraft:function" => false,
+        _ => return None,
+    };
+    let function = if block_based {
+        None
+    } else {
+        Some(parse_identifier(string("function")?)?)
+    };
+    let number = |key: &str, default: i32, min: i32, max: i32| {
+        let n = match json.get(key) {
+            Some(v) => i32::try_from(v.as_i64()?).ok()?,
+            None => default,
+        };
+        (min..=max).contains(&n).then_some(n)
+    };
+    let rotation = match json.get("rotation") {
+        Some(v) => Rotation::from_name(v.as_str()?)?,
+        None => Rotation::None,
+    };
+    for key in ["manual_only", "required", "sky_access"] {
+        if json.get(key).is_some_and(|v| !v.is_boolean()) {
+            return None;
+        }
+    }
     let mut description = Text::translate(
         "test_instance.description.type",
         &[Text::translate(
@@ -120,54 +141,28 @@ fn parse_test_def(json: &serde_json::Value) -> Option<TestDef> {
         .with_color(0x5555FF)],
     )
     .append(Text::literal("\n"));
-    if !block_based && let Some(function) = function {
+    if let Some(function) = function.as_deref() {
         description = description.append(row("test_instance.description.function", function));
     }
     description = description
         .append(row("test_instance.description.structure", &structure))
         .append(row("test_instance.description.batch", &environment))
-        .append(row("test_instance.description.dimension", dimension));
+        .append(row("test_instance.description.dimension", &dimension));
     Some(TestDef {
         structure,
-        rotation: string("rotation")
-            .and_then(Rotation::from_name)
-            .unwrap_or(Rotation::None),
-        padding: json
-            .get("padding")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            .clamp(0, 128) as i32,
-        required: json
-            .get("required")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true),
-        sky_access: json
-            .get("sky_access")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        rotation,
+        padding: number("padding", 0, 0, 128)?,
+        required: json["required"].as_bool().unwrap_or(true),
+        sky_access: json["sky_access"].as_bool().unwrap_or(false),
         block_based,
-        function: function.map(|id| {
-            if id.contains(':') {
-                id.to_owned()
-            } else {
-                format!("minecraft:{id}")
-            }
-        }),
+        function,
         callback: None,
-        environment: environment.clone(),
-        dimension: dimension.to_owned(),
-        max_ticks: json
-            .get("max_ticks")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(1)
-            .clamp(1, i64::from(i32::MAX)) as i32,
-        setup_ticks: json
-            .get("setup_ticks")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0)
-            .clamp(0, i64::from(i32::MAX)) as i32,
-        max_attempts: positive("max_attempts"),
-        required_successes: positive("required_successes"),
+        environment,
+        dimension,
+        max_ticks: number("max_ticks", 0, 1, i32::MAX)?,
+        setup_ticks: number("setup_ticks", 0, 0, i32::MAX)?,
+        max_attempts: number("max_attempts", 1, 1, i32::MAX)?,
+        required_successes: number("required_successes", 1, 1, i32::MAX)?,
         description,
     })
 }
@@ -180,62 +175,145 @@ fn red(key: &str, args: &[Text]) -> Text {
     Text::translate(key, args).with_color(text::RED)
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Tests {
+    pub(super) environments: HashMap<String, std::sync::Arc<super::test_environments::Environment>>,
+    instances: HashMap<String, TestDef>,
+}
+
+impl Tests {
+    /// `RegistryDataLoader.load`: first resolve environment holders (including
+    /// forward references), then bind test instances against the same snapshot.
+    pub(super) fn bind(
+        files: &Definitions,
+        rules: &horizon_client::gamerules::GameRules,
+    ) -> crate::Result<Self> {
+        let raw: HashMap<_, _> = files.entries("test_environment").collect();
+        let load = |id: &str| raw.get(id).copied().map(std::borrow::Cow::Borrowed);
+        let mut resolver = super::test_environments::Resolver::new(&load, rules, Some(files));
+        let mut tests = Self::default();
+        for id in raw.keys() {
+            let env = resolver.holder(id, 0).ok_or_else(|| {
+                format!("test_environment {id}: malformed definition or unresolved holder")
+            })?;
+            tests.environments.insert((*id).to_owned(), env);
+        }
+        for (id, json) in files.entries("test_instance") {
+            let def = if json["environment"].is_object() {
+                let env =
+                    super::test_environments::parse(&json["environment"], &mut resolver, 0)
+                        .ok_or_else(|| format!("test_instance {id}: invalid inline environment"))?;
+                let mut inline = json.clone();
+                inline["environment"] = id.into();
+                parse_test_def(&inline).map(|mut def| {
+                    def.environment = format!("<inline:{id}>");
+                    tests.environments.insert(def.environment.clone(), env);
+                    def
+                })
+            } else {
+                parse_test_def(json)
+            }
+            .ok_or_else(|| format!("test_instance {id}: invalid TestData"))?;
+            if !tests.environments.contains_key(&def.environment) {
+                return Err(format!(
+                    "test_instance {id}: unknown test_environment {}",
+                    def.environment
+                )
+                .into());
+            }
+            tests.instances.insert(id.to_owned(), def);
+        }
+        Ok(tests)
+    }
+}
+
+#[test]
+fn a_test_cannot_register_with_a_broken_batch_or_invalid_attempt_limits() {
+    use horizon_world::loot::PackOverlay;
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let test = json!({"type":"block_based", "environment":"example:batch", "structure":"empty", "max_ticks":10});
+    for (field, invalid) in [
+        ("environment", json!("example:missing")),
+        (
+            "environment",
+            json!({"type":"all_of","definitions":["example:missing"]}),
+        ),
+        ("max_attempts", json!(0)),
+        ("required_successes", json!(false)),
+        ("max_ticks", json!(-1)),
+        ("padding", json!(129)),
+        ("structure", json!("Invalid Name")),
+    ] {
+        let mut instance = test.clone();
+        instance[field] = invalid;
+        let files = vec![
+            (
+                "test_environment/example:batch".to_owned(),
+                vec![br#"{"type":"weather","weather":"clear"}"#.to_vec()],
+            ),
+            (
+                "test_instance/example:broken".to_owned(),
+                vec![instance.to_string().into_bytes()],
+            ),
+        ];
+        let definitions = Definitions::load(root.path(), &PackOverlay::new(&files)).unwrap();
+        let err = Tests::bind(&definitions, &Default::default())
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("example:broken"), "{field}: {err}");
+    }
+}
+
 impl Game<'_> {
-    /// `registryAccess().get(testKey)`: the test instance from the game's
-    /// data (`data/<namespace>/test_instance/<path>.json`).
-    pub(super) fn test_def(&self, id: &str) -> Option<TestDef> {
-        if let Some(known) = self.test_defs.borrow().get(id) {
-            return known.clone();
+    pub(super) fn active_tests(&self) -> Option<&Tests> {
+        match &self.remote {
+            Some(remote) => remote.tests.as_ref(),
+            None => self.test_defs_snapshot.then_some(&self.test_defs),
         }
-        // A world's test instances are the ones it opened with.
-        if self.test_defs_snapshot {
-            return None;
-        }
-        let def = self.read_test_def(id);
-        self.test_defs
-            .borrow_mut()
-            .insert(id.to_owned(), def.clone());
-        def
     }
 
-    /// `Registries.TEST_INSTANCE` as a world loads it: the built-in pack's
-    /// `test_instance` files, then those of the packs the world starts with
-    /// enabled, later packs overriding earlier ones. The set stays as it is
-    /// until the next world opens; `/reload` and `/datapack` do not change it.
-    /// It replaces the previous world's definitions and selector ids.
-    pub(super) fn snapshot_test_defs(&mut self) {
-        let stack = super::functions::pack_stack(
-            &self.world_root,
-            &self.options.resources,
-            &self.pack.data_source,
-            &self.pack.data_changes,
-            self.cmds.vanilla_disabled,
-            &self.level.enabled_features,
-            &super::pack_finders::data_packs(&self.mods),
-        );
+    pub(super) fn test_def(&self, id: &str) -> Option<TestDef> {
+        if let Some(tests) = self.active_tests() {
+            return tests.instances.get(id).cloned();
+        }
+        self.read_test_def(id)
+    }
+
+    pub(super) fn snapshot_test_defs(&mut self) -> crate::Result<()> {
+        let mut tests = if let Some(tables) = self
+            .world_tables
+            .as_ref()
+            .filter(|tables| tables.bound.owner == self.world_root)
+        {
+            tables.bound.tests.clone()
+        } else {
+            // Standalone test runners can enter a level without the server's
+            // complete item and worldgen tables.
+            let stack = super::functions::pack_stack(
+                &self.world_root,
+                &self.options.resources,
+                &self.pack.data_source,
+                &self.pack.data_changes,
+                self.cmds.vanilla_disabled,
+                &self.level.enabled_features,
+                &super::pack_finders::data_packs(&self.mods),
+            );
+            let files = super::functions::overlay_files(&stack, Vec::new());
+            let filters = super::functions::pack_filters(&stack);
+            let overlay = horizon_world::loot::PackOverlay {
+                hidden: &filters,
+                ..horizon_world::loot::PackOverlay::new(&files)
+            };
+            Tests::bind(
+                &Definitions::load(&self.options.resources, &overlay)?,
+                &self.ui.rules,
+            )?
+        };
         let mut functions = mod_api::GameTestFunctions::default();
         self.native_register_game_tests(&mut functions);
-        let mut defs = std::collections::HashMap::new();
-        for pack in stack.selected_packs() {
-            for file in pack.list_folder("test_instance") {
-                let Some(id) = file
-                    .strip_prefix("data/")
-                    .and_then(|r| r.split_once("/test_instance/"))
-                    .and_then(|(ns, path)| Some(format!("{ns}:{}", path.strip_suffix(".json")?)))
-                else {
-                    continue;
-                };
-                let Some(json) = pack
-                    .read(&file)
-                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                else {
-                    continue;
-                };
-                if let Some(mut def) = parse_test_def(&json) {
-                    def.callback = def.function.as_deref().and_then(|id| functions.resolve(id));
-                    defs.insert(id, Some(def));
-                }
-            }
+        for def in tests.instances.values_mut() {
+            def.callback = def.function.as_deref().and_then(|id| functions.resolve(id));
         }
         for (id, definition) in functions.definitions() {
             let mut def = parse_test_def(&serde_json::json!({
@@ -244,11 +322,18 @@ impl Game<'_> {
                 "dimension": definition.dimension, "max_ticks": definition.max_ticks,
                 "setup_ticks": definition.setup_ticks, "max_attempts": definition.max_attempts,
                 "required_successes": definition.required_successes, "required": definition.required,
-            })).expect("validated registered test definition");
+            })).ok_or_else(|| format!("test_instance {id}: invalid registered TestData"))?;
+            if !tests.environments.contains_key(&def.environment) {
+                return Err(format!(
+                    "test_instance {id}: unknown test_environment {}",
+                    def.environment
+                )
+                .into());
+            }
             def.callback = def.function.as_deref().and_then(|id| functions.resolve(id));
-            defs.entry(id.to_owned()).or_insert(Some(def));
+            tests.instances.entry(id.to_owned()).or_insert(def);
         }
-        let mut ids: Vec<String> = defs.keys().cloned().collect();
+        let mut ids: Vec<String> = tests.instances.keys().cloned().collect();
         ids.sort();
         self.ui
             .registries
@@ -256,20 +341,28 @@ impl Game<'_> {
             .entry("minecraft:test_instance".into())
             .or_default()
             .ids = ids;
-        *self.test_defs.borrow_mut() = defs;
+        self.test_defs = tests;
         self.test_defs_snapshot = true;
+        Ok(())
     }
     fn read_test_def(&self, id: &str) -> Option<TestDef> {
-        let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+        parse_test_def(&self.prepared_test_json("test_instance", id)?)
+    }
+
+    pub(super) fn prepared_test_json(&self, kind: &str, id: &str) -> Option<serde_json::Value> {
+        let id = parse_identifier(id)?;
+        let (ns, path) = id.split_once(':')?;
+        if path.split('/').any(|p| matches!(p, "" | "." | "..")) {
+            return None;
+        }
         let file = self
             .options
             .resources
             .join("data")
             .join(ns)
-            .join("test_instance")
+            .join(kind)
             .join(format!("{path}.json"));
-        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-        parse_test_def(&json)
+        serde_json::from_slice(&std::fs::read(file).ok()?).ok()
     }
 
     pub(super) fn test_instance_at(&self, pos: Pos) -> Option<&TestInstanceBlock> {

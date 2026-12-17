@@ -811,11 +811,13 @@ pub const MOB_VARIANT_KINDS: [&str; 12] = [
 const CONTENT_KINDS: &[&str] = &[
     "advancement",
     "banner_pattern",
+    "block_transformer",
     "chat_type",
     "context_float_provider",
     "context_int_provider",
     "damage_type",
     "data_maps",
+    "decorated_pot_pattern",
     "dialog",
     "dimension_type",
     "enchantment",
@@ -828,10 +830,16 @@ const CONTENT_KINDS: &[&str] = &[
     "predicate",
     "recipe",
     "recipe_filter",
+    "sulfur_cube_archetype",
+    "test_environment",
+    "test_instance",
+    "timeline",
     "trade_set",
+    "trial_spawner",
     "trim_material",
     "trim_pattern",
     "villager_trade",
+    "world_clock",
 ];
 
 /// `<kind-dir>/<ns>:<path>` for a pack file the content tables read (entries in
@@ -841,6 +849,12 @@ fn content_id(file: &str) -> Option<String> {
     let rest = file.strip_prefix("data/")?;
     let (ns, rest) = rest.split_once('/')?;
     let (kind, rest) = rest.split_once('/')?;
+    if kind == "worldgen" {
+        let path = rest
+            .strip_prefix("block_state_provider/")?
+            .strip_suffix(".json")?;
+        return Some(format!("worldgen/block_state_provider/{ns}:{path}"));
+    }
     // A tag id is `{ns}:{path-under-tags}` (`tags/worldgen/biome/
     // test:sub/mytag`), the whole path after the namespace, so nested
     // registries keep their directory (`TagLoader`'s id shape).
@@ -855,6 +869,9 @@ fn content_id(file: &str) -> Option<String> {
 /// `<kind>/<ns>:<path>` is `data/<ns>/<kind>/<path>.json`, tags included
 /// (`tags/<ns>:<registry>/<path>`).
 pub fn hides_content(filter: &PackFilter, key: &str) -> bool {
+    if let Some(id) = key.strip_prefix("worldgen/block_state_provider/") {
+        return filter.hides_resource("worldgen/block_state_provider", id, ".json");
+    }
     key.split_once('/')
         .is_some_and(|(kind, id)| filter.hides_resource(kind, id, ".json"))
 }
@@ -988,7 +1005,12 @@ impl DataStore {
                 .iter()
                 .copied()
                 .chain(MOB_VARIANT_KINDS)
-                .chain(["function", "slot_source", "tags"])
+                .chain([
+                    "function",
+                    "slot_source",
+                    "tags",
+                    "worldgen/block_state_provider",
+                ])
                 .collect();
             load_kinds.sort_unstable();
             for f in pack.list_kinds(&load_kinds) {

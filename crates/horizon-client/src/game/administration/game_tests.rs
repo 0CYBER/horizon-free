@@ -2221,7 +2221,7 @@ mod registered_game_test_tests {
             let mods = vec![mod_api::ModEntry::new("example", hooks)];
             mod_platform::testing::with_mods(mods.into(), || {
                 game.native_register_game_tests(&mut functions);
-                game.snapshot_test_defs();
+                game.snapshot_test_defs().unwrap();
                 let registered = game.test_def("example:passing").unwrap();
                 assert!(registered.callback.is_some());
                 assert_eq!(registered.max_ticks, 100);

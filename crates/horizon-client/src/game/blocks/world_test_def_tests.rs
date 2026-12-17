@@ -149,6 +149,341 @@ fn world_with(tag: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
 
 const FAILING: &str = r#"{"type":"minecraft:block_based","structure":"minecraft:empty","environment":"minecraft:default","max_ticks":20,"required":true}"#;
 
+#[test]
+#[ignore = "daily"]
+fn enabled_world_registries_bind_consumers_and_travel_in_configuration() {
+    use horizon_client::{
+        block_transform::Around,
+        chunk::LevelShapes,
+        lan::data::{SyncData, world::Definitions},
+        mobs::{sulfur_cube, trial_spawner},
+    };
+    use horizon_protocol::registry::Dynamic;
+    use serde_json::json;
+    let world = world_with(
+        "registries",
+        &[(
+            "fixture:sample",
+            &FAILING.replace("minecraft:default", "fixture:batch"),
+        )],
+    );
+    let write = |path: &str, value: serde_json::Value| {
+        let file = world
+            .join("datapacks/fixture/data")
+            .join(format!("{path}.json"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, value.to_string()).unwrap();
+    };
+    write("fixture/world_clock/local", json!({}));
+    write(
+        "fixture/timeline/light",
+        json!({
+            "clock":"fixture:local", "period_ticks":40,
+            "time_markers":{"fixture:dusk":{"ticks":20,"show_in_commands":true}},
+            "tracks":{
+                "minecraft:gameplay/sky_light_level":{"keyframes":[{"ticks":0,"value":14.0},{"ticks":20,"value":3.0}]},
+                "minecraft:gameplay/can_pillager_patrol_spawn":{"keyframes":[{"ticks":0,"value":false}]}
+            }
+        }),
+    );
+    write(
+        "fixture/timeline/test",
+        json!({"clock":"fixture:local","tracks":{
+            "minecraft:gameplay/sky_light_level":{"keyframes":[{"ticks":0,"value":8.0}]}
+        }}),
+    );
+    write(
+        "fixture/test_environment/batch",
+        json!({"type":"minecraft:all_of","definitions":[
+            {"type":"minecraft:clock_time","clock":"fixture:local","time":0},
+            {"type":"minecraft:timeline_attributes","timelines":["fixture:test"]}
+        ]}),
+    );
+    write(
+        "minecraft/decorated_pot_pattern/angler",
+        json!({"asset_id":"fixture:fish"}),
+    );
+    write(
+        "fixture/worldgen/block_state_provider/gold",
+        json!({"type":"minecraft:simple","state":{"id":"minecraft:gold_block"}}),
+    );
+    write(
+        "minecraft/block_transformer/axe",
+        json!([{"block_state_provider":"fixture:gold"}]),
+    );
+    write(
+        "fixture/damage_type/acid",
+        json!({"message_id":"acid","exhaustion":0.0,"scaling":"never"}),
+    );
+    write(
+        "fixture/trial_spawner/wave",
+        json!({"spawn_range":9,"ticks_between_spawn":17}),
+    );
+    let mut resources = None;
+    let mut game = game(&mut resources, &world);
+    write(
+        "fixture/tags/damage_type/acid",
+        json!({"values":["fixture:acid"]}),
+    );
+    write(
+        "minecraft/tags/damage_type/is_fire",
+        json!({"values":["#fixture:acid"]}),
+    );
+    let prepared = |file: &str| {
+        serde_json::from_slice::<serde_json::Value>(
+            &std::fs::read(game.options.resources.join("data/minecraft").join(file)).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut dim = prepared("dimension_type/overworld.json");
+    write(
+        "fixture/tags/timeline/day",
+        json!({"values":["fixture:light"]}),
+    );
+    dim["timelines"] = json!("#fixture:day");
+    dim["default_clock"] = json!("fixture:local");
+    write("minecraft/dimension_type/overworld", dim.clone());
+    let mut cube = prepared("sulfur_cube_archetype/hot.json");
+    cube["items"] = json!(["minecraft:diamond"]);
+    cube["contact_damage"]["amount"] = json!(4.0);
+    cube["contact_damage"]["damage_type"] = json!("fixture:acid");
+    let features = game.level.enabled_features.clone();
+    let mut invalid = cube.clone();
+    invalid["contact_damage"]["damage_type"] = json!("fixture:missing");
+    write("fixture/sulfur_cube_archetype/fire", invalid);
+    let Err(why) = game.open_world_datapacks(&features) else {
+        panic!("a dangling damage_type must refuse the world")
+    };
+    assert!(why.to_string().contains("fixture:fire"), "{why}");
+    write("fixture/sulfur_cube_archetype/fire", cube);
+    game.open_world_datapacks(&features).unwrap();
+    game.load_world_state().unwrap();
+    assert_eq!(
+        game.world_marker("fixture:local", "fixture:dusk")
+            .unwrap()
+            .resolve(21),
+        Some(60)
+    );
+    assert!(
+        game.world_marker("minecraft:overworld", "fixture:dusk")
+            .is_none()
+    );
+    assert_eq!(game.sky_darken(), 1);
+    game.set_command_clock_time("fixture:local", 20);
+    game.note_clock_mutation();
+    assert_eq!(game.sky_darken(), 12);
+    let body = sulfur_cube::archetype_of("minecraft:diamond").unwrap();
+    assert_eq!(
+        (body.name, body.contact_damage),
+        ("fixture:fire", Some(4.0))
+    );
+    assert_eq!(
+        trial_spawner::registry_config("fixture:wave")
+            .unwrap()
+            .ticks_between_spawn,
+        17
+    );
+    struct Block;
+    impl Around for Block {
+        fn state(&self, _: [i32; 3]) -> horizon_world::chunk::BlockState {
+            unreachable!()
+        }
+    }
+    // BlockStateProvider.DIRECT_CODEC selects exactly one of FULL_CODEC
+    // and the typed provider. Simple's state accepts the default block id.
+    let from_provider = |provider: serde_json::Value| {
+        let entry = json!([{"block_state_provider":provider}]);
+        horizon_client::block_transform::Transformers::from_entries(
+            game.pack.assets.registry,
+            [("fixture:tool", &entry)].into_iter(),
+            std::iter::empty(),
+        )
+    };
+    let simple =
+        from_provider(json!({"type":"minecraft:simple","state":"minecraft:stone"})).unwrap();
+    assert_eq!(
+        simple
+            .apply(
+                game.items(),
+                game.pack.assets.registry,
+                "fixture:tool",
+                "up",
+                &Block
+            )
+            .unwrap()
+            .2
+            .name,
+        "minecraft:stone"
+    );
+    assert!(
+        from_provider(
+            json!({"type":"minecraft:simple","state":"minecraft:stone","id":"minecraft:gold_block"})
+        )
+        .is_err()
+    );
+    let (_, _, transformed) = game
+        .transformers()
+        .apply(
+            game.items(),
+            game.pack.assets.registry,
+            "minecraft:axe",
+            "up",
+            &Block,
+        )
+        .unwrap();
+    assert_eq!(transformed.name, "minecraft:gold_block");
+    let sync = SyncData::load(
+        &game.options.resources,
+        &game.pack_files(),
+        game.res.item_defaults(),
+        &Default::default(),
+    )
+    .unwrap();
+    let known = sync.registry_packets(true, &LevelShapes::VANILLA);
+    for (kind, id) in [
+        ("world_clock", "fixture:local"),
+        ("timeline", "fixture:light"),
+        ("test_environment", "fixture:batch"),
+        ("test_instance", "fixture:sample"),
+        ("block_transformer", "minecraft:axe"),
+        ("worldgen/block_state_provider", "fixture:gold"),
+        ("damage_type", "fixture:acid"),
+        ("decorated_pot_pattern", "minecraft:angler"),
+        ("sulfur_cube_archetype", "fixture:fire"),
+    ] {
+        let packet = known
+            .iter()
+            .find(|r| r.registry == format!("minecraft:{kind}"))
+            .unwrap();
+        assert!(
+            packet
+                .entries
+                .iter()
+                .any(|e| e.id == id && e.data.is_some()),
+            "{kind} {id}"
+        );
+    }
+    assert!(
+        known
+            .iter()
+            .all(|p| p.registry != "minecraft:trial_spawner")
+    );
+    let mut network = Dynamic::default();
+    for packet in sync.registry_packets(false, &LevelShapes::VANILLA) {
+        network.try_add(packet).unwrap();
+    }
+    network.add_tags(&sync.tags);
+    let acid = horizon_client::mobs::NamedDamage::received(&network, "fixture:acid").unwrap();
+    assert!(acid.has(horizon_client::mobs::NamedDamage::IS_FIRE));
+    let received = Definitions::received(&network).unwrap();
+    let light = &received.timelines["fixture:light"];
+    assert_eq!(light.tracks.len(), 1, "server-only patrol rule is not sent");
+    let ids = received.bind_dimension(&dim).unwrap();
+    let layers: Vec<_> = ids.iter().map(|name| &received.timelines[name]).collect();
+    let client = game
+        .res
+        .environment()
+        .with_timelines(&dim, &layers, &[])
+        .unwrap();
+    let clock = |id: &str| if id == "fixture:local" { 20 } else { 0 };
+    assert_eq!(
+        client.value_at("gameplay/sky_light_level", &clock, (0.0, 0.0), None, None),
+        Some(horizon_world::environment_attributes::Value::Float(3.0))
+    );
+    // The test runner must not reopen an edited environment, even on reload.
+    write(
+        "fixture/test_environment/batch",
+        json!({"type":"minecraft:clock_time","clock":"fixture:missing","time":900}),
+    );
+    game.reload_datapacks(true, &features).unwrap();
+    let def = game.test_def("fixture:sample").unwrap();
+    let activation = game.activate_test_environment(
+        game.test_environment(&def.environment).unwrap(),
+        Dim::Overworld,
+    );
+    assert_eq!(
+        (game.command_clock_time("fixture:local"), game.sky_darken()),
+        (0, 7)
+    );
+    game.tear_down_test_environment(activation);
+    assert_eq!(
+        (game.command_clock_time("fixture:local"), game.sky_darken()),
+        (20, 12)
+    );
+    let Err(why) = game.open_world_datapacks(&features) else {
+        panic!("unbound environment accepted")
+    };
+    assert!(format!("{why:?}").contains("fixture:batch"), "{why:?}");
+
+    // Rejoin with just the configuration packets: no server tables or world pack access.
+    let dimension_type = network
+        .id("minecraft:dimension_type", "minecraft:overworld")
+        .unwrap();
+    drop(game);
+    std::fs::remove_dir_all(&world).unwrap();
+    let mut guest = self::game(&mut resources, &world);
+    guest.options.execution_role = execution_role::ExecutionRole::Client;
+    let (client, _server) = horizon_protocol::connection::Pipe::pair();
+    guest.connect_local(client, "RegistryGuest").unwrap();
+    assert!(guest.health_resources.damage.id("fixture:acid").is_none());
+    guest.set_registries(Arc::new(network)).unwrap();
+    assert_eq!(
+        sulfur_cube::archetype_of("minecraft:diamond")
+            .unwrap()
+            .contact_damage,
+        Some(4.0)
+    );
+    assert!(guest.health_resources.damage.id("fixture:acid").is_none());
+    assert_eq!(
+        guest
+            .transformers()
+            .apply(
+                guest.items(),
+                guest.pack.assets.registry,
+                "minecraft:axe",
+                "up",
+                &Block
+            )
+            .unwrap()
+            .2
+            .name,
+        "minecraft:gold_block"
+    );
+    let spawn = horizon_protocol::packets::play::SpawnInfo {
+        dimension_type,
+        dimension: "minecraft:overworld".into(),
+        seed: 1,
+        game_type: 1,
+        previous_game_type: None,
+        debug: false,
+        flat: true,
+        last_death: None,
+        portal_cooldown: 0,
+        sea_level: 63,
+    };
+    guest.enter_remote_dimension(&spawn, false, horizon_client::level_loading::Reason::Other);
+    assert_eq!(guest.dimension_type().timelines, ["fixture:light"]);
+    assert_eq!(
+        guest.dimension_type().default_clock.as_deref(),
+        Some("fixture:local")
+    );
+    assert_eq!(
+        guest.test_def("fixture:sample").unwrap().environment,
+        "fixture:batch"
+    );
+    assert_eq!(
+        guest.view_environment().value_at(
+            "gameplay/sky_light_level",
+            &clock,
+            (0.0, 0.0),
+            None,
+            None
+        ),
+        Some(horizon_world::environment_attributes::Value::Float(3.0))
+    );
+    guest.leave_server(None).unwrap();
+}
+
 /// Added controls (after the baseline): the world opens with its test
 /// instances and keeps them. Files changed after it opened, and packs
 /// disabled and reloaded, change nothing. The next world replaces them,
@@ -167,6 +502,7 @@ fn a_world_keeps_the_test_instances_it_opened_with() {
     // No world opened yet: the game's own data, as before.
     let builtin = game.test_def("minecraft:always_pass").expect("built in");
     assert!(!builtin.block_based, "the built-in function test");
+    assert!(game.test_environment(&builtin.environment).is_some());
     // World opening publishes its data packs before snapshotting test instances.
     game.reload_datapacks(false, &game.level.enabled_features.clone())
         .unwrap();

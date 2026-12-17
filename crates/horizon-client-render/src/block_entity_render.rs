@@ -1299,7 +1299,7 @@ pub struct BlockEntityRenderer {
     shapes: RwLock<Arc<BlockEntityShapes>>,
     kinds: Vec<Kind>,
     /// Item id to its `PROVIDES_POTTERY_PATTERN` side texture (`Sheets.DECORATED_POT_MAPPER`).
-    pot_patterns: HashMap<String, String>,
+    pot_patterns: std::sync::RwLock<HashMap<String, String>>,
     /// `Block.shouldRenderFace` for End gateway faces (its occlusion pair cache needs a lock).
     visibility: Option<Mutex<FaceVisibility>>,
     sign_texts: Mutex<SignTexts>,
@@ -1885,7 +1885,8 @@ impl BlockEntityRenderer {
         // The packs' custom entity models (`.jem` files), before anything draws.
         renderer.set_shapes(renderer.shapes_for(root.source()));
         // Sherd items: provides_pottery_pattern -> decorated_pot_pattern asset id.
-        renderer.pot_patterns = pot_patterns::load_pot_patterns(root.source(), defaults.entries())?;
+        renderer.pot_patterns =
+            pot_patterns::load_pot_patterns(root.source(), defaults.entries())?.into();
         Ok(renderer)
     }
     fn new(models: HashMap<&'static str, ModelPart>, registry: &BlockRegistry) -> Self {
@@ -1905,7 +1906,7 @@ impl BlockEntityRenderer {
             shapes: RwLock::new(vanilla.clone()),
             vanilla,
             kinds,
-            pot_patterns: HashMap::new(),
+            pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
@@ -1932,7 +1933,45 @@ impl BlockEntityRenderer {
                 true
             }
         };
-        if changed && let Ok(mut cache) = self.static_geometry.lock() {
+        if changed {
+            self.invalidate_static_geometry();
+        }
+    }
+
+    /// The sherd component names a holder, not an asset. Replacing a pattern
+    /// also invalidates the static mesh for pots that are already visible.
+    pub fn bind_pot_patterns<'a>(
+        &self,
+        defaults: &std::collections::BTreeMap<String, serde_json::Value>,
+        entries: impl Iterator<Item = (&'a str, &'a serde_json::Value)>,
+    ) {
+        let assets: HashMap<_, _> = entries
+            .filter_map(|(id, v)| Some((id, v["asset_id"].as_str()?)))
+            .collect();
+        let mut next = HashMap::new();
+        for (item, components) in defaults {
+            if let Some(id) = components["minecraft:provides_pottery_pattern"].as_str()
+                && let Some(asset) = assets.get(id)
+            {
+                next.insert(
+                    item.clone(),
+                    pot_patterns::decorated_pot_pattern_sprite(asset),
+                );
+            }
+        }
+        let mut patterns = self
+            .pot_patterns
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *patterns != next {
+            *patterns = next;
+            drop(patterns);
+            self.invalidate_static_geometry();
+        }
+    }
+
+    fn invalidate_static_geometry(&self) {
+        if let Ok(mut cache) = self.static_geometry.lock() {
             *cache = StaticGeometry::default();
             if self.static_cache_has_data.swap(false, Ordering::Relaxed) {
                 let rev = next_static_snapshot_revision();
@@ -2997,10 +3036,14 @@ impl BlockEntityRenderer {
                     return None;
                 }
                 add_sprite("entity/decorated_pot/decorated_pot_base");
+                let patterns = self
+                    .pot_patterns
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
                 for item in &anim.sherds {
                     let texture = item
                         .as_ref()
-                        .and_then(|item| self.pot_patterns.get(item))
+                        .and_then(|item| patterns.get(item))
                         .map(String::as_str)
                         .unwrap_or("entity/decorated_pot/decorated_pot_side");
                     add_sprite(texture);
@@ -3737,10 +3780,14 @@ impl BlockEntityRenderer {
                 // side (a `.jem`'s texture, if any).
                 let blank = "entity/decorated_pot/decorated_pot_side";
                 let blank = shapes.texture("decorated_pot_sides", blank, scene.sprites);
+                let patterns = self
+                    .pot_patterns
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner);
                 for (side, item) in ["back", "left", "right", "front"].iter().zip(&a.sherds) {
                     let texture = item
                         .as_ref()
-                        .and_then(|i| self.pot_patterns.get(i))
+                        .and_then(|i| patterns.get(i))
                         .map_or(blank, String::as_str);
                     if let (Some(part), Some(paint)) =
                         (sides.child(side), paint(texture, 0xFFFFFF, packed))
@@ -5265,7 +5312,7 @@ mod tests {
                     angle: 90.0,
                 },
             ],
-            pot_patterns: HashMap::new(),
+            pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
@@ -5570,7 +5617,7 @@ mod tests {
             shapes: RwLock::new(vanilla.clone()),
             vanilla,
             kinds: Vec::new(),
-            pot_patterns: HashMap::new(),
+            pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
@@ -5689,7 +5736,7 @@ mod tests {
             shapes: RwLock::new(renderer.vanilla.clone()),
             vanilla: renderer.vanilla.clone(),
             kinds: Vec::new(),
-            pot_patterns: HashMap::new(),
+            pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
@@ -5752,7 +5799,7 @@ mod tests {
             shapes: RwLock::new(vanilla.clone()),
             vanilla,
             kinds: Vec::new(),
-            pot_patterns: HashMap::new(),
+            pot_patterns: RwLock::new(HashMap::new()),
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),
@@ -5888,7 +5935,7 @@ mod tests {
                 },
                 Kind::EndGateway { state: 3 },
             ],
-            pot_patterns: HashMap::new(),
+            pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
             static_geometry: Mutex::default(),

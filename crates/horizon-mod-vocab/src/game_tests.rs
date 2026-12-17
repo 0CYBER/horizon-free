@@ -128,6 +128,15 @@ impl GameTests for GameTestFunctions {
         {
             return Err("expected namespaced function id");
         }
+        for name in [
+            &definition.structure,
+            &definition.environment,
+            &definition.dimension,
+        ] {
+            if crate::Identifier::parse(name).is_err() {
+                return Err("invalid test structure, environment or dimension id");
+            }
+        }
         if self.definitions.contains_key(id) {
             return Err("duplicate test id");
         }
@@ -205,6 +214,16 @@ mod tests {
                 .register_test("example:passing", definition.clone())
                 .is_err()
         );
+        for field in 0..3 {
+            let mut invalid = definition.clone();
+            let name = match field {
+                0 => &mut invalid.structure,
+                1 => &mut invalid.environment,
+                _ => &mut invalid.dimension,
+            };
+            *name = "Invalid Name".into();
+            assert!(registry.register_test("example:bad_id", invalid).is_err());
+        }
         let mut invalid = definition;
         invalid.max_ticks = 0;
         assert!(registry.register_test("example:invalid", invalid).is_err());

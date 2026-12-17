@@ -23,19 +23,22 @@ enum Refused {
 }
 
 impl Game<'_> {
-    /// The time marker `id` of `clock`. The timelines' markers belong to the Overworld's clock:
-    /// no other clock defines one today, as `/time set <marker>` reads them.
-    fn clock_marker(&self, clock: &str, id: &Identifier) -> Option<TimeMarker> {
-        if clock != OVERWORLD_CLOCK {
-            return None;
+    pub(super) fn world_marker(&self, clock: &str, id: &str) -> Option<TimeMarker> {
+        if let Some(tables) = &self.world_tables {
+            return tables.bound.markers.get(clock)?.get(id).copied();
         }
-        let id = format!("{}:{}", id.namespace(), id.path());
-        self.ui.markers.get(&id).copied()
+        (clock == OVERWORLD_CLOCK)
+            .then(|| self.ui.markers.get(id).copied())
+            .flatten()
+    }
+
+    fn clock_marker(&self, clock: &str, id: &Identifier) -> Option<TimeMarker> {
+        self.world_marker(clock, &format!("{}:{}", id.namespace(), id.path()))
     }
 
     /// The host read `level_clock_marker_time`: when the level's own clock next reaches `marker`
     /// after its time now, as `/time set <marker>` moves it. None for a marker that clock does not
-    /// define (every clock but the Overworld's today), a time past `i64::MAX`, and as for
+    /// define, a time past `i64::MAX`, and as for
     /// `level_clock_time`.
     pub(in crate::game) fn level_clock_marker_time(
         &self,

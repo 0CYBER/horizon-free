@@ -28,7 +28,7 @@ pub(super) fn load_pot_patterns(
     Ok(pot_patterns)
 }
 
-fn decorated_pot_pattern_sprite(asset_id: &str) -> String {
+pub(super) fn decorated_pot_pattern_sprite(asset_id: &str) -> String {
     match asset_id.split_once(':') {
         Some(("minecraft", path)) => format!("entity/decorated_pot/{path}"),
         Some((namespace, path)) => format!("{namespace}:entity/decorated_pot/{path}"),

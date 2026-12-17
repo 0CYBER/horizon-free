@@ -60,11 +60,17 @@ impl TimeHost for Game<'_> {
         self.native_time_skip(self.dim.id(), from, to, "command", &mut cancel);
         cancel
     }
-    fn time_marker(&self, marker: &str, total: i64) -> Option<(i64, bool)> {
-        let m = self.ui.markers.get(marker).copied()?;
+    fn time_marker(&self, clock: &str, marker: &str, total: i64) -> Option<(i64, bool)> {
+        let m = self.world_marker(clock, marker)?;
         Some((m.resolve(total)?, m.occurs_at(total)))
     }
-    fn timeline_period(&self, timeline: &str) -> Option<Option<i64>> {
-        self.ui.timelines.get(timeline).copied()
+    fn timeline_period(&self, clock: &str, timeline: &str) -> Option<Option<i64>> {
+        if let Some(tables) = &self.world_tables {
+            let t = tables.bound.files.timelines.get(timeline)?;
+            return (t.clock == clock).then(|| t.period.map(i64::from));
+        }
+        (clock == "minecraft:overworld")
+            .then(|| self.ui.timelines.get(timeline).copied())
+            .flatten()
     }
 }

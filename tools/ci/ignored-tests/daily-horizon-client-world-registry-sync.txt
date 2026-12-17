@@ -1,0 +1,3 @@
+# Frozen world definitions and guest registry configuration.
+horizon-client game::remote::tests::broken_registry_configuration_stops_join_and_reconfiguration lib daily resources
+horizon-client game::world_test_def_tests::enabled_world_registries_bind_consumers_and_travel_in_configuration lib daily resources

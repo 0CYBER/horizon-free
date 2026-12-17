@@ -60,7 +60,7 @@ fn renderer_with_shapes(
         vanilla: vanilla.clone(),
         shapes: std::sync::RwLock::new(vanilla),
         kinds,
-        pot_patterns,
+        pot_patterns: pot_patterns.into(),
         ..Default::default()
     }
 }
@@ -1298,6 +1298,20 @@ fn decorated_pot_cache_tracks_sherds_and_bypasses_wobble_animation() {
         assert_ne!(plain[(side + 1) * 4].uv, patterned[(side + 1) * 4].uv);
     }
     assert_eq!(renderer.static_geometry.lock().unwrap().len, 1);
+
+    // Same sherd and atlas, different holder contents after configuration.
+    let replacement = serde_json::json!({"asset_id":"minecraft:left_pattern"});
+    renderer.bind_pot_patterns(
+        &std::collections::BTreeMap::from([(
+            "back_pattern".into(),
+            serde_json::json!({"minecraft:provides_pottery_pattern":"test:back"}),
+        )]),
+        [("test:back", &replacement)].into_iter(),
+    );
+    let replaced = render_cached();
+    assert_same_vertices(&replaced, &render_direct(&renderer, &scene, &blocks));
+    assert_eq!(replaced[4].uv, patterned[8].uv);
+    assert_ne!(replaced[4].uv, patterned[4].uv);
 
     animation.borrow_mut().wobble = Some((true, 0.5));
     let wobbling = render_cached();

@@ -1,6 +1,185 @@
 //! Entering a world without blocking the window: the deferred entry, world creation, the world
 //! resources' background load, and the world's own content tables.
 use super::*;
+use horizon_client::block_transform::Transformers;
+use horizon_client::lan::data::world::Definitions;
+use horizon_client::mobs::{sulfur_cube, trial_spawner};
+
+/// `RegistryDataLoader.WORLDGEN_REGISTRIES` are frozen for the server lifetime,
+/// unlike recipes and loot. A reload shares this exact set with the old tables.
+pub(super) struct BoundWorld {
+    pub(super) owner: std::path::PathBuf,
+    pub(super) files: Arc<Definitions>,
+    pub(super) markers: HashMap<String, HashMap<String, chat::TimeMarker>>,
+    pub(super) tests: test_instances::Tests,
+    transformers: Transformers,
+    environments: HashMap<String, (serde_json::Value, Vec<String>, Environment)>,
+    spawners: Arc<trial_spawner::Configs>,
+    sulfur: Arc<sulfur_cube::Archetypes>,
+}
+
+impl Game<'_> {
+    fn bind_world_registries(
+        &self,
+        root: &std::path::Path,
+        overlay: &horizon_world::loot::PackOverlay,
+        items: &Items,
+        damage: &horizon_world::damage_source::Catalog,
+    ) -> Result<BoundWorld> {
+        let files = Arc::new(Definitions::load(root, overlay)?);
+        let tests = test_instances::Tests::bind(&files, &self.ui.rules)?;
+        for (id, list) in files.entries("block_transformer") {
+            for transform in list.as_array().unwrap() {
+                if let Some(raw) = transform["sound"].as_str() {
+                    let sound = horizon_client_core::identifier::parse_identifier(raw).unwrap();
+                    if !items
+                        .component_registry
+                        .ids("minecraft:sound_event")
+                        .contains(&sound)
+                    {
+                        return Err(
+                            format!("block_transformer {id}: unknown sound_event {sound}").into(),
+                        );
+                    }
+                }
+            }
+        }
+        let transformers = Transformers::from_entries(
+            self.pack.assets.registry,
+            files.entries("block_transformer"),
+            files.entries("worldgen/block_state_provider"),
+        )?;
+        let spawners = Arc::new(trial_spawner::Configs::bind(&files)?);
+        let sulfur = Arc::new(sulfur_cube::Archetypes::bind(
+            &files,
+            items,
+            &self.res.motion().attributes,
+            &|name| horizon_client::mobs::NamedDamage::registered(damage, name),
+        )?);
+        let mut environments = HashMap::new();
+        for (name, json, _) in Definitions::dimensions(root, overlay)? {
+            let ids = files
+                .bind_dimension(&json)
+                .map_err(|why| format!("dimension_type {name}: {why}"))?;
+            let layers: Vec<_> = ids.iter().map(|id| &files.timelines[id]).collect();
+            let environment = self
+                .res
+                .environment_of(&name)
+                .with_timelines(&json, &layers, &[])?;
+            environments.insert(name, (json, ids, environment));
+        }
+        let mut markers = HashMap::new();
+        for (id, file) in files.entries("timeline") {
+            let t = &files.timelines[id];
+            for (name, marker) in file["time_markers"].as_object().into_iter().flatten() {
+                let name = horizon_client_core::identifier::parse_identifier(name).unwrap();
+                markers
+                    .entry(t.clock.clone())
+                    .or_insert_with(HashMap::new)
+                    .insert(
+                        name,
+                        chat::TimeMarker {
+                            ticks: marker
+                                .as_i64()
+                                .or_else(|| marker["ticks"].as_i64())
+                                .unwrap(),
+                            period: t.period.map(i64::from),
+                            show: marker["show_in_commands"].as_bool().unwrap_or(false),
+                        },
+                    );
+            }
+        }
+        Ok(BoundWorld {
+            owner: self.world_root.clone(),
+            files,
+            tests,
+            transformers,
+            environments,
+            spawners,
+            sulfur,
+            markers,
+        })
+    }
+
+    pub(super) fn transformers(&self) -> &Transformers {
+        if let Some(remote) = &self.remote {
+            return remote
+                .transformers
+                .as_ref()
+                .unwrap_or_else(|| self.res.transformers());
+        }
+        self.world_tables
+            .as_ref()
+            .map_or_else(|| self.res.transformers(), |t| &t.bound.transformers)
+    }
+
+    pub(super) fn bound_environment(&self, dim: Dim) -> Option<&Environment> {
+        if let Some(remote) = &self.remote {
+            return remote.level_environment.as_ref().map(|env| &env.base);
+        }
+        if let Some((_, env)) = self.test_timelines.get(&dim) {
+            return Some(env);
+        }
+        self.world_tables
+            .as_ref()?
+            .bound
+            .environment(&self.dimension_type_of(dim).id)
+    }
+
+    /// `TestEnvironmentDefinition.Timelines.setup` builds from the default
+    /// layers, not from a previously activated test's additional tracks.
+    pub(super) fn set_test_timelines(
+        &mut self,
+        dim: Dim,
+        next: Option<Vec<String>>,
+    ) -> Option<Vec<String>> {
+        let old = self.test_timelines.remove(&dim).map(|(ids, _)| ids);
+        self.sky_darken_memo.set(None);
+        if let Some(ids) = next
+            && let Some(tables) = &self.world_tables
+        {
+            let bound = &tables.bound;
+            let name = &self.dimension_type_of(dim).id;
+            if let Some((json, layers, _)) = bound.environments.get(name) {
+                let base: Vec<_> = layers.iter().map(|id| &bound.files.timelines[id]).collect();
+                let extra: Vec<_> = ids.iter().map(|id| &bound.files.timelines[id]).collect();
+                let env = self
+                    .res
+                    .environment_of(name)
+                    .with_timelines(json, &base, &extra)
+                    .expect("validated environment and test timelines");
+                self.test_timelines.insert(dim, (ids, env));
+            }
+        }
+        old
+    }
+}
+
+impl BoundWorld {
+    /// Level shapes and their other facts are established before the data pack
+    /// registries open. Publish the exact holder set the attribute system uses,
+    /// including custom clocks on types whose timelines are a named tag.
+    pub(super) fn publish_level(&self, key: horizon_core::LevelKey) {
+        use horizon_world::dimension_type::DimensionFacts;
+        let facts = DimensionFacts::of_level(key);
+        let Some((json, names, _)) = self.environments.get(&facts.id) else {
+            return;
+        };
+        let clock = json["default_clock"]
+            .as_str()
+            .and_then(horizon_client_core::identifier::parse_identifier);
+        if facts.timelines != *names || facts.default_clock != clock {
+            let mut resolved = facts.clone();
+            resolved.timelines.clone_from(names);
+            resolved.default_clock = clock;
+            DimensionFacts::add_level(key, Box::leak(Box::new(resolved)));
+        }
+    }
+
+    pub(super) fn environment(&self, dimension_type: &str) -> Option<&Environment> {
+        self.environments.get(dimension_type).map(|(_, _, env)| env)
+    }
+}
 
 fn same_component_damage_registry(
     items: &Items,
@@ -537,6 +716,10 @@ impl Game<'_> {
             }
             Ok((items, names_match && tags_match))
         })?;
+        let bound = match self.world_tables.as_ref().filter(|_| reload) {
+            Some(tables) => tables.bound.clone(),
+            None => Arc::new(self.bind_world_registries(root, &overlay, &items, &health.damage)?),
+        };
         let (recipes, stations, reload_sources) = if let Some(rest) = shared
             && bindings_match
             && !rest.table_inputs.recipes_use_class_tags
@@ -730,6 +913,7 @@ impl Game<'_> {
         };
         Ok((
             Some(Arc::new(WorldTables {
+                bound,
                 conditions,
                 movement,
                 climbing,
@@ -814,6 +998,16 @@ impl Game<'_> {
         // A new world load: a saved base clamped into its bounds warns again (arismoko/horizon#3728).
         horizon_client::living_attributes::LOAD_CLAMPS.begin_load();
         let (tables, health, registries) = self.stage_world_tables(stack, false, root)?;
+        if let Some(tables) = &tables {
+            tables.bound.spawners.publish();
+            tables.bound.sulfur.publish();
+            self.res.block_entity_render().bind_pot_patterns(
+                self.res.item_defaults().entries(),
+                tables.bound.files.entries("decorated_pot_pattern"),
+            );
+        }
+        self.test_timelines.clear();
+        self.sky_darken_memo.set(None);
         self.world_tables = tables;
         self.publish_world_stations();
         self.health_resources = health;

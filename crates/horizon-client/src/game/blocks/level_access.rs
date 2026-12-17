@@ -1053,9 +1053,17 @@ impl LevelAccess for GameLevel<'_> {
         self.darken
     }
     fn sun_angle(&self, _pos: BlockPos) -> f32 {
+        let clock = |name: &str| {
+            self.clock_times
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|&(_, total)| total)
+                .unwrap_or(0)
+        };
         self.environment
             .sample(&horizon_client::environment::Sample {
                 day_time: self.world.day_time,
+                clock: Some(&clock),
                 ..Default::default()
             })
             .sun_angle

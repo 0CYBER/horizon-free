@@ -29,12 +29,12 @@ pub trait TimeHost: CommandHost {
     /// A mod's `time_skip` listeners, for a command jumping the selected clock from `from` to
     /// `to` (the Overworld's or any other the command names): true when one cancels the jump.
     fn time_skip_canceled(&mut self, from: i64, to: i64) -> bool;
-    /// The Overworld clock's time marker `marker` seen from `total`: the time of its next
+    /// The selected clock's time marker `marker` seen from `total`: the time of its next
     /// occurrence, and whether it is occurring now. None for a marker that is unknown or never comes.
-    fn time_marker(&self, marker: &str, total: i64) -> Option<(i64, bool)>;
-    /// The period of the Overworld clock's timeline `timeline` (None inside when it repeats
+    fn time_marker(&self, clock: &str, marker: &str, total: i64) -> Option<(i64, bool)>;
+    /// The period of the selected clock's timeline `timeline` (None inside when it repeats
     /// never), if the timeline exists.
-    fn timeline_period(&self, timeline: &str) -> Option<Option<i64>>;
+    fn timeline_period(&self, clock: &str, timeline: &str) -> Option<Option<i64>>;
 }
 
 /// `/time`: `id` is the command node, such as `time.set` or `time.query.gametime`.
@@ -72,10 +72,7 @@ pub fn time(host: &mut dyn TimeHost, id: &str, ctx: &Context) -> R<i32> {
             let Some(Arg::Resource(marker)) = ctx.get("timemarker").cloned() else {
                 return Ok(0);
             };
-            let Some((target, occurring)) = (clock == "minecraft:overworld")
-                .then(|| host.time_marker(&marker, total))
-                .flatten()
-            else {
+            let Some((target, occurring)) = host.time_marker(&clock, &marker, total) else {
                 return Err(host.error("commands.time.no_time_marker_found", &[&marker, &clock]));
             };
             if occurring {
@@ -153,10 +150,7 @@ pub fn time(host: &mut dyn TimeHost, id: &str, ctx: &Context) -> R<i32> {
             let Some(Arg::Resource(timeline)) = ctx.get("timeline").cloned() else {
                 return Ok(0);
             };
-            let Some(period) = (clock == "minecraft:overworld")
-                .then(|| host.timeline_period(&timeline))
-                .flatten()
-            else {
+            let Some(period) = host.timeline_period(&clock, &timeline) else {
                 return Err(host.error(
                     "commands.time.wrong_timeline_for_clock",
                     &[&timeline, &clock],

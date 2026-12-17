@@ -14,7 +14,6 @@ impl Game<'_> {
         }
         let registry = self.pack.assets.registry;
         let waxed = self
-            .res
             .transformers()
             .waxed(registry, registry.state(state)?)?;
         registry.resolve(&waxed).ok()

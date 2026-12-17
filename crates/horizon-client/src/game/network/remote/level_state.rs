@@ -3,7 +3,7 @@
 use super::*;
 
 impl Game<'_> {
-    pub(super) fn set_registries_body(&mut self, registries: Arc<Dynamic>) {
+    pub(super) fn set_registries_body(&mut self, registries: Arc<Dynamic>) -> Result<()> {
         let entries: Vec<(&str, serde_json::Value)> = registries
             .registries
             .get("minecraft:enchantment")
@@ -16,18 +16,43 @@ impl Game<'_> {
                 ))
             })
             .collect();
-        let enchantments = match self
+        let enchantments = self
             .stations()
             .enchantments
             .with_entries(entries.iter().map(|(n, v)| (*n, v)))
-        {
-            Ok(table) => table.map(Arc::new),
-            Err(error) => {
-                log::warn!("Horizon: refused enchantment registry: {error}");
-                return;
-            }
-        };
+            .map_err(|why| format!("enchantment registry: {why}"))?
+            .map(Arc::new);
         let banners = self.stations().banners.synced(&registries).map(Arc::new);
+        let items = self.server_items(&registries);
+        let files = Arc::new(horizon_client::lan::data::world::Definitions::received(
+            &registries,
+        )?);
+        let has = |key: &str| registries.registries.contains_key(key);
+        let tests = has("minecraft:test_instance")
+            .then(|| crate::game::test_instances::Tests::bind(&files, &self.ui.rules))
+            .transpose()?;
+        let transformers = has("minecraft:block_transformer")
+            .then(|| {
+                horizon_client::block_transform::Transformers::from_entries(
+                    self.pack.assets.registry,
+                    files.entries("block_transformer"),
+                    files.entries("worldgen/block_state_provider"),
+                )
+            })
+            .transpose()?;
+        let sulfur = has("minecraft:sulfur_cube_archetype")
+            .then(|| {
+                horizon_client::mobs::sulfur_cube::Archetypes::bind(
+                    &files,
+                    items.as_deref().unwrap_or_else(|| self.items()),
+                    &self.res.motion().attributes,
+                    &|name| horizon_client::mobs::NamedDamage::received(&registries, name),
+                )
+            })
+            .transpose()?
+            .map(Arc::new);
+
+        // No table becomes visible until every registry above has bound.
         // The server's biomes the game lacks (a world data pack's) join the
         // game's table, from the data it sent: colours, meshing and the
         // chunk format all go through that table. The window's own server
@@ -62,9 +87,24 @@ impl Game<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let items = self.server_items(&registries);
         self.set_server_items(items);
+        if registries
+            .registries
+            .contains_key("minecraft:decorated_pot_pattern")
+        {
+            self.res.block_entity_render().bind_pot_patterns(
+                self.res.item_defaults().entries(),
+                files.entries("decorated_pot_pattern"),
+            );
+        }
         if let Some(r) = self.remote.as_mut() {
+            if let Some(table) = &sulfur {
+                table.publish_client();
+            }
+            r.sulfur = sulfur;
+            r.transformers = transformers;
+            r.definitions = Some(files);
+            r.tests = tests;
             r.enchantments = enchantments;
             r.banners = banners;
             r.painting_variants = painting_variants;
@@ -77,6 +117,7 @@ impl Game<'_> {
         }
         self.sync_enchantment_registries();
         self.invalidate_tagged_shader_ids();
+        Ok(())
     }
     /// Switch to a (possibly new) dimension: a fresh client level.
     pub(super) fn enter_remote_dimension_body(
@@ -124,11 +165,18 @@ impl Game<'_> {
         r.chunk_format = format.chunk_format;
         r.level_facts = format.facts;
         let packed = self.pack.environment_of(&spawn.dimension);
+        let timelines = format.timelines;
         r.level_environment = format
             .environment
             .zip(format.type_data)
             .map(|(base, data)| {
-                level_format::LevelEnvironment::new(base, data, &spawn.dimension, packed)
+                level_format::LevelEnvironment::with_timelines(
+                    base,
+                    data,
+                    timelines,
+                    &spawn.dimension,
+                    packed,
+                )
             });
         // A same-level respawn may replace the type without changing the clock or rain.
         self.sky_darken_memo.set(None);

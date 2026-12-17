@@ -17,24 +17,48 @@ pub(in crate::game) struct LevelFormat {
     /// Its facts (what it does to fluids, mobs, beds and time); `None` when the server sent no
     /// type the game takes.
     pub(in crate::game) facts: Option<Arc<DimensionFacts>>,
-    /// The joined level's sky, fog and cloud attributes, before client resource packs.
-    /// Terrain-only views and travel shape checks don't need an attribute stack.
+    /// The joined level's sky, fog and cloud attributes (and bound timelines),
+    /// before client resource packs. Terrain-only views and travel shape checks
+    /// don't need an attribute stack.
     pub(in crate::game) environment: Option<Environment>,
     /// Keep the synced type for reapplying client packs without another registry decode.
     pub(super) type_data: Option<serde_json::Value>,
+    /// Bound server timelines for reapplying client packs without dropping synced tracks.
+    pub(super) timelines: Option<(
+        Arc<horizon_client::lan::data::world::Definitions>,
+        Vec<String>,
+    )>,
 }
 
 pub(in crate::game) struct LevelEnvironment {
     pub(in crate::game) base: Environment,
     packed: Option<Environment>,
     type_data: serde_json::Value,
+    timelines: Option<(
+        Arc<horizon_client::lan::data::world::Definitions>,
+        Vec<String>,
+    )>,
 }
 
 impl LevelEnvironment {
     /// Apply client resource packs over the joined level's synced type for rendering only.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn new(
         base: Environment,
         type_data: serde_json::Value,
+        level: &str,
+        packed: Option<&Environment>,
+    ) -> Self {
+        Self::with_timelines(base, type_data, None, level, packed)
+    }
+
+    pub(super) fn with_timelines(
+        base: Environment,
+        type_data: serde_json::Value,
+        timelines: Option<(
+            Arc<horizon_client::lan::data::world::Definitions>,
+            Vec<String>,
+        )>,
         level: &str,
         packed: Option<&Environment>,
     ) -> Self {
@@ -42,14 +66,24 @@ impl LevelEnvironment {
             base,
             packed: None,
             type_data,
+            timelines,
         };
         env.reload_packs(level, packed);
         env
     }
 
     pub(in crate::game) fn reload_packs(&mut self, level: &str, packed: Option<&Environment>) {
-        self.packed = packed.and_then(|pack| {
-            Environment::with_level_type(&self.base, &self.type_data, Some(level), Some(pack))
+        self.packed = packed.and_then(|pack| match &self.timelines {
+            Some((files, ids)) => {
+                let layers: Vec<_> = ids.iter().map(|id| &files.timelines[id]).collect();
+                self.base
+                    .with_level_timelines(&self.type_data, Some(level), Some(pack), &layers, &[])
+                    .map_err(|e| log::warn!("the server's dimension type: attributes refused: {e}"))
+                    .ok()
+            }
+            None => {
+                Environment::with_level_type(&self.base, &self.type_data, Some(level), Some(pack))
+            }
         });
     }
 
@@ -97,6 +131,7 @@ impl Remote {
     ) -> LevelFormat {
         level_format_from(
             &self.registries,
+            self.definitions.as_ref(),
             &self.chunk_format,
             &mut self.facts_cache,
             spawn,
@@ -107,6 +142,7 @@ impl Remote {
     pub(in crate::game) fn terrain_format(&mut self, spawn: &play::SpawnInfo) -> LevelFormat {
         level_format_from(
             &self.registries,
+            self.definitions.as_ref(),
             &self.chunk_format,
             &mut self.facts_cache,
             spawn,
@@ -120,6 +156,7 @@ type FactsCache =
 
 fn level_format_from(
     registries: &horizon_protocol::registry::Dynamic,
+    definitions: Option<&Arc<horizon_client::lan::data::world::Definitions>>,
     base_chunk_format: &ChunkFormat,
     facts_cache: &mut FactsCache,
     spawn: &play::SpawnInfo,
@@ -145,11 +182,50 @@ fn level_format_from(
     // beds and time), not only its shape: a level of a mod the server runs is no
     // longer taken for the Overworld.
     let mut facts = None;
+    let mut environment = None;
+    let mut timelines = None;
     let mut type_data = None;
     if let Some((name, json)) = registries.dimension_json(spawn.dimension_type) {
+        let mut timeline_ids = None;
+        if let Some(files) = definitions
+            && registries.registries.contains_key("minecraft:timeline")
+        {
+            let bind = || -> horizon_client::Result<_> {
+                let ids = files.bind_dimension(&json)?;
+                let env = base
+                    .map(|base| {
+                        let layers: Vec<_> = ids.iter().map(|id| &files.timelines[id]).collect();
+                        base.with_level_timelines(
+                            &json,
+                            Some(&spawn.dimension),
+                            None,
+                            &layers,
+                            &[],
+                        )
+                    })
+                    .transpose()?;
+                Ok((env, ids))
+            };
+            match bind() {
+                Ok((env, ids)) => {
+                    environment = env;
+                    timelines = Some((files.clone(), ids.clone()));
+                    timeline_ids = Some(ids);
+                }
+                Err(why) => log::warn!("dimension_type {name}: {why}"),
+            }
+        } else if let Some(base) = base {
+            environment = Environment::with_level_type(base, &json, Some(&spawn.dimension), None);
+        }
         let cached = facts_cache
             .get(&spawn.dimension)
-            .filter(|(old_name, old, _)| *old_name == name && *old == json)
+            .filter(|(old_name, old, facts)| {
+                *old_name == name
+                    && *old == json
+                    && timeline_ids
+                        .as_ref()
+                        .is_none_or(|ids| &facts.timelines == ids)
+            })
             .map(|(_, _, facts)| facts.clone());
         facts = cached.or_else(|| {
             let base = DimensionFacts::base_for_type(&name);
@@ -166,7 +242,14 @@ fn level_format_from(
                 {
                     return Err("invalid monster_spawn_block_light_limit".into());
                 }
-                DimensionFacts::patched(base, &name, &json)
+                let mut facts = DimensionFacts::patched(base, &name, &json)?;
+                if let Some(ids) = timeline_ids {
+                    facts.timelines = ids;
+                    facts.default_clock = json["default_clock"]
+                        .as_str()
+                        .and_then(horizon_client_core::identifier::parse_identifier);
+                }
+                Ok(facts)
             })()
             .map_err(|why| log::warn!("the server's dimension type {name} is refused ({why})"))
             .unwrap_or_else(|_| base.clone());
@@ -183,9 +266,6 @@ fn level_format_from(
         });
         type_data = Some(json);
     }
-    let environment = base.zip(type_data.as_ref()).and_then(|(base, data)| {
-        Environment::with_level_type(base, data, Some(&spawn.dimension), None)
-    });
     LevelFormat {
         dimension,
         shape,
@@ -193,6 +273,7 @@ fn level_format_from(
         facts,
         environment,
         type_data,
+        timelines,
     }
 }
 
@@ -319,6 +400,7 @@ mod tests {
         };
         let format = level_format_from(
             &registries,
+            None,
             &chunk_format,
             &mut facts_cache,
             &spawn,
@@ -355,6 +437,7 @@ mod tests {
         };
         let format = level_format_from(
             &registries,
+            None,
             &chunk_format,
             &mut facts_cache,
             &nether_spawn,

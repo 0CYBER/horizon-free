@@ -789,6 +789,7 @@ struct ServerMotionTables {
 /// resource root's own. A matching startup load can provide shared tables
 /// while the world retains its own registry bindings.
 struct WorldTables {
+    bound: Arc<world_entry::BoundWorld>,
     conditions: horizon_world::conditions::LoadConditions,
     movement: horizon_world::movement_properties::BoundMovementProperties,
     climbing: horizon_world::climbing::ClimbingRegistry<'static>,
@@ -2124,11 +2125,11 @@ struct Game<'a> {
     /// by id, a miss included (game/administration/structure_blocks.rs).
     structure_templates: HashMap<String, Option<structure_blocks::TemplateEntry>>,
     structure_spawns: horizon_client::mobs::spawn_selection::StructureSpawns,
-    /// The game tests read so far, by id (the test instance registry).
-    test_defs: std::cell::RefCell<HashMap<String, Option<test_instances::TestDef>>>,
-    /// `test_defs` holds the world's whole test instance registry
-    /// (`snapshot_test_defs`), so a miss is final.
+    /// The resolved batches and test functions of the open world.
+    test_defs: test_instances::Tests,
+    /// An empty registry after world open is authoritative, not a prepared-data lookup.
     test_defs_snapshot: bool,
+    test_timelines: HashMap<Dim, (Vec<String>, Environment)>,
     /// `GameTestBlockHighlightRenderer.markers`: block, text, removal time.
     test_highlights: HashMap<(i32, i32, i32), (String, std::time::Instant)>,
     /// `GameTestTicker.SINGLETON`: the game tests running on this server.
@@ -3314,24 +3315,26 @@ impl Game<'_> {
         let native_authoritative = self.native_authoritative();
         // The selection `level_environment_in` makes, by field so the level
         // below can still borrow the world mutably: a server's own stack for
-        // a mod level, else this dimension's, a datapack or mod dimension's
-        // from its own dimension type.
-        let environment = match self
-            .remote
-            .as_ref()
-            .and_then(|r| r.level_environment.as_ref())
-        {
-            Some(own) => &own.base,
-            None => match self.dim {
-                Dim::Overworld => self.res.environment(),
-                Dim::Extra(_) => horizon_client::environment::Environment::for_level(
-                    self.dim.id(),
-                    self.res.environment(),
-                ),
-                Dim::Nether => self.res.nether_environment(),
-                Dim::End => self.res.end_environment(),
-            },
-        };
+        // a remote level, else any active test timelines or bound world
+        // environment for this dimension's type, else the built-in environment.
+        let type_id = &self.dimension_type_of(self.dim).id;
+        let environment = match &self.remote {
+            Some(remote) => remote.level_environment.as_ref().map(|own| &own.base),
+            None => self
+                .test_timelines
+                .get(&self.dim)
+                .map(|(_, env)| env)
+                .or_else(|| self.world_tables.as_ref()?.bound.environment(type_id)),
+        }
+        .unwrap_or_else(|| match self.dim {
+            Dim::Overworld => self.res.environment(),
+            Dim::Extra(_) => horizon_client::environment::Environment::for_level(
+                self.dim.id(),
+                self.res.environment(),
+            ),
+            Dim::Nether => self.res.nether_environment(),
+            Dim::End => self.res.end_environment(),
+        });
         // The clocks a timeline layer may read: the active and End clocks and
         // every clock this world has met, at this tick's totals.
         let mut clock_times: Vec<(&str, i64)> =
@@ -6243,6 +6246,20 @@ impl Game<'_> {
         self.share_spawn_conditions();
         self.score = Default::default();
         let stack = self.open_world_datapacks(&level.enabled_features)?;
+        if let Some(tables) = &self.world_tables {
+            for id in [
+                "minecraft:overworld",
+                "minecraft:the_nether",
+                "minecraft:the_end",
+            ]
+            .into_iter()
+            .chain(shapes.extra.iter().map(|level| level.id))
+            {
+                if let Ok(key) = horizon_core::LevelKey::parse(id) {
+                    tables.bound.publish_level(key);
+                }
+            }
+        }
         let root = self.options.resources.clone();
         self.invalidate_tagged_shader_ids();
         self.damage_tag_generation = self.damage_tag_generation.wrapping_add(1);
@@ -6259,6 +6276,9 @@ impl Game<'_> {
             &pack_files(&self.world_tables),
             &self.health_resources.damage,
             self.world_biomes.clone().filter(|b| b.has_packs()),
+            self.world_tables
+                .as_ref()
+                .map(|tables| tables.bound.files.clone()),
         )
         .map_err(|e| format!("world registries: {e}"))?;
         // Warm this world's pack-aware loot data before gameplay can unpack
@@ -6715,12 +6735,20 @@ impl Game<'_> {
                     }
                 })
             }
+
+            fn pos(&self) -> [i32; 3] {
+                self.pos
+            }
+
+            fn height_bounds(&self) -> (i32, i32) {
+                (self.world.shape.min_y, self.world.shape.height)
+            }
         }
         let id = self
-            .res
             .items()
-            .get(&stack.item)
-            .and_then(|i| i.block_transformer.clone())?;
+            .get(&stack.item)?
+            .block_transformer
+            .as_deref()?;
         // playerHasBlockingItemUseIntent: a shield in the off hand is raised
         // instead, unless sneaking.
         if blocking {
@@ -6742,9 +6770,8 @@ impl Game<'_> {
             pos,
         };
         let vanilla = self
-            .res
             .transformers()
-            .apply(self.items(), registry, &id, face_name, &around)
+            .apply(self.items(), registry, id, face_name, &around)
             .and_then(|(_, t, state)| Some((registry.resolve(&state).ok()?, t)));
         let result = |new, t: &horizon_client::block_transform::Transform| {
             (
@@ -6756,7 +6783,7 @@ impl Game<'_> {
                 t.transform_type.clone(),
             )
         };
-        let mapped = self.axe_mapped(&id, block);
+        let mapped = self.axe_mapped(id, block);
         if mod_api::__private::mods().is_empty() {
             if let Some((new, ability)) = mapped {
                 return Some(Self::tool_ability_result(new, ability));
@@ -6765,7 +6792,7 @@ impl Game<'_> {
             return Some(result(new, t));
         }
         use mod_api::ToolAbility::*;
-        let actions: &[_] = match id.as_str() {
+        let actions: &[_] = match id {
             "minecraft:axe" => &[AxeStrip, AxeScrape, AxeWaxOff],
             "minecraft:shovel" => &[ShovelFlatten],
             "minecraft:hoe" => &[HoeTill],
@@ -6776,7 +6803,7 @@ impl Game<'_> {
                 Some((new, from)) => (from == ability).then_some(new),
                 None => vanilla
                     .as_ref()
-                    .and_then(|(state, t)| vanilla_tool_state(&id, &t.particle, ability, *state)),
+                    .and_then(|(state, t)| vanilla_tool_state(id, &t.particle, ability, *state)),
             };
             let matches_vanilla = state.is_some() && mapped.is_none();
             let mut cancel = false;
@@ -11910,8 +11937,9 @@ impl<'a> Game<'a> {
             command_block_screen: None,
             block_editor: None,
             structure_templates: HashMap::new(),
-            test_defs: std::cell::RefCell::new(HashMap::new()),
+            test_defs: Default::default(),
             test_defs_snapshot: false,
+            test_timelines: HashMap::new(),
             test_highlights: HashMap::new(),
             game_tests: game_tests::GameTests::default(),
             #[cfg(feature = "friends")]

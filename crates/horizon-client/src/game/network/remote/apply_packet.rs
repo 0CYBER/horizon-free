@@ -1612,7 +1612,7 @@ impl Game<'_> {
             }
             // ClientPacketListener.handleSetTime / ClientClockManager.handleUpdates:
             // advance all clocks to the packet's game time before applying its
-            // (possibly partial) updates. The sky still uses only the default clock.
+            // (possibly partial) updates. Tracks may also use non-default clocks.
             C::SetTime(p) => {
                 self.world.game_time = p.game_time;
                 self.remote_clock_tick();
