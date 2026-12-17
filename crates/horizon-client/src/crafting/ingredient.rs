@@ -83,9 +83,18 @@ impl Ingredient {
         Self(Arc::new(data))
     }
 
-    /// Reject malformed component patches before any part of a recipe is published.
-    pub fn validate_recipe(value: &Value, items: &Items, recipe: &str) -> bool {
-        components::validate_recipe(value, items, recipe)
+    /// `Ingredient.CODEC` and `ItemStackTemplate.CODEC`: bind direct item
+    /// references before ingredient set operations can hide them.
+    pub fn validate_recipe(value: &Value, items: &Items, recipe: &str) -> Result<(), String> {
+        components::validate_recipe(value, items, true).map_err(|why| {
+            format!(
+                "recipe {}: {why}",
+                horizon_items::recipe_sources::source_path(recipe)
+            )
+        })
+    }
+    pub(super) fn validate_projection(value: &Value, items: &Items) -> Result<(), String> {
+        components::validate_recipe(value, items, false)
     }
     /// Decode built-in rules and materialize display stacks at a load boundary.
     pub fn prepare_components(&mut self, items: &Items) -> Option<()> {

@@ -144,7 +144,10 @@ fn key(
     sources: &ResolvedSources,
     damage: &horizon_client_core::registries::RegistryIds,
 ) -> Option<[u8; 32]> {
-    if !mod_api::__private::mods().is_empty() || overlay.conditions.has_registered() {
+    if !sources.errors.is_empty()
+        || !mod_api::__private::mods().is_empty()
+        || overlay.conditions.has_registered()
+    {
         return None;
     }
     let mods = mod_api::__private::loaded_mods();

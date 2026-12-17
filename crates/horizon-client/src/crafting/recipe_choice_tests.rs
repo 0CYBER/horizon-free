@@ -3,7 +3,6 @@
 use super::*;
 use crate::native_client_hooks::test_hooks::install;
 use horizon_world::native_load_context::{DataLoadOrigin, LoadContext, LoadInputs, LoopSide};
-use std::collections::HashMap;
 
 /// Two recipes take one oak log, the second one listed first-come in file order.
 fn conflicting() -> Recipes {
@@ -30,7 +29,7 @@ fn conflicting() -> Recipes {
         ],
         ..Default::default()
     };
-    let items = crate::items::Items::for_tests(HashMap::new());
+    let items = crate::crafting::tests::registry(&["oak_log", "oak_planks", "stick"]);
     Recipes::from_resolved(
         &std::env::temp_dir(),
         &items,

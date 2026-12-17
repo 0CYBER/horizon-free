@@ -2327,6 +2327,16 @@ impl Game<'_> {
         drop(finished);
         self.emergency_save = None;
         drop(registered);
+        // `Main.main` returns normally on a refused data load. Preserve the
+        // failure through lifecycle teardown, but don't report a game crash.
+        if let Err(error) = &result
+            && matches!(
+                error.downcast_ref::<mod_api::__private::reload::ReloadStageError>(),
+                Some(mod_api::__private::reload::ReloadStageError::DataSource(_))
+            )
+        {
+            return Ok(());
+        }
         result
     }
 

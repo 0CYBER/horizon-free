@@ -73,7 +73,7 @@ fn empty_ingredient_recipes_retain_predicates_but_not_placement() {
         [],
     );
     let context = load.loop_context(LoopSide::Server, []);
-    let mut items = Items::for_tests(Default::default());
+    let mut items = crate::crafting::tests::registry(&["stone", "stick"]);
     items
         .item_tag_order
         .insert("empty_fixture:empty".into(), vec![]);
@@ -144,8 +144,27 @@ fn empty_ingredient_recipes_retain_predicates_but_not_placement() {
             "key":{"A":"minecraft:stone"},"result":{"id":"minecraft:stick"}
         }),
     ));
-    let resolved = ResolvedSources::resolve(sources, &load).unwrap();
     let root = std::env::temp_dir();
+    // A literal empty holder list is a codec failure, unlike a bound tag
+    // or a custom ingredient whose current candidate set happens to be empty.
+    let (invalid, sources) = sources
+        .into_iter()
+        .partition(|(name, _)| name.starts_with("empty_fixture:direct"));
+    let refused = ResolvedSources::resolve(invalid, &load).unwrap();
+    let error = Recipes::from_resolved(&root, &items, &PackOverlay::NONE, &refused)
+        .err()
+        .unwrap()
+        .to_string();
+    for suffix in ["", "_cook", "_cut", "_smith"] {
+        let file = format!("direct{suffix}.json");
+        assert!(
+            error
+                .lines()
+                .any(|line| line.contains(&file) && line.contains("nonempty list")),
+            "{error}"
+        );
+    }
+    let resolved = ResolvedSources::resolve(sources, &load).unwrap();
     let recipes = Recipes::from_resolved(&root, &items, &PackOverlay::NONE, &resolved).unwrap();
     let stations = crate::stations::StationRecipes::from_sources(&root, &items, &resolved);
     let mut accepted = ItemStack::new("minecraft:stone", 1);

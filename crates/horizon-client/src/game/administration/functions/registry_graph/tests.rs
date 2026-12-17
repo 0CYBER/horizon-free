@@ -232,6 +232,62 @@ fn a_number_and_predicate_can_form_a_cross_registry_cycle() {
 }
 
 #[test]
+fn table_entries_bind_appended_items_and_runtime_loot_kinds_only() {
+    struct CustomLoot;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for CustomLoot {
+        fn loot_function(&self, event: &mut mod_api::LootFunctionEvent<'_>) {
+            event.stack.count = 2;
+        }
+        fn loot_condition(&self, event: &mut mod_api::LootConditionEvent<'_>) {
+            event.holds = true;
+        }
+    }
+    let mut registries = Registries::default();
+    for (name, ids) in [
+        (
+            "minecraft:item",
+            vec!["minecraft:stone", "minecraft:torch", "aaa:widget"],
+        ),
+        ("minecraft:loot_condition_type", vec!["minecraft:inverted"]),
+        ("minecraft:loot_function_type", vec!["minecraft:set_count"]),
+    ] {
+        registries.by_registry.entry(name.into()).or_default().ids =
+            ids.into_iter().map(String::from).collect();
+    }
+    let mut graph = Graph {
+        fields: fields::Fields::new(registries),
+        ..Graph::default()
+    };
+    let table = Key::element(Registry::Table, "p:table".into());
+    graph.values.insert(
+        table.clone(),
+        json!({"pools":[{"rolls":1,"entries":[{
+            "type":"item","name":"aaa:widget","condition":{"type":"aaa:enabled"},
+            "modifier":{"type":"aaa:double"}
+        }]}]}),
+    );
+    mod_platform::testing::with_mods(
+        vec![mod_api::ModEntry::new("aaa", Box::new(CustomLoot))].into(),
+        || {
+            assert!(graph.validate().is_ok());
+            let entry = &mut graph.values.get_mut(&table).unwrap()["pools"][0]["entries"][0];
+            entry["name"] = json!("aaa:absent");
+            entry["condition"]["type"] = json!("minecraft:no_condition");
+            entry["modifier"]["type"] = json!("minecraft:no_function");
+            let errors = graph.validate().err().unwrap().lines.join("\n");
+            for missing in [
+                "aaa:absent",
+                "minecraft:no_condition",
+                "minecraft:no_function",
+            ] {
+                assert!(errors.contains(missing), "{errors}");
+            }
+        },
+    );
+}
+
+#[test]
 fn a_future_container_loot_table_is_bound_without_being_called() {
     let mut graph = Graph::default();
     let table = Key::element(Registry::Table, "p:table".into());
@@ -311,6 +367,8 @@ fn only_the_highest_resource_and_replaced_tag_entries_are_admitted() {
     );
     let low = DataPack::builtin(&dir.join("low"));
     let high = DataPack::builtin(&dir.join("high"));
+    let check =
+        |packs: &[&DataPack]| check(packs, Registries::default(), &LoadConditions::default());
     assert!(check(&[&low, &high]).is_ok());
     assert!(check(&[&high, &low]).is_err());
     write(

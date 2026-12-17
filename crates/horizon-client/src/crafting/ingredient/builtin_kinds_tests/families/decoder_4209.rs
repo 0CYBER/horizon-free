@@ -5,7 +5,7 @@ fn use_effects_component_recipe_decodes_defaults_bounds_and_matches() {
     use horizon_world::loot::PackOverlay;
     use std::sync::Arc;
 
-    let mut items = Items::empty();
+    let mut items = crate::crafting::tests::registry(&["stick", "diamond"]);
     items.component_defaults = Arc::new(std::collections::HashMap::from([(
         "minecraft:stick".into(),
         crate::json_nbt::json_to_compound(
@@ -83,16 +83,17 @@ fn use_effects_component_recipe_decodes_defaults_bounds_and_matches() {
             "{error}"
         );
     }
+    let error = Recipes::from_resolved(&std::env::temp_dir(), &items, &PackOverlay::NONE, &sources)
+        .err()
+        .unwrap()
+        .to_string();
+    for (index, _) in invalid.iter().enumerate() {
+        assert!(error.contains(&format!("invalid_{index}.json")), "{error}");
+    }
+    sources.recipes.truncate(valid.len());
     let recipes =
         Recipes::from_resolved(&std::env::temp_dir(), &items, &PackOverlay::NONE, &sources)
             .unwrap();
-    for (index, _) in invalid.iter().enumerate() {
-        assert!(
-            recipes
-                .recipe(&format!("fixture:invalid_{index}"))
-                .is_none()
-        );
-    }
     let load = load();
     let context = load.loop_context(LoopSide::Server, []);
     let matches = |name: &str, stack: &ItemStack| {

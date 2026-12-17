@@ -45,7 +45,7 @@ fn content_recipe_is_indexed() {
 #[test]
 fn content_recipe_unlocks_and_appears_in_book() {
     let root = content_recipe_root("unlock", CONTENT_RECIPE);
-    let items = crate::items::Items::for_tests(HashMap::new());
+    let items = crate::crafting::tests::registry(&["flint", "stick"]);
     let recipes = Recipes::load(
         &root,
         &items,
@@ -79,7 +79,7 @@ fn content_recipe_unlocks_and_appears_in_book() {
 fn content_recipe_condition_gates_crafting_and_index() {
     let recipe = r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:flint"],"result":{"id":"minecraft:stick"},"neoforge:conditions":[{"type":"neoforge:not","value":{"type":"neoforge:true"}}]}"#;
     let root = content_recipe_root("condition", recipe);
-    let items = crate::items::Items::for_tests(HashMap::new());
+    let items = crate::crafting::tests::registry(&["flint", "stick"]);
     let recipes = Recipes::load(
         &root,
         &items,
@@ -106,7 +106,7 @@ fn overlay_replaces_content_recipe_in_crafting_and_index() {
     let replacement = br#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:flint"],"result":{"id":"minecraft:torch"}}"#;
     let files = [("recipe/example:test".to_owned(), vec![replacement.to_vec()])];
     let overlay = PackOverlay::new(&files);
-    let items = crate::items::Items::for_tests(HashMap::new());
+    let items = crate::crafting::tests::registry(&["flint", "stick", "torch"]);
     let recipes = Recipes::load(
         &root,
         &items,

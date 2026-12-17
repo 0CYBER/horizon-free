@@ -64,8 +64,29 @@ pub fn qualified(id: &str) -> String {
 /// over them (`overlay`), parsed, and only those whose load conditions
 /// hold. A server sends some of them to its clients (`recipe_content`).
 pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)>> {
+    let mut errors = Vec::new();
+    let files = collect_sources(root, overlay, &mut errors)?;
+    if errors.is_empty() {
+        Ok(files)
+    } else {
+        Err(errors.join("\n").into())
+    }
+}
+
+pub fn source_path(name: &str) -> String {
+    let (namespace, path) = name.split_once(':').unwrap_or(("minecraft", name));
+    format!("data/{namespace}/recipe/{path}.json")
+}
+
+/// `RegistryLoadTask.PendingRegistration.loadFromResource`: keep reading after a
+/// failed file so the owning load can report it alongside its other codec errors.
+pub fn collect_sources(
+    root: &Path,
+    overlay: &PackOverlay,
+    errors: &mut Vec<String>,
+) -> Result<Vec<(String, Value)>> {
     // Vanilla's recipes by bare name, then content mods' as `<ns>:<name>`.
-    let mut sources: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut sources = Vec::new();
     // Load conditions: `mod_loaded` asks which mods' data is
     // in this root (`minecraft`, always, and the content mods').
     // `mod_loaded` asks which mods are loaded, not which namespaces
@@ -78,8 +99,10 @@ pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)
         .with_diagnostics();
     // A pack's filter hides the root's own files (`FallbackResourceManager`).
     for file in &horizon_world::json_folder::read(&root.join("data/minecraft/recipe"))?.files {
-        if !overlay.hides_id("recipe", &file.name) {
-            sources.push((file.name.clone(), file.bytes()?.to_vec()));
+        if horizon_core::level_id::valid_level_path(&file.name)
+            && !overlay.hides_id("recipe", &file.name)
+        {
+            sources.push((file.name.clone(), file.bytes().map(<[u8]>::to_vec)));
         }
     }
     for namespace in crate::content_namespaces::namespaces(root) {
@@ -87,16 +110,18 @@ pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)
         if dir.is_dir() {
             for file in &horizon_world::json_folder::read(&dir)?.files {
                 let id = format!("{namespace}:{}", file.name);
-                if !overlay.hides_id("recipe", &id) {
-                    sources.push((id, file.bytes()?.to_vec()));
+                if horizon_core::level_id::valid_level_id(&id) && !overlay.hides_id("recipe", &id) {
+                    sources.push((id, file.bytes().map(<[u8]>::to_vec)));
                 }
             }
         }
     }
     // The world's packs' recipes over the game's own: the top pack's
-    // file for each id replaces it (`SimpleJsonResourceReloadListener`
-    // sees one resource per id, the resource stack's top).
+    // file for each id replaces it, including a lower read error.
     for (id, files) in overlay.kind("recipe") {
+        if !horizon_core::level_id::valid_level_id(id) {
+            continue;
+        }
         let Some((ns, path)) = id.split_once(':') else {
             continue;
         };
@@ -105,7 +130,7 @@ pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)
         } else {
             id.to_owned()
         };
-        let bytes = PackOverlay::top(files).to_vec();
+        let bytes = Ok(PackOverlay::top(files).to_vec());
         match sources.iter_mut().find(|(n, _)| *n == name) {
             Some(slot) => slot.1 = bytes,
             None => sources.push((name, bytes)),
@@ -119,15 +144,14 @@ pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)
     };
     let mut parsed = Vec::with_capacity(sources.len());
     for (name, bytes) in sources {
-        // Vanilla's RecipeManager logs a file that does not parse and
-        // goes on ("Couldn't parse data file").
-        let mut v: Value = match serde_json::from_slice(&bytes) {
-            Ok(v) => v,
-            Err(e) => {
-                log::warn!("Horizon: recipe {name} not loaded: {e}");
-                continue;
-            }
-        };
+        let mut v: Value =
+            match bytes.and_then(|bytes| serde_json::from_slice(&bytes).map_err(Into::into)) {
+                Ok(v) => v,
+                Err(e) => {
+                    errors.push(format!("recipe {}: {e}", source_path(&name)));
+                    continue;
+                }
+            };
         // A type without a namespace, or with an empty one, is vanilla's:
         // `Identifier.parse` reads `crafting_shaped` and `:crafting_shaped` as
         // `minecraft:crafting_shaped`.
@@ -147,7 +171,9 @@ pub fn sources(root: &Path, overlay: &PackOverlay) -> Result<Vec<(String, Value)
         }
         parsed.push((name, v));
     }
-    conditions.check_resource_errors("recipe")?;
+    if let Err(error) = conditions.check_resource_errors("recipe") {
+        errors.push(error.to_string());
+    }
     Ok(parsed)
 }
 

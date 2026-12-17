@@ -33,7 +33,7 @@ fn components_map_id_decodes_signed_numbers_and_matches_live_values() {
         r#"{"type":"neoforge:components","items":"minecraft:filled_map","components":{"minecraft:map_id":4294967289}}"#,
     ] {
         let json: Value = serde_json::from_str(source).unwrap();
-        assert!(Ingredient::validate_recipe(&json, &items, "fixture:map_id"));
+        components::validate_recipe_components(&json, &items).unwrap();
         let ingredient = Ingredient::parse(&json, &items).unwrap();
         assert_eq!(
             ingredient.shown.as_ref().unwrap()[0].data().unwrap().map_id,
@@ -91,11 +91,11 @@ fn components_map_id_decodes_signed_numbers_and_matches_live_values() {
         "ingredients": [bad],
         "result": {"id": "minecraft:map"},
     });
-    assert!(!Ingredient::validate_recipe(
-        &bad_recipe,
-        &items,
-        "fixture:bad_map_id"
-    ));
+    let error = Ingredient::validate_recipe(&bad_recipe, &items, "fixture:bad_map_id").unwrap_err();
+    assert!(
+        error.contains("bad_map_id.json") && error.contains("map_id: Not a number"),
+        "{error}"
+    );
 
     let mut defaults = Items::empty();
     defaults.component_defaults = std::sync::Arc::new(std::collections::HashMap::from([(

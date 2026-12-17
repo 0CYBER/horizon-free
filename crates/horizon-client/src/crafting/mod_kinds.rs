@@ -1,5 +1,6 @@
 //! Registered serializer resolution, fatal unknown IDs of code mods and shared grid dispatch.
 use super::*;
+use horizon_items::recipe_sources::source_path;
 use mod_api::{CraftingGrid, CraftingRecipeValue, RecipeOwner};
 use std::result::Result;
 
@@ -16,10 +17,7 @@ impl std::fmt::Debug for ModRecipe {
             .finish_non_exhaustive()
     }
 }
-fn source_path(name: &str) -> String {
-    let (namespace, path) = name.split_once(':').unwrap_or(("minecraft", name));
-    format!("data/{namespace}/recipe/{path}.json")
-}
+
 /// What a recipe file's `type` resolves to before the file is parsed.
 /// `Debug` is for the tests' `unwrap_err`, which reads the reason a type is refused.
 #[derive(Debug)]

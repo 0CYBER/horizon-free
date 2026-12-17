@@ -1022,7 +1022,16 @@ mod tests {
         let dir = root.join("data/minecraft/recipe");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(root.join("registries.json"), REGISTRIES).unwrap();
-        std::fs::write(root.join("items.json"), "{}").unwrap();
+        // The server binds item holders against the catalog before looking
+        // up the protocol IDs used for the book.
+        let registry: Value = serde_json::from_str(REGISTRIES).unwrap();
+        let items: serde_json::Map<_, _> = registry["minecraft:item"]["entries"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|name| (name.clone(), serde_json::json!({})))
+            .collect();
+        std::fs::write(root.join("items.json"), serde_json::to_vec(&items).unwrap()).unwrap();
         for (id, json) in recipes {
             std::fs::write(dir.join(format!("{id}.json")), json).unwrap();
         }
@@ -1328,17 +1337,34 @@ mod tests {
             "ingredient_id",
             &[("bare", bare), ("tag", tag), ("unknown", unknown)],
         );
+        // A bad ingredient refuses the cohort rather than sending an empty
+        // holder set. The bare ID and tag still work once it is repaired.
+        let overlay = horizon_world::loot::PackOverlay::NONE;
+        let error = SyncData::load(
+            &root,
+            &overlay,
+            &horizon_world::item_defaults::read(&root).unwrap(),
+            &crate::test_resources::server_sources(&root, &overlay),
+        )
+        .err()
+        .unwrap();
+        assert!(
+            error.contains("unknown.json")
+                && error.contains("Stick")
+                && !error.contains("bare.json")
+                && !error.contains("tag.json"),
+            "{error}"
+        );
+        std::fs::remove_file(root.join("data/minecraft/recipe/unknown.json")).unwrap();
         let (sync, e) = entry(&root, "minecraft:bare");
         let copper = sync.id("minecraft:item", "minecraft:raw_copper").unwrap();
         assert_eq!(e.requirements, Some(vec![HolderSet::Items(vec![copper])]));
-        // A `#`-tag keeps its name; an id no registry entry has still names no item.
+        // A `#`-tag keeps its name.
         let (_, e) = entry(&root, "minecraft:tag");
         assert_eq!(
             e.requirements,
             Some(vec![HolderSet::Tag("minecraft:dyes".into())])
         );
-        let (_, e) = entry(&root, "minecraft:unknown");
-        assert_eq!(e.requirements, Some(vec![HolderSet::Items(Vec::new())]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

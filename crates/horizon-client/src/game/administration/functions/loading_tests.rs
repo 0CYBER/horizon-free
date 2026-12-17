@@ -36,6 +36,9 @@ fn failed_pack_selection_keeps_the_live_library_and_saved_selection() {
         game.set_allow_commands(true);
         game.fns.schedule.schedule("prg:later", 100);
         let expected = vec![("prg:later", 100, 1)];
+        // The first successful discovery records disabled built-in experiments.
+        // A refused activation must retain that exact saved selection.
+        let settings = std::fs::read_to_string(&settings_path).unwrap();
 
         assert!(!game.run_command("datapack enable \"file/extra\""));
         assert_eq!(game.fns.enabled, ["file/base"]);
@@ -44,8 +47,25 @@ fn failed_pack_selection_keeps_the_live_library_and_saved_selection() {
         assert!(!game.fns.store.predicates.contains_key("prg:extra"));
         assert_eq!(game.fns.schedule.iter().collect::<Vec<_>>(), expected);
 
-        // Repair the available pack. Enabling now commits both its library and selected id.
+        // The references bind now, but a later recipe failure must roll back
+        // the very same state as the registry graph failure.
         write_pack("extra", json!({"type":"all_of", "terms":["prg:base"]}));
+        let recipe = dir.join("datapacks/extra/data/prg/recipe/bad.json");
+        std::fs::create_dir_all(recipe.parent().unwrap()).unwrap();
+        std::fs::write(
+            &recipe,
+            r#"{"type":"stonecutting","ingredient":"stone","result":"prg:missing"}"#,
+        )
+        .unwrap();
+        assert!(!game.run_command("datapack enable \"file/extra\""));
+        assert_eq!(game.fns.enabled, ["file/base"]);
+        assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), settings);
+        assert!(game.fns.store.predicates.contains_key("prg:base"));
+        assert!(!game.fns.store.predicates.contains_key("prg:extra"));
+        assert_eq!(game.fns.schedule.iter().collect::<Vec<_>>(), expected);
+
+        // Repair the available pack. Enabling now commits both its library and selected id.
+        std::fs::remove_file(recipe).unwrap();
         assert!(game.run_command("datapack enable \"file/extra\""));
         assert_eq!(game.fns.enabled, ["file/base", "file/extra"]);
         assert!(game.fns.store.predicates.contains_key("prg:extra"));

@@ -49,16 +49,48 @@ impl PackStack {
 }
 
 impl Game<'_> {
-    /// `RegistryDataLoader.load`: a slot source that does not decode with
-    /// `SlotSources.TYPED_CODEC` fails the whole load, before anything is published.
-    fn check_slot_sources(&self, store: &DataStore) -> Result<(), ReloadStageError> {
-        self.candidate_slot_source_registries(store)
-            .map(|_| ())
-            .map_err(|line| {
-                log::error!("{line}");
-                ReloadStageError::DataSource(line)
-            })
+    /// `RegistryDataLoader.load`: validate every slot source against the
+    /// candidate, retaining its registries for the other codecs even on failure.
+    pub(in crate::game) fn check_slot_sources(
+        &self,
+        store: &DataStore,
+    ) -> (horizon_client::command::args::Registries, Vec<String>) {
+        let registries = self.candidate_slot_source_registries(store);
+        let mut errors: Vec<_> = store
+            .slot_source_errors
+            .iter()
+            .map(|(id, error)| format!("slot_source {id}: {error}"))
+            .collect();
+        // Ids and tags already walked: shared by every source, so the check stays linear.
+        let mut checked = std::collections::BTreeSet::new();
+        for (id, value) in &store.slot_sources {
+            let tag = horizon_client::lan::data::json_to_nbt(value);
+            // SlotSources.TYPED_CODEC only accepts an object with a `type`,
+            // not a holder id or an inline list.
+            if !value.is_object() {
+                errors.push(format!(
+                    "slot_source {id}: {}",
+                    horizon_client::command::codec::not_map(&tag)
+                ));
+                continue;
+            }
+            if let Err(error) =
+                horizon_client::command::codec::decode("minecraft:slot_source", &tag, &registries)
+                    .and_then(|_| {
+                        super::commands::items::slot_sources::check_references(
+                            store,
+                            &serde_json::Value::String(id.clone()),
+                            &mut std::collections::BTreeSet::new(),
+                            &mut checked,
+                        )
+                    })
+            {
+                errors.push(format!("slot_source {id}: {error}"));
+            }
+        }
+        (registries, errors)
     }
+
     pub(super) fn prepare_server_reload(
         &self,
         stack: &PackStack,
@@ -86,10 +118,10 @@ impl Game<'_> {
         // Nobody listens: no registration graph, only the vanilla function library.
         if !mod_api::__private::listened(mod_api::HookId::AddServerReloadListeners) {
             let store = functions_store(stack, &conditions);
+            stack.validate(self, &store, &conditions, resources)?;
             conditions
                 .check_errors()
                 .map_err(ReloadStageError::DataSource)?;
-            self.check_slot_sources(&store)?;
             return Ok(PreparedServerReload {
                 steps: vec![PreparedStep::Vanilla(Box::new(store))],
                 resources: mod_api::RetainedListeners::default(),
@@ -97,9 +129,9 @@ impl Game<'_> {
         }
         let mut listeners = <mod_api::ServerListenerRegistry as mod_api::__private::game::ServerReloadListenersOrder>::new();
         self.native_add_server_reload_listeners(&mut listeners);
-        let mut resources = mod_api::RetainedListeners::default();
+        let mut retained = mod_api::RetainedListeners::default();
         let ordered = listeners.finish().map_err(ReloadStageError::Order)?;
-        resources.install(ordered.retained);
+        retained.install(ordered.retained);
         let steps = prepare_listeners(
             ordered.listeners,
             "server_reload_prepare",
@@ -110,15 +142,18 @@ impl Game<'_> {
             |id, converter| stack.reload_context(id, converter),
             ServerReloadListener::prepare,
         )?;
+        for step in &steps {
+            if let PreparedStep::Vanilla(store) = step {
+                stack.validate(self, store, &conditions, resources)?;
+            }
+        }
         conditions
             .check_errors()
             .map_err(ReloadStageError::DataSource)?;
-        for step in &steps {
-            if let PreparedStep::Vanilla(store) = step {
-                self.check_slot_sources(store)?;
-            }
-        }
-        Ok(PreparedServerReload { steps, resources })
+        Ok(PreparedServerReload {
+            steps,
+            resources: retained,
+        })
     }
     pub(super) fn apply_server_reload_callbacks(
         &mut self,

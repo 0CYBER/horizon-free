@@ -303,42 +303,211 @@ pub(super) fn validate_recipe_components(value: &Value, items: &Items) -> Result
     validate(&rule, items)
 }
 
-pub(super) fn validate_recipe(value: &Value, items: &Items, recipe: &str) -> bool {
-    match value {
-        Value::Object(object) => match ingredient_kind(object) {
-            Some("neoforge:components") => {
-                if let Err(error) = validate_recipe_components(value, items) {
-                    log::warn!("recipe {recipe} rejected: {error}");
-                    return false;
-                }
-                true
-            }
-            Some("neoforge:compound" | "neoforge:intersection") => ["children", "ingredients"]
-                .iter()
-                .filter_map(|key| object.get(*key))
-                .all(|value| validate_recipe(value, items, recipe)),
-            Some("neoforge:difference") => ["base", "subtracted"]
-                .iter()
-                .filter_map(|key| object.get(*key))
-                .all(|value| validate_recipe(value, items, recipe)),
-            Some("neoforge:custom_display") => object
-                .get("base")
-                .is_none_or(|value| validate_recipe(value, items, recipe)),
-            _ => {
-                crate::crafting::INGREDIENT_KEYS
-                    .iter()
-                    .filter_map(|key| object.get(*key))
-                    .all(|value| validate_recipe(value, items, recipe))
-                    && crate::crafting::INGREDIENT_MAPS
-                        .iter()
-                        .filter_map(|key| object.get(*key).and_then(Value::as_object))
-                        .flat_map(|map| map.values())
-                        .all(|value| validate_recipe(value, items, recipe))
-            }
-        },
-        Value::Array(values) => values
-            .iter()
-            .all(|value| validate_recipe(value, items, recipe)),
-        _ => true,
+fn item(name: &str, items: &Items) -> Result<(), String> {
+    let id = parse_or_keep(name);
+    if id == "minecraft:air" {
+        return Err("invalid item minecraft:air".to_owned());
     }
+    if !items.items.contains_key(id.as_str()) {
+        return Err(format!("unknown item {id}"));
+    }
+    Ok(())
+}
+
+fn ingredient(value: &Value, items: &Items, bind: bool) -> Result<(), String> {
+    match value {
+        Value::String(name) if bind => match name.strip_prefix('#') {
+            Some(tag) => horizon_core::identifier::Identifier::parse(tag)
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+            None => item(name, items),
+        },
+        Value::Array(values) => {
+            if bind && (values.is_empty() || !values.iter().all(Value::is_string)) {
+                return Err("expected a nonempty list of item ids".into());
+            }
+            values.iter().try_for_each(|v| ingredient(v, items, bind))
+        }
+        Value::Object(object) => {
+            let keys: &[&str] = match ingredient_kind(object) {
+                Some("neoforge:components") => {
+                    validate_recipe_components(value, items)?;
+                    if bind {
+                        check_persistent(&object["components"], items)?;
+                    }
+                    &["items"]
+                }
+                Some("neoforge:compound" | "neoforge:intersection") => {
+                    let children = object.get("children").or_else(|| object.get("ingredients"));
+                    let Some(children) =
+                        children.and_then(Value::as_array).filter(|c| !c.is_empty())
+                    else {
+                        return Err("expected a nonempty ingredient list".into());
+                    };
+                    return children.iter().try_for_each(|v| ingredient(v, items, bind));
+                }
+                Some("neoforge:difference") => &["base", "subtracted"],
+                Some("neoforge:custom_display") => &["base"],
+                // A custom ingredient's own payload is opaque to the server.
+                Some(kind) if is_custom(kind) => &[],
+                _ if bind => return Err(format!("invalid ingredient object {value}")),
+                _ => &[],
+            };
+            keys.iter().try_for_each(|key| match object.get(*key) {
+                Some(child) => ingredient(child, items, bind),
+                None if bind => Err(format!("missing ingredient {key}")),
+                None => Ok(()),
+            })
+        }
+        _ if bind => Err(format!("invalid ingredient {value}")),
+        _ => Ok(()),
+    }
+}
+
+/// `DataComponentPatch.PatchKey`: removals also require a persistent type.
+fn check_persistent(patch: &Value, items: &Items) -> Result<(), String> {
+    let json = patch.as_object().ok_or("malformed component patch")?;
+    let registered = &items.component_registry.persistent_components;
+    for name in json.keys() {
+        let id = component_id(name.strip_prefix('!').unwrap_or(name))?;
+        if id == "minecraft:map_post_processing"
+            || (!registered.is_empty()
+                && !registered.contains(&id)
+                && horizon_protocol::item::custom::id(&id).is_none())
+        {
+            return Err(format!("'{id}' is not a persistent component"));
+        }
+    }
+    Ok(())
+}
+
+/// `ShapedRecipePattern.unpack`: trimming the empty border preserves exactly
+/// the non-space symbols, so bind them without constructing another grid.
+fn shaped_keys(value: &Value) -> Result<(), String> {
+    let keys = value["key"].as_object().ok_or("missing or malformed key")?;
+    let pattern = value["pattern"]
+        .as_array()
+        .ok_or("missing or malformed pattern")?;
+    let mut rows = Vec::with_capacity(pattern.len());
+    let mut occupied = false;
+    for row in pattern {
+        let chars: Vec<char> = row.as_str().ok_or("invalid pattern row")?.chars().collect();
+        for &symbol in chars.iter().filter(|&&c| c != ' ') {
+            occupied = true;
+            if !keys.contains_key(symbol.encode_utf8(&mut [0; 4]) as &str) {
+                return Err(format!("pattern references undefined symbol '{symbol}'"));
+            }
+        }
+        rows.push(chars);
+    }
+    if let Some(why) = crate::crafting::pattern_error(&rows) {
+        return Err(why.into());
+    }
+    if !occupied {
+        return Err("empty pattern after trimming".into());
+    }
+    for key in keys.keys() {
+        if key == " " || key.encode_utf16().count() != 1 {
+            return Err(format!("invalid key symbol '{key}'"));
+        }
+        if !pattern
+            .iter()
+            .any(|row| row.as_str().is_some_and(|s| s.contains(key)))
+        {
+            return Err(format!("unused key symbol '{key}'"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_recipe(value: &Value, items: &Items, bind: bool) -> Result<(), String> {
+    // Only codec positions are item references. In particular a shaped recipe
+    // can carry unrelated fields called `input` or `item`.
+    let kind = value["type"]
+        .as_str()
+        .unwrap_or("")
+        .trim_start_matches("minecraft:");
+    let keys: &[&str] = match kind {
+        "crafting_shapeless" => &["ingredients"],
+        "crafting_shaped" | "crafting_special_repairitem" => &[],
+        "crafting_special_bannerduplicate" => &["banner"],
+        "crafting_special_shielddecoration" => &["banner", "target"],
+        "crafting_transmute" => &["input", "material"],
+        "crafting_dye" | "crafting_special_firework_star_fade" => &["target", "dye"],
+        "crafting_imbue" | "crafting_special_bookcloning" => &["source", "material"],
+        "crafting_special_firework_rocket" => &["shell", "fuel", "star"],
+        "crafting_special_firework_star" => &["dye", "fuel", "trail", "twinkle"],
+        "crafting_special_mapextending" => &["map", "material"],
+        "crafting_decorated_pot" => &["back", "left", "right", "front"],
+        "brewing" => &["input", "reagent"],
+        "smithing_transform" | "smithing_trim" => &["base", "template", "addition"],
+        "smelting" | "blasting" | "smoking" | "campfire_cooking" | "stonecutting" => {
+            &["ingredient"]
+        }
+        _ => return ingredient(value, items, bind),
+    };
+    for key in keys {
+        if let Some(v) = value.get(*key) {
+            if bind
+                && *key == "ingredients"
+                && !v
+                    .as_array()
+                    .is_some_and(|values| (1..=9).contains(&values.len()))
+            {
+                return Err("shapeless recipe requires 1 to 9 ingredients".into());
+            }
+            let result = if *key == "ingredients" {
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .try_for_each(|child| ingredient(child, items, bind))
+            } else if kind == "brewing" {
+                ingredient(&v["item"], items, bind)
+            } else {
+                ingredient(v, items, bind)
+            };
+            result.map_err(|why| format!("{key}: {why}"))?;
+        } else if bind && !(kind == "smithing_transform" && matches!(*key, "template" | "addition"))
+        {
+            return Err(format!("missing ingredient {key}"));
+        }
+    }
+    if bind && kind == "crafting_shaped" {
+        shaped_keys(value)?;
+    }
+    let map = match kind {
+        "crafting_shaped" => value.get("key"),
+        "crafting_special_firework_star" => value.get("shapes"),
+        _ => None,
+    };
+    if let Some(entries) = map.and_then(Value::as_object) {
+        for (key, v) in entries {
+            ingredient(v, items, bind).map_err(|why| format!("{key}: {why}"))?;
+        }
+    }
+    if bind && !matches!(kind, "smithing_trim" | "crafting_special_repairitem") {
+        let result = &value[if kind == "brewing" {
+            "output"
+        } else {
+            "result"
+        }];
+        if let Some(id) = result.as_str().or_else(|| result["id"].as_str()) {
+            item(id, items).map_err(|why| format!("result: {why}"))?;
+        } else if !matches!(kind, "crafting_transmute" | "crafting_special_mapextending")
+            || !result.is_object()
+            || result.get("id").is_some()
+        {
+            return Err("missing or malformed result item".into());
+        }
+        if crate::crafting::template_count(result).is_none() {
+            return Err("result count must be between 1 and 99".into());
+        }
+        if let Some(patch) = result.get("components") {
+            check_persistent(patch, items)?;
+            let patch = json_patch(patch.as_object().expect("checked component patch"))
+                .ok_or("malformed result component payload")?;
+            horizon_items::item_data::component_values::validate_modifier_patch(&patch)?;
+        }
+    }
+    Ok(())
 }

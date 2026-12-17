@@ -12,8 +12,19 @@ fn serializer_of_no_code_skips_one_file_after_false_conditions() {
         r#"{"type":"absent:serializer"}"#,
     )
     .unwrap();
-    let items = Items::for_tests(Default::default());
+    let items = super::tests::registry(&["stone", "stick"]);
     let load = crate::test_resources::server_load();
+    let error = Recipes::load(root.path(), &items, &PackOverlay::NONE, &load)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("known_bad.json")
+            && error.contains("count")
+            && !error.contains("unknown.json"),
+        "{error}"
+    );
+    std::fs::remove_file(folder.join("known_bad.json")).unwrap();
     // No installed code mod owns `absent`: the file is skipped, the load goes on.
     let recipes = Recipes::load(root.path(), &items, &PackOverlay::NONE, &load).unwrap();
     assert_eq!(recipes.crafting.len(), 1);
@@ -56,6 +67,52 @@ fn serializer_of_no_code_skips_one_file_after_false_conditions() {
     );
 }
 
+#[test]
+fn recipe_load_reports_all_winning_files_before_publishing() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("data/minecraft/recipe");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("shadowed.json"), b"{").unwrap();
+    let files = [
+        ("recipe/minecraft:shadowed".into(), vec![br#"{"type":"crafting_shapeless","ingredients":["stone"],"result":"stick","input":"unused:field"}"#.to_vec()]),
+        ("recipe/demo:syntax".into(), vec![b"{".to_vec()]),
+        ("recipe/demo:serializer".into(), vec![br#"{"type":"minecraft:missing_type"}"#.to_vec()]),
+        ("recipe/demo:nested".into(), vec![br#"{"type":"crafting_shapeless","ingredients":[{"type":"neoforge:difference","base":"stone","subtracted":{"type":"neoforge:intersection","children":["stone","demo:missing"]}}],"result":"stick"}"#.to_vec()]),
+        ("recipe/demo:result".into(), vec![br#"{"type":"stonecutting","ingredient":"stone","result":"demo:no_output"}"#.to_vec()]),
+        ("recipe/demo:transient".into(), vec![br#"{"type":"smelting","ingredient":"stone","result":{"id":"stick","components":{"!map_post_processing":{}}}}"#.to_vec()]),
+        ("recipe/demo:disabled".into(), vec![br#"{"type":"crafting_shapeless","ingredients":["demo:missing"],"result":"stick","neoforge:conditions":[{"type":"neoforge:false"}]}"#.to_vec()]),
+    ];
+    let items = super::tests::registry(&["stone", "stick"]);
+    let error = Recipes::load(
+        root.path(),
+        &items,
+        &PackOverlay::new(&files),
+        &crate::test_resources::server_load(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    for (name, reason) in [
+        ("syntax", "EOF"),
+        ("serializer", "minecraft:missing_type"),
+        ("nested", "demo:missing"),
+        ("result", "demo:no_output"),
+        ("transient", "not a persistent component"),
+    ] {
+        assert!(
+            error.lines().any(
+                |line| line.contains(&format!("data/demo/recipe/{name}.json"))
+                    && line.contains(reason)
+            ),
+            "{error}"
+        );
+    }
+    assert!(
+        !error.contains("disabled") && !error.contains("shadowed"),
+        "{error}"
+    );
+}
+
 struct Silent;
 #[mod_api::__subscriptions]
 impl mod_api::Hooks for Silent {}
@@ -80,7 +137,7 @@ fn carried_content_recipe_type_is_skipped_and_code_owned_is_fatal() {
         r#"{"type":"oritech:assembler"}"#,
     )
     .unwrap();
-    let items = Items::for_tests(Default::default());
+    let items = super::tests::registry(&["stone", "stick"]);
     let load = crate::test_resources::server_load();
     let recipes = Recipes::load(root.path(), &items, &PackOverlay::NONE, &load).unwrap();
     assert_eq!(recipes.crafting.len(), 1);

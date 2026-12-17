@@ -318,6 +318,7 @@ horizon-client game::server_reload::tests::datapack_publication_tests::data_map_
 horizon-client game::server_reload::tests::datapack_publication_tests::data_map_reload_add_uses_staged_membership lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::data_map_reload_remove_uses_staged_membership lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::datapack_game_open_reload_and_exhaustion_are_atomic lib daily game-boot
+horizon-client game::server_reload::tests::datapack_publication_tests::failed_registry_load_keeps_the_old_recipes_until_repaired lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::refused_reload_names_the_pack_and_keeps_the_old_generation lib daily game-boot
 horizon-client game::server_reload::tests::datapack_publication_tests::remote_reload_never_decodes_local_registry_files lib daily game-boot
 horizon-client game::server_travel::changed_dimension_tests::a_command_teleport_into_the_nether_is_heard_once_on_every_server lib daily resources
