@@ -482,6 +482,8 @@ impl Game<'_> {
         while self.transactions.len() > at + 1 {
             self.close_storage_transaction(false);
         }
+        // Listener writes must join the outer journal before it becomes irreversible.
+        let commit = commit && (at != 0 || self.validate_menu_changes(seal.transaction()));
         self.close_storage_transaction(commit);
     }
     /// Whether `tx` names an open transaction: a write given any other changes nothing, so none

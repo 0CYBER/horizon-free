@@ -476,6 +476,32 @@ pub mod game {
         }
     }
 
+    /// Apply a menu listener's replacement to storage, not through player slot rules.
+    pub fn replace_menu_storage(
+        host: &mut dyn ServerHost,
+        tx: &Transaction,
+        player: PlayerRef,
+        place: MenuSlotPlace,
+        stack: Option<&ItemStack>,
+    ) -> bool {
+        let Some((handler, slot)) = place.handler(host, player) else {
+            return false;
+        };
+        if slot >= handler.size(host) {
+            return false;
+        }
+        if let Some(current) = handler.resource(host, slot) {
+            let have = handler.amount(host, slot);
+            if handler.extract(host, tx, slot, &current, have) != have {
+                return false;
+            }
+        }
+        stack.is_none_or(|stack| {
+            let want = stack.count();
+            handler.insert(host, tx, slot, &ItemResource::of(stack), want) == want
+        })
+    }
+
     /// A block entity handle the game names.
     pub fn block_entity_ref(
         level: LevelRef,

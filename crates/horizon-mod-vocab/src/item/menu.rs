@@ -397,3 +397,48 @@ impl MenuSlotContext {
         self.slots.get(container as usize)?.get(index)?.as_ref()
     }
 }
+
+/// One non-result input slot whose stack changed in a backed blockless mod menu, reported in a
+/// batched [`MenuPart::menu_slot_changed`](crate::MenuPart::menu_slot_changed) call.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct MenuSlotChange {
+    /// The menu container slot index that changed.
+    pub slot: usize,
+    /// The stack in the slot before the change, or `None` if it was empty.
+    pub before: Option<ItemStack>,
+    /// The stack in the slot after the change, or `None` if it is now empty.
+    pub after: Option<ItemStack>,
+}
+
+impl MenuSlotChange {
+    /// Creates a slot-change record for `slot` from `before` to `after`.
+    pub fn new(slot: usize, before: Option<ItemStack>, after: Option<ItemStack>) -> Self {
+        Self {
+            slot,
+            before,
+            after,
+        }
+    }
+}
+
+/// One slot write requested by a [`MenuPart::menu_slot_changed`](crate::MenuPart::menu_slot_changed)
+/// listener to update a backed menu slot (for example, computing or clearing a take-only result
+/// slot).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct MenuSlotWrite {
+    /// The menu container slot index to write.
+    pub slot: usize,
+    /// The stack to place in the slot, or `None` to clear it.
+    pub stack: Option<ItemStack>,
+}
+
+impl MenuSlotWrite {
+    /// Creates a write setting `slot` to `stack` (or clearing it when `None`).
+    pub fn new(slot: usize, stack: Option<ItemStack>) -> Self {
+        Self { slot, stack }
+    }
+}

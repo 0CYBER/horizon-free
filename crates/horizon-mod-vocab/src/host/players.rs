@@ -1529,17 +1529,15 @@ pub trait PlayersBackendMut {
     /// on a click or shift-click on those slots, and an `ItemPlace::MenuSlot` write, go through
     /// that storage's own handler, journalled; the client sees ordinary synced slots, mirrored
     /// after each click and each write through an `ItemPlace` of that storage, never each tick.
-    /// A slot past `places` stays the mods' own (`native_menu_clicked`). The menu closes once a
-    /// place stops resolving (the backpack left the hand or the mod place, the entity is gone)
-    /// or a held or mod place's stack is no longer the one bound when the slots were backed,
-    /// checked before each click and at each change notice. A `MenuSlotPlace::HeldItem` locks
-    /// the inventory slot holding that stack while the menu is open, and a click that would take
-    /// a `MenuSlotPlace::ModItem` place's stack out of its place is undone, so neither can go
-    /// into itself. Backing again replaces the
-    /// places; a slot no longer backed (an empty list, a shorter one) is emptied, never left
-    /// holding the copy it showed. A [`MenuSlotBackRefusal`], and nothing changes, for a player
-    /// not online or a window that is not their open menu, a menu that is not a blockless mod
-    /// menu, more places than its container slots, or a place that doesn't resolve now.
+    /// A slot past `places` stays the mods' own (`native_menu_clicked`). [`MenuSlotPlace::Result`]
+    /// marks a take-only result slot; input changes fire `MenuPart::menu_slot_changed`. The menu
+    /// closes once a place stops resolving or a held/mod place's bound stack changes, checked
+    /// before each click and at each change notice. A `MenuSlotPlace::HeldItem` locks its hotbar
+    /// slot while open, and a click taking a `MenuSlotPlace::ModItem` stack out of its place is
+    /// undone, so neither can go into itself. Backing again replaces the places; a slot no longer
+    /// backed (an empty or shorter list) is emptied, never left holding the copy it showed. A
+    /// [`MenuSlotBackRefusal`], and nothing changes, for an offline player, wrong window,
+    /// non-blockless mod menu, more places than container slots, or an unresolved place.
     #[access(WorldOnly)]
     fn player_back_mod_menu_slots(
         &mut self,

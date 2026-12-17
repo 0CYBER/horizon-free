@@ -1,0 +1,5 @@
+# Backed blockless menu take-only result slots and menu_slot_changed: the test game reads the prepared 26.3 data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_menu_places_tests::backed_result_slot_refuses_placement_allows_take_and_fires_batched_slot_changed lib daily resources
+horizon-client game::native_menu_places_tests::content_declared_result_slot_reports_zero_holds lib daily resources
+horizon-client game::native_menu_places_tests::menu_slot_changed_rolls_back_click_on_invalid_write lib daily resources

@@ -15,6 +15,18 @@ fn menu_slot_places_round_trip() {
             key: 7,
             slot: 3,
         },
+        mod_api::MenuSlotPlace::HeldItem {
+            hand: mod_api::Hand::Main,
+            slot: 1,
+        }
+        .into_result(),
+        mod_api::MenuSlotPlace::EntityItems { entity, slot: 5 }.into_result(),
+        mod_api::MenuSlotPlace::ModItem {
+            provider: "example:back",
+            key: 7,
+            slot: 8,
+        }
+        .into_result(),
     ] {
         let mut out = Writer::new();
         out.put(&place);
