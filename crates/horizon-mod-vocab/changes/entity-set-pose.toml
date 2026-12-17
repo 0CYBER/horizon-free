@@ -1,0 +1,3 @@
+ids = ["handle:EntityRef::set_pose", "handle:Pose::id"]
+why = "Server mods can set a mob's synced pose or set and optionally hold a player's avatar pose directly via EntityRef::set_pose(host, pose, hold), with dimensions and eye height refreshing immediately. Pose::id provides the inverse of Pose::from_id."
+migrate = "Additive: no existing call sites change."

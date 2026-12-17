@@ -377,6 +377,146 @@ fn a_glide_ended_this_tick_reaches_its_client_a_tick_later() {
     );
 }
 
+/// A mod-held pose (`EntityRef::set_pose` with `hold`) outranks the glide-end delay in
+/// `own_pose`: landing from a glide while held publishes the held pose (what the watchers
+/// already see), not one tick of `FallFlying`, and the glide-end marker is still consumed.
+#[test]
+fn a_held_pose_outranks_the_glide_end_pose_for_its_owner() {
+    use crate::pose::Pose;
+    fn data(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(u8, Value)> {
+        let mut sent = Vec::new();
+        while let Ok(out) = rx.try_recv() {
+            let crate::lan::Out::Packet(body) = out else {
+                continue;
+            };
+            let mut r = horizon_protocol::buf::Reader::new(&body);
+            let id = r.varint().unwrap();
+            if let C::SetEntityData(p) = C::decode(id, r.rest()).unwrap() {
+                sent.extend(
+                    p.values
+                        .into_iter()
+                        .filter(|(i, _, _)| *i == 0 || *i == 6)
+                        .map(|(i, _, v)| (i, v)),
+                );
+            }
+        }
+        sent
+    }
+    let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.local/horizon-client")
+                .join(horizon_core::VANILLA_VERSION)
+        });
+    if !root.join("movement-properties.nbt").exists() {
+        return;
+    }
+    let assets = crate::assets::Assets::load(&root).unwrap();
+    let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+    let mut body =
+        crate::motion::PlayerMotion::new(&resources, horizon_core::geometry::Vec3::ZERO).unwrap();
+    body.set_held_pose(Pose::Crouching, true).unwrap();
+    let (mut hub, rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| g.motion = Some(Box::new(body)));
+    hub.sync_player_state(0);
+    let _ = data(&rx);
+    assert_eq!(hub.guests[0].sent_pose, Pose::Crouching);
+    hub.guests.update(0, |g| g.end_glide());
+    hub.sync_player_state(0);
+    // The shared fall-flying flag still shows for the landing tick (vanilla's delayed glide
+    // end, as in `a_glide_ended_this_tick_reaches_its_client_a_tick_later`), but no pose
+    // packet follows it: the pose stays the held Crouching the watchers already see.
+    assert_eq!(
+        data(&rx),
+        [(0, Value::Byte(-128))],
+        "no FallFlying pose interlude for a held pose"
+    );
+    assert_eq!(hub.guests[0].sent_pose, Pose::Crouching);
+    hub.sync_player_state(0);
+    assert_eq!(
+        data(&rx),
+        [(0, Value::Byte(0))],
+        "the flag clears a tick later"
+    );
+    assert!(
+        !hub.guests[0].glide_end_unsent,
+        "the glide-end marker was consumed"
+    );
+}
+
+/// `fill_player_state` (the live watcher path used by `track_entities`) gives a mod-held
+/// pose precedence over the unheld desired pose, including holding `Standing` while swimming.
+#[test]
+fn fill_player_state_publishes_held_pose_ahead_of_desired_pose() {
+    use crate::pose::Pose;
+    let pose_meta = |flags: (bool, bool, bool), body: BodyFlags| -> Option<i32> {
+        let mut state = EntityState::default();
+        Hub::fill_player_state(
+            &mut state,
+            [0.0; 3],
+            (0.0, 0.0, 0.0),
+            true,
+            flags,
+            body,
+            0,
+            None,
+            0,
+            1,
+            20.0,
+        );
+        state.meta.into_iter().find_map(|(idx, ser, val)| {
+            (idx == 6 && ser == serializer::POSE)
+                .then_some(val)
+                .and_then(|v| match v {
+                    Value::Id(id) => Some(id),
+                    _ => None,
+                })
+        })
+    };
+
+    // Held non-standing poses reach watchers even when the guest is not in a bed/gliding/riptide.
+    for held in [Pose::Sleeping, Pose::FallFlying, Pose::SpinAttack] {
+        assert_eq!(
+            pose_meta(
+                (false, false, false),
+                BodyFlags {
+                    held_pose: Some(held),
+                    ..BodyFlags::default()
+                },
+            ),
+            Some(held.id()),
+            "watchers should see held {held:?}"
+        );
+    }
+
+    // Held Standing suppresses an unheld Swimming/Crouching pose (default 0 is omitted).
+    assert_eq!(
+        pose_meta(
+            (true, false, false),
+            BodyFlags {
+                swimming: true,
+                held_pose: Some(Pose::Standing),
+                ..BodyFlags::default()
+            },
+        ),
+        None,
+        "held Standing should override swimming/sneaking"
+    );
+
+    // Without a hold, desired pose still applies.
+    assert_eq!(
+        pose_meta(
+            (false, false, false),
+            BodyFlags {
+                swimming: true,
+                ..BodyFlags::default()
+            },
+        ),
+        Some(Pose::Swimming.id()),
+    );
+}
+
 #[test]
 fn self_pose_wire_lifecycle_preserves_existing_publishers() {
     use crate::pose::Pose;

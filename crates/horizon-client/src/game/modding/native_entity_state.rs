@@ -55,6 +55,19 @@ fn player_pose(pose: Pose) -> &'static str {
     }
 }
 
+/// The player movement pose for one of the six avatar poses; `None` for mob-only poses.
+fn avatar_pose(pose: mod_api::Pose) -> Option<Pose> {
+    Some(match pose {
+        mod_api::Pose::Standing => Pose::Standing,
+        mod_api::Pose::Crouching => Pose::Crouching,
+        mod_api::Pose::Swimming => Pose::Swimming,
+        mod_api::Pose::FallFlying => Pose::FallFlying,
+        mod_api::Pose::SpinAttack => Pose::SpinAttack,
+        mod_api::Pose::Sleeping => Pose::Sleeping,
+        _ => return None,
+    })
+}
+
 /// What a handle names, as the flags read it.
 enum Body<'a> {
     Player(&'a PlayerMotion),
@@ -115,7 +128,10 @@ impl Game<'_> {
         let Target::Mob(id) = self.native_entity_read_target(entity)? else {
             return None;
         };
-        self.mobs.iter().find(|m| m.id == id && !m.removed)?.sitting()
+        self.mobs
+            .iter()
+            .find(|m| m.id == id && !m.removed)?
+            .sitting()
     }
     /// Whether the entity touched water at its last fluid update
     /// (`Entity.isInWater`): players and mobs.
@@ -640,6 +656,58 @@ impl Game<'_> {
             Body::Other => POSES[0],
         })
     }
+    /// Sets the entity's pose (`Entity.setPose`), refreshing dimensions and marking mobs for sync.
+    pub(super) fn entity_set_pose(
+        &mut self,
+        entity: EntityRef,
+        pose: mod_api::Pose,
+        hold: bool,
+    ) -> bool {
+        if !self.is_logical_server() {
+            return false;
+        }
+        match self.native_entity_target(entity) {
+            Some(Target::Player) => {
+                let Some(avatar) = avatar_pose(pose) else {
+                    return false;
+                };
+                self.player
+                    .as_mut()
+                    .is_some_and(|p| p.set_held_pose(avatar, hold).is_ok())
+            }
+            Some(Target::Guest(conn)) => {
+                let Some(avatar) = avatar_pose(pose) else {
+                    return false;
+                };
+                self.lan
+                    .as_mut()
+                    .and_then(|lan| lan.hub.guests.motion_mut(conn))
+                    .is_some_and(|p| p.set_held_pose(avatar, hold).is_ok())
+            }
+            Some(Target::Mob(id)) => {
+                let Some(mob) = self.mobs.iter_mut().find(|m| m.id == id) else {
+                    return false;
+                };
+                if matches!(
+                    mob.species(),
+                    Species::Warden
+                        | Species::Breeze
+                        | Species::Camel
+                        | Species::CamelHusk
+                        | Species::Sniffer
+                        | Species::Mannequin
+                ) || matches!(&*mob.kind.id, "minecraft:player" | "minecraft:mannequin")
+                    || horizon_client::mobs::villager::sleeping(mob)
+                {
+                    return false;
+                }
+                sync::set_pose(mob, pose.id() as u8);
+                mob.needs_sync = true;
+                true
+            }
+            _ => false,
+        }
+    }
     /// Locates a live mob by id without scanning `self.mobs` when the resident
     /// table or client mob index already points to its row.
     fn native_mob_by_id(&self, id: u32) -> Option<&Mob> {
@@ -947,6 +1015,9 @@ mod tests {
         ] {
             let id = POSES.iter().position(|p| *p == player_pose(pose));
             assert_eq!(id.map(|i| Pose::from_id(i as i32)), Some(pose));
+        }
+        for id in 0..=17 {
+            assert_eq!(mod_api::Pose::from_id(id).id(), id);
         }
     }
 
@@ -2093,6 +2164,205 @@ mod fuse_tests {
 }
 
 #[cfg(test)]
+mod pose_tests {
+    use super::super::native_entity_refs::tests::{bind_local_player, with_game};
+    use super::super::native_guest_turn_tests::with_guests;
+    use horizon_client::entities::ArmorStand;
+    use horizon_client::lan::hub::guest_body;
+    use horizon_client::mobs::{Mob, sync};
+    use horizon_client::motion::PlayerMotion;
+    use horizon_client::pose::Pose as PlayerPose;
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::entity_data::{Value, serializer};
+    use mod_api::{EntityRef, Pose, WorldEpoch};
+
+    #[test]
+    #[ignore = "daily"]
+    fn set_pose_updates_mob_pose_dimensions_and_sync_and_refuses_unsupported() {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let cow_kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+            let mut cow = Mob::new(42, cow_kind.clone(), Vec3::ZERO, 0.0);
+            cow.needs_sync = false;
+            game.mobs.push(cow);
+            let cow_ref = game.entity(42).unwrap();
+
+            // Standing cow: 0.9 x 1.4, eyes 1.3.
+            assert_eq!(cow_ref.pose(game), Some("standing"));
+            let [w, h] = cow_ref.dimensions(game).unwrap();
+            assert!((w - 0.9).abs() < 1e-5 && (h - 1.4).abs() < 1e-5);
+            assert!((cow_ref.eye_height(game).unwrap() - 1.3).abs() < 1e-5);
+
+            // Set crouching: pose and crouching predicate follow, sync flagged.
+            assert!(cow_ref.set_pose(game, Pose::Crouching, false));
+            assert_eq!(cow_ref.pose(game), Some("crouching"));
+            assert_eq!(cow_ref.is_crouching(game), Some(true));
+            assert_eq!(sync::pose_id(&game.mobs[0]), sync::CROUCHING);
+            assert!(game.mobs[0].needs_sync);
+
+            // Set sleeping: dimensions shrink to 0.2 x 0.2, eyes 0.2.
+            game.mobs[0].needs_sync = false;
+            assert!(cow_ref.set_pose(game, Pose::Sleeping, false));
+            assert_eq!(cow_ref.pose(game), Some("sleeping"));
+            let [w, h] = cow_ref.dimensions(game).unwrap();
+            assert!((w - 0.2).abs() < 1e-5 && (h - 0.2).abs() < 1e-5);
+            assert!((cow_ref.eye_height(game).unwrap() - 0.2).abs() < 1e-5);
+            assert_eq!(sync::pose_id(&game.mobs[0]), sync::SLEEPING);
+            assert!(game.mobs[0].needs_sync);
+
+            // Applying synced DATA_POSE to a client mob reproduces pose and sleeping box.
+            let mut client_cow = Mob::new(42, cow_kind, Vec3::ZERO, 0.0);
+            let values = [(
+                6u8,
+                serializer::POSE,
+                Value::Id(i32::from(sync::pose_id(&game.mobs[0]))),
+            )];
+            crate::game::remote_mob_data::apply(
+                &mut client_cow,
+                &values,
+                &horizon_protocol::registry::Builtin::default(),
+                0,
+            );
+            assert_eq!(client_cow.pose(), Pose::Sleeping);
+            let (cw, ch, ce) = client_cow.dims();
+            assert!((cw - 0.2).abs() < 1e-5 && (ch - 0.2).abs() < 1e-5 && (ce - 0.2).abs() < 1e-5);
+
+            // Back to standing restores cow dimensions.
+            assert!(cow_ref.set_pose(game, Pose::Standing, false));
+            assert_eq!(cow_ref.pose(game), Some("standing"));
+            let [w, h] = cow_ref.dimensions(game).unwrap();
+            assert!((w - 0.9).abs() < 1e-5 && (h - 1.4).abs() < 1e-5);
+
+            // Refused species: warden, breeze, camel, sniffer, sleeping villager, mannequin.
+            for (id, kind_id, pose) in [
+                (43, "minecraft:warden", Pose::Sleeping),
+                (44, "minecraft:breeze", Pose::Sleeping),
+                (45, "minecraft:camel", Pose::Sleeping),
+                (46, "minecraft:mannequin", Pose::Sleeping),
+                (49, "minecraft:sniffer", Pose::Digging),
+            ] {
+                let kind = game.res.mob_types().get(kind_id).unwrap().clone();
+                game.mobs.push(Mob::new(id, kind, Vec3::ZERO, 0.0));
+                let r = game.entity(id).unwrap();
+                assert!(!r.set_pose(game, pose, false), "should refuse {kind_id}");
+            }
+            let villager_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:villager")
+                .unwrap()
+                .clone();
+            let mut villager = Mob::new(47, villager_kind, Vec3::ZERO, 0.0);
+            villager.extra.ints[1] = 1; // sleeping in bed
+            game.mobs.push(villager);
+            let villager_ref = game.entity(47).unwrap();
+            assert!(!villager_ref.set_pose(game, Pose::Standing, false));
+
+            // Refused non-mob kind (armor stand) and stale handle.
+            game.armor_stands.push(ArmorStand::new(48, Vec3::ZERO, 0.0));
+            let stand_ref = game.entity(48).unwrap();
+            assert!(!stand_ref.set_pose(game, Pose::Crouching, false));
+
+            let stale = EntityRef::new(WorldEpoch::new(999_999), 42);
+            assert!(!stale.set_pose(game, Pose::Sleeping, false));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn set_pose_updates_player_and_guest_pose_and_hold_survives_turn() {
+        with_guests(|game| {
+            // Host player: set swimming with hold, read back pose & dimensions.
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            bind_local_player(game, 20, 123);
+            let host_ref = game.entity(20).unwrap();
+
+            assert!(host_ref.set_pose(game, Pose::Swimming, true));
+            assert_eq!(host_ref.pose(game), Some("swimming"));
+            // The host player's dimensions are its server body's (`EntityRef::dimensions`
+            // reads the client copy's box, which this fixture has no remote for).
+            let p = game.player.as_ref().unwrap();
+            assert!(
+                (p.dimensions.width - 0.6).abs() < 1e-5 && (p.dimensions.height - 0.6).abs() < 1e-5
+            );
+            assert!((host_ref.eye_height(game).unwrap() - 0.4).abs() < 1e-5);
+            assert!(game.player.as_ref().unwrap().held_pose);
+
+            // Mob-only poses are refused on players without disturbing state.
+            assert!(!host_ref.set_pose(game, Pose::Roaring, true));
+            assert!(!host_ref.set_pose(game, Pose::Sitting, false));
+            assert!(!host_ref.set_pose(game, Pose::Dying, false));
+            assert_eq!(host_ref.pose(game), Some("swimming"));
+            assert!(game.player.as_ref().unwrap().held_pose);
+
+            // Stale handle is refused.
+            let stale = EntityRef::new(WorldEpoch::new(999_999), 20);
+            assert!(!stale.set_pose(game, Pose::Crouching, true));
+
+            // Guest player: give guest 12 a live PlayerMotion body.
+            let body = Box::new(PlayerMotion::new(game.motion, Vec3::new(3.0, 64.0, 5.0)).unwrap());
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |g| g.motion = Some(body))
+                .unwrap();
+            let guest_ref = game.entity(12).unwrap();
+
+            assert!(guest_ref.set_pose(game, Pose::Swimming, true));
+            assert_eq!(guest_ref.pose(game), Some("swimming"));
+            let [w, h] = guest_ref.dimensions(game).unwrap();
+            assert!((w - 0.6).abs() < 1e-5 && (h - 0.6).abs() < 1e-5);
+            assert!((guest_ref.eye_height(game).unwrap() - 0.4).abs() < 1e-5);
+            {
+                let g = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                assert_eq!(g.pose(), PlayerPose::Swimming);
+                assert_eq!(guest_body(g).held_pose, Some(PlayerPose::Swimming));
+            }
+
+            // Sleeping pose updates box to 0.2 x 0.2, eyes 0.2.
+            assert!(guest_ref.set_pose(game, Pose::Sleeping, true));
+            let [w, h] = guest_ref.dimensions(game).unwrap();
+            assert!((w - 0.2).abs() < 1e-5 && (h - 0.2).abs() < 1e-5);
+            assert!((guest_ref.eye_height(game).unwrap() - 0.2).abs() < 1e-5);
+            assert_eq!(
+                game.lan.as_ref().unwrap().hub.guest(12).unwrap().pose(),
+                PlayerPose::Sleeping
+            );
+
+            // Hold lives on PlayerMotion, so it survives moving the body across a guest turn.
+            let taken = game
+                .lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |g| g.motion.take())
+                .unwrap()
+                .unwrap();
+            assert!(taken.held_pose);
+            assert_eq!(taken.pose, PlayerPose::Sleeping);
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |g| g.motion = Some(taken))
+                .unwrap();
+
+            // Releasing the hold (hold = false) sets the new pose and clears held_pose.
+            assert!(guest_ref.set_pose(game, Pose::Crouching, false));
+            assert_eq!(guest_ref.pose(game), Some("crouching"));
+            let [w, h] = guest_ref.dimensions(game).unwrap();
+            assert!((w - 0.6).abs() < 1e-5 && (h - 1.5).abs() < 1e-5);
+            {
+                let g = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+                assert!(!g.motion.as_ref().unwrap().held_pose);
+                assert_eq!(guest_body(g).held_pose, None);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
 mod sitting_tests {
     use super::super::{
         native_client_session::tests::logged_client,
@@ -2173,15 +2443,8 @@ mod sitting_tests {
             assert_eq!(stale.is_sitting(host), None);
 
             // A removal-queued mob is stale on the server too.
-            game.mobs
-                .iter_mut()
-                .find(|m| m.id == 11)
-                .unwrap()
-                .removed = true;
-            assert_eq!(
-                wolf.is_sitting(&*game as &dyn mod_api::ServerHost),
-                None
-            );
+            game.mobs.iter_mut().find(|m| m.id == 11).unwrap().removed = true;
+            assert_eq!(wolf.is_sitting(&*game as &dyn mod_api::ServerHost), None);
         });
 
         with_client_game(|game| {

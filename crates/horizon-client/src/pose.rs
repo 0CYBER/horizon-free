@@ -189,6 +189,16 @@ impl PlayerMotion {
         }
         Ok(())
     }
+    /// Sets `pose` and `held_pose` atomically, verifying that dimensions can be
+    /// refreshed (i.e. `minecraft:scale` is present) before mutating either field.
+    pub fn set_held_pose(&mut self, pose: Pose, hold: bool) -> Result<()> {
+        let scale = self.attribute("minecraft:scale")? as f32;
+        self.scale = scale;
+        self.pose = pose;
+        self.dimensions = effective_dimensions(pose, scale, self.size_answer);
+        self.held_pose = hold;
+        Ok(())
+    }
     /// `LivingEntity.startSleeping` and `stopSleeping` set the pose at once
     /// (the 0.2 box in the bed, standing again after).
     pub fn set_sleeping(&mut self, sleeping: bool) -> Result<()> {
@@ -253,6 +263,9 @@ impl MotionWorld<'_, '_, '_> {
     /// Dry Player.updatePlayerPose after movement: crawl when neither standing
     /// nor crouching fits; leave the current pose if even crawling cannot fit.
     pub fn update_player_pose(&mut self) -> Result<()> {
+        if self.player.held_pose {
+            return Ok(());
+        }
         // Player.getDesiredPose: sleeping, swimming, gliding, Riptide's spin.
         let desired = if self.player.sleeping {
             Pose::Sleeping
@@ -325,7 +338,7 @@ impl MotionWorld<'_, '_, '_> {
         // A cushion's seat puts the feet in the support block, so neither
         // standing nor crawling fits and `updatePlayerPose` keeps the old
         // pose. A prior swim would stick (#4509); sit up like a boat rider.
-        if self.player.pose == Pose::Swimming && !self.player.sleeping {
+        if !self.player.held_pose && self.player.pose == Pose::Swimming && !self.player.sleeping {
             self.player.set_pose(Pose::Standing)?;
         }
         Ok(())

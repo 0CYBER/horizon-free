@@ -245,4 +245,28 @@ impl Pose {
             _ => Self::Standing,
         }
     }
+
+    /// The network id (`Pose.id`) for this pose, the inverse of [`Self::from_id`].
+    pub fn id(self) -> i32 {
+        match self {
+            Self::Standing => 0,
+            Self::FallFlying => 1,
+            Self::Sleeping => 2,
+            Self::Swimming => 3,
+            Self::SpinAttack => 4,
+            Self::Crouching => 5,
+            Self::LongJumping => 6,
+            Self::Dying => 7,
+            Self::Croaking => 8,
+            Self::UsingTongue => 9,
+            Self::Sitting => 10,
+            Self::Roaring => 11,
+            Self::Sniffing => 12,
+            Self::Emerging => 13,
+            Self::Digging => 14,
+            Self::Sliding => 15,
+            Self::Shooting => 16,
+            Self::Inhaling => 17,
+        }
+    }
 }

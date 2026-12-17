@@ -2226,6 +2226,46 @@ fn a_server_copy_of_a_riptide_spin_counts_down_and_stands_again() {
     w.player.count_down_server_spin();
     assert_eq!(w.player.auto_spin_attack_ticks, 0);
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_held_pose_survives_update_player_pose() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, binding, resources) = (&v.assets, &v.render, &v.collision, &v.motion);
+    let mut scene = World::test_scene(assets, render, 2).unwrap();
+    let mut player = PlayerMotion::new(resources, Vec3::new(20.5, 10.0, 20.5)).unwrap();
+    let mut w = MotionWorld {
+        tag_items: None,
+        block_registries: None,
+        loop_context: crate::test_resources::server_loop_context(),
+        damage_hooks: &crate::health::DamageHooks::NONE,
+        entities: &[],
+        player: &mut player,
+        scene: &mut scene,
+        assets,
+        collision_binding: binding,
+        resources,
+        health: &resources.health,
+    };
+    w.player
+        .set_held_pose(crate::pose::Pose::Swimming, true)
+        .unwrap();
+    w.update_player_pose().unwrap();
+    assert_eq!(w.player.pose, crate::pose::Pose::Swimming);
+    assert_eq!(w.player.dimensions.height, 0.6);
+    assert_eq!(w.player.dimensions.eye_height, 0.4);
+
+    // Clearing the hold lets the next update_player_pose restore the desired pose.
+    w.player
+        .set_held_pose(crate::pose::Pose::Swimming, false)
+        .unwrap();
+    w.update_player_pose().unwrap();
+    assert_eq!(w.player.pose, crate::pose::Pose::Standing);
+    assert_eq!(w.player.dimensions.height, 1.8);
+    assert_eq!(w.player.dimensions.eye_height, 1.62);
+}
 /// #3684: `/attribute @s minecraft:scale base set 0.1` on the server's
 /// copy of a player. `LivingEntity.tick`'s `refreshDirtyAttributes` runs
 /// `onAttributeUpdated(SCALE)`, which calls `refreshDimensions`: the next

@@ -138,6 +138,8 @@ pub struct BodyFlags {
     pub crouching: bool,
     /// `LivingEntity.isAutoSpinAttack`: Riptide's spin.
     pub spin_attack: bool,
+    /// Mod-held pose (`EntityRef::set_pose` with `hold = true`): takes precedence over desired pose.
+    pub held_pose: Option<crate::pose::Pose>,
     /// `Entity.isOnFire`.
     pub on_fire: bool,
     /// `Entity.isInvisible`: the invisibility effect.
@@ -5076,9 +5078,11 @@ impl Hub {
     ) -> EntityState {
         let (sneaking, sprinting, sleeping) = flags;
         let shared = shared_flags(sneaking, sprinting, &body);
-        // Player.getDesiredPose (and updatePlayerPose's crawl): sleeping,
-        // swimming, gliding, Riptide's spin, crouching.
-        let pose = if sleeping {
+        // Player.getDesiredPose (and updatePlayerPose's crawl): held pose first,
+        // then sleeping, swimming, gliding, Riptide's spin, crouching.
+        let pose = if let Some(held) = body.held_pose {
+            held.id()
+        } else if sleeping {
             2
         } else if body.swimming || body.crawling {
             3
@@ -5168,9 +5172,11 @@ impl Hub {
     ) {
         let (sneaking, sprinting, sleeping) = flags;
         let shared = shared_flags(sneaking, sprinting, &body);
-        // Player.getDesiredPose (and updatePlayerPose's crawl): sleeping,
-        // swimming, gliding, Riptide's spin, crouching.
-        let pose = if sleeping {
+        // Player.getDesiredPose (and updatePlayerPose's crawl): held pose first,
+        // then sleeping, swimming, gliding, Riptide's spin, crouching.
+        let pose = if let Some(held) = body.held_pose {
+            held.id()
+        } else if sleeping {
             2
         } else if body.swimming || body.crawling {
             3
@@ -8205,6 +8211,7 @@ pub fn guest_body(g: &Guest) -> BodyFlags {
         crawling: m.is_some_and(|m| m.pose == crate::pose::Pose::Swimming && !m.swimming),
         crouching: m.is_some_and(|m| m.pose == crate::pose::Pose::Crouching),
         spin_attack: m.is_some_and(|m| m.auto_spin_attack_ticks > 0),
+        held_pose: m.filter(|m| m.held_pose).map(|m| m.pose),
         on_fire: m.is_some_and(|m| m.fire_ticks > 0),
         // ServerPlayer.updateInvisibilityStatus: a spectator is always invisible.
         invisible: g.effects.get("invisibility").is_some() || g.spectator(),

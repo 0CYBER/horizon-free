@@ -552,6 +552,9 @@ pub struct PlayerMotion {
     pub shift_key_down: bool,
     pub local_crouching: bool,
     pub pose: crate::pose::Pose,
+    /// When set by a server mod (`EntityRef::set_pose` with `hold = true`),
+    /// `update_player_pose` keeps `pose` instead of replacing it with the desired pose.
+    pub held_pose: bool,
     pub dimensions: crate::pose::Dimensions,
     /// What `entity_size` answered for this body's pose and vanilla size (see
     /// `game/modding/entity_sizes.rs`); `refresh_dimensions` keeps it while it holds.

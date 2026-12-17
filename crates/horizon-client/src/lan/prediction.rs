@@ -469,6 +469,10 @@ impl Replay {
         let at = Vec3::new(restart.at[0], restart.at[1], restart.at[2]);
         (body.position, body.old_position, body.velocity) = (at, at, Vec3::ZERO);
         body.fall_distance = 0.0;
+        // A mod-held pose (`EntityRef::set_pose` with `hold`) is the server's alone: the replay
+        // plays the client's own movement, whose pose the client computes itself, so the copied
+        // hold must not freeze it (`update_player_pose` would keep the held pose every tick).
+        body.held_pose = false;
         body.events.clear();
         // The server's body carries the sprint modifier while the player sprints, but its flag only
         // while the game handles the player: the replay's first tick sprints as the client did.
@@ -1809,6 +1813,31 @@ mod tests {
         assert_eq!(over.gross_from, Some(trusted));
         assert_eq!(replay.blatant_boundary(), Some(MoveBoundary::Report(1)));
         assert_eq!(replay.agreed(), reported);
+    }
+
+    /// A mod-held pose on the server's body (`EntityRef::set_pose` with `hold`) is not the
+    /// client's: a fresh replay starts from the client's own pose prediction, so it must not
+    /// carry the hold `Replay::new` copied (`update_player_pose` would keep it every tick).
+    #[test]
+    fn a_replay_does_not_carry_the_servers_held_pose() {
+        let Some(fixture) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let start = [20.5, 5.0, 20.5];
+        let mut body =
+            PlayerMotion::new(&fixture.motion, Vec3::new(start[0], start[1], start[2])).unwrap();
+        body.set_held_pose(crate::pose::Pose::Swimming, true)
+            .unwrap();
+        assert!(body.held_pose);
+        let mut record = Record::default();
+        record.teleported(start, false);
+        let restart = record.take_restart().unwrap();
+        let replay = Replay::new(&body, &restart);
+        assert!(
+            !replay.body.held_pose,
+            "the replay follows the client's own pose, not the server's hold"
+        );
+        assert!(body.held_pose, "the authoritative body keeps its hold");
     }
 
     /// A lag spike's backlog: ticks the client ended while a second or more of the server's pings

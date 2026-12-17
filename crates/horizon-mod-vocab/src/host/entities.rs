@@ -1503,6 +1503,32 @@ pub trait EntitiesBackendMut {
     #[access(WorldOnly)]
     fn entity_set_invisible(&mut self, entity: EntityRef, invisible: bool) -> bool;
     /// Side: server.
+    /// Sets the entity's pose (`Entity.setPose`), refreshing its bounding box and eye height
+    /// (`Entity.getDimensions(Pose)`) at once.
+    ///
+    /// - **Mobs**: stored in the synced `DATA_POSE` field and marked for sync; `hold` has no
+    ///   effect on a mob (it keeps the pose until something sets it again; a frog's, goat's or
+    ///   cat's own AI may replace it). Refused for species whose pose or pose dimensions are
+    ///   derived from their own state (warden, breeze, camel, camel husk, sniffer), a villager
+    ///   asleep in a bed, and avatar-like mobs (mannequins).
+    /// - **Players**: takes only the six avatar poses (`Standing`, `Crouching`, `Swimming`,
+    ///   `FallFlying`, `SpinAttack`, `Sleeping`); other poses are refused. When `hold` is true,
+    ///   `Player.updatePlayerPose` keeps the held pose (fitting or not) and other players see it.
+    ///   Entering a bed changes the held pose to `Sleeping` and waking changes it to `Standing`.
+    ///   Neither clears the hold, but a new player body after respawn starts without one.
+    ///   When `hold` is false, any hold is cleared and the pose is set once; the next
+    ///   `updatePlayerPose` resumes computing `getDesiredPose`. A remote player's own client
+    ///   still predicts its own pose.
+    /// - **Known difference from vanilla**: `Entity.refreshDimensions` also nudges the entity
+    ///   out of overlapping blocks (`fudgePositionAfterSizeChange`); this setter does not move
+    ///   the entity.
+    ///
+    /// Returns `false` (changing nothing) for unsupported entity kinds, refused mob states,
+    /// non-avatar poses on a player, a player body that cannot compute its dimensions (missing
+    /// `minecraft:scale`), a stale handle, or on a client.
+    #[access(WorldOnly)]
+    fn entity_set_pose(&mut self, entity: EntityRef, pose: Pose, hold: bool) -> bool;
+    /// Side: server.
     /// `Level.playSound(null, entity, sound, source, volume, pitch)`: plays
     /// sound event `sound` bound to the entity, so that it follows it, for
     /// the players within range (16 blocks, times the volume above 1) of

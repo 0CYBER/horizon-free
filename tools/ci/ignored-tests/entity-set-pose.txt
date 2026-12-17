@@ -1,0 +1,4 @@
+# EntityRef::set_pose (horizon-rust/horizon#22445): mob and player pose setter + held pose survival.
+horizon-client game::native_entity_state::pose_tests::set_pose_updates_mob_pose_dimensions_and_sync_and_refuses_unsupported lib daily resources
+horizon-client game::native_entity_state::pose_tests::set_pose_updates_player_and_guest_pose_and_hold_survives_turn lib daily resources
+horizon-client-lib motion::tests::a_held_pose_survives_update_player_pose lib daily resources
