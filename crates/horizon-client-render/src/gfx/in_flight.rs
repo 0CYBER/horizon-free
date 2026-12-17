@@ -6,6 +6,9 @@ use super::{Renderer, ScreenshotRequest, copy_frame, submit};
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        // Wait for any active or retired shader pack builds before draining the
+        // submit thread and dropping `surface` / `device`.
+        self.join_pack_builds();
         // `surface` is declared before `queue` in `Renderer`: drain any in-flight
         // submission/present on the submit thread before `surface` destroys the swapchain.
         self.queue.wait();

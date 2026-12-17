@@ -162,6 +162,7 @@ struct Shared {
 #[derive(Default)]
 pub(in crate::gfx) struct NativePackLoader {
     shared: Option<Arc<Shared>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     in_flight: bool,
 }
 
@@ -174,10 +175,11 @@ impl NativePackLoader {
                 wake: Condvar::new(),
             });
             let worker_shared = shared.clone();
-            std::thread::Builder::new()
+            let handle = std::thread::Builder::new()
                 .name("Native shader pack".into())
                 .spawn(move || worker_loop(worker_shared))?;
             self.shared = Some(shared);
+            self.worker = Some(handle);
         }
         Ok(self.shared.as_ref().expect("worker initialized"))
     }
@@ -279,23 +281,35 @@ impl NativePackLoader {
             state = shared.wake.wait(state).unwrap_or_else(|e| e.into_inner());
         }
     }
+    /// Signals the background worker to shut down, cancels any in-flight build, discards queued
+    /// and unpolled work, and joins the worker thread. Idempotent so `Renderer::drop` can drain
+    /// the worker before waiting on the GPU queue and dropping `surface` / `device`.
+    pub fn shutdown(&mut self) {
+        self.in_flight = false;
+        let discarded = if let Some(shared) = self.shared.take() {
+            let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            shared.generation.fetch_add(1, Ordering::AcqRel);
+            if let Some(cancel) = state.running_cancel.as_ref() {
+                cancel.store(true, Ordering::Release);
+            }
+            let pending = state.pending.take();
+            let completed = state.completed.take();
+            state.shutdown = true;
+            shared.wake.notify_all();
+            Some((pending, completed))
+        } else {
+            None
+        };
+        drop(discarded);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl Drop for NativePackLoader {
     fn drop(&mut self) {
-        self.in_flight = false;
-        let Some(shared) = self.shared.take() else {
-            return;
-        };
-        let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        shared.generation.fetch_add(1, Ordering::AcqRel);
-        if let Some(cancel) = state.running_cancel.as_ref() {
-            cancel.store(true, Ordering::Release);
-        }
-        state.pending = None;
-        state.completed = None;
-        state.shutdown = true;
-        shared.wake.notify_all();
+        self.shutdown();
     }
 }
 
@@ -527,6 +541,91 @@ mod tests {
                 format: wgpu::TextureFormat::Bgra8UnormSrgb,
                 ..base
             }
+        );
+    }
+
+    #[test]
+    fn drop_waits_for_blocked_in_flight_build_to_exit() {
+        let mut loader = NativePackLoader::default();
+        let started = Arc::new(Barrier::new(2));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let exited = Arc::new(AtomicBool::new(false));
+        let saw_cancel = Arc::new(AtomicBool::new(false));
+        let ran_queued = Arc::new(AtomicBool::new(false));
+
+        let s = started.clone();
+        let r = release.clone();
+        let e = exited.clone();
+        let c = saw_cancel.clone();
+        loader
+            .submit("in-flight", move |cancel| {
+                s.wait();
+                let (lock, cvar) = &*r;
+                let mut open = lock.lock().unwrap();
+                while !*open {
+                    open = cvar.wait(open).unwrap();
+                }
+                c.store(cancel.load(Ordering::Acquire), Ordering::Release);
+                e.store(true, Ordering::Release);
+                WorkerOutcome::Refused(vec!["cancelled on drop".into()])
+            })
+            .unwrap();
+        started.wait();
+
+        let q = ran_queued.clone();
+        // The queued job's context signals when shutdown discards it: its drop runs only
+        // after `shutdown` has taken the pending job and set the shutdown flag, so waiting
+        // on it (not a fixed timeout or the first job's cancel flag, which the queued
+        // `submit` already set) proves shutdown committed before the blocked job releases.
+        #[derive(Debug)]
+        struct QueuedSentinel(Option<std::sync::mpsc::Sender<()>>);
+        impl Drop for QueuedSentinel {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+        let (shutdown_tx, shutdown_rx) = std::sync::mpsc::channel();
+        loader
+            .submit(QueuedSentinel(Some(shutdown_tx)), move |_| {
+                q.store(true, Ordering::Release);
+                WorkerOutcome::Refused(vec!["must not run".into()])
+            })
+            .unwrap();
+
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let dropper = std::thread::spawn(move || {
+            drop(loader);
+            let _ = done_tx.send(());
+        });
+
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err(),
+            "NativePackLoader::drop must not return while worker thread is still running"
+        );
+        assert!(!exited.load(Ordering::Acquire));
+        shutdown_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("shutdown discards the queued job before the blocked job is released");
+
+        {
+            let (lock, cvar) = &*release;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("drop completes once blocked build exits");
+        dropper.join().unwrap();
+        assert!(exited.load(Ordering::Acquire));
+        assert!(saw_cancel.load(Ordering::Acquire));
+        assert!(
+            !ran_queued.load(Ordering::Acquire),
+            "queued build must be discarded on shutdown"
         );
     }
 }
