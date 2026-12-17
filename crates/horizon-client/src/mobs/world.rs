@@ -771,13 +771,23 @@ impl MobWorld<'_> {
     /// Level.getLightLevelDependentMagicValue: the dimension's brightness curve
     /// at the raw (sky darkened) light level.
     pub fn brightness(&self, x: i32, y: i32, z: i32) -> f32 {
-        let light = self.world.light(x, y, z);
+        self.brightness_of(self.world.light(x, y, z))
+    }
+    fn brightness_of(&self, light: u8) -> f32 {
         let sky = i32::from(light >> 4) - self.sky_darken();
         let level = sky.max(i32::from(light & 15)).clamp(0, 15) as u8;
         // `LevelReader.getLightLevelDependentMagicValue`: the curved level
         // lerped with the dimension's ambient light (0 overworld, 0.1 nether,
         // 0.25 end).
         crate::screen_effects::lightmap_brightness(self.dimension_type.ambient_light, level)
+    }
+    /// [`Self::brightness`] and [`Self::can_see_sky`] at one position from a
+    /// single light read: the same pair the two calls return, for callers
+    /// (the sun-burn tick) that need both every tick.
+    pub fn brightness_and_can_see_sky(&self, x: i32, y: i32, z: i32) -> (f32, bool) {
+        let light = self.world.light(x, y, z);
+        let sees_sky = self.dimension_type.height.has_skylight && light >> 4 == 15;
+        (self.brightness_of(light), sees_sky)
     }
     pub fn sky_darken(&self) -> i32 {
         if self.daylight { 0 } else { 11 }

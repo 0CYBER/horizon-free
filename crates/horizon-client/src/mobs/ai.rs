@@ -3158,10 +3158,12 @@ pub(super) fn push_entities(
 /// adds or removes types), burns in daylight. It runs with or without AI
 /// (`NoAI` only skips `serverAiStep`).
 fn burn_undead(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
-    if m.alive()
-        && w.entity_type_is("minecraft:burn_in_daylight", &m.kind.id)
-        && sun_burn_tick(m, w)
-    {
+    // `sun_burn_tick` refuses at once when monsters do not burn (night, a
+    // fixed-time dimension), so the tag lookup below is too.
+    if !m.alive() || !w.monsters_burn {
+        return;
+    }
+    if w.entity_type_is("minecraft:burn_in_daylight", &m.kind.id) && sun_burn_tick(m, w) {
         if m.item_by_slot(m.sun_protection_slot()).is_some() {
             events.push(MobEvent::SunProtectionWear { mob: m.id });
         } else {
@@ -3179,9 +3181,21 @@ fn sun_burn_tick(m: &mut Mob, w: &MobWorld) -> bool {
         m.eye_y().floor_i32(),
         m.position.z.floor_i32(),
     );
-    let br = w.brightness(x, y, z);
+    let (br, sees_sky) = w.brightness_and_can_see_sky(x, y, z);
+    // Not `br <= 0.5`: NaN brightness (an extreme `ambient_light`) must also
+    // reject here, with no RNG draw, as `br > 0.5 && ...` did before.
+    if br.partial_cmp(&0.5) != Some(std::cmp::Ordering::Greater) {
+        return false;
+    }
+    // The draw vanilla makes exactly when the light is bright enough. The
+    // wet tests after it are pure world reads (rain probes, the powder-snow
+    // block scan) with no draws of their own, so asking them only when the
+    // light and the draw pass changes no observable result.
+    if m.random.next_float() * 30.0 >= (br - 0.4) * 2.0 {
+        return false;
+    }
     let wet = m.fluids.in_water || in_rain(m, w) || in_powder_snow(m, w) || m.was_in_powder_snow;
-    br > 0.5 && m.random.next_float() * 30.0 < (br - 0.4) * 2.0 && !wet && w.can_see_sky(x, y, z)
+    !wet && sees_sky
 }
 // Keep the actual selectors (including partially updated goal state) attached to
 // their mob even when a goal callback unwinds. Drop does not invoke goal code.
@@ -7275,6 +7289,42 @@ mod burn_and_rose_tests {
                 // It waits that one tick before the sun reaches it.
                 m.was_in_powder_snow = false;
                 assert!(burns(&mut m), "the tick after it stepped out");
+            },
+        );
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// NaN brightness (an `ambient_light` that overflows to infinity at light
+    /// level 15, where the curve is 1) rejects in `isSunBurnTick` without
+    /// consuming the draw, as the `br > 0.5 && ...` form did: `br <= 0.5`
+    /// would let NaN through to the draw and the ignition.
+    #[test]
+    #[ignore = "daily"]
+    fn nan_brightness_keeps_a_zombie_from_burning_without_a_draw() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            build_with("minecraft:powder_snow"),
+            |w, types| {
+                let mut dt = (*w.dimension_type).clone();
+                dt.ambient_light = f32::INFINITY;
+                let mut day = w.clone();
+                day.monsters_burn = true;
+                day.dimension_type = &dt;
+                let mut m = zombie(types);
+                m.position = Vec3::new(3.5, 64.0, 3.5);
+                let eye = (
+                    m.position.x.floor_i32(),
+                    m.eye_y().floor_i32(),
+                    m.position.z.floor_i32(),
+                );
+                assert!(day.brightness(eye.0, eye.1, eye.2).is_nan());
+                assert!(!sun_burn_tick(&mut m, &day));
+                let mut untouched = zombie(types);
+                assert_eq!(
+                    m.random.next_float(),
+                    untouched.random.next_float(),
+                    "no draw consumed"
+                );
             },
         );
         assert!(ran, "vanilla data is missing");
