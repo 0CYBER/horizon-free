@@ -519,7 +519,7 @@ impl Game<'_> {
             && let Ok(moved) = horizon_client::move_gate::entities_resolve(
                 &mut gate,
                 &mut scene,
-                b.bounds(),
+                self.client_boat_bounds(&b),
                 movement,
                 0.0,
                 b.on_ground,
@@ -536,7 +536,7 @@ impl Game<'_> {
             horizon_client::entities::check_body_support(
                 &mut scene.blocks,
                 b.position,
-                b.bounds(),
+                self.client_boat_bounds(&b),
                 b.on_ground,
                 Some(moved),
                 None,
@@ -1397,7 +1397,7 @@ impl Game<'_> {
             if self.same_camera_vehicle_chain(b.id) {
                 continue;
             }
-            let bb = b.bounds();
+            let bb = self.client_boat_bounds(b);
             let (lo, hi) = (bb.min_position(), bb.max_position());
             let (lo, hi) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
             let (mut t0, mut t1) = (0.0f64, reach);

@@ -1,0 +1,2 @@
+ids = ["hook:entity_size"]
+why = "Fires `entity_size` for tracked client copies of server entities at vanilla `Entity.refreshDimensions` moments (construction before `entity_constructing`, synced data updates that change pose or vanilla dimensions, and client ticks when `minecraft:scale` or shulker lid movement updates dimensions), replacing the previous version's promise that client copies of other entities keep vanilla sizes. Valid answers now resize client-side bounding boxes for aiming, F3+B outlines, client collisions, and `entity_bounding_box`."

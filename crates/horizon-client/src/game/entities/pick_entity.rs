@@ -225,12 +225,8 @@ impl Game<'_> {
             .iter()
             .filter(|f| f.id != 0 && !self.same_camera_vehicle_chain(f.id))
             .filter_map(|f| {
-                let distance = ray_box(
-                    eye,
-                    direction,
-                    reach,
-                    horizon_client::falling_block::bounds(f.position),
-                )?;
+                let distance =
+                    ray_box(eye, direction, reach, self.client_falling_block_bounds(f))?;
                 (distance < reach).then_some((f, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))

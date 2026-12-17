@@ -17,16 +17,20 @@ pub trait Hooks {
     /// player (once a tick), and before each tick for every other simulated entity family
     /// (dropped items, experience orbs, boats, minecarts, projectiles, armor stands, primed
     /// TNT, falling blocks, firework rockets, thrown tridents, paintings, item frames, and
-    /// cushions), and on a client for its own player (after its tick): a size changed within
-    /// a tick takes the answer at the next of those. Does not fire for a client's copies of
-    /// other entities, which keep vanilla's size. Not cancellable.
+    /// cushions), and on a client for its own player (after its tick) and for every tracked
+    /// copy of another entity at vanilla's `Entity.refreshDimensions` moments (on construction
+    /// before `entity_constructing`, on synced data updates that change pose or vanilla
+    /// dimensions, and on client ticks when scale or lid/rearing animation changes
+    /// dimensions). A client copy's box, aiming, hitbox outline, client collisions, and
+    /// `entity_bounding_box` follow the answer. Not cancellable.
     #[hook(
         side = "both",
         contract = "collect",
         out = "size",
         host = "read",
         neoforge = "EntityEvent.Size",
-        cancellable = false
+        cancellable = false,
+        version = 3
     )]
     fn entity_size();
 }

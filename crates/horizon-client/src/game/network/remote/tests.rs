@@ -700,6 +700,8 @@ fn update_attributes_answers_the_local_players_living_reads() {
                 silent: false,
                 spawn_data: 0,
                 vehicle: None,
+                pose: mod_api::Pose::Standing,
+                size_answer: None,
                 tick_count: 0,
             },
         );
@@ -1352,10 +1354,7 @@ fn a_demo_server_opens_the_intro_and_adds_its_help_lines() {
 #[ignore = "daily"]
 fn a_rejected_open_screen_retires_the_previous_menu_but_a_rejected_mount_does_not() {
     use super::super::{Screen, native_entity_refs::tests::with_game};
-    use horizon_client::{
-        items::ItemStack,
-        mobs::Mob,
-    };
+    use horizon_client::{items::ItemStack, mobs::Mob};
     use horizon_core::{geometry::Vec3, nbt::Tag};
     use horizon_protocol::packets::play::{self, Clientbound as C, MountScreenOpen, OpenScreen};
 
@@ -1520,7 +1519,11 @@ fn a_remote_mount_screen_with_zero_negative_or_absurd_columns_opens_safely() {
                 entity: 40,
             }))
             .unwrap();
-            assert_eq!(game.mount_menu_columns(), Some(expected), "columns {columns}");
+            assert_eq!(
+                game.mount_menu_columns(),
+                Some(expected),
+                "columns {columns}"
+            );
             // A donkey's saddle is the one extra slot past the player's 36.
             assert_eq!(game.mount_slot_count(), Some(37 + expected * 3));
             if expected == 0 {
@@ -1528,9 +1531,7 @@ fn a_remote_mount_screen_with_zero_negative_or_absurd_columns_opens_safely() {
                 assert!(!game.mount_slots().unwrap().contains(&CHEST));
             } else {
                 assert_eq!(game.mount_slot_position(CHEST), Some((80.0, 18.0)));
-                assert!(game
-                    .mount_slot_position(CHEST + expected * 3 - 1)
-                    .is_some());
+                assert!(game.mount_slot_position(CHEST + expected * 3 - 1).is_some());
                 assert_eq!(game.mount_slot_position(CHEST + expected * 3), None);
             }
             // Reads and writes past the chest storage fall to the scratch
@@ -4363,7 +4364,13 @@ fn tracking_emitters_follow_the_packet_target() {
     ];
     let target = 40;
     let start = [5.0, 64.0, 7.0];
-    game.spawn_entity(target, u128::from(target as u32), "minecraft:player", start, [0.0; 3]);
+    game.spawn_entity(
+        target,
+        u128::from(target as u32),
+        "minecraft:player",
+        start,
+        [0.0; 3],
+    );
     game.particles.requested = Some(Vec::new());
     for action in [1, 2] {
         game.handle_packet(C::Animate(play::Animate { id: target, action }))
@@ -4413,7 +4420,13 @@ fn tracking_emitters_follow_the_packet_target() {
         ids: vec![target],
     }))
     .unwrap();
-    game.spawn_entity(target, u128::from(target as u32), "minecraft:player", [28.0, 67.0, 1.0], [0.0; 3]);
+    game.spawn_entity(
+        target,
+        u128::from(target as u32),
+        "minecraft:player",
+        [28.0, 67.0, 1.0],
+        [0.0; 3],
+    );
     game.tick_particles();
     for ty in types {
         check(&game, ty, last, 1.5);
@@ -5856,6 +5869,8 @@ fn any_tracked_passenger_makes_its_vehicle_a_vehicle() {
         silent: false,
         spawn_data: 0,
         vehicle: None,
+        pose: mod_api::Pose::Standing,
+        size_answer: None,
         tick_count: 0,
     };
     let mut entities = HashMap::from([
@@ -5904,6 +5919,8 @@ fn a_passenger_set_seats_as_the_list_scan_did() {
         silent: false,
         spawn_data: 0,
         vehicle,
+        pose: mod_api::Pose::Standing,
+        size_answer: None,
         tick_count: 0,
     };
     // 1 rides 40 and stays listed, 2 rides 40 and is no longer listed, 3
@@ -5961,6 +5978,8 @@ fn seat_passengers_only_touches_listed_and_previous() {
         silent: false,
         spawn_data: 0,
         vehicle,
+        pose: mod_api::Pose::Standing,
+        size_answer: None,
         tick_count: 0,
     };
     let mut entities = HashMap::from([
@@ -5996,6 +6015,8 @@ fn a_sound_entity_is_heard_where_its_entity_is() {
             silent: false,
             spawn_data: 0,
             vehicle: None,
+            pose: mod_api::Pose::Standing,
+            size_answer: None,
             tick_count: 0,
         },
     );
@@ -6043,6 +6064,8 @@ fn a_sound_entity_retains_silence_for_players_and_non_mob_targets() {
             silent: true,
             spawn_data: 0,
             vehicle: None,
+            pose: mod_api::Pose::Standing,
+            size_answer: None,
             tick_count: 0,
         },
     );
@@ -7398,9 +7421,11 @@ fn client_five_reads_window_tick_count_bar_facts_and_channel() {
                     position: [0.0; 3],
                     codec_base: [0.0; 3],
                     silent: false,
-                    vehicle: None,
-                    tick_count: 0,
                     spawn_data: 0,
+                    vehicle: None,
+                    pose: mod_api::Pose::Standing,
+                    size_answer: None,
+                    tick_count: 0,
                 },
             );
         }

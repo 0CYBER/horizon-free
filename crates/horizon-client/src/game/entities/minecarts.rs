@@ -2080,7 +2080,7 @@ impl Game<'_> {
             if self.same_camera_vehicle_chain(c.id) {
                 continue;
             }
-            let bb = c.bounds();
+            let bb = self.client_cart_bounds(c);
             let (lo, hi) = (bb.min_position(), bb.max_position());
             let (lo, hi) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
             let (mut t0, mut t1) = (0.0f64, reach);

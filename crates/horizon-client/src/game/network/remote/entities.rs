@@ -103,6 +103,8 @@ impl Game<'_> {
                     silent: false,
                     spawn_data: 0,
                     vehicle: None,
+                    pose: mod_api::Pose::Standing,
+                    size_answer: None,
                     tick_count: 0,
                 },
             );

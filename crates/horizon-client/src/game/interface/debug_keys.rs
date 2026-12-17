@@ -1174,6 +1174,10 @@ impl Game<'_> {
                 },
             );
         }
+        let copy_dims = |id: u32, vanilla: [f32; 3]| -> ((f32, f32), f32) {
+            let [w, h, e] = self.client_copy_answer(id, vanilla).unwrap_or(vanilla);
+            ((w, h), e)
+        };
         for item in &self.dropped {
             let pos = [
                 lerp(item.previous.x, item.position.x),
@@ -1181,7 +1185,8 @@ impl Game<'_> {
                 lerp(item.previous.z, item.position.z),
             ];
             // EntityType.ITEM: 0.25 by 0.25, eyes at 0.2125.
-            hitbox!(item.id, pos, (0.25, 0.25), 0.2125, false, (0.0, 0.0));
+            let (size, eye) = copy_dims(item.id, [0.25, 0.25, 0.2125]);
+            hitbox!(item.id, pos, size, eye, false, (0.0, 0.0));
         }
         // The other entities (EntityTypes sizes; eyes at 0.85 of the height
         // unless the type sets one). `at` is the interpolated position.
@@ -1195,12 +1200,18 @@ impl Game<'_> {
         for p in &self.paintings {
             let (min, max) = p.bounds();
             let centre = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
-            entity_box!(p.id, min, max, centre, 0.425, false, step_view(p.step()));
+            let eye = self
+                .client_copy_eye_height_for_id(p.id)
+                .map_or(0.425, |e| e as f32);
+            entity_box!(p.id, min, max, centre, eye, false, step_view(p.step()));
         }
         for f in self.item_frames.iter().filter(|f| !f.invisible) {
             let (min, max) = f.bounds();
             let centre = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
-            entity_box!(f.id, min, max, centre, 0.0, false, step_view(f.step()));
+            let eye = self
+                .client_copy_eye_height_for_id(f.id)
+                .map_or(0.0, |e| e as f32);
+            entity_box!(f.id, min, max, centre, eye, false, step_view(f.step()));
         }
         for c in &self.cushions {
             let (min, max) = c.bounds();
@@ -1210,14 +1221,18 @@ impl Game<'_> {
         // Interaction: EntityDimensions.scalable(width, height), so its eyes
         // are at 0.85 of the height. Its rotation is not kept here.
         for (&id, i) in &self.interactions {
-            let b = i.bounds();
+            let vanilla = super::entity_sizes::interaction_vanilla_dims(i.width, i.height);
+            let b = self.client_interaction_bounds(id as u32, i);
+            let eye = self
+                .client_copy_answer(id as u32, vanilla)
+                .unwrap_or(vanilla)[2];
             let p = i.position;
             entity_box!(
                 id as u32,
                 [b.min(Axis::X), b.min(Axis::Y), b.min(Axis::Z)],
                 [b.max(Axis::X), b.max(Axis::Y), b.max(Axis::Z)],
                 [p.x, p.y, p.z],
-                i.height.max(0.0) * 0.85,
+                eye,
                 false,
                 (0.0, 0.0),
             );
@@ -1225,12 +1240,16 @@ impl Game<'_> {
         for a in self.armor_stands.iter().filter(|a| !a.invisible) {
             // ArmorStand.getDimensions: a marker has none, a small one is
             // half scale with its eyes at 0.9875; both times its `minecraft:scale`.
-            let size = a.box_size();
-            let eye = match (a.marker, a.small) {
-                (true, _) => 0.0,
-                (_, true) => 0.9875,
-                _ => 1.7775,
-            } * a.scale;
+            let pose = self
+                .remote
+                .as_ref()
+                .and_then(|r| r.entities.get(&(a.id as i32)))
+                .map_or(mod_api::Pose::Standing, |t| t.pose);
+            let vanilla = super::entity_sizes::armor_stand_vanilla_dims(a, pose);
+            let [w, h, eye] = self.client_copy_answer(a.id, vanilla).unwrap_or_else(|| {
+                super::entity_sizes::armor_stand_vanilla_dims(a, mod_api::Pose::Standing)
+            });
+            let size = (w, h);
             hitbox!(
                 a.id,
                 at(a.previous, a.position),
@@ -1242,11 +1261,12 @@ impl Game<'_> {
         }
         for b in &self.boats {
             let h = super::boats::HEIGHT as f32;
+            let (size, eye) = copy_dims(b.id, [super::boats::WIDTH as f32, h, h]);
             hitbox!(
                 b.id,
                 at(b.previous, b.position),
-                (super::boats::WIDTH as f32, h),
-                h,
+                size,
+                eye,
                 false,
                 (0.0, b.yaw),
             );
@@ -1256,81 +1276,92 @@ impl Game<'_> {
                 super::minecarts::WIDTH as f32,
                 super::minecarts::HEIGHT as f32,
             );
+            let (size, eye) = copy_dims(c.id, [w, h, h * 0.85]);
             hitbox!(
                 c.id,
                 at(c.previous, c.position),
-                (w, h),
-                h * 0.85,
+                size,
+                eye,
                 false,
                 (0.0, c.yaw),
             );
         }
         for o in &self.orbs {
+            let (size, eye) = copy_dims(o.id, [0.5, 0.5, 0.425]);
             hitbox!(
                 o.id,
                 at(o.previous, o.position),
-                (0.5, 0.5),
-                0.425,
+                size,
+                eye,
                 false,
                 (0.0, 0.0),
             );
         }
         for f in &self.falling {
+            let (size, eye) = copy_dims(f.id, f.vanilla_dims());
             hitbox!(
                 f.id,
                 at(f.previous, f.position),
-                (0.98, 0.98),
-                0.833,
+                size,
+                eye,
                 false,
                 (0.0, 0.0),
             );
         }
         for t in &self.tnts {
+            let (size, eye) = copy_dims(t.id, [0.98, 0.98, 0.15]);
             hitbox!(
                 t.id,
                 at(t.previous, t.position),
-                (0.98, 0.98),
-                0.15,
+                size,
+                eye,
                 false,
                 (0.0, 0.0),
             );
         }
         for c in &self.crystals {
             let p = c.position;
-            hitbox!(c.id, [p.x, p.y, p.z], (2.0, 2.0), 1.7, false, (0.0, 0.0));
+            let (size, eye) = copy_dims(c.id, [2.0, 2.0, 1.7]);
+            hitbox!(c.id, [p.x, p.y, p.z], size, eye, false, (0.0, 0.0));
         }
         for p in &self.creatures.projectiles {
-            use horizon_client::projectiles::ProjectileKind as K;
-            let (size, eye) = match p.kind {
-                K::Arrow { .. } | K::Trident { .. } => (0.5, 0.13),
-                K::Snowball
-                | K::Egg
-                | K::EnderPearl
-                | K::LlamaSpit
-                | K::Potion { .. }
-                | K::ExperienceBottle
-                | K::Thrown(_) => (0.25, 0.2125),
-                K::SmallFireball | K::ShulkerBullet { .. } | K::WitherSkull { .. } => {
-                    (0.3125, 0.265_625)
-                }
-                K::WindCharge | K::BreezeWindCharge => (0.3125, 0.0),
-                K::LargeFireball { .. } | K::DragonFireball => (1.0, 0.85),
+            let vanilla = super::entity_sizes::projectile_vanilla_dims(&p.kind);
+            let eye = self.client_copy_answer(p.id, vanilla).unwrap_or(vanilla)[2];
+            let bounds = self.client_projectile_bounds(p);
+            let pos = at(p.previous, p.position);
+            let offset = |v: Vec3| {
+                [
+                    pos[0] + (v.x - p.position.x),
+                    pos[1] + (v.y - p.position.y),
+                    pos[2] + (v.z - p.position.z),
+                ]
             };
-            projectile_box!(
+            emit(
                 p.id,
-                at(p.previous, p.position),
-                (size, size),
-                eye,
-                false,
-                (p.pitch, p.yaw),
+                true,
+                None,
+                HitboxShape {
+                    bounds: [
+                        offset(bounds.min_position()),
+                        offset(bounds.max_position()),
+                    ],
+                    position: pos,
+                    eye,
+                    living: false,
+                    view: (p.pitch, p.yaw),
+                    mob_motion: None,
+                    vehicle_slab: None,
+                    vehicle_attachment: None,
+                },
             );
         }
         for t in &self.tridents {
+            let (size, eye) = copy_dims(t.id, [0.5, 0.5, 0.13]);
             projectile_box!(
                 t.id,
                 at(t.previous, t.position),
-                (0.5, 0.5),
-                0.13,
+                size,
+                eye,
                 false,
                 (t.pitch, t.yaw),
             );
@@ -1362,11 +1393,12 @@ impl Game<'_> {
             let v = r.velocity;
             let yaw = v.x.atan2(v.z).to_degrees() as f32;
             let pitch = v.y.atan2(v.x.hypot(v.z)).to_degrees() as f32;
+            let (size, eye) = copy_dims(r.id, [0.25, 0.25, 0.2125]);
             projectile_box!(
                 r.id,
                 at(r.previous, r.position),
-                (0.25, 0.25),
-                0.2125,
+                size,
+                eye,
                 false,
                 (pitch, yaw),
             );
@@ -1381,7 +1413,8 @@ impl Game<'_> {
                     .map(|h| (h.id(), h.previous, h.position)),
             )
         {
-            projectile_box!(h.0, at(h.1, h.2), (0.25, 0.25), 0.2125, false, (0.0, 0.0));
+            let (size, eye) = copy_dims(h.0, [0.25, 0.25, 0.2125]);
+            projectile_box!(h.0, at(h.1, h.2), size, eye, false, (0.0, 0.0));
         }
         for b in &self.bolts {
             hitbox!(b.id, b.at, (0.0, 0.0), 0.0, false, (0.0, 0.0));
@@ -1389,16 +1422,18 @@ impl Game<'_> {
         // AreaEffectCloud.getDimensions: diameter follows synced radius,
         // height is 0.5; EntityDimensions.scalable gives eyes at 85% height.
         for c in &self.potions.clouds {
-            hitbox!(c.id, c.at, (c.radius * 2.0, 0.5), 0.425, false, (0.0, 0.0));
+            let (size, eye) = copy_dims(c.id, super::entity_sizes::cloud_vanilla_dims(c.radius));
+            hitbox!(c.id, c.at, size, eye, false, (0.0, 0.0));
         }
         // The dragon: 16 by 8, a living entity; its parts follow
         // (`EnderDragon.getSubEntities`, in `showHitboxes`' own order).
         if let Some(d) = self.dragon.as_ref() {
+            let (size, eye) = copy_dims(d.id, [16.0, 8.0, 6.8]);
             hitbox!(
                 d.id,
                 at(d.previous, d.position),
-                (16.0, 8.0),
-                6.8,
+                size,
+                eye,
                 true,
                 (0.0, d.yaw),
             );

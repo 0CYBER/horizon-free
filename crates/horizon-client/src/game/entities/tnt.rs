@@ -21,7 +21,9 @@ impl Game<'_> {
             .iter()
             .filter(|tnt| tnt.id != 0 && !self.same_camera_vehicle_chain(tnt.id))
             .filter_map(|tnt| {
-                let distance = ray_box(eye, direction, reach, tnt.bounds())?;
+                let bounds =
+                    self.client_copy_box(tnt.id, tnt.position, [0.98, 0.98, 0.15], tnt.bounds());
+                let distance = ray_box(eye, direction, reach, bounds)?;
                 (distance < reach).then_some((tnt, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))

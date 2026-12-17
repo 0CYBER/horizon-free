@@ -1892,6 +1892,9 @@ pub struct Mob {
     /// What `entity_size` answered for its pose and vanilla size (`EntityEvent.Size`):
     /// `dims` uses it while it holds.
     pub size_answer: Option<crate::pose::SizeAnswer>,
+    /// True for a client's tracked copy of a server entity (`Mob::new_remote`): its pose
+    /// is its synched `DATA_POSE`, not server-side bed/camel state.
+    pub client_copy: bool,
 }
 /// A mannequin's `description` and `hide_description` (`Mannequin.updateDescription`):
 /// the default `entity.minecraft.mannequin.label`, none at all, or a component.
@@ -4234,7 +4237,10 @@ impl Mob {
     /// it for the mob itself, and a copy's would only allocate goal state no
     /// tick runs (arismoko/horizon#1077).
     pub fn new_remote(id: u32, kind: Arc<MobType>, position: Vec3, yaw: f32) -> Self {
-        Self::remote_with_random(id, kind, position, yaw, entity_random(id, position))
+        let mut mob =
+            Self::remote_with_random(id, kind, position, yaw, entity_random(id, position));
+        mob.client_copy = true;
+        mob
     }
     pub(crate) fn remote_with_random(
         id: u32,
@@ -4343,6 +4349,7 @@ impl Mob {
             profile: None,
             random_textures: Default::default(),
             size_answer: None,
+            client_copy: false,
             attrs: Attrs {
                 speed: kind.speed,
                 attack_damage: kind.attack_damage,
@@ -4430,8 +4437,14 @@ impl Mob {
     }
     /// `Entity.makeBoundingBox(position)`.
     pub fn bounds_at(&self, position: Vec3) -> Aabb {
-        // Shulker.makeBoundingBox: the lid's lift, not the dimensions.
-        if self.kind.species == Species::Shulker {
+        // Shulker.makeBoundingBox: the lid's lift, not the dimensions, unless an
+        // `entity_size` answer currently holds for its pose and vanilla size.
+        if self.kind.species == Species::Shulker
+            && self
+                .size_answer
+                .and_then(|a| a.holds(self.pose(), self.vanilla_dims()))
+                .is_none()
+        {
             return shulker::bounds_at(self, position);
         }
         // `width()` and `height()` in one `dims()`: every box asked for (each

@@ -189,7 +189,13 @@ impl Game<'_> {
             .iter()
             .enumerate()
             .filter(|(_, p)| self.attackable_projectile(p) && !self.same_camera_vehicle_chain(p.id))
-            .filter_map(|(i, p)| ray_box(eye, dir, reach, pick_box(p)).map(|t| (i, t)))
+            .filter_map(|(i, p)| {
+                let radius = pick_radius(p);
+                let bounds = self
+                    .client_projectile_bounds(p)
+                    .inflate(Vec3::new(radius, radius, radius));
+                ray_box(eye, dir, reach, bounds).map(|t| (i, t))
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 

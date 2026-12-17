@@ -666,7 +666,7 @@ horizon_mod_runtime::impl_attachment_lifetime!(FallingBlock);
 
 impl FallingBlock {
     /// Vanilla `[width, height, eye_height]` (`EntityType.FALLING_BLOCK`).
-    fn vanilla_dims(&self) -> [f32; 3] {
+    pub(in crate::game) fn vanilla_dims(&self) -> [f32; 3] {
         [0.98_f32, 0.98_f32, 0.98_f32 * 0.85_f32]
     }
     /// Effective `[width, height, eye_height]`, applying a holding `entity_size` answer.
