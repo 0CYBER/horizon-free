@@ -493,6 +493,24 @@ class BranchBuilds(unittest.TestCase):
         self.assertEqual(released({**real, "macos_on_intel": True}), "c0ffee")
         self.assertEqual(released({}, event="schedule"), "")
 
+    def test_the_homebrew_tap_follows_main_releases_only(self):
+        _, main = run("push", "refs/heads/main")
+        homebrew = next(job for job in main if job["job"] == "homebrew")
+        self.assertEqual(homebrew["writes"], set())
+        self.assertEqual(homebrew["environment"], "release")
+        self.assertEqual(homebrew["secrets"], {"HOMEBREW_TAP_TOKEN"})
+        steps = {step["name"]: step for step in homebrew["steps"]}
+        update = steps["Update the Homebrew tap"]
+        self.assertEqual(update["env"]["TAP_REPOSITORY"], "horizon-rust/homebrew-tap")
+        self.assertIn("packaging/macos/homebrew-cask.sh update", update["run"])
+        for event, ref, inputs in [
+            ("workflow_dispatch", "refs/heads/main", {"dry_run": True, "force": False}),
+            ("push", "refs/heads/some-branch", None),
+        ]:
+            with self.subTest(event=event, ref=ref):
+                _, jobs = run(event, ref, inputs)
+                self.assertFalse(any(job["job"] == "homebrew" for job in jobs))
+
     def test_the_workflow_has_no_other_way_in(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         triggers = workflow.get("on", workflow.get(True))

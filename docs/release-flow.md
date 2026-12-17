@@ -786,6 +786,10 @@ release.
   release, the `sign` job (`release` environment) Authenticode-signs the Windows ZIPs and setup executables via
   SignPath Foundation before `SHA256SUMS` is generated ([`packaging/windows/README.md`](../packaging/windows/README.md)).
   Both files are in the release's signed `SHA256SUMS`.
+- On a real `main` release, the `homebrew` job after `publish` updates `horizon-rust/homebrew-tap`'s
+  `Casks/horizon.rb` with the release's `version` and both macOS `.dmg` SHA-256s from the signed
+  `SHA256SUMS` ([packaging/macos/README.md](../packaging/macos/README.md#homebrew-cask)); it skips
+  with a notice while the `HOMEBREW_TAP_TOKEN` secret of the `release` environment is unset.
 
 Making a launcher release GitHub's latest instead would break servers: builds of `horizon-server` from before signed
 lists ask for `releases/latest` and expect the game's archives there. A server that

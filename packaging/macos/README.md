@@ -107,3 +107,43 @@ downloading:
 
 After that it opens normally, and its own updates don't ask again (they aren't downloaded by a
 browser, so they carry no quarantine flag).
+
+## Homebrew cask
+
+On a Mac with [Homebrew](https://brew.sh), the launcher installs from the tap repository
+`horizon-rust/homebrew-tap`:
+
+```sh
+brew tap horizon-rust/tap
+brew install --cask horizon
+```
+
+`Casks/horizon.rb` installs `Horizon.app` from the release's `horizon-launcher-macos-*.dmg`
+(`arm64` on Apple Silicon, `x64` on Intel). `packaging/macos/homebrew-cask.sh render VERSION SHA256SUMS OUT`
+writes the cask with the release's `version` and both `.dmg` SHA-256 checksums; `auto_updates true`
+tells Homebrew that the launcher updates itself, so `brew upgrade --cask horizon` is only needed to
+move to a newer launcher release (or use `brew upgrade --cask` as usual).
+
+`.github/workflows/launcher.yml`'s `homebrew` job runs after `publish` on every real `main` release
+and commits that cask to the tap with:
+
+```sh
+GH_TOKEN=... TAP_REPOSITORY=horizon-rust/homebrew-tap packaging/macos/homebrew-cask.sh update VERSION SHA256SUMS
+```
+
+It reads `dist/SHA256SUMS` (the release's signed checksum list) and changes nothing when the cask
+already has the same content. Setting it up:
+
+1. Create the public repository `horizon-rust/homebrew-tap` with a `main` branch (a README is
+   enough; the job creates `Casks/horizon.rb` on the first release) and add a README with the
+   install commands above. `brew tap horizon-rust/tap` finds `horizon-rust/homebrew-tap`
+   automatically.
+2. Create a fine-grained personal access token scoped to `horizon-rust/homebrew-tap` with
+   **Contents: Read and write**, and store it as the `HOMEBREW_TAP_TOKEN` secret of the repository's
+   `release` environment. While the secret is unset (forks, the first setup), the job prints a
+   notice and succeeds without touching the tap.
+3. Optionally set the repository variable `HOMEBREW_TAP_REPOSITORY` (default
+   `horizon-rust/homebrew-tap`) or `TAP_BRANCH` (default `main`) when running the script by hand.
+
+The cask points at the release's signed, notarized `.dmg`; a fork's ad hoc build still installs,
+but Gatekeeper warns on its first start ([Gatekeeper with an ad hoc build](#gatekeeper-with-an-ad-hoc-build)).
