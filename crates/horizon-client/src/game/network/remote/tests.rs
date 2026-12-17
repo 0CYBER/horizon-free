@@ -603,7 +603,7 @@ fn stopping_a_retained_client_dig_aborts_only_once() {
 #[test]
 #[ignore = "daily"]
 fn remote_player_use_animation_dispatches_once() {
-    use mod_api::{ClientHost, Hooks, ItemPart, ModEntry, Mods, Registrar, UseAnimationEvent};
+    use mod_api::{Hooks, Host, ItemPart, ModEntry, Mods, Registrar, UseAnimationEvent};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -612,7 +612,7 @@ fn remote_player_use_animation_dispatches_once() {
     struct Part(Arc<AtomicUsize>);
     #[mod_api::horizon_part]
     impl ItemPart for Part {
-        fn use_animation(&self, _: &dyn ClientHost, event: &mut UseAnimationEvent<'_>) {
+        fn use_animation(&self, _: &dyn Host, event: &mut UseAnimationEvent<'_>) {
             self.0.fetch_add(1, Ordering::Relaxed);
             *event.animation = mod_api::UseAnimation::Drink;
         }
@@ -700,6 +700,7 @@ fn update_attributes_answers_the_local_players_living_reads() {
                 silent: false,
                 spawn_data: 0,
                 vehicle: None,
+                tick_count: 0,
             },
         );
 
@@ -5853,6 +5854,7 @@ fn any_tracked_passenger_makes_its_vehicle_a_vehicle() {
         silent: false,
         spawn_data: 0,
         vehicle: None,
+        tick_count: 0,
     };
     let mut entities = HashMap::from([
         (42, tracked("minecraft:player")),
@@ -5900,6 +5902,7 @@ fn a_passenger_set_seats_as_the_list_scan_did() {
         silent: false,
         spawn_data: 0,
         vehicle,
+        tick_count: 0,
     };
     // 1 rides 40 and stays listed, 2 rides 40 and is no longer listed, 3
     // rides 41, 4 and -5 ride nothing; 99 is not tracked.
@@ -5956,6 +5959,7 @@ fn seat_passengers_only_touches_listed_and_previous() {
         silent: false,
         spawn_data: 0,
         vehicle,
+        tick_count: 0,
     };
     let mut entities = HashMap::from([
         (1, tracked(Some(40))),
@@ -5990,6 +5994,7 @@ fn a_sound_entity_is_heard_where_its_entity_is() {
             silent: false,
             spawn_data: 0,
             vehicle: None,
+            tick_count: 0,
         },
     );
     let player = Some((2, [0.5, 70.0, 0.5], false));
@@ -6036,6 +6041,7 @@ fn a_sound_entity_retains_silence_for_players_and_non_mob_targets() {
             silent: true,
             spawn_data: 0,
             vehicle: None,
+            tick_count: 0,
         },
     );
     let state = super::entity_sound_state(7, None, None, &tracked, None).unwrap();
@@ -7319,5 +7325,204 @@ fn a_remote_minecart_wobbles_from_its_synched_hurt_counters() {
         game.tick_remote_objects(|_, at| at, |_, yaw| yaw, |_| false);
         let b = &game.boats[0];
         assert_eq!((b.hurt_time, b.damage), (9, 219.0));
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn client_five_reads_window_tick_count_bar_facts_and_channel() {
+    use super::super::native_entity_refs::tests::with_client_game;
+    use horizon_client::{mobs::Mob, motion::PlayerMotion};
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::{
+        connection::Pipe,
+        packets::play::{
+            self, Clientbound as C, TrackedWaypoint, WaypointId, WaypointTarget, waypoint_operation,
+        },
+    };
+    use mod_api::{ClientHost, PayloadId};
+
+    with_client_game(|game| {
+        // 1. Window size: no window reads None.
+        assert_eq!((&*game as &dyn ClientHost).window_size(), None);
+
+        // 5. Channel check: false before any connection.
+        let chan = PayloadId("test:chan".into());
+        assert!(!(&*game as &dyn ClientHost).has_channel(&chan));
+
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "five-reads-client").unwrap();
+        assert!(!(&*game as &dyn ClientHost).has_channel(&chan));
+
+        let horse_kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
+        let pig_kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        let camel_kind = game.res.mob_types().get("minecraft:camel").unwrap().clone();
+
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+        game.player.as_mut().unwrap().entity_id = 10;
+
+        let mut horse = Mob::new(30, horse_kind, Vec3::ZERO, 0.0);
+        horse.extra.set_saddled(true);
+        let mut pig = Mob::new(31, pig_kind, Vec3::ZERO, 0.0);
+        pig.extra.set_saddled(true);
+        let mut camel = Mob::new(32, camel_kind, Vec3::ZERO, 0.0);
+        camel.extra.set_saddled(true);
+        game.mobs.extend([horse, pig, camel]);
+
+        let remote = game.remote.as_mut().unwrap();
+        remote.entity_id = 10;
+        remote.logged_in = true;
+        // As after a real Login: the overworld is the heard level, so a
+        // same-dimension Respawn keeps the level (and its tracked entities).
+        remote.heard_level = Some("minecraft:overworld".into());
+        for (id, kind) in [
+            (30, "minecraft:horse"),
+            (31, "minecraft:pig"),
+            (32, "minecraft:camel"),
+            (40, "minecraft:item_display"),
+        ] {
+            remote.entities.insert(
+                id,
+                super::Tracked {
+                    kind: kind.to_owned(),
+                    uuid: id as u128,
+                    position: [0.0; 3],
+                    codec_base: [0.0; 3],
+                    silent: false,
+                    vehicle: None,
+                    tick_count: 0,
+                },
+            );
+        }
+
+        // 2. Client tick_count: starts at 0 for local player and tracked entities.
+        let player_ref = game.entity(10).unwrap();
+        let horse_ref = game.entity(30).unwrap();
+        let pig_ref = game.entity(31).unwrap();
+        let display_ref = game.entity(40).unwrap();
+        assert_eq!(player_ref.tick_count(game), Some(0));
+        assert_eq!(horse_ref.tick_count(game), Some(0));
+        assert_eq!(pig_ref.tick_count(game), Some(0));
+        assert_eq!(display_ref.tick_count(game), Some(0));
+
+        let counts = |game: &super::Game<'_>| {
+            [player_ref, horse_ref, pig_ref].map(|entity| entity.tick_count(game).unwrap())
+        };
+        // The player has not loaded yet, but commonTick precedes LocalPlayer.tick.
+        game.tick_remote_player_body(true, false).unwrap();
+        let running = counts(game);
+        assert_eq!(running, [1, 1, 1]);
+        assert_eq!(display_ref.tick_count(game), Some(1));
+
+        game.riding = Some(30);
+        game.tick_remote_player_body(false, false).unwrap();
+        let frozen = counts(game);
+        assert_eq!(frozen, [2, 2, 1]);
+        assert_eq!(display_ref.tick_count(game), Some(1));
+
+        // 3. Contextual bar facts: jumpable_vehicle & has_waypoints.
+        game.riding = None;
+        assert_eq!((&*game as &dyn ClientHost).jumpable_vehicle(), None);
+        game.riding = Some(30);
+        game.remote.as_mut().unwrap().first_passenger = true;
+        assert_eq!(
+            (&*game as &dyn ClientHost).jumpable_vehicle(),
+            Some(horse_ref)
+        );
+        game.remote.as_mut().unwrap().first_passenger = false;
+        assert_eq!((&*game as &dyn ClientHost).jumpable_vehicle(), None);
+        game.remote.as_mut().unwrap().first_passenger = true;
+        game.riding = Some(31); // saddled pig cannot jump
+        assert_eq!((&*game as &dyn ClientHost).jumpable_vehicle(), None);
+        // Past the stand-up transition, or refuse_to_move would still hold.
+        game.mobs[2].age = 100;
+        game.riding = Some(32); // standing saddled camel can jump
+        assert_eq!(
+            (&*game as &dyn ClientHost).jumpable_vehicle(),
+            Some(game.entity(32).unwrap())
+        );
+        // Sitting camel refuses to move -> not jumpable.
+        game.mobs[2].extra.camel_sitting = true;
+        assert_eq!((&*game as &dyn ClientHost).jumpable_vehicle(), None);
+
+        // Waypoints.
+        assert!(!(&*game as &dyn ClientHost).has_waypoints());
+        let wp_id = 0x1234_5678u128;
+        game.handle_waypoint(&TrackedWaypoint {
+            operation: waypoint_operation::TRACK,
+            id: WaypointId::Uuid(wp_id),
+            style: mod_api::Identifier::parse("minecraft:default").unwrap(),
+            color: None,
+            target: WaypointTarget::Block([10, 64, 10]),
+        });
+        assert!((&*game as &dyn ClientHost).has_waypoints());
+        game.remote.as_mut().unwrap().reconfiguring = Some(1);
+        assert!(!(&*game as &dyn ClientHost).has_waypoints());
+        game.remote.as_mut().unwrap().reconfiguring = None;
+        game.handle_waypoint(&TrackedWaypoint {
+            operation: waypoint_operation::UNTRACK,
+            id: WaypointId::Uuid(wp_id),
+            style: mod_api::Identifier::parse("minecraft:default").unwrap(),
+            color: None,
+            target: WaypointTarget::Empty,
+        });
+        assert!(!(&*game as &dyn ClientHost).has_waypoints());
+
+        // Respawn resets local player tick_count to 0 while tracked entities keep theirs.
+        let spawn = play::SpawnInfo {
+            dimension_type: 0,
+            dimension: "minecraft:overworld".into(),
+            seed: 0,
+            game_type: 0,
+            previous_game_type: None,
+            debug: false,
+            flat: true,
+            last_death: None,
+            portal_cooldown: 0,
+            sea_level: 63,
+        };
+        game.handle_packet(C::Respawn(play::Respawn { spawn: spawn.clone(), keep: 0 }))
+            .unwrap();
+        // Respawn replaces the LocalPlayer (and its listener epoch): read the
+        // counters through fresh handles, placing the player if it was dropped.
+        if game.player.is_none() {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.player.as_mut().unwrap().entity_id = 10;
+        }
+        assert_eq!(game.entity(10).unwrap().tick_count(game), Some(0));
+        assert_eq!(game.entity(30).unwrap().tick_count(game), Some(2));
+        if let Some(path) = std::env::var_os("HORIZON_CLIENT_COUNT_TRACE") {
+            let respawned = [game.entity(10).unwrap(), game.entity(30).unwrap(), game.entity(31).unwrap()]
+                .map(|entity| entity.tick_count(game).unwrap());
+            std::fs::write(
+                path,
+                serde_json::to_vec(&[running, frozen, respawned]).unwrap(),
+            )
+            .unwrap();
+        }
+
+        // A fresh Login also starts the replacement LocalPlayer at 0: advance
+        // past the respawn reset first, so a retained count would read 1.
+        game.tick_remote_player_body(true, false).unwrap();
+        assert_eq!(game.entity(10).unwrap().tick_count(game), Some(1));
+        game.handle_packet(C::Login(play::Login {
+            player_id: 10,
+            hardcore: false,
+            levels: vec!["minecraft:overworld".into()],
+            max_players: 1,
+            chunk_radius: 2,
+            simulation_distance: 2,
+            reduced_debug_info: false,
+            show_death_screen: true,
+            limited_crafting: false,
+            spawn,
+            online_mode: false,
+            enforces_secure_chat: false,
+        }))
+        .unwrap();
+        // Login leaves the window playerless until the spawn placement packet.
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+        game.player.as_mut().unwrap().entity_id = 10;
+        assert_eq!(game.entity(10).unwrap().tick_count(game), Some(0));
     });
 }

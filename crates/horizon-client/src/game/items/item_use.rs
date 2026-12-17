@@ -13,6 +13,18 @@ use horizon_client::{
 };
 use horizon_core::use_animation::UseAnimation;
 
+thread_local! {
+    static IN_USE_ANIMATION_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct UseAnimationGuard;
+
+impl Drop for UseAnimationGuard {
+    fn drop(&mut self) {
+        IN_USE_ANIMATION_HOOK.with(|flag| flag.set(false));
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ItemUseState {
     Spear(horizon_client::spear::UseTiming),
@@ -54,6 +66,8 @@ impl Game<'_> {
     /// Select the animation and its already decoded spear timing together,
     /// before firing the scoped override. No stack view is built per frame.
     pub(super) fn item_use_state(&self, stack: &ItemStack) -> ItemUseState {
+        // Ability resolution can itself call a part that reads this stack's animation.
+        let guard = (!IN_USE_ANIMATION_HOOK.replace(true)).then(|| UseAnimationGuard);
         let info = self.items().get(&stack.item);
         let kinetic =
             horizon_client::spear::UseTiming::of_stack(stack, info.and_then(|i| i.kinetic_timing));
@@ -70,14 +84,17 @@ impl Game<'_> {
         let data = stack.data();
         let mut animation = fixed.unwrap_or_else(|| {
             if let Some(consumable) = self.consumable(stack) {
-                consumable.animation
-            } else if self.stack_can_perform(
-                stack,
-                super::item_abilities::ability::SHIELD_BLOCK,
-                data.is_some_and(|d| d.other("minecraft:blocks_attacks").is_some())
-                    || (data.is_none_or(|d| d.other("!minecraft:blocks_attacks").is_none())
-                        && info.is_some_and(|i| i.blocks_attacks.is_some())),
-            ) {
+                return consumable.animation;
+            }
+            let blocks = data.is_some_and(|d| d.other("minecraft:blocks_attacks").is_some())
+                || (data.is_none_or(|d| d.other("!minecraft:blocks_attacks").is_none())
+                    && info.is_some_and(|i| i.blocks_attacks.is_some()));
+            let can_block = if guard.is_some() {
+                self.stack_can_perform(stack, super::item_abilities::ability::SHIELD_BLOCK, blocks)
+            } else {
+                blocks
+            };
+            if can_block {
                 UseAnimation::Block
             } else if kinetic.is_some() {
                 UseAnimation::Spear
@@ -85,7 +102,9 @@ impl Game<'_> {
                 UseAnimation::None
             }
         });
-        self.native_use_animation(stack, &mut animation);
+        if guard.is_some() {
+            self.native_use_animation(stack, &mut animation);
+        }
         // A spear pose needs the effective stack's kinetic data, even when a
         // scoped use_animation override requested it.
         if animation == UseAnimation::Spear {
@@ -780,8 +799,128 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn a_stacks_use_animation_carries_the_mods_answer_on_both_sides() {
+        use mod_api::{
+            Hooks, Host, Identifier, ItemPart, ItemStack, ModEntry, Mods, Registrar,
+            UseAnimationEvent,
+        };
+
+        struct StickDrink;
+        #[mod_api::horizon_part]
+        impl ItemPart for StickDrink {
+            fn use_animation(&self, _: &dyn Host, event: &mut UseAnimationEvent<'_>) {
+                *event.animation = UseAnimation::Drink;
+            }
+        }
+        struct Mod;
+        #[mod_api::__subscriptions]
+        impl Hooks for Mod {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let stick = r.item_key("minecraft:stick");
+                r.item_part(stick, StickDrink);
+            }
+        }
+
+        let mods: Mods = vec![ModEntry::new("test_anim", Box::new(Mod))].into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_entity_refs::tests::with_client_game(|game| {
+                let host: &dyn Host = game;
+                let bow = ItemStack::of(
+                    host.item_key(&Identifier::parse("minecraft:bow").unwrap())
+                        .unwrap(),
+                );
+                let stick = ItemStack::of(
+                    host.item_key(&Identifier::parse("minecraft:stick").unwrap())
+                        .unwrap(),
+                );
+                assert_eq!(bow.use_animation(host), UseAnimation::Bow);
+                assert_eq!(stick.use_animation(host), UseAnimation::Drink);
+            });
+        });
+        crate::game::api_values::install_parts(&[]).unwrap();
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_use_animation_read_inside_the_part_is_not_asked_again() {
+        use mod_api::{
+            Hooks, Host, Identifier, ItemPart, ItemStack, ModEntry, Mods, Registrar,
+            UseAnimationEvent,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct Reentrant {
+            calls: Arc<AtomicUsize>,
+            inner: Arc<std::sync::Mutex<Option<UseAnimation>>>,
+        }
+        #[mod_api::horizon_part]
+        impl ItemPart for Reentrant {
+            fn can_perform_action(
+                &self,
+                host: &dyn Host,
+                event: &mut mod_api::CanPerformActionEvent<'_>,
+            ) {
+                assert_eq!(event.stack.use_animation(host), UseAnimation::None);
+            }
+
+            fn use_animation(&self, host: &dyn Host, event: &mut UseAnimationEvent<'_>) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                *self.inner.lock().unwrap() = Some(event.stack.use_animation(host));
+                *event.animation = UseAnimation::Drink;
+            }
+        }
+        struct Mod {
+            calls: Arc<AtomicUsize>,
+            inner: Arc<std::sync::Mutex<Option<UseAnimation>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for Mod {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let stick = r.item_key("minecraft:stick");
+                r.item_part(
+                    stick,
+                    Reentrant {
+                        calls: self.calls.clone(),
+                        inner: self.inner.clone(),
+                    },
+                );
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let inner = Arc::new(std::sync::Mutex::new(None));
+        let mods: Mods = vec![ModEntry::new(
+            "test_anim_reentry",
+            Box::new(Mod {
+                calls: calls.clone(),
+                inner: inner.clone(),
+            }),
+        )]
+        .into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_entity_refs::tests::with_client_game(|game| {
+                let host: &dyn Host = game;
+                let stick = ItemStack::of(
+                    host.item_key(&Identifier::parse("minecraft:stick").unwrap())
+                        .unwrap(),
+                );
+                assert_eq!(stick.use_animation(host), UseAnimation::Drink);
+                assert_eq!(*inner.lock().unwrap(), Some(UseAnimation::None));
+                assert_eq!(calls.load(Ordering::Relaxed), 1);
+            });
+        });
+        crate::game::api_values::install_parts(&[]).unwrap();
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn item_animation_dispatches_vanilla_parts_and_refuses_invalid_spears() {
-        use mod_api::{ClientHost, Hooks, ItemPart, ModEntry, Mods, Registrar, UseAnimationEvent};
+        use mod_api::{Hooks, Host, ItemPart, ModEntry, Mods, Registrar, UseAnimationEvent};
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -791,7 +930,7 @@ mod tests {
         struct Part(Arc<AtomicUsize>);
         #[mod_api::horizon_part]
         impl ItemPart for Part {
-            fn use_animation(&self, _: &dyn ClientHost, event: &mut UseAnimationEvent<'_>) {
+            fn use_animation(&self, _: &dyn Host, event: &mut UseAnimationEvent<'_>) {
                 self.0.fetch_add(1, Ordering::Relaxed);
                 let expected = match mod_api::__private::item_key_id(event.stack.item()).unwrap() {
                     "minecraft:bow" => UseAnimation::Bow,

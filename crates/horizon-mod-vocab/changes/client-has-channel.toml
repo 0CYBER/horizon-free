@@ -1,0 +1,3 @@
+ids = ["method:prelude::PayloadsClientHost::has_channel"]
+why = "Exposes `ICommonPacketListener.hasChannel` on the client host so mods can check whether a payload channel is declared and negotiated for the current phase and direction before sending."
+migrate = "Additive. Call `ClientHost::has_channel(&id)` on the client; returns `false` when disconnected or before negotiation completes."

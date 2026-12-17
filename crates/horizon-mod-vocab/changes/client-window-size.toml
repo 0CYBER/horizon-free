@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientOptionsClientHost::window_size"]
+why = "Exposes the window's framebuffer size in physical pixels (`Window.getWidth` / `getHeight`) beside `gui_scale` so client mods can read the current physical size at any time and stay consistent with `window_resize`."
+migrate = "Additive. Read `ClientHost::window_size()` on the client; it returns `None` on a server or when no window exists."

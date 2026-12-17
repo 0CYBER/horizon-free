@@ -891,6 +891,11 @@ fn a_canceled_vehicle_pre_still_ticks_its_passengers() {
         let root = spawn_tree(game, [1, 2, 3, 4], [0.5, 64.0, 0.5], vec![rider]);
         let rider_id = row_ids(game)[1];
         tick(game);
+        // Accepted root and rider ticks each advanced their counter once.
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        for (id, age) in [(root, 1), (rider_id, 1)] {
+            assert_eq!(mod_api::EntityRef::new(epoch, id).tick_count(game), Some(age));
+        }
         l.events.lock().unwrap().clear();
         l.cancel_on
             .store(root, std::sync::atomic::Ordering::Relaxed);
@@ -904,6 +909,11 @@ fn a_canceled_vehicle_pre_still_ticks_its_passengers() {
                 (rider_id, "post"),
             ]
         );
+        // The canceled vehicle's own tick counter stood still; its passenger ticked.
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        for (id, age) in [(root, 1), (rider_id, 2)] {
+            assert_eq!(mod_api::EntityRef::new(epoch, id).tick_count(game), Some(age));
+        }
         l.cancel_on.store(0, std::sync::atomic::Ordering::Relaxed);
     });
 }
@@ -920,7 +930,20 @@ fn a_canceled_passenger_still_follows_and_his_passengers_tick() {
         let middle = record_at("mymod:robot", [9, 9, 9, 9], [0.5, 64.0, 0.5], vec![bottom]);
         let root = spawn_tree(game, [1, 2, 3, 4], [0.5, 64.0, 0.5], vec![middle]);
         let ids = row_ids(game);
+        // Start the root at the wrap point: its counter must wrap like vanilla's int.
+        game.resident_entities
+            .general
+            .rows
+            .iter_mut()
+            .find(|row| row.id == root)
+            .unwrap()
+            .age = i32::MAX as u32;
         tick(game);
+        // The accepted root tick wrapped MAX to MIN; both riders advanced once.
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        for (id, age) in [(root, i32::MIN), (ids[1], 1), (ids[2], 1)] {
+            assert_eq!(mod_api::EntityRef::new(epoch, id).tick_count(game), Some(age));
+        }
         l.events.lock().unwrap().clear();
         l.cancel_on
             .store(ids[1], std::sync::atomic::Ordering::Relaxed);
@@ -937,6 +960,12 @@ fn a_canceled_passenger_still_follows_and_his_passengers_tick() {
                 (ids[2], "post"),
             ]
         );
+        // The canceled passenger's bookkeeping (including `tick_count`) still ran;
+        // only its own tick callback and Post were skipped.
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        for (id, age) in [(root, i32::MIN + 1), (ids[1], 2), (ids[2], 2)] {
+            assert_eq!(mod_api::EntityRef::new(epoch, id).tick_count(game), Some(age));
+        }
         // The canceled passenger still follows its vehicle: its bookkeeping
         // ran, and only its own counter stood still.
         assert_eq!(counter(game, ids[1]), 1);

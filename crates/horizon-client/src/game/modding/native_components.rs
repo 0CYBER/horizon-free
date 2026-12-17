@@ -178,6 +178,14 @@ impl Game<'_> {
         self.items().get(&stack.item)?;
         Some(self.use_duration(stack))
     }
+    /// `ItemStack.getUseAnimation` for the mod's stack read.
+    pub(in crate::game) fn item_stack_use_animation(
+        &self,
+        stack: &ItemStack,
+    ) -> Option<horizon_core::use_animation::UseAnimation> {
+        self.items().get(&stack.item)?;
+        Some(self.item_use_animation(stack))
+    }
     /// `IItemExtension.getCreatorModId`, behind ItemResource's read: the item
     /// id's namespace, or what the item's `creator_mod_id` Part answers.
     pub(in crate::game) fn item_resource_creator_mod_id(

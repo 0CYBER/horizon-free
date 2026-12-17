@@ -96,6 +96,7 @@ impl Game<'_> {
                     silent: false,
                     spawn_data: 0,
                     vehicle: None,
+                    tick_count: 0,
                 },
             );
         }

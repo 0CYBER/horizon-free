@@ -469,9 +469,20 @@ impl Game<'_> {
             _ => None,
         }
     }
-    /// Ticks the entity has lived (`Entity.tickCount`): players, mobs, item
-    /// entities, experience orbs and minecarts. Wraps as vanilla's `int` does.
+    /// Ticks the entity has lived (`Entity.tickCount`): on a server, mobs,
+    /// item entities, experience orbs, minecarts and general rows; on a
+    /// client, every entity of the level it shows (tracked remote entities
+    /// and the local player). Wraps as vanilla's `int` does.
     pub(super) fn entity_tick_count(&self, entity: EntityRef) -> Option<i32> {
+        if !self.is_logical_server() {
+            let remote = self.remote.as_ref().filter(|r| r.logged_in)?;
+            (self.native_lifecycle.epoch() == Some(entity.epoch())).then_some(())?;
+            let id = i32::try_from(entity.id()).ok()?;
+            if id == remote.entity_id {
+                return self.player.as_ref().map(|_| remote.own_tick_count);
+            }
+            return remote.entities.get(&id).map(|t| t.tick_count);
+        }
         Some(match self.native_entity_target(entity)? {
             Target::Player => self.player.as_ref()?.health.tick_count,
             Target::Guest(conn) => {
@@ -492,6 +503,14 @@ impl Game<'_> {
             Target::Item(id) => self.dropped.iter().find(|i| i.id == id)?.ticks as i32,
             Target::Orb(id) => self.orbs.iter().find(|o| o.id == id)?.ticks as i32,
             Target::Cart(id) => self.carts.iter().find(|c| c.id == id)?.tick_count,
+            Target::General(id) => {
+                self.resident_entities
+                    .general
+                    .rows
+                    .iter()
+                    .find(|r| r.id == id)?
+                    .age as i32
+            }
             _ => return None,
         })
     }

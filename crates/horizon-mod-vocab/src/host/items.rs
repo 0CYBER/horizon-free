@@ -290,6 +290,10 @@ pub trait ItemsBackend {
     /// Side: both. ItemResource's effective use duration, including its Part.
     #[access(WorldOnly)]
     fn item_resource_use_duration(&self, stack: &ItemStack) -> Option<i32>;
+    /// Side: both. `ItemStack.getUseAnimation`, including consumable, shield,
+    /// kinetic data and the item's `ItemPart::use_animation`. None for an unknown item.
+    #[access(WorldOnly)]
+    fn item_stack_use_animation(&self, stack: &ItemStack) -> Option<UseAnimation>;
     /// Side: both. The mod that made the stack, including its Part.
     #[access(WorldOnly)]
     fn item_resource_creator_mod_id(&self, stack: &ItemStack) -> Option<String>;

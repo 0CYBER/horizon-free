@@ -311,4 +311,18 @@ pub trait ClientViewClientHost {
     /// outside a world.
     #[access(ClientSetup)]
     fn mining_destroy_delay(&self) -> u32;
+    /// Side: client.
+    /// The jumpable vehicle the local player currently controls
+    /// (`LocalPlayer.jumpableVehicle`): a saddled horse, donkey, mule,
+    /// skeleton/zombie horse, nautilus, or a saddled camel that is neither
+    /// sitting nor in a pose transition (`Camel.canJump`), and only in the
+    /// controlling seat. None when not riding a jumpable vehicle or outside a
+    /// client world.
+    #[access(ClientSetup)]
+    fn jumpable_vehicle(&self) -> Option<EntityRef>;
+    /// Side: client.
+    /// Whether the client's locator bar currently tracks any waypoints
+    /// (`ClientWaypointManager.hasWaypoints`). False outside a client world.
+    #[access(ClientSetup)]
+    fn has_waypoints(&self) -> bool;
 }

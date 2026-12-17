@@ -1,0 +1,4 @@
+# Five client-side mod API reads (window_size, client tick_count, contextual bar facts, ItemStack::use_animation, has_channel).
+horizon-client game::item_use::tests::a_stacks_use_animation_carries_the_mods_answer_on_both_sides lib daily resources
+horizon-client game::item_use::tests::a_use_animation_read_inside_the_part_is_not_asked_again lib daily resources
+horizon-client game::remote::tests::client_five_reads_window_tick_count_bar_facts_and_channel lib daily resources

@@ -761,6 +761,16 @@ impl ItemStack {
             .filter_map(|line| host.text_from_nbt(line).ok().flatten())
             .collect()
     }
+    /// `ItemStack.getUseAnimation`: the animation played while using this stack
+    /// (`Bow`, `Eat`, `Drink`, `Block`, `Spear`, ...), including its consumable,
+    /// shield and kinetic data and any `ItemPart::use_animation` override.
+    /// Returns [`crate::UseAnimation::None`] for an unknown item or a host
+    /// without an engine backend.
+    pub fn use_animation(&self, host: &dyn crate::Host) -> crate::UseAnimation {
+        crate::backend::backend_of(host)
+            .and_then(|backend| backend.item_stack_use_animation(self))
+            .unwrap_or(crate::UseAnimation::None)
+    }
     /// The decimal numbers of the stack's `minecraft:custom_model_data` (its `floats`; the first
     /// is Bukkit's `getCustomModelData`), empty when it has none of its own.
     pub fn custom_model_data_floats(&self) -> Vec<f32> {

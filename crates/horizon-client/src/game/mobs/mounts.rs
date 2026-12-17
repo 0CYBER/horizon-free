@@ -1158,18 +1158,30 @@ impl Game<'_> {
     fn jumps(species: Species) -> bool {
         equine::is_equine(species) || horizon_client::mobs::nautilus::is_nautilus(species)
     }
-    /// `Player.jumpableVehicle`: a saddled mount that jumps (not a pig or a
-    /// strider, which a saddle only steers), and a camel only while it moves
-    /// (`Camel.canJump` adds `!refuseToMove`).
+    /// `Player.jumpableVehicle`'s entity id: a saddled mount that jumps (not a
+    /// pig or a strider, which a saddle only steers), and a camel only while it
+    /// moves (`Camel.canJump` adds `!refuseToMove`), when the player controls
+    /// it (`getControlledVehicle`).
+    pub(super) fn jumpable_mount_id(&self) -> Option<u32> {
+        if !self.remote.as_ref().is_none_or(|r| r.first_passenger) {
+            return None;
+        }
+        let i = self.mount_index()?;
+        let m = &self.mobs[i];
+        (m.extra.saddled()
+            && Self::jumps(m.species())
+            && !(crate::mobs::camel::is_camel(m.species())
+                && crate::mobs::camel::refuse_to_move(m)))
+        .then_some(m.id)
+    }
+    /// `Player.jumpableVehicle`: whether the player controls a jumpable mount now.
     pub(super) fn jumpable_mount(&self) -> bool {
-        self.remote.as_ref().is_none_or(|r| r.first_passenger)
-            && self.mount_index().is_some_and(|i| {
-                let m = &self.mobs[i];
-                m.extra.saddled()
-                    && Self::jumps(m.species())
-                    && !(crate::mobs::camel::is_camel(m.species())
-                        && crate::mobs::camel::refuse_to_move(m))
-            })
+        self.jumpable_mount_id().is_some()
+    }
+    /// `LocalPlayer.jumpableVehicle`: the jumpable vehicle the local player controls, if any.
+    pub(in crate::game) fn jumpable_vehicle(&self) -> Option<mod_api::EntityRef> {
+        let id = self.jumpable_mount_id()?;
+        self.entity(id)
     }
     /// `willPrioritizeJumpInfo`: charging a jump or recharging.
     pub(super) fn mount_jumping(&self) -> bool {

@@ -551,6 +551,7 @@ fn track_test_entity(game: &mut Game<'_>, id: u32, kind: &str, position: [f64; 3
                 silent: false,
                 spawn_data: 0,
                 vehicle: None,
+                tick_count: 0,
             },
         );
     }

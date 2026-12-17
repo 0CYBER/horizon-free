@@ -150,6 +150,8 @@ impl Game<'_> {
                     r.carried.set(Some(0));
                     // handleLogin makes a new ClientLevel: its predictions count from 0.
                     r.sequence = 0;
+                    // handleLogin: the new LocalPlayer starts at tickCount 0.
+                    r.own_tick_count = 0;
                     r.own_invisible = false;
                     r.own_glowing = false;
                     r.own_on_fire = false;
@@ -299,9 +301,10 @@ impl Game<'_> {
                 if let Some(r) = self.remote.as_mut() {
                     r.death_message = None;
                     r.health = (20.0, 20, 5.0);
-                    // handleRespawn: the new LocalPlayer is the camera.
+                    // handleRespawn: the new LocalPlayer is the camera and starts at tickCount 0.
                     r.camera = None;
                     self.spectated_camera_last.set(None);
+                    r.own_tick_count = 0;
                 }
                 self.capture(true);
                 if let Some((old_id, uuid)) = old_player {

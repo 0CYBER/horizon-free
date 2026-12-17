@@ -195,6 +195,44 @@ impl Game<'_> {
         }
     }
     pub(super) fn tick_remote_entities_body(&mut self, running: bool) {
+        // Advance each tracked entity's client-side `Entity.tickCount` before any
+        // entity/player tick hooks (`Entity.commonTick`). When the level is frozen
+        // (`!running`), only players and entities carrying a player advance
+        // (`TickRateManager.isEntityFrozen`).
+        let frozen_unfrozen: std::collections::HashSet<i32> = if running {
+            Default::default()
+        } else {
+            let mut unfrozen = std::collections::HashSet::new();
+            if let Some(r) = self.remote.as_ref() {
+                // The visited set also terminates cycles and shared vehicle chains.
+                for id in r
+                    .level_players
+                    .keys()
+                    .copied()
+                    .chain(self.riding.map(|v| v as i32))
+                {
+                    let mut current = Some(id);
+                    while let Some(id) = current {
+                        if !unfrozen.insert(id) {
+                            break;
+                        }
+                        current = r
+                            .entities
+                            .get(&id)
+                            .and_then(|t| t.vehicle)
+                            .map(|v| v as i32);
+                    }
+                }
+            }
+            unfrozen
+        };
+        if let Some(r) = self.remote.as_mut() {
+            for (&id, tracked) in r.entities.iter_mut() {
+                if running || frozen_unfrozen.contains(&id) {
+                    tracked.tick_count = tracked.tick_count.wrapping_add(1);
+                }
+            }
+        }
         if running {
             self.tick_text_displays();
             self.tick_remote_ominous_item_spawners();

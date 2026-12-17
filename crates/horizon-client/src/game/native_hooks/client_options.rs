@@ -44,6 +44,11 @@ impl Game<'_> {
             self.settings.force_unicode,
         )
     }
+    /// The window's framebuffer size in physical pixels (`Window.getWidth` / `getHeight`),
+    /// independent of GUI scale; none on a server or when no window exists.
+    pub(in crate::game) fn window_size(&self) -> Option<[u32; 2]> {
+        self.native_physical_window_size()
+    }
     /// Camera tilt strength when hurt (`Options.damageTiltStrength`): 0 off to
     /// 1 full vanilla tilt.
     pub(in crate::game) fn damage_tilt_strength(&self) -> f64 {

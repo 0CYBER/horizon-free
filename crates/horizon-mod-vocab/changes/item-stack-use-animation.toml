@@ -1,0 +1,3 @@
+ids = ["handle:item::item_stack::ItemStack::use_animation"]
+why = "Exposes `ItemStack.getUseAnimation` on both sides, resolving item defaults, consumable/shield/kinetic data and any `ItemPart::use_animation` override with re-entry protection."
+migrate = "Additive. Call `stack.use_animation(host)` with any `&dyn Host`; returns `UseAnimation::None` for an unknown item or a host without an engine backend."

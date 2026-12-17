@@ -350,26 +350,42 @@ impl Peer {
                 .get(id)
                 .is_some_and(|flow| *flow == Flow::Bidirectional || *flow == self.side.outgoing())
     }
-    /// Resolve local authority, phase, direction and peer support before preparing bytes.
-    pub fn can_send(&self, phase: Phase, id: &PayloadId) -> Result<(), PayloadSendError> {
+    /// Resolve local authority, phase, direction and peer support without allocating.
+    pub fn send_refusal(&self, phase: Phase, id: &str) -> Option<SendRefusal> {
         // A raw channel needs no peer declaration: it goes to any client in play.
-        if self.local.is_raw(&id.0) {
+        if self.local.is_raw(id) {
             return match (phase, self.side) {
-                (Phase::Play, Side::Server) => Ok(()),
-                (Phase::Configuration, _) => Err(PayloadSendError::WrongProtocol(id.clone())),
-                (_, Side::Client) => Err(PayloadSendError::WrongDirection(id.clone())),
+                (Phase::Play, Side::Server) => None,
+                (Phase::Configuration, _) => Some(SendRefusal::WrongProtocol),
+                (_, Side::Client) => Some(SendRefusal::WrongDirection),
             };
         }
-        let flow = self.local.declarations[index(phase)]
-            .get(&id.0)
-            .ok_or_else(|| self.missing(phase, &id.0))?;
+        let Some(flow) = self.local.declarations[index(phase)].get(id) else {
+            return Some(if self.local.owns(id) {
+                SendRefusal::WrongProtocol
+            } else {
+                SendRefusal::UnknownPayload
+            });
+        };
         if *flow != Flow::Bidirectional && *flow != self.side.outgoing() {
-            return Err(PayloadSendError::WrongDirection(id.clone()));
+            return Some(SendRefusal::WrongDirection);
         }
-        if !self.phases[index(phase)].contains_key(&id.0) {
-            return Err(PayloadSendError::UnsupportedPeer(id.clone()));
+        if !self.phases[index(phase)].contains_key(id) {
+            return Some(SendRefusal::UnsupportedPeer);
         }
-        Ok(())
+        None
+    }
+    /// Resolve local authority, phase, direction and peer support before preparing bytes.
+    pub fn can_send(&self, phase: Phase, id: &PayloadId) -> Result<(), PayloadSendError> {
+        match self.send_refusal(phase, &id.0) {
+            None => Ok(()),
+            Some(SendRefusal::UnknownPayload) => Err(PayloadSendError::UnknownPayload(id.clone())),
+            Some(SendRefusal::WrongProtocol) => Err(PayloadSendError::WrongProtocol(id.clone())),
+            Some(SendRefusal::WrongDirection) => Err(PayloadSendError::WrongDirection(id.clone())),
+            Some(SendRefusal::UnsupportedPeer) => {
+                Err(PayloadSendError::UnsupportedPeer(id.clone()))
+            }
+        }
     }
     fn missing(&self, phase: Phase, id: &str) -> PayloadSendError {
         let id = PayloadId(id.to_owned());
@@ -381,6 +397,16 @@ impl Peer {
             PayloadSendError::UnknownPayload(id)
         }
     }
+}
+
+/// Why [`Peer::send_refusal`] refuses a channel: the phase, direction and negotiation
+/// decision without allocating a [`PayloadId`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendRefusal {
+    UnknownPayload,
+    WrongProtocol,
+    WrongDirection,
+    UnsupportedPeer,
 }
 fn index(phase: Phase) -> usize {
     match phase {
@@ -437,5 +463,60 @@ mod tests {
                 .freeze(local.manifest.entries(), Side::Server)
                 .is_err()
         );
+    }
+    #[test]
+    fn the_send_refusal_is_the_decision_can_send_reports() {
+        let local = installation(Flow::ToServer);
+        let id = PayloadId("test:raw".into());
+        let foreign = PayloadId("other:raw".into());
+        let absent = local.freeze(&[], Side::Client).unwrap();
+        let peer = local
+            .freeze(local.manifest.entries(), Side::Client)
+            .unwrap();
+        let wrong = installation(Flow::ToClient)
+            .freeze(&[], Side::Client)
+            .unwrap();
+
+        let cases = [
+            (
+                &absent,
+                Phase::Play,
+                &id,
+                Some(SendRefusal::UnsupportedPeer),
+            ),
+            (&peer, Phase::Play, &id, None),
+            (
+                &peer,
+                Phase::Configuration,
+                &id,
+                Some(SendRefusal::WrongProtocol),
+            ),
+            (
+                &peer,
+                Phase::Play,
+                &foreign,
+                Some(SendRefusal::UnknownPayload),
+            ),
+            (&wrong, Phase::Play, &id, Some(SendRefusal::WrongDirection)),
+        ];
+        for (p, phase, channel, expected) in cases {
+            assert_eq!(p.send_refusal(phase, &channel.0), expected);
+            let mapped = match expected {
+                None => Ok(()),
+                Some(SendRefusal::UnknownPayload) => {
+                    Err(PayloadSendError::UnknownPayload(channel.clone()))
+                }
+                Some(SendRefusal::WrongProtocol) => {
+                    Err(PayloadSendError::WrongProtocol(channel.clone()))
+                }
+                Some(SendRefusal::WrongDirection) => {
+                    Err(PayloadSendError::WrongDirection(channel.clone()))
+                }
+                Some(SendRefusal::UnsupportedPeer) => {
+                    Err(PayloadSendError::UnsupportedPeer(channel.clone()))
+                }
+            };
+            assert_eq!(p.can_send(phase, channel), mapped);
+        }
     }
 }

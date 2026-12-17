@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientViewClientHost::jumpable_vehicle", "method:prelude::ClientViewClientHost::has_waypoints"]
+why = "Exposes the two client-side contextual bar facts (`LocalPlayer.jumpableVehicle` and `ClientWaypointManager.hasWaypoints`) through the same decision logic the HUD uses."
+migrate = "Additive. Read `ClientHost::jumpable_vehicle()` and `ClientHost::has_waypoints()` on the client; they return `None` and `false` outside a client world."

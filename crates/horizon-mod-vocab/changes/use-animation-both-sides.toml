@@ -1,0 +1,3 @@
+ids = ["hook:use_animation", "method:ItemPart::use_animation"]
+why = "Moves `use_animation` to both sides with a read-only `&dyn Host` (version 2) so `ItemStack::use_animation` can consult `ItemPart::use_animation` on both the server and the client."
+migrate = "Change `ItemPart::use_animation` implementations from `&dyn ClientHost` to `&dyn Host` and rebuild native and wasm mods against hook version 2."

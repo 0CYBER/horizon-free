@@ -100,6 +100,15 @@ pub trait PayloadsClientHost {
         bytes: PayloadBytes,
     ) -> Result<PayloadAccepted, PayloadSendError>;
     /// Side: client.
+    /// Whether this client connection can send on channel `id` now
+    /// (NeoForge's `ICommonPacketListener.hasChannel`): true when `id` is
+    /// declared locally for the current protocol phase and outgoing direction
+    /// and was negotiated with the connected server, so
+    /// [`Self::send_payload_to_server`] will not refuse it as
+    /// `UnsupportedPeer` (byte-size limits and backpressure still apply).
+    /// False with no connection or before negotiation completes.
+    #[access(ClientSetup)]
+    fn has_channel(&self, id: &PayloadId) -> bool;
     /// The negotiated connection type of the connected server: `None` when disconnected or
     /// before configuration negotiation finishes. Never inferred from `minecraft:brand`.
     #[access(ClientSetup)]

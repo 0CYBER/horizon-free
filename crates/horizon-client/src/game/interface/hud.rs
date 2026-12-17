@@ -410,7 +410,7 @@ impl Game<'_> {
             // before any of the affected HUD layers draw.
             let has_experience = !self.creative && !spectator;
             let jumpable_vehicle = !spectator && self.jumpable_mount();
-            let has_waypoints = self.waypoints.has_waypoints();
+            let has_waypoints = self.has_waypoints();
             let experience_recent = self.experience_recent();
             let vanilla_contextual_bar = hud_layout::ContextualBar::next(
                 has_waypoints,

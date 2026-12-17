@@ -24,13 +24,18 @@ pub trait ClientOptionsClientHost {
     /// resolves it from the GUI Scale option and the window size: the option is
     /// a maximum (0 = automatic, not a guarantee), and with the Unicode font
     /// forced an odd result is raised by one. This read returns the scale the
-    /// window applies, never a separate recomputation. The framebuffer size
-    /// stays `native_physical_window_size()`; divide it by this scale, rounding
-    /// up, for the GUI-scaled width and height
-    /// (`Window.getGuiScaledWidth/Height`).
+    /// window applies, never a separate recomputation. Divide
+    /// [`Self::window_size`] by this scale, rounding up, for the GUI-scaled
+    /// width and height (`Window.getGuiScaledWidth/Height`).
     #[access(ClientSetup)]
     fn gui_scale(&self) -> Option<u32>;
     /// Side: client.
+    /// The window's framebuffer size in physical pixels (`Window.getWidth` /
+    /// `getHeight`), independent of GUI scale; none on a server or when no
+    /// window exists. Readable at any time and matches the physical size
+    /// reported by `window_resize`.
+    #[access(ClientSetup)]
+    fn window_size(&self) -> Option<[u32; 2]>;
     /// Camera tilt strength when hurt (`Options.damageTiltStrength`), from 0
     /// (off) to 1 (full vanilla tilt). Read through this call rather than
     /// [`Self::gui_options`], whose wire layout never changes for a new option.
