@@ -1,11 +1,14 @@
 //! Stage the sprites of mod-registered texture atlases (`register_texture_atlases`) into a
-//! client resource generation, as GUI textures under each sprite's `sprite_name`.
+//! client resource generation, as GUI textures under each sprite's `sprite_name`, and run
+//! mod-registered sprite sources (`register_sprite_sources`) for the built-in `minecraft:blocks`
+//! and `minecraft:items` atlases.
 use super::Game;
 use horizon_assets::resource_source::{Resource, ResourceRoot, ResourceSource};
-use horizon_client::atlas_sources::{self, SpriteOrigin};
+use horizon_client::atlas_sources::{self, SpriteOrigin, SpriteSource};
+use horizon_client_render::mod_sprite_sources::{self, SourceResourceReader};
 use mod_api::__private::game::*;
 use mod_api::{Identifier, TextureAtlasRegistration};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Atlases one load accepts, across all mods.
 const MAX_ATLASES: usize = 32;
@@ -22,20 +25,28 @@ pub(in crate::game) fn collect_texture_atlases() -> Vec<TextureAtlasRegistration
     atlases
 }
 
-/// The root with every registered atlas's sprites added as GUI textures: a file sprite as the
-/// texture itself (with its `.mcmeta`), a generated one (`unstitch`, `paletted_permutations`)
-/// encoded once. The runtime block sprites and passive data stay as they were.
+/// The root with every registered atlas's sprites added as GUI textures and any mod-registered
+/// sprite sources in the built-in `minecraft:blocks` and `minecraft:items` atlases applied: a file
+/// sprite as the texture itself (with its `.mcmeta`), a generated one (`unstitch`,
+/// `paletted_permutations`, or a mod's `Pixels`) encoded once, and `Remove` dropping the listed
+/// sprite from the built-in atlas layer. The runtime block sprites and passive data stay as they
+/// were, with added `minecraft:blocks` mod sprites appended so they stitch even when no baked
+/// model names them.
 pub(in crate::game) fn stage_texture_atlases(
     root: ResourceRoot,
     atlases: &[TextureAtlasRegistration],
 ) -> ResourceRoot {
-    if atlases.is_empty() {
+    let has_mod_sources = mod_sprite_sources::has_registered();
+    if atlases.is_empty() && !has_mod_sources {
         return root;
     }
     let source = root.source();
     let mut textures = atlas_sources::list_textures(source);
     textures.sort_unstable();
+    let reader = SourceResourceReader::new(source);
     let mut files = BTreeMap::new();
+    let mut edits = BuiltinEdits::default();
+    let mut blocks = root.runtime_block_sprites().to_vec();
     let mut seen = Vec::new();
     let mut sprites = 0;
     for registration in atlases {
@@ -57,7 +68,7 @@ pub(in crate::game) fn stage_texture_atlases(
             }
         };
         seen.push(atlas.clone());
-        let mut ask = horizon_client_render::mod_sprite_sources::ask(atlas);
+        let mut ask = mod_sprite_sources::ask_with_resources(atlas, &reader);
         for (id, origin) in atlas_sources::list(&sources, &textures, &mut ask) {
             if sprites == MAX_SPRITES {
                 log::warn!("Horizon: texture atlas {atlas}: sprites past {MAX_SPRITES} skipped");
@@ -78,8 +89,186 @@ pub(in crate::game) fn stage_texture_atlases(
             }
         }
     }
-    let blocks = root.runtime_block_sprites().to_vec();
-    root.with_runtime_textures(files, blocks)
+    if has_mod_sources {
+        stage_builtin_atlases(
+            source,
+            &textures,
+            &reader,
+            &mut edits,
+            &mut blocks,
+            &mut sprites,
+        );
+    }
+    if !edits.diverged {
+        files.extend(edits.items_files);
+        return root.with_runtime_texture_changes(files, &edits.removed_items, blocks);
+    }
+    let mut block_files = files.clone();
+    block_files.extend(edits.blocks_files);
+    files.extend(edits.items_files);
+    let block_view =
+        root.clone()
+            .with_runtime_texture_changes(block_files, &edits.removed_blocks, blocks.clone());
+    root.with_runtime_texture_changes(files, &edits.removed_items, blocks)
+        .with_block_source(block_view.source().clone())
+}
+
+#[derive(Default)]
+struct BuiltinEdits {
+    blocks_files: BTreeMap<String, Resource>,
+    items_files: BTreeMap<String, Resource>,
+    removed_blocks: BTreeSet<String>,
+    removed_items: BTreeSet<String>,
+    diverged: bool,
+}
+
+/// Run mod-registered sprite sources listed in the built-in `minecraft:blocks` and
+/// `minecraft:items` atlas definitions, staging their added/replaced sprites and removing sprites
+/// dropped by `SpriteSourceOutput::Remove`.
+fn stage_builtin_atlases(
+    source: &ResourceSource,
+    textures: &[String],
+    reader: &SourceResourceReader<'_>,
+    edits: &mut BuiltinEdits,
+    blocks: &mut Vec<String>,
+    sprites: &mut usize,
+) {
+    struct BuiltinPass {
+        atlas: Identifier,
+        file: String,
+        text: String,
+        is_blocks: bool,
+        baseline: BTreeMap<String, SpriteOrigin>,
+        resolved: Option<BTreeMap<String, SpriteOrigin>>,
+    }
+
+    let mut passes = Vec::new();
+
+    for (atlas_name, is_blocks) in [("minecraft:blocks", true), ("minecraft:items", false)] {
+        let Ok(atlas) = Identifier::parse(atlas_name) else {
+            continue;
+        };
+        let file = definition_file(&atlas);
+        let Ok(text) = source.read_to_string(&file) else {
+            continue;
+        };
+        let sources = match atlas_sources::decode(&text) {
+            Ok(sources) => sources,
+            Err(error) => {
+                log::warn!("Horizon: built-in atlas {atlas} skipped mod sources: {file}: {error}");
+                continue;
+            }
+        };
+        let has_registered = sources
+            .iter()
+            .any(|entry| matches!(entry, SpriteSource::Registered { .. }));
+        let baseline = atlas_sources::list(&sources, textures, &mut atlas_sources::unasked);
+        let resolved = has_registered.then(|| {
+            let mut ask = mod_sprite_sources::ask_with_resources(&atlas, reader);
+            atlas_sources::list(&sources, textures, &mut ask)
+        });
+        passes.push(BuiltinPass {
+            atlas,
+            file,
+            text,
+            is_blocks,
+            baseline,
+            resolved,
+        });
+    }
+
+    for pass in &passes {
+        let Some(resolved) = &pass.resolved else {
+            continue;
+        };
+        let other = passes
+            .iter()
+            .find(|p| p.is_blocks != pass.is_blocks)
+            .map(|p| p.resolved.as_ref().unwrap_or(&p.baseline));
+        let mut removed_ids = Vec::new();
+        for id in pass.baseline.keys() {
+            if !resolved.contains_key(id) {
+                removed_ids.push(id.as_str());
+                let path = atlas_sources::texture_resource(id, "textures");
+                if pass.is_blocks {
+                    blocks.retain(|entry| entry != id);
+                }
+                let shared = other.is_some_and(|sprites| sprites.contains_key(id));
+                if shared {
+                    edits.diverged = true;
+                }
+                if pass.is_blocks || !shared {
+                    edits.removed_blocks.insert(format!("{path}.mcmeta"));
+                    edits.removed_blocks.insert(path.clone());
+                }
+                if !pass.is_blocks || !shared {
+                    edits.removed_items.insert(format!("{path}.mcmeta"));
+                    edits.removed_items.insert(path);
+                }
+            }
+        }
+        if !removed_ids.is_empty()
+            && let Some(filtered_def) = append_atlas_filters(&pass.text, &removed_ids)
+        {
+            let resource = Resource::bytes(filtered_def);
+            edits.blocks_files.insert(pass.file.clone(), resource.clone());
+            edits.items_files.insert(pass.file.clone(), resource);
+        }
+        for (id, origin) in resolved {
+            let changed = match pass.baseline.get(id) {
+                Some(before) => before != origin,
+                None => true,
+            };
+            if !changed {
+                continue;
+            }
+            if *sprites == MAX_SPRITES {
+                log::warn!(
+                    "Horizon: texture atlas {}: sprites past {MAX_SPRITES} skipped",
+                    pass.atlas
+                );
+                break;
+            }
+            let path = atlas_sources::texture_resource(id, "textures");
+            let mcmeta_path = format!("{path}.mcmeta");
+            let mut staged = BTreeMap::new();
+            if stage_sprite(source, origin, &path, &mut staged) {
+                let has_mcmeta = staged.contains_key(&mcmeta_path);
+                let shared = other.is_some_and(|sprites| sprites.contains_key(id));
+                if shared {
+                    edits.diverged = true;
+                    let (target_files, target_removed) = if pass.is_blocks {
+                        (&mut edits.blocks_files, &mut edits.removed_blocks)
+                    } else {
+                        (&mut edits.items_files, &mut edits.removed_items)
+                    };
+                    target_files.remove(&mcmeta_path);
+                    target_files.extend(staged);
+                    if !has_mcmeta {
+                        target_removed.insert(mcmeta_path);
+                    }
+                } else {
+                    edits.blocks_files.remove(&mcmeta_path);
+                    edits.items_files.remove(&mcmeta_path);
+                    edits.blocks_files.extend(staged.clone());
+                    edits.items_files.extend(staged);
+                    if !has_mcmeta {
+                        edits.removed_blocks.insert(mcmeta_path.clone());
+                        edits.removed_items.insert(mcmeta_path);
+                    }
+                }
+                if pass.is_blocks && !blocks.iter().any(|entry| entry == id) {
+                    blocks.push(id.clone());
+                }
+                *sprites += 1;
+            } else {
+                log::warn!(
+                    "Horizon: texture atlas {}: sprite {id} could not be loaded",
+                    pass.atlas
+                );
+            }
+        }
+    }
 }
 
 fn admit(registration: &TextureAtlasRegistration, seen: &[Identifier]) -> Result<(), &'static str> {
@@ -102,23 +291,56 @@ fn definition_file(id: &Identifier) -> String {
     format!("assets/{}/atlases/{}.json", id.namespace(), id.path())
 }
 
+/// Append exact `minecraft:filter` entries for `removed_ids` to an atlas definition JSON so
+/// downstream loaders that re-list the definition with `unasked` (HUD `atlas_sprites`,
+/// `glint_atlas`, `model_reducing`) do not regenerate removed `paletted_permutations` or
+/// `unstitch` sprites.
+fn append_atlas_filters(definition_json: &str, removed_ids: &[&str]) -> Option<Vec<u8>> {
+    let mut json: serde_json::Value = serde_json::from_str(definition_json).ok()?;
+    let sources = json.get_mut("sources")?.as_array_mut()?;
+    for id in removed_ids {
+        let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+        sources.push(serde_json::json!({
+            "type": "minecraft:filter",
+            "pattern": {
+                "namespace": format!("^{}$", escape_pattern(ns)),
+                "path": format!("^{}$", escape_pattern(path)),
+            }
+        }));
+    }
+    serde_json::to_vec(&json).ok()
+}
+
+fn escape_pattern(literal: &str) -> String {
+    let mut out = String::with_capacity(literal.len());
+    for c in literal.chars() {
+        if matches!(
+            c,
+            '.' | '^' | '$' | '*' | '+' | '?' | '[' | ']' | '|' | '\\' | '(' | ')' | '{' | '}'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn stage_sprite(
     source: &ResourceSource,
     origin: &SpriteOrigin,
     path: &str,
     files: &mut BTreeMap<String, Resource>,
 ) -> bool {
+    let mcmeta_dest = format!("{path}.mcmeta");
     if let SpriteOrigin::File(texture) = origin {
         let file = atlas_sources::texture_resource(texture, "textures");
         if !source.contains(&file) {
             return false;
         }
+        files.remove(&mcmeta_dest);
         let mcmeta = format!("{file}.mcmeta");
         if source.contains(&mcmeta) {
-            files.insert(
-                format!("{path}.mcmeta"),
-                Resource::file(source.clone(), mcmeta),
-            );
+            files.insert(mcmeta_dest, Resource::file(source.clone(), mcmeta));
         }
         files.insert(path.to_owned(), Resource::file(source.clone(), file));
         return true;
@@ -130,6 +352,7 @@ fn stage_sprite(
     let Some(png) = atlas_sources::generate(origin, &load).and_then(encode) else {
         return false;
     };
+    files.remove(&mcmeta_dest);
     files.insert(path.to_owned(), Resource::bytes(png));
     true
 }
@@ -565,6 +788,558 @@ mod tests {
             let unanswered = stage(40);
             assert!(!unanswered.source().contains(&checker));
             assert!(unanswered.source().contains(&star) && unanswered.source().contains(&heart));
+        });
+    }
+
+    struct BuiltinAtlasReaderMod;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for BuiltinAtlasReaderMod {
+        fn register_sprite_sources(
+            &self,
+            _: &mod_api::RegistrationContext,
+            event: &mut mod_api::RegisterSpriteSourcesEvent<'_>,
+        ) {
+            event.sources.push("builtin_mod:from_reader".into());
+        }
+
+        fn sprite_source_read(
+            &self,
+            _: &mod_api::RegistrationContext,
+            event: &mut mod_api::SpriteSourceReadEvent<'_>,
+        ) {
+            if event.source != "builtin_mod:from_reader" {
+                return;
+            }
+            let shade = event
+                .resources
+                .read(&Identifier::parse("builtin_mod:custom/shade.bin").unwrap())
+                .and_then(|bytes| bytes.first().copied())
+                .unwrap_or(0);
+            let stack_len = event
+                .resources
+                .read_stack(&Identifier::parse("builtin_mod:custom/shade.bin").unwrap())
+                .len() as u8;
+            if event.atlas.to_string() == "minecraft:blocks" {
+                event.output.push(mod_api::SpriteSourceOutput::Pixels {
+                    sprite: Identifier::parse("builtin_mod:block/generated").unwrap(),
+                    width: 1,
+                    height: 1,
+                    rgba: vec![shade, stack_len, 0, 255],
+                });
+                event.output.push(mod_api::SpriteSourceOutput::Remove {
+                    sprite: Identifier::parse("builtin_mod:block/dropped").unwrap(),
+                });
+            } else if event.atlas.to_string() == "minecraft:items" {
+                let listed = event.resources.list("textures/item/", ".png");
+                if listed
+                    .contains(&Identifier::parse("builtin_mod:textures/item/base.png").unwrap())
+                {
+                    event.output.push(mod_api::SpriteSourceOutput::Texture {
+                        sprite: Identifier::parse("builtin_mod:item/aliased").unwrap(),
+                        texture: Identifier::parse("builtin_mod:item/base").unwrap(),
+                    });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn builtin_blocks_and_items_atlases_run_mod_sprite_sources_with_scoped_reader() {
+        let blocks_def = r#"{"sources":[
+            {"type":"directory","source":"block","prefix":"block/"},
+            {"type":"builtin_mod:from_reader"}
+        ]}"#;
+        let items_def = r#"{"sources":[
+            {"type":"directory","source":"item","prefix":"item/"},
+            {"type":"builtin_mod:from_reader"}
+        ]}"#;
+        let base_item = fixture_png(2, 2, 123);
+        let base_layer = ResourceSource::indexed(BTreeMap::from([
+            (
+                "assets/builtin_mod/custom/shade.bin".into(),
+                Resource::bytes(vec![11]),
+            ),
+            (
+                "assets/builtin_mod/textures/block/dropped.png".into(),
+                Resource::bytes(fixture_png(2, 2, 5)),
+            ),
+            (
+                "assets/builtin_mod/textures/item/base.png".into(),
+                Resource::bytes(base_item.clone()),
+            ),
+        ]));
+        let layered = ResourceSource::layered(
+            BTreeMap::from([
+                (
+                    "assets/minecraft/atlases/blocks.json".into(),
+                    Resource::bytes(blocks_def.as_bytes().to_vec()),
+                ),
+                (
+                    "assets/minecraft/atlases/items.json".into(),
+                    Resource::bytes(items_def.as_bytes().to_vec()),
+                ),
+                (
+                    "assets/builtin_mod/custom/shade.bin".into(),
+                    Resource::bytes(vec![77]),
+                ),
+                (
+                    "assets/builtin_mod/textures/block/dropped.png".into(),
+                    Resource::file(
+                        base_layer.clone(),
+                        "assets/builtin_mod/textures/block/dropped.png".into(),
+                    ),
+                ),
+                (
+                    "assets/builtin_mod/textures/item/base.png".into(),
+                    Resource::file(
+                        base_layer.clone(),
+                        "assets/builtin_mod/textures/item/base.png".into(),
+                    ),
+                ),
+            ]),
+            base_layer,
+        );
+        let input = ResourceRoot::new("prepared".into(), "cache".into(), layered);
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "builtin_mod",
+            Box::new(BuiltinAtlasReaderMod),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            let mut types = Vec::new();
+            Game::native_register_sprite_sources(&mod_api::RegistrationContext::new(), &mut types);
+            horizon_client_render::mod_sprite_sources::register(types);
+
+            let staged = stage_texture_atlases(input, &[]);
+            let gen_bytes = staged
+                .source()
+                .read("assets/builtin_mod/textures/block/generated.png")
+                .expect("blocks atlas generated sprite staged");
+            assert_eq!(
+                horizon_client::hud::decode_bytes(&gen_bytes).unwrap(),
+                (1, 1, vec![77, 2, 0, 255]),
+                "reader saw winning byte 77 and 2-layer stack"
+            );
+            assert!(
+                staged
+                    .runtime_block_sprites()
+                    .iter()
+                    .any(|id| id == "builtin_mod:block/generated"),
+                "blocks atlas sprite is stitched into runtime_block_sprites"
+            );
+            assert!(
+                !staged
+                    .source()
+                    .contains("assets/builtin_mod/textures/block/dropped.png"),
+                "SpriteSourceOutput::Remove dropped the listed block sprite"
+            );
+            assert_eq!(
+                staged
+                    .source()
+                    .read("assets/builtin_mod/textures/item/aliased.png")
+                    .expect("items atlas aliased sprite staged"),
+                base_item
+            );
+            assert!(
+                !staged
+                    .runtime_block_sprites()
+                    .iter()
+                    .any(|id| id == "builtin_mod:item/aliased"),
+                "items atlas sprite does not pollute runtime_block_sprites"
+            );
+        });
+    }
+
+    #[test]
+    fn builtin_remove_keeps_shared_item_texture_and_replace_clears_old_mcmeta() {
+        struct ReplaceAndRemoveMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for ReplaceAndRemoveMod {
+            fn register_sprite_sources(
+                &self,
+                _: &mod_api::RegistrationContext,
+                event: &mut mod_api::RegisterSpriteSourcesEvent<'_>,
+            ) {
+                event.sources.push("shared_mod:edit".into());
+            }
+            fn sprite_source_read(
+                &self,
+                _: &mod_api::RegistrationContext,
+                event: &mut mod_api::SpriteSourceReadEvent<'_>,
+            ) {
+                if event.source != "shared_mod:edit" {
+                    return;
+                }
+                if event.atlas.to_string() == "minecraft:blocks" {
+                    // Remove a sprite that `minecraft:items` still lists, and replace an animated
+                    // sprite with a generated `Pixels` image (no `.mcmeta`).
+                    event.output.push(mod_api::SpriteSourceOutput::Remove {
+                        sprite: Identifier::parse("shared_mod:shared").unwrap(),
+                    });
+                    event.output.push(mod_api::SpriteSourceOutput::Pixels {
+                        sprite: Identifier::parse("shared_mod:animated").unwrap(),
+                        width: 1,
+                        height: 1,
+                        rgba: vec![10, 20, 30, 255],
+                    });
+                }
+            }
+        }
+
+        let png = encode((1, 1, vec![200, 100, 50, 255])).unwrap();
+        let blocks_def = r#"{"sources":[
+            {"type":"single","resource":"shared_mod:shared"},
+            {"type":"single","resource":"shared_mod:animated"},
+            {"type":"shared_mod:edit"}
+        ]}"#;
+        let items_def = r#"{"sources":[
+            {"type":"single","resource":"shared_mod:shared"}
+        ]}"#;
+        let base = ResourceSource::indexed(BTreeMap::from([
+            (
+                "assets/minecraft/atlases/blocks.json".into(),
+                Resource::bytes(blocks_def.as_bytes().to_vec()),
+            ),
+            (
+                "assets/minecraft/atlases/items.json".into(),
+                Resource::bytes(items_def.as_bytes().to_vec()),
+            ),
+            (
+                "assets/shared_mod/textures/shared.png".into(),
+                Resource::bytes(png.clone()),
+            ),
+            (
+                "assets/shared_mod/textures/animated.png".into(),
+                Resource::bytes(png.clone()),
+            ),
+            (
+                "assets/shared_mod/textures/animated.png.mcmeta".into(),
+                Resource::bytes(br#"{"animation":{"frametime":2}}"#.to_vec()),
+            ),
+        ]));
+        let input = ResourceRoot::new("prepared".into(), "cache".into(), base);
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "shared_mod",
+            Box::new(ReplaceAndRemoveMod),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            let mut types = Vec::new();
+            Game::native_register_sprite_sources(&mod_api::RegistrationContext::new(), &mut types);
+            horizon_client_render::mod_sprite_sources::register(types);
+
+            let staged = stage_texture_atlases(input, &[]);
+            assert!(
+                staged
+                    .source()
+                    .contains("assets/shared_mod/textures/shared.png"),
+                "texture still listed by minecraft:items must not be hidden when minecraft:blocks removes it"
+            );
+            assert!(
+                !staged
+                    .source()
+                    .contains("assets/shared_mod/textures/animated.png.mcmeta"),
+                "old .mcmeta must be removed when a generated Pixels sprite replaces an animated texture"
+            );
+            let mut blocks = horizon_client_render::sprites::Sprites::with_disk_cache(&staged);
+            assert!(blocks.try_insert("shared_mod:shared").is_err());
+            assert_eq!(
+                staged
+                    .source()
+                    .read("assets/shared_mod/textures/shared.png")
+                    .unwrap(),
+                png
+            );
+            let replaced = staged
+                .source()
+                .read("assets/shared_mod/textures/animated.png")
+                .unwrap();
+            assert_eq!(
+                horizon_client::hud::decode_bytes(&replaced).unwrap(),
+                (1, 1, vec![10, 20, 30, 255])
+            );
+        });
+    }
+
+    #[test]
+    fn builtin_shared_sprite_edits_and_item_removals_stay_isolated_per_atlas() {
+        struct SplitSharedMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for SplitSharedMod {
+            fn register_sprite_sources(
+                &self,
+                _: &mod_api::RegistrationContext,
+                event: &mut mod_api::RegisterSpriteSourcesEvent<'_>,
+            ) {
+                event.sources.push("split_mod:edit".into());
+            }
+            fn sprite_source_read(
+                &self,
+                _: &mod_api::RegistrationContext,
+                event: &mut mod_api::SpriteSourceReadEvent<'_>,
+            ) {
+                if event.source != "split_mod:edit" {
+                    return;
+                }
+                match event.atlas.to_string().as_str() {
+                    "minecraft:blocks" => {
+                        event.output.push(mod_api::SpriteSourceOutput::Pixels {
+                            sprite: Identifier::parse("split_mod:divergent").unwrap(),
+                            width: 1,
+                            height: 1,
+                            rgba: vec![255, 0, 0, 255],
+                        });
+                        event.output.push(mod_api::SpriteSourceOutput::Pixels {
+                            sprite: Identifier::parse("split_mod:shared_anim").unwrap(),
+                            width: 1,
+                            height: 1,
+                            rgba: vec![0, 255, 0, 255],
+                        });
+                    }
+                    "minecraft:items" => {
+                        event.output.push(mod_api::SpriteSourceOutput::Remove {
+                            sprite: Identifier::parse("split_mod:item_removed").unwrap(),
+                        });
+                        event.output.push(mod_api::SpriteSourceOutput::Pixels {
+                            sprite: Identifier::parse("split_mod:divergent").unwrap(),
+                            width: 1,
+                            height: 1,
+                            rgba: vec![0, 0, 255, 255],
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let orig = encode((1, 1, vec![90, 90, 90, 255])).unwrap();
+        let blocks_def = r#"{"sources":[
+            {"type":"single","resource":"split_mod:item_removed"},
+            {"type":"single","resource":"split_mod:divergent"},
+            {"type":"single","resource":"split_mod:shared_anim"},
+            {"type":"split_mod:edit"}
+        ]}"#;
+        let items_def = r#"{"sources":[
+            {"type":"single","resource":"split_mod:item_removed"},
+            {"type":"single","resource":"split_mod:divergent"},
+            {"type":"single","resource":"split_mod:shared_anim"},
+            {"type":"split_mod:edit"}
+        ]}"#;
+        let base = ResourceSource::indexed(BTreeMap::from([
+            (
+                "assets/minecraft/atlases/blocks.json".into(),
+                Resource::bytes(blocks_def.as_bytes().to_vec()),
+            ),
+            (
+                "assets/minecraft/atlases/items.json".into(),
+                Resource::bytes(items_def.as_bytes().to_vec()),
+            ),
+            (
+                "assets/split_mod/textures/item_removed.png".into(),
+                Resource::bytes(orig.clone()),
+            ),
+            (
+                "assets/split_mod/textures/divergent.png".into(),
+                Resource::bytes(orig.clone()),
+            ),
+            (
+                "assets/split_mod/textures/shared_anim.png".into(),
+                Resource::bytes(orig.clone()),
+            ),
+            (
+                "assets/split_mod/textures/shared_anim.png.mcmeta".into(),
+                Resource::bytes(br#"{"animation":{"frametime":2}}"#.to_vec()),
+            ),
+        ]));
+        let input = ResourceRoot::new("prepared".into(), "cache".into(), base);
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "split_mod",
+            Box::new(SplitSharedMod),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            let mut types = Vec::new();
+            Game::native_register_sprite_sources(&mod_api::RegistrationContext::new(), &mut types);
+            horizon_client_render::mod_sprite_sources::register(types);
+
+            let staged = stage_texture_atlases(input, &[]);
+            // Items-side Remove hides the sprite from items (root.source), while blocks keeps it.
+            assert!(
+                !staged
+                    .source()
+                    .contains("assets/split_mod/textures/item_removed.png")
+            );
+            let mut blocks = horizon_client_render::sprites::Sprites::with_disk_cache(&staged);
+            assert!(blocks.try_insert("split_mod:item_removed").is_ok());
+
+            // Divergent replacements stay per-atlas.
+            assert_eq!(
+                horizon_client::hud::decode_bytes(
+                    &staged
+                        .block_source()
+                        .read("assets/split_mod/textures/divergent.png")
+                        .unwrap()
+                )
+                .unwrap(),
+                (1, 1, vec![255, 0, 0, 255])
+            );
+            assert_eq!(
+                horizon_client::hud::decode_bytes(
+                    &staged
+                        .source()
+                        .read("assets/split_mod/textures/divergent.png")
+                        .unwrap()
+                )
+                .unwrap(),
+                (1, 1, vec![0, 0, 255, 255])
+            );
+
+            // Blocks-side Pixels replacement of a shared animated sprite replaces and drops
+            // `.mcmeta` only in block_source; items retains the original PNG and `.mcmeta`.
+            assert!(
+                !staged
+                    .block_source()
+                    .contains("assets/split_mod/textures/shared_anim.png.mcmeta")
+            );
+            assert_eq!(
+                horizon_client::hud::decode_bytes(
+                    &staged
+                        .block_source()
+                        .read("assets/split_mod/textures/shared_anim.png")
+                        .unwrap()
+                )
+                .unwrap(),
+                (1, 1, vec![0, 255, 0, 255])
+            );
+            assert!(
+                staged
+                    .source()
+                    .contains("assets/split_mod/textures/shared_anim.png.mcmeta")
+            );
+            assert_eq!(
+                staged
+                    .source()
+                    .read("assets/split_mod/textures/shared_anim.png")
+                    .unwrap(),
+                orig
+            );
+        });
+    }
+
+    #[test]
+    fn builtin_removed_generated_sprites_are_filtered_from_atlas_definition() {
+        struct RemoveGeneratedMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for RemoveGeneratedMod {
+            fn register_sprite_sources(
+                &self,
+                _: &mod_api::RegistrationContext,
+                event: &mut mod_api::RegisterSpriteSourcesEvent<'_>,
+            ) {
+                event.sources.push("gen_remove:strip".into());
+            }
+            fn sprite_source_read(
+                &self,
+                _: &mod_api::RegistrationContext,
+                event: &mut mod_api::SpriteSourceReadEvent<'_>,
+            ) {
+                if event.source != "gen_remove:strip"
+                    || event.atlas.to_string() != "minecraft:items"
+                {
+                    return;
+                }
+                event.output.push(mod_api::SpriteSourceOutput::Remove {
+                    sprite: Identifier::parse("minecraft:item/trim_gold").unwrap(),
+                });
+                event.output.push(mod_api::SpriteSourceOutput::Remove {
+                    sprite: Identifier::parse("minecraft:item/slice_a").unwrap(),
+                });
+            }
+        }
+
+        let px = encode((2, 2, vec![255; 16])).unwrap();
+        let items_def = r#"{"sources":[
+            {
+                "type": "paletted_permutations",
+                "textures": ["item/trim"],
+                "palette_key": "trims/color_palettes/trim_palette",
+                "permutations": {
+                    "gold": "trims/color_palettes/gold",
+                    "iron": "trims/color_palettes/iron"
+                }
+            },
+            {
+                "type": "unstitch",
+                "resource": "item/sheet",
+                "divisor_x": 2,
+                "divisor_y": 2,
+                "regions": [
+                    {"sprite": "item/slice_a", "x": 0, "y": 0, "width": 1, "height": 1},
+                    {"sprite": "item/slice_b", "x": 1, "y": 0, "width": 1, "height": 1}
+                ]
+            },
+            {"type": "gen_remove:strip"}
+        ]}"#;
+        let base = ResourceSource::indexed(BTreeMap::from([
+            (
+                "assets/minecraft/atlases/items.json".into(),
+                Resource::bytes(items_def.as_bytes().to_vec()),
+            ),
+            (
+                "assets/minecraft/textures/item/trim.png".into(),
+                Resource::bytes(px.clone()),
+            ),
+            (
+                "assets/minecraft/textures/item/sheet.png".into(),
+                Resource::bytes(px.clone()),
+            ),
+            (
+                "assets/minecraft/textures/trims/color_palettes/trim_palette.png".into(),
+                Resource::bytes(px.clone()),
+            ),
+            (
+                "assets/minecraft/textures/trims/color_palettes/gold.png".into(),
+                Resource::bytes(px.clone()),
+            ),
+            (
+                "assets/minecraft/textures/trims/color_palettes/iron.png".into(),
+                Resource::bytes(px),
+            ),
+        ]));
+        let input = ResourceRoot::new("prepared".into(), "cache".into(), base);
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "gen_remove",
+            Box::new(RemoveGeneratedMod),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            let mut types = Vec::new();
+            Game::native_register_sprite_sources(&mod_api::RegistrationContext::new(), &mut types);
+            horizon_client_render::mod_sprite_sources::register(types);
+
+            let staged = stage_texture_atlases(input, &[]);
+            let atlases = atlas_sources::atlases(staged.source());
+            let items_sources = atlases.get("minecraft:items").expect("items atlas");
+            let mut textures = atlas_sources::list_textures(staged.source());
+            textures.sort_unstable();
+            let listed =
+                atlas_sources::list(items_sources, &textures, &mut atlas_sources::unasked);
+            assert!(
+                !listed.contains_key("minecraft:item/trim_gold"),
+                "removed paletted_permutations sprite must not be regenerated on unasked re-list"
+            );
+            assert!(
+                !listed.contains_key("minecraft:item/slice_a"),
+                "removed unstitch sprite must not be regenerated on unasked re-list"
+            );
+            assert!(
+                listed.contains_key("minecraft:item/trim_iron"),
+                "unremoved paletted_permutations sibling must remain listed"
+            );
+            assert!(
+                listed.contains_key("minecraft:item/slice_b"),
+                "unremoved unstitch sibling must remain listed"
+            );
         });
     }
 }

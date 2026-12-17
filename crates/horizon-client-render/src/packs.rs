@@ -1188,8 +1188,14 @@ pub fn resources(
         })
         .map(|name| (name.clone(), Resource::file(base.clone(), name)))
         .collect();
+    let mut unmerged = BTreeMap::new();
     for (name, (_, (_, source, inner))) in files {
-        index.insert(name, Resource::file(source, inner));
+        let resource = Resource::file(source, inner);
+        if merged.contains_key(&name) {
+            unmerged.insert(name, resource);
+        } else {
+            index.insert(name, resource);
+        }
     }
     for (name, bytes) in merged {
         index.insert(name, Resource::bytes(bytes));
@@ -1200,10 +1206,21 @@ pub fn resources(
     if let Some(bytes) = merged_pack_mcmeta(&base, packs) {
         index.insert("pack.mcmeta".into(), Resource::bytes(bytes));
     }
+    let blocks_underlay: BTreeSet<String> = index
+        .keys()
+        .filter(|name| filters.iter().any(|filter| filter.blocks(name)))
+        .cloned()
+        .collect();
     // The overlay remembers the layer it resolved over: what a file a pack
     // replaces shadows (the atlas falls back to it when a pack texture cannot
     // be decoded, #15523).
-    Ok(ResourceSource::layered_stack(index, shadowed, base))
+    Ok(ResourceSource::layered_with_raw_top(
+        index,
+        shadowed,
+        unmerged,
+        blocks_underlay,
+        base,
+    ))
 }
 
 /// The merged source's `pack.mcmeta`: the topmost readable pack document
