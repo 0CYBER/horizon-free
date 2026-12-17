@@ -141,6 +141,45 @@ fn a_hold_ended_by_a_trip_elsewhere_hears_the_client_again() {
 
 #[test]
 #[ignore = "daily"]
+fn a_lit_command_destination_finishes_the_staged_credits_return() {
+    use horizon_protocol::packets::play::Clientbound as C;
+    let mut resources = None;
+    let (mut game, rx) = server(&mut resources);
+    let far = [FAR, 150.0, FAR];
+    game.lan.as_mut().unwrap().hub.begin_credits_respawn(0, far);
+    game.hold_for_chunks(CONN, Vec3::new(FAR, 150.0, FAR));
+    game.tick_server_travel();
+    assert!(game.on_server_trip(CONN));
+    let at = [2.5, 108.0, 3.5];
+    game.as_guest(CONN, |g| {
+        g.teleport_to(crate::game::commands::Target::Player, at, None, false, false)
+    })
+    .unwrap();
+    game.tick_server_travel();
+    assert!(!game.on_server_trip(CONN));
+    let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+    assert!(!guest.credits_pending && !guest.landing);
+    assert_eq!(guest.position, at);
+    let mut packets = rx.try_iter().filter_map(|out| {
+        let Out::Packet(body) = out else {
+            return None;
+        };
+        let mut r = horizon_protocol::buf::Reader::new(&body);
+        match C::decode(r.varint().unwrap(), r.rest()).ok()? {
+            p @ (C::Respawn(_) | C::PlayerPosition(_)) => Some(p),
+            _ => None,
+        }
+    });
+    assert!(matches!(packets.next(), Some(C::Respawn(p)) if p.keep == 1));
+    let Some(C::PlayerPosition(p)) = packets.next() else {
+        panic!("the respawn must position the player");
+    };
+    assert_eq!((p.position, p.relatives), (at, 0));
+    assert!(packets.next().is_none());
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_hold_places_the_player_once_the_chunks_are_lit() {
     let mut resources = None;
     let (mut game, _rx) = server(&mut resources);

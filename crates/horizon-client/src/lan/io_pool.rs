@@ -7,6 +7,8 @@
 //! connection stays on one thread, so its bytes keep their order. The
 //! integrated server's own player, over an in-memory pipe, is served the same
 //! way: the pipe tells the thread when bytes arrive.
+#[cfg(feature = "wire-fixture")]
+mod fixture;
 use super::Body;
 use horizon_protocol::connection::{ConnReader, ConnWriter, Pipe, Socket};
 use mio::{Events, Interest, Poll, Registry, Token, Waker};
@@ -41,6 +43,10 @@ const WAKER: Token = Token(usize::MAX);
 
 /// The play state's side of a connection (conn.rs's `PlayConn`).
 pub(super) trait Session: Send {
+    #[cfg(feature = "wire-fixture")]
+    fn fixture_ordinal(&self) -> Option<u64> {
+        None
+    }
     /// A packet arrived.
     fn packet(&mut self, id: i32, payload: Vec<u8>) -> Verdict;
     /// Retry an already-decoded packet deferred by ingress backpressure.
@@ -629,6 +635,8 @@ fn read_error(e: std::io::Error) -> String {
 
 /// A connection on its thread.
 struct Conn {
+    #[cfg(feature = "wire-fixture")]
+    recorder: Option<fixture::Recorder>,
     io: Io,
     reader: ConnReader,
     writer: ConnWriter,
@@ -700,6 +708,8 @@ impl Conn {
             }
         };
         Ok(Self {
+            #[cfg(feature = "wire-fixture")]
+            recorder: fixture::Recorder::start(&io, &a.writer, a.session.as_ref()),
             io,
             reader: a.reader,
             writer: a.writer,
@@ -778,6 +788,12 @@ impl Conn {
                     self.last_read = now;
                     packets += 1;
                     if !self.left {
+                        #[cfg(feature = "wire-fixture")]
+                        if id == horizon_protocol::ids::play::serverbound::CLIENT_TICK_END
+                            && let Some(log) = &mut self.recorder
+                        {
+                            log.tick += 1;
+                        }
                         match self.session.packet(id, payload) {
                             Verdict::Go => {}
                             Verdict::Defer => {
@@ -808,6 +824,10 @@ impl Conn {
             }
             match self.reader.read_from(&mut self.io) {
                 Ok(0) => {
+                    #[cfg(feature = "wire-fixture")]
+                    if let Some(log) = &mut self.recorder {
+                        log.eof = self.reader.at_frame_boundary();
+                    }
                     self.end(now, "Disconnected");
                     return false;
                 }
@@ -832,6 +852,8 @@ impl Conn {
     }
 
     fn frame_drain(&mut self, now: Instant, bodies: &mut Vec<Queued>) -> bool {
+        #[cfg(feature = "wire-fixture")]
+        let start = self.out.len();
         let mut tally = (0, 0);
         // Drain by value so each body is freed once it is framed (#18313), while keeping buffer capacity.
         for body in bodies.drain(..) {
@@ -887,6 +909,10 @@ impl Conn {
             }
         }
         self.writer.count_frames(tally.0, tally.1);
+        #[cfg(feature = "wire-fixture")]
+        if let Some(log) = &mut self.recorder {
+            log.frames(&self.out[start..]);
+        }
         true
     }
 
@@ -1065,6 +1091,11 @@ impl Conn {
                 pipe.on_ready(|| {});
                 pipe.shutdown();
             }
+        }
+        #[cfg(feature = "wire-fixture")]
+        if let Some(log) = self.recorder.take() {
+            let ended = self.draining || log.eof;
+            log.stop(ended && self.written == self.out.len() && self.outbox.queued() == 0);
         }
         self.outbox.closed();
         self.left("Disconnected".to_owned());
@@ -1271,6 +1302,44 @@ mod tests {
         let mut bytes = Vec::new();
         let _ = raw.read_to_end(&mut bytes);
         bytes
+    }
+
+    #[cfg(feature = "wire-fixture")]
+    #[test]
+    fn wire_fixture_compares_packet_bodies_independently_of_compression() {
+        let session = |threshold: Option<i32>, changed: bool| {
+            let bytes = wire(threshold, false, || {
+                let mut packets = run_packets(12);
+                if changed {
+                    packets[3][2] ^= 1;
+                }
+                packets.into_iter().map(Body::from).collect()
+            });
+            let dir = tempfile::tempdir().unwrap();
+            let mut recorder = super::fixture::Recorder::open(
+                dir.path().to_owned(),
+                1,
+                threshold.map(|t| t as usize),
+            );
+            recorder.frames(&bytes);
+            recorder.stop(true);
+            std::fs::read_to_string(dir.path().join("1.jsonl")).unwrap()
+        };
+        let plain = session(None, false);
+        assert_eq!(plain, session(Some(64), false));
+        let changed = session(Some(64), true);
+        let entries = |s: &str| {
+            s.lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (entries(&plain), entries(&changed));
+        assert_eq!(a[13]["packets"], 12);
+        assert_eq!(a[13]["complete"], true);
+        assert_eq!(&a[..4], &b[..4]);
+        assert_ne!(a[4]["digest"], b[4]["digest"]);
+        assert_eq!(a[5]["digest"], b[5]["digest"]);
+        assert_ne!(a[5]["hash"], b[5]["hash"]);
     }
 
     /// A run of packets (`Body::Run`), framed packet by packet on the connection, is

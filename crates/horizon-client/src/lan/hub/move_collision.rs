@@ -143,7 +143,7 @@ impl Hub {
             // A launch's path starts where its release found the player: after a teleport the
             // hub has none to follow (the replay judges what is left of the spin).
             g.riptide_launch = None;
-            g.teleport_counter = (g.teleport_counter + 1) & 0x7FFF_FFFF;
+            g.teleport_counter = g.teleport_counter.wrapping_add(1) & 0x7FFF_FFFF;
             let id = g.teleport_counter;
             g.awaiting_teleport = Some((id, g.position));
             use play::relative::{DELTA_X, DELTA_Y, DELTA_Z};

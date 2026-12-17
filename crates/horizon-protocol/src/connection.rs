@@ -478,6 +478,11 @@ impl ConnReader {
         self.memory
     }
 
+    /// No bytes remain from a partial frame when the peer closes.
+    pub fn at_frame_boundary(&self) -> bool {
+        self.start == self.end
+    }
+
     /// Block until a whole packet arrives: (id, payload).
     pub fn recv(&mut self) -> Result<(i32, Vec<u8>)> {
         self.recv_with(false).map(|(id, payload, _)| (id, payload))
@@ -744,6 +749,11 @@ impl Framing {
     }
 }
 impl ConnWriter {
+    /// An offline wire fixture must never process encrypted frames.
+    pub fn encrypted(&self) -> bool {
+        self.encrypt.is_some()
+    }
+
     /// Remove this exact writer, leaving an explicitly disconnected placeholder.
     pub fn take(&mut self) -> Self {
         let placeholder = Self {

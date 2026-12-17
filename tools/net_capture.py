@@ -5,7 +5,12 @@ every packet in both directions as JSON lines (time, direction, state, id,
 name, size and the payload), following the connection state through the
 handshake, login, configuration and play (and back to configuration).
 
-  net_capture.py --listen 25570 --target localhost:25565 --out capture.jsonl
+  net_capture.py proxy --listen 25570 --target localhost:25565 --out capture.jsonl
+
+For isolated synthetic offline sessions use proxy --sealed (127.0.0.1 only,
+stop after the client exits) and `diff --sealed A B [--start T --end U]
+[--mask player_position.teleport]`. This distinct format contains no login
+or serverbound records. Never share captures. See wire_fixture.py.
 
 The packet names come from crates/horizon-protocol/src/ids.rs, which is
 generated from vanilla's packets report. `summary` prints what a capture
@@ -13,6 +18,7 @@ contains, `diff` compares the packet sequences of two captures (for example
 Horizon hosting and a vanilla server serving the same world).
 """
 import argparse
+from contextlib import contextmanager
 import json
 import re
 import socket
@@ -22,6 +28,11 @@ import time
 import zlib
 from collections import Counter
 from pathlib import Path
+
+if __package__:
+    from . import wire_fixture
+else:
+    import wire_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 STATES = ["handshake", "status", "login", "configuration", "play"]
@@ -63,7 +74,9 @@ def read_varint(data, pos):
 class Session:
     """The state both directions of one connection share."""
 
-    def __init__(self, conn_id, out, names, lock, full):
+    def __init__(self, conn_id, out, names, lock, full, fixture=None):
+        self.fixture = fixture
+        self.stream = wire_fixture.Stream(conn_id) if fixture else None
         self.id = conn_id
         self.state = {"clientbound": "handshake", "serverbound": "handshake"}
         self.threshold = -1
@@ -126,6 +139,12 @@ class Session:
     def record(self, direction, packet_id, payload):
         state = self.state[direction]
         name = self.name(direction, packet_id)
+        if self.fixture:
+            if state == 'play':
+                with self.lock:
+                    self.fixture.record(self.stream, direction, name, packet_id, payload)
+            self.transition(direction, name, payload)
+            return
         entry = {
             "conn": self.id,
             "t": round(time.time() - self.start, 4),
@@ -172,6 +191,7 @@ class Pipe(threading.Thread):
     def __init__(self, session, direction, src, dst):
         super().__init__(daemon=True)
         self.session, self.direction, self.src, self.dst = session, direction, src, dst
+        self.clean = False
 
     def run(self):
         buffer = b""
@@ -180,6 +200,7 @@ class Pipe(threading.Thread):
             while True:
                 chunk = self.src.recv(1 << 16)
                 if not chunk:
+                    self.clean = not buffer
                     break
                 buffer += chunk
                 frames = []
@@ -188,6 +209,8 @@ class Pipe(threading.Thread):
                         length, pos = read_varint(buffer, 0)
                     except IndexError:
                         break
+                    if length <= 0:
+                        raise ValueError('invalid frame length')
                     if len(buffer) < pos + length:
                         break
                     frames.append(buffer[:pos + length])
@@ -196,6 +219,8 @@ class Pipe(threading.Thread):
                     if threshold >= 0:
                         size, p = read_varint(body, 0)
                         body = zlib.decompress(body[p:]) if size else body[p:]
+                        if size and size != len(body):
+                            raise ValueError('wrong decompressed size')
                     packet_id, p = read_varint(body, 0)
                     s.record(self.direction, packet_id, body[p:])
                     # The compression threshold applies after its packet, in
@@ -207,7 +232,9 @@ class Pipe(threading.Thread):
                     # State switches must be in effect before the peer can
                     # answer, so forward each frame after recording it.
                     self.dst.sendall(frames.pop())
-        except (OSError, ValueError, zlib.error) as e:
+        except (OSError, ValueError, IndexError, zlib.error) as e:
+            if s.fixture:
+                return
             try:
                 with s.lock:
                     s.out.write(json.dumps({"conn": s.id, "event": "error", "dir": self.direction,
@@ -216,17 +243,28 @@ class Pipe(threading.Thread):
             except (OSError, ValueError):
                 pass
         finally:
-            for sock in (self.src, self.dst):
+            if s.fixture and self.clean:
+                # A clean half-close must not throw away the peer's last frames.
                 try:
-                    sock.shutdown(socket.SHUT_RDWR)
+                    self.dst.shutdown(socket.SHUT_WR)
                 except OSError:
                     pass
-            s.closed.set()
+                if all(p.clean for p in s.pipes):
+                    s.closed.set()
+            else:
+                for sock in (self.src, self.dst):
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                s.closed.set()
 
 
-def serve(listen, target, out_path, full=False, ready=None, stop=None):
+def serve(listen, target, out_path, full=False, ready=None, stop=None, sealed=False, observe=None):
     names = load_names()
     host, port = target.rsplit(":", 1)
+    if sealed and host != '127.0.0.1':
+        raise ValueError('sealed fixtures require a loopback target')
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("127.0.0.1", listen))
@@ -236,7 +274,8 @@ def serve(listen, target, out_path, full=False, ready=None, stop=None):
     conn_id = 0
     sessions = []
     try:
-        with open(out_path, "a") as out:
+        with open(out_path, "x" if sealed else "a") as out:
+            fixture = wire_fixture.Writer(out, observe) if sealed else None
             if ready:
                 ready.set()
             try:
@@ -250,27 +289,63 @@ def serve(listen, target, out_path, full=False, ready=None, stop=None):
                         upstream = socket.create_connection((host, int(port)))
                     except OSError as e:
                         client.close()
+                        if fixture:
+                            fixture.failed = True
+                            continue
                         with lock:
                             out.write(json.dumps({"conn": conn_id, "event": "error",
                                                   "error": f"upstream: {e}"}) + "\n")
                         continue
                     for sock in (client, upstream):
                         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    session = Session(conn_id, out, names, lock, full)
+                    session = Session(conn_id, out, names, lock, full, fixture)
                     pipes = [Pipe(session, "serverbound", client, upstream),
                              Pipe(session, "clientbound", upstream, client)]
                     session.pipes.extend(pipes)
-                    sessions[:] = [s for s in sessions if any(p.is_alive() for p in s.pipes)]
+                    if not fixture:
+                        sessions[:] = [s for s in sessions if any(p.is_alive() for p in s.pipes)]
                     sessions.append(session)
                     for pipe in pipes:
                         pipe.start()
+            except KeyboardInterrupt:
+                if not fixture:
+                    raise
             finally:
                 # Inside the `with`: every pipe must finish (last writes
                 # included) before `out` is closed by leaving the block.
                 for session in sessions:
+                    if fixture and not session.closed.wait(2):
+                        fixture.failed = True
                     session.close()
+            if fixture and not fixture.failed and sessions and all(
+                    all(p.clean and not p.is_alive() for p in s.pipes) for s in sessions):
+                recorded = [s for s in sessions if s.stream.count]
+                if recorded:
+                    for session in recorded:
+                        fixture.write(session.stream.seal())
+                    fixture.write({'connections': len(recorded)})
     finally:
         server.close()
+
+
+@contextmanager
+def sealed_proxy(listen, port, path, observe=None):
+    """Stop only after the scripted clients have exited; wait for the seal."""
+    ready, stop = threading.Event(), threading.Event()
+    thread = threading.Thread(target=serve, args=(listen, f'127.0.0.1:{port}', path),
+                              kwargs=dict(ready=ready, stop=stop, sealed=True, observe=observe))
+    thread.start()
+    try:
+        if not ready.wait(5):
+            raise RuntimeError('fixture proxy failed to start')
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+def load_sealed(path):
+    return wire_fixture.load(path, load_names()['play', 'clientbound'])
 
 
 def start_background(listen, target, out_path, full=False):
@@ -329,18 +404,37 @@ def main():
     p.add_argument("--target", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--full", action="store_true", help="keep every payload in full")
+    p.add_argument("--sealed", action="store_true", help="synthetic loopback fixture v1 (new file)")
     s = sub.add_parser("summary")
     s.add_argument("capture", type=Path)
     d = sub.add_parser("diff")
     d.add_argument("a", type=Path)
     d.add_argument("b", type=Path)
-    d.add_argument("--until", default="player_position")
+    d.add_argument("--until", help="legacy name diff only (default: player_position)")
+    d.add_argument("--sealed", action="store_true", help="require sealed v1 captures; compare all play packets")
+    d.add_argument("--start", type=int, help="first included client tick")
+    d.add_argument("--end", type=int, help="first excluded client tick")
+    d.add_argument("--mask", action="append", default=[], metavar="PACKET.FIELD")
     args = parser.parse_args()
     if args.command == "proxy":
-        serve(args.listen, args.target, args.out, args.full)
+        serve(args.listen, args.target, args.out, args.full, sealed=args.sealed)
     elif args.command == "summary":
         print(summary(load(args.capture)))
+    elif args.sealed:
+        if args.until:
+            parser.error('--until cannot truncate a sealed diff')
+        try:
+            difference = wire_fixture.compare(load_sealed(args.a), load_sealed(args.b),
+                                              args.start or 0, args.end, args.mask)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        if difference:
+            sys.exit(difference)
+        print('identical clientbound play sequence')
     else:
+        if args.mask or args.start is not None or args.end is not None:
+            parser.error('tick windows and field masks require --sealed')
+        args.until = args.until or 'player_position'
         import difflib
         a, b = load(args.a), load(args.b)
         sa = sequence(a, play_sessions(a)[0], until=args.until)

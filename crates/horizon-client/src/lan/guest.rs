@@ -415,6 +415,9 @@ pub struct Guest {
     /// the moves it sent from the old level are ignored, as they would be
     /// while it had a teleport to accept.
     pub landing: bool,
+    /// The destination is loading but the credits player still has the old
+    /// client level. Send its Respawn only once the final point is known.
+    pub credits_pending: bool,
     /// `landing` was set by a `tp` hold waiting for chunks (`Game::hold_for_chunks`), not by a portal.
     pub tp_held: bool,
     pub teleport_counter: i32,
@@ -1035,6 +1038,7 @@ impl Guest {
             use_on_waiting: None,
             awaiting_keeps_motion: false,
             landing: false,
+            credits_pending: false,
             tp_held: false,
             teleport_counter: 0,
             watching: false,
@@ -1526,7 +1530,7 @@ impl Guest {
     /// ServerGamePacketListenerImpl.hasClientLoaded: not dead (waitingForRespawn) and
     /// loaded, or waited for long enough. Until then the player's actions are ignored.
     pub fn client_loaded(&self) -> bool {
-        !self.dead && self.load_timeout == 0
+        !self.dead && !self.credits_pending && self.load_timeout == 0
     }
     /// `ServerPlayerGameMode.changeGameModeForPlayer`: the mode left becomes
     /// the previous one; the mode already in use changes nothing.

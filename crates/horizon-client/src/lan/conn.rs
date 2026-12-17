@@ -3181,6 +3181,11 @@ impl PlayConn {
     }
 }
 impl io_pool::Session for PlayConn {
+    #[cfg(feature = "wire-fixture")]
+    fn fixture_ordinal(&self) -> Option<u64> {
+        // Acceptance order, not the order concurrent login workers finished.
+        self.counted.as_ref().map(|counted| counted.2 + 1)
+    }
     /// Forward the player's packet, or say why it ends the connection: a
     /// required resource pack declined, a rate-limit excess, a cookie response
     /// nobody asked for, a malformed packet.

@@ -308,7 +308,15 @@ impl Game<'_> {
             (target.x.floor() as i32) >> 4,
             (target.z.floor() as i32) >> 4,
         );
-        if (-2..=2).all(|dz| (-2..=2).all(|dx| self.streaming.is_lit(cx + dx, cz + dz))) {
+        // A command can replace the landing point, but not the credits
+        // Respawn owed to the client. Even a lit point needs that arrival.
+        if (-2..=2).all(|dz| (-2..=2).all(|dx| self.streaming.is_lit(cx + dx, cz + dz)))
+            && !self
+                .lan
+                .as_ref()
+                .and_then(|host| host.hub.guest(conn))
+                .is_some_and(|g| g.credits_pending)
+        {
             return;
         }
         self.server_trips.push(Trip {
@@ -1341,40 +1349,31 @@ impl Game<'_> {
             None => scaled,
         };
         let at = [destination.x, destination.y, destination.z];
-        let defer = self.defers_command_tree();
-        let ctx = server_ctx!(self);
-        // Through a portal: the client waits on its loading screen until
-        // the exit is found (`arrive_server_trips`). The cooldown is the one
-        // Entity.handlePortal set before the teleport.
-        if let Some(host) = self.lan.as_mut() {
-            host.hub
-                .change_level_with(i, at, yaw, None, true, PLAYER_DELAY, &ctx, !defer);
-        }
-        // A deferred tree: the permission nodes are asked with the player in the new level, then
-        // its tree is sent.
-        if defer {
-            self.send_tree_with_fresh_nodes(conn);
-        }
-        // A handler may have changed the guest list: the guest's index is found again.
-        let Some(i) = self
-            .lan
-            .as_ref()
-            .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
-        else {
-            return;
-        };
-        if credits_respawn && let Some(host) = self.lan.as_mut() {
-            host.hub.guests.update(i, |g| {
-                g.load_timeout = horizon_client::lan::guest::CLIENT_LOADED_TIMEOUT;
-                g.loading = true;
-                // PlayerList.respawn(keepAllPlayerData = true) creates a new
-                // ServerPlayer: raw body yaw and tick_count start from zero.
-                g.body_yaw = 0.0;
-                g.carried_ticks = None;
-                if let Some(m) = g.motion.as_mut() {
-                    m.health.tick_count = 0;
-                }
-            });
+        if credits_respawn {
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.begin_credits_respawn(i, at);
+                host.hub.guests.update(i, |g| {
+                    g.body_yaw = 0.0;
+                    g.carried_ticks = None;
+                    if let Some(m) = g.motion.as_mut() {
+                        m.health.tick_count = 0;
+                    }
+                });
+            }
+        } else {
+            let defer = self.defers_command_tree();
+            let ctx = server_ctx!(self);
+            // A portal sends the Respawn now and holds only the position.
+            if let Some(host) = self.lan.as_mut() {
+                host.hub
+                    .change_level_with(i, at, yaw, None, true, PLAYER_DELAY, &ctx, !defer);
+            }
+            if defer {
+                self.send_tree_with_fresh_nodes(conn);
+            }
+            if self.lan.as_ref().and_then(|h| h.hub.guest(conn)).is_none() {
+                return;
+            }
         }
         self.bind_player_attachments(conn, false);
         self.as_guest(conn, |g| {
@@ -1856,7 +1855,17 @@ impl Game<'_> {
                         if let Some(host) = self.lan.as_mut() {
                             host.hub.missing_respawn_block(trip.conn);
                         }
-                        self.respawn_at_world_spawn(trip.conn, config);
+                        if self
+                            .lan
+                            .as_ref()
+                            .is_some_and(|h| h.hub.guests[i].credits_pending)
+                        {
+                            // No provisional level change: a missing point still
+                            // gets one credits respawn at the world spawn.
+                            self.start_server_trip(trip.conn, Dim::Overworld, None, true);
+                        } else {
+                            self.respawn_at_world_spawn(trip.conn, config);
+                        }
                         // The move to the world spawn ends the player's move
                         // from the level they left.
                         if let Some(left) = trip.left
@@ -2034,7 +2043,19 @@ impl Game<'_> {
                 }
             });
             let at = [position.x, position.y, position.z];
-            if portal {
+            if host.hub.guests[i].credits_pending {
+                // PlayerList.respawn: the first position is absolute, directly
+                // after Respawn. No TeleportTransition.PLAY_PORTAL_SOUND.
+                let rotation = [yaw, host.hub.guests[i].pitch];
+                let defer = self.defers_command_tree();
+                let ctx = server_ctx!(self);
+                if let Some(host) = self.lan.as_mut() {
+                    host.hub.respawn_with(i, at, Some(rotation), &ctx, !defer);
+                }
+                if defer {
+                    self.send_tree_with_fresh_nodes(trip.conn);
+                }
+            } else if portal {
                 host.hub.land(i, at);
             } else {
                 host.hub.teleport(i, Some(at));

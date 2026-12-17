@@ -129,6 +129,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 wgpu = { version = "31.0.1", default-features = false, features = ["gles"] }
 
 [features]
+# Developer-only ordered packet transcripts for isolated offline loopback fixtures.
+wire-fixture = []
 # Scoped observations for compiled-guest executor tests only.
 test-payload-probe = []
 # Isolated server-publication slots for resource-backed game fixtures only.

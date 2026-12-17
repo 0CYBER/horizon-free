@@ -158,3 +158,85 @@ class ShutdownTests(unittest.TestCase):
                 conn.close()
             server.close()
             upstream_thread.join(timeout=5)
+
+    def test_sealed_proxy_seals_play_session_after_pre_play_disconnect(self):
+        names = net_capture.load_names()
+
+        def pack_varint(value):
+            out = bytearray()
+            while True:
+                byte = value & 0x7F
+                value >>= 7
+                if value:
+                    out.append(byte | 0x80)
+                else:
+                    out.append(byte)
+                    return bytes(out)
+
+        def packet(packet_id, payload=b""):
+            body = pack_varint(packet_id) + payload
+            return pack_varint(len(body)) + body
+
+        intention_id = names[("handshake", "serverbound")].index("intention")
+        login_ack_id = names[("login", "serverbound")].index("login_acknowledged")
+        finish_cfg_id = names[("configuration", "serverbound")].index("finish_configuration")
+        ping_id = names[("play", "clientbound")].index("ping")
+
+        status_handshake = packet(
+            intention_id,
+            pack_varint(770) + pack_varint(9) + b"127.0.0.1" + b"\x63\xdd" + pack_varint(1),
+        )
+        login_handshake = packet(
+            intention_id,
+            pack_varint(770) + pack_varint(9) + b"127.0.0.1" + b"\x63\xdd" + pack_varint(2),
+        )
+        play_frames = (
+            login_handshake
+            + packet(login_ack_id)
+            + packet(finish_cfg_id)
+        )
+        server_ping = packet(ping_id, b"\x00\x00\x00\x2a")
+
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        upstream_port = server.getsockname()[1]
+
+        def fake_upstream():
+            # Connection 1: status ping that disconnects cleanly before play.
+            c1, _ = server.accept()
+            with c1:
+                _recv_exactly(c1, len(status_handshake))
+            # Connection 2: login -> configuration -> play, receives one ping, closes cleanly.
+            c2, _ = server.accept()
+            with c2:
+                _recv_exactly(c2, len(play_frames))
+                c2.sendall(server_ping)
+                c2.shutdown(socket.SHUT_WR)
+                while c2.recv(4096):
+                    pass
+
+        upstream_thread = threading.Thread(target=fake_upstream, daemon=True)
+        upstream_thread.start()
+        listen_port = _free_port()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                capture = Path(tmp) / "sealed.jsonl"
+                with net_capture.sealed_proxy(listen_port, upstream_port, capture):
+                    with socket.create_connection(("127.0.0.1", listen_port), timeout=5) as c1:
+                        c1.sendall(status_handshake)
+                        c1.shutdown(socket.SHUT_WR)
+                        self.assertEqual(c1.recv(1), b"")
+                    with socket.create_connection(("127.0.0.1", listen_port), timeout=5) as c2:
+                        c2.sendall(play_frames)
+                        self.assertEqual(_recv_exactly(c2, len(server_ping)), server_ping)
+                        c2.shutdown(socket.SHUT_WR)
+                        self.assertEqual(c2.recv(1), b"")
+                streams = net_capture.load_sealed(capture)
+                self.assertEqual(len(streams), 1)
+                only = next(iter(streams.values()))
+                self.assertEqual([row["name"] for row in only], ["ping"])
+        finally:
+            server.close()
+            upstream_thread.join(timeout=5)

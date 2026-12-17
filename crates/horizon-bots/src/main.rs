@@ -163,6 +163,7 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
   --report FILE          a JSON summary at the end (- prints it after the per-second lines)
   --capture FILE         record the first bot's play packets (milliseconds since it joined, id, body)
                          for crates/horizon-protocol/examples/net_replay.rs
+  --sealed-capture FILE  first bot, synthetic loopback fixtures only: wire v1 JSONL for net_capture.py diff --sealed
 ";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -272,6 +273,7 @@ struct Options {
     report: Option<String>,
     /// --capture: where the first bot's play packets go.
     capture: Option<String>,
+    sealed_capture: Option<PathBuf>,
     /// How many times as fast as vanilla's 20 Hz the bots tick (a timer cheat above 1).
     timer: f64,
     /// --far: far terrain out to this many chunks (0: none), from this long after joining.
@@ -320,6 +322,7 @@ fn options() -> Result<Options, String> {
         first_index: 0,
         report: None,
         capture: None,
+        sealed_capture: None,
         brand: None,
         timer: 1.0,
         far: 0,
@@ -443,6 +446,7 @@ fn options() -> Result<Options, String> {
             "--name" => o.name = value,
             "--report" => o.report = Some(value),
             "--capture" => o.capture = Some(value),
+            "--sealed-capture" => o.sealed_capture = Some(value.into()),
             "--brand" => o.brand = Some(value),
             "--far" => {
                 o.far = value.parse().map_err(|_| number("chunks"))?;
@@ -558,12 +562,16 @@ fn options() -> Result<Options, String> {
     if o.behaviour == "survive" && (o.survive_at.is_none() || o.timer != 1.0 || o.no_read) {
         return Err("survive requires --survive-at, reads server state and runs at 20 Hz".into());
     }
+    if o.sealed_capture.is_some() && (o.capture.is_some() || o.host != "127.0.0.1" || o.no_read) {
+        return Err("--sealed-capture requires a reading loopback bot without --capture".into());
+    }
     Ok(o)
 }
 
 /// What one bot is doing, shared between its reader and its ticks.
 #[derive(Default)]
 struct Bot {
+    fixture_tick: AtomicU64,
     explore_complete: AtomicBool,
     server_time: Mutex<Option<i64>>,
     online: AtomicBool,
@@ -1260,6 +1268,11 @@ impl Capture {
     }
 }
 
+enum Recording {
+    Replay(Capture),
+    Fixture(horizon_protocol::fixture::Transcript),
+}
+
 /// Reads the play state: answers what a client must answer, counts chunks, records teleports.
 fn read(
     mut reader: horizon_protocol::connection::ConnReader,
@@ -1267,7 +1280,7 @@ fn read(
     bot: Arc<Bot>,
     track: bool,
     ack_rate: Option<f32>,
-    mut capture: Option<Capture>,
+    mut capture: Option<Recording>,
     brand: Option<String>,
 ) {
     use ids::play::clientbound as cb;
@@ -1289,12 +1302,31 @@ fn read(
             Err(e) => {
                 if bot.online.swap(false, Ordering::SeqCst) {
                     *lock(&bot.error) = Some(e.to_string());
+                } else if let Some(Recording::Fixture(log)) = capture {
+                    // Only the writer can take this reader offline while it
+                    // waits for a packet. A failed write must never seal.
+                    if lock(&bot.error).is_some() {
+                        return;
+                    }
+                    if !e.is_end_of_stream() || !reader.at_frame_boundary() {
+                        *lock(&bot.error) = Some("incomplete fixture".into());
+                    } else if let Err(e) = log.finish(bot.fixture_tick.load(Ordering::Relaxed), 0) {
+                        *lock(&bot.error) = Some(format!("sealing fixture: {e}"));
+                    }
                 }
                 return;
             }
         };
-        if let Some(c) = &mut capture {
-            c.record(id, &body);
+        match &mut capture {
+            Some(Recording::Replay(c)) => c.record(id, &body),
+            Some(Recording::Fixture(log)) => {
+                if let Err(e) = log.record(bot.fixture_tick.load(Ordering::Relaxed), id, &body) {
+                    *lock(&bot.error) = Some(format!("writing fixture: {e}"));
+                    bot.online.store(false, Ordering::SeqCst);
+                    return;
+                }
+            }
+            None => {}
         }
         bot.build.packet(id, &body);
         if let Some(state) = &bot.survival
@@ -1534,6 +1566,25 @@ fn read(
     }
 }
 
+/// Play writes and the configuration acknowledgement share the writer
+/// lock. Count a tick only at a successful write, including scripted packets.
+fn send_play(bot: &Bot, writer: &Mutex<ConnWriter>, body: &[u8], fixture: bool) -> bool {
+    let mut writer = lock(writer);
+    if bot.configuring.load(Ordering::SeqCst) {
+        return true;
+    }
+    if let Err(e) = writer.send(body) {
+        if fixture {
+            *lock(&bot.error) = Some(format!("writing play packet: {e}"));
+        }
+        return false;
+    }
+    if fixture && Reader::new(body).varint().ok() == Some(ids::play::serverbound::CLIENT_TICK_END) {
+        bot.fixture_tick.fetch_add(1, Ordering::Relaxed);
+    }
+    true
+}
+
 /// One bot: join, then move every 50 ms until `until`.
 fn run_bot(
     o: Arc<Options>,
@@ -1562,17 +1613,31 @@ fn run_bot(
         .map(|name| (target_uuid(name), None))
         .collect();
     bot.no_respawn.store(o.no_respawn, Ordering::Relaxed);
+    let fixture = index == 0 && o.sealed_capture.is_some();
+    let capture = if index != 0 {
+        None
+    } else if let Some(path) = &o.sealed_capture {
+        match horizon_protocol::fixture::Transcript::create(path, 1) {
+            Ok(log) => Some(Recording::Fixture(log)),
+            Err(e) => {
+                *lock(&bot.error) = Some(format!("creating fixture: {e}"));
+                return;
+            }
+        }
+    } else {
+        o.capture
+            .as_deref()
+            .and_then(Capture::create)
+            .map(Recording::Replay)
+    };
     bot.online.store(true, Ordering::SeqCst);
-    {
+    let reading = {
         let (writer, bot) = (writer.clone(), bot.clone());
         let track = behaviour == Behaviour::Fight;
-        let capture = (index == 0)
-            .then(|| o.capture.as_deref().and_then(Capture::create))
-            .flatten();
         let ack_rate = o.ack_rate;
         let brand = o.brand.clone();
-        thread::spawn(move || read(reader, writer, bot, track, ack_rate, capture, brand));
-    }
+        thread::spawn(move || read(reader, writer, bot, track, ack_rate, capture, brand))
+    };
     use ids::play::serverbound as sb;
     // Wait for the spawn position. The walk centres on it, until a teleport moves the bot far (`re_anchor`).
     let mut spawn = loop {
@@ -1593,17 +1658,7 @@ fn run_bot(
         // Where the bots gather, for a client that comes to watch them (tools/perf_bench.py --server-bots).
         println!("{}", json!({ "spawn": spawn }));
     }
-    // Nothing of the play state goes out while a proxy has the connection in configuration again.
-    // The flag is read under the writer's lock: the acknowledgement takes that lock too, so a packet
-    // either goes out in play before it, or is dropped here instead of landing in configuration.
-    let send = |body: Vec<u8>| {
-        let mut writer = lock(&writer);
-        if bot.configuring.load(Ordering::SeqCst) {
-            true
-        } else {
-            writer.send(&body).is_ok()
-        }
-    };
+    let send = |body: Vec<u8>| send_play(&bot, &writer, &body, fixture);
     if !o.no_loaded {
         send(raw(sb::PLAYER_LOADED, |_| {}));
     }
@@ -1984,9 +2039,13 @@ fn run_bot(
             next = now;
         }
     }
-    // Offline first, so the reader doesn't count the closed connection as a failure.
+    // A single transition races the reader's swap: an earlier peer EOF
+    // fails, an EOF after this stop seals a complete fixture.
     bot.online.store(false, Ordering::SeqCst);
     lock(&writer).shutdown();
+    if fixture && reading.join().is_err() {
+        *lock(&bot.error) = Some("fixture reader panicked".into());
+    }
 }
 
 /// A SetHealth of 0 (or less) is a death: vanilla's client shows the death screen and a player respawns from it.
@@ -2272,6 +2331,66 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn fixture_ticks_follow_written_play_packets() {
+        use horizon_protocol::connection::Pipe;
+        use ids::play::serverbound as sb;
+        let (client, server) = Pipe::pair();
+        let writer = Mutex::new(Connection::local(client).writer);
+        let mut server = Connection::local(server);
+        let bot = Bot::default();
+        let tick = raw(sb::CLIENT_TICK_END, |_| {});
+        let loaded = raw(sb::PLAYER_LOADED, |_| {});
+        assert!(send_play(&bot, &writer, &tick, true));
+        bot.configuring.store(true, Ordering::SeqCst);
+        assert!(send_play(&bot, &writer, &tick, true));
+        bot.configuring.store(false, Ordering::SeqCst);
+        assert!(send_play(&bot, &writer, &loaded, true));
+        assert_eq!(server.recv().unwrap().0, sb::CLIENT_TICK_END);
+        assert_eq!(server.recv().unwrap().0, sb::PLAYER_LOADED);
+        assert_eq!(bot.fixture_tick.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn only_a_clean_local_stop_seals_the_fixture() {
+        use horizon_protocol::{connection::Pipe, fixture::Transcript};
+        let path = std::env::temp_dir().join(format!("bot-stop-{}.jsonl", std::process::id()));
+        for (local_stop, write_fails) in [(true, false), (false, false), (true, true)] {
+            let (client, server) = Pipe::pair();
+            let (reader, writer) = Connection::local(client).split();
+            let writer = Arc::new(Mutex::new(writer));
+            let bot = Arc::new(Bot::default());
+            bot.online.store(true, Ordering::SeqCst);
+            let log = Transcript::create(&path, 1).unwrap();
+            server.shutdown();
+            if write_fails {
+                let tick = raw(ids::play::serverbound::CLIENT_TICK_END, |_| {});
+                assert!(!send_play(&bot, &writer, &tick, true));
+                assert_eq!(bot.fixture_tick.load(Ordering::Relaxed), 0);
+            }
+            // Deliver the EOF on either side of the stop transition.
+            if local_stop {
+                bot.online.store(false, Ordering::SeqCst);
+            }
+            read(
+                reader,
+                writer,
+                bot.clone(),
+                false,
+                None,
+                Some(Recording::Fixture(log)),
+                None,
+            );
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let sealed = text.lines().any(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()["complete"] == true
+            });
+            assert_eq!(sealed, local_stop && !write_fails);
+            assert_eq!(lock(&bot.error).is_none(), sealed);
+        }
     }
 
     /// Exercise the production reader over framed connections. Pings are barriers
