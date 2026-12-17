@@ -1130,6 +1130,11 @@ pub struct MenuType {
     /// mod names the containers (`native_menu_links`).
     #[serde(default)]
     pub links: Option<MenuLinks>,
+    /// whether the menu appends the player's four worn armour slots (head to
+    /// feet, `Inventory` 39..36) and off-hand slot (`Inventory` 40) after the
+    /// 36 player inventory slots.
+    #[serde(default)]
+    pub player_equipment: bool,
 }
 
 /// a mod menu type's linked slots (`links`): `count` slots from `from` on,
@@ -3330,6 +3335,14 @@ capabilities = ["registries"]
                 })
             ]
         );
+        assert!(content.menu_types.iter().all(|m| !m.player_equipment));
+        let equip_files: &[(&str, &[u8])] = &[(
+            "data/ruby/horizon/menu/charger.json",
+            br#"{"slots": 2, "player_equipment": true}"#,
+        )];
+        let equip_content = hmod("menu-equipment", MANIFEST_TEXT, equip_files).unwrap();
+        assert_eq!(equip_content.menu_types.len(), 1);
+        assert!(equip_content.menu_types[0].player_equipment);
         for (case, file, why) in [
             ("menu-empty", r#"{"slots": 0}"#, "slots is 1 to 256"),
             ("menu-large", r#"{"slots": 257}"#, "slots is 1 to 256"),

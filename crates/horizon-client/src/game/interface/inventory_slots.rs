@@ -242,11 +242,14 @@ impl Game<'_> {
                 inventory_x + ((i - 9) % 9) as f32 * 18.0,
                 84.0 + shift + ((i - 9) / 9) as f32 * 18.0,
             ),
-            500..504 => (8.0, 8.0 + (i - 500) as f32 * 18.0),
+            560..564 => {
+                let (x, y) = self.native_screen_armor().unwrap_or((8.0, 8.0));
+                (x, y + (i - 560) as f32 * 18.0)
+            }
             // InventoryMenu: the shield slot.
-            504 => (77.0, 62.0),
-            300..500 if let Some(p) = self.native_screen_slot(i - 300) => p,
-            300..500 => match self.container_kind() {
+            564 => self.native_screen_offhand().unwrap_or((77.0, 62.0)),
+            300..560 if let Some(p) = self.native_screen_slot(i - 300) => p,
+            300..560 => match self.container_kind() {
                 Some(BlockEntity::Furnace(_)) => {
                     [(56.0, 17.0), (56.0, 53.0), (116.0, 35.0)][(i - 300).min(2)]
                 }
@@ -368,10 +371,10 @@ impl Game<'_> {
         if i >= stations::INPUT {
             return self.station_slot_mut(i);
         }
-        if (500..504).contains(&i) {
-            return &mut self.armor[i - 500];
+        if (560..564).contains(&i) {
+            return &mut self.armor[i - 560];
         }
-        if i == 504 {
+        if i == 564 {
             return &mut self.offhand;
         }
         if i >= 300 {
@@ -392,8 +395,8 @@ impl Game<'_> {
             }
             i if i >= mount_menu::SADDLE => self.mount_slot(i).clone(),
             i if i >= stations::INPUT => self.station_slot(i).clone(),
-            500..=503 => self.armor[i - 500].clone(),
-            504 => self.offhand.clone(),
+            560..=563 => self.armor[i - 560].clone(),
+            564 => self.offhand.clone(),
             i if i >= 300 => self.container_slot(i - 300).clone(),
             100..=108 => self.craft_grid[i - 100].clone(),
             _ => self.inventory[i].clone(),
@@ -440,7 +443,7 @@ impl Game<'_> {
         let drag = self.drag_view();
         for i in self.slots() {
             let (sx, sy) = self.slot_position(i);
-            if i == 504 && self.offhand.is_none() {
+            if i == 564 && self.offhand.is_none() {
                 batch.sprite(
                     &self.gui.atlas,
                     "gui/sprites/container/slot/shield",
@@ -448,8 +451,8 @@ impl Game<'_> {
                     oy + sy,
                 );
             }
-            if (500..504).contains(&i) && self.armor[i - 500].is_none() {
-                let icon = ["helmet", "chestplate", "leggings", "boots"][i - 500];
+            if (560..564).contains(&i) && self.armor[i - 560].is_none() {
+                let icon = ["helmet", "chestplate", "leggings", "boots"][i - 560];
                 batch.sprite(
                     &self.gui.atlas,
                     &format!("gui/sprites/container/slot/{icon}"),
@@ -809,7 +812,7 @@ impl Game<'_> {
                 v.extend((0..self.craft_size * self.craft_size).map(|i| 100 + i));
                 v.push(200);
                 if self.craft_size == 2 {
-                    v.extend(500..505);
+                    v.extend(560..565);
                 }
             }
         }

@@ -11,12 +11,16 @@ use horizon_protocol::packets::play;
 const QUICK_MOVE: i32 = 1;
 
 /// Where a menu slot of a block container's menu lives: the container's own
-/// slot `k`, or the player's inventory index (hotbar 0 to 8, then the 27
-/// main slots), the menu listing the main slots before the hotbar.
+/// slot `k`, the player's inventory index (hotbar 0 to 8, then the 27 main
+/// slots, the menu listing the main slots before the hotbar), an armour slot
+/// (0 head to 3 feet), or the off-hand slot when the menu declares
+/// `player_equipment`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuSlot {
     Container(usize),
     Inventory(usize),
+    Armor(usize),
+    Offhand,
 }
 
 /// The slot a quick move of `slot` on a menu with `size` container slots
@@ -30,6 +34,7 @@ pub(super) fn quick_move_slot(
     slot: i32,
     size: usize,
     hidden: &[usize],
+    equipment: bool,
 ) -> Option<MenuSlot> {
     if input != QUICK_MOVE || !(0..=1).contains(&button) {
         return None;
@@ -42,18 +47,23 @@ pub(super) fn quick_move_slot(
     match n {
         0..27 => Some(MenuSlot::Inventory(9 + n)),
         27..36 => Some(MenuSlot::Inventory(n - 27)),
+        36..40 if equipment => Some(MenuSlot::Armor(n - 36)),
+        40 if equipment => Some(MenuSlot::Offhand),
         _ => None,
     }
 }
 
 /// The menu slot of the game's slot id `game_slot` in a container menu of `size` container
 /// slots: the container's slot k is 300 + k, the inventory's hotbar is 0 to 8 and its main
-/// slots 9 to 35, while the menu lists the container, then the main slots, then the hotbar.
-fn owner_menu_slot(game_slot: usize, size: usize) -> Option<usize> {
+/// slots 9 to 35, and (when `equipment` is true) 560 to 563 are armour head to feet and 564 is
+/// off-hand, while the menu lists the container, then the main slots, then the hotbar, then the
+/// equipment slots.
+fn owner_menu_slot(game_slot: usize, size: usize, equipment: bool) -> Option<usize> {
     match game_slot {
-        300.. if game_slot < 300 + size => Some(game_slot - 300),
+        300..560 if game_slot < 300 + size => Some(game_slot - 300),
         9..36 => Some(size + game_slot - 9),
         0..9 => Some(size + 27 + game_slot),
+        560..=564 if equipment => Some(size + 36 + game_slot - 560),
         _ => None,
     }
 }
@@ -63,6 +73,7 @@ fn owner_menu_slot(game_slot: usize, size: usize) -> Option<usize> {
 /// mods wrote there, and their other changes to the block's items stay;
 /// otherwise the block's items are as they were before the call (`before`),
 /// so nothing a mod moved without taking the click is kept twice.
+#[allow(clippy::too_many_arguments)]
 fn settle(
     at: MenuSlot,
     handled: bool,
@@ -70,6 +81,8 @@ fn settle(
     before: &[Option<ItemStack>],
     items: &mut Vec<Option<ItemStack>>,
     inventory: &mut [Option<ItemStack>],
+    armor: &mut [Option<ItemStack>; 4],
+    offhand: &mut Option<ItemStack>,
 ) {
     if !handled {
         before.clone_into(items);
@@ -87,6 +100,14 @@ fn settle(
             if let Some(s) = inventory.get_mut(i) {
                 *s = left;
             }
+        }
+        MenuSlot::Armor(i) => {
+            if let Some(s) = armor.get_mut(i) {
+                *s = left;
+            }
+        }
+        MenuSlot::Offhand => {
+            *offhand = left;
         }
     }
 }
@@ -121,6 +142,7 @@ impl Game<'_> {
             i32::from(p.slot),
             menu.size,
             &menu.hidden,
+            menu.has_equipment(),
         ) else {
             return false;
         };
@@ -211,20 +233,32 @@ impl Game<'_> {
             return false;
         }
         let size = self.open_container_size();
-        // The menu lists the container's slots, then the 27 main slots, then the hotbar.
-        let Some(menu_slot) = owner_menu_slot(game_slot, size) else {
+        let equipment = self
+            .remote_menu_type()
+            .and_then(horizon_client::containers::mod_menu_type)
+            .is_some_and(|t| t.player_equipment);
+        // The menu lists the container's slots, then the 27 main slots, then
+        // the hotbar, and (when `player_equipment` is enabled) armour and
+        // off-hand.
+        let Some(menu_slot) = owner_menu_slot(game_slot, size, equipment) else {
             return false;
         };
         // A container slot the mod's screen hides is not in the menu.
-        if game_slot >= 300 && !self.slots().contains(&game_slot) {
+        if (300..560).contains(&game_slot) && !self.slots().contains(&game_slot) {
             return false;
         }
-        let Some(at) = quick_move_slot(QUICK_MOVE, button, menu_slot as i32, size, &[]) else {
+        let Some(at) = quick_move_slot(QUICK_MOVE, button, menu_slot as i32, size, &[], equipment)
+        else {
             return false;
         };
         // The input fallbacks reach `menu_ops` again for the same click: ask only once.
+        let equipment_before = equipment.then(|| self.player_equipment());
         let taken = self.mod_menu_quick_move(pos, size, menu_slot, at);
-        if !taken {
+        if taken {
+            if let Some(before) = equipment_before {
+                self.player_equipment_changed(&before);
+            }
+        } else {
             self.mod_quick_move_declined = Some((game_slot, self.ticks));
         }
         taken
@@ -236,14 +270,27 @@ impl Game<'_> {
     /// one took it, the slot then holding what is left of its stack. The
     /// block entity is out of the world during the call.
     fn mod_menu_quick_move(&mut self, pos: Pos, size: usize, slot: usize, at: MenuSlot) -> bool {
-        let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&pos) else {
-            return false;
-        };
         let held = match at {
-            MenuSlot::Container(k) => m.items.get(k).cloned().flatten(),
+            MenuSlot::Container(k) => {
+                let Some(BlockEntity::Mod(m)) = self.world.block_entities.get(&pos) else {
+                    return false;
+                };
+                m.items.get(k).cloned().flatten()
+            }
             MenuSlot::Inventory(i) => self.inventory.get(i).cloned().flatten(),
+            MenuSlot::Armor(i) => self.armor.get(i).cloned().flatten(),
+            MenuSlot::Offhand => self.offhand.clone(),
         };
         let Some(mut stack) = held.filter(|s| s.count > 0) else {
+            return false;
+        };
+        if matches!(at, MenuSlot::Armor(_))
+            && !self.creative
+            && self.stations().enchantments.prevents_armor_change(&stack)
+        {
+            return false;
+        }
+        let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&pos) else {
             return false;
         };
         let mut taken = std::mem::take(&mut **m);
@@ -264,6 +311,8 @@ impl Game<'_> {
             &items,
             &mut taken.items,
             &mut self.inventory,
+            &mut self.armor,
+            &mut self.offhand,
         );
         self.put_back_mod_block_entity(pos, taken, &items);
         handled
@@ -288,55 +337,103 @@ mod tests {
     /// The owner's local slot ids map onto the same menu slots a guest's click names.
     #[test]
     fn the_owner_s_game_slots_map_to_menu_slots() {
-        assert_eq!(owner_menu_slot(300, 9), Some(0));
-        assert_eq!(owner_menu_slot(308, 9), Some(8));
-        assert_eq!(owner_menu_slot(309, 9), None);
-        assert_eq!(owner_menu_slot(9, 9), Some(9));
-        assert_eq!(owner_menu_slot(35, 9), Some(35));
-        assert_eq!(owner_menu_slot(0, 9), Some(36));
-        assert_eq!(owner_menu_slot(8, 9), Some(44));
-        assert_eq!(owner_menu_slot(36, 9), None);
+        assert_eq!(owner_menu_slot(300, 9, false), Some(0));
+        assert_eq!(owner_menu_slot(308, 9, false), Some(8));
+        assert_eq!(owner_menu_slot(309, 9, false), None);
+        assert_eq!(owner_menu_slot(9, 9, false), Some(9));
+        assert_eq!(owner_menu_slot(35, 9, false), Some(35));
+        assert_eq!(owner_menu_slot(0, 9, false), Some(36));
+        assert_eq!(owner_menu_slot(8, 9, false), Some(44));
+        assert_eq!(owner_menu_slot(36, 9, false), None);
+        // Equipment display IDs 560..=564 map to appended menu slots only when
+        // `player_equipment` is enabled.
+        for (offset, expected) in [
+            (0, MenuSlot::Armor(0)),
+            (1, MenuSlot::Armor(1)),
+            (2, MenuSlot::Armor(2)),
+            (3, MenuSlot::Armor(3)),
+            (4, MenuSlot::Offhand),
+        ] {
+            let game_slot = 560 + offset;
+            assert_eq!(owner_menu_slot(game_slot, 9, false), None);
+            let menu_slot = owner_menu_slot(game_slot, 9, true);
+            assert_eq!(menu_slot, Some(45 + offset));
+            assert_eq!(
+                menu_slot.and_then(|m| quick_move_slot(1, 0, m as i32, 9, &[], true)),
+                Some(expected)
+            );
+        }
         // The mapping and `quick_move_slot` agree on what each slot is.
         assert_eq!(
-            owner_menu_slot(0, 9).and_then(|m| quick_move_slot(1, 0, m as i32, 9, &[])),
+            owner_menu_slot(0, 9, false).and_then(|m| quick_move_slot(
+                1,
+                0,
+                m as i32,
+                9,
+                &[],
+                false
+            )),
             Some(MenuSlot::Inventory(0))
         );
         assert_eq!(
-            owner_menu_slot(9, 9).and_then(|m| quick_move_slot(1, 0, m as i32, 9, &[])),
+            owner_menu_slot(9, 9, false).and_then(|m| quick_move_slot(
+                1,
+                0,
+                m as i32,
+                9,
+                &[],
+                false
+            )),
             Some(MenuSlot::Inventory(9))
         );
     }
 
     /// A quick move asks about the clicked slot only: a `generic_9x1` menu
-    /// has the container's 9, then the main inventory, then the hotbar.
+    /// has the container's 9, then the main inventory, then the hotbar, and
+    /// optionally the 4 armour slots and off-hand when `player_equipment` is
+    /// enabled.
     #[test]
     fn a_quick_move_names_the_container_or_inventory_slot() {
         assert_eq!(
-            quick_move_slot(1, 0, 0, 9, &[]),
+            quick_move_slot(1, 0, 0, 9, &[], false),
             Some(MenuSlot::Container(0))
         );
         assert_eq!(
-            quick_move_slot(1, 1, 8, 9, &[]),
+            quick_move_slot(1, 1, 8, 9, &[], false),
             Some(MenuSlot::Container(8))
         );
         // The first main slot is inventory index 9, the last 35.
         assert_eq!(
-            quick_move_slot(1, 0, 9, 9, &[]),
+            quick_move_slot(1, 0, 9, 9, &[], false),
             Some(MenuSlot::Inventory(9))
         );
         assert_eq!(
-            quick_move_slot(1, 0, 35, 9, &[]),
+            quick_move_slot(1, 0, 35, 9, &[], false),
             Some(MenuSlot::Inventory(35))
         );
         // The hotbar comes last in the menu and first in the inventory.
         assert_eq!(
-            quick_move_slot(1, 0, 36, 9, &[]),
+            quick_move_slot(1, 0, 36, 9, &[], false),
             Some(MenuSlot::Inventory(0))
         );
         assert_eq!(
-            quick_move_slot(1, 0, 44, 9, &[]),
+            quick_move_slot(1, 0, 44, 9, &[], false),
             Some(MenuSlot::Inventory(8))
         );
+        // Appended equipment slots (head..feet, then off-hand) are only
+        // present when the menu declares `player_equipment`.
+        for (offset, expected) in [
+            (0, MenuSlot::Armor(0)),
+            (1, MenuSlot::Armor(1)),
+            (2, MenuSlot::Armor(2)),
+            (3, MenuSlot::Armor(3)),
+            (4, MenuSlot::Offhand),
+        ] {
+            let slot = 45 + offset;
+            assert_eq!(quick_move_slot(1, 0, slot, 9, &[], false), None);
+            assert_eq!(quick_move_slot(1, 0, slot, 9, &[], true), Some(expected));
+        }
+        assert_eq!(quick_move_slot(1, 0, 50, 9, &[], true), None);
     }
 
     /// Only a left or right shift-click on a slot the menu has is a quick
@@ -345,21 +442,21 @@ mod tests {
     fn other_clicks_are_not_quick_moves() {
         // PICKUP, SWAP, CLONE, THROW, QUICK_CRAFT, PICKUP_ALL.
         for input in [0, 2, 3, 4, 5, 6] {
-            assert_eq!(quick_move_slot(input, 0, 0, 9, &[]), None);
+            assert_eq!(quick_move_slot(input, 0, 0, 9, &[], false), None);
         }
-        assert_eq!(quick_move_slot(1, 2, 0, 9, &[]), None);
-        assert_eq!(quick_move_slot(1, -1, 0, 9, &[]), None);
-        assert_eq!(quick_move_slot(1, 0, -999, 9, &[]), None);
-        assert_eq!(quick_move_slot(1, 0, 45, 9, &[]), None);
+        assert_eq!(quick_move_slot(1, 2, 0, 9, &[], false), None);
+        assert_eq!(quick_move_slot(1, -1, 0, 9, &[], false), None);
+        assert_eq!(quick_move_slot(1, 0, -999, 9, &[], false), None);
+        assert_eq!(quick_move_slot(1, 0, 45, 9, &[], false), None);
         // A slot the mod's screen hides is not in the menu.
-        assert_eq!(quick_move_slot(1, 0, 3, 9, &[3]), None);
+        assert_eq!(quick_move_slot(1, 0, 3, 9, &[3], false), None);
         assert_eq!(
-            quick_move_slot(1, 0, 4, 9, &[3]),
+            quick_move_slot(1, 0, 4, 9, &[3], false),
             Some(MenuSlot::Container(4))
         );
         // The inventory's slots are never hidden.
         assert_eq!(
-            quick_move_slot(1, 0, 9, 9, &[0, 1, 2, 3, 4, 5, 6, 7, 8]),
+            quick_move_slot(1, 0, 9, 9, &[0, 1, 2, 3, 4, 5, 6, 7, 8], false),
             Some(MenuSlot::Inventory(9))
         );
     }
@@ -372,6 +469,8 @@ mod tests {
         let mut items = before.clone();
         items[8] = Some(stack("minecraft:cobblestone", 32));
         let mut inventory = vec![None; 36];
+        let mut armor = std::array::from_fn(|_| None);
+        let mut offhand = None;
         inventory[0] = Some(stack("minecraft:cobblestone", 64));
         let left = stack("minecraft:cobblestone", 32);
         settle(
@@ -381,6 +480,8 @@ mod tests {
             &before,
             &mut items,
             &mut inventory,
+            &mut armor,
+            &mut offhand,
         );
         assert_eq!(inventory[0], Some(left));
         assert_eq!(items[8], Some(stack("minecraft:cobblestone", 32)));
@@ -392,8 +493,61 @@ mod tests {
             &before,
             &mut items,
             &mut inventory,
+            &mut armor,
+            &mut offhand,
         );
         assert_eq!(inventory[0], None);
+    }
+
+    /// A taken shift-click from an equipment slot updates that armour or
+    /// off-hand slot; an untaken one restores the block's items untouched.
+    #[test]
+    fn a_taken_equipment_click_updates_armor_or_offhand() {
+        let before = vec![None; 2];
+        let mut items = vec![Some(stack("minecraft:iron_helmet", 1)), None];
+        let mut inventory = vec![None; 36];
+        let mut armor = [Some(stack("minecraft:iron_helmet", 1)), None, None, None];
+        let mut offhand = Some(stack("minecraft:torch", 8));
+        settle(
+            MenuSlot::Armor(0),
+            true,
+            stack("minecraft:iron_helmet", 0),
+            &before,
+            &mut items,
+            &mut inventory,
+            &mut armor,
+            &mut offhand,
+        );
+        assert_eq!(armor[0], None);
+        assert_eq!(items[0], Some(stack("minecraft:iron_helmet", 1)));
+
+        let left = stack("minecraft:torch", 3);
+        settle(
+            MenuSlot::Offhand,
+            true,
+            left.clone(),
+            &before,
+            &mut items,
+            &mut inventory,
+            &mut armor,
+            &mut offhand,
+        );
+        assert_eq!(offhand, Some(left));
+
+        // Untaken click restores the block's items without touching equipment.
+        let mut dirty = vec![Some(stack("minecraft:torch", 5)), None];
+        settle(
+            MenuSlot::Offhand,
+            false,
+            stack("minecraft:torch", 0),
+            &before,
+            &mut dirty,
+            &mut inventory,
+            &mut armor,
+            &mut offhand,
+        );
+        assert_eq!(dirty, before);
+        assert_eq!(offhand, Some(stack("minecraft:torch", 3)));
     }
 
     /// A taken click on the block's own slot: the remainder wins over what the
@@ -408,6 +562,8 @@ mod tests {
             Some(stack("minecraft:dirt", 10)),
         ];
         let mut inventory = vec![None; 36];
+        let mut armor = std::array::from_fn(|_| None);
+        let mut offhand = None;
         settle(
             MenuSlot::Container(0),
             true,
@@ -415,6 +571,8 @@ mod tests {
             &before,
             &mut items,
             &mut inventory,
+            &mut armor,
+            &mut offhand,
         );
         assert_eq!(items, [None, None, Some(stack("minecraft:dirt", 10))]);
     }
@@ -426,6 +584,8 @@ mod tests {
         let before = vec![Some(stack("minecraft:dirt", 10)), None];
         let mut items = vec![None, Some(stack("minecraft:dirt", 10))];
         let mut inventory = vec![None; 36];
+        let mut armor = std::array::from_fn(|_| None);
+        let mut offhand = None;
         inventory[3] = Some(stack("minecraft:dirt", 5));
         settle(
             MenuSlot::Inventory(3),
@@ -434,6 +594,8 @@ mod tests {
             &before,
             &mut items,
             &mut inventory,
+            &mut armor,
+            &mut offhand,
         );
         assert_eq!(items, before);
         assert_eq!(inventory[3], Some(stack("minecraft:dirt", 5)));

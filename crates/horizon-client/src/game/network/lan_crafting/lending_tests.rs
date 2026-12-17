@@ -100,6 +100,7 @@ fn setup(game: &mut Game<'_>) -> &'static ModMenuType {
             size: 3,
             result: 0,
         }),
+        player_equipment: false,
     });
     let t = &*MENU_TYPE;
     game.world.block_entities.insert(

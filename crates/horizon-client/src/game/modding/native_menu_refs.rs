@@ -408,7 +408,7 @@ impl Game<'_> {
             );
         }
         let guest = self.native_menu_guest(menu)?;
-        Some(guest.menu.as_ref().map_or(46, |m| m.size + 36))
+        Some(guest.menu.as_ref().map_or(46, |m| m.slot_count()))
     }
 
     /// The storage menu slot `slot` shows (`Slot.container` and `getContainerSlot`): the
@@ -444,6 +444,8 @@ impl Game<'_> {
             return match slot - open.size {
                 n @ 0..=26 => Some(MenuSlotBacking::Player(n + 9)),
                 n @ 27..=35 => Some(MenuSlotBacking::Player(n - 27)),
+                n @ 36..=39 if open.has_equipment() => Some(MenuSlotBacking::Player(39 - (n - 36))),
+                40 if open.has_equipment() => Some(MenuSlotBacking::Player(40)),
                 _ => None,
             };
         }
@@ -707,7 +709,7 @@ mod tests {
             let batch = super::super::HudBatch::new([800, 600], game.settings.gui_scale_inputs());
             let boxes = game.inventory_menu_slot_boxes("inventory", &batch).unwrap();
             assert_eq!(boxes.len(), 46);
-            for (index, expected_slot) in [(0, 200), (9, 9), (36, 0), (45, 504)] {
+            for (index, expected_slot) in [(0, 200), (9, 9), (36, 0), (45, 564)] {
                 let [x, y, w, h] = boxes[index].unwrap();
                 assert_eq!(
                     game.slot_at(&batch, x + w / 2.0, y + h / 2.0),
@@ -757,7 +759,7 @@ mod tests {
                 assert_eq!(boxes[slot], Some(expected));
                 assert_eq!(
                     game.slot_at(&batch, expected[0] + 8.0, expected[1] + 8.0),
-                    Some(500 + p)
+                    Some(560 + p)
                 );
             }
             for slot in 9..=35 {
@@ -786,7 +788,7 @@ mod tests {
             assert_eq!(boxes[45], Some(offhand));
             assert_eq!(
                 game.slot_at(&batch, offhand[0] + 8.0, offhand[1] + 8.0),
-                Some(504)
+                Some(564)
             );
 
             let item_tab = game

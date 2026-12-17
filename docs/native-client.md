@@ -384,8 +384,8 @@ client language; use `ui` to discover IDs for other widgets
   `dimension`, `world` (opened, closed). Take `last` from `events` before an
   action whose event you then `wait-for --since` it, so a fast one isn't missed.
 - **Screens:** `open-inventory`, `click-slot SLOT [right] [shift]` (0-8 hotbar,
-  9-35 inventory, 100+ crafting grid, 200 result, 300+ containers, 500-503
-  armor, 504 offhand, 600+ stations), `close`, `click-button LABEL` (any
+  9-35 inventory, 100+ crafting grid, 200 result, 300+ containers, 560-563
+  armor, 564 offhand, 600+ stations), `close`, `click-button LABEL` (any
   button of any screen or title menu, by its label),
   `click-at X Y`, `type TEXT` (on the create-world screen `--field name|seed
   --replace`), `chat`, `command`, `respawn`, `pause`, `resume`.

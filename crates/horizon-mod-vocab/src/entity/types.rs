@@ -1322,6 +1322,9 @@ pub enum OpenMenuError {
     TooLarge,
     /// The title could not cross to the game.
     Title(crate::text::TextFormError),
+    /// The menu type declares `player_equipment`, which is only supported on a
+    /// block's menu.
+    PlayerEquipmentWithoutBlock,
 }
 
 impl From<crate::text::TextFormError> for OpenMenuError {

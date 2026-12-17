@@ -167,11 +167,19 @@ impl Game<'_> {
         if external && own_slots.is_none() {
             return false;
         }
+        // A menu that declares `player_equipment` appends the guest's armour
+        // and off-hand after its 36 inventory slots; those are personal too.
+        let equipment = external
+            && guest
+                .menu
+                .as_ref()
+                .filter(|menu| menu.window == p.container)
+                .is_some_and(|menu| menu.has_equipment());
         let slot = usize::try_from(p.slot).ok();
         // The inventory menu's craft grid is also a destination for transfers.
         let own = slot.is_some_and(|slot| {
             if external {
-                own_slots.is_some_and(|own| (own..own + 36).contains(&slot))
+                own_slots.is_some_and(|own| external_is_personal(own, equipment, slot))
             } else {
                 (5..46).contains(&slot)
             }
@@ -179,7 +187,14 @@ impl Game<'_> {
         let owned_stack =
             slot.filter(|_| own)
                 .and_then(|slot| match own_slots.filter(|_| external) {
-                    Some(own) => guest.inventory.get((slot - own + 9) % 36)?.as_ref(),
+                    Some(own) => external_personal_stack(
+                        &guest.inventory,
+                        &guest.armor,
+                        &guest.offhand,
+                        own,
+                        equipment,
+                        slot,
+                    ),
                     None => guest.menu_slot_ref(slot),
                 });
         let held_slot = owned_stack.is_some_and(|stack| standing.holds(stack));
@@ -302,13 +317,16 @@ impl Game<'_> {
                                     .menu_slot_ref(slot)
                                     .is_some_and(|stack| standing.holds(stack));
                             }
-                            if let Some(index) = slot.checked_sub(external_slots) {
-                                return index < 36
-                                    && guest
-                                        .inventory
-                                        .get((index + 9) % 36)
-                                        .and_then(Option::as_ref)
-                                        .is_some_and(|stack| standing.holds(stack));
+                            if external_is_personal(external_slots, equipment, slot) {
+                                return external_personal_stack(
+                                    &guest.inventory,
+                                    &guest.armor,
+                                    &guest.offhand,
+                                    external_slots,
+                                    equipment,
+                                    slot,
+                                )
+                                .is_some_and(|stack| standing.holds(stack));
                             }
                             self.quarantine_external_slot(conn, gi, p.container, slot)
                                 .is_some_and(|stack| standing.holds(&stack))
@@ -323,6 +341,20 @@ impl Game<'_> {
                 held_cursor
                     || if external {
                         guest.inventory.iter().flatten().any(held_match)
+                            || (equipment
+                                && own_slots.is_some_and(|own| {
+                                    (own + 36..own + 41).any(|slot| {
+                                        external_personal_stack(
+                                            &guest.inventory,
+                                            &guest.armor,
+                                            &guest.offhand,
+                                            own,
+                                            equipment,
+                                            slot,
+                                        )
+                                        .is_some_and(held_match)
+                                    })
+                                }))
                             || (0..external_slots).any(|slot| {
                                 self.quarantine_external_slot(conn, gi, p.container, slot)
                                     .as_ref()
@@ -543,6 +575,33 @@ impl Game<'_> {
     }
 }
 
+/// Whether `slot` of an external menu is one of the guest's personal slots: the
+/// 36 inventory slots after the menu's own slots, plus the appended armour and
+/// off-hand slots when the menu declares them.
+fn external_is_personal(own: usize, equipment: bool, slot: usize) -> bool {
+    slot.checked_sub(own)
+        .is_some_and(|rel| rel < 36 || (equipment && rel < 41))
+}
+
+/// The guest's stack at a personal slot of an external menu (see
+/// `external_is_personal`): inventory slots rotate through `player_slot`
+/// order, then armour head to feet, then the off hand.
+fn external_personal_stack<'a>(
+    inventory: &'a [Option<ItemStack>],
+    armor: &'a [Option<ItemStack>; 4],
+    offhand: &'a Option<ItemStack>,
+    own: usize,
+    equipment: bool,
+    slot: usize,
+) -> Option<&'a ItemStack> {
+    match slot.checked_sub(own)? {
+        rel @ 0..36 => inventory.get((rel + 9) % 36)?.as_ref(),
+        rel @ 36..40 if equipment => armor[rel - 36].as_ref(),
+        40 if equipment => offhand.as_ref(),
+        _ => None,
+    }
+}
+
 /// The stacks a click took out of a menu's own slots (`Slot.onTake`): each slot that emptied,
 /// became another item, or shrank with its components unchanged, with what left it and what
 /// stayed. A stack that keeps its item and changes its components in place (a bundle filled or
@@ -586,6 +645,41 @@ mod tests {
             .map(|(slot, taken, left)| (*slot, taken.count, left.as_ref().map(|l| l.count)))
             .collect();
         assert_eq!(told, [(0, 6, Some(4)), (1, 10, None), (2, 10, Some(1))]);
+    }
+
+    #[test]
+    fn external_personal_slots_include_equipment_only_when_declared() {
+        let stack = |item: &str| Some(ItemStack::new(item, 1));
+        let mut inventory = vec![None; 36];
+        inventory[9] = stack("minecraft:stone");
+        inventory[0] = stack("minecraft:dirt");
+        let armor = [
+            stack("minecraft:iron_helmet"),
+            None,
+            None,
+            stack("minecraft:iron_boots"),
+        ];
+        let offhand = stack("minecraft:shield");
+        let item = |own, equipment, slot| {
+            external_personal_stack(&inventory, &armor, &offhand, own, equipment, slot)
+                .map(|s| &*s.item)
+        };
+        // Two container slots: inventory follows at 2..38, equipment at 38..43.
+        assert_eq!(item(2, false, 2), Some("minecraft:stone"));
+        assert_eq!(item(2, false, 29), Some("minecraft:dirt"));
+        assert_eq!(item(2, true, 38), Some("minecraft:iron_helmet"));
+        assert_eq!(item(2, true, 39), None);
+        assert_eq!(item(2, true, 41), Some("minecraft:iron_boots"));
+        assert_eq!(item(2, true, 42), Some("minecraft:shield"));
+        assert_eq!(item(2, false, 38), None);
+        assert_eq!(item(2, false, 42), None);
+        assert_eq!(item(2, true, 43), None);
+        assert_eq!(item(2, true, 1), None);
+        assert!(external_is_personal(2, true, 42));
+        assert!(external_is_personal(2, false, 37));
+        assert!(!external_is_personal(2, false, 42));
+        assert!(!external_is_personal(2, true, 43));
+        assert!(!external_is_personal(2, true, 1));
     }
 
     #[test]

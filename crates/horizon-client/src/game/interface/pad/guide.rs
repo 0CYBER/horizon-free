@@ -704,9 +704,9 @@ impl Game<'_> {
             return false;
         }
         let info = self.items().get(&carried.item);
-        if (500..504).contains(&slot) {
+        if (560..564).contains(&slot) {
             const ARMOR: [&str; 4] = ["head", "chest", "legs", "feet"];
-            return info.is_some_and(|i| i.equip_slot.as_deref() == Some(ARMOR[slot - 500]));
+            return info.is_some_and(|i| i.equip_slot.as_deref() == Some(ARMOR[slot - 560]));
         }
         // A full stack of the same thing has no room, and a click does nothing.
         let max = info.map_or(64, |i| i.max_stack);

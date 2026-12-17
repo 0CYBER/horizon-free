@@ -857,11 +857,11 @@ impl Game<'_> {
             "hotbar": (0..9).map(|i| self.slot_value(i, &self.inventory[i])).collect::<Vec<_>>(),
             "main": (9..36).map(|i| self.slot_value(i, &self.inventory[i])).collect::<Vec<_>>(),
             "armor": armor.iter().enumerate().map(|(i, name)| {
-                let mut v = self.slot_value(500 + i, &self.armor[i]);
+                let mut v = self.slot_value(560 + i, &self.armor[i]);
                 v["part"] = json!(name);
                 v
             }).collect::<Vec<_>>(),
-            "offhand": self.slot_value(504, &self.offhand),
+            "offhand": self.slot_value(564, &self.offhand),
             "carried": self.carried.as_ref().map(|s| self.stack_value(s)),
             "counts": self.inventory_counts(),
         })
@@ -923,7 +923,7 @@ impl Game<'_> {
                 });
             }
             v["slot_ids"] = json!(
-                "0-8 hotbar, 9-35 inventory, 100+ crafting grid (row-major), 200 crafting result, 300+ container, 500-503 armor, 504 offhand, 600+ station"
+                "0-8 hotbar, 9-35 inventory, 100+ crafting grid (row-major), 200 crafting result, 300+ container, 560-563 armor, 564 offhand, 600+ station"
             );
         }
         v

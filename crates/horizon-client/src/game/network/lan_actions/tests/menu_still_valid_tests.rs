@@ -78,6 +78,7 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
         inputs: Vec::new(),
         crafting: None,
         links: None,
+        player_equipment: false,
     }));
     mod_platform::testing::with_mods(mods, || {
         super::super::native_guest_turn_tests::with_guests(|game| {

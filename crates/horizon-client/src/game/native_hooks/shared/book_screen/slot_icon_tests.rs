@@ -89,6 +89,7 @@ fn empty_slot_icon_draws_at_16x16_only_when_slot_is_empty_and_refuses_unknown_sp
             block_origin: None,
             block: None,
             screen: valid_screen,
+            player_equipment: false,
             slot_icons,
             data: Vec::new(),
             extra: None,
@@ -245,6 +246,7 @@ fn block_screen_draw_delivers_open_block_position_and_none_for_positionless_menu
                     height: 166.0,
                     ..Default::default()
                 },
+                player_equipment: false,
                 slot_icons: Vec::new(),
                 data: Vec::new(),
                 extra: Some(horizon_protocol::menu_extra::Message {

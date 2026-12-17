@@ -26,6 +26,36 @@ pub struct ModMenuType {
     pub crafting: Option<ModCrafting>,
     /// its linked slots, if it has any (`links`).
     pub links: Option<ModLinks>,
+    /// whether the menu appends the player's armour (head to feet) and
+    /// off-hand slots after the 36 inventory slots (`player_equipment`).
+    pub player_equipment: bool,
+}
+
+impl ModMenuType {
+    /// How many equipment slots this menu appends after the 36 player
+    /// inventory slots (4 armour + 1 off-hand, or 0).
+    pub const fn equipment_slots(&self) -> usize {
+        if self.player_equipment { 5 } else { 0 }
+    }
+
+    /// Total wire/menu slots: container slots, 36 player inventory slots, and
+    /// any appended equipment slots.
+    pub const fn slot_count(&self) -> usize {
+        self.slots + 36 + self.equipment_slots()
+    }
+
+    /// `Inventory` slot index (`0..=40`) backed by menu slot `slot`, if `slot`
+    /// is one of this menu's player inventory or equipment slots.
+    pub fn player_index(&self, slot: usize) -> Option<usize> {
+        let rel = slot.checked_sub(self.slots)?;
+        match rel {
+            0..27 => Some(rel + 9),
+            27..36 => Some(rel - 27),
+            36..40 if self.player_equipment => Some(39 - (rel - 36)),
+            40 if self.player_equipment => Some(40),
+            _ => None,
+        }
+    }
 }
 
 /// a mod menu type's linked slots: `count` container slots from `from` on,
@@ -75,14 +105,9 @@ pub type ModMenuTypeEntry = (
     Option<ModLinks>,
 );
 
-/// registers the content mods' menu types, a list set once per process
-/// (false when it already was).
-pub fn register_mod_menu_types(menus: impl IntoIterator<Item = ModMenuTypeEntry>) -> bool {
-    if MOD_MENU_TYPES.get().is_some() {
-        return false;
-    }
-    let menus = menus.into_iter().map(
-        |(id, slots, data_slots, results, inputs, crafting, links)| ModMenuType {
+impl From<ModMenuTypeEntry> for ModMenuType {
+    fn from((id, slots, data_slots, results, inputs, crafting, links): ModMenuTypeEntry) -> Self {
+        Self {
             id: Box::leak(id.into_boxed_str()),
             slots,
             data_slots,
@@ -90,9 +115,20 @@ pub fn register_mod_menu_types(menus: impl IntoIterator<Item = ModMenuTypeEntry>
             inputs,
             crafting,
             links,
-        },
-    );
-    MOD_MENU_TYPES.set(menus.collect()).is_ok()
+            player_equipment: false,
+        }
+    }
+}
+
+/// registers the content mods' menu types, a list set once per process
+/// (false when it already was).
+pub fn register_mod_menu_types(menus: impl IntoIterator<Item = impl Into<ModMenuType>>) -> bool {
+    if MOD_MENU_TYPES.get().is_some() {
+        return false;
+    }
+    MOD_MENU_TYPES
+        .set(menus.into_iter().map(Into::into).collect())
+        .is_ok()
 }
 
 /// the content mods' menu types, in registry order.

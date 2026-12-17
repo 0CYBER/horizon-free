@@ -142,6 +142,18 @@ pub fn asks_still_valid(mod_type: Option<&crate::containers::ModMenuType>, menu:
 }
 
 impl Menu {
+    /// Whether this menu appends the player's four armour slots (head to feet)
+    /// and off-hand slot after the 36 inventory slots.
+    pub fn has_equipment(&self) -> bool {
+        self.mod_type.is_some_and(|t| t.player_equipment)
+    }
+
+    /// Total wire/menu slots: container slots, 36 player inventory slots, and
+    /// any appended equipment slots.
+    pub fn slot_count(&self) -> usize {
+        self.size + 36 + if self.has_equipment() { 5 } else { 0 }
+    }
+
     /// A mod menu type's linked slots and the containers behind them.
     fn linked(&self) -> Option<(std::ops::Range<usize>, &[(i32, i32, i32)])> {
         let l = self.mod_type?.links?;
@@ -2051,6 +2063,7 @@ pub(crate) mod tests {
                 size: 2,
                 result: 0,
             }),
+            player_equipment: false,
         }));
         let planks = Some(ItemStack::new("minecraft:oak_planks", 4));
         let mut g = guest();
@@ -2179,6 +2192,7 @@ pub(crate) mod tests {
             inputs: vec![],
             crafting: None,
             links: Some(ModLinks { from: 2, count: 4 }),
+            player_equipment: false,
         }));
         let mut g = guest();
         let slots = Slots::Block(k);

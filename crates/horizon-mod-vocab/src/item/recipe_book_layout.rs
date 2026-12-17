@@ -50,9 +50,16 @@ impl RecipeBookLayout {
         if ![screen.width, screen.height]
             .into_iter()
             .all(|size| size.is_finite() && size > 0.0)
-            || ![screen.inventory_x, screen.inventory_y]
-                .into_iter()
-                .all(f32::is_finite)
+            || ![
+                screen.inventory_x,
+                screen.inventory_y,
+                screen.armor_x,
+                screen.armor_y,
+                screen.offhand_x,
+                screen.offhand_y,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
             || screen.slots.len() > 256
             || screen
                 .slots

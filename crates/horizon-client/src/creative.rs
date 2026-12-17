@@ -343,7 +343,7 @@ impl Creative {
 
     /// Visible player slots in the creative inventory tab (game slot ids).
     pub fn inventory_slots() -> impl Iterator<Item = usize> {
-        (0..36).chain(500..505)
+        (0..36).chain(560..565)
     }
 
     /// CreativeModeInventoryScreen.selectTab positions its InventoryMenu wrappers.
@@ -354,14 +354,14 @@ impl Creative {
                 9.0 + ((slot - 9) % 9) as f32 * 18.0,
                 54.0 + ((slot - 9) / 9) as f32 * 18.0,
             )),
-            500..504 => {
-                let position = slot - 500;
+            560..564 => {
+                let position = slot - 560;
                 Some((
                     54.0 + (position / 2) as f32 * 54.0,
                     6.0 + (position % 2) as f32 * 27.0,
                 ))
             }
-            504 => Some((35.0, 20.0)),
+            564 => Some((35.0, 20.0)),
             _ => None,
         }
     }
@@ -1764,11 +1764,11 @@ mod tests {
             (8, (153.0, 112.0)),
             (9, (9.0, 54.0)),
             (35, (153.0, 90.0)),
-            (500, (54.0, 6.0)),
-            (501, (54.0, 33.0)),
-            (502, (108.0, 6.0)),
-            (503, (108.0, 33.0)),
-            (504, (35.0, 20.0)),
+            (560, (54.0, 6.0)),
+            (561, (54.0, 33.0)),
+            (562, (108.0, 6.0)),
+            (563, (108.0, 33.0)),
+            (564, (35.0, 20.0)),
         ] {
             assert_eq!(Creative::inventory_slot_position(slot), Some(expected));
         }

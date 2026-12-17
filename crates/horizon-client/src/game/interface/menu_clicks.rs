@@ -9,7 +9,7 @@ fn armor_slot_accepts(
     stack: &ItemStack,
     slot: usize,
 ) -> bool {
-    let wanted = ["head", "chest", "legs", "feet"][slot - 500];
+    let wanted = ["head", "chest", "legs", "feet"][slot - 560];
     horizon_client::item_sync::equippable_slot(stack, items).as_deref() == Some(wanted)
 }
 
@@ -280,7 +280,7 @@ impl Game<'_> {
                 .enumerate()
             {
                 // The rule context contains the menu's own containers, not the player's.
-                if internal >= 100 && !(500..=504).contains(&internal) {
+                if internal >= 100 && !(560..=564).contains(&internal) {
                     menu.load_slot(i, self.slot_view(internal));
                 }
             }
@@ -335,7 +335,7 @@ impl Game<'_> {
                 .take(menu.slot_count())
                 .enumerate()
             {
-                if internal >= 100 && !(500..=504).contains(&internal) {
+                if internal >= 100 && !(560..=564).contains(&internal) {
                     menu.load_slot(i, self.slot_view(internal));
                 }
             }
@@ -452,6 +452,7 @@ impl Game<'_> {
             table: bool,
             cells: usize,
             plain: bool,
+            equipment: bool,
         }
         impl Map {
             fn main(&self) -> usize {
@@ -467,8 +468,8 @@ impl Game<'_> {
                     match g {
                         200 => Some(0),
                         100..109 if g - 100 < self.cells => Some(1 + g - 100),
-                        500..504 if !self.table => Some(5 + g - 500),
-                        504 if !self.table => Some(45),
+                        560..564 if !self.table => Some(5 + g - 560),
+                        564 if !self.table => Some(45),
                         9..36 => Some(main + g - 9),
                         0..9 => Some(main + 27 + g),
                         _ => None,
@@ -478,6 +479,8 @@ impl Game<'_> {
                         300.. if g < 300 + self.container => Some(g - 300),
                         9..36 => Some(main + g - 9),
                         0..9 => Some(main + 27 + g),
+                        560..564 if self.equipment => Some(main + 36 + g - 560),
+                        564 if self.equipment => Some(main + 40),
                         _ => None,
                     }
                 }
@@ -488,8 +491,8 @@ impl Game<'_> {
                     match i {
                         0 => None,
                         1..=9 if i - 1 < self.cells => Some(100 + i - 1),
-                        5..9 if !self.table => Some(500 + i - 5),
-                        45 if !self.table => Some(504),
+                        5..9 if !self.table => Some(560 + i - 5),
+                        45 if !self.table => Some(564),
                         _ if i >= main && i < main + 27 => Some(9 + i - main),
                         _ if i >= main + 27 && i < main + 36 => Some(i - main - 27),
                         _ => None,
@@ -498,8 +501,14 @@ impl Game<'_> {
                     Some(300 + i)
                 } else if i < self.container + 27 {
                     Some(9 + i - self.container)
-                } else {
+                } else if i < self.container + 36 {
                     Some(i - self.container - 27)
+                } else if self.equipment && i < self.container + 40 {
+                    Some(560 + i - (self.container + 36))
+                } else if self.equipment && i == self.container + 40 {
+                    Some(564)
+                } else {
+                    None
                 }
             }
         }
@@ -563,6 +572,7 @@ impl Game<'_> {
                     table: kind == Kind::Crafting,
                     cells: self.craft_size * self.craft_size,
                     plain,
+                    equipment: matches!(kind, Kind::Mod(t) if t.player_equipment),
                 };
                 plain_map = Some(map);
                 (0..menu.slot_count()).map(|i| map.to_game(i)).collect()
@@ -667,7 +677,7 @@ impl Game<'_> {
             menu.set_slot(&env, i, stack.clone());
         }
         // The off hand is part of the inventory even when the menu has no slot for it.
-        let offhand_mapped = game_of.contains(&Some(504));
+        let offhand_mapped = game_of.contains(&Some(564));
         if !offhand_mapped {
             menu.set_player_item(40, self.offhand.clone());
         }
@@ -1022,12 +1032,12 @@ impl Game<'_> {
             return;
         }
         if shift
-            && (slot < 36 || (500..504).contains(&slot) || (100..109).contains(&slot))
+            && (slot < 36 || (560..564).contains(&slot) || (100..109).contains(&slot))
             && self.inventory_quick_move(slot)
         {
             return;
         }
-        if (500..504).contains(&slot) {
+        if (560..564).contains(&slot) {
             let fits = self
                 .carried
                 .as_ref()
@@ -1035,7 +1045,7 @@ impl Game<'_> {
             if !fits {
                 return;
             }
-            std::mem::swap(&mut self.carried, &mut self.armor[slot - 500]);
+            std::mem::swap(&mut self.carried, &mut self.armor[slot - 560]);
             self.apply_equipment();
             return;
         }
@@ -1139,23 +1149,23 @@ mod stack_component_click_tests {
             },
         );
         let helmet = ItemStack::new("minecraft:iron_helmet", 1);
-        assert!(armor_slot_accepts(&items, &helmet, 500));
-        assert!(!armor_slot_accepts(&items, &helmet, 501));
+        assert!(armor_slot_accepts(&items, &helmet, 560));
+        assert!(!armor_slot_accepts(&items, &helmet, 561));
 
         let mut patched = helmet.clone();
         patched.data_mut().set_other(
             "minecraft:equippable",
             Some(Tag::compound([("slot", Tag::String("chest".into()))])),
         );
-        assert!(!armor_slot_accepts(&items, &patched, 500));
-        assert!(armor_slot_accepts(&items, &patched, 501));
+        assert!(!armor_slot_accepts(&items, &patched, 560));
+        assert!(armor_slot_accepts(&items, &patched, 561));
 
         let mut removed = helmet.clone();
         removed.data_mut().set_other(
             "!minecraft:equippable",
             Some(Tag::compound(Vec::<(&str, Tag)>::new())),
         );
-        assert!(!armor_slot_accepts(&items, &removed, 500));
+        assert!(!armor_slot_accepts(&items, &removed, 560));
     }
 
     /// A merge takes as much as the target stack's own `max_stack_size`, so a

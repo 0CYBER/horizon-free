@@ -21,6 +21,7 @@ fn actual_game_stage_refuses_nested_frame_and_mutated_actor() {
             inputs: Vec::new(),
             crafting: None,
             links: None,
+            player_equipment: false,
         }));
         let mut block = ModBlockEntity::new("review:block".into(), Default::default());
         block.items = vec![

@@ -36,6 +36,16 @@ pub struct Screen {
     pub inventory_y: f32,
     /// The inventory's left column (vanilla's is 8).
     pub inventory_x: f32,
+    /// The x of the armour column (head to feet, 18 GUI pixels apart) when the
+    /// menu declares `player_equipment`.
+    pub armor_x: f32,
+    /// The y of the armour column's top (helmet) slot when the menu declares
+    /// `player_equipment`.
+    pub armor_y: f32,
+    /// The x of the off-hand slot when the menu declares `player_equipment`.
+    pub offhand_x: f32,
+    /// The y of the off-hand slot when the menu declares `player_equipment`.
+    pub offhand_y: f32,
     /// The mod draws the title and the "Inventory" label itself
     /// (`screen_draw`); Horizon leaves them out.
     pub own_labels: bool,

@@ -659,6 +659,7 @@ mod tests {
                     inputs: Vec::new(),
                     crafting: None,
                     links: None,
+                    player_equipment: false,
                 }));
                 for is_mod in [false, true] {
                     game.world.block_entities.insert(

@@ -1600,7 +1600,7 @@ fn client_menu_generation_changes_on_reused_window_ids() {
 #[test]
 fn client_menu_slot_mapping_covers_inventory_and_containers() {
     for (name, count, first, last) in [
-        ("inventory", 46, 200, 504),
+        ("inventory", 46, 200, 564),
         ("minecraft:crafting", 46, 200, 8),
         ("minecraft:generic_9x3", 63, 300, 8),
         ("minecraft:hopper", 41, 300, 8),
@@ -6181,8 +6181,8 @@ fn the_creative_sync_covers_inventory_menu_slots_5_to_45_once_each() {
         let game_slot = Game::inventory_screen_slot("inventory", i32::from(slot)).unwrap();
         let expected = match game_slot {
             0..36 => &inventory[game_slot],
-            504 => &offhand,
-            500..504 => &armor[game_slot - 500],
+            564 => &offhand,
+            560..564 => &armor[game_slot - 560],
             _ => panic!("entry {i} went to game slot {game_slot}"),
         };
         assert_eq!(&stacks[i], expected, "entry {i}, menu slot {slot}");
@@ -6213,7 +6213,7 @@ fn a_server_slot_update_leaves_an_unsent_creative_click_to_be_sent() {
 #[test]
 fn every_inventory_menu_slot_is_a_game_slot_and_45_is_the_off_hand() {
     // InventoryMenu: result, 2x2 grid, armour, 27 + 9 inventory slots, then the off hand.
-    assert_eq!(Game::inventory_screen_slot("inventory", 45), Some(504));
+    assert_eq!(Game::inventory_screen_slot("inventory", 45), Some(564));
     let mut seen = std::collections::HashSet::new();
     for slot in 0..46 {
         let internal = Game::inventory_screen_slot("inventory", slot);
@@ -6233,7 +6233,7 @@ fn remote_clicks_find_slots_past_the_old_large_chest_cutoff() {
         ("minecraft:generic_9x5", 8, 80),
         ("minecraft:generic_9x4", 8, 71),
         ("minecraft:generic_9x3", 8, 62),
-        ("inventory", 504, 45),
+        ("inventory", 564, 45),
     ] {
         assert_eq!(
             Game::menu_slot_index(menu, internal),
@@ -6242,8 +6242,52 @@ fn remote_clicks_find_slots_past_the_old_large_chest_cutoff() {
         );
     }
     assert_eq!(Game::menu_slot_index("minecraft:generic_9x6", 354), None);
-    assert_eq!(Game::menu_slot_index("minecraft:generic_9x6", 504), None);
+    assert_eq!(Game::menu_slot_index("minecraft:generic_9x6", 564), None);
     assert_eq!(Game::menu_slot_index("unknown", 0), None);
+}
+
+#[test]
+fn a_mod_menus_equipment_slots_map_to_the_armour_and_off_hand() {
+    use horizon_client::containers::ModMenuType;
+    let plain = ModMenuType {
+        id: "test:plain",
+        slots: 2,
+        data_slots: 0,
+        results: vec![],
+        inputs: vec![],
+        crafting: None,
+        links: None,
+        player_equipment: false,
+    };
+    let equip = ModMenuType {
+        id: "test:charger",
+        player_equipment: true,
+        ..plain.clone()
+    };
+    assert_eq!(Game::mod_menu_screen_slot(&plain, 37), Some(8));
+    assert_eq!(Game::mod_menu_screen_slot(&plain, 38), None);
+    for (slot, screen) in [(38, 560), (39, 561), (40, 562), (41, 563), (42, 564)] {
+        assert_eq!(
+            Game::mod_menu_screen_slot(&equip, slot),
+            Some(screen),
+            "slot {slot}"
+        );
+    }
+    assert_eq!(Game::mod_menu_screen_slot(&equip, 43), None);
+
+    let full = ModMenuType {
+        slots: 256,
+        ..equip
+    };
+    for slot in 0..256 {
+        assert_eq!(Game::mod_menu_screen_slot(&full, slot), Some(300 + slot));
+    }
+    for slot in 0..5 {
+        assert_eq!(
+            Game::mod_menu_screen_slot(&full, 292 + slot),
+            Some(560 + slot)
+        );
+    }
 }
 
 /// `FireworkRocketItem.use` is SUCCESS while gliding: the main hand's

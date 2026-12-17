@@ -728,6 +728,20 @@ impl Menu {
                     },
                 }));
                 player(&mut slots);
+                if t.player_equipment {
+                    for (i, eq) in [3usize, 2, 1, 0].into_iter().enumerate() {
+                        slots.push(Slot {
+                            container: PLAYER,
+                            index: 39 - i,
+                            role: Role::Armor(eq),
+                        });
+                    }
+                    slots.push(Slot {
+                        container: PLAYER,
+                        index: OFFHAND,
+                        role: Role::Plain,
+                    });
+                }
             }
             Kind::Crafter | Kind::CrafterBlock => {
                 containers[MAIN] = vec![None; 9];
@@ -1109,7 +1123,9 @@ impl Menu {
     /// Container slot `slot` of a mod menu type is left out by its screen.
     pub fn hide_slot(&mut self, slot: usize) {
         self.touch();
-        if matches!(self.state.kind, Kind::Mod(_)) && slot < self.state.slots.len() - 36 {
+        if let Kind::Mod(t) = self.state.kind
+            && slot < t.slots
+        {
             self.state.slots[slot].role = Role::Hidden;
         }
     }
@@ -1657,10 +1673,20 @@ impl Menu {
     /// crafting grid's result is the menu's (`ResultContainer`), never the
     /// block entity's: its slot there is passed by and the result follows the
     /// grid.
+    /// How many of this menu's slots are the mod container's own slots (the
+    /// declared `Kind::Mod` count), excluding the player's appended inventory,
+    /// armour and off-hand slots.
+    fn container_slot_count(&self) -> usize {
+        match self.state.kind {
+            Kind::Mod(t) => t.slots,
+            _ => self.state.slots.len() - 36,
+        }
+    }
+
     pub fn load_container(&mut self, env: &Env, items: &[Option<ItemStack>]) {
         self.touch();
         let result = self.mod_crafting().map(|c| c.result);
-        for (k, stack) in items.iter().enumerate().take(self.state.slots.len() - 36) {
+        for (k, stack) in items.iter().enumerate().take(self.container_slot_count()) {
             if Some(k) != result {
                 self.put(env, k, stack.clone());
             }
@@ -1672,7 +1698,7 @@ impl Menu {
     /// crafting result's left empty.
     pub fn container_items(&self) -> Vec<Option<ItemStack>> {
         let result = self.mod_crafting().map(|c| c.result);
-        (0..self.state.slots.len() - 36)
+        (0..self.container_slot_count())
             .map(|k| (Some(k) != result).then(|| self.slot(k).cloned()).flatten())
             .collect()
     }
@@ -2529,25 +2555,56 @@ impl Menu {
                     return None;
                 }
             }
-            // A crafting grid's result: CraftingMenu.quickMoveStack's.
+            // A crafting grid's result: CraftingMenu.quickMoveStack's (always to
+            // the 36 inventory slots, never into equipment slots).
             Kind::Mod(t) if self.state.slots[index].role == Role::CraftResult => {
                 after_take = true;
                 Self::map_crafted(env.maps, &mut stack);
                 self.state.containers[RESULT][0] = Some(stack.clone());
-                if !self.move_to(env, &mut stack, t.slots, total, true) {
+                if !self.move_to(env, &mut stack, t.slots, t.slots + 36, true) {
                     return None;
                 }
             }
-            // ChestMenu.quickMoveStack over the mod's slots.
+            // ChestMenu.quickMoveStack over the mod's slots; when the menu
+            // declares `player_equipment`, an inventory shift-click that the
+            // container refuses falls through to `InventoryMenu`'s armour and
+            // off-hand equip rule, and a shift-click from an equipment slot
+            // returns to the inventory.
             Kind::Mod(t) => {
                 check_count = false;
                 let n = t.slots;
+                let inv_end = n + 36;
                 if index < n {
-                    if !self.move_to(env, &mut stack, n, total, true) {
+                    if !self.move_to(env, &mut stack, n, inv_end, true) {
+                        return None;
+                    }
+                } else if index >= inv_end {
+                    if !self.move_to(env, &mut stack, n, inv_end, false) {
                         return None;
                     }
                 } else if !self.move_to(env, &mut stack, 0, n, false) {
-                    return None;
+                    if !t.player_equipment {
+                        return None;
+                    }
+                    match Self::equip(env, &clicked) {
+                        Equip::Armor(eq) => {
+                            let pos = inv_end + (3 - eq);
+                            if self.has_item(pos)
+                                || !self.move_to(env, &mut stack, pos, pos + 1, false)
+                            {
+                                return None;
+                            }
+                        }
+                        Equip::Offhand => {
+                            let pos = inv_end + 4;
+                            if self.has_item(pos)
+                                || !self.move_to(env, &mut stack, pos, pos + 1, false)
+                            {
+                                return None;
+                            }
+                        }
+                        Equip::Other => return None,
+                    }
                 }
             }
             Kind::Shulker => {
@@ -4597,6 +4654,7 @@ pub(crate) mod tests {
             inputs: vec![],
             links: None,
             crafting: None,
+            player_equipment: false,
         })));
         let stack = ItemStack::new("minecraft:stone", 1);
         bare_env(|env| {
@@ -4631,6 +4689,7 @@ pub(crate) mod tests {
             inputs: vec![],
             links: None,
             crafting: None,
+            player_equipment: false,
         })));
         let mut menu = Menu::new(kind);
         menu.set_registry_id(Some("test:rules"));
@@ -5003,6 +5062,7 @@ pub(crate) mod tests {
                 inputs: vec![],
                 links: None,
                 crafting: None,
+                player_equipment: false,
             }));
         let still_valid = |context: &LoopContext,
                            mod_type: Option<&'static crate::containers::ModMenuType>,
@@ -5234,6 +5294,7 @@ pub(crate) mod tests {
             inputs: vec![],
             links: None,
             crafting: None,
+            player_equipment: false,
         })))
     }
 
@@ -5332,6 +5393,293 @@ pub(crate) mod tests {
         }
     }
 
+    fn equippable_stack(item: &str, count: u32, slot: &str) -> ItemStack {
+        let mut s = ItemStack::new(item, count);
+        s.data_mut().set_other(
+            "minecraft:equippable",
+            Some(horizon_core::nbt::Tag::compound([(
+                "slot",
+                horizon_core::nbt::Tag::String(slot.into()),
+            )])),
+        );
+        s
+    }
+
+    fn mod_equipment_kind(player_equipment: bool) -> Kind {
+        Kind::Mod(Box::leak(Box::new(crate::containers::ModMenuType {
+            id: "test:charger",
+            slots: 2,
+            data_slots: 0,
+            results: vec![],
+            inputs: vec![],
+            links: None,
+            crafting: None,
+            player_equipment,
+        })))
+    }
+
+    #[test]
+    fn a_mod_menus_equipment_slots_are_the_players_armour_and_off_hand() {
+        let root = std::env::temp_dir().join(format!("horizon-mod-equip-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Recipes::load(
+            &root,
+            &items,
+            &PackOverlay::NONE,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+        let brewing = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let _ = std::fs::remove_dir_all(&root);
+        let (banners, station_recipes) = (Banners::default(), Default::default());
+        let (enchantments, names) = (Default::default(), Default::default());
+        let env = &Env {
+            crafting_remainder: None,
+            player: None,
+            player_entity_id: None,
+            loop_context: &crate::test_resources::loop_context(LoopSide::Server),
+            items: &items,
+            recipes: &recipes,
+            brewing: &brewing,
+            banners: &banners,
+            station_recipes: &station_recipes,
+            stonecutting: None,
+            enchantments: &enchantments,
+            names: &names,
+            trade: None,
+            maps: None,
+            limited_crafting: false,
+            can_equip: None,
+            known_recipes: None,
+            slot_rules: None,
+            item_names: None,
+        };
+        let plain = Menu::new(mod_equipment_kind(false));
+        assert_eq!(plain.slot_count(), 38);
+
+        let mut menu = Menu::new(mod_equipment_kind(true));
+        menu.creative = false;
+        assert_eq!(menu.slot_count(), 43);
+
+        // Slot 38 (head) rejects non-head items and accepts at most one helmet.
+        menu.carried = Some(ItemStack::new("minecraft:stone", 4));
+        menu.click(env, 38, 0, Input::Pickup).unwrap();
+        assert_eq!(menu.slot(38), None);
+        assert_eq!(menu.carried.as_ref().map(|s| s.count), Some(4));
+
+        menu.carried = Some(equippable_stack("minecraft:iron_helmet", 2, "head"));
+        menu.click(env, 38, 0, Input::Pickup).unwrap();
+        assert_eq!(
+            menu.slot(38).map(|s| (&*s.item, s.count)),
+            Some(("minecraft:iron_helmet", 1))
+        );
+        assert_eq!(
+            menu.player_item(39).map(|s| (&*s.item, s.count)),
+            Some(("minecraft:iron_helmet", 1))
+        );
+        assert_eq!(menu.carried.as_ref().map(|s| s.count), Some(1));
+
+        // Slot 42 (off-hand) holds a full stack and writes Inventory 40.
+        menu.carried = Some(ItemStack::new("minecraft:torch", 16));
+        menu.click(env, 42, 0, Input::Pickup).unwrap();
+        assert_eq!(
+            menu.player_item(40).map(|s| (&*s.item, s.count)),
+            Some(("minecraft:torch", 16))
+        );
+        assert_eq!(menu.carried, None);
+
+        // The appended player slots are never the block's contents: exports
+        // stop at the declared container count, and loading container items
+        // cannot overwrite the armour or off-hand.
+        assert_eq!(menu.container_items().len(), 2);
+        assert!(menu.container_items().iter().all(Option::is_none));
+        menu.load_container(
+            env,
+            &[
+                Some(ItemStack::new("minecraft:stone", 3)),
+                Some(ItemStack::new("minecraft:dirt", 5)),
+                Some(ItemStack::new("minecraft:sand", 7)),
+            ],
+        );
+        assert_eq!(menu.container_items().len(), 2);
+        assert_eq!(
+            menu.slot(0).map(|s| (&*s.item, s.count)),
+            Some(("minecraft:stone", 3))
+        );
+        assert_eq!(
+            menu.slot(38).map(|s| (&*s.item, s.count)),
+            Some(("minecraft:iron_helmet", 1))
+        );
+        assert_eq!(
+            menu.player_item(40).map(|s| (&*s.item, s.count)),
+            Some(("minecraft:torch", 16))
+        );
+        assert_eq!(menu.player_item(9), None);
+    }
+
+    #[test]
+    fn a_shift_click_in_a_mod_menu_fills_the_container_then_the_equipment() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-mod-equip-quick-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Recipes::load(
+            &root,
+            &items,
+            &PackOverlay::NONE,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+        let brewing = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let _ = std::fs::remove_dir_all(&root);
+        let (banners, station_recipes) = (Banners::default(), Default::default());
+        let (enchantments, names) = (Default::default(), Default::default());
+        let env = &Env {
+            crafting_remainder: None,
+            player: None,
+            player_entity_id: None,
+            loop_context: &crate::test_resources::loop_context(LoopSide::Server),
+            items: &items,
+            recipes: &recipes,
+            brewing: &brewing,
+            banners: &banners,
+            station_recipes: &station_recipes,
+            stonecutting: None,
+            enchantments: &enchantments,
+            names: &names,
+            trade: None,
+            maps: None,
+            limited_crafting: false,
+            can_equip: None,
+            known_recipes: None,
+            slot_rules: None,
+            item_names: None,
+        };
+        let mut menu = Menu::new(mod_equipment_kind(true));
+        menu.creative = false;
+        // Fill container slots 0 and 1 so container refuses new items.
+        menu.put(env, 0, Some(ItemStack::new("minecraft:cobblestone", 64)));
+        menu.put(env, 1, Some(ItemStack::new("minecraft:cobblestone", 64)));
+        menu.equipped.clear();
+
+        // Shift-click helmet from inventory slot 2 (Inventory 9) -> equips to head (slot 38).
+        menu.set_player_item(
+            9,
+            Some(equippable_stack("minecraft:diamond_helmet", 1, "head")),
+        );
+        menu.click(env, 2, 0, Input::QuickMove).unwrap();
+        assert_eq!(menu.slot(2), None);
+        assert_eq!(
+            menu.slot(38).map(|s| &*s.item),
+            Some("minecraft:diamond_helmet")
+        );
+        assert!(menu.equipped.iter().any(|(slot, _)| *slot == "head"));
+
+        // Occupied head slot refuses a second helmet.
+        menu.set_player_item(
+            9,
+            Some(equippable_stack("minecraft:iron_helmet", 1, "head")),
+        );
+        menu.click(env, 2, 0, Input::QuickMove).unwrap();
+        assert_eq!(
+            menu.slot(2).map(|s| &*s.item),
+            Some("minecraft:iron_helmet")
+        );
+
+        // Shift-click off-hand equippable item -> goes to empty off-hand (slot 42).
+        menu.set_player_item(10, Some(equippable_stack("minecraft:shield", 1, "offhand")));
+        menu.click(env, 3, 0, Input::QuickMove).unwrap();
+        assert_eq!(menu.slot(3), None);
+        assert_eq!(menu.slot(42).map(|s| &*s.item), Some("minecraft:shield"));
+
+        // Shift-click from head slot (38) returns the helmet to the inventory.
+        menu.click(env, 38, 0, Input::QuickMove).unwrap();
+        assert_eq!(menu.slot(38), None);
+        assert_eq!(
+            menu.player_item(10).map(|s| &*s.item),
+            Some("minecraft:diamond_helmet")
+        );
+
+        // Without `player_equipment`, a full container does not equip anything.
+        let mut plain = Menu::new(mod_equipment_kind(false));
+        plain.creative = false;
+        plain.put(env, 0, Some(ItemStack::new("minecraft:cobblestone", 64)));
+        plain.put(env, 1, Some(ItemStack::new("minecraft:cobblestone", 64)));
+        plain.set_player_item(
+            9,
+            Some(equippable_stack("minecraft:diamond_helmet", 1, "head")),
+        );
+        plain.click(env, 2, 0, Input::QuickMove).unwrap();
+        assert_eq!(
+            plain.slot(2).map(|s| &*s.item),
+            Some("minecraft:diamond_helmet")
+        );
+        assert_eq!(plain.player_item(39), None);
+    }
+
+    #[test]
+    fn a_mod_menus_armour_slot_keeps_cursed_armour_on_outside_creative() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-mod-equip-curse-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Recipes::load(
+            &root,
+            &items,
+            &PackOverlay::NONE,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+        let brewing = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let _ = std::fs::remove_dir_all(&root);
+        let (banners, station_recipes) = (Banners::default(), Default::default());
+        let definition = serde_json::json!({"effects":{"minecraft:prevent_armor_change":{}}});
+        let enchantments = horizon_items::enchant::Enchantments::default()
+            .with_entries([("minecraft:binding_curse", &definition)])
+            .unwrap()
+            .unwrap();
+        let names = Default::default();
+        let env = &Env {
+            crafting_remainder: None,
+            player: None,
+            player_entity_id: None,
+            loop_context: &crate::test_resources::loop_context(LoopSide::Server),
+            items: &items,
+            recipes: &recipes,
+            brewing: &brewing,
+            banners: &banners,
+            station_recipes: &station_recipes,
+            stonecutting: None,
+            enchantments: &enchantments,
+            names: &names,
+            trade: None,
+            maps: None,
+            limited_crafting: false,
+            can_equip: None,
+            known_recipes: None,
+            slot_rules: None,
+            item_names: None,
+        };
+        let mut chest = equippable_stack("minecraft:iron_chestplate", 1, "chest");
+        chest.set_crafting_enchantments(vec![("minecraft:binding_curse".into(), 1)]);
+
+        let mut menu = Menu::new(mod_equipment_kind(true));
+        menu.creative = false;
+        menu.set_player_item(38, Some(chest));
+
+        // Survival pickup and shift-click both keep cursed armour on.
+        menu.click(env, 39, 0, Input::Pickup).unwrap();
+        assert!(menu.slot(39).is_some() && menu.carried.is_none());
+        menu.click(env, 39, 0, Input::QuickMove).unwrap();
+        assert!(menu.slot(39).is_some());
+
+        // Creative mode lets the player remove it.
+        menu.creative = true;
+        menu.click(env, 39, 0, Input::Pickup).unwrap();
+        assert!(menu.slot(39).is_none() && menu.carried.is_some());
+    }
+
     /// A mod menu type laid out as `CraftingMenu`: the result in slot 0, the
     /// grid in 1 to 9, as many container slots as the table's.
     pub(crate) fn mod_crafting_table() -> Kind {
@@ -5347,6 +5695,7 @@ pub(crate) mod tests {
                 size: 3,
                 result: 0,
             }),
+            player_equipment: false,
         })))
     }
 

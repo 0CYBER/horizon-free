@@ -14,6 +14,7 @@ fn kind() -> Kind {
         inputs: Vec::new(),
         crafting: None,
         links: None,
+        player_equipment: false,
     })))
 }
 fn with_env(test: impl FnOnce(&Env)) {

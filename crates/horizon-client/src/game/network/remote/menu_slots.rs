@@ -3,6 +3,21 @@
 use super::*;
 
 impl Game<'_> {
+    /// Map a content mod menu's wire slot `s` to Horizon's inventory screen slot id.
+    pub(super) fn mod_menu_screen_slot(
+        t: &horizon_client::containers::ModMenuType,
+        s: usize,
+    ) -> Option<usize> {
+        match s {
+            _ if s < t.slots => Some(300 + s),
+            _ if s < t.slots + 27 => Some(9 + s - t.slots),
+            _ if s < t.slots + 36 => Some(s - t.slots - 27),
+            _ if t.player_equipment && s < t.slots + 40 => Some(560 + s - (t.slots + 36)),
+            _ if t.player_equipment && s == t.slots + 40 => Some(564),
+            _ => None,
+        }
+    }
+
     /// Map a menu slot to Horizon's inventory screen slot ids.
     pub(super) fn inventory_screen_slot_body(menu: &str, slot: i32) -> Option<usize> {
         let s = usize::try_from(slot).ok()?;
@@ -20,11 +35,11 @@ impl Game<'_> {
             "inventory" => match s {
                 0 => Some(200),
                 1..=4 => Some(100 + s - 1),
-                5..=8 => Some(500 + s - 5),
+                5..=8 => Some(560 + s - 5),
                 9..=35 => Some(s),
                 36..=44 => Some(s - 36),
                 // InventoryMenu.SHIELD_SLOT: the off hand.
-                45 => Some(504),
+                45 => Some(564),
                 _ => None,
             },
             "minecraft:crafting" => match s {
@@ -77,7 +92,7 @@ impl Game<'_> {
             // A workstation: its inputs, its result, then the inventory.
             m => {
                 if let Some(t) = horizon_client::containers::mod_menu_type(m) {
-                    return slots(t.slots);
+                    return Self::mod_menu_screen_slot(t, s);
                 }
                 let kind = Self::remote_station_kind(m)?;
                 let inputs = kind.inputs();
@@ -153,7 +168,7 @@ impl Game<'_> {
         *slot = item;
         if internal < 36 {
             self.remote_hand_slot_set(internal, changed);
-        } else if internal == 504 {
+        } else if internal == 564 {
             self.remote_hand_slot_set(super::super::shield::OFFHAND_SLOT, changed);
         }
         if internal >= super::super::stations::INPUT && self.station.is_some() {

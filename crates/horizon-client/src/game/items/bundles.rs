@@ -31,8 +31,8 @@ impl Game<'_> {
     /// slots. A server only knows those in chest-like menus.
     fn bundle_slot(&mut self, slot: usize) -> bool {
         slot < 36
-            || slot == 504
-            || ((300..500).contains(&slot)
+            || slot == 564
+            || ((300..560).contains(&slot)
                 && (self.remote.is_none() || self.remote_storage_open())
                 && self.slots().contains(&slot))
     }

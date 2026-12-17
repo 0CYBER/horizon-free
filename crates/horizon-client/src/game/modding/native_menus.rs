@@ -214,6 +214,9 @@ impl Game<'_> {
         let id = self.menu_key_id(menu);
         let kind =
             horizon_client::containers::mod_menu_type(&id).ok_or(OpenMenuError::NotModMenu)?;
+        if kind.player_equipment {
+            return Err(OpenMenuError::PlayerEquipmentWithoutBlock);
+        }
         if extra.len() > horizon_protocol::menu_extra::MAX_DATA {
             return Err(OpenMenuError::TooLarge);
         }

@@ -1603,6 +1603,13 @@ impl Guest {
             self.menu_sent[slot] = self.menu_slot(slot);
         }
     }
+    /// The open menu's packets also told the client the armour (5..=8) and
+    /// off-hand (45) slots, so the inventory menu's sync has nothing to add.
+    pub fn equipment_told(&mut self) {
+        for slot in [5, 6, 7, 8, 45] {
+            self.menu_sent[slot] = self.menu_slot(slot);
+        }
+    }
     /// `ServerPlayer.drop(boolean)`: `setRemoteSlot` on the selected hotbar
     /// slot of the open menu (the inventory menu without one) records what the
     /// dropping client already predicted, so the next broadcast sends the slot

@@ -127,9 +127,16 @@ impl Game<'_> {
             || ![screen.width, screen.height]
                 .into_iter()
                 .all(|size| size.is_finite() && size > 0.0)
-            || ![screen.inventory_x, screen.inventory_y]
-                .into_iter()
-                .all(f32::is_finite)
+            || ![
+                screen.inventory_x,
+                screen.inventory_y,
+                screen.armor_x,
+                screen.armor_y,
+                screen.offhand_x,
+                screen.offhand_y,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
         {
             log::warn!(
                 "Horizon: menu_screen for {menu} must have finite geometry and place all {} container slots",
@@ -164,6 +171,23 @@ impl Game<'_> {
             None => self.blockless_menu_screen(menu),
         };
         if let Some(screen) = screen {
+            let player_equipment =
+                horizon_client::containers::mod_menu_type(menu).is_some_and(|t| t.player_equipment);
+            if player_equipment
+                && ![
+                    screen.armor_x,
+                    screen.armor_y,
+                    screen.offhand_x,
+                    screen.offhand_y,
+                ]
+                .into_iter()
+                .all(f32::is_finite)
+            {
+                log::warn!(
+                    "Horizon: screen for {menu} must have finite armor and offhand coordinates"
+                );
+                return Ok(());
+            }
             let slot_icons = resolve_screen_slot_icons_in(&self.gui.atlas.sprites, menu, &screen)
                 .ok_or(())?;
             self.mod_screen = Some(OpenNativeScreen {
@@ -177,6 +201,7 @@ impl Game<'_> {
                 block_origin: block.as_ref().and(target),
                 block,
                 screen,
+                player_equipment,
                 slot_icons,
                 data: Vec::new(),
                 extra,
@@ -276,6 +301,7 @@ mod tests {
             window: 1,
             block: Some("demo:press".into()),
             screen: mod_api::Screen::default(),
+            player_equipment: false,
             slot_icons: Vec::new(),
             data: Vec::new(),
             extra: None,

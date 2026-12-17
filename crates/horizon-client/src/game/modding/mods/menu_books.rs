@@ -76,6 +76,7 @@ mod tests {
             inputs: Vec::new(),
             crafting: None,
             links: None,
+            player_equipment: false,
         }
     }
     #[test]
