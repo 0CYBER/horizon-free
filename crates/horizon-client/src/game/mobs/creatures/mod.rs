@@ -2962,9 +2962,16 @@ impl Game<'_> {
                 // (`entity_motion_events`, `tick_mob_sculk_events`). Birds
                 // above use their movement's flyDist/nextFlap threshold.
                 MobEvent::GameEvent { .. } => {}
-                MobEvent::AttackPlayer(amount, from) => {
+                MobEvent::AttackPlayer(amount, from, attacker) => {
+                    self.combat.melee_mob = Some(attacker);
+                    let attacker = self.mob_weapon_snapshot(attacker);
                     self.combat.hit_landed =
                         self.attack_hits_player(amount, from, "minecraft:mob_attack");
+                    if self.combat.hit_landed
+                        && let Some(attacker) = attacker
+                    {
+                        self.mob_weapon_post_attack_on_player(attacker, "minecraft:mob_attack");
+                    }
                 }
                 // Bee.doHurtTarget: a sting that hurt leaves the stinger in the
                 // body, then the poison; the bee's own stinger, calm-down and
@@ -2976,15 +2983,21 @@ impl Game<'_> {
                     source,
                 } => self.sting(target, amount, poison_ticks, source),
                 MobEvent::AttackPlayerWithEffect {
+                    attacker,
                     amount,
                     from,
                     effect,
                     ticks,
                     amplifier,
                 } => {
+                    self.combat.melee_mob = Some(attacker);
+                    let attacker = self.mob_weapon_snapshot(attacker);
                     self.combat.hit_landed =
                         self.attack_hits_player(amount, from, "minecraft:mob_attack");
                     if self.combat.hit_landed {
+                        if let Some(attacker) = attacker {
+                            self.mob_weapon_post_attack_on_player(attacker, "minecraft:mob_attack");
+                        }
                         self.give_player_effect(effect, ticks, amplifier);
                     }
                 }
@@ -2993,13 +3006,20 @@ impl Game<'_> {
                     from,
                     kind,
                     attack,
+                    wielder,
                 } => {
                     self.combat.post_attack = attack;
+                    let wielder = wielder.and_then(|id| self.mob_weapon_snapshot(id));
                     // The landed hit of this blow, as `AttackPlayer` records
                     // it: what follows it in the batch (`IgniteIfHit`, a
                     // spear stab's Fire Aspect, `RememberHurtTarget`) runs only
                     // if it hurt.
                     self.combat.hit_landed = self.mob_hits_player(amount, from, kind);
+                    if self.combat.hit_landed
+                        && let Some(wielder) = wielder
+                    {
+                        self.mob_weapon_post_attack_on_player(wielder, kind);
+                    }
                 }
                 MobEvent::RememberHurtTarget {
                     attacker,

@@ -2222,7 +2222,7 @@ pub enum MobEvent {
         source: Option<u32>,
         state: horizon_world::registry::BlockStateId,
     },
-    AttackPlayer(f32, [f64; 3]),
+    AttackPlayer(f32, [f64; 3], u32),
     /// `Bee.doHurtTarget`: a sting that lands leaves its stinger and poisons.
     Sting {
         target: Who,
@@ -2234,6 +2234,7 @@ pub enum MobEvent {
     /// cave spider poison, wither skeleton wither): a shield-blocked hit gives
     /// nothing.
     AttackPlayerWithEffect {
+        attacker: u32,
         amount: f32,
         from: [f64; 3],
         effect: &'static str,
@@ -2251,6 +2252,9 @@ pub enum MobEvent {
         /// `EnchantmentHelper.doPostAttackEffects`; a bare `hurtServer` (a
         /// laser, a roar, a hot cube) does not.
         attack: bool,
+        /// The mob whose main-hand weapon dealt the hit (`stabAttack`), for
+        /// custom `minecraft:post_attack` enchantment effects when the hit lands.
+        wielder: Option<u32>,
     },
     /// `ElderGuardian`'s curse on players within 50 blocks; a silent elder's
     /// shows the apparition without the curse sound.

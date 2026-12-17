@@ -8294,7 +8294,7 @@ mod iron_golem_push_tests {
                 got.push((
                     m.attrs.attack_damage,
                     events.iter().find_map(|e| match e {
-                        MobEvent::AttackPlayer(amount, _)
+                        MobEvent::AttackPlayer(amount, ..)
                         | MobEvent::AttackPlayerWithEffect { amount, .. } => Some(*amount),
                         _ => None,
                     }),

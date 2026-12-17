@@ -378,6 +378,7 @@ fn stab_attack(
                     from,
                     kind: kind_name,
                     attack: true,
+                    wielder: Some(m.id),
                 }));
                 // `EnchantmentHelper.doPostAttackEffects`, only once the
                 // stab's damage landed (`LivingEntity.stabAttack`): Fire

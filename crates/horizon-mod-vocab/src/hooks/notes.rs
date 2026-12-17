@@ -1828,7 +1828,7 @@ still go on each event or registrar.
   obstruction checks. `native_state_with_property(state, key, value)` builds the state from `state` and one of its
   properties, its own declared ones included. Authoritative servers only.
 
-- A `minecraft:post_attack` enchantment effect of a mod's own kind, on a mob a player's weapon hit: `enchant_effect` (see
+- A `minecraft:post_attack` enchantment effect of a mod's own kind on any landed melee hit (player or armed mob attacking a mob or player): `enchant_effect_v2` (see
   [A mod's own enchantment effect kinds](../how-to/items/enchantment-effect-kinds.md)).
 
 - `screen_render_post`, the point of `ScreenEvent.Render.Post`: draw over the open screen after it and its tooltips, given its id, the server-opened menu's vanilla type (`menu`) and title, its container panel, its slot count, the mouse in GUI pixels and the partial tick (`ScreenView`). Every container, station and mod window draws on the inventory screen and so reports `inventory`: tell them apart by `menu`, `title` and `slots`. The title modes and the active book or sign editor also fire this hook. See [Book and sign overlay hooks](../how-to/client/screens.md#book-and-sign-overlay-hooks) for IDs and read-only snapshots.

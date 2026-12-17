@@ -476,11 +476,16 @@ impl Game<'_> {
     /// at `index`: the item's `hurtEnemy` (the "used" statistic of a weapon),
     /// the post-attack enchantments, then `postHurtEnemy` with the weapon's
     /// wear.
-    pub(super) fn weapon_hit(&mut self, index: usize) {
-        let Some(stack) = self.held().cloned() else {
+    pub(super) fn weapon_hit(
+        &mut self,
+        index: usize,
+        weapon: Option<&ItemStack>,
+        damage_type: &str,
+    ) {
+        let Some(stack) = weapon.cloned().or_else(|| self.held().cloned()) else {
             // An empty hand still meets the victim's own post-attack
             // enchantments (Thorns).
-            self.post_attack(index);
+            self.post_attack(index, None, damage_type);
             return;
         };
         let items = self.res.items();
@@ -495,7 +500,7 @@ impl Game<'_> {
         if weapon.is_some() {
             self.award_stat("used", &stack.item, 1);
         }
-        self.post_attack(index);
+        self.post_attack(index, Some(&stack), damage_type);
         // MaceItem.postHurtEnemy
         if smash && let Some(p) = self.player.as_mut() {
             p.fall_distance = 0.0;
@@ -569,17 +574,29 @@ impl Game<'_> {
         &mut self,
         dealt: &super::lan_pvp::Dealt,
         victim: Option<PlayerTarget>,
-        stops_sprint: bool,
+        strike: &super::lan_pvp::Strike,
     ) -> Option<Vec3> {
         let p = self.player.as_mut()?;
         let marked = std::mem::take(&mut p.health.sync_velocity);
         self.set_player_hurt_target(Some(dealt.id as u32));
+        if let Some(weapon) = &strike.weapon {
+            self.dispatch_weapon_post_attack(
+                weapon,
+                self.own_entity_id() as u32,
+                "minecraft:player",
+                dealt.id as u32,
+                "minecraft:player",
+                Some(dealt.feet),
+                &strike.damage_type,
+                None,
+            );
+        }
         self.weapon_hit_player(victim);
         let p = self.player.as_mut()?;
         let sent = std::mem::replace(&mut p.health.sync_velocity, marked).then_some(p.velocity);
         self.damage_stats_and_hearts(dealt.actual, dealt.feet, dealt.height);
         self.pvp_exhaustion();
-        if stops_sprint {
+        if strike.stops_sprint() {
             self.stop_sprint_after_extra_knockback();
         }
         sent
@@ -797,6 +814,7 @@ impl Game<'_> {
         };
         let attack = self.attack_of(player.entity_id);
         let from = [player.position.x, player.position.y, player.position.z];
+        let weapon = self.held().cloned();
         let area = target.inflate(Vec3::new(1.0, 0.25, 1.0));
         let near = |at: Vec3| {
             (0..3)
@@ -927,7 +945,11 @@ impl Game<'_> {
                 let level = crate::game::entity::damage_level_of!(self, &attack);
                 self.mobs[i].knockback(level, 0.4, xd, zd, &source, amount);
                 self.remember_mob_player_credit(self.mobs[i].id);
-                self.post_attack(i);
+                self.post_attack(
+                    i,
+                    weapon.as_ref(),
+                    super::creatures::damage_type(source.kind, true),
+                );
             }
         }
         // `getEntitiesOfClass(LivingEntity.class)` takes the other players too.

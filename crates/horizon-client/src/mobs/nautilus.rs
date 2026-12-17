@@ -590,7 +590,7 @@ impl Goal for Charge {
         let amount = m.attrs.attack_damage;
         cx.events.push(match who {
             Who::Player => {
-                cx.w.route_player_event(MobEvent::AttackPlayer(amount, from))
+                cx.w.route_player_event(MobEvent::AttackPlayer(amount, from, m.id))
             }
             Who::Mob(id) => MobEvent::AttackMob {
                 target: id,

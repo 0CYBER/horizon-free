@@ -276,17 +276,15 @@ impl Game<'_> {
         }
         let sweep = self.sweep_attack_position(scale, crit, &target_kind);
         let victim = self.mobs[index].position;
-        let (knockback, knockback_attack) = self.extra_knockback(
-            &target_kind,
-            Some([victim.x, victim.y, victim.z]),
-            scale,
-        );
+        let (knockback, knockback_attack) =
+            self.extra_knockback(&target_kind, Some([victim.x, victim.y, victim.z]), scale);
         let player = self.player.as_ref();
         let from = player.map(|p| [p.position.x, p.position.y, p.position.z]);
         if knockback_attack {
             self.audio
                 .play("minecraft:entity.player.attack.knockback", from, 1.0, 1.0);
         }
+        let weapon = self.held().cloned();
         let old_health = self.mobs[index].health;
         let source = match from {
             Some(f) => self.attack_source(f),
@@ -451,7 +449,11 @@ impl Game<'_> {
             for (at, velocities) in infested {
                 self.spawn_infested(at, velocities);
             }
-            self.weapon_hit(index);
+            self.weapon_hit(
+                index,
+                weapon.as_ref(),
+                creatures::damage_type(source.kind, true),
+            );
             // Player.attack: causeFoodExhaustion(0.1F) only when the hit hurt
             // (inside `if (wasHurt)`), after damageStatsAndHearts.
             if let Some(p) = self.player.as_mut()

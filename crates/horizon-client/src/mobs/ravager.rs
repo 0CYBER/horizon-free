@@ -249,6 +249,7 @@ fn roar(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
             from,
             kind: "minecraft:mob_attack",
             attack: false,
+            wielder: None,
         }));
         events.push(w.route_player_event(MobEvent::Push {
             target: Who::Player,

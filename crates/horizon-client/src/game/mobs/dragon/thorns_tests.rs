@@ -426,10 +426,11 @@ fn player_thorns_answer_attacks_not_bare_hurts() {
                 from: at,
                 kind,
                 attack,
+                wielder: None,
             };
             let answers = match case {
                 0 => {
-                    g.handle_mob_events(vec![MobEvent::AttackPlayer(1.0, at)])
+                    g.handle_mob_events(vec![MobEvent::AttackPlayer(1.0, at, 41)])
                         .unwrap();
                     true
                 }

@@ -1276,6 +1276,11 @@ impl Enchantments {
     pub fn has_custom_damage_effects(&self) -> bool {
         !self.custom_damage.is_empty()
     }
+    /// Whether any loaded enchantment declares a mod-owned `minecraft:post_attack`
+    /// effect payload (for `Hooks::enchant_effect`).
+    pub fn has_native_post_attack(&self) -> bool {
+        self.list.iter().any(|e| !e.native_post_attack.is_empty())
+    }
     /// `EnchantmentHelper.has`: whether `stack` has any enchantment providing
     /// `component`. It reads the stack's own component.
     pub fn has_component(&self, stack: &ItemStack, component: &str) -> bool {

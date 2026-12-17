@@ -1,0 +1,3 @@
+ids = ["hook:enchant_effect_v2"]
+why = "Custom minecraft:post_attack effects can now listen for every landed melee pairing, including player victims and armed mob attackers."
+migrate = "Implement enchant_effect_v2 instead of enchant_effect to read attacker and victim as EntityRef and weapon as &ItemStack. The original listener remains available for player hits on mobs."

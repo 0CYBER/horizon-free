@@ -1516,14 +1516,17 @@ impl Game<'_> {
         amount: f32,
         source: horizon_client::mobs::Damage,
     ) -> bool {
+        let weapon = match source.attacker {
+            Some(Who::Mob(id)) => self.mob_weapon_snapshot(id),
+            _ => None,
+        };
         let hurt = self.mob_hits_mob(target, amount, source);
         if hurt {
-            self.mob_post_attack(
-                target,
-                source.attacker,
-                None,
-                Some(super::creatures::damage_type(source.kind, false)),
-            );
+            let damage_type = super::creatures::damage_type(source.kind, false);
+            self.mob_post_attack(target, source.attacker, None, Some(damage_type));
+            if let Some(attacker) = weapon {
+                self.mob_weapon_post_attack_on_mob(attacker, target, damage_type);
+            }
         }
         hurt
     }
@@ -1847,6 +1850,7 @@ mod guest_hit_tests {
             let from = [1.5, 100.0, 0.5];
             let hits = [
                 MobEvent::AttackPlayerWithEffect {
+                    attacker: 5,
                     amount: 2.0,
                     from,
                     effect: "minecraft:poison",
