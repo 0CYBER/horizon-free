@@ -25,6 +25,7 @@ pub mod emissive;
 pub mod fusion;
 pub mod lightmap;
 pub mod matchers;
+pub mod mob_textures;
 pub mod paths;
 pub mod properties;
 pub mod random;

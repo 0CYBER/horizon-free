@@ -5,6 +5,10 @@
 //! packs load as vanilla reads them.
 
 use crate::resource_source::ResourceSource;
+use horizon_optifine::{
+    blink::Blinks, emissive::Emissive, mob_textures::ScannedMobTextures,
+    random_textures::RandomTextures,
+};
 use std::sync::{Arc, OnceLock};
 
 /// Light contributions for sky levels 0..15 and block levels 0..15, in RGB byte units.
@@ -16,6 +20,23 @@ pub trait Lightmaps: Send + Sync {
         flicker: f32,
         night_vision: bool,
     ) -> Option<[[f32; 3]; 32]>;
+}
+
+/// Tables loaded once per pack and read by the mob renderer during drawing.
+pub struct MobPackTextures {
+    pub random: RandomTextures,
+    pub blinks: Blinks,
+    pub emissive: Arc<Emissive>,
+}
+
+impl From<ScannedMobTextures> for MobPackTextures {
+    fn from(scanned: ScannedMobTextures) -> Self {
+        Self {
+            random: scanned.random,
+            blinks: scanned.blinks,
+            emissive: Arc::new(scanned.emissive),
+        }
+    }
 }
 
 /// What the pack formats beyond vanilla's add to a pack. Each method reads one overlay of a pack
@@ -47,6 +68,11 @@ pub trait PackFormats: Send + Sync {
 
     /// The durability bar colours the overlay sets by item, if any.
     fn item_bars(&self, _root: &ResourceSource) -> Option<Arc<dyn crate::pack_palette::ItemBars>> {
+        None
+    }
+
+    /// The packs' entity-texture tables, if this provider handles the format.
+    fn mob_textures(&self, _root: &ResourceSource) -> Option<MobPackTextures> {
         None
     }
 }

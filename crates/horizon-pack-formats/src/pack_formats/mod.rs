@@ -50,6 +50,13 @@ impl PackFormats for Formats {
     ) -> Option<Arc<dyn horizon_client_render::pack_palette::ItemBars>> {
         item_bars::read(root)
     }
+
+    fn mob_textures(
+        &self,
+        root: &ResourceSource,
+    ) -> Option<horizon_client_render::pack_hooks::MobPackTextures> {
+        Some(horizon_optifine::mob_textures::scan(root).into())
+    }
 }
 
 /// Installs these formats ([`horizon_client_render::pack_hooks::install`]); the game does at startup.
