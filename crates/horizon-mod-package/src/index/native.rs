@@ -320,6 +320,7 @@ impl Bundle {
             version: Some(self.manifest.version.clone()),
             api: format!("native-1/{}/{}", native.horizon, native.mixins),
             game: Some(native.game.clone()),
+            jars: self.manifest.jar.clone(),
             ..Facts::default()
         }
     }

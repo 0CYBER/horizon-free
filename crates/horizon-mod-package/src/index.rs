@@ -950,6 +950,8 @@ pub struct Facts {
     /// modpack or a zip pack declares none, so there the registry entry's licence is the
     /// declared one: [`license_notice_warning`] takes whichever the caller has).
     pub license: String,
+    /// Original Java jars the mod layers, in manifest order.
+    pub jars: Vec<crate::manifest::JarRef>,
 }
 
 impl Facts {
@@ -1021,6 +1023,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 api: m.api,
                 side: Some(m.side),
                 license: m.license,
+                jars: m.jar,
                 ..Facts::default()
             })
         }

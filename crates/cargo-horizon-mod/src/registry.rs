@@ -180,12 +180,22 @@ pub fn main(args: &[String]) -> Result<(), String> {
             let cache = registry::Cache::read(Path::new(checkout), id)?;
             let entry = entry.resolved(&cache.page);
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            crate::check::check(
+            let report = crate::check::check(
                 path,
                 entry.kind.clone(),
                 entry.key.as_deref(),
                 signature.as_deref(),
             )?;
+            for jar in &report.jars {
+                if let crate::check::JarStatus::Unchecked(reason) = &jar.status {
+                    eprintln!(
+                        "warning: jar {} {} ({}) unchecked ({reason})",
+                        jar.jar.id(),
+                        jar.jar.version(),
+                        &jar.jar.sha512()[..12]
+                    );
+                }
+            }
             let version = registry::release_version(
                 &entry,
                 &registry::Release {
@@ -257,6 +267,7 @@ mod tests {
             signed: false,
             wasm: false,
             warnings,
+            jars: Vec::new(),
         }
     }
 

@@ -162,7 +162,7 @@ pub fn fetch(
         .filter(|(dest, _)| !dest.exists())
     {
         let checksum = format!("{url}.sha1");
-        let sha1 = crate::net::agent(&checksum)
+        let sha1 = crate::net::lookup_agent(&checksum)
             .get(&checksum)
             .set("User-Agent", modrinth::AGENT)
             .call()
@@ -248,15 +248,41 @@ pub fn download_jar(
     jar: &horizon_mod_package::manifest::JarRef,
     dest: &Path,
 ) -> Result<(), String> {
-    let hosts = [host];
-    let response = crate::net::get_from_hosts(url, &hosts)?.ok_or("jar not found")?;
-    store::<sha2::Sha512>(
-        Deadline::new(response.into_reader()),
-        Some(jar.sha512()),
-        dest,
-        true,
-        "SHA-512",
-    )
+    download_jar_checked(url, host, jar, dest).map_err(String::from)
+}
+
+/// Download a jar, distinguishing failed body reads from local write errors.
+pub fn download_jar_checked(
+    url: &str,
+    host: &str,
+    jar: &horizon_mod_package::manifest::JarRef,
+    dest: &Path,
+) -> Result<(), crate::net::FetchError> {
+    use crate::net::FetchError;
+    let response = crate::net::get_from_hosts(url, &[host])?
+        .ok_or_else(|| FetchError::Failed("jar not found".into()))?;
+    struct Body<R> {
+        stream: R,
+        failed: bool,
+    }
+    impl<R: Read> Read for Body<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.stream.read(buf).inspect_err(|error| {
+                self.failed = error.kind() != io::ErrorKind::Interrupted;
+            })
+        }
+    }
+    let mut body = Body {
+        stream: Deadline::new(response.into_reader()),
+        failed: false,
+    };
+    store::<sha2::Sha512>(&mut body, Some(jar.sha512()), dest, true, "SHA-512").map_err(|reason| {
+        if body.failed {
+            FetchError::Unavailable(reason)
+        } else {
+            FetchError::Failed(reason)
+        }
+    })
 }
 
 /// A transfer still running after this long is stopped, however slowly its server drips.
