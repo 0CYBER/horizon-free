@@ -437,7 +437,7 @@ impl Game<'_> {
                 // leaves both up until a later close removes them.)
                 self.mod_screen_detached_menu = None;
             }
-            Screen::EmoteWheel => self.close_emote_wheel(None),
+            Screen::Overlay(id) => self.overlay_dismissed(id),
             Screen::HudEditor => {
                 self.pvp.editor = None;
                 self.settings.save(&Self::options_path());

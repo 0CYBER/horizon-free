@@ -1818,7 +1818,7 @@ impl Game<'_> {
             Screen::Mod => "mod",
             Screen::HudEditor => "hud-editor",
             Screen::Studio => "studio",
-            Screen::EmoteWheel => "emote-wheel",
+            Screen::Overlay(_) => self.overlay_control_name().unwrap_or("overlay"),
         }
     }
 

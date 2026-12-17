@@ -1,13 +1,13 @@
 //! The emote wheel (`key.emote`, B by default; bindable on a controller): the player's emotes
 //! around the middle of the screen. Hover one and release the key, click it, or press its
 //! number; Escape or the key again closes it. The game doesn't pause and nothing is sent to the
-//! game server.
+//! game server. It is a registered overlay screen (`horizon_hooks::screens`); the engine
+//! forwards its trigger key, digits, Escape, clicks and trigger release here.
 
-use crate::game::{Game, Screen};
-use horizon_client::{hud::HudBatch, text::Text};
+use crate::game::Game;
+use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// Emotes on the wheel.
 pub(in crate::game) const SLOTS: usize = 8;
@@ -19,9 +19,22 @@ const OUTER: f32 = 92.0;
 const HOLD: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
-pub(in crate::game) struct Wheel {
+struct Wheel {
     opened: Option<Instant>,
     hovered: Option<usize>,
+}
+
+/// The wheel's state, one per splitscreen seat (`horizon_hooks::seat`): the registered screen
+/// is a single static, so its state cannot live on `Game`.
+static WHEELS: Mutex<Vec<Wheel>> = Mutex::new(Vec::new());
+
+fn wheel<R>(f: impl FnOnce(&mut Wheel) -> R) -> R {
+    let mut wheels = WHEELS.lock().unwrap_or_else(PoisonError::into_inner);
+    let seat = horizon_hooks::seat();
+    if wheels.len() <= seat {
+        wheels.resize_with(seat + 1, Wheel::default);
+    }
+    f(&mut wheels[seat])
 }
 
 /// The slice under a point `(dx, dy)` from the middle (GUI pixels, y down) of a wheel of `n`:
@@ -42,95 +55,98 @@ fn at(cx: f32, cy: f32, radius: f32, angle: f32) -> [f32; 2] {
     [cx + radius * angle.sin(), cy - radius * angle.cos()]
 }
 
-impl Game<'_> {
-    /// Opens the wheel from play.
-    pub(in crate::game) fn open_emote_wheel(&mut self) {
-        self.native_input.mappings.release_all();
-        self.refresh_owned_emotes();
-        self.cosmetics.wheel = Wheel {
-            opened: Some(Instant::now()),
-            hovered: None,
-        };
-        self.screen = Screen::EmoteWheel;
-        self.keys.clear();
-        self.left = false;
-        self.right = false;
-        self.mining = None;
-        self.capture(false);
+/// Plays the emote in `slot`, or closes when the slot holds none.
+fn choose(host: &mut dyn Host, slot: usize) {
+    let id = host.entries().get(slot).map(|entry| entry.id.clone());
+    match id {
+        Some(id) => host.choose(&id),
+        None => host.close(),
+    }
+}
+
+pub(in crate::game) struct EmoteWheel;
+
+/// The registered screen; `cosmetics::register` registers it while cosmetics are enabled.
+pub(in crate::game) static WHEEL: EmoteWheel = EmoteWheel;
+
+impl OverlayScreen for EmoteWheel {
+    fn id(&self) -> &'static str {
+        "emote_wheel"
     }
 
-    /// Closes the wheel; `play`: the slice to play first.
-    pub(in crate::game) fn close_emote_wheel(&mut self, play: Option<usize>) {
-        self.cosmetics.wheel = Wheel::default();
-        self.screen = Screen::Playing;
-        self.audio.resume();
-        self.capture(true);
-        let id = play.and_then(|i| self.owned_emotes().get(i).map(|e| e.id.clone()));
-        if let Some(id) = id {
-            self.play_emote(&id);
+    fn title(&self) -> &'static str {
+        "horizon.emote_wheel.title"
+    }
+
+    fn control_name(&self) -> &'static str {
+        "emote-wheel"
+    }
+
+    fn trigger(&self) -> Option<&'static str> {
+        Some("key.emote")
+    }
+
+    fn enabled(&self) -> bool {
+        super::enabled()
+    }
+
+    fn opened(&self, host: &mut dyn Host) {
+        host.refresh();
+        wheel(|wheel| {
+            *wheel = Wheel {
+                opened: Some(Instant::now()),
+                hovered: None,
+            }
+        });
+    }
+
+    fn closed(&self) {
+        wheel(|wheel| *wheel = Wheel::default());
+    }
+
+    fn key(&self, key: Key, host: &mut dyn Host) {
+        match key {
+            Key::Escape | Key::Trigger => host.close(),
+            Key::Digit(slot) => choose(host, slot as usize),
+        }
+    }
+
+    fn click(&self, host: &mut dyn Host) {
+        match wheel(|wheel| wheel.hovered) {
+            Some(slot) => choose(host, slot),
+            None => host.close(),
         }
     }
 
     /// The emote key let go: a held press plays what is hovered, a tap keeps the wheel open.
-    pub(in crate::game) fn emote_wheel_released(&mut self) {
-        let held = self
-            .cosmetics
-            .wheel
-            .opened
-            .is_some_and(|at| at.elapsed() >= HOLD);
-        if held || self.cosmetics.wheel.hovered.is_some() {
-            self.close_emote_wheel(self.cosmetics.wheel.hovered);
-        }
-    }
-
-    /// A window event while the wheel is open: the emote key let go, or a left click. True when
-    /// the wheel took it.
-    pub(in crate::game) fn emote_wheel_event(&mut self, event: &WindowEvent) -> bool {
-        match event {
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Released
-                    && matches!(event.physical_key, PhysicalKey::Code(key)
-                        if self.settings.keys.translate(key) == Some(Ok(KeyCode::KeyB))) =>
-            {
-                self.emote_wheel_released();
-                true
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                self.emote_wheel_click();
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// A click on the wheel: plays the hovered emote, or closes.
-    pub(in crate::game) fn emote_wheel_click(&mut self) {
-        self.close_emote_wheel(self.cosmetics.wheel.hovered);
-    }
-
-    pub(in crate::game) fn draw_emote_wheel(&mut self, batch: &mut HudBatch) {
-        horizon_client::widgets::begin_screen(|| {
-            horizon_client::widgets::ScreenInfo::new("emote_wheel", "horizon.emote_wheel.title")
+    fn trigger_released(&self, host: &mut dyn Host) {
+        let (held, hovered) = wheel(|wheel| {
+            (
+                wheel.opened.is_some_and(|at| at.elapsed() >= HOLD),
+                wheel.hovered,
+            )
         });
-        let ids: Vec<String> = self
-            .owned_emotes()
-            .iter()
-            .take(SLOTS)
-            .map(|e| e.id.clone())
+        if held || hovered.is_some() {
+            match hovered {
+                Some(slot) => choose(host, slot),
+                None => host.close(),
+            }
+        }
+    }
+
+    fn draw(&self, canvas: &mut dyn Canvas, host: &mut dyn Host) {
+        let names: Vec<String> = host
+            .entries()
+            .into_iter()
+            .map(|entry| entry.label)
             .collect();
-        let names: Vec<String> = ids.iter().map(|id| self.emote_name(id)).collect();
-        let (w, h) = (batch.width, batch.height);
+        let (w, h) = canvas.size();
         let (cx, cy) = (w / 2.0, h / 2.0);
         let n = names.len();
-        // The cursor is in GUI pixels, as the batch.
-        let (mx, my) = self.cursor.input();
-        self.cosmetics.wheel.hovered = slice_at(mx - cx, my - cy, n);
-        let hovered = self.cosmetics.wheel.hovered;
-        let atlas = &self.gui.atlas;
+        // The cursor is in GUI pixels, as the canvas.
+        let (mx, my) = canvas.cursor();
+        let hovered = slice_at(mx - cx, my - cy, n);
+        wheel(|wheel| wheel.hovered = hovered);
         // The ring: each slice a fan of quads, the hovered one brighter.
         let slices = n.max(1);
         let turn = std::f32::consts::TAU / slices as f32;
@@ -148,8 +164,7 @@ impl Game<'_> {
                     from + span * k as f32 / 6.0,
                     from + span * (k + 1) as f32 / 6.0,
                 );
-                batch.fill_quad(
-                    atlas,
+                canvas.quad(
                     [
                         at(cx, cy, INNER, a0),
                         at(cx, cy, OUTER, a0),
@@ -160,38 +175,70 @@ impl Game<'_> {
                 );
             }
         }
-        self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
+        canvas.background();
         // Each slice's number and name, in the middle of its band.
         for (i, name) in names.iter().enumerate() {
             let [x, y] = at(cx, cy, (INNER + OUTER) / 2.0, i as f32 * turn);
             let label = format!("{} {name}", i + 1);
-            let lw = HudBatch::text_width(atlas, &label);
+            let lw = canvas.text_width(&label);
             let colour = if hovered == Some(i) {
                 u32::MAX
             } else {
                 0xFFC8_C8D0
             };
-            batch.text(atlas, &label, x - lw / 2.0, y - 4.0, colour, true);
+            canvas.text(x - lw / 2.0, y - 4.0, &label, colour, true);
         }
-        let title = match (n, hovered) {
-            (0, _) => Text::translate("horizon.emote_wheel.empty", &[]),
-            (_, Some(i)) => Text::literal(&names[i]),
-            _ => Text::translate("horizon.emote_wheel.title", &[]),
-        };
-        let plain = title.plain();
-        let tw = HudBatch::text_width(atlas, &plain);
-        batch.text_styled(atlas, &title, cx - tw / 2.0, cy - 4.0, u32::MAX, true);
-        let help = Text::translate("horizon.emote_wheel.help", &[]);
-        let hw = HudBatch::text_width(atlas, &help.plain());
-        batch.text_styled(
-            atlas,
-            &help,
-            cx - hw / 2.0,
-            cy + OUTER + 10.0,
-            0xFFA0_A0A8,
-            true,
-        );
-        self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+        match (n, hovered) {
+            (0, _) => {
+                let key = "horizon.emote_wheel.empty";
+                let tw = canvas.key_width(key);
+                canvas.text_key(cx - tw / 2.0, cy - 4.0, key, u32::MAX, true);
+            }
+            (_, Some(i)) => {
+                let tw = canvas.text_width(&names[i]);
+                canvas.text(cx - tw / 2.0, cy - 4.0, &names[i], u32::MAX, true);
+            }
+            _ => {
+                let key = "horizon.emote_wheel.title";
+                let tw = canvas.key_width(key);
+                canvas.text_key(cx - tw / 2.0, cy - 4.0, key, u32::MAX, true);
+            }
+        }
+        let help = "horizon.emote_wheel.help";
+        let hw = canvas.key_width(help);
+        canvas.text_key(cx - hw / 2.0, cy + OUTER + 10.0, help, 0xFFA0_A0A8, true);
+        canvas.foreground();
+    }
+}
+
+/// What the wheel asks the engine for, on `Game`.
+impl Host for Game<'_> {
+    fn close(&mut self) {
+        self.close_overlay();
+    }
+
+    fn choose(&mut self, id: &str) {
+        self.close_overlay();
+        self.play_emote(id);
+    }
+
+    fn entries(&mut self) -> Vec<Entry> {
+        let ids: Vec<String> = self
+            .owned_emotes()
+            .iter()
+            .take(SLOTS)
+            .map(|e| e.id.clone())
+            .collect();
+        ids.into_iter()
+            .map(|id| Entry {
+                label: self.emote_name(&id),
+                id,
+            })
+            .collect()
+    }
+
+    fn refresh(&mut self) {
+        self.refresh_owned_emotes();
     }
 }
 

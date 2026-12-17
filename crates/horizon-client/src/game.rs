@@ -221,8 +221,9 @@ thread_local! {
 enum Screen {
     Playing,
     GameModeSwitcher,
-    /// Horizon's emote wheel (`game/cosmetics/emote_wheel.rs`): over the world, not pausing.
-    EmoteWheel,
+    /// A registered overlay screen (`horizon_hooks::screens`) drawn over the world, not pausing.
+    /// Its id is the registered screen's `OverlayScreen::id`.
+    Overlay(&'static str),
     Paused,
     Options,
     Chat,
@@ -274,7 +275,7 @@ impl Screen {
         match self {
             Screen::Playing => "playing",
             Screen::GameModeSwitcher => "game_mode_switcher",
-            Screen::EmoteWheel => "emote_wheel",
+            Screen::Overlay(id) => id,
             Screen::Paused => "paused",
             Screen::Options => "options",
             Screen::Chat => "chat",
@@ -9945,10 +9946,10 @@ impl Game<'_> {
             {
                 self.track_drag_button(*button, *state == ElementState::Pressed);
             }
-            // The emote key let go over the wheel, a click on it.
-            if self.screen == Screen::EmoteWheel
+            // A registered overlay screen takes its trigger key let go and clicks on it.
+            if matches!(self.screen, Screen::Overlay(_))
                 && self.active_editor_overlay().is_none()
-                && self.emote_wheel_event(&event)
+                && self.overlay_event(&event)
             {
                 return Ok(());
             }

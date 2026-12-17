@@ -452,3 +452,13 @@ horizon_client::game::packs::PackReload::hold  kind=field  #23982
 horizon_client::game::packs::PackReload::spawn_holding  kind=method  #23982
 # The first rendered frame starts the animation, not the worker's launch.
 horizon_client::game::packs::PackReload::started  kind=field  #23982
+
+# The emote wheel is a registered overlay screen now; its engine-side
+# methods and the wheel field on Cosmetics are gone.
+horizon_client::game::cosmetics::Cosmetics::wheel  kind=field  #15376
+horizon_client::game::cosmetics::emote_wheel::Game<'_>::close_emote_wheel  kind=method  #15376
+horizon_client::game::cosmetics::emote_wheel::Game<'_>::draw_emote_wheel  kind=method  #15376
+horizon_client::game::cosmetics::emote_wheel::Game<'_>::emote_wheel_click  kind=method  #15376
+horizon_client::game::cosmetics::emote_wheel::Game<'_>::emote_wheel_event  kind=method  #15376
+horizon_client::game::cosmetics::emote_wheel::Game<'_>::emote_wheel_released  kind=method  #15376
+horizon_client::game::cosmetics::emote_wheel::Game<'_>::open_emote_wheel  kind=method  #15376

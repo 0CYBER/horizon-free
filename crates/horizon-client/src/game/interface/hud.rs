@@ -671,7 +671,7 @@ impl Game<'_> {
                 self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
             }
             Screen::GameModeSwitcher => self.draw_gamemode_switcher(batch),
-            Screen::EmoteWheel => self.draw_emote_wheel(batch),
+            Screen::Overlay(_) => self.draw_overlay(batch),
             Screen::Dead => self.draw_death_screen(batch),
             Screen::Stats => self.draw_stats(batch),
             Screen::Advancements => self.draw_advancements(batch),

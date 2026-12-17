@@ -33,8 +33,6 @@ pub(super) struct Cosmetics {
     local: bool,
     /// Emotes: those the wheel offers and the one playing (`cosmetics/emotes.rs`).
     emotes: emotes::Emotes,
-    /// The emote wheel (`cosmetics/emote_wheel.rs`).
-    wheel: emote_wheel::Wheel,
 }
 
 /// The emote the player plays, told to the service: the last wish sent (`Some(None)`: stopped),
@@ -442,6 +440,7 @@ pub(super) fn register() -> Result<(), horizon_hooks::TooLate> {
     if enabled() {
         horizon_hooks::register(&HOOKS)?;
         horizon_hooks::pages::register(&settings::SECTION)?;
+        horizon_hooks::screens::register(&emote_wheel::WHEEL)?;
     }
     Ok(())
 }
