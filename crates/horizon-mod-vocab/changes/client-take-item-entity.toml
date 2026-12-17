@@ -1,0 +1,2 @@
+ids = ["hook:client_take_item_entity", "type:ClientTakeItemEntityEvent"]
+why = "Client-only mods can observe pickups of tracked entities (dropped items, experience orbs, arrows, tridents) on any server (#22547), before the client plays the pickup sound, spawns the pickup particle, or removes the entity. Additive hook with no effect when no mod listens."

@@ -21,3 +21,12 @@ run.
 
 For a quest counter or custom pickup sound, listen to both hooks and count the amount as it stood when the notice arrived: after any listener edits
 `remaining`, `original` less `remaining` need not equal what the inventory took.
+
+## Client-side pickups
+
+On the client, server pickup hooks do not run when connected to an unmodded server. Listen to
+`client_take_item_entity` to observe any pickup packet (`ClientboundTakeItemEntityPacket`) for a
+tracked entity — dropped items, experience orbs, arrows, or tridents — taken by this player,
+another player, or a mob. It fires before the client plays the pickup sound, starts the pickup
+particle, or removes `collected`, so `host.entity(collected.id())` still resolves it inside the
+listener. `collector` is `None` when the client does not track the collecting entity.

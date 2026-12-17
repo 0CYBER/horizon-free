@@ -1,0 +1,2 @@
+# Client pickup hook (client_take_item_entity) uses prepared client resources.
+horizon-client game::native_hooks::client_take_item_entity::client_take_item_entity_tests::a_client_hears_pickups_of_entities_it_tracks lib daily resources
