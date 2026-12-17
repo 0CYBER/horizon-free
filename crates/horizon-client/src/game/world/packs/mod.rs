@@ -574,6 +574,9 @@ impl Game<'_> {
         self.random_tick_sections.clear();
         self.portals.sections.clear();
         self.portals.travel_sections.clear();
+        self.tick_scratch.sensing_sections.clear();
+        self.tick_scratch.dripleaf_sections.clear();
+        self.end.gateway_sections.clear();
         self.forget_stand_rests();
         // Each level keeps its own portal answers: the parked ones are stale too.
         for level in self.levels.parked.values_mut() {

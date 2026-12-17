@@ -999,6 +999,12 @@ struct TickScratch {
     sensing: Vec<BlockPos>,
     rest: Vec<BlockPos>,
     later: Vec<BlockPos>,
+    /// Per-chunk section palettes holding an entity-sensing block, and a big
+    /// dripleaf: with no such block in a section, the `entity_inside` sweep
+    /// reads nothing there. Kept here (not per level) because the caches
+    /// re-read a level whose chunks or reload changed under them.
+    sensing_sections: horizon_client::portal_sections::PortalSections,
+    dripleaf_sections: horizon_client::portal_sections::PortalSections,
 }
 
 #[cfg(feature = "horizon-extras")]

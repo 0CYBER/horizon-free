@@ -199,6 +199,12 @@ pub(super) struct EndState {
     flash: EndFlash,
     /// Gateways waiting for their 3x3 footprint chunks to load before placing.
     pub(super) pending_gateways: Vec<[i32; 3]>,
+    /// Per-chunk section palettes holding an End gateway (`PortalSections`):
+    /// with no gateway block in any loaded palette (nearly always outside
+    /// the End) the per-tick gateway scan reads nothing. Kept here rather
+    /// than per level: the cache re-reads a swapped level's chunks, whose
+    /// weak handles and map identity differ.
+    pub(super) gateway_sections: horizon_client::portal_sections::PortalSections,
     /// Exits already created on this game for a foreign source gateway (`GatewayJob::Find`),
     /// paired with a short tick TTL (`RESOLVED_EXIT_TTL`), so concurrent arrivals from the same
     /// unsaved gateway share one exit portal before the source owner applies the propagated
@@ -1973,6 +1979,30 @@ impl Game<'_> {
         let is_gateway = |game: &Self, p: BlockPos| {
             &*game.res.facts().get(game.world.block(p.x, p.y, p.z)).name == "minecraft:end_gateway"
         };
+        // No loaded section has an End gateway in its palette (nearly always
+        // outside the End): no swept box below can meet one, so the walk
+        // would find nothing. Travellers already inside still handle below.
+        // A global palette asks about state ids no registry holds, which
+        // `state_count` turns away.
+        let facts = self.res.facts();
+        let behaviours = self.res.behaviours();
+        let state_count = behaviours.table.state_count();
+        let is_gateway_state = |v: u32| {
+            (v as usize) < state_count
+                && (&*facts.get(horizon_world::registry::BlockStateId(v)).name
+                    == "minecraft:end_gateway"
+                    || behaviours
+                        .data(horizon_world::registry::BlockStateId(v))
+                        .is(horizon_world::level::classes::Class::EndGateway))
+        };
+        if !self
+            .end
+            .gateway_sections
+            .any(&self.world.chunks, is_gateway_state)
+        {
+            self.handle_end_gateway_portals_phase(true);
+            return;
+        }
         let ticking = self.entity_ticking_area();
         let ticks = |at: Vec3| ticking(at.x.floor() as i32, at.z.floor() as i32);
         let items: Vec<(u32, Vec3, f32, f32)> = self
@@ -2011,6 +2041,9 @@ impl Game<'_> {
         let mut inside: Vec<(u32, BlockPos)> = Vec::new();
         for (id, to, width, height) in items.into_iter().chain(mobs) {
             let from = self.portals.before.get(&id).copied().unwrap_or(to);
+            if !self.gateway_may_hold(from, to, width, height) {
+                continue;
+            }
             let found = horizon_client::end_gateway::swept_gateway(from, to, width, height, |p| {
                 is_gateway(self, p)
             });
@@ -2019,17 +2052,41 @@ impl Game<'_> {
             }
         }
         // A pearl's move this tick, from where it started it.
-        let pearls: Vec<(u32, Option<Who>, Option<u32>, BlockPos)> = self
+        let pearls: Vec<(u32, Option<Who>, Option<u32>, Vec3, Vec3, f32, f32)> = self
             .creatures
             .projectiles
             .iter()
-            .filter(|p| ticks(p.position))
-            .filter_map(|p| {
-                let pos = horizon_client::end_gateway::pearl_gateway(p, |b| is_gateway(self, b))?;
-                Some((p.id, p.owner, p.guest, pos))
+            .filter(|p| ticks(p.position) && matches!(p.kind, ProjectileKind::EnderPearl))
+            .map(|p| {
+                let [width, height, _] = p.dims();
+                (
+                    p.id,
+                    p.owner,
+                    p.guest,
+                    p.previous,
+                    p.position,
+                    width,
+                    height,
+                )
             })
             .collect();
-        for (id, owner, guest, pos) in pearls {
+        // Resolve every pearl's gateway before any owner trigger runs, as
+        // before the palette gate: a trigger can place blocks (an advancement
+        // reward function), and a later pearl must not resolve against them.
+        let mut resolved = Vec::with_capacity(pearls.len());
+        for (id, owner, guest, from, to, width, height) in pearls {
+            if !self.gateway_may_hold(from, to, width, height) {
+                continue;
+            }
+            if let Some(pos) =
+                horizon_client::end_gateway::swept_gateway(from, to, width, height, |b| {
+                    is_gateway(self, b)
+                })
+            {
+                resolved.push((id, owner, guest, pos));
+            }
+        }
+        for (id, owner, guest, pos) in resolved {
             if owner == Some(Who::Player) {
                 self.pearl_owner_in_gateway(guest, pos);
             }
@@ -2053,6 +2110,44 @@ impl Game<'_> {
         }
         // ThrowableProjectile applies the gateway's block effect before Entity.tick.
         self.handle_end_gateway_portals_phase(true);
+    }
+
+    /// Whether a section the box swept from `from` to `to` touches may hold
+    /// an End gateway state in its palette (`Game::may_hold_portal` for the
+    /// nether portals): without one, `swept_gateway` finds none there.
+    fn gateway_may_hold(&mut self, from: Vec3, to: Vec3, width: f32, height: f32) -> bool {
+        use horizon_core::geometry::Aabb;
+        let half = f64::from(width) / 2.0;
+        let bounds = Aabb::new(
+            Vec3::new(to.x - half, to.y, to.z - half),
+            Vec3::new(to.x + half, to.y + f64::from(height), to.z + half),
+        )
+        .deflate(Vec3::new(1.0e-5, 1.0e-5, 1.0e-5));
+        let start = bounds.move_by(from.subtract(to));
+        let reach = bounds.union_bounds(start).inflate(Vec3::new(1.0, 1.0, 1.0));
+        let (min, max) = (reach.min_position(), reach.max_position());
+        if !min.is_finite() || !max.is_finite() {
+            return true;
+        }
+        let (min, max) = (BlockPos::containing(min), BlockPos::containing(max));
+        let facts = self.res.facts();
+        let behaviours = self.res.behaviours();
+        let state_count = behaviours.table.state_count();
+        self.end.gateway_sections.may_hold(
+            &self.world.chunks,
+            self.world.bottom_y(),
+            self.world.layout().sections() as i32 - 1,
+            min,
+            max,
+            |v| {
+                (v as usize) < state_count
+                    && (&*facts.get(horizon_world::registry::BlockStateId(v)).name
+                        == "minecraft:end_gateway"
+                        || behaviours
+                            .data(horizon_world::registry::BlockStateId(v))
+                            .is(horizon_world::level::classes::Class::EndGateway))
+            },
+        )
     }
 
     /// `ThrownEnderpearl.onInsideBlock` in an End gateway: its owner's
