@@ -1246,6 +1246,15 @@ impl Game<'_> {
                 self.guest_try_suggestions(conn);
             }
             S::PlaceRecipe(p) => self.lan_place_recipe(conn, &p),
+            // handleDebugSubscriptionRequest: the requested set replaces the
+            // connection's; the permission gate applies when emitters read
+            // it (ServerPlayer.debugSubscriptions), not here.
+            S::DebugSubscriptionRequest(p) => {
+                let Some(host) = self.lan.as_mut() else {
+                    return;
+                };
+                host.hub.request_debug_subscriptions(conn, &p.subscriptions);
+            }
             // handleClientCommand: PERFORM_RESPAWN after the poem leaves the End
             // (the next server tick sends the player on).
             S::ClientCommand(c) if c.action == 0 && won_game => {

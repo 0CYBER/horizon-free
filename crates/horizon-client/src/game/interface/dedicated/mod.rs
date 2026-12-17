@@ -2349,6 +2349,53 @@ impl Game<'_> {
         }
     }
 
+    /// `MinecraftServer.logFullTickTime` into `DedicatedServer`'s
+    /// `tickTimeLogger`, a `RemoteSampleLogger`: `useSample` broadcasts the
+    /// tick-time sample (`ClientboundDebugSamplePacket`) to the connections
+    /// subscribed to `dedicated_server_tick_time`, permission gate included,
+    /// and only while someone is subscribed (`isTickTimeLoggingEnabled`).
+    /// The integrated server's logger is the local one, so this never runs
+    /// there. `started`/`method` are the tick's start and its measured
+    /// duration, logged exactly as the integrated loop logs into the same
+    /// chart logger.
+    pub(in crate::game) fn emit_dedicated_tick_sample(
+        &mut self,
+        started: Instant,
+        method: Duration,
+    ) {
+        if !self.is_dedicated_server() {
+            return;
+        }
+        let conns = match self.lan.as_ref() {
+            Some(host) => host.hub.debug_subscriber_conns(
+                horizon_protocol::packets::play::debug_subscription::DEDICATED_SERVER_TICK_TIME,
+            ),
+            None => Vec::new(),
+        };
+        if conns.is_empty() {
+            // Logging is disabled, but vanilla still advances the full-tick
+            // clock (`logFullTickTime`'s `lastTickNanos`), so the next
+            // subscribed sample does not span the whole unsubscribed gap.
+            self.debug_charts.note_tick(started);
+            return;
+        }
+        self.debug_charts.log_tick(started, method);
+        let Some(sample) = self.debug_charts.tick_times.latest_sample() else {
+            return;
+        };
+        let packet = horizon_protocol::packets::play::Clientbound::DebugSample(
+            horizon_protocol::packets::play::DebugSample {
+                sample: sample.to_vec(),
+                kind: horizon_protocol::packets::play::remote_debug_sample_type::TICK_TIME,
+            },
+        );
+        if let Some(host) = self.lan.as_ref() {
+            for conn in conns {
+                host.hub.send_to(conn, &packet);
+            }
+        }
+    }
+
     fn run_dedicated_inner(&mut self, startup_began: &mut bool) -> Result<()> {
         // This thread ticks the server (MinecraftServer.spin's priority).
         horizon_threads::favour_current();
@@ -3065,6 +3112,10 @@ impl Game<'_> {
                     break;
                 }
             }
+            // The tick method's measured span, for the tick-time sample
+            // logged at the end of the turn below (logFullTickTime's
+            // partials are read off the same span in vanilla).
+            let tick_method = began.elapsed();
             if !paused {
                 // Parallel Tick's Auto decides here, between ticks, how the next one runs, as it
                 // does on the integrated server. A paused tick does no work to measure, so it feeds
@@ -3103,6 +3154,9 @@ impl Game<'_> {
             // MinecraftServer.tickServer records each tick's time, for /tick query (and the status).
             let took = tick_start.elapsed();
             self.clock.record(took);
+            // logFullTickTime: the tick-time sample goes to the connections
+            // subscribed to it, as RemoteSampleLogger.useSample sends it.
+            self.emit_dedicated_tick_sample(began, tick_method);
             super::health::record_tick(took);
             if let Some(host) = self.lan.as_mut() {
                 host.hub.anticheat_record_tick_duration(took);

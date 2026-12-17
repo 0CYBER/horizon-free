@@ -351,6 +351,11 @@ pub struct Guest {
     pub previous_game_mode: Option<i32>,
     /// The permission level (0 none, 2 game masters, 4 owners).
     pub permission: u8,
+    /// `ServerPlayer.requestedDebugSubscriptions`: the debug subscription
+    /// registry ids this connection asked for (deduped, request order).
+    /// See `Hub::debug_subscriptions` for the permission-gated view
+    /// vanilla's emitters read.
+    pub debug_subscriptions: Vec<i32>,
     pub sneaking: bool,
     /// The last `ServerboundPlayerInputPacket` flags (forward 1, backward 2,
     /// left 4, right 8, jump 16, shift 32, sprint 64).
@@ -994,6 +999,7 @@ impl Guest {
             game_mode: SURVIVAL,
             previous_game_mode: None,
             permission: 0,
+            debug_subscriptions: Vec::new(),
             sneaking: false,
             input: 0,
             vehicle: None,

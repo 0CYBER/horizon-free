@@ -951,6 +951,56 @@ fn hub_with_sync(sync: SyncData) -> (Hub, std::sync::mpsc::Receiver<crate::lan::
     (hub, rx)
 }
 
+/// `handleDebugSubscriptionRequest` → `ServerPlayer.requestDebugSubscriptions`,
+/// then `ServerPlayer.debugSubscriptions`' permission gate, wholesale
+/// replacement, and the disconnect prune (`ServerDebugSubscribers.tick`).
+#[test]
+fn debug_subscription_requests_register_gate_replace_and_unregister() {
+    use horizon_protocol::packets::play::debug_subscription::*;
+    let (mut hub, _rx) = hub_with_a_guest();
+    // The guest (conn 1, no permissions) asks for tick time and pois, with
+    // a duplicate: stored once, as a set.
+    hub.request_debug_subscriptions(1, &[DEDICATED_SERVER_TICK_TIME, POIS, POIS]);
+    assert_eq!(
+        hub.guests[0].debug_subscriptions,
+        [DEDICATED_SERVER_TICK_TIME, POIS]
+    );
+    // Without the permissions the gated view is empty and no emitter sees
+    // a subscriber, exactly as debugSubscriptions() returns Set.of().
+    assert!(hub.debug_subscriptions(&hub.guests[0]).is_empty());
+    assert!(
+        hub.debug_subscriber_conns(DEDICATED_SERVER_TICK_TIME)
+            .is_empty()
+    );
+    assert!(!hub.has_debug_subscriber(POIS));
+
+    // An op (permission level 2) sees its subscriptions.
+    hub.guests.update(0, |g| g.permission = 2);
+    assert_eq!(
+        hub.debug_subscriptions(&hub.guests[0]),
+        [DEDICATED_SERVER_TICK_TIME, POIS]
+    );
+    assert_eq!(hub.debug_subscriber_conns(POIS), [1]);
+    assert!(hub.has_debug_subscriber(DEDICATED_SERVER_TICK_TIME));
+    assert!(hub.debug_subscriber_conns(RAIDS).is_empty());
+
+    // The integrated owner is allowed at level 0 too.
+    hub.guests.update(0, |g| g.permission = 0);
+    hub.singleplayer_owner = Some(1);
+    assert_eq!(hub.debug_subscriber_conns(POIS), [1]);
+
+    // A second request replaces the set wholesale.
+    hub.request_debug_subscriptions(1, &[RAIDS]);
+    assert!(hub.debug_subscriber_conns(POIS).is_empty());
+    assert_eq!(hub.debug_subscriber_conns(RAIDS), [1]);
+
+    // Disconnect unregisters: the leaving guest's set is cleared and no
+    // subscriber remains.
+    let gone = hub.remove_guest(0, "disconnect");
+    assert!(gone.debug_subscriptions.is_empty());
+    assert!(hub.debug_subscriber_conns(RAIDS).is_empty());
+}
+
 /// #20418/#19251: a login whose profile already has a participating guest
 /// (the old connection's Left was lost, so neither its kick nor its leave
 /// ever landed) replaces that guest instead of leaving two rows loading

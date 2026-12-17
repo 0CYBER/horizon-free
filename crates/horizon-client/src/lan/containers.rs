@@ -1,6 +1,7 @@
 //! Hub operations on what guests perceive and do beyond the basics: sounds,
 //! level events, animations and block containers with their clicks.
 use super::{
+    guest::Guest,
     hub::Hub,
     menu::{self, Menu, NativeMenuEvent, Rules, SlotBacking, SlotRef, Slots, View},
     provenance,
@@ -159,6 +160,63 @@ impl Hub {
                 g.send(packet);
             }
         }
+    }
+
+    /// `ServerPlayer.requestDebugSubscriptions`: the connection's requested
+    /// set replaces the old one wholesale, duplicates dropped (it is a set).
+    pub fn request_debug_subscriptions(&mut self, conn: u32, subscriptions: &[i32]) {
+        let Some(i) = self.guests.connection_index(conn) else {
+            return;
+        };
+        let mut requested: Vec<i32> = Vec::new();
+        for sub in subscriptions {
+            if !requested.contains(sub) {
+                requested.push(*sub);
+            }
+        }
+        self.guests.update(i, |g| g.debug_subscriptions = requested);
+    }
+
+    /// `ServerDebugSubscribers.hasRequiredPermissions`: an op (an ops entry
+    /// or permission level 2+) or the integrated server's owner. Vanilla's
+    /// owner branch also requires running in the IDE; Horizon has no IDE
+    /// mode, and its integrated owner is the singleplayer owner.
+    fn debug_subscriptions_allowed(&self, guest: &Guest) -> bool {
+        guest.permission >= 2
+            || self.ops.contains_key(&guest.uuid)
+            || self.singleplayer_owner == Some(guest.uuid)
+    }
+
+    /// `ServerPlayer.debugSubscriptions()`: the requested set, or empty
+    /// while the connection lacks the permissions — the view every vanilla
+    /// emitter (`ServerDebugSubscribers`, `LevelDebugSynchronizers`,
+    /// `RemoteSampleLogger`) reads. Value and event emission has no
+    /// producer in Horizon yet (the level synchronizers arrive with the
+    /// debug commands); the tick-time sample emission reads this through
+    /// `debug_subscriber_conns`.
+    pub fn debug_subscriptions<'a>(&self, guest: &'a Guest) -> &'a [i32] {
+        if self.debug_subscriptions_allowed(guest) {
+            &guest.debug_subscriptions
+        } else {
+            &[]
+        }
+    }
+
+    /// `ServerDebugSubscribers.getSubscribersFor`: the connections
+    /// currently subscribed to `subscription`, allowed ones only.
+    pub fn debug_subscriber_conns(&self, subscription: i32) -> Vec<u32> {
+        self.guests
+            .iter()
+            .filter(|g| self.debug_subscriptions(g).contains(&subscription))
+            .map(|g| g.conn)
+            .collect()
+    }
+
+    /// `ServerDebugSubscribers.hasAnySubscriberFor`.
+    pub fn has_debug_subscriber(&self, subscription: i32) -> bool {
+        self.guests
+            .iter()
+            .any(|g| self.debug_subscriptions(g).contains(&subscription))
     }
 
     /// `ChunkMap.sendToTrackingPlayers`: send to every placed guest that

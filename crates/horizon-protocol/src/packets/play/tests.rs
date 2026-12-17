@@ -1294,12 +1294,142 @@ fn spectator_action_is_an_optional_entity_id() {
 
 #[test]
 fn unknown_packets_keep_their_payload() {
-    let p = Clientbound::decode(crate::ids::play::clientbound::DEBUG_SAMPLE, &[1, 2, 3]).unwrap();
-    assert_eq!(
+    // A common-protocol id with no play variant stays Unknown.
+    let id = crate::ids::play::clientbound::CUSTOM_REPORT_DETAILS;
+    let p = Clientbound::decode(id, &[1, 2, 3]).unwrap();
+    assert_eq!(p, Clientbound::Unknown(id, vec![1, 2, 3]));
+    // 139 is a two-byte VarInt id.
+    assert_eq!(p.encode(), [0x8B, 0x01, 1, 2, 3]);
+}
+
+/// ClientboundDebugSamplePacket: a long array (`readLongArray`) and the
+/// sample type's ordinal (`readEnum`).
+#[test]
+fn debug_sample_round_trips() {
+    let p = Clientbound::DebugSample(DebugSample {
+        sample: vec![1, -2],
+        kind: remote_debug_sample_type::TICK_TIME,
+    });
+    let mut expected = vec![2u8];
+    expected.extend(1i64.to_be_bytes());
+    expected.extend((-2i64).to_be_bytes());
+    expected.push(0);
+    assert_eq!(p.encode()[1..], expected);
+    let id = crate::ids::play::clientbound::DEBUG_SAMPLE;
+    assert_eq!(Clientbound::decode(id, &expected).unwrap(), p);
+}
+
+/// The debug value packets: a registry-id dispatch, then the value's bytes
+/// (an `Update`'s optional value trails the packet body).
+#[test]
+fn debug_value_packets_round_trip() {
+    // ClientboundDebugEventPacket: subscription id + value bytes.
+    let event = Clientbound::DebugEvent(DebugEventPacket {
+        event: DebugEvent {
+            subscription: debug_subscription::BEES,
+            value: vec![9, 8, 7],
+        },
+    });
+    assert_eq!(event.encode()[1..], [1, 9, 8, 7]);
+    let id = crate::ids::play::clientbound::DEBUG_EVENT;
+    assert_eq!(Clientbound::decode(id, &[1, 9, 8, 7]).unwrap(), event);
+
+    // ClientboundDebugBlockValuePacket: BlockPos long, subscription,
+    // presence byte, value bytes; an empty update is presence 0, no bytes.
+    let block = Clientbound::DebugBlockValue(DebugBlockValue {
+        pos: [1, 2, 3],
+        update: DebugUpdate {
+            subscription: debug_subscription::POIS,
+            value: Some(vec![5]),
+        },
+    });
+    let mut expected = vec![0, 0, 0, 0x40, 0, 0, 0x30, 2, 8, 1, 5];
+    assert_eq!(block.encode()[1..], expected);
+    let id = crate::ids::play::clientbound::DEBUG_BLOCK_VALUE;
+    assert_eq!(Clientbound::decode(id, &expected).unwrap(), block);
+    expected.truncate(8);
+    expected.extend([8, 0]);
+    let empty = Clientbound::DebugBlockValue(DebugBlockValue {
+        pos: [1, 2, 3],
+        update: DebugUpdate {
+            subscription: debug_subscription::POIS,
+            value: None,
+        },
+    });
+    assert_eq!(empty.encode()[1..], expected);
+    assert_eq!(Clientbound::decode(id, &expected).unwrap(), empty);
+
+    // ClientboundDebugChunkValuePacket: ChunkPos long (x low, z high).
+    let chunk = Clientbound::DebugChunkValue(DebugChunkValue {
+        pos: [-1, 2],
+        update: DebugUpdate {
+            subscription: debug_subscription::STRUCTURES,
+            value: Some(vec![1, 2, 3]),
+        },
+    });
+    let expected = [0, 0, 0, 2, 0xFF, 0xFF, 0xFF, 0xFF, 12, 1, 1, 2, 3];
+    assert_eq!(chunk.encode()[1..], expected);
+    let id = crate::ids::play::clientbound::DEBUG_CHUNK_VALUE;
+    assert_eq!(Clientbound::decode(id, &expected).unwrap(), chunk);
+
+    // ClientboundDebugEntityValuePacket: VarInt entity id.
+    let entity = Clientbound::DebugEntityValue(DebugEntityValue {
+        entity_id: 300,
+        update: DebugUpdate {
+            subscription: debug_subscription::ENTITY_PATHS,
+            value: None,
+        },
+    });
+    let expected = [0xAC, 0x02, 5, 0];
+    assert_eq!(entity.encode()[1..], expected);
+    let id = crate::ids::play::clientbound::DEBUG_ENTITY_VALUE;
+    assert_eq!(Clientbound::decode(id, &expected).unwrap(), entity);
+}
+
+/// `dedicated_server_tick_time` is registered with a null value codec, so
+/// an event or update naming it fails the decode (`requireNonNull` in
+/// vanilla's dispatch) — while a sample of kind `TICK_TIME` (also 0) and a
+/// subscription request for it are fine.
+#[test]
+fn debug_values_reject_the_tick_time_subscription() {
+    let event = crate::ids::play::clientbound::DEBUG_EVENT;
+    assert!(Clientbound::decode(event, &[0, 9]).is_err());
+    // A block update naming it: BlockPos long, then subscription 0.
+    let block = crate::ids::play::clientbound::DEBUG_BLOCK_VALUE;
+    let mut bytes = vec![0, 0, 0, 0x40, 0, 0, 0x30, 2];
+    bytes.extend([0, 1, 5]);
+    assert!(Clientbound::decode(block, &bytes).is_err());
+    // The sample packet's TICK_TIME kind is 0 and still decodes.
+    let sample = crate::ids::play::clientbound::DEBUG_SAMPLE;
+    let p = Clientbound::decode(sample, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    assert!(matches!(
         p,
-        Clientbound::Unknown(crate::ids::play::clientbound::DEBUG_SAMPLE, vec![1, 2, 3])
-    );
-    assert_eq!(p.encode()[1..], [1, 2, 3]);
+        Clientbound::DebugSample(DebugSample { kind: 0, .. })
+    ));
+    // Requesting the subscription itself is the normal request.
+    let request = crate::ids::play::serverbound::DEBUG_SUBSCRIPTION_REQUEST;
+    assert!(Serverbound::decode(request, &[1, 0]).is_ok());
+}
+
+/// ServerboundDebugSubscriptionRequestPacket: a `collection(…, 32)` of
+/// subscription registry ids under a VarInt count.
+#[test]
+fn debug_subscription_request_round_trips() {
+    let p = Serverbound::DebugSubscriptionRequest(DebugSubscriptionRequest {
+        subscriptions: vec![
+            debug_subscription::DEDICATED_SERVER_TICK_TIME,
+            debug_subscription::POIS,
+            debug_subscription::GAME_EVENTS,
+        ],
+    });
+    assert_eq!(p.encode()[1..], [3, 0, 8, 15]);
+    let id = crate::ids::play::serverbound::DEBUG_SUBSCRIPTION_REQUEST;
+    assert_eq!(Serverbound::decode(id, &[3, 0, 8, 15]).unwrap(), p);
+    // More than the collection's 32 cap is refused.
+    assert!(Serverbound::decode(id, &[]).is_err());
+    let mut too_many = vec![33u8];
+    too_many.extend([0u8; 33]);
+    assert!(Serverbound::decode(id, &too_many).is_err());
 }
 
 #[test]

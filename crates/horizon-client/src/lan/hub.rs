@@ -3735,6 +3735,7 @@ impl Hub {
                 | S::ChunkBatchReceived(_)
                 | S::ClientInformation(_)
                 | S::ClientTickEnd(_)
+                | S::DebugSubscriptionRequest(_)
                 | S::KeepAlive(_)
                 | S::PingRequest(_)
                 | S::Pong(_) => {
@@ -3946,6 +3947,9 @@ impl Hub {
 
     pub(super) fn remove_guest(&mut self, i: usize, reason: &str) -> Guest {
         let mut g = self.guests.remove(i);
+        // The connection's debug subscriptions die with it, as
+        // `ServerDebugSubscribers.tick` prunes a gone player's entries.
+        g.debug_subscriptions.clear();
         self.lan.shared.terrain.remove_player(g.conn);
         super::chunk_watch::unwatch_all(&mut self.chunk_watches, &mut g);
         if let Some(m) = g

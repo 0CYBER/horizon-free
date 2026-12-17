@@ -231,6 +231,20 @@ impl Game<'_> {
     /// The network charts' samples each tick: `PingDebugMonitor.tick` while
     /// they show, `BandwidthDebugMonitor.tick` always.
     pub(super) fn tick_debug_charts(&mut self) {
+        // ClientDebugSubscriber.tick: purge expired values every tick, and
+        // tell a remote server when the requested set changes. In the
+        // integrated server there is no wire to send it on (the values the
+        // renderers read are computed locally), so only the purge runs.
+        let requested = horizon_client::debug_subscriber::DebugSubscriber::requested_subscriptions(
+            self.debug_charts.fps,
+        );
+        if let Some(request) = self
+            .debug_subscriber
+            .tick(self.world.game_time, &requested)
+            && self.remote.is_some()
+        {
+            self.send(Serverbound::DebugSubscriptionRequest(request));
+        }
         let shown = self.debug && self.debug_charts.network;
         let Some(r) = &self.remote else {
             // The integrated server answers within the tick.

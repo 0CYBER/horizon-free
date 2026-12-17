@@ -88,6 +88,7 @@ pub mod debug_chart;
 pub mod debug_entries;
 pub mod debug_keys;
 pub mod debug_overlay;
+pub mod debug_subscriber;
 pub mod debugworld;
 pub mod desktop;
 pub mod dialog;

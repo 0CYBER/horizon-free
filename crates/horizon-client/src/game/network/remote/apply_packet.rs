@@ -73,6 +73,36 @@ impl Game<'_> {
                 let delay = self.debug_millis() - p.time;
                 self.debug_charts.ping.log(delay);
             }
+            // handleDebugSample: DebugScreenOverlay.logRemoteSample.
+            C::DebugSample(p) => self.debug_charts.log_remote_sample(&p.sample, p.kind),
+            // handleDebugEvent: ClientDebugSubscriber.pushEvent.
+            C::DebugEvent(p) => {
+                self.debug_subscriber
+                    .push_event(self.world.game_time, &p.event);
+            }
+            // handleDebugBlockValue: ClientDebugSubscriber.updateBlock.
+            C::DebugBlockValue(p) => {
+                self.debug_subscriber
+                    .update_block(self.world.game_time, p.pos, &p.update);
+            }
+            // handleDebugChunkValue: ClientDebugSubscriber.updateChunk.
+            C::DebugChunkValue(p) => {
+                self.debug_subscriber
+                    .update_chunk(self.world.game_time, p.pos, &p.update);
+            }
+            // handleDebugEntityValue: the update lands only for an entity
+            // the level holds (level.getEntity(id) != null there).
+            C::DebugEntityValue(p) => {
+                let present = p.entity_id == self.own_entity_id()
+                    || self.remote.as_ref().is_some_and(|r| {
+                        r.entities.contains_key(&p.entity_id)
+                            || r.level_players.contains_key(&p.entity_id)
+                    });
+                if present {
+                    self.debug_subscriber
+                        .update_entity(self.world.game_time, p.entity_id, &p.update);
+                }
+            }
             C::Login(p) => {
                 // A client's parts, from the tags it plays with.
                 if let Err(e) = self.resolve_parts() {
@@ -85,6 +115,9 @@ impl Game<'_> {
                 }
                 self.refresh_render_visibility();
                 self.test_highlights.clear();
+                // A new level (and, on a fresh connection, a new subscriber):
+                // the values go, and the requested set is re-sent on tick.
+                self.debug_subscriber.clear();
                 self.forget_synced_recipes();
                 self.level.hardcore = p.hardcore;
                 // handleLogin: startWaitingForNewLevel with Reason.OTHER, which
@@ -290,6 +323,8 @@ impl Game<'_> {
             // `poll_remote` forgets a run of them at once.
             C::ForgetLevelChunk(p) => {
                 self.forget_remote_columns(&mut [(p.pos[0], p.pos[1])].into_iter().collect(), true);
+                // handleForgetLevelChunk: ClientDebugSubscriber.dropChunk.
+                self.debug_subscriber.drop_chunk(p.pos);
             }
             // ClientPacketListener.handleChunkBatchStart.
             C::ChunkBatchStart(_) => {
@@ -504,6 +539,8 @@ impl Game<'_> {
             }
             C::RemoveEntities(p) => {
                 for &id in &p.ids {
+                    // ClientLevel.removeEntity: ClientDebugSubscriber.dropEntity.
+                    self.debug_subscriber.drop_entity(id);
                     self.forget_remote_entity_construction(id);
                     if let Some(r) = self.remote.as_mut() {
                         if let Some(uuid) = r.level_players.remove(&id) {

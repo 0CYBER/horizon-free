@@ -10,6 +10,7 @@ use horizon_protocol::{
     packets::play::{self, Serverbound as S},
 };
 use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 /// Gives guest `conn` a new sender and returns what it is sent from now on.
 fn listen(game: &mut crate::game::Game<'_>, conn: u32) -> mpsc::Receiver<Out> {
@@ -258,5 +259,95 @@ fn set_game_rule_local_feedback_follows_the_execution_role() {
                 "{role:?} dedicated={dedicated}: local lines {lines:?}"
             );
         }
+    });
+}
+
+/// `DedicatedServer`'s tick-time logger is the remote one: after a logged
+/// tick, subscribed connections are sent the sample
+/// (`RemoteSampleLogger.useSample`). The integrated server's logger is the
+/// local one, and with no subscriber nothing is logged or sent
+/// (`isTickTimeLoggingEnabled`).
+#[test]
+#[ignore = "daily"]
+fn dedicated_tick_samples_reach_subscribers_only_on_a_dedicated_server() {
+    use horizon_protocol::packets::play::{
+        Clientbound, debug_subscription::DEDICATED_SERVER_TICK_TIME,
+    };
+    with_guests(|game| {
+        let rx = listen(game, 12);
+        let samples = |rx: &mpsc::Receiver<Out>| -> Vec<(Vec<i64>, i32)> {
+            let mut found = Vec::new();
+            for out in rx.try_iter() {
+                let bodies = match out {
+                    Out::Packet(body) => vec![body],
+                    Out::Packets(bodies) => bodies,
+                    Out::Disconnect(_) => panic!("unexpected disconnect"),
+                };
+                for body in bodies {
+                    let mut r = Reader::new(&body);
+                    let id = r.varint().unwrap();
+                    if id != horizon_protocol::ids::play::clientbound::DEBUG_SAMPLE {
+                        continue;
+                    }
+                    let decoded = Clientbound::decode(id, &body[r.position()..]).unwrap();
+                    let Clientbound::DebugSample(sample) = decoded else {
+                        panic!("{decoded:?} is not a debug sample");
+                    };
+                    found.push((sample.sample, sample.kind));
+                }
+            }
+            found
+        };
+
+        // Dedicated, subscribed at permission 4: the logged tick's sample
+        // is sent, its method dimension the measured tick span.
+        guest_at(game, 12, ExecutionRole::DedicatedServer, false, 4);
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .request_debug_subscriptions(12, &[DEDICATED_SERVER_TICK_TIME]);
+        game.emit_dedicated_tick_sample(Instant::now(), Duration::from_millis(5));
+        let sent = samples(&rx);
+        assert_eq!(sent.len(), 1, "one sample packet: {sent:?}");
+        assert_eq!(sent[0].1, play::remote_debug_sample_type::TICK_TIME);
+        assert_eq!(sent[0].0[1], 5_000_000, "the tick method dimension");
+        assert!(sent[0].0[0] >= sent[0].0[1], "full tick covers the method");
+        assert_eq!(game.debug_charts.tick_times.len(), 1);
+
+        // Integrated: the logger is local there, so nothing is sent or
+        // logged on this path even for a subscriber.
+        guest_at(game, 12, ExecutionRole::IntegratedServer, false, 4);
+        game.emit_dedicated_tick_sample(Instant::now(), Duration::from_millis(5));
+        assert!(samples(&rx).is_empty(), "integrated sends no sample");
+        assert_eq!(game.debug_charts.tick_times.len(), 1);
+
+        // Dedicated but unsubscribed: logging is disabled, nothing sent.
+        guest_at(game, 12, ExecutionRole::DedicatedServer, false, 4);
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .request_debug_subscriptions(12, &[]);
+        let unsubscribed = Instant::now();
+        game.emit_dedicated_tick_sample(unsubscribed, Duration::from_millis(5));
+        assert!(samples(&rx).is_empty(), "no subscriber, no sample");
+        assert_eq!(game.debug_charts.tick_times.len(), 1);
+
+        // `logFullTickTime` still advanced its clock for that tick, so the
+        // next subscribed sample's full dimension spans 50 ms from it, not
+        // the gap since the last logged tick.
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .request_debug_subscriptions(12, &[DEDICATED_SERVER_TICK_TIME]);
+        game.emit_dedicated_tick_sample(
+            unsubscribed + Duration::from_millis(50),
+            Duration::from_millis(5),
+        );
+        let sent = samples(&rx);
+        assert_eq!(sent.len(), 1, "one sample packet: {sent:?}");
+        assert_eq!(sent[0].0[0], 50_000_000, "full tick since the unsubscribed tick");
     });
 }

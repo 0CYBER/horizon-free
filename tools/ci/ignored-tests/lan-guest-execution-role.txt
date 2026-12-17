@@ -1,4 +1,5 @@
 horizon-client game::lan_actions::execution_role_tests::a_guest_turn_contact_dimension_follows_the_execution_role lib daily resources
+horizon-client game::lan_actions::execution_role_tests::dedicated_tick_samples_reach_subscribers_only_on_a_dedicated_server lib daily resources
 horizon-client game::lan_actions::execution_role_tests::guest_command_admission_follows_the_execution_role lib daily resources
 horizon-client game::lan_actions::execution_role_tests::guest_suggestions_select_players_by_the_execution_role lib daily resources
 horizon-client game::lan_actions::execution_role_tests::set_game_rule_local_feedback_follows_the_execution_role lib daily resources

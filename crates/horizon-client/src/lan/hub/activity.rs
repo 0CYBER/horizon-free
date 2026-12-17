@@ -85,6 +85,7 @@ pub(super) fn counts_as_activity(
         | S::ContainerSlotStateChanged(_)
         | S::CookieResponse(_)
         | S::CustomPayload(_)
+        | S::DebugSubscriptionRequest(_)
         | S::CustomClickAction(_)
         | S::EditBook(_)
         | S::PaddleBoat(_)
