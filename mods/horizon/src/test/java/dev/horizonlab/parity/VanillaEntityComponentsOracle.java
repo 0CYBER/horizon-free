@@ -14,7 +14,6 @@ import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryOps;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.DifficultyInstance;
@@ -96,13 +95,14 @@ public final class VanillaEntityComponentsOracle {
                 String type = c.get("type").getAsString();
                 Entity entity = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(type)).create(level, EntitySpawnReason.LOAD);
                 if (c.has("variant")) {
-                    // The species' variant component and registry: minecraft:<species>/variant
-                    // holds an entry of minecraft:<species>_variant.
+                    // The species' variant component (minecraft:<species>/variant unless the case
+                    // names another), its value decoded with the component's own codec: an entry
+                    // of minecraft:<species>_variant, or a name of the species' Variant enum.
                     String species = Identifier.parse(type).getPath();
-                    var component = (DataComponentType) BuiltInRegistries.DATA_COMPONENT_TYPE.getValue(Identifier.parse("minecraft:" + species + "/variant"));
-                    ResourceKey<Registry<Object>> registry = ResourceKey.createRegistryKey(Identifier.parse("minecraft:" + species + "_variant"));
-                    var holder = access.lookupOrThrow(registry).getOrThrow(ResourceKey.create(registry, Identifier.parse(c.get("variant").getAsString())));
-                    entity.setComponent(component, holder);
+                    String id = c.has("component") ? c.get("component").getAsString() : "minecraft:" + species + "/variant";
+                    var component = (DataComponentType) BuiltInRegistries.DATA_COMPONENT_TYPE.getValue(Identifier.parse(id));
+                    Object value = component.codecOrThrow().parse(ops, c.get("variant")).getOrThrow();
+                    entity.setComponent(component, value);
                 }
                 entity.setPos(0.5, 64.0, 0.5);
                 for (var p : c.getAsJsonArray("predicates")) {

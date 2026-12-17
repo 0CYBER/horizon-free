@@ -4835,7 +4835,7 @@ fn restore_axolotl_memories(m: &mut Mob, tag: &Tag) {
 /// `Axolotl.Variant` names, by id.
 pub const AXOLOTL_VARIANTS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
 /// `Salmon.Variant` names, by id.
-const SALMON_SIZES: [&str; 3] = ["small", "medium", "large"];
+pub(crate) const SALMON_SIZES: [&str; 3] = ["small", "medium", "large"];
 /// `TropicalFish.Pattern` names in enum order: the six small patterns, then
 /// the six large ones (the order of `extra.variant`).
 pub const TROPICAL_PATTERNS: [&str; 12] = [

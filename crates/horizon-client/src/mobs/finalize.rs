@@ -2630,6 +2630,12 @@ fn sulfur_size(m: &mut Mob, size: i32) {
 fn cube_size(m: &mut Mob, size: i32) {
     super::cube::set_size(m, size);
 }
+/// `Parrot.Variant`'s names, in id order.
+const PARROT_VARIANTS: [&str; 5] = ["red_blue", "blue", "green", "yellow_blue", "gray"];
+/// `Rabbit.Variant`'s names for ids 0 to 5; `evil` is id 99.
+const RABBIT_VARIANTS: [&str; 6] = ["brown", "white", "black", "white_splotched", "gold", "salt"];
+/// `Fox.Variant`'s names, in id order.
+const FOX_VARIANTS: [&str; 2] = ["red", "snow"];
 /// The variant registry a species' `variant` indexes (the seven that call
 /// `VariantUtils.selectVariantToSpawn`), and how many entries the game's own has:
 /// an entry a pack or a mod adds takes an index after those.
@@ -2756,15 +2762,22 @@ fn builtin_variant_index(s: Species, name: &str) -> Option<usize> {
             "evil" => Some(99),
             _ => None,
         },
-        Species::Parrot => ["red", "blue", "green", "cyan", "yellow"]
-            .iter()
-            .position(|v| *v == name),
+        Species::Parrot => PARROT_VARIANTS.iter().position(|v| *v == name),
         Species::ZombieNautilus => super::nautilus::VARIANTS.iter().position(|v| *v == name),
         // MushroomCow.Variant: red is the codec's default, brown the other.
         Species::Mooshroom => ["red", "brown"].iter().position(|v| *v == name),
         // Fox.Variant, read from a `minecraft:fox/variant` component; the save
         // keeps the same two names under `Type`.
-        Species::Fox => ["red", "snow"].iter().position(|v| *v == name),
+        Species::Fox => FOX_VARIANTS.iter().position(|v| *v == name),
+        // Axolotl.Variant and Salmon.Variant, read from their components.
+        Species::Axolotl => crate::entity_nbt::AXOLOTL_VARIANTS
+            .iter()
+            .position(|v| *v == name),
+        // Salmon.Variant.DEFAULT is medium.
+        Species::Salmon => crate::entity_nbt::SALMON_SIZES
+            .iter()
+            .position(|v| *v == name)
+            .or(Some(1)),
         // Horse.Variant and Llama.Variant, the coat colours their
         // `.../variant` components carry; a trader llama inherits the llama's.
         Species::Horse => super::equine::VARIANT_NAMES.iter().position(|v| *v == name),
@@ -2781,12 +2794,19 @@ fn builtin_variant_index(s: Species, name: &str) -> Option<usize> {
 pub fn variant_component(m: &Mob) -> Option<(&'static str, String)> {
     species_variant_component(m.species(), m.extra.variant)
 }
-/// [`variant_component`] of a species with the game's variant index.
+/// [`variant_component`] of a species with the game's variant index: the
+/// registry variants, and the enum ones `Parrot.get`, `Rabbit.get`, `Fox.get`,
+/// `Axolotl.get` and `Salmon.get` answer.
 pub fn species_variant_component(s: Species, variant: u8) -> Option<(&'static str, String)> {
     let component = match s {
         Species::Wolf => "minecraft:wolf/variant",
         Species::Cat => "minecraft:cat/variant",
         Species::Frog => "minecraft:frog/variant",
+        Species::Parrot => "minecraft:parrot/variant",
+        Species::Rabbit => "minecraft:rabbit/variant",
+        Species::Fox => "minecraft:fox/variant",
+        Species::Axolotl => "minecraft:axolotl/variant",
+        Species::Salmon => "minecraft:salmon/size",
         Species::Pig => "minecraft:pig/variant",
         Species::Cow => "minecraft:cow/variant",
         Species::Mooshroom => "minecraft:mooshroom/variant",
@@ -2925,6 +2945,18 @@ pub fn variant_name(s: Species, index: u8) -> &'static str {
             .copied()
             .unwrap_or("temperate"),
         Species::Mooshroom => ["red", "brown"].get(i).copied().unwrap_or("red"),
+        Species::Parrot => PARROT_VARIANTS.get(i).copied().unwrap_or("red_blue"),
+        Species::Rabbit if index == 99 => "evil",
+        Species::Rabbit => RABBIT_VARIANTS.get(i).copied().unwrap_or("brown"),
+        Species::Fox => FOX_VARIANTS.get(i).copied().unwrap_or("red"),
+        Species::Axolotl => crate::entity_nbt::AXOLOTL_VARIANTS
+            .get(i)
+            .copied()
+            .unwrap_or("lucy"),
+        Species::Salmon => crate::entity_nbt::SALMON_SIZES
+            .get(i)
+            .copied()
+            .unwrap_or("medium"),
         Species::Horse => super::equine::VARIANT_NAMES
             .get(i)
             .copied()
@@ -3103,6 +3135,72 @@ mod tests {
         // Variant.DEFAULT is red: an unknown name, or an index past brown.
         assert_eq!(variant_index(Species::Mooshroom, "minecraft:temperate"), 0);
         assert_eq!(variant_name(Species::Mooshroom, 2), "red");
+    }
+    /// `Parrot.get`, `Rabbit.get`, `Fox.get`, `Axolotl.get` and `Salmon.get`:
+    /// the enum variant each reports as its component, by the id the game
+    /// keeps, with the names of the 26.3 enums (a rabbit's `evil` is id 99).
+    #[test]
+    fn parrots_rabbits_foxes_axolotls_and_salmon_report_their_variant_component() {
+        let cases: [(Species, &str, &[(u8, &str)]); 5] = [
+            (
+                Species::Parrot,
+                "minecraft:parrot/variant",
+                &[
+                    (0, "red_blue"),
+                    (1, "blue"),
+                    (2, "green"),
+                    (3, "yellow_blue"),
+                    (4, "gray"),
+                ],
+            ),
+            (
+                Species::Rabbit,
+                "minecraft:rabbit/variant",
+                &[
+                    (0, "brown"),
+                    (1, "white"),
+                    (2, "black"),
+                    (3, "white_splotched"),
+                    (4, "gold"),
+                    (5, "salt"),
+                    (99, "evil"),
+                ],
+            ),
+            (
+                Species::Fox,
+                "minecraft:fox/variant",
+                &[(0, "red"), (1, "snow")],
+            ),
+            (
+                Species::Axolotl,
+                "minecraft:axolotl/variant",
+                &[
+                    (0, "lucy"),
+                    (1, "wild"),
+                    (2, "gold"),
+                    (3, "cyan"),
+                    (4, "blue"),
+                ],
+            ),
+            (
+                Species::Salmon,
+                "minecraft:salmon/size",
+                &[(0, "small"), (1, "medium"), (2, "large")],
+            ),
+        ];
+        for (species, component, variants) in cases {
+            for &(index, name) in variants {
+                let name = format!("minecraft:{name}");
+                assert_eq!(
+                    species_variant_component(species, index),
+                    Some((component, name.clone())),
+                    "{species:?} {index}"
+                );
+                assert_eq!(variant_index(species, &name), index, "{name}");
+            }
+        }
+        // Salmon.Variant.DEFAULT: an unknown size is medium.
+        assert_eq!(variant_index(Species::Salmon, "minecraft:huge"), 1);
     }
     /// `Horse.get(DataComponents.HORSE_VARIANT)` and
     /// `Llama.get(DataComponents.LLAMA_VARIANT)`: the coat colour a horse or a

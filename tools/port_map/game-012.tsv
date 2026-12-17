@@ -6,7 +6,7 @@ Fox.createAttributes	skip:data		attributes come from entity-types.json
 Fox.checkFoxSpawnRules	port	crates/horizon-client/src/mobs/spawn_rules.rs::check_spawn_rules	foxes_spawnable_on below and bright enough
 Fox.finalizeSpawn	port	crates/horizon-client/src/mobs/finalize.rs::Ctx::finalize	the Fox arm takes the snow variant from the spawns_snow_foxes biome tag and the Group::Fox baby rule (a baby from the second fox of a pack on, age -24000) in the same fn, reached by the finalize wrapper on natural, spawner and summon spawns (the old spawning.rs-only gap is closed)
 Fox.setTargetGoals	port	crates/horizon-client/src/mobs/fox.rs::register	red and snow target orders as goals gated on the variant read when the goal runs
-Fox.get	missing		minor: the fox/variant component is not reported (species_variant_component has no fox)
+Fox.get	port	crates/horizon-client/src/mobs/finalize.rs::species_variant_component	the fox/variant component, red (0) or snow (1), for entity predicates
 Fox.applyImplicitComponent	port	crates/horizon-client/src/entity_nbt.rs::apply_item_components	the `minecraft:fox/variant` name sets the variant (SNOW over RED)
 Fox.getTrustedEntities	port	crates/horizon-client/src/mobs/fox.rs::trusted_entities	the trusted list decides whom the avoid-player goal leaves alone (`Fox.trusts`); defending a trusted player (`DefendTrustedTargetGoal`) is still missing
 Fox.addTrustedEntity	port	crates/horizon-client/src/mobs/fox.rs::add_trusted_entity	the two DATA_TRUSTED_ID slots, first free then replacing the second; a baby fox made by using a fox spawn egg on a fox trusts that player (`Fox.onOffspringSpawnedFromEgg`)
