@@ -1,0 +1,3 @@
+ids = ["call:ClientHost::give_stack", "method:prelude::ItemsClientHost::give_stack", "type:item::item_stack::CreativeGiveError"]
+why = "Adds a component-preserving client creative give method that respects the stack's own max_stack_size, returns any remainder instead of dropping it, and syncs changed creative slots immediately on remote clients even while a server menu is open."
+migrate = "Additive. Prefer give_stack(&stack) over give(item, count) when giving stacks with components or custom stack limits; give remains as a wrapper."

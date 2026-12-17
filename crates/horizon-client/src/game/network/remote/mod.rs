@@ -1509,6 +1509,9 @@ impl Game<'_> {
     pub(super) fn send_creative_slots(&mut self) {
         self.send_creative_slots_body()
     }
+    pub(super) fn send_creative_slots_since(&mut self, before: &[Option<ItemStack>]) {
+        self.send_creative_slots_since_body(before)
+    }
     fn remote_synced(&mut self) {
         self.remote_synced_body()
     }

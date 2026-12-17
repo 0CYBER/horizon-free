@@ -191,7 +191,17 @@ impl Game<'_> {
     }
 
     /// Inventory.add: returns the stack that did not fit.
-    pub(super) fn add_stack_to_inventory(&mut self, mut stack: ItemStack) -> Option<ItemStack> {
+    pub(super) fn add_stack_to_inventory(&mut self, stack: ItemStack) -> Option<ItemStack> {
+        self.add_stack_to_inventory_with_instabuild(stack, self.instabuild())
+    }
+
+    /// `Inventory.add` with an explicit `instabuild` flag; creative-give callers pass `false` so
+    /// a damaged stack that finds no free slot is returned as the remainder instead of voided.
+    pub(super) fn add_stack_to_inventory_with_instabuild(
+        &mut self,
+        mut stack: ItemStack,
+        instabuild: bool,
+    ) -> Option<ItemStack> {
         let tutorial_item = matches!(
             self.tutorial.step,
             tutorial::Step::FindTree | tutorial::Step::PunchTree | tutorial::Step::CraftPlanks
@@ -202,8 +212,6 @@ impl Game<'_> {
         // `ItemStack.isDamaged`: damageable from the stack's own
         // components, with wear on it.
         let damaged = stack.damage > 0 && crate::stations::is_damageable(self.res.items(), &stack);
-        // `Player.hasInfiniteMaterials()`, not the game-mode flag.
-        let instabuild = self.instabuild();
         let before = stack.count;
         let left = inventory_add(
             &mut self.inventory,

@@ -449,7 +449,19 @@ pub(super) fn game_forwarders(root: &Path) -> Result<String, String> {
                     return Err(format!("{name}: unknown access level {level}"));
                 }
                 let raw_text = entry.attrs.iter().any(|a| a.path().is_ident("raw_text"));
-                let (setup, args, checked_write) = boundary_arguments(&entry.sig, name, raw_text)?;
+                let forward_api_inputs = entry
+                    .attrs
+                    .iter()
+                    .any(|a| a.path().is_ident("forward_api_inputs"));
+                let forward_api_output = entry
+                    .attrs
+                    .iter()
+                    .any(|a| a.path().is_ident("forward_api_output"));
+                let (setup, args, checked_write) = if forward_api_inputs {
+                    (String::new(), signature_args(&entry.sig, name)?, false)
+                } else {
+                    boundary_arguments(&entry.sig, name, raw_text)?
+                };
                 let static_call = entry.attrs.iter().any(|a| a.path().is_ident("static_call"));
                 let args = if static_call {
                     args
@@ -480,14 +492,16 @@ pub(super) fn game_forwarders(root: &Path) -> Result<String, String> {
                         .map_err(|error| format!("{name}: {error}"))?;
                     format!("Game::{target}({args})")
                 };
-                let crosses_output = match &entry.sig.output {
-                    syn::ReturnType::Type(_, ty) => boundary_value(ty),
-                    syn::ReturnType::Default => false,
-                };
-                let text_output = match &entry.sig.output {
-                    syn::ReturnType::Type(_, ty) => text_value(ty),
-                    syn::ReturnType::Default => false,
-                };
+                let crosses_output = !forward_api_output
+                    && match &entry.sig.output {
+                        syn::ReturnType::Type(_, ty) => boundary_value(ty),
+                        syn::ReturnType::Default => false,
+                    };
+                let text_output = !forward_api_output
+                    && match &entry.sig.output {
+                        syn::ReturnType::Type(_, ty) => text_value(ty),
+                        syn::ReturnType::Default => false,
+                    };
                 let text_result = result_error(&entry.sig.output)
                     .is_some_and(|error| outer_type(error, "TextFormError"));
                 let call = if text_output {
@@ -1348,6 +1362,42 @@ mod tests {
         assert_eq!(args, "text");
         let (setup, _, _) = boundary_arguments(&read.sig, "read_text", false).unwrap();
         assert!(setup.contains("text.try_into_engine(&())?"));
+    }
+
+    #[test]
+    fn forward_api_attributes_pass_api_stack_without_calling_items() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon_host_forward_api_{}", std::process::id()));
+        let host_dir = dir.join(DIRECTORY);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&host_dir).unwrap();
+        std::fs::write(
+            host_dir.join("items.rs"),
+            r#"
+            #[horizon_mod_api_macros::host_area]
+            pub trait ItemsClientHost {
+                #[access(WorldOnly)]
+                #[forward_api_inputs]
+                #[forward_api_output]
+                fn give_stack(&mut self, stack: &ItemStack) -> Result<Option<ItemStack>, CreativeGiveError>;
+            }
+            "#,
+        )
+        .unwrap();
+        let code = game_forwarders(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            code.contains("Game::give_stack(self, stack)"),
+            "expected direct API forwarding, got:\n{code}"
+        );
+        assert!(
+            !code.contains("try_into_engine("),
+            "forwarded API inputs must not call try_into_engine before the game checks availability:\n{code}"
+        );
+        assert!(
+            !code.contains("call_stack_write("),
+            "forwarded API output must not wrap in call_stack_write:\n{code}"
+        );
     }
 
     #[test]

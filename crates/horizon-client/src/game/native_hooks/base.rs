@@ -5344,6 +5344,15 @@ impl Game<'_> {
         let item = mod_api::__private::item_key_id(item).ok_or("unknown item key")?;
         self.recipe_give(item, count)
     }
+    /// Creative mode only: gives the player `stack`, preserving components, damage, and the
+    /// stack's own `max_stack_size`, syncing changed slots immediately on a remote client, and
+    /// returning any remainder that did not fit.
+    pub(in crate::game) fn give_stack(
+        &mut self,
+        stack: &mod_api::ItemStack,
+    ) -> Result<Option<mod_api::ItemStack>, mod_api::CreativeGiveError> {
+        self.creative_give_stack(stack)
+    }
 }
 
 const OPTIONS_PAGE_NAMES: &[(horizon_client::options_ui::Page, &str)] = {

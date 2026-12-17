@@ -1,0 +1,2 @@
+# Client creative give_stack tests use prepared resources and a client connection.
+horizon-client game::remote::interaction_event_tests::mapping_press_tests::input_burst_tests::creative_give_stack_preserves_components_respects_stack_limit_and_syncs_immediately lib daily resources

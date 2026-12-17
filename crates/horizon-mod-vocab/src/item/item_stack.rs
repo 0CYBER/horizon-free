@@ -171,6 +171,46 @@ impl crate::NoBackend for StackWriteError {
     }
 }
 
+/// Why [`ItemsClientHost::give_stack`](crate::prelude::ItemsClientHost::give_stack) did not give
+/// the stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum CreativeGiveError {
+    /// The client is not in a world, world resources are not loaded, or no host backend is present.
+    Unavailable,
+    /// The local player is not in creative mode.
+    NotCreative,
+    /// The stack was refused at the game's item conversion boundary.
+    Stack(StackWriteError),
+}
+
+impl From<StackWriteError> for CreativeGiveError {
+    fn from(error: StackWriteError) -> Self {
+        Self::Stack(error)
+    }
+}
+
+impl crate::NoBackend for CreativeGiveError {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+
+impl std::fmt::Display for CreativeGiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("creative give is unavailable: not in a loaded world"),
+            Self::NotCreative => f.write_str("creative give requires creative mode"),
+            Self::Stack(error) => write!(
+                f,
+                "the stack was refused at the item conversion boundary: {error:?}"
+            ),
+        }
+    }
+}
+impl std::error::Error for CreativeGiveError {}
+
 /// Why encoding or decoding an [`ItemStack`] as vanilla JSON failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

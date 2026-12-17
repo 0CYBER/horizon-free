@@ -237,6 +237,16 @@ pub trait ItemsClientHost {
     #[access(WorldOnly)]
     fn give(&mut self, item: ItemKey, count: u32) -> Result<(), String>;
     /// Side: client.
+    /// Creative mode only: gives the player `stack` as taking it from the creative inventory does
+    /// (`ServerboundSetCreativeModeSlot`), preserving components, damage, and the stack's own
+    /// `minecraft:max_stack_size`. Inserts in `Inventory.add` order (selected slot, off hand,
+    /// hotbar, main inventory, then first empty slot), syncs changed slots immediately on a remote
+    /// client (including while a server menu is open), and returns any remainder that did not fit.
+    #[access(WorldOnly)]
+    #[forward_api_inputs]
+    #[forward_api_output]
+    fn give_stack(&mut self, stack: &ItemStack) -> Result<Option<ItemStack>, CreativeGiveError>;
+    /// Side: client.
     /// `ItemStack.getHoverName()` as plain text: the custom name, else a written book's non-blank
     /// title, else the item's name in the client's language (potion contents, a head's owner and
     /// the `item_name` component as vanilla). No rarity colour or italics. An invalid stack reads

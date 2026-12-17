@@ -290,17 +290,55 @@ impl Game<'_> {
     /// `give`: `count` of `item`, refused outside a world, unless
     /// creative and for an item the game doesn't have.
     pub(super) fn recipe_give(&mut self, item: &str, count: u32) -> Result<(), String> {
-        if self.player.is_none() || self.res.rest.get().is_none() {
+        if self.is_logical_server() || self.player.is_none() || self.res.rest.get().is_none() {
             return Err("not in a world".into());
         }
         if !self.creative {
             return Err("only in creative mode".into());
         }
-        if self.res.items().get(item).is_none() {
+        let Some(max) = self.items().get(item).map(|i| i.max_stack) else {
             return Err(format!("no item {item}"));
-        }
-        self.mod_give(item, count.clamp(1, 99), "");
+        };
+        let stack = ItemStack::new(item, count.clamp(1, 99).min(max));
+        let _ = self.creative_give_engine_stack(stack);
         Ok(())
+    }
+    /// `give_stack`: gives `stack` on a creative client, preserving components, damage, and the
+    /// stack's own `max_stack_size`, syncing changed slots immediately on a remote client, and
+    /// returning any remainder that did not fit.
+    pub(super) fn creative_give_stack(
+        &mut self,
+        stack: &mod_api::ItemStack,
+    ) -> Result<Option<mod_api::ItemStack>, mod_api::CreativeGiveError> {
+        use super::api_values::{TryIntoApi, TryIntoEngine};
+        if self.is_logical_server() || self.player.is_none() || self.res.rest.get().is_none() {
+            return Err(mod_api::CreativeGiveError::Unavailable);
+        }
+        if !self.creative {
+            return Err(mod_api::CreativeGiveError::NotCreative);
+        }
+        let stack = stack.try_into_engine(self.items())?;
+        let remainder = self.creative_give_engine_stack(stack);
+        remainder
+            .as_ref()
+            .map(|left| left.try_into_api().map_err(|e| e.into_write_error().into()))
+            .transpose()
+    }
+    /// Inserts an already-admitted creative stack using its own `max_stack_size` and syncs the
+    /// slots it changed immediately on a remote client.
+    fn creative_give_engine_stack(&mut self, stack: ItemStack) -> Option<ItemStack> {
+        let stacks_before = self.creative_stacks();
+        let before = stack.count;
+        // Pass `instabuild = false` so a damaged stack with no free slot is returned as a
+        // remainder instead of silently voided by `Inventory.add`.
+        let remainder = self.add_stack_to_inventory_with_instabuild(stack, false);
+        let added = remainder
+            .as_ref()
+            .map_or(before, |left| before - left.count);
+        if added > 0 {
+            self.send_creative_slots_since(&stacks_before);
+        }
+        remainder
     }
     /// `place_recipe`: refused as `recipes.place` refuses it.
     pub(super) fn recipe_place(&mut self, book_id: i32, all: bool) -> Result<(), String> {
@@ -314,29 +352,6 @@ impl Game<'_> {
         }
         self.mod_place_recipe(book_id, all);
         Ok(())
-    }
-    /// `recipes.give`: a creative player takes the stack as from the
-    /// creative inventory; a server hears it as `SetCreativeModeSlot`
-    /// through the inventory's sync, and refuses it unless creative.
-    pub(super) fn mod_give(&mut self, item: &str, count: u32, components: &str) {
-        let Some(max) = self.items().get(item).map(|i| i.max_stack) else {
-            return;
-        };
-        if !self.creative {
-            return;
-        }
-        let (damage, extra) = horizon_client::item_data::command_components(components)
-            .map_or((0, None), |tag| {
-                horizon_client::item_data::decode_components(Some(&tag))
-            });
-        let _ = self.add_stack_to_inventory(ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: item.into(),
-            // One stack at most, as the creative inventory hands out.
-            count: count.min(max),
-            damage,
-            extra,
-        });
     }
     /// The tables, made on the first call; none while the world resources
     /// they come from are still loading behind the title on a slow start.
