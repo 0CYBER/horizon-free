@@ -411,39 +411,9 @@ impl OptionsUi {
                             y += 20.0;
                             rows.end(&mut out, y);
                         }
-                        let (key, modifiers) = s.mods.binding(
-                            &m.id,
-                            &mapping.id,
-                            (mapping.key.as_str(), mapping.modifiers),
-                        );
-                        let at_default = key == mapping.key && modifiers == mapping.modifiers;
-                        let mut message = binding_text(&key, modifiers);
-                        if !key_conflicts(
-                            s,
-                            &m.id,
-                            &mapping.id,
-                            &key,
-                            modifiers,
-                            mapping.context,
-                            at_default,
-                        )
-                        .is_empty()
-                        {
-                            message = Text::literal("[ ")
-                                .append(message.with_color(text::WHITE))
-                                .append(" ]")
-                                .with_color(text::YELLOW);
-                        }
-                        if self.selected_mod_key == Some((i, k)) {
-                            message = Text::literal("> ")
-                                .append(message.with_style(&Style {
-                                    color: Some(text::WHITE),
-                                    underlined: Some(true),
-                                    ..Style::default()
-                                }))
-                                .append(" <")
-                                .with_color(text::YELLOW);
-                        }
+                        let Some((label, mut change, mut reset)) = self.mod_key_row(s, i, k) else {
+                            continue;
+                        };
                         rows.begin(&out, y);
                         out.push(Widget {
                             x: row_left + 2.0,
@@ -451,7 +421,7 @@ impl OptionsUi {
                             w: 200.0,
                             h: 9.0,
                             kind: WKind::Text {
-                                text: tr(&mapping.label),
+                                text: label,
                                 color: u32::MAX,
                                 centered: false,
                             },
@@ -460,15 +430,12 @@ impl OptionsUi {
                         });
                         let reset_x = scrollbar_x - 50.0 - 10.0;
                         let change_x = reset_x - 5.0 - 75.0;
-                        out.push(button(change_x, y, 75.0, message, Act::ModKey(i, k)));
-                        let reset = button(
-                            reset_x,
-                            y,
-                            50.0,
-                            tr("controls.reset"),
-                            Act::ResetModKey(i, k),
-                        );
-                        out.push(if at_default { inactive(reset) } else { reset });
+                        change.x = change_x;
+                        change.y = y;
+                        out.push(change);
+                        reset.x = reset_x;
+                        reset.y = y;
+                        out.push(reset);
                         y += 20.0;
                         rows.end(&mut out, y);
                     }
@@ -680,6 +647,35 @@ impl OptionsUi {
                                 b.y = y + 2.0;
                                 out.push(b);
                             }
+                            y += 25.0;
+                        }
+                        Row::Key {
+                            label,
+                            mut change,
+                            mut reset,
+                        } => {
+                            let row_left = cx - 155.0;
+                            let reset_x = cx + 155.0 - reset.w;
+                            let change_x = reset_x - 5.0 - change.w;
+                            out.push(Widget {
+                                x: row_left + 2.0,
+                                y: y + 8.0,
+                                w: (change_x - row_left - 6.0).max(0.0),
+                                h: 9.0,
+                                kind: WKind::Text {
+                                    text: label,
+                                    color: u32::MAX,
+                                    centered: false,
+                                },
+                                list: false,
+                                row: 0,
+                            });
+                            change.x = change_x;
+                            change.y = y + 2.0;
+                            out.push(change);
+                            reset.x = reset_x;
+                            reset.y = y + 2.0;
+                            out.push(reset);
                             y += 25.0;
                         }
                     }

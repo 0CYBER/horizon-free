@@ -324,7 +324,7 @@ impl ModsScreen {
                 config: installed
                     .native
                     .as_ref()
-                    .is_some_and(|page| !page.settings.is_empty()),
+                    .is_some_and(|page| !page.settings.is_empty() || !page.mappings.is_empty()),
                 status,
                 note,
             });
@@ -1906,5 +1906,43 @@ mod tests {
         };
         let (frame, list) = (background_at(px - 2).unwrap(), background_at(lx).unwrap());
         assert!(frame < list, "frame at {frame}, list at {list}");
+    }
+
+    #[test]
+    fn keybind_only_native_mod_enables_config_button() {
+        let (mut keybind_only, keybind_info) =
+            installed("zoom", "Zoom", Some(NativePage::default()));
+        keybind_only.native = Some(NativePage {
+            mappings: vec![crate::mod_list::KeyMapping {
+                id: "zoom".into(),
+                label: "key.zoom".into(),
+                category: "key.categories.misc".into(),
+                key: "key.keyboard.c".into(),
+                ..Default::default()
+            }],
+            settings: Vec::new(),
+        });
+        let (empty_native, empty_info) = installed("empty", "Empty", Some(NativePage::default()));
+        let screen = ModsScreen::new(
+            427,
+            240,
+            false,
+            &mods(&[(keybind_only, keybind_info), (empty_native, empty_info)]),
+        );
+        let zoom_entry = screen
+            .entries
+            .iter()
+            .find(|e| e.id == "zoom")
+            .expect("keybind-only mod entry");
+        assert!(zoom_entry.config, "keybind-only mod exposes Config");
+        let empty_entry = screen
+            .entries
+            .iter()
+            .find(|e| e.id == "empty")
+            .expect("empty native mod entry");
+        assert!(
+            !empty_entry.config,
+            "native mod with neither settings nor mappings has no Config"
+        );
     }
 }

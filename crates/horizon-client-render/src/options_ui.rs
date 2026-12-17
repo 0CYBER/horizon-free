@@ -2155,6 +2155,12 @@ enum Row {
     /// A line of grey text (a path).
     Note(String),
     Buttons(Widget, Option<Widget>),
+    /// A keybind row on a list page (label, change button, reset button).
+    Key {
+        label: Text,
+        change: Widget,
+        reset: Widget,
+    },
 }
 /// `Options.directionalAudio`: a tooltip per displayed value.
 fn directional_audio_tooltip(enabled: bool) -> &'static str {
@@ -2527,6 +2533,7 @@ impl OptionsUi {
         self.push(page);
         self.in_world = in_world;
         self.selected_key = None;
+        self.selected_mod_key = None;
         self.pending_mod_key = None;
     }
     fn push(&mut self, page: Page) {
@@ -2826,6 +2833,55 @@ impl OptionsUi {
         }
         rows
     }
+    /// A native mod's keybind row (`Act::ModKey` + `Act::ResetModKey`), sharing
+    /// binding lookup, formatting, conflict highlighting, and capture state
+    /// between Options > Controls > Key Binds and the mod's Config page.
+    pub(super) fn mod_key_row(
+        &self,
+        s: &Settings,
+        i: usize,
+        k: usize,
+    ) -> Option<(Text, Widget, Widget)> {
+        let m = s.mods.installed.get(i)?;
+        let mapping = m.native.as_ref()?.mappings.get(k)?;
+        let (key, modifiers) = s.mods.binding(
+            &m.id,
+            &mapping.id,
+            (mapping.key.as_str(), mapping.modifiers),
+        );
+        let at_default = key == mapping.key && modifiers == mapping.modifiers;
+        let mut message = binding_text(&key, modifiers);
+        if !key_conflicts(
+            s,
+            &m.id,
+            &mapping.id,
+            &key,
+            modifiers,
+            mapping.context,
+            at_default,
+        )
+        .is_empty()
+        {
+            message = Text::literal("[ ")
+                .append(message.with_color(text::WHITE))
+                .append(" ]")
+                .with_color(text::YELLOW);
+        }
+        if self.selected_key == Some(MOD_KEY) && self.selected_mod_key == Some((i, k)) {
+            message = Text::literal("> ")
+                .append(message.with_style(&Style {
+                    color: Some(text::WHITE),
+                    underlined: Some(true),
+                    ..Style::default()
+                }))
+                .append(" <")
+                .with_color(text::YELLOW);
+        }
+        let change = button(0.0, 0.0, 75.0, message, Act::ModKey(i, k));
+        let reset = button(0.0, 0.0, 50.0, tr("controls.reset"), Act::ResetModKey(i, k));
+        let reset = if at_default { inactive(reset) } else { reset };
+        Some((tr(&mapping.label), change, reset))
+    }
     /// A native mod's page: its name, its keys as Key Binds rows (the
     /// player's choice, else the default), then its buttons.
     fn native_rows(&self, s: &Settings, i: usize) -> Vec<Row> {
@@ -2836,6 +2892,15 @@ impl OptionsUi {
         let Some(page) = &m.native else {
             return rows;
         };
+        for k in 0..page.mappings.len() {
+            if let Some((label, change, reset)) = self.mod_key_row(s, i, k) {
+                rows.push(Row::Key {
+                    label,
+                    change,
+                    reset,
+                });
+            }
+        }
         let visible = page.visible_settings();
         // Settings sharing a category draw under one heading, even when registrations
         // interleave categories: groups in first-appearance order, registration order
@@ -4087,6 +4152,7 @@ impl OptionsUi {
         self.dragging = None;
         self.slider_value = None;
         self.selected_key = None;
+        self.selected_mod_key = None;
         self.pending_mod_key = None;
         self.selected_pad_action = None;
         self.focus = None;
@@ -5839,6 +5905,208 @@ mod tests {
             0,
             "uncategorized settings draw no headings"
         );
+    }
+
+    #[test]
+    fn keybind_only_native_mod_page_supports_capture_reset_conflicts_and_live_refresh() {
+        use winit::keyboard::KeyCode as K;
+
+        let atlas = atlas();
+        let size = (480.0, 240.0);
+        let mut s = Settings::default();
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "zoom".into(),
+            title: "Zoom 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                mappings: vec![crate::mod_list::KeyMapping {
+                    id: "hold".into(),
+                    label: "key.zoom.hold".into(),
+                    category: "key.categories.misc".into(),
+                    key: "key.keyboard.c".into(),
+                    ..Default::default()
+                }],
+                settings: Vec::new(),
+            }),
+        });
+        let mut ui = OptionsUi::default();
+        ui.show(Page::NativeMod(0));
+
+        // Title + keybind row, no settings headings.
+        let rows = ui.native_rows(&s, 0);
+        assert_eq!(rows.len(), 2, "title note + one keybind row");
+        assert!(matches!(&rows[0], Row::Note(t) if t == "Zoom 1.0"));
+        assert!(matches!(
+            &rows[1],
+            Row::Key {
+                change: Widget {
+                    kind: WKind::Button {
+                        act: Act::ModKey(0, 0),
+                        active: true,
+                        ..
+                    },
+                    ..
+                },
+                reset: Widget {
+                    kind: WKind::Button {
+                        act: Act::ResetModKey(0, 0),
+                        active: false,
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let find_button = |ui: &mut OptionsUi, s: &Settings, target: Act| {
+            let (widgets, ..) = ui.layout(s, size.0, size.1);
+            widgets
+                .into_iter()
+                .find(|w| matches!(&w.kind, WKind::Button { act, .. } if *act == target))
+                .expect("expected button on native mod page")
+        };
+
+        // Clicking the ModKey button starts capture and highlights the button.
+        let change = find_button(&mut ui, &s, Act::ModKey(0, 0));
+        let events = ui.click(
+            &mut s,
+            &atlas,
+            change.x + 1.0,
+            change.y + 1.0,
+            size,
+            [480, 240],
+            false,
+            false,
+        );
+        assert!(events.contains(&Event::ButtonClick));
+        assert_eq!(ui.selected_key, Some(MOD_KEY));
+        assert_eq!(ui.selected_mod_key, Some((0, 0)));
+        let capturing = find_button(&mut ui, &s, Act::ModKey(0, 0));
+        let WKind::Button { label, .. } = &capturing.kind else {
+            unreachable!();
+        };
+        assert!(
+            label.plain().starts_with("> ") && label.plain().ends_with(" <"),
+            "capture prompt shown: {:?}",
+            label.plain()
+        );
+
+        // Binding to W (collides with vanilla key.forward) updates the binding,
+        // activates Reset, brackets the label, and exposes the conflict tooltip.
+        let events = ui.key(&mut s, &atlas, K::KeyW, None);
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(ui.selected_key, None);
+        assert_eq!(
+            s.mods.binding("zoom", "hold", ("key.keyboard.c", 0)),
+            ("key.keyboard.w".into(), 0)
+        );
+        let conflicted = find_button(&mut ui, &s, Act::ModKey(0, 0));
+        let WKind::Button { label, .. } = &conflicted.kind else {
+            unreachable!();
+        };
+        assert!(
+            label.plain().starts_with("[ ") && label.plain().ends_with(" ]"),
+            "conflict highlight shown: {:?}",
+            label.plain()
+        );
+        assert!(
+            tooltip_text(&s, &conflicted).is_some(),
+            "conflicting ModKey exposes duplicate keybind tooltip"
+        );
+        let reset = find_button(&mut ui, &s, Act::ResetModKey(0, 0));
+        assert!(matches!(reset.kind, WKind::Button { active: true, .. }));
+
+        // Clicking Reset restores the default and disables Reset.
+        let events = ui.click(
+            &mut s,
+            &atlas,
+            reset.x + 1.0,
+            reset.y + 1.0,
+            size,
+            [480, 240],
+            false,
+            false,
+        );
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(
+            s.mods.binding("zoom", "hold", ("key.keyboard.c", 0)),
+            ("key.keyboard.c".into(), 0)
+        );
+        let reset_after = find_button(&mut ui, &s, Act::ResetModKey(0, 0));
+        assert!(matches!(
+            reset_after.kind,
+            WKind::Button { active: false, .. }
+        ));
+
+        // External rebind (as from Controls) reflects immediately on the next draw/layout.
+        s.mods.set_binding("zoom", "hold", "key.keyboard.k", 0);
+        let refreshed = find_button(&mut ui, &s, Act::ModKey(0, 0));
+        let WKind::Button { label, .. } = &refreshed.kind else {
+            unreachable!();
+        };
+        assert_eq!(label.plain(), binding_text("key.keyboard.k", 0).plain());
+        let reset_refreshed = find_button(&mut ui, &s, Act::ResetModKey(0, 0));
+        assert!(matches!(
+            reset_refreshed.kind,
+            WKind::Button { active: true, .. }
+        ));
+    }
+
+    #[test]
+    fn native_mod_with_keys_and_settings_draws_keys_before_grouped_settings() {
+        use crate::mod_list::{KeyMapping, NativeSetting, NativeSettingValue as V};
+
+        let mut s = Settings::default();
+        s.mods.installed.push(crate::mod_list::Installed {
+            id: "combo".into(),
+            title: "Combo 1.0".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(crate::mod_list::NativePage {
+                mappings: vec![KeyMapping {
+                    id: "toggle".into(),
+                    label: "key.combo.toggle".into(),
+                    category: "key.categories.misc".into(),
+                    key: "key.keyboard.v".into(),
+                    ..Default::default()
+                }],
+                settings: vec![
+                    NativeSetting {
+                        key: "smooth".into(),
+                        label: "smooth".into(),
+                        tooltip: None,
+                        category: Some("test.camera".into()),
+                        value: V::Toggle(true),
+                        show_when: None,
+                    },
+                    NativeSetting {
+                        key: "fov".into(),
+                        label: "fov".into(),
+                        tooltip: None,
+                        category: Some("test.camera".into()),
+                        value: V::Toggle(false),
+                        show_when: None,
+                    },
+                ],
+            }),
+        });
+        let ui = OptionsUi::default();
+        let rows = ui.native_rows(&s, 0);
+        let summary: Vec<&str> = rows
+            .iter()
+            .map(|row| match row {
+                Row::Note(_) => "note",
+                Row::Key { .. } => "key",
+                Row::Heading(_) => "heading",
+                Row::Buttons(..) => "setting",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(summary, ["note", "key", "heading", "setting", "setting"]);
     }
 
     #[test]
