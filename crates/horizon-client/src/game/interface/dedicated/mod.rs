@@ -1657,16 +1657,6 @@ pub(super) fn ip_ban(ip_bans: &mut IpBanList, ip: std::net::IpAddr) -> Option<Ba
         .max_by_key(|ban| (ban.expires.is_none(), ban.expires))
 }
 
-/// DedicatedServerProperties.LEGACY_PRESET_NAMES: the old `level-type`
-/// names, before the presets had their own ids.
-const LEGACY_PRESET_NAMES: [(&str, horizon_client::save::WorldPreset); 2] = [
-    ("default", horizon_client::save::WorldPreset::Normal),
-    (
-        "largebiomes",
-        horizon_client::save::WorldPreset::LargeBiomes,
-    ),
-];
-
 /// server.properties' line for `server.toml`'s `max_view_distance` (horizon-server writes it).
 const FAR_PROPERTY: &str = "horizon-max-view-distance";
 /// A tick slower than this, in milliseconds, enters the slow ring (five ticks' worth, a stall players feel) unless `HORIZON_SPIKES` names another.
@@ -1677,50 +1667,370 @@ const OVERLOAD_WARNING_INTERVAL: Duration = Duration::from_secs(15);
 /// server.properties' line for `server.toml`'s `admin_feedback_to_ops` (horizon-server writes it).
 const ADMIN_FEEDBACK_PROPERTY: &str = "horizon-admin-feedback-to-ops";
 
-/// Identifier.tryParse: `namespace:path`, or a path in `minecraft`.
-fn parse_identifier(text: &str) -> Option<String> {
-    let (namespace, path) = text.split_once(':').unwrap_or(("minecraft", text));
-    let valid = |s: &str, extra: &[char]| {
-        s.chars()
-            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '.' | '-') || extra.contains(&c))
+/// The saved stems use qualified registry ids, like `LevelStem.CODEC`'s output.
+fn preset_dimensions(json: &str) -> Result<Tag> {
+    use horizon_core::identifier::parse_or_keep;
+    use serde_json::Value;
+
+    let mut preset: Value = serde_json::from_str(json)?;
+    let Some(stems) = preset.get_mut("dimensions").and_then(Value::as_object_mut) else {
+        return Err("missing world preset dimensions".into());
     };
-    (valid(namespace, &[]) && valid(path, &['/'])).then(|| format!("{namespace}:{path}"))
+    let qualify = |value: Option<&mut Value>| {
+        if let Some(Value::String(id)) = value
+            && (!id.contains(':') || id.starts_with(':'))
+        {
+            *id = parse_or_keep(id);
+        }
+    };
+    let dimensions = std::mem::take(stems)
+        .into_iter()
+        .map(|(id, mut stem)| {
+            qualify(stem.get_mut("type"));
+            if let Some(generator) = stem.get_mut("generator") {
+                qualify(generator.get_mut("type"));
+                if let Some(biome_source) = generator.get_mut("biome_source") {
+                    qualify(biome_source.get_mut("type"));
+                    qualify(biome_source.get_mut("preset"));
+                    if let Some(preset) = biome_source
+                        .get_mut("preset")
+                        .and_then(Value::as_object_mut)
+                    {
+                        qualify(preset.get_mut("preset"));
+                    }
+                    qualify(biome_source.get_mut("biome"));
+                    if let Some(Value::Array(biomes)) = biome_source.get_mut("biomes") {
+                        for biome in biomes {
+                            match biome {
+                                Value::Object(entry) => qualify(entry.get_mut("biome")),
+                                entry => qualify(Some(entry)),
+                            }
+                        }
+                    }
+                }
+                match generator.get_mut("settings") {
+                    Some(settings @ Value::String(_)) => qualify(Some(settings)),
+                    Some(Value::Object(settings)) => {
+                        qualify(settings.get_mut("biome"));
+                        if let Some(Value::Array(layers)) = settings.get_mut("layers") {
+                            for layer in layers {
+                                qualify(layer.get_mut("block"));
+                            }
+                        }
+                        match settings.get_mut("structure_overrides") {
+                            Some(Value::Array(overrides)) => {
+                                for entry in overrides {
+                                    qualify(Some(entry));
+                                }
+                            }
+                            Some(Value::String(id)) => {
+                                if let Some(tag) = id.strip_prefix('#') {
+                                    if !tag.contains(':') || tag.starts_with(':') {
+                                        *id = format!("#{}", parse_or_keep(tag));
+                                    }
+                                } else if !id.contains(':') || id.starts_with(':') {
+                                    *id = parse_or_keep(id);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let id = if id.contains(':') && !id.starts_with(':') {
+                id
+            } else {
+                parse_or_keep(&id)
+            };
+            (
+                id.as_str().into(),
+                horizon_client::scoreboard::json_to_tag(&stem),
+            )
+        })
+        .collect();
+    Ok(Tag::Compound(dimensions))
+}
+
+#[cfg(test)]
+mod preset_dimensions_tests {
+    use super::preset_dimensions;
+    use horizon_core::nbt::Tag;
+
+    fn at<'a>(tag: &'a Tag, path: &[&str]) -> Option<&'a Tag> {
+        path.iter().try_fold(tag, |tag, key| tag.get(key))
+    }
+
+    fn first(tag: &Tag) -> Option<&Tag> {
+        match tag {
+            Tag::List(entries) => entries.first(),
+            _ => None,
+        }
+    }
+
+    /// Shorthand ids `Identifier.CODEC` accepts in a preset (a bare path is
+    /// `minecraft:`'s) come out of `LevelStem.CODEC` qualified, in the
+    /// biome source as much as in the flat settings.
+    #[test]
+    fn shorthand_biome_source_and_structure_ids_are_qualified() {
+        let dimensions = preset_dimensions(
+            r##"{"dimensions":{
+                "minecraft:overworld":{"type":"level_stem","generator":{"type":"noise","settings":"overworld","biome_source":{"type":"multi_noise","preset":"nether"}}},
+                "minecraft:the_nether":{"type":"level_stem","generator":{"type":"noise","settings":"nether","biome_source":{"type":"fixed","biome":"basalt_deltas"}}},
+                "custom:inline":{"type":"level_stem","generator":{"type":"noise","settings":"overworld","biome_source":{"type":"multi_noise","biomes":[{"parameters":{},"biome":"plains"}]}}},
+                "custom:checker":{"type":"level_stem","generator":{"type":"noise","settings":"overworld","biome_source":{"type":"checkerboard","biomes":["desert"]}}},
+                "flat":{"type":"level_stem","generator":{"type":"flat","settings":{"biome":"plains","layers":[{"block":"stone","height":1}],"structure_overrides":["villages"]}}},
+                "flat_single":{"type":"level_stem","generator":{"type":"flat","settings":{"biome":"plains","layers":[{"block":"stone","height":1}],"structure_overrides":"villages"}}},
+                "flat_tag":{"type":"level_stem","generator":{"type":"flat","settings":{"biome":"plains","layers":[{"block":"stone","height":1}],"structure_overrides":"#villages"}}}
+            }}"##,
+        )
+        .unwrap();
+        let text = |stem: &str, path: &[&str]| {
+            at(&dimensions, &[stem, "generator"])
+                .and_then(|generator| at(generator, path))
+                .cloned()
+        };
+        let id = |name: &str| Some(Tag::String(format!("minecraft:{name}").as_str().into()));
+        assert_eq!(
+            text("minecraft:overworld", &["biome_source", "type"]),
+            id("multi_noise")
+        );
+        assert_eq!(
+            text("minecraft:overworld", &["biome_source", "preset"]),
+            id("nether")
+        );
+        assert_eq!(
+            text("minecraft:the_nether", &["biome_source", "biome"]),
+            id("basalt_deltas")
+        );
+        let inline_path = ["custom:inline", "generator", "biome_source", "biomes"];
+        let inline = at(&dimensions, &inline_path)
+            .and_then(first)
+            .and_then(|entry| entry.get("biome"))
+            .cloned();
+        assert_eq!(inline, id("plains"));
+        let checker_path = ["custom:checker", "generator", "biome_source", "biomes"];
+        let checker = at(&dimensions, &checker_path).and_then(first).cloned();
+        assert_eq!(checker, id("desert"));
+        assert_eq!(text("minecraft:flat", &["settings", "biome"]), id("plains"));
+        let flat = ["minecraft:flat", "generator", "settings"];
+        let flat_settings = at(&dimensions, &flat);
+        let layers = flat_settings
+            .and_then(|settings| settings.get("layers"))
+            .and_then(first)
+            .and_then(|layer| layer.get("block"))
+            .cloned();
+        assert_eq!(layers, id("stone"));
+        let overrides = flat_settings
+            .and_then(|settings| settings.get("structure_overrides"))
+            .and_then(first)
+            .cloned();
+        assert_eq!(overrides, id("villages"));
+        assert_eq!(
+            text("minecraft:flat_single", &["settings", "structure_overrides"]),
+            id("villages")
+        );
+        assert_eq!(
+            text("minecraft:flat_tag", &["settings", "structure_overrides"]),
+            Some(Tag::String("#minecraft:villages".into()))
+        );
+    }
+
+    #[test]
+    fn higher_pack_filter_hides_lower_world_preset() {
+        let dir = std::env::temp_dir().join(format!(
+            "hz-dedicated-preset-filter-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |pack: &str, rel: &str, text: &str| {
+            let path = dir.join("datapacks").join(pack).join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("a", "pack.mcmeta", r#"{"pack":{"description":"a"}}"#);
+        write(
+            "a",
+            "data/fixture/worldgen/world_preset/terraces.json",
+            r#"{"dimensions":{}}"#,
+        );
+        write(
+            "b",
+            "pack.mcmeta",
+            r#"{"pack":{"description":"b"},"filter":{"block":[{"namespace":"fixture","path":"worldgen/world_preset/terraces\\.json"}]}}"#,
+        );
+        let packs = horizon_client::datapack::discover(&dir);
+        let selection = vec!["vanilla".into(), "file/a".into(), "file/b".into()];
+        let mut bundled = std::collections::BTreeMap::from([(
+            "minecraft:normal".to_owned(),
+            r#"{"dimensions":{}}"#.to_owned(),
+        )]);
+        let overrides = super::load_world_presets(&selection, &packs, &mut bundled).unwrap();
+        let (preset, _, fallback) = overrides
+            .resolve_world_preset(&bundled, "fixture:terraces")
+            .unwrap();
+        assert_eq!(preset, "minecraft:normal");
+        assert!(fallback);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn safe_mode_initial_packs_skips_non_vanilla_presets_and_features() {
+        let dir = std::env::temp_dir().join(format!(
+            "hz-dedicated-preset-safe-mode-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |pack: &str, rel: &str, text: &str| {
+            let path = dir.join("datapacks").join(pack).join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "fixture",
+            "pack.mcmeta",
+            r#"{"pack":{"description":"fixture"},"features":{"enabled":["minecraft:trade_rebalance"]}}"#,
+        );
+        write(
+            "fixture",
+            "data/fixture/worldgen/world_preset/terraces.json",
+            r#"{"dimensions":{}}"#,
+        );
+        let packs = horizon_client::datapack::discover(&dir);
+        let selection = super::initial_dedicated_packs(&dir, &packs, &["vanilla".into()], &[], true);
+        assert_eq!(selection.enabled, ["vanilla"]);
+        assert_eq!(selection.disabled, ["file/fixture"]);
+        assert_eq!(selection.features, ["minecraft:vanilla"]);
+        let mut bundled = std::collections::BTreeMap::from([(
+            "minecraft:normal".to_owned(),
+            r#"{"dimensions":{}}"#.to_owned(),
+        )]);
+        let overrides =
+            super::load_world_presets(&selection.enabled, &packs, &mut bundled).unwrap();
+        let (preset, _, fallback) = overrides
+            .resolve_world_preset(&bundled, "fixture:terraces")
+            .unwrap();
+        assert_eq!(preset, "minecraft:normal");
+        assert!(fallback);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+fn initial_dedicated_packs(
+    dir: &std::path::Path,
+    packs: &[horizon_client::datapack::DataPack],
+    enabled: &[String],
+    disabled: &[String],
+    safe_mode: bool,
+) -> horizon_client::datapack::InitialPackSelection {
+    use horizon_client::datapack;
+
+    if safe_mode {
+        let all_disabled: Vec<String> = packs.iter().map(|p| p.id.clone()).collect();
+        datapack::initial_pack_selection(None, packs, &[], &all_disabled)
+    } else {
+        datapack::initial_pack_selection(
+            datapack::legacy_selection(dir).as_ref(),
+            packs,
+            enabled,
+            disabled,
+        )
+    }
+}
+
+fn load_world_presets(
+    selection: &[String],
+    packs: &[horizon_client::datapack::DataPack],
+    bundled: &mut std::collections::BTreeMap<String, String>,
+) -> Result<horizon_world::worldgen::overrides::WorldgenOverrides> {
+    use horizon_world::worldgen::overrides::{PackFile, WORLD_PRESET_FOLDER, WorldgenOverrides};
+
+    let mut overrides = WorldgenOverrides::default();
+    let mut seen_vanilla = false;
+    for id in selection {
+        if id == "vanilla" {
+            seen_vanilla = true;
+            continue;
+        }
+        let Some(pack) = packs.iter().find(|p| &p.id == id) else {
+            continue;
+        };
+        if let Some(filter) = pack.filter() {
+            overrides.hide_lower(&filter);
+            if seen_vanilla {
+                bundled.retain(|preset_id, _| {
+                    !filter.hides_resource(WORLD_PRESET_FOLDER, preset_id, ".json")
+                });
+            }
+        }
+        for file in pack.list_folder(WORLD_PRESET_FOLDER) {
+            if overrides.add_file(&pack.id, &file, || {
+                String::from_utf8(pack.read(&file)?).ok()
+            }) == PackFile::Unreadable
+            {
+                return Err(format!("{}: {file}: unreadable world preset", pack.id).into());
+            }
+        }
+    }
+    Ok(overrides)
 }
 
 impl Game<'_> {
-    /// DedicatedServerProperties.createDimensions for a world that doesn't
-    /// exist yet: `level-type`'s preset, a flat world's `generator-settings`
-    /// and `generate-structures`, written before the world opens so that
-    /// streaming reads them. `Main.createNewWorldData`: `--bonusChest` sets the
-    /// world's `bonus_chest` (`WorldOptions.withBonusChest`), hardcore or not.
+    /// `DedicatedServerProperties.createDimensions`: resolve `level-type`
+    /// against the new world's selected registry, and save the stems before
+    /// the world opens so streaming reads them. `Main.createNewWorldData`:
+    /// `--bonusChest` sets the world's `bonus_chest`
+    /// (`WorldOptions.withBonusChest`), hardcore or not.
     fn write_world_gen(
         &self,
         dir: &std::path::Path,
         props: &ServerProperties,
         bonus_chest: bool,
-    ) -> Result<()> {
+        safe_mode: bool,
+    ) -> Result<horizon_client::datapack::InitialPackSelection> {
+        use horizon_client::datapack;
+        use horizon_world::worldgen::overrides::WORLD_PRESETS;
+
+        let packs = super::pack_finders::data_repository(
+            dir,
+            &self.options.resources,
+            &self.pack.additional_data,
+        );
+        let selection = initial_dedicated_packs(
+            dir,
+            &packs,
+            &props.initial_enabled_packs,
+            &props.initial_disabled_packs,
+            safe_mode,
+        );
+        let mut bundled = if selection.enabled.iter().any(|id| id == "vanilla") {
+            let path = self
+                .options
+                .resources
+                .join("worldgen")
+                .join(format!("{WORLD_PRESETS}.json"));
+            let bytes = std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
+            serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", path.display()))?
+        } else {
+            Default::default()
+        };
+        // Read only the preset registry here; world opening loads the other
+        // registries, including the noise settings the saved stems refer to.
+        let overrides = load_world_presets(&selection.enabled, &packs, &mut bundled)?;
         let level_type = &props.level_type;
-        let preset = parse_identifier(level_type)
-            .as_deref()
-            .and_then(horizon_client::save::WorldPreset::of_id)
-            .or_else(|| {
-                LEGACY_PRESET_NAMES
-                    .iter()
-                    .find(|(name, _)| *name == level_type)
-                    .map(|(_, preset)| *preset)
-            })
-            .unwrap_or_else(|| {
-                log_from(
-                    "Worker-Main-1",
-                    "WARN",
-                    &format!(
-                        "Failed to parse level-type {level_type}, defaulting to minecraft:normal"
-                    ),
-                );
-                horizon_client::save::WorldPreset::Normal
-            });
-        let flat = preset == horizon_client::save::WorldPreset::Flat;
-        let settings = if flat {
+        let (preset, json, fallback) = overrides
+            .resolve_world_preset(&bundled, level_type)
+            .ok_or("Invalid datapack contents: can't find default preset")?;
+        if fallback {
+            log_from(
+                "Worker-Main-1",
+                "WARN",
+                &format!("Failed to parse level-type {level_type}, defaulting to {preset}"),
+            );
+        }
+        let mut dimensions = preset_dimensions(json)
+            .map_err(|err| format!("Invalid world preset {preset}: {err}"))?;
+        if preset == "minecraft:flat" {
             let biomes = world_biomes!(self);
             let (settings, errors) = horizon_client::flatgen::settings_from_json(
                 &props.generator_settings,
@@ -1730,18 +2040,35 @@ impl Game<'_> {
             for e in errors {
                 log_from("Worker-Main-1", "ERROR", &e);
             }
-            settings
-        } else {
-            None
-        };
+            if let Some(settings) = settings
+                && let Some(Tag::Compound(overworld)) = dimensions.get_mut("minecraft:overworld")
+            {
+                overworld.insert(
+                    "generator".into(),
+                    Tag::compound([
+                        ("type", Tag::String("minecraft:flat".into())),
+                        ("settings", settings),
+                    ]),
+                );
+            }
+        }
         let options = horizon_client::save::WorldGen {
-            preset,
             structures: props.generate_structures,
             bonus_chest,
+            ..horizon_client::save::WorldGen::default()
         };
         horizon_client::save::write_world_gen_settings_with(
-            dir, props.seed, options, settings, None, None,
-        )
+            dir,
+            props.seed,
+            options,
+            None,
+            None,
+            Some(dimensions),
+        )?;
+        if !safe_mode {
+            datapack::write_selection(dir, &selection.enabled, &selection.disabled)?;
+        }
+        Ok(selection)
     }
 }
 
@@ -2062,11 +2389,16 @@ impl Game<'_> {
             .transpose()?;
         // A native world has no `level.dat_old` recovery to run: its guard and
         // stores are validated read-only first, and only a genuinely new world
-        // gets fresh generator settings written.
+        // gets fresh generator settings written. A new world's pack selection
+        // rides into world creation (`initial_packs`).
+        let captured_packs: std::cell::RefCell<
+            Option<horizon_client::datapack::InitialPackSelection>,
+        > = std::cell::RefCell::new(None);
         let new_world = if horizon_client::save::is_native_world(&world_dir) {
             let new_world = horizon_client::save::dedicated_world_needs_creation(&world_dir)?;
             if new_world {
-                self.write_world_gen(&world_dir, &props, bonus_chest)?;
+                *captured_packs.borrow_mut() =
+                    Some(self.write_world_gen(&world_dir, &props, bonus_chest, safe_mode)?);
             } else {
                 // Before anything writes the world: a refusal leaves it as it was saved.
                 self.check_missing_mods(&world_dir, allow_missing_mods)?;
@@ -2077,10 +2409,15 @@ impl Game<'_> {
                 self,
                 &world_dir,
                 &level_name,
-                |g| g.write_world_gen(&world_dir, &props, bonus_chest),
+                |g| {
+                    *captured_packs.borrow_mut() =
+                        Some(g.write_world_gen(&world_dir, &props, bonus_chest, safe_mode)?);
+                    Ok(())
+                },
                 |g| g.check_missing_mods(&world_dir, allow_missing_mods),
             )?
         };
+        let initial_packs = captured_packs.into_inner();
         if let Some((upgrade, lock)) = upgrade.filter(|_| !new_world) {
             force_upgrade_existing_world(&world_dir, upgrade, lock)?;
         }
@@ -2230,14 +2567,16 @@ impl Game<'_> {
         // `adopt` keeps them only for a world without data packs of its own.
         let sync = super::lan::sync::preload_sync_data(&self.res.core.item_data);
         let startup_control = self.control.take().map(StartupControl::start).transpose()?;
-        let prepared = self.prepare_world_and_rules(WorldRequest::new(
+        let mut request = WorldRequest::new(
             &folder,
             Some(&level_name),
             Some(props.seed),
             game_mode == 1,
             None,
             Arc::new(crate::game::api_values::game_rule_registry()),
-        )?)?;
+        )?;
+        request.initial_packs = initial_packs;
+        let prepared = self.prepare_world_and_rules(request)?;
         *startup_began = true;
         self.native_server_about_to_start(true);
         self.gather_permission_nodes(&props.permission_handler);

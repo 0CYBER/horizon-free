@@ -526,6 +526,17 @@ pub fn vanilla_selected(saved: Option<&Selection>, enabled: &[String], packs: &[
         on.iter().any(|id| id == "vanilla") || !off.iter().any(|id| id == "vanilla")
     }) || only_forced
 }
+
+/// Save the world's selected pack order and exclusions before it opens.
+pub fn write_selection(
+    world: &Path,
+    enabled: &[String],
+    disabled: &[String],
+) -> Result<(), String> {
+    let json = serde_json::json!({ "enabled": enabled, "disabled": disabled });
+    let file = world.join("datapacks.json");
+    std::fs::write(&file, json.to_string()).map_err(|e| format!("{}: {e}", file.display()))
+}
 /// Re-Create World's packs from a saved world: a new folder holding a copy of
 /// its `datapacks` (`CreateWorldScreen.createTempDataPackDirFromExistingWorld`; `None` when the
 /// world has none), and the selection its `saved` one (level.dat's `DataPacks`) makes, lowest
@@ -1438,9 +1449,9 @@ fn hash_normalize(s: &str) -> String {
 /// Whether every flag `pack` asks for (`Pack.getRequestedFeatures`) is among
 /// the world's `enabled_features`.
 fn features_enabled(pack: &DataPack, enabled_features: &[String]) -> bool {
-    pack.features()
-        .iter()
-        .all(|f| enabled_features.iter().any(|e| e == f))
+    pack.features().iter().all(|f| {
+        enabled_features.contains(f) || (enabled_features.is_empty() && f == "minecraft:vanilla")
+    })
 }
 
 /// `MinecraftServer.configurePackRepository`: the ids of `packs` (a world's,
@@ -1454,11 +1465,10 @@ fn features_enabled(pack: &DataPack, enabled_features: &[String]) -> bool {
 /// it is on at all is [`vanilla_selected`]'s call for the caller.
 ///
 /// `enabled_features` are the world's feature flags
-/// (`WorldDataConfiguration.enabledFeatures`): a pack a pack file selected
-/// while asking for missing features comes off
-/// (`MinecraftServer.configurePackRepository`), and a feature pack whose
-/// features the world enables is forced on however the world's selection
-/// feels about it (`MinecraftServer.enableForcedFeaturePacks`).
+/// (`WorldDataConfiguration.enabledFeatures`): a selected pack asking for
+/// missing features comes off (`MinecraftServer.configurePackRepository`),
+/// and a feature pack is forced on if it supplies a world flag no selected
+/// pack supplies (`MinecraftServer.enableForcedFeaturePacks`).
 pub fn enabled_ids(
     saved: Option<&Selection>,
     packs: &[DataPack],
@@ -1477,8 +1487,69 @@ pub fn enabled_ids_with_below(
     enabled_features: &[String],
 ) -> (Vec<String>, usize) {
     let (listed, disabled) = saved.map_or((&[][..], &[][..]), |(on, off)| (&on[..], &off[..]));
+    select_packs(packs, listed, disabled, Some(enabled_features))
+}
+
+/// A new dedicated world's pack order, exclusions and requested feature flags.
+pub struct InitialPackSelection {
+    pub enabled: Vec<String>,
+    pub disabled: Vec<String>,
+    pub features: Vec<String>,
+}
+
+/// `MinecraftServer.configurePackRepository` in init mode: new worlds admit
+/// the flags their selected packs ask for. An explicit world selection takes
+/// precedence over the server's defaults.
+pub fn initial_pack_selection(
+    saved: Option<&Selection>,
+    packs: &[DataPack],
+    enabled: &[String],
+    disabled: &[String],
+) -> InitialPackSelection {
+    let (requested, excluded) = saved.as_ref().map_or((enabled, disabled), |(on, off)| {
+        (on.as_slice(), off.as_slice())
+    });
+    let (mut enabled, below) = select_packs(packs, requested, excluded, None);
+    let vanilla = |id: &String| id == "vanilla";
+    let mut features = Vec::new();
+    if requested.iter().any(vanilla) || !excluded.iter().any(vanilla) || enabled.is_empty() {
+        enabled.insert(below, "vanilla".to_owned());
+        features.push("minecraft:vanilla".to_owned());
+    }
+    features.extend(
+        enabled
+            .iter()
+            .filter_map(|id| packs.iter().find(|p| &p.id == id))
+            .flat_map(DataPack::features),
+    );
+    features.sort();
+    features.dedup();
+    // `MinecraftServer.getSelectedPacks`: every available pack left out, in
+    // the repository's id order. An excluded id no pack has (the empty entry
+    // of a blank `initial-disabled-packs`) is not saved.
+    let mut disabled: Vec<String> = std::iter::once("vanilla")
+        .chain(packs.iter().map(|p| p.id.as_str()))
+        .filter(|id| !enabled.iter().any(|e| e == id))
+        .map(str::to_owned)
+        .collect();
+    disabled.sort();
+    disabled.dedup();
+    InitialPackSelection {
+        enabled,
+        disabled,
+        features,
+    }
+}
+
+fn select_packs(
+    packs: &[DataPack],
+    selected: &[String],
+    disabled: &[String],
+    enabled_features: Option<&[String]>,
+) -> (Vec<String>, usize) {
+    let admits = |p: &DataPack| enabled_features.is_none_or(|flags| features_enabled(p, flags));
     let mut enabled: Vec<String> = Vec::new();
-    for id in listed {
+    for id in selected {
         // The built-in pack has no entry in `packs`: it stays in the list at
         // the place the saved selection gave it, and `selected_split` takes
         // it out again, reporting how many enabled packs sit below it.
@@ -1491,7 +1562,7 @@ pub fn enabled_ids_with_below(
         let Some(pack) = packs.iter().find(|p| &p.id == id) else {
             continue;
         };
-        if features_enabled(pack, enabled_features) && !enabled.contains(id) {
+        if admits(pack) && !enabled.contains(id) {
             enabled.push(id.clone());
         }
     }
@@ -1502,18 +1573,37 @@ pub fn enabled_ids_with_below(
         if !enabled.contains(&p.id)
             && !disabled.contains(&p.id)
             && p.id.starts_with("file/")
-            && features_enabled(p, enabled_features)
+            && admits(p)
         {
             enabled.push(p.id.clone());
         }
     }
-    for p in packs {
-        if p.is_feature()
-            && !p.features().is_empty()
-            && features_enabled(p, enabled_features)
-            && !enabled.contains(&p.id)
+    if let Some(flags) = enabled_features
+        && flags.iter().any(|flag| flag != "minecraft:vanilla")
+    {
+        let mut missing: Vec<_> = flags
+            .iter()
+            .filter(|flag| *flag != "minecraft:vanilla")
+            .collect();
+        for pack in enabled
+            .iter()
+            .filter_map(|id| packs.iter().find(|p| &p.id == id))
         {
-            enabled.push(p.id.clone());
+            for flag in pack.features() {
+                missing.retain(|id| *id != &flag);
+            }
+        }
+        for pack in packs.iter().filter(|p| p.is_feature()) {
+            if missing.is_empty() {
+                break;
+            }
+            let requested = pack.features();
+            if requested.iter().any(|flag| missing.contains(&flag))
+                && requested.iter().all(|flag| flags.contains(flag))
+            {
+                enabled.push(pack.id.clone());
+                missing.retain(|flag| !requested.contains(flag));
+            }
         }
     }
     selected_split(packs.iter(), &enabled)
@@ -2321,6 +2411,37 @@ mod tests {
         install_new_world_packs(&game, &old).unwrap();
         assert!(discover(&old).is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn initial_selection_saves_only_available_packs_as_disabled() {
+        let dir = std::env::temp_dir().join(format!("hz-datapack-initial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for pack in ["z", "a"] {
+            let path = dir.join("datapacks").join(pack);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(
+                path.join("pack.mcmeta"),
+                r#"{"pack":{"description":"fixture"}}"#,
+            )
+            .unwrap();
+        }
+        let packs = discover(&dir);
+        let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // server.properties' blank initial-disabled-packs splits into one empty id.
+        let selection =
+            initial_pack_selection(None, &packs, &ids(&["vanilla"]), &ids(&["", "file/z"]));
+        assert_eq!(selection.enabled, ["vanilla", "file/a"]);
+        assert_eq!(selection.disabled, ["file/z"]);
+        let selection = initial_pack_selection(
+            None,
+            &packs,
+            &ids(&["file/z"]),
+            &ids(&["vanilla", "missing"]),
+        );
+        assert_eq!(selection.enabled, ["file/z", "file/a"]);
+        assert_eq!(selection.disabled, ["vanilla"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The selection in a vanilla-saved level.dat's `DataPacks` (parsed by

@@ -99,6 +99,7 @@ pub(super) fn run(vanilla_root: &Path, options: &Options, convert: &ConvertOptio
         &convert.world,
         root,
         &biomes,
+        &enabled_features,
         &additional_data,
         level
             .as_ref()

@@ -49,6 +49,8 @@ horizon_client_render::ui::NINE_SLICE  #13220
 horizon_client_render::ui::draw_sprite  #13220
 horizon_client_render::ui::nine_slice_metadata  #13220
 horizon_client::game::interactions::Game<'_>::interaction_hit  #15412
+horizon_client::game::dedicated::LEGACY_PRESET_NAMES  #19722
+horizon_client::game::dedicated::parse_identifier  #19722
 horizon_client_render::font::TrueType::ids  kind=field  #20187
 horizon_client_render::audio::Stream  #16268
 horizon_client::game::Game<'_>::hud  #20196

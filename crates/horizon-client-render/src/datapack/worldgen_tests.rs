@@ -57,9 +57,12 @@ fn enabled_packs_override_worldgen_in_order() {
     );
     let tag_packs: Vec<&str> = o.tags("biome_tags").map(|(_, p, _)| p).collect();
     assert_eq!(tag_packs, ["file/b", "file/a"]);
-    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("minecraft:new_peaks"));
-    assert!(warnings[1].contains("worldgen/world_preset"));
+    assert_eq!(
+        o.entries(overrides::WORLD_PRESETS).collect::<Vec<_>>(),
+        [("minecraft:normal", "{}")]
+    );
     assert_eq!(
         o.level_height("minecraft:overworld").map(|h| h.height),
         Some(2096)
@@ -221,18 +224,16 @@ fn higher_pack_filter_hides_lower_worldgen_and_dimension_files() {
         ]
     );
     // Warnings are emitted only for files that survived filtering.
-    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings
             .iter()
             .any(|w| w.contains("kept_bad.json: unreadable")),
         "{warnings:?}"
     );
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("file/a_lower: worldgen/world_preset: 1 files")),
-        "{warnings:?}"
+    assert_eq!(
+        o.entries(overrides::WORLD_PRESETS).collect::<Vec<_>>(),
+        [("test:kept", "{}")]
     );
     assert!(
         !warnings.iter().any(|w| w.contains("blocked_bad.json")),
