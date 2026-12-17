@@ -3,14 +3,16 @@
 pub mod game;
 pub use crate::game::ClientTickRate;
 pub use crate::game::NbtUpgradeError;
+pub use crate::game::{BlockEdit, BlockRun, Clock, ColumnBlocks, CubeFace, Heightmap};
 pub use crate::game::{
-    BlockEdit, BlockRun, Clock, ColumnBlocks, Config, ConfigFile, ConfigKind, CubeFace,
-    DataMapEntryKey, DataMapMerger, DataMapRemover, DataMapSync, DataMapType, ExperienceOrb,
-    Falling, Heightmap, HeldItemSlot, Hit, MapDecoration, MapInfo,
-    MobRender, ModEvent, ModMismatch, ModMismatchResolution, PhantomSpawnResult, PlayerRender,
-    Shake, SleepProblem,
+    Config, ConfigFile, ConfigKind, ModEvent, ModMismatch, ModMismatchResolution,
 };
 pub use crate::game::{DataFixError, DataKind};
+pub use crate::game::{DataMapEntryKey, DataMapMerger, DataMapRemover, DataMapSync, DataMapType};
+pub use crate::game::{
+    ExperienceOrb, Falling, HeldItemSlot, Hit, MapDecoration, MapInfo, MobRender,
+    PhantomSpawnResult, PlayerRender, Shake, SleepProblem,
+};
 pub use crate::game::{LodColumnFootprint, LodTileFootprint};
 pub use crate::game::{SurfaceColumn, TerrainColumn};
 mod __private {

@@ -1,7 +1,9 @@
 pub use client::client_session::{
-    BlockBreakingState, ClientBossBarEntry, ClientDialogInput, ClientDialogInputKind,
-    ClientDialogView, ClientFrameStats, ClientServer, ClientTabList, ClientTabListEntry,
-    ClientTitles, ClientWaypointEntry, ClientWaypointId, ClientWaypointTarget, ClientWaypoints,
-    ItemUse,
+    BlockBreakingState, ClientBossBarEntry, ClientFrameStats, ClientServer, ClientTabList,
+    ClientTabListEntry, ClientTitles, ItemUse,
+};
+pub use client::client_session::{ClientDialogInput, ClientDialogInputKind, ClientDialogView};
+pub use client::client_session::{
+    ClientWaypointEntry, ClientWaypointId, ClientWaypointTarget, ClientWaypoints,
 };
 pub use client::client_session::{ClientFishingHook, ClientLectern};
