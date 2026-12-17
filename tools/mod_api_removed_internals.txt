@@ -368,6 +368,7 @@ horizon_client::game::combat::AirMemo::n  kind=field  #23664
 horizon_client::game::combat::AirMemo::sums  kind=field  #23664
 horizon_client::game::explosion::Game<'_>::air_memo_clear  #23664
 horizon_client::game::levels::Game<'_>::wait_for_ticket_chunks  #24140
+horizon_client::game::ordered_tick::first_join  #23882
 horizon_client::game::Game<'_>::gui_metrics  kind=method  #11857
 horizon_client::game::Game<'_>::hud_into  kind=method  #11857
 horizon_client::game::Game<'_>::hud_layers_into  kind=method  #11857

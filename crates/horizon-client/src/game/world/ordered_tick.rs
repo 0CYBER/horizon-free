@@ -10,7 +10,7 @@
 //! ENDS-WHEN: every kind ticks from the join-order walk.
 
 use super::{Game, Result};
-use horizon_client::join_seq::{JoinSeq, Joined};
+use horizon_client::join_seq::JoinSeq;
 use horizon_client::random_source;
 use horizon_core::geometry::Vec3;
 use horizon_core::random::RandomSource as _;
@@ -108,11 +108,6 @@ fn is_unsimulated_other(o: &super::commands::OtherEntity) -> bool {
     o.knot_check.is_none() && o.eye.is_none() && !super::general::quarantined_kind(&o.kind)
 }
 
-/// The lowest join number in a batch, or none when it is empty.
-pub(super) fn first_join<T: Joined>(list: &[T]) -> Option<JoinSeq> {
-    list.iter().map(Joined::join_seq).min()
-}
-
 impl Game<'_> {
     /// `PersistentEntitySectionManager.startTicking`: an idle orb, primed TNT
     /// or falling block whose chunk now ticks entities (a piston pushed it into
@@ -185,15 +180,15 @@ impl Game<'_> {
         let mut falling_ticked = std::mem::take(&mut self.ordered.falling_ticked);
         falling_ticked.clear();
         let firsts = [
-            first_join(&self.armor_stands),
-            first_join(&self.boats),
-            first_join(&self.carts),
-            first_join(&self.tridents),
-            first_join(&self.rockets),
-            first_join(&self.dropped),
-            first_join(&self.mobs),
-            first_join(&self.creatures.projectiles),
-            first_join(&self.resident_entities.general.rows),
+            self.armor_stands.min_join(),
+            self.boats.min_join(),
+            self.carts.min_join(),
+            self.tridents.min_join(),
+            self.rockets.min_join(),
+            self.dropped.min_join(),
+            self.mobs.min_join(),
+            self.creatures.projectiles.min_join(),
+            self.resident_entities.general.rows.min_join(),
         ];
         // A batch ticks whole, so an entity of the three kinds goes after the
         // last batch that holds anything that joined before it.
@@ -625,7 +620,6 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::first_join;
     use horizon_client::chunk::Chunk;
     use horizon_client::join_seq::{JoinList, JoinSeq, Joined as _};
     use horizon_core::position::ChunkPos;
@@ -863,7 +857,7 @@ mod tests {
         }
         let first = list[0].join_seq();
         list.swap(0, 2);
-        assert_eq!(first_join(&list), Some(first));
+        assert_eq!(list.min_join(), Some(first));
     }
 
     #[test]

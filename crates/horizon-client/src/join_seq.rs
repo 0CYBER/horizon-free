@@ -196,6 +196,12 @@ pub struct JoinList<T, const DIRECT: bool = true>(
     Option<visibility::PassLease>,
     // The cell grid of a list that is queried by box (`grid_indices`); None until the first query.
     std::sync::Mutex<Option<grid::JoinGrid>>,
+    // Whether the rows' join numbers are non-decreasing (the seventh field). Structural
+    // operations maintain it; state edits keep it, as they keep the residency identity: a
+    // row's join number does not change while it is listed (audited boundaries retire and
+    // re-admit instead). `locate` and `min_join` trust it only for the fast path, and
+    // verify it in debug builds.
+    bool,
 );
 impl<T: Clone, const DIRECT: bool> Clone for JoinList<T, DIRECT> {
     fn clone(&self) -> Self {
@@ -206,6 +212,7 @@ impl<T: Clone, const DIRECT: bool> Clone for JoinList<T, DIRECT> {
             None,
             None,
             Default::default(),
+            self.6,
         )
     }
 }
@@ -463,6 +470,10 @@ impl<T: Joined> ResidentList<T> {
     pub fn locate(&self, join: JoinSeq) -> Option<usize> {
         self.0.locate(join)
     }
+    /// The lowest join number among the owners, as [`JoinList::min_join`].
+    pub fn min_join(&self) -> Option<JoinSeq> {
+        self.0.min_join()
+    }
     /// Install an owner, assigning its stable join number only on first entry.
     pub fn push(&mut self, entity: T) {
         self.0.push(entity);
@@ -492,15 +503,24 @@ impl<T: Joined> ResidentList<T> {
     }
     pub fn update<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
         self.0.written();
+        let join = self.0.0[index].join_seq();
         self.0.0[index].touch();
-        edit(&mut self.0.0[index])
+        let result = edit(&mut self.0.0[index]);
+        if self.0.0[index].join_seq() != join {
+            self.0.6 = false;
+        }
+        result
     }
     pub fn for_each_mut(&mut self, mut edit: impl FnMut(&mut T)) {
         self.0.written();
-        self.0.0.iter_mut().for_each(move |t| {
+        for t in self.0.0.iter_mut() {
+            let join = t.join_seq();
             t.touch();
-            edit(t)
-        });
+            edit(t);
+            if t.join_seq() != join {
+                self.0.6 = false;
+            }
+        }
     }
     /// Take the owners for a pass, leaving a spawn buffer in their place.
     pub fn lift(&mut self) -> Self {
@@ -542,6 +562,7 @@ impl<T, const DIRECT: bool> Default for JoinList<T, DIRECT> {
             None,
             None,
             Default::default(),
+            true,
         )
     }
 }
@@ -736,6 +757,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
             None,
             None,
             Default::default(),
+            true,
         )
     }
     /// Move a batch back without changing its join numbers or order.
@@ -755,7 +777,21 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
             }
         }
         other.written();
+        // The joined sequence stays join-ordered only if both halves were and the seam is.
+        // The seam reads through this list's binding identity (the one the appended rows are
+        // installed under); without a binding there is no generic way to name a join number,
+        // so a non-trivial append conservatively drops to the scan. `other` is drained to
+        // empty by the append, which is vacuously ordered.
+        let seam_ok = match (self.0.last(), other.0.first()) {
+            (Some(last), Some(first)) => match &self.1 {
+                Some(binding) => binding.read(last).1 <= binding.read(first).1,
+                None => false,
+            },
+            _ => true,
+        };
+        self.6 = self.6 && other.6 && seam_ok;
         self.0.append(&mut other.0);
+        other.6 = true;
     }
     pub fn remove(&mut self, index: usize) -> T {
         let entity = self.0.remove(index);
@@ -790,6 +826,10 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     }
     pub fn swap_remove(&mut self, index: usize) -> T {
         self.written();
+        // The last row takes this slot: the order afterwards is not known to be join order.
+        if index + 1 < self.0.len() {
+            self.6 = false;
+        }
         let entity = self.0.swap_remove(index);
         if let Some(binding) = &self.1 {
             binding.entity(&entity, residency::Change::Remove);
@@ -842,6 +882,9 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     }
     pub fn swap(&mut self, a: usize, b: usize) {
         self.written();
+        if a != b {
+            self.6 = false;
+        }
         self.0.swap(a, b);
     }
 }
@@ -924,21 +967,35 @@ impl<T: Joined> JoinList<T> {
         let join = self.0[index].join_seq();
         self.written_at(join, index);
         self.0[index].touch();
-        edit(&mut self.0[index])
+        let result = edit(&mut self.0[index]);
+        if self.0[index].join_seq() != join {
+            self.6 = false;
+        }
+        result
     }
     /// Edit each entity in list order without lending out mutable iteration.
     pub fn for_each_mut(&mut self, mut edit: impl FnMut(&mut T)) {
         self.written();
-        self.0.iter_mut().for_each(move |t| {
+        for t in self.0.iter_mut() {
+            let join = t.join_seq();
             t.touch();
-            edit(t)
-        });
+            edit(t);
+            if t.join_seq() != join {
+                self.6 = false;
+            }
+        }
     }
     /// [`Self::for_each_mut`] that does not [`Joined::touch`]: for the one caller that records
     /// the observers have been told (clearing what `touch` set) and changes nothing else.
-    pub fn for_each_quiet(&mut self, edit: impl FnMut(&mut T)) {
+    pub fn for_each_quiet(&mut self, mut edit: impl FnMut(&mut T)) {
         self.written();
-        self.0.iter_mut().for_each(edit);
+        for t in self.0.iter_mut() {
+            let join = t.join_seq();
+            edit(t);
+            if t.join_seq() != join {
+                self.6 = false;
+            }
+        }
     }
     pub fn iter_mut(&mut self) -> IterMut<'_, T> {
         self.written();
@@ -989,14 +1046,23 @@ impl<T: horizon_mod_runtime::attachments::HasAttachmentLifetime + Joined> JoinLi
     /// Audited state edit; debug assertions detect a changed bound registration.
     pub fn update<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
         self.written();
+        let join = self.0[index].join_seq();
         self.0[index].touch();
-        checked_edit(&mut self.0[index], edit)
+        let result = checked_edit(&mut self.0[index], edit);
+        if self.0[index].join_seq() != join {
+            self.6 = false;
+        }
+        result
     }
     pub fn for_each_mut(&mut self, mut edit: impl FnMut(&mut T)) {
         self.written();
         for entity in self.0.iter_mut() {
+            let join = entity.join_seq();
             entity.touch();
             checked_edit(entity, &mut edit);
+            if entity.join_seq() != join {
+                self.6 = false;
+            }
         }
     }
     /// Store a tick clone without dropping the owner's lifetime slot.
@@ -1075,10 +1141,24 @@ impl<T: Joined> IndexMut<usize> for JoinList<T> {
     }
 }
 
+/// Debug-build audit of the `join_sorted` claim: the fast paths above trust the
+/// flag, so a structural path that forgot to maintain it fails a test here
+/// instead of silently losing a resident in release. Release pays nothing.
+fn debug_assert_join_sorted<T: Joined>(rows: &[T]) {
+    debug_assert!(
+        rows.windows(2).all(|w| w[0].join_seq() <= w[1].join_seq()),
+        "join-sorted list is out of join order"
+    );
+}
+
 impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     /// Find a resident by its stable join number, or return `None` while absent.
     /// Usually lists are in join order: search them in logarithmic time. Lists
-    /// restored out of order, and missing joins, fall back to a linear walk.
+    /// restored out of order fall back to a linear walk, as do lists whose join
+    /// order is not known. A list known to be in join order answers a miss from
+    /// the binary search alone instead of walking every row to prove absence:
+    /// absent joins are the common miss (a row lifted out for its tick, a
+    /// restarted row since removed), and the walk cost them the whole list.
     ///
     /// A long list that is queried by box keeps, in its grid, the index each entity was last found at: the entity
     /// is looked for there first (`join_seq/grid.rs`), one or two reads next to each other instead of a search
@@ -1097,8 +1177,22 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     fn locate_plain(&self, join: JoinSeq) -> Option<usize> {
         match self.0.binary_search_by_key(&join, Joined::join_seq) {
             Ok(i) => Some(i),
+            Err(_) if self.6 => {
+                debug_assert_join_sorted(&self.0);
+                None
+            }
             Err(_) => self.0.iter().position(|entity| entity.join_seq() == join),
         }
+    }
+
+    /// The lowest join number in the list, if any. In join order that is the first
+    /// row; otherwise the minimum is scanned for.
+    pub fn min_join(&self) -> Option<JoinSeq> {
+        if self.6 {
+            debug_assert_join_sorted(&self.0);
+            return self.0.first().map(Joined::join_seq);
+        }
+        self.0.iter().map(Joined::join_seq).min()
     }
 
     /// The indices, ascending, of the entities whose grid point is within `reach` of the box `lo..hi`: a
@@ -1131,6 +1225,7 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
         self.written();
         entity.touch();
         let index = index.min(self.0.len());
+        self.note_inserted(index, entity.join_seq());
         self.0.insert(index, entity);
         if let Some(binding) = &self.1 {
             binding.entity(&self.0[index], residency::Change::PutBack);
@@ -1142,10 +1237,24 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
             entity.set_join_seq(JoinSeq::next());
         }
     }
+    /// An insert at `index` of a row joining as `join` keeps join order only if
+    /// both neighbours already bracket it; anything else drops to the scan.
+    fn note_inserted(&mut self, index: usize, join: JoinSeq) {
+        let prev_ok = index == 0 || self.0.get(index - 1).is_none_or(|e| e.join_seq() <= join);
+        let next_ok = self.0.get(index).is_none_or(|e| join <= e.join_seq());
+        if !prev_ok || !next_ok {
+            self.6 = false;
+        }
+    }
     pub fn push(&mut self, mut entity: T) {
         entity.touch();
         Self::number(&mut entity);
         self.written_at(entity.join_seq(), self.0.len());
+        if let Some(last) = self.0.last()
+            && last.join_seq() > entity.join_seq()
+        {
+            self.6 = false;
+        }
         self.0.push(entity);
         if let Some(binding) = &self.1 {
             binding.entity(self.0.last().unwrap(), residency::Change::Install);
@@ -1155,6 +1264,7 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
         entity.touch();
         Self::number(&mut entity);
         self.written_at(entity.join_seq(), index);
+        self.note_inserted(index, entity.join_seq());
         self.0.insert(index, entity);
         if let Some(binding) = &self.1 {
             binding.entity(&self.0[index], residency::Change::Install);
@@ -1461,6 +1571,103 @@ mod tests {
         list.push(entity(99));
         list.append(&mut taken);
         assert_eq!(list.locate(join), Some(3));
+    }
+
+    #[test]
+    fn min_join_and_missing_locate_follow_every_reordering() {
+        let mut list: JoinList<Entity> = JoinList::default();
+        assert_eq!(list.min_join(), None);
+        list.extend((0..5).map(entity));
+        let joins: Vec<_> = list.iter().map(Joined::join_seq).collect();
+        assert_eq!(list.min_join(), Some(joins[0]));
+        // A join below the resident minimum and one past the end are absent.
+        assert_eq!(list.locate(JoinSeq(joins[0].get() - 1)), None);
+        assert_eq!(list.locate(JoinSeq::MAX), None);
+        // Out-of-order storage still answers both questions by scan.
+        list.swap(0, 4);
+        assert_eq!(list.min_join(), Some(joins[0]));
+        for (i, owner) in list.iter().enumerate() {
+            assert_eq!(list.locate(owner.join), Some(i));
+        }
+        // An old join put back at the front, and a restore with spawns first,
+        // reorder storage without losing either answer.
+        let front = list.remove(4);
+        list.put_back(0, front);
+        assert_eq!(list.min_join(), Some(joins[0]));
+        assert_eq!(list.locate(joins[0]), Some(0));
+        let taken = list.lift();
+        list.push(entity(99));
+        list.restore(taken, RestoreOrder::SpawnsFirst);
+        assert_eq!(list.min_join(), Some(joins[0]));
+        for owner in list.iter() {
+            assert!(list.locate(owner.join).is_some());
+        }
+        assert_eq!(list.locate(JoinSeq(joins[0].get() - 1)), None);
+        // Survivors-first restore of an in-order pass stays answerable.
+        let taken = list.lift();
+        list.restore(taken, RestoreOrder::SurvivorsFirst);
+        assert_eq!(list.min_join(), Some(joins[0]));
+        // A state edit that renumbers a row of a fresh ordered list drops the
+        // fast path without losing either answer.
+        let mut renumbered: JoinList<Entity> = (0..5).map(entity).collect();
+        let second = renumbered[1].join;
+        renumbered.update(0, |e| e.join = JoinSeq::MAX);
+        assert_eq!(renumbered.min_join(), Some(second));
+        assert_eq!(renumbered.locate(JoinSeq::MAX), Some(0));
+    }
+
+    #[test]
+    fn min_join_and_locate_follow_the_append_seam_from_ordered_lists() {
+        // A fresh batch appended before a larger older batch breaks the seam
+        // even though both halves are join-ordered on their own: the minimum
+        // is the older batch's first row, not this list's first row.
+        let mut older: JoinList<Entity> = (1..=4).map(entity).collect();
+        let older_joins: Vec<_> = older.iter().map(Joined::join_seq).collect();
+        let mut fresh: JoinList<Entity> = (5..=6).map(entity).collect();
+        fresh.append(&mut older);
+        assert_eq!(fresh.min_join(), Some(older_joins[0]));
+        for (index, owner) in fresh.iter().enumerate() {
+            assert_eq!(fresh.locate(owner.join), Some(index));
+        }
+        assert_eq!(fresh.locate(JoinSeq::MAX), None);
+        // The production shape of that seam is a spawns-first restore of a
+        // bound pass: a bound list reads the seam through its binding.
+        let journal = residency::Journal::default();
+        let mut list: JoinList<Entity> = (1..=4).map(entity).collect();
+        list.bind_residency(&journal, journal_owner(), |e| (e.value, e.join));
+        let older_joins: Vec<_> = list.iter().map(Joined::join_seq).collect();
+        let taken = list.lift();
+        list.push(entity(5));
+        list.push(entity(6));
+        list.restore(taken, RestoreOrder::SpawnsFirst);
+        assert_eq!(list.min_join(), Some(older_joins[0]));
+        for (index, owner) in list.iter().enumerate() {
+            assert_eq!(list.locate(owner.join), Some(index));
+        }
+        assert_eq!(list.locate(JoinSeq::MAX), None);
+    }
+
+    #[test]
+    fn min_join_and_locate_follow_put_back_and_insert_from_ordered_lists() {
+        // An old join put back out of place clears the fast path on its own;
+        // starting from an already swapped list would leave it already clear.
+        let mut list: JoinList<Entity> = (0..5).map(entity).collect();
+        let joins: Vec<_> = list.iter().map(Joined::join_seq).collect();
+        let front = list.remove(0);
+        list.put_back(3, front);
+        assert_eq!(list.min_join(), Some(joins[0]));
+        for (index, owner) in list.iter().enumerate() {
+            assert_eq!(list.locate(owner.join), Some(index));
+        }
+        // The same out-of-place placement through insert.
+        let mut list: JoinList<Entity> = (0..5).map(entity).collect();
+        let joins: Vec<_> = list.iter().map(Joined::join_seq).collect();
+        let front = list.remove(0);
+        list.insert(3, front);
+        assert_eq!(list.min_join(), Some(joins[0]));
+        for (index, owner) in list.iter().enumerate() {
+            assert_eq!(list.locate(owner.join), Some(index));
+        }
     }
 
     #[test]
