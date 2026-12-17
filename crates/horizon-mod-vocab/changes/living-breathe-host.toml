@@ -1,0 +1,13 @@
+ids = [
+    "hook:living_breathe",
+    "hook:living_breathe.air",
+    "hook:living_breathe.entity",
+    "hook:living_breathe.kind",
+    "method:Hooks::living_breathe",
+    "type:LivingBreatheEvent",
+    "type:LivingBreatheEvent.air",
+    "type:LivingBreatheEvent.entity",
+    "type:LivingBreatheEvent.kind",
+]
+why = "living_breathe version 3 fires server-side with the owning mutable ServerHost and the living entity as a LivingRef instead of LoopContext, entity id, type name, and air pair. Listeners read air through entity_air_supply and entity_max_air_supply, inspect equipment and blocks, edit items, and trigger criteria, with listener writes and answer validation running in one transaction."
+migrate = "Implement fn living_breathe(&self, host: &mut dyn ServerHost, event: &mut LivingBreatheEvent). Read air via event.entity.entity().air_supply(host) and max_air_supply(host), update named injections to hook_version = 3, and rebuild wasm mods against this SDK."

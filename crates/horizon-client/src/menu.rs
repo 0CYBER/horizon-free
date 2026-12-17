@@ -5027,20 +5027,10 @@ pub(crate) mod tests {
             (4.0, 2.0, false, true, [1.0, 3.0, 3.0], true)
         );
         assert_eq!(jumps(), 2);
-        // Heal, breathe and drown read it as well.
+        // Heal and drown read it as well.
         let health = |context: &LoopContext| {
             let (mut amount, mut cancel) = (2.0, false);
             crate::hunger::native_living_heal(context, 1, &mut amount, &mut cancel);
-            let (mut can_breathe, mut consume, mut refill) = (true, 1, 4);
-            crate::breathing::native_living_breathe(
-                context,
-                1,
-                "minecraft:zombie",
-                [120, 300],
-                &mut can_breathe,
-                &mut consume,
-                &mut refill,
-            );
             let (mut drowning, mut damage, mut cancel_drown) = (false, 2.0, false);
             crate::breathing::native_living_drown(
                 context,
@@ -5051,37 +5041,10 @@ pub(crate) mod tests {
                 &mut 8,
                 &mut cancel_drown,
             );
-            (
-                amount,
-                cancel,
-                can_breathe,
-                consume,
-                drowning,
-                damage,
-                refill,
-            )
+            (amount, cancel, drowning, damage)
         };
-        assert_eq!(health(&before), (2.0, false, true, 1, false, 2.0, 4));
-        assert_eq!(health(&after), (3.0, true, false, 5, true, 3.0, 420));
-        // `breathe`, which the player's and the mobs' air logic call, hands the hooks the air and
-        // its maximum: with the mod, a zombie's refill reports them.
-        let vanilla = crate::breathing::Breath {
-            can_breathe: true,
-            consume: 1,
-            refill: 4,
-        };
-        let breathe = |context: &LoopContext| {
-            crate::breathing::breathe(context, 1, "minecraft:zombie", 120, 300, vanilla).refill
-        };
-        assert_eq!((breathe(&before), breathe(&after)), (4, 420));
-        // A listener that lets a cod breathe: on land for 300 ticks it keeps
-        // full air and takes no damage.
-        let mut air = 300;
-        for _ in 0..300 {
-            let hurt = crate::breathing::own_air(&after, 1, "minecraft:cod", &mut air, false, 300);
-            assert_eq!(hurt, None);
-        }
-        assert_eq!(air, 300);
+        assert_eq!(health(&before), (2.0, false, false, 2.0));
+        assert_eq!(health(&after), (3.0, true, true, 3.0));
         // A listener that sets `bubble_count` to 0: a drowning player takes the
         // damage and shows no bubbles (`drown_bubbles` sends nothing for 0).
         let gasp = crate::breathing::Breath {
@@ -5094,8 +5057,7 @@ pub(crate) mod tests {
             crate::breathing::drown(&after, 3, "minecraft:player", &mut air, 300, gasp, true)
                 .unwrap();
         assert_eq!((drowned.damage, drowned.bubbles, air), (Some(3.0), 0, 0));
-        // A listener's `consume` of `i32::MAX` saturates instead of overflowing;
-        // water animals at or below -20 air drown and reset their air to zero.
+        // A listener's `consume` of `i32::MAX` saturates instead of overflowing.
         assert_eq!(
             crate::breathing::apply(
                 -19,
@@ -5108,12 +5070,6 @@ pub(crate) mod tests {
             ),
             (0, true)
         );
-        let mut air = -19;
-        let hurt = crate::breathing::own_air(&after, 4, "minecraft:salmon", &mut air, false, 300);
-        assert_eq!((hurt, air), (Some(3.0), 0));
-        let mut air = -19;
-        let hurt = crate::breathing::own_air(&after, 4, "minecraft:dolphin", &mut air, false, 4800);
-        assert_eq!((hurt, air), (Some(3.0), 0));
         // A server's block menu: the game's `stillValid` answer arrives first and
         // the parts on its mod menu type may change it; a vanilla menu type never
         // asks them, and a menu whose block entity is gone closes without asking.

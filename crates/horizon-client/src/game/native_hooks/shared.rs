@@ -6105,16 +6105,28 @@ mod tests {
 
     #[test]
     fn native_breathing_stays_hookable() {
-        let source = include_str!("../../breathing.rs").replace("\r\n", "\n");
-        let hook = source.find("pub fn native_living_breathe(").unwrap();
-        // From its doc comment's first line, so an attribute above it counts.
-        let start = source[..hook].find("/// An entity's breathing").unwrap();
-        let body = &source[start..hook + source[hook..].find("\n}\n").unwrap()];
-        assert!(body.contains("#[inline(never)]"));
-        for line in body.lines() {
-            assert!(!line.contains("cfg"), "a cfg in the breathing hook: {line}");
-            for mac in ["!(", "![", "! {", "!{"] {
-                assert!(!line.contains(mac), "a macro in the breathing hook: {line}");
+        for (source, name, end) in [
+            (
+                include_str!("living_breathe.rs"),
+                "native_living_breathe",
+                "\n    }",
+            ),
+            (
+                include_str!("../../breathing.rs"),
+                "native_living_drown",
+                "\n}",
+            ),
+        ] {
+            let source = source.replace("\r\n", "\n");
+            let hook = source.find(&format!("fn {name}(")).unwrap();
+            let start = source[..hook].rfind("///").unwrap();
+            let body = &source[start..hook + source[hook..].find(end).unwrap()];
+            assert!(body.contains("#[inline(never)]"));
+            for line in body.lines() {
+                assert!(!line.contains("cfg"), "a cfg in {name}: {line}");
+                for mac in ["!(", "![", "! {", "!{"] {
+                    assert!(!line.contains(mac), "a macro in {name}: {line}");
+                }
             }
         }
     }

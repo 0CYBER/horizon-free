@@ -1,6 +1,6 @@
 //! Player liquid travel and environmental damage over the shared fluid state.
 use super::*;
-use crate::breathing::{Breath, breathe, drown};
+use crate::breathing::{AirStep, Breath};
 use horizon_core::jmath::Floor;
 use horizon_core::random::RandomSource;
 use horizon_world::{
@@ -65,8 +65,13 @@ impl MotionWorld<'_, '_, '_> {
         // the player keeps the synced air (`DATA_AIR_SUPPLY`), and the server sends the
         // drowning damage and bubbles (`EntityEvent.DROWN_PARTICLES`).
         if !self.player.client_side {
-            self.tick_air()?;
+            let step = self.decide_air()?;
+            self.apply_air(step, step.breath)?;
         }
+        self.tick_lava_damage()
+    }
+    /// Lava contact and burn damage from `LivingEntity.baseTick`.
+    pub fn tick_lava_damage(&mut self) -> Result<()> {
         if self.player.is_in_lava() {
             self.player.ignite_for_ticks(300)?;
             if self.environment_hurt("minecraft:lava", 4.0)? {
@@ -78,8 +83,8 @@ impl MotionWorld<'_, '_, '_> {
         }
         Ok(())
     }
-    /// `LivingEntity.baseTick`'s air supply and drowning, on the server's copy of the player.
-    fn tick_air(&mut self) -> Result<()> {
+    /// Decide `LivingEntity.baseTick`'s air update for the server's copy of the player.
+    pub fn decide_air(&mut self) -> Result<AirStep> {
         let eye = BlockPos::containing(self.player.position.add_vector(Vec3::new(
             0.0,
             f64::from(self.player.dimensions.eye_height),
@@ -126,23 +131,22 @@ impl MotionWorld<'_, '_, '_> {
                 refill: if held { 0 } else { 4 },
             }
         };
-        // LivingBreatheEvent.
-        let breath = breathe(
-            self.loop_context,
-            self.player.entity_id as u32,
-            "minecraft:player",
-            self.player.air,
-            300,
-            vanilla,
-        );
-        // LivingDrownEvent, likewise. A player's getMaxAirSupply is Entity's 300.
-        if let Some(drowning) = drown(
+        Ok(AirStep {
+            air: self.player.air,
+            max_air: 300,
+            breath: vanilla,
+            own_air: false,
+        })
+    }
+    /// Apply `answer` to a decided [`AirStep`] on the server's copy of the player.
+    pub fn apply_air(&mut self, step: AirStep, answer: Breath) -> Result<()> {
+        // LivingDrownEvent. A player's getMaxAirSupply is Entity's 300.
+        if let Some(drowning) = step.finish(
             self.loop_context,
             self.player.entity_id as u32,
             "minecraft:player",
             &mut self.player.air,
-            300,
-            breath,
+            answer,
             true,
         ) {
             self.player

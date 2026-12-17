@@ -945,6 +945,26 @@ pub fn tick_until_consumption(
     tick_with(mobs, index, w, level, events, Mob::tick_until_consumption)
 }
 
+/// Resume a mob after its paused `living_breathe` hook with the current
+/// vehicle/navigation owner.
+pub fn resume_after_breathing(
+    mobs: &mut JoinList<Mob>,
+    index: usize,
+    w: &MobWorld,
+    level: &mut super::DamageLevel<'_>,
+    pause: super::ai::BreathingPause,
+    answer: Option<crate::breathing::Breath>,
+    events: &mut Vec<super::MobEvent>,
+) -> super::ai::TickProgress {
+    tick_with(mobs, index, w, level, events, |m, w, level, events| {
+        let progress = super::ai::resume_after_breathing(m, w, level, pause, answer, events);
+        if matches!(progress, super::ai::TickProgress::Complete(_)) {
+            super::neutral_anger::after_tick(m, w.game_time);
+        }
+        progress
+    })
+}
+
 /// Resume the paused living AI step with the current vehicle/navigation owner.
 pub fn resume_after_consumption(
     mobs: &mut JoinList<Mob>,

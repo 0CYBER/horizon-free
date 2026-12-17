@@ -1,0 +1,9 @@
+# Daily tests for living_breathe v3 (owning host, LivingRef, transactional apply).
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::native_hooks::living_breathe_tests::tests::breathing_overrides_species_air_and_resumes_fox_consumption lib daily resources
+horizon-client game::native_hooks::living_breathe_tests::tests::guest_breathing_commits_answer_edit_and_criterion lib daily resources
+horizon-client game::native_hooks::living_breathe_tests::tests::guest_breathing_panic_restores_early_events_and_retries_next_tick lib daily resources
+horizon-client game::native_hooks::living_breathe_tests::tests::guest_breathing_refuses_apply_rolls_back_edit_and_keeps_criterion lib daily resources
+horizon-client game::native_hooks::living_breathe_tests::tests::mob_breathing_commits_answer_and_equipment_edit lib daily resources
+horizon-client game::native_hooks::living_breathe_tests::tests::mob_breathing_panic_keeps_payload_leaves_air_and_retries_next_tick lib daily resources
+horizon-client game::native_hooks::living_breathe_tests::tests::mob_breathing_refuses_apply_and_rolls_back_when_air_changes lib daily resources

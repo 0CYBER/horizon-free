@@ -1,9 +1,9 @@
 //! Breathing for native mods: `LivingEntity.baseTick`'s air supply, the part
 //! that raises or lowers it. A player (`motion/environment.rs`) and a mob
-//! (`mobs/ai.rs`) work out what vanilla does this tick, `breathe` lets the
-//! mods change it (`native_living_breathe`, NeoForge's `LivingBreatheEvent`),
-//! and the caller applies the answer. Servers only: the callers keep it off a
-//! client's prediction.
+//! (`mobs/ai.rs`) work out what vanilla does this tick (`AirStep`), the server
+//! lets mods change it (`Game::native_living_breathe`, NeoForge's
+//! `LivingBreatheEvent`), and `AirStep::finish` applies the answer. Servers
+//! only: client prediction keeps vanilla's air without firing the hook.
 
 use horizon_world::native_load_context::LoopContext;
 
@@ -21,66 +21,44 @@ pub struct Breath {
     pub refill: i32,
 }
 
-/// An entity's breathing this tick (`LivingBreatheEvent`, posted from
-/// `LivingEntity.baseTick` every tick for a living entity with the generic
-/// air logic): `entity` is its ID and `kind` its type (`minecraft:player`,
-/// `minecraft:zombie`). `can_breathe`, `consume` and `refill` come in as
-/// Horizon does it today (a mod-free game changes nothing); set them to
-/// change this tick. With `can_breathe` the air rises by `refill`, up to its
-/// maximum (300; 4800 for a dolphin); without, it falls by `consume`, and at -20
-/// it is set to 0 and the entity takes 2 drowning damage. Negative amounts count
-/// as 0.
-/// Asked on servers for players and mobs. Water animals, axolotls and
-/// nautiluses come in with their own air logic's answer ([`own_air`]).
-/// `air` is `[air, max_air]`: what the entity has before this tick's
-/// breathing (down to -19 while it drowns) and the most it can hold; both are
-/// read-only. (A hook target takes at most seven parameters, so the pair is
-/// one.)
-#[inline(never)]
-pub fn native_living_breathe(
-    context: &LoopContext,
-    entity: u32,
-    kind: &str,
-    air: [i32; 2],
-    can_breathe: &mut bool,
-    consume: &mut i32,
-    refill: &mut i32,
-) {
-    crate::native_client_hooks::living_breathe(
-        context,
-        entity,
-        kind,
-        air,
-        can_breathe,
-        consume,
-        refill,
-    );
+/// A decided breathing update for one tick: what vanilla chose before mods
+/// answer, the air it was decided on, and the entity's maximum air.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AirStep {
+    pub air: i32,
+    pub max_air: i32,
+    pub breath: Breath,
+    /// True for `WaterAnimal`, `Axolotl`, and `Nautilus` (`handleAirSupply`):
+    /// when `can_breathe && refill == max_air`, sets air to `max_air` directly
+    /// regardless of starting air (`setAirSupply(getMaxAirSupply())`), and
+    /// produces no drowning bubbles.
+    pub own_air: bool,
 }
 
-/// `vanilla`'s breathing after the mods have had their say, for an entity
-/// holding `air` of at most `max_air`.
-pub fn breathe(
-    context: &LoopContext,
-    entity: u32,
-    kind: &str,
-    air: i32,
-    max_air: i32,
-    vanilla: Breath,
-) -> Breath {
-    let mut now = vanilla;
-    native_living_breathe(
-        context,
-        entity,
-        kind,
-        [air, max_air],
-        &mut now.can_breathe,
-        &mut now.consume,
-        &mut now.refill,
-    );
-    Breath {
-        can_breathe: now.can_breathe,
-        consume: now.consume.max(0),
-        refill: now.refill.max(0),
+impl AirStep {
+    /// Apply `answer` to `air`, clamping negative amounts to 0 and running
+    /// `LivingEntity.baseTick`'s drowning (including `native_living_drown` when
+    /// `server`).
+    pub fn finish(
+        self,
+        context: &LoopContext,
+        entity: u32,
+        kind: &str,
+        air: &mut i32,
+        answer: Breath,
+        server: bool,
+    ) -> Option<Drowning> {
+        let breath = Breath {
+            can_breathe: answer.can_breathe,
+            consume: answer.consume.max(0),
+            refill: answer.refill.max(0),
+        };
+        if self.own_air && breath.can_breathe && breath.refill == self.max_air {
+            // `setAirSupply(getMaxAirSupply())`: full whatever the air was.
+            *air = self.max_air;
+            return None;
+        }
+        drown(context, entity, kind, air, self.max_air, breath, server)
     }
 }
 
@@ -89,7 +67,7 @@ pub fn breathe(
 /// drowns at -20 air, for 2 damage and 8 bubbles. Eight bubbles are the
 /// vanilla entity event; another positive count is sent as that many bubble
 /// particles, and none sends nothing. Asked on servers, for the entities
-/// `native_living_breathe` is; water animals, axolotls and nautiluses show no
+/// `living_breathe` is; water animals, axolotls and nautiluses show no
 /// bubbles, as in vanilla.
 #[inline(never)]
 pub fn native_living_drown(
@@ -165,38 +143,6 @@ pub fn drown(
     })
 }
 
-/// `WaterAnimal`, `Axolotl` and `Nautilus.handleAirSupply` on a server, which
-/// replace `LivingEntity.baseTick`'s air: where the entity `breathes` (water,
-/// or rain for an axolotl) its air is full (`max`), elsewhere it loses 1, and
-/// at -20 it is set to 0 and takes 2 damage (the caller's type: drowning, or
-/// drying out). The mods are asked as for any entity (`native_living_breathe`
-/// with those answers, then `native_living_drown`); the damage they leave
-/// comes back. These entities show no drowning bubbles, so a `bubble_count`
-/// a mod sets for them is not used. All of them drown at -20 air or less
-/// (`shouldTakeDrowningDamage`). Air out of range (a refill from below 0) ends
-/// as vanilla leaves it while the mods keep vanilla's answer.
-pub fn own_air(
-    context: &LoopContext,
-    entity: u32,
-    kind: &str,
-    air: &mut i32,
-    breathes: bool,
-    max: i32,
-) -> Option<f32> {
-    let vanilla = Breath {
-        can_breathe: breathes,
-        consume: 1,
-        refill: max,
-    };
-    let breath = breathe(context, entity, kind, *air, max, vanilla);
-    if breath.can_breathe && breath.refill == max {
-        // `setAirSupply(getMaxAirSupply())`: full whatever the air was.
-        *air = max;
-        return None;
-    }
-    drown(context, entity, kind, air, max, breath, true)?.damage
-}
-
 /// The air supply after `breath`: raised up to `max` when it can breathe,
 /// lowered otherwise. The second is whether the entity now drowns
 /// (`LivingEntity.shouldTakeDrowningDamage`: -20 or less), and its air is
@@ -257,45 +203,89 @@ mod tests {
     }
 
     #[test]
-    fn nothing_changes_without_a_mod() {
+    fn finish_clamps_negative_amounts_to_zero() {
         let context = crate::test_resources::server_loop_context();
-        assert_eq!(
-            breathe(context, 1, "minecraft:zombie", 200, 300, VANILLA),
-            VANILLA
-        );
-        let negative = Breath {
+        let step = AirStep {
+            air: 200,
+            max_air: 300,
+            breath: VANILLA,
+            own_air: false,
+        };
+        let mut air = 200;
+        let negative_consume = Breath {
             can_breathe: false,
             consume: -3,
             refill: -2,
         };
-        // Mods only ever answer with their own values, so what comes back is clamped.
-        let clamped = breathe(context, 1, "minecraft:player", 200, 300, negative);
-        assert_eq!((clamped.consume, clamped.refill), (0, 0));
+        assert!(
+            step.finish(
+                context,
+                1,
+                "minecraft:player",
+                &mut air,
+                negative_consume,
+                true
+            )
+            .is_none()
+        );
+        assert_eq!(air, 200);
+        let negative_refill = Breath {
+            can_breathe: true,
+            consume: -3,
+            refill: -2,
+        };
+        assert!(
+            step.finish(
+                context,
+                1,
+                "minecraft:player",
+                &mut air,
+                negative_refill,
+                true
+            )
+            .is_none()
+        );
+        assert_eq!(air, 200);
     }
 
     #[test]
     fn own_air_fills_where_it_breathes_and_runs_out_elsewhere() {
         let context = crate::test_resources::server_loop_context();
+        let own_step = |air: i32, breathes: bool, max_air: i32| AirStep {
+            air,
+            max_air,
+            breath: Breath {
+                can_breathe: breathes,
+                consume: 1,
+                refill: max_air,
+            },
+            own_air: true,
+        };
         let mut air = 5;
-        assert_eq!(
-            own_air(context, 1, "minecraft:cod", &mut air, true, 300),
-            None
+        let step = own_step(air, true, 300);
+        assert!(
+            step.finish(context, 1, "minecraft:cod", &mut air, step.breath, true)
+                .is_none()
         );
         assert_eq!(air, 300);
-        assert_eq!(
-            own_air(context, 1, "minecraft:cod", &mut air, false, 300),
-            None
+        let step = own_step(air, false, 300);
+        assert!(
+            step.finish(context, 1, "minecraft:cod", &mut air, step.breath, true)
+                .is_none()
         );
         assert_eq!(air, 299);
         air = -18;
-        assert_eq!(
-            own_air(context, 1, "minecraft:cod", &mut air, false, 300),
-            None
+        let step = own_step(air, false, 300);
+        assert!(
+            step.finish(context, 1, "minecraft:cod", &mut air, step.breath, true)
+                .is_none()
         );
         assert_eq!(air, -19);
         // At -20 it is set to 0 and takes 2 damage.
+        let step = own_step(air, false, 300);
         assert_eq!(
-            own_air(context, 1, "minecraft:cod", &mut air, false, 300),
+            step.finish(context, 1, "minecraft:cod", &mut air, step.breath, true)
+                .and_then(|d| d.damage),
             Some(2.0)
         );
         assert_eq!(air, 0);
@@ -318,29 +308,36 @@ mod tests {
         .unwrap();
         assert_eq!((d.damage, d.bubbles, player_air), (Some(2.0), 8, 0));
         // An axolotl's full air is its own.
-        assert_eq!(
-            own_air(context, 2, "minecraft:axolotl", &mut air, true, 6000),
-            None
+        let step = own_step(air, true, 6000);
+        assert!(
+            step.finish(context, 2, "minecraft:axolotl", &mut air, step.breath, true)
+                .is_none()
         );
         assert_eq!(air, 6000);
         // Out of range, without a mod, as before: entering water from -19
         // fills up, and a water animal or an axolotl below -20 still drowns or
         // dries out (`getAirSupply() <= -20`).
         air = -19;
-        own_air(context, 1, "minecraft:cod", &mut air, true, 300);
+        let step = own_step(air, true, 300);
+        step.finish(context, 1, "minecraft:cod", &mut air, step.breath, true);
         assert_eq!(air, 300);
         air = -19;
-        own_air(context, 2, "minecraft:axolotl", &mut air, true, 6000);
+        let step = own_step(air, true, 6000);
+        step.finish(context, 2, "minecraft:axolotl", &mut air, step.breath, true);
         assert_eq!(air, 6000);
         air = -25;
+        let step = own_step(air, false, 300);
         assert_eq!(
-            own_air(context, 1, "minecraft:cod", &mut air, false, 300),
+            step.finish(context, 1, "minecraft:cod", &mut air, step.breath, true)
+                .and_then(|d| d.damage),
             Some(2.0)
         );
         assert_eq!(air, 0);
         air = -25;
+        let step = own_step(air, false, 6000);
         assert_eq!(
-            own_air(context, 2, "minecraft:axolotl", &mut air, false, 6000),
+            step.finish(context, 2, "minecraft:axolotl", &mut air, step.breath, true)
+                .and_then(|d| d.damage),
             Some(2.0)
         );
         assert_eq!(air, 0);

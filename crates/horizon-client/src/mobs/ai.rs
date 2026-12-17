@@ -22,7 +22,7 @@ use super::{
     undead,
 };
 use crate::blocks::Fluid;
-use crate::breathing::{Breath, breathe, drown, own_air};
+use crate::breathing::{AirStep, Breath};
 use crate::first_person::SwingAnimation;
 use crate::health::DamageLevel;
 use crate::powder_snow::particle_velocity as powder_snow_particle_velocity;
@@ -1121,10 +1121,30 @@ pub(super) fn drop_invalid_player_target(m: &mut Mob, w: &MobWorld) {
         }
     }
 }
-/// A tick either completed or paused at the fox's inline consumption boundary.
+/// A mob's decided breathing update for this tick.
+#[derive(Clone, Copy, Debug)]
+pub struct MobAirDecision {
+    pub step: AirStep,
+    /// True for axolotls and nautiluses (drying out damage), false for drowning.
+    pub dry_out: bool,
+}
+
+/// State carried across an inline `living_breathe` pause in `base_tick`.
+#[derive(Clone, Copy, Debug)]
+pub struct BreathingPause {
+    pub mob: u32,
+    pub decision: MobAirDecision,
+    known_speed: Vec3,
+    fire: f32,
+    lava: bool,
+    contact_at: (Aabb, u64),
+}
+
+/// A tick either completed or paused at an inline owning-host boundary.
 #[derive(Debug)]
 pub enum TickProgress {
     Complete(bool),
+    Breathing(BreathingPause),
     Consumption {
         decision: super::fox::Consumption,
         /// The base-tick snapshot, before contact ignition or listener writes.
@@ -1139,14 +1159,21 @@ pub fn tick(
     level: &mut DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) -> bool {
-    match tick_until_consumption(m, w, level, events) {
-        TickProgress::Complete(kept) => kept,
-        TickProgress::Consumption {
-            decision,
-            was_on_fire,
-        } => {
-            super::fox::apply_consumption(&decision, w, m, level, events);
-            resume_after_consumption(m, w, level, was_on_fire, events)
+    let mut progress = tick_until_consumption(m, w, level, events);
+    loop {
+        match progress {
+            TickProgress::Complete(kept) => return kept,
+            TickProgress::Breathing(pause) => {
+                let answer = Some(pause.decision.step.breath);
+                progress = resume_after_breathing(m, w, level, pause, answer, events);
+            }
+            TickProgress::Consumption {
+                decision,
+                was_on_fire,
+            } => {
+                super::fox::apply_consumption(&decision, w, m, level, events);
+                return resume_after_consumption(m, w, level, was_on_fire, events);
+            }
         }
     }
 }
@@ -1202,7 +1229,49 @@ pub fn tick_until_consumption(
     if m.species() == Species::Strider {
         super::strider::pre_tick(m, w, events);
     }
-    let was_on_fire = base_tick(m, w, level, events);
+    let was_on_fire = match base_tick_until_breathing(m, w, level, events, known_speed) {
+        BaseTickProgress::Done(was_on_fire) => was_on_fire,
+        BaseTickProgress::Breathing(pause) => return TickProgress::Breathing(pause),
+    };
+    after_base_tick(m, w, level, was_on_fire, known_speed, events)
+}
+
+/// Resume a mob after its paused `living_breathe` hook, finishing `base_tick`
+/// and the rest of the tick (which for a fox may pause again at consumption).
+pub fn resume_after_breathing(
+    m: &mut Mob,
+    w: &MobWorld,
+    level: &mut DamageLevel<'_>,
+    pause: BreathingPause,
+    answer: Option<Breath>,
+    events: &mut Vec<MobEvent>,
+) -> TickProgress {
+    if m.removed {
+        return TickProgress::Complete(false);
+    }
+    if let Some(breath) = answer {
+        apply_mob_air(m, w, level, events, pause.decision, breath);
+    }
+    let was_on_fire = finish_base_tick(
+        m,
+        w,
+        level,
+        events,
+        pause.fire,
+        pause.lava,
+        pause.contact_at,
+    );
+    after_base_tick(m, w, level, was_on_fire, pause.known_speed, events)
+}
+
+fn after_base_tick(
+    m: &mut Mob,
+    w: &MobWorld,
+    level: &mut DamageLevel<'_>,
+    was_on_fire: bool,
+    known_speed: Vec3,
+    events: &mut Vec<MobEvent>,
+) -> TickProgress {
     if m.impulse_grace_time > 0 {
         m.impulse_grace_time -= 1;
     }
@@ -2228,43 +2297,154 @@ pub(super) fn in_rain(m: &Mob, w: &MobWorld) -> bool {
 fn noai_refill_air(air: i32, max: i32) -> i32 {
     if air < max { (air + 4).min(max) } else { air }
 }
-/// `LivingEntity.baseTick` refills a breather's air by 4, then
-/// `Axolotl.handleAirSupply` (unless the mob has no AI): water or rain fills
-/// it, anywhere else it runs down from the pre-tick value, and at -20 the
-/// axolotl dries out.
-fn axolotl_air_supply(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
-    // NoAI scope: a dead NoAI axolotl keeps its air (`base_tick` only
-    // reaches the AI handler below while alive).
-    if !m.alive() {
-        return;
+/// Decide `LivingEntity.baseTick` / `Axolotl` / `Nautilus` / `WaterAnimal` air
+/// update for `m`. NoAI axolotls and nautiluses refill inline without firing
+/// `living_breathe`, returning `None`.
+fn decide_mob_air(m: &mut Mob, w: &MobWorld) -> Option<MobAirDecision> {
+    if m.species() == Species::Axolotl {
+        // NoAI scope: a dead NoAI axolotl keeps its air (`base_tick` only
+        // reaches the AI handler below while alive).
+        if !m.alive() {
+            return None;
+        }
+        if m.no_ai {
+            m.air = noai_refill_air(m.air, super::axolotl::MAX_AIR);
+            return None;
+        }
+        let breathes = m.fluids.in_water || in_rain(m, w);
+        let max = super::axolotl::MAX_AIR;
+        return Some(MobAirDecision {
+            step: AirStep {
+                air: m.air,
+                max_air: max,
+                breath: Breath {
+                    can_breathe: breathes,
+                    consume: 1,
+                    refill: max,
+                },
+                own_air: true,
+            },
+            dry_out: true,
+        });
     }
-    if m.no_ai {
-        m.air = noai_refill_air(m.air, super::axolotl::MAX_AIR);
-        return;
+    if m.species() == Species::Nautilus {
+        const MAX_AIR: i32 = 300;
+        // NoAI scope: a dead NoAI nautilus keeps its air (`base_tick` only
+        // reaches the AI handler below while alive).
+        if !m.alive() {
+            return None;
+        }
+        if m.no_ai {
+            m.air = noai_refill_air(m.air, MAX_AIR);
+            return None;
+        }
+        let wet = m.fluids.in_water;
+        return Some(MobAirDecision {
+            step: AirStep {
+                air: m.air,
+                max_air: MAX_AIR,
+                breath: Breath {
+                    can_breathe: wet,
+                    consume: 1,
+                    refill: MAX_AIR,
+                },
+                own_air: true,
+            },
+            dry_out: true,
+        });
     }
-    let breathes = m.fluids.in_water || in_rain(m, w);
-    let (cx, max) = (w.loop_context, super::axolotl::MAX_AIR);
-    if let Some(damage) = own_air(cx, m.id, &m.kind.id, &mut m.air, breathes, max) {
-        m.damage(level, damage, Damage::of(DamageKind::DryOut));
+    if m.kind.flags.needs_water {
+        let wet = m.fluids.in_water;
+        return Some(MobAirDecision {
+            step: AirStep {
+                air: m.air,
+                max_air: 300,
+                breath: Breath {
+                    can_breathe: wet,
+                    consume: 1,
+                    refill: 300,
+                },
+                own_air: true,
+            },
+            dry_out: false,
+        });
     }
+    // LivingEntity.baseTick / MobEffectUtil: bubble columns and breathing
+    // effects protect submerged mobs. Nautilus alone holds air rather
+    // than refilling it; Water Breathing or Conduit Power still refill.
+    let submerged = m.fluids.eye_in_water
+        && w.block_name(
+            m.position.x.floor_i32(),
+            m.eye_y().floor_i32(),
+            m.position.z.floor_i32(),
+        ) != "minecraft:bubble_column";
+    let water_breathing =
+        m.has_effect("minecraft:water_breathing") || m.has_effect("minecraft:conduit_power");
+    let nautilus = m.has_effect("minecraft:breath_of_the_nautilus");
+    let drowns = submerged && !can_breathe_under_water(m, w) && !water_breathing && !nautilus;
+    let held = submerged && nautilus && !water_breathing;
+    let max = m.max_air_supply();
+    // `decreaseAirSupply` runs, and draws, only while the mob drowns.
+    let consume = if keeps_its_air(m) {
+        0
+    } else if drowns {
+        decrease_air_supply(m, w)
+    } else {
+        1
+    };
+    let vanilla = Breath {
+        can_breathe: !drowns,
+        consume,
+        // `increaseAirSupply`: four a tick, except the dolphin's own, which
+        // hands back the whole 4800 maximum however little air it has.
+        refill: if drowns || held {
+            0
+        } else if m.species() == Species::Dolphin {
+            max.saturating_sub(m.air)
+        } else {
+            4
+        },
+    };
+    Some(MobAirDecision {
+        step: AirStep {
+            air: m.air,
+            max_air: max,
+            breath: vanilla,
+            own_air: false,
+        },
+        dry_out: false,
+    })
 }
-/// `Nautilus.baseTick`: `LivingEntity.baseTick` refills the air of this
-/// water breather, then, unless it has no AI, `Nautilus.handleAirSupply`
-/// takes it back out of water, where the nautilus dries out.
-fn nautilus_air_supply(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>) {
-    const MAX_AIR: i32 = 300;
-    // NoAI scope: a dead NoAI nautilus keeps its air (`base_tick` only
-    // reaches the AI handler below while alive).
-    if !m.alive() {
+
+fn apply_mob_air(
+    m: &mut Mob,
+    w: &MobWorld,
+    level: &mut DamageLevel<'_>,
+    events: &mut Vec<MobEvent>,
+    decision: MobAirDecision,
+    answer: Breath,
+) {
+    let Some(drowning) =
+        decision
+            .step
+            .finish(w.loop_context, m.id, &m.kind.id, &mut m.air, answer, true)
+    else {
         return;
+    };
+    if !decision.step.own_air {
+        events.push(MobEvent::Drown {
+            mob: m.id,
+            at: [m.position.x, m.position.y, m.position.z],
+            bubbles: drowning.bubbles,
+        });
     }
-    if m.no_ai {
-        m.air = noai_refill_air(m.air, MAX_AIR);
-        return;
-    }
-    let (cx, wet) = (w.loop_context, m.fluids.in_water);
-    if let Some(damage) = own_air(cx, m.id, &m.kind.id, &mut m.air, wet, MAX_AIR) {
-        m.damage(level, damage, Damage::of(DamageKind::DryOut));
+    if let Some(damage) = drowning.damage {
+        let kind = if decision.dry_out {
+            DamageKind::DryOut
+        } else {
+            DamageKind::Drown
+        };
+        m.damage(level, damage, Damage::of(kind));
     }
 }
 #[cfg(test)]
@@ -2375,13 +2555,51 @@ fn decrease_air_supply(m: &mut Mob, w: &MobWorld) -> i32 {
     i32::from(!(bonus > 0.0 && m.random.next_double() >= 1.0 / (bonus + 1.0)))
 }
 
-/// Entity.baseTick + LivingEntity.baseTick + Mob.baseTick.
+enum BaseTickProgress {
+    Done(bool),
+    Breathing(BreathingPause),
+}
+
+#[cfg(test)]
 fn base_tick(
     m: &mut Mob,
     w: &MobWorld,
     level: &mut DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) -> bool {
+    match base_tick_until_breathing(m, w, level, events, Vec3::ZERO) {
+        BaseTickProgress::Done(was_on_fire) => was_on_fire,
+        BaseTickProgress::Breathing(pause) => {
+            apply_mob_air(
+                m,
+                w,
+                level,
+                events,
+                pause.decision,
+                pause.decision.step.breath,
+            );
+            finish_base_tick(
+                m,
+                w,
+                level,
+                events,
+                pause.fire,
+                pause.lava,
+                pause.contact_at,
+            )
+        }
+    }
+}
+
+/// Entity.baseTick + LivingEntity.baseTick + Mob.baseTick, pausing before
+/// applying air when a mod listens to `living_breathe`.
+fn base_tick_until_breathing(
+    m: &mut Mob,
+    w: &MobWorld,
+    level: &mut DamageLevel<'_>,
+    events: &mut Vec<MobEvent>,
+    known_speed: Vec3,
+) -> BaseTickProgress {
     if m.first_tick {
         super::villager::refresh_sleeping_position(m, w);
     }
@@ -2409,9 +2627,9 @@ fn base_tick(
     if m.species() == Species::Drowned {
         super::undead::drowned_update_swimming(m, w);
     }
-    let fire = crate::motion::environment::fire_contact(w.world, w.registry, m.bounds());
+    let contact_at = (m.bounds(), w.world.revision);
+    let fire = crate::motion::environment::fire_contact(w.world, w.registry, contact_at.0);
     let lava = m.fluids.in_lava;
-    let contact_at = m.position;
     if fire > 0.0 {
         m.ticks_frozen = 0;
     }
@@ -2444,76 +2662,34 @@ fn base_tick(
             m.damage(level, 1.0, Damage::of(DamageKind::InWall));
         }
         // Air supply and drowning (WaterAnimal.handleAirSupply for aquatic mobs).
-        // Nautilus.baseTick: NoAI skips only the custom handler; the
-        // superclass Breath/drown path must still process its air.
-        if m.species() == Species::Axolotl {
-            axolotl_air_supply(m, w, level);
-        } else if m.species() == Species::Nautilus {
-            nautilus_air_supply(m, w, level);
-        } else if m.kind.flags.needs_water {
-            let (cx, wet) = (w.loop_context, m.fluids.in_water);
-            if let Some(damage) = own_air(cx, m.id, &m.kind.id, &mut m.air, wet, 300) {
-                m.damage(level, damage, Damage::of(DamageKind::Drown));
-            }
-        } else {
-            // LivingEntity.baseTick / MobEffectUtil: bubble columns and breathing
-            // effects protect submerged mobs. Nautilus alone holds air rather
-            // than refilling it; Water Breathing or Conduit Power still refill.
-            let submerged = m.fluids.eye_in_water
-                && w.block_name(
-                    m.position.x.floor_i32(),
-                    m.eye_y().floor_i32(),
-                    m.position.z.floor_i32(),
-                ) != "minecraft:bubble_column";
-            let water_breathing = m.has_effect("minecraft:water_breathing")
-                || m.has_effect("minecraft:conduit_power");
-            let nautilus = m.has_effect("minecraft:breath_of_the_nautilus");
-            let drowns =
-                submerged && !can_breathe_under_water(m, w) && !water_breathing && !nautilus;
-            let held = submerged && nautilus && !water_breathing;
-            let max = m.max_air_supply();
-            // `decreaseAirSupply` runs, and draws, only while the mob drowns.
-            let consume = if keeps_its_air(m) {
-                0
-            } else if drowns {
-                decrease_air_supply(m, w)
-            } else {
-                1
-            };
-            let vanilla = Breath {
-                can_breathe: !drowns,
-                consume,
-                // `increaseAirSupply`: four a tick, except the dolphin's own, which
-                // hands back the whole 4800 maximum however little air it has.
-                refill: if drowns || held {
-                    0
-                } else if m.species() == Species::Dolphin {
-                    max.saturating_sub(m.air)
-                } else {
-                    4
-                },
-            };
-            let breath = breathe(w.loop_context, m.id, &m.kind.id, m.air, max, vanilla);
-            if let Some(drowning) = drown(
-                w.loop_context,
-                m.id,
-                &m.kind.id,
-                &mut m.air,
-                max,
-                breath,
-                true,
-            ) {
-                events.push(MobEvent::Drown {
+        if let Some(decision) = decide_mob_air(m, w) {
+            if mod_api::__private::listened(mod_api::HookId::LivingBreathe) {
+                return BaseTickProgress::Breathing(BreathingPause {
                     mob: m.id,
-                    at: [m.position.x, m.position.y, m.position.z],
-                    bubbles: drowning.bubbles,
+                    decision,
+                    known_speed,
+                    fire,
+                    lava,
+                    contact_at,
                 });
-                if let Some(damage) = drowning.damage {
-                    m.damage(level, damage, Damage::of(DamageKind::Drown));
-                }
             }
+            apply_mob_air(m, w, level, events, decision, decision.step.breath);
         }
     }
+    BaseTickProgress::Done(finish_base_tick(
+        m, w, level, events, fire, lava, contact_at,
+    ))
+}
+
+fn finish_base_tick(
+    m: &mut Mob,
+    w: &MobWorld,
+    level: &mut DamageLevel<'_>,
+    events: &mut Vec<MobEvent>,
+    fire: f32,
+    lava: bool,
+    contact_at: (Aabb, u64),
+) -> bool {
     if m.species() == Species::Illusioner {
         super::illusioner::tick(m, events);
     }
@@ -2532,7 +2708,8 @@ fn base_tick(
     // lava ignites to the full 160 / 300 ticks and its hit lands after the
     // invulnerable time of that tick has already dropped.
     let was_on_fire = m.fire_ticks > 0;
-    let (fire, lava) = if m.position == contact_at {
+    // A breathing callback can change a block, teleport or resize the mob.
+    let (fire, lava) = if (m.bounds(), w.world.revision) == contact_at {
         (fire, lava)
     } else {
         (

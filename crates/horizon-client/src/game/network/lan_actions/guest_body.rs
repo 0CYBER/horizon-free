@@ -301,7 +301,53 @@ impl Game<'_> {
             w.player.breathes_under_water = breathes_under_water;
             let _ = w.server_block_damage(start);
             let _ = w.update_soul_speed_block();
-            let _ = w.tick_environment_damage();
+            let mut w = if !w.player.client_side
+                && !w.player.health.dead_or_dying()
+                && mod_api::__private::listened(mod_api::HookId::LivingBreathe)
+            {
+                let step = w.decide_air();
+                let mut early_events = std::mem::take(&mut w.player.events);
+                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    step.map(|step| (step, game.fire_player_breathing(step)))
+                }));
+                // Guest-turn cleanup drains these events on unwind too.
+                if !early_events.is_empty()
+                    && let Some(player) = game.player.as_mut()
+                {
+                    early_events.append(&mut player.events);
+                    player.events = std::mem::take(&mut early_events);
+                }
+                let answer = match answer {
+                    Ok(answer) => answer,
+                    Err(payload) => std::panic::resume_unwind(payload),
+                };
+                let Some(player) = game.player.as_mut() else {
+                    return (early_events, None);
+                };
+                let mut w = MotionWorld {
+                    entities: &[],
+                    player,
+                    scene: &mut game.world,
+                    assets: &game.pack.assets,
+                    collision_binding: game.collision,
+                    resources: game.motion,
+                    health: &game.health_resources,
+                    tag_items: Some(world_items!(game)),
+                    loop_context: &game.loop_context,
+                    damage_hooks: &game.damage_hooks,
+                    block_registries: Some(&game.pack.block_registries),
+                };
+                let _ = answer.and_then(|(step, answer)| {
+                    if let Some(breath) = answer {
+                        w.apply_air(step, breath)?;
+                    }
+                    w.tick_lava_damage()
+                });
+                w
+            } else {
+                let _ = w.tick_environment_damage();
+                w
+            };
             let _ = w.apply_fire_contact();
             let _ = w.server_hazards_tick(in_wall);
             // LivingEntity.aiStep: a Riptide spin counts down on the server's
