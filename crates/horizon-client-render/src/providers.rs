@@ -1,6 +1,7 @@
 //! Vanilla's `context_int_provider` and `context_float_provider` values (furnace
 //! fuel times, brewing times), evaluated from the data pack's JSON.
 use crate::items::{ItemStack, Items};
+use horizon_world::loot::PackOverlay;
 use serde_json::Value;
 use std::{collections::HashMap, fs, path::Path};
 
@@ -9,11 +10,20 @@ pub struct Providers {
     ints: HashMap<String, Value>,
     floats: HashMap<String, Value>,
 }
-fn load_dir(dir: &Path, namespace: &str, out: &mut HashMap<String, Value>) {
+fn load_dir(
+    dir: &Path,
+    namespace: &str,
+    kind: &str,
+    overlay: &PackOverlay,
+    out: &mut HashMap<String, Value>,
+) {
     let Ok(folder) = horizon_world::json_folder::read(dir) else {
         return;
     };
     for file in &folder.files {
+        if overlay.hides(namespace, &format!("{kind}/{}.json", file.name)) {
+            continue;
+        }
         if let Ok(bytes) = file.bytes()
             && let Ok(value) = serde_json::from_slice(bytes)
         {
@@ -21,8 +31,22 @@ fn load_dir(dir: &Path, namespace: &str, out: &mut HashMap<String, Value>) {
         }
     }
 }
+fn apply_overlay(kind: &str, overlay: &PackOverlay, out: &mut HashMap<String, Value>) {
+    for (id, files) in overlay.kind(kind) {
+        let Ok(value) = serde_json::from_slice::<Value>(PackOverlay::top(files)) else {
+            continue;
+        };
+        out.insert(id.to_owned(), value);
+    }
+    out.retain(|id, value| overlay.conditions.allows_id(value, kind, id));
+}
 impl Providers {
     pub fn load(root: &Path) -> Self {
+        Self::load_with_overlay(root, &PackOverlay::NONE)
+    }
+    /// Load context number providers from `root`'s data folders with `overlay`'s
+    /// pack files, filters, and load conditions applied on top.
+    pub fn load_with_overlay(root: &Path, overlay: &PackOverlay) -> Self {
         let mut ints = HashMap::new();
         let mut floats = HashMap::new();
         let mut namespaces: std::collections::BTreeSet<String> =
@@ -39,13 +63,23 @@ impl Providers {
         );
         for namespace in namespaces {
             let data = root.join("data").join(&namespace);
-            load_dir(&data.join("context_int_provider"), &namespace, &mut ints);
+            load_dir(
+                &data.join("context_int_provider"),
+                &namespace,
+                "context_int_provider",
+                overlay,
+                &mut ints,
+            );
             load_dir(
                 &data.join("context_float_provider"),
                 &namespace,
+                "context_float_provider",
+                overlay,
                 &mut floats,
             );
         }
+        apply_overlay("context_int_provider", overlay, &mut ints);
+        apply_overlay("context_float_provider", overlay, &mut floats);
         Self { ints, floats }
     }
     /// The accepted definitions used by provider evaluation, never a resource-file inventory.
@@ -68,6 +102,20 @@ impl Providers {
             Value::Object(o) => {
                 let f =
                     |k: &str| Self::eval(o.get(k).unwrap_or(&Value::Null), fast, table, depth + 1);
+                // Vanilla's n-ary providers carry an `inputs` array; the
+                // binary ones carry `left`/`right`. A datapack override may
+                // use either form, so fold `inputs` when present.
+                let inputs: Vec<f64> = o
+                    .get("inputs")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .map(|item| Self::eval(item, fast, table, depth + 1))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let has_inputs = o.contains_key("inputs");
                 match o.get("type").and_then(Value::as_str).unwrap_or("") {
                     "minecraft:div" => {
                         let r = f("right");
@@ -77,8 +125,19 @@ impl Providers {
                             (f("left") / r).trunc()
                         }
                     }
+                    "minecraft:mul" if has_inputs => inputs.iter().product(),
                     "minecraft:mul" => f("left") * f("right"),
+                    "minecraft:add" | "minecraft:sum" if has_inputs => inputs.iter().sum(),
                     "minecraft:add" | "minecraft:sum" => f("left") + f("right"),
+                    "minecraft:avg" if has_inputs && !inputs.is_empty() => {
+                        inputs.iter().sum::<f64>() / inputs.len() as f64
+                    }
+                    "minecraft:max" if has_inputs && !inputs.is_empty() => {
+                        inputs.iter().copied().fold(f64::MIN, f64::max)
+                    }
+                    "minecraft:min" if has_inputs && !inputs.is_empty() => {
+                        inputs.iter().copied().fold(f64::MAX, f64::min)
+                    }
                     "minecraft:sub" => f("left") - f("right"),
                     "minecraft:constant" => f("value"),
                     "minecraft:conditional" => {
@@ -99,34 +158,51 @@ impl Providers {
     }
     /// The chance that a `compostable` layers provider adds a layer: the weight of its non-zero
     /// layers in the default distribution (the composter's empty-level case is left out), or its
-    /// plain number.
+    /// plain number / deterministic provider value clamped to `[0.0, 1.0]`.
     pub fn layer_chance(&self, v: &Value) -> f32 {
-        let def = v.as_str().and_then(|n| self.ints.get(n)).unwrap_or(v);
-        let base = def.get("default").unwrap_or(def);
+        let mut base = v;
+        for _ in 0..16 {
+            if let Some(name) = base.as_str() {
+                if let Some(target) = self.ints.get(name) {
+                    base = target;
+                    continue;
+                }
+                break;
+            }
+            if let Some(default) = base.get("default") {
+                base = default;
+                continue;
+            }
+            break;
+        }
         if let Some(n) = base.as_f64() {
-            return n as f32;
+            return (n as f32).clamp(0.0, 1.0);
         }
-        let weights: Vec<(f64, f64)> = base["distribution"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|e| {
-                (
-                    e["data"].as_f64().unwrap_or(0.0),
-                    e["weight"].as_f64().unwrap_or(0.0),
-                )
-            })
-            .collect();
-        let total: f64 = weights.iter().map(|(_, w)| w).sum();
-        if total <= 0.0 {
-            return 0.0;
+        if let Some(dist) = base.get("distribution").and_then(Value::as_array) {
+            let weights: Vec<(f64, f64)> = dist
+                .iter()
+                .map(|e| {
+                    (
+                        e["data"].as_f64().unwrap_or(0.0),
+                        e["weight"].as_f64().unwrap_or(0.0),
+                    )
+                })
+                .collect();
+            let total: f64 = weights.iter().map(|(_, w)| w).sum();
+            if total <= 0.0 {
+                return 0.0;
+            }
+            return (weights
+                .iter()
+                .filter(|(d, _)| *d > 0.0)
+                .map(|(_, w)| w)
+                .sum::<f64>()
+                / total) as f32;
         }
-        (weights
-            .iter()
-            .filter(|(d, _)| *d > 0.0)
-            .map(|(_, w)| w)
-            .sum::<f64>()
-            / total) as f32
+        // Deterministic providers (`minecraft:constant`, `minecraft:add`, `minecraft:mul`,
+        // etc., as a datapack override may use) evaluate to a layer count, matching the
+        // composter's provider evaluation, clamped to a `[0.0, 1.0]` chance.
+        (Self::eval(base, false, &self.ints, 0) as f32).clamp(0.0, 1.0)
     }
     /// A plain `context_int_provider` value or reference (no context conditions).
     pub fn int_value(&self, v: &Value) -> i32 {
@@ -225,6 +301,33 @@ mod tests {
             {"data": 0, "weight": 1}, {"data": 1, "weight": 3}]}});
         assert_eq!(providers.layer_chance(&layers), 0.75);
         assert_eq!(providers.layer_chance(&json!("minecraft:missing")), 0.0);
+        // A constant provider resolves to its value clamped to [0.0, 1.0], inline and by name.
+        let constant = json!({"type": "minecraft:constant", "value": 1});
+        assert_eq!(providers.layer_chance(&constant), 1.0);
+        assert_eq!(
+            providers.layer_chance(&json!({"type": "minecraft:constant", "value": 2})),
+            1.0
+        );
+        assert_eq!(
+            providers.layer_chance(&json!({"type": "minecraft:constant", "value": -1})),
+            0.0
+        );
+        // Deterministic arithmetic providers evaluate and clamp to [0.0, 1.0].
+        let add_one = json!({"type": "minecraft:add", "inputs": [1, 0]});
+        assert_eq!(providers.layer_chance(&add_one), 1.0);
+        assert_eq!(
+            providers.layer_chance(&json!({"type": "minecraft:sub", "left": 1, "right": 1})),
+            0.0
+        );
+        let named = Providers {
+            ints: HashMap::from([
+                ("test:layers/one".to_owned(), constant),
+                ("test:layers/add_one".to_owned(), add_one),
+            ]),
+            floats: HashMap::new(),
+        };
+        assert_eq!(named.layer_chance(&json!("test:layers/one")), 1.0);
+        assert_eq!(named.layer_chance(&json!("test:layers/add_one")), 1.0);
     }
 
     #[test]
@@ -233,6 +336,13 @@ mod tests {
         assert_eq!(providers.int_value(&json!(200)), 200);
         let sum = json!({"type": "minecraft:add", "left": 100, "right": 50});
         assert_eq!(providers.int_value(&sum), 150);
+        // The n-ary `inputs` form a datapack override uses folds every input.
+        let inputs_add = json!({"type": "minecraft:add", "inputs": [100, 200]});
+        assert_eq!(providers.int_value(&inputs_add), 300);
+        let inputs_mul = json!({"type": "minecraft:mul", "inputs": [2, 3, 4]});
+        assert_eq!(providers.int_value(&inputs_mul), 24);
+        let inputs_avg = json!({"type": "minecraft:avg", "inputs": [10, 20, 60]});
+        assert_eq!(providers.int_value(&inputs_avg), 30);
     }
 
     #[test]
@@ -259,6 +369,200 @@ mod tests {
         assert_eq!(providers.int_value(&json!("example:sub/value")), 17);
         assert!(providers.registry("example:unknown").is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn overlay_overrides_adds_and_filters_root_providers() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-provider-overlay-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let int_dir = root.join("data/minecraft/context_int_provider/fuel");
+        let float_dir = root.join("data/minecraft/context_float_provider/fuel");
+        std::fs::create_dir_all(&int_dir).unwrap();
+        std::fs::create_dir_all(&float_dir).unwrap();
+        std::fs::write(int_dir.join("burn.json"), "200").unwrap();
+        std::fs::write(int_dir.join("hidden.json"), "99").unwrap();
+        std::fs::write(float_dir.join("speed.json"), "1.0").unwrap();
+
+        let root_only = Providers::load(&root);
+        assert_eq!(root_only.int_value(&json!("minecraft:fuel/burn")), 200);
+        assert_eq!(root_only.int_value(&json!("minecraft:fuel/hidden")), 99);
+        assert_eq!(
+            root_only.float_value(&json!("minecraft:fuel/speed"), 0.0),
+            1.0
+        );
+
+        let files = vec![
+            (
+                "context_int_provider/minecraft:fuel/burn".to_owned(),
+                vec![b"300".to_vec(), b"640".to_vec()],
+            ),
+            (
+                "context_int_provider/demo:extra".to_owned(),
+                vec![b"5".to_vec()],
+            ),
+            (
+                "context_float_provider/minecraft:fuel/speed".to_owned(),
+                vec![b"8.0".to_vec()],
+            ),
+        ];
+        let filter = horizon_world::pack_filter::PackFilter::from_meta(
+            "test",
+            &json!({"filter":{"block":[{"namespace":"minecraft","path":"context_int_provider/fuel/hidden\\.json"}]}}),
+        )
+        .unwrap();
+        let hidden = [filter];
+        let overlay = PackOverlay {
+            files: &files,
+            conditions: PackOverlay::NONE.conditions,
+            hidden: &hidden,
+        };
+        let overlaid = Providers::load_with_overlay(&root, &overlay);
+        assert_eq!(overlaid.int_value(&json!("minecraft:fuel/burn")), 640);
+        assert_eq!(overlaid.int_value(&json!("demo:extra")), 5);
+        assert_eq!(overlaid.int_value(&json!("minecraft:fuel/hidden")), 0);
+        assert!(
+            !overlaid
+                .registry("minecraft:context_int_provider")
+                .unwrap()
+                .contains_key("minecraft:fuel/hidden")
+        );
+        assert_eq!(
+            overlaid.float_value(&json!("minecraft:fuel/speed"), 0.0),
+            8.0
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn world_pack_providers_drive_brewing_and_component_reads() {
+        use crate::brewing::{Brewing, BrewingStand};
+        use crate::datapack::{DataPack, DataStore};
+
+        let scratch = std::env::temp_dir().join(format!(
+            "horizon-world-pack-providers-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let root = scratch.join("root");
+        let root_int = root.join("data/minecraft/context_int_provider");
+        let root_float = root.join("data/minecraft/context_float_provider");
+        let root_brew = root.join("data/minecraft/recipe/brewing");
+        std::fs::create_dir_all(root_int.join("brewing")).unwrap();
+        std::fs::create_dir_all(root_int.join("cooking")).unwrap();
+        std::fs::create_dir_all(root_int.join("compostable")).unwrap();
+        std::fs::create_dir_all(root_float.join("brewing")).unwrap();
+        std::fs::create_dir_all(&root_brew).unwrap();
+        std::fs::write(root_int.join("brewing/uses_default.json"), "20").unwrap();
+        std::fs::write(root_float.join("brewing/speed_default.json"), "1.0").unwrap();
+        std::fs::write(root_int.join("cooking/time_coal.json"), "1600").unwrap();
+        std::fs::write(root_int.join("compostable/medium.json"), "0.65").unwrap();
+        std::fs::write(
+            root_brew.join("awkward.json"),
+            r#"{"type":"minecraft:brewing","input":{"item":"minecraft:potion","components":{"minecraft:potion_contents":{"potion":"minecraft:water"}}},"reagent":{"item":"minecraft:nether_wart"},"output":{"id":"minecraft:potion","components":{"minecraft:potion_contents":{"potion":"minecraft:awkward"}}}}"#,
+        )
+        .unwrap();
+
+        let pack_dir = scratch.join("pack");
+        let pack_int = pack_dir.join("data/minecraft/context_int_provider");
+        let pack_float = pack_dir.join("data/minecraft/context_float_provider");
+        std::fs::create_dir_all(pack_int.join("brewing")).unwrap();
+        std::fs::create_dir_all(pack_int.join("cooking")).unwrap();
+        std::fs::create_dir_all(pack_int.join("compostable")).unwrap();
+        std::fs::create_dir_all(pack_float.join("brewing")).unwrap();
+        std::fs::write(
+            pack_dir.join("pack.mcmeta"),
+            r#"{"pack":{"description":"world providers"}}"#,
+        )
+        .unwrap();
+        std::fs::write(pack_int.join("brewing/uses_default.json"), "5").unwrap();
+        std::fs::write(pack_float.join("brewing/speed_default.json"), "8.0").unwrap();
+        std::fs::write(pack_int.join("cooking/time_coal.json"), "640").unwrap();
+        std::fs::write(pack_int.join("compostable/medium.json"), "0.25").unwrap();
+
+        let pack = DataPack::from_source(
+            "file/world_providers".into(),
+            horizon_assets::resource_source::ResourceSource::directory(pack_dir),
+        );
+        let store = DataStore::load(&[&pack]);
+        let files: Vec<_> = store.files.into_iter().collect();
+        let overlay = PackOverlay::new(&files);
+
+        // Root-only fallback before a world opens.
+        let root_providers = Providers::load(&root);
+        assert_eq!(
+            root_providers.int_value(&json!("minecraft:cooking/time_coal")),
+            1600
+        );
+        assert_eq!(
+            root_providers.layer_chance(&json!("minecraft:compostable/medium")),
+            0.65
+        );
+
+        // Overlaid world providers override component and brewing fuel providers.
+        let world_providers = Providers::load_with_overlay(&root, &overlay);
+        assert_eq!(
+            world_providers.int_value(&json!("minecraft:cooking/time_coal")),
+            640
+        );
+        assert_eq!(
+            world_providers.layer_chance(&json!("minecraft:compostable/medium")),
+            0.25
+        );
+
+        let mut items = Items::empty();
+        std::sync::Arc::make_mut(&mut items.items).insert(
+            "minecraft:blaze_powder".into(),
+            crate::items::ItemInfo {
+                brewing_fuel: Some((
+                    json!("minecraft:brewing/uses_default"),
+                    json!("minecraft:brewing/speed_default"),
+                )),
+                ..Default::default()
+            },
+        );
+        let brewing = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let mut stand = BrewingStand {
+            items: [
+                Some(ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water")),
+                None,
+                None,
+                Some(ItemStack::new("minecraft:nether_wart", 1)),
+                Some(ItemStack::new("minecraft:blaze_powder", 1)),
+            ],
+            brew_time: 0,
+            total_brew_time: 400,
+            fuel: 0,
+            total_fuel: 20,
+            speed: 1.0,
+            ingredient: None,
+            last_bottles: None,
+        };
+        let (_, due) = stand.tick_to_brew(&brewing, &items, &world_providers, &|_| None);
+        assert!(!due);
+        assert_eq!(stand.total_fuel, 5);
+        assert_eq!(stand.fuel, 4);
+        assert_eq!(stand.speed, 8.0);
+        assert_eq!(stand.brew_time, 50);
+
+        for _ in 0..49 {
+            let (_, due) = stand.tick_to_brew(&brewing, &items, &world_providers, &|_| None);
+            assert!(!due);
+        }
+        assert_eq!(stand.brew_time, 1);
+        let (_, due) = stand.tick_to_brew(&brewing, &items, &world_providers, &|_| None);
+        assert!(due);
+        assert_eq!(stand.brew_time, 0);
+
+        std::fs::remove_dir_all(scratch).unwrap();
     }
 
     #[test]

@@ -424,6 +424,12 @@ impl Game<'_> {
             None => self.res.stations(),
         }
     }
+    pub(super) fn active_providers(&self) -> &Providers {
+        match &self.world_tables {
+            Some(t) => &t.providers,
+            None => self.res.providers(),
+        }
+    }
     /// The active painting variants and `#minecraft:placeable` tag: the
     /// connected server's synced table when present, otherwise the world's
     /// tables, falling back to the prepared vanilla table.
@@ -694,6 +700,13 @@ impl Game<'_> {
                     .unwrap_or_else(|| self.res.biomes())
                     .registry_order(),
             ));
+        // The startup `rest.providers` load carries no content overlay, so it
+        // cannot be shared here: a content-only mod's provider override would
+        // be missed on a first open yet applied on `/reload`. Load with this
+        // world's overlay on both paths.
+        let providers = startup::time("world.providers", || {
+            Providers::load_with_overlay(root, &overlay)
+        });
         drop(registries);
         let painting_variants = if shared.is_some() {
             self.painting_variants.clone()
@@ -726,6 +739,7 @@ impl Game<'_> {
                 items: Arc::new(items),
                 recipes,
                 stations,
+                providers,
                 reload_sources,
                 data_maps,
                 pack_tags,
@@ -1177,5 +1191,112 @@ impl Game<'_> {
                 pathfindable: pathfindable.as_deref(),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_assets::resource_source::{ResourceRoot, ResourceSource};
+
+    #[test]
+    #[ignore = "daily"]
+    fn content_only_provider_override_applies_on_initial_open_and_reload() {
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/horizon-client")
+                    .join(horizon_core::VANILLA_VERSION)
+            });
+        assert!(
+            root.join("movement-properties.nbt").exists(),
+            "prepared resources missing at {}",
+            root.display()
+        );
+
+        let scratch = std::env::temp_dir().join(format!(
+            "horizon-world-providers-staging-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let content_dir = scratch.join("content");
+        let world_root = scratch.join("world");
+        let override_dir = content_dir.join("data/minecraft/context_int_provider/cooking");
+        std::fs::create_dir_all(&override_dir).unwrap();
+        std::fs::create_dir_all(&world_root).unwrap();
+        std::fs::write(override_dir.join("time_coal.json"), "640").unwrap();
+
+        let content_source = ResourceSource::directory(content_dir);
+        let resource_root = ResourceRoot::directory(root.clone()).with_data(
+            ResourceSource::directory(root.clone()),
+            content_source.clone(),
+        );
+
+        let settings = Settings::default();
+        let loaded = load_resources(
+            resource_root,
+            Vec::new(),
+            None,
+            &root,
+            &settings,
+            std::time::Instant::now(),
+            false,
+            execution_role::ExecutionRole::IntegratedServer,
+            &Progress::new(),
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.clone();
+        options.execution_role = execution_role::ExecutionRole::IntegratedServer;
+        let res = loaded.resources;
+        let mut game = Game::new(
+            &res,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            Audio::silent(&ResourceSource::directory(root.clone())),
+            None,
+        )
+        .unwrap();
+        game.join_world_rest().unwrap();
+
+        // Confirm startup rest is ready with the same content generation so the
+        // shared-input gate passes on initial open, while startup providers are
+        // still root-only (1600).
+        let rest = game.res.rest.get().expect("startup rest loaded");
+        assert!(rest.table_inputs.content.same_generation(&content_source));
+        let coal_provider = serde_json::json!("minecraft:cooking/time_coal");
+        let coal_item = mod_api::__private::item_key("minecraft:coal").unwrap();
+        assert_eq!(game.active_providers().int_value(&coal_provider), 1600);
+        assert_eq!(game.item_burn_time(coal_item), Some(1600));
+
+        let stack = functions::pack_stack(
+            &world_root,
+            &root,
+            &ResourceSource::directory(root.clone()),
+            &content_source,
+            false,
+            &[],
+            &[],
+        );
+        assert!(stack.builtin.is_some());
+        assert!(stack.enabled_packs().next().is_none());
+
+        // Initial world open (`reload = false`, shared gate active) must apply
+        // the content-only provider override rather than reusing root-only rest.
+        game.open_world_tables(&stack, &root).unwrap();
+        assert_eq!(game.active_providers().int_value(&coal_provider), 640);
+        assert_eq!(game.item_burn_time(coal_item), Some(640));
+
+        // `/reload` (`reload = true`) must produce the same overridden value.
+        let (reloaded, _, _) = game.stage_world_tables(&stack, true, &root).unwrap();
+        game.world_tables = reloaded;
+        assert_eq!(game.active_providers().int_value(&coal_provider), 640);
+        assert_eq!(game.item_burn_time(coal_item), Some(640));
+
+        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

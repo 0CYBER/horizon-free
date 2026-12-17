@@ -808,48 +808,47 @@ pub const MOB_VARIANT_KINDS: [&str; 12] = [
     "cat_sound_variant",
     "wolf_sound_variant",
 ];
-/// `<kind-dir>/<ns>:<path>` for a pack file the content tables read:
-/// `recipe/`, `recipe_filter/`, `loot_table/`, `advancement/`, `trade_set/`,
-/// `villager_trade/`, `dialog/`, `damage_type/`, `dimension_type/`, `data_maps/`,
-/// `painting_variant/`, `banner_pattern/`, enchantments, songs, instruments,
-/// predicates, item modifiers, trim materials and patterns, the mob variant
-/// registries (`wolf_variant/`, `pig_sound_variant/`...), or `tags/<sub>/`,
-/// where the id keeps the sub path so a nested tag kind stays addressable.
+const CONTENT_KINDS: &[&str] = &[
+    "advancement",
+    "banner_pattern",
+    "context_float_provider",
+    "context_int_provider",
+    "damage_type",
+    "data_maps",
+    "dialog",
+    "dimension_type",
+    "enchantment",
+    "enchantment_provider",
+    "instrument",
+    "item_modifier",
+    "jukebox_song",
+    "loot_table",
+    "painting_variant",
+    "predicate",
+    "recipe",
+    "recipe_filter",
+    "trade_set",
+    "trim_material",
+    "trim_pattern",
+    "villager_trade",
+];
+
+/// `<kind-dir>/<ns>:<path>` for a pack file the content tables read (entries in
+/// [`CONTENT_KINDS`], [`MOB_VARIANT_KINDS`], and `tags/<sub>/`, where the id
+/// keeps the sub path so a nested tag kind stays addressable).
 fn content_id(file: &str) -> Option<String> {
     let rest = file.strip_prefix("data/")?;
     let (ns, rest) = rest.split_once('/')?;
     let (kind, rest) = rest.split_once('/')?;
-    let kind = match kind {
-        "recipe"
-        | "recipe_filter"
-        | "loot_table"
-        | "advancement"
-        | "trade_set"
-        | "villager_trade"
-        | "dialog"
-        | "damage_type"
-        | "dimension_type"
-        | "data_maps"
-        | "enchantment"
-        | "enchantment_provider"
-        | "jukebox_song"
-        | "instrument"
-        | "predicate"
-        | "item_modifier"
-        | "painting_variant"
-        | "banner_pattern"
-        | "trim_material"
-        | "trim_pattern" => kind,
-        kind if MOB_VARIANT_KINDS.contains(&kind) => kind,
-        // A tag id is `{ns}:{path-under-tags}` (`tags/worldgen/biome/
-        // test:sub/mytag`), the whole path after the namespace, so nested
-        // registries keep their directory (`TagLoader`'s id shape).
-        "tags" => {
-            return Some(format!("tags/{ns}:{}", rest.strip_suffix(".json")?));
-        }
-        _ => return None,
-    };
-    Some(format!("{kind}/{ns}:{}", rest.strip_suffix(".json")?))
+    // A tag id is `{ns}:{path-under-tags}` (`tags/worldgen/biome/
+    // test:sub/mytag`), the whole path after the namespace, so nested
+    // registries keep their directory (`TagLoader`'s id shape).
+    if kind == "tags" {
+        return Some(format!("tags/{ns}:{}", rest.strip_suffix(".json")?));
+    }
+    let path = rest.strip_suffix(".json")?;
+    (CONTENT_KINDS.contains(&kind) || MOB_VARIANT_KINDS.contains(&kind))
+        .then(|| format!("{kind}/{ns}:{path}"))
 }
 /// Whether `filter` hides the file a [`DataStore::files`] key names:
 /// `<kind>/<ns>:<path>` is `data/<ns>/<kind>/<path>.json`, tags included
@@ -983,35 +982,15 @@ impl DataStore {
             // listed by both kinds: handle every file once.
             let mut seen = std::collections::BTreeSet::new();
             let builtin = pack.id == "vanilla";
-            let kinds = [
-                "advancement",
-                "banner_pattern",
-                "damage_type",
-                "data_maps",
-                "dialog",
-                "dimension_type",
-                "enchantment",
-                "enchantment_provider",
-                "function",
-                "instrument",
-                "item_modifier",
-                "jukebox_song",
-                "loot_table",
-                "painting_variant",
-                "predicate",
-                "recipe",
-                "recipe_filter",
-                "slot_source",
-                "tags",
-                "trade_set",
-                "trim_material",
-                "trim_pattern",
-                "villager_trade",
-            ];
             // `list_kinds` walks them in name order.
-            let mut kinds: Vec<&str> = kinds.into_iter().chain(MOB_VARIANT_KINDS).collect();
-            kinds.sort_unstable();
-            for f in pack.list_kinds(&kinds) {
+            let mut load_kinds: Vec<&str> = CONTENT_KINDS
+                .iter()
+                .copied()
+                .chain(MOB_VARIANT_KINDS)
+                .chain(["function", "slot_source", "tags"])
+                .collect();
+            load_kinds.sort_unstable();
+            for f in pack.list_kinds(&load_kinds) {
                 if !seen.insert(f.clone()) {
                     continue;
                 }

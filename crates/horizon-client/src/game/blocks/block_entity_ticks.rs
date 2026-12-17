@@ -834,7 +834,7 @@ impl Game<'_> {
                     &self.loop_context,
                     world_recipes!(self),
                     world_items!(self),
-                    self.res.providers(),
+                    world_providers!(self),
                     &mut drops,
                     &|s| self.crafting_remainder(s),
                 );
@@ -852,7 +852,7 @@ impl Game<'_> {
                     &self.loop_context,
                     world_recipes!(self),
                     items,
-                    self.res.providers(),
+                    world_providers!(self),
                     &mut drops,
                     &|s| crate::crafting::CraftingRemainder::crafting_remainder(items, s),
                 )

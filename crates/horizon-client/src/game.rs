@@ -60,6 +60,14 @@ macro_rules! world_stations {
         }
     };
 }
+macro_rules! world_providers {
+    ($s:ident) => {
+        match &$s.world_tables {
+            Some(t) => &t.providers,
+            None => $s.res.providers(),
+        }
+    };
+}
 /// The biome table the world plays with (`Game::biomes`), as a field-level
 /// borrow: the world's packs' over the game's own.
 macro_rules! world_biomes {
@@ -792,6 +800,9 @@ struct WorldTables {
     items: Arc<Items>,
     recipes: Arc<Recipes>,
     stations: Arc<horizon_client::stations::StationData>,
+    /// The world's context number providers, loaded with the world's pack
+    /// overlay over the resource root's own.
+    providers: Providers,
     reload_sources: Option<Arc<horizon_client::crafting::ResolvedSources>>,
     /// The values of the data map types native mods registered (`native_data_map_types`).
     data_maps: native_data_maps::DataMaps,

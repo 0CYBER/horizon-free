@@ -1447,7 +1447,7 @@ mod crafting_remainder_tests {
                     &game.loop_context,
                     game.recipes(),
                     game.items(),
-                    game.res.providers(),
+                    game.active_providers(),
                     &mut drops,
                     &|s| game.crafting_remainder(s),
                 );

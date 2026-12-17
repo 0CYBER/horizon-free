@@ -1,0 +1,3 @@
+# Content-only provider override across initial world open and /reload: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::world_entry::tests::content_only_provider_override_applies_on_initial_open_and_reload lib daily resources
