@@ -335,11 +335,12 @@ pub trait MobsBackendMut {
     /// cauldron is raised onto its rim, and with avoid-sun a ground navigation
     /// cuts at the first node that can see the sky. The path is finished once
     /// its next-node index reaches the node count; [`mob_is_done`](MobsBackend::mob_is_done)
-    /// is true when there is no path or it is finished. A supplied path keeps
-    /// no recompute target, so a block change on it or the stuck check drops
-    /// it and no search is ever run in its place (stricter than vanilla, which
-    /// re-searches to the previous target); the per-node timeout drops it as
-    /// well. Only non-finite coordinates and speeds are refused; there is no
+    /// is true when there is no path or it is finished. As in vanilla
+    /// `PathNavigation.moveTo(Path, speed)`, this leaves the navigation's last
+    /// searched target untouched: a block change near the path keeps the
+    /// supplied path when no search has run, and re-searches to that last
+    /// searched target otherwise. The stuck check and the per-node timeout
+    /// drop the path as they drop any path. Only non-finite coordinates and speeds are refused; there is no
     /// cap on the node count, and unloaded or out-of-world nodes are neither
     /// refused nor clamped: a finite coordinate at the edge of the `i32` range
     /// saturates when it is floored to its block, and every block step after

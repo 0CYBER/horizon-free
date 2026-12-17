@@ -246,9 +246,15 @@ impl<'a> GoalContext<'a> {
     /// as [`MobRef::move_to_path`](crate::MobRef::move_to_path) does on the
     /// handle. The engine classifies each node's type on submit and trims the
     /// path; the path is followed as given rather than judged by that type.
-    /// A supplied path keeps no recompute target, so a block change on it or
-    /// the stuck check drops it without a search. As in vanilla, a goal of the
-    /// mob's own that creates a path replaces this one next tick. The mob this
+    /// As in vanilla `moveTo(path, speed)`, this leaves the navigation's last
+    /// searched target untouched: a block change near the path keeps the
+    /// supplied path when no search has run, and re-searches to that last
+    /// searched target otherwise; the stuck check and per-node timeout drop it
+    /// as for any path. Stopping navigation clears the path but does not cancel
+    /// a queued recompute: a nearby block update may restore a path to the last
+    /// searched target on a later tick, possibly after the timing gate defers
+    /// it. As in vanilla, a goal of the mob's own that creates a
+    /// path replaces this one next tick. The mob this
     /// goal runs on is always there, so the refusals are `NotFinite` and
     /// `Empty`, the same [`MoveToPathError`] the handle answers.
     pub fn move_to_path(&mut self, path: Vec<PathNode>, speed: f64) -> Result<(), MoveToPathError> {
