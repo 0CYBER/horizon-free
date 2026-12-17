@@ -1,0 +1,16 @@
+ids = [
+    "call:ClientHost::instance_group_destroy",
+    "call:ClientHost::instance_group_set_len",
+    "call:ClientHost::instance_group_set_transform",
+    "call:ClientHost::instance_group_write",
+    "method:InstanceGroups::create_group",
+    "method:WorldDrawContext::draw_instance_group",
+    "method:WorldDrawContext::draw_model_instances",
+    "type:GroupError",
+    "type:GroupError.Translucent",
+    "type:InstanceError",
+    "type:InstanceError.Translucent",
+    "type:ModelInstance",
+]
+why = "Per-instance colour and hidden faces change the layout of ModelInstance. Translucent models now draw instead of being refused. An unsupported terrain material or invalid terrain transform refuses the batch with TerrainRefused rather than dropping the copy."
+migrate = "Rebuild mods against this SDK. Remove match arms for InstanceError::Translucent and GroupError::Translucent and handle TerrainRefused. ModelInstance::new and at default to white with no hidden faces. To fade a direct terrain draw, use terrain_model_colored(model, options, color)."

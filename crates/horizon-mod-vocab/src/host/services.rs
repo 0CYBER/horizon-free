@@ -642,6 +642,19 @@ pub trait RenderAssets {
     }
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
+    /// Resolve any block state as one drawable [`ModelRef`]: the parts its blockstate file
+    /// selects, weighted alternatives at seed 42, with default tints baked into the faces.
+    /// Draws through [`WorldDrawContext::draw_model_instances`], instance groups and
+    /// [`BlockEntityDrawContext::terrain_model`].
+    fn block_state_model(&self, state: BlockStateId) -> Result<ModelRef, ModelError> {
+        crate::world::phase::unprovided(
+            "RenderAssets::block_state_model",
+            "block_state_model",
+            crate::world::phase::LoadAccess::PublishedResources,
+        )
+    }
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
     /// Resolve a pipeline registered in `register_render_pipelines` once in `client_setup` and
     /// again in `client_resources_reloaded`, not each frame. `Unknown` for an id no mod
     /// registered, `Invalid` for one whose shader the current resources don't give or that

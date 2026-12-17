@@ -1,4 +1,4 @@
-//! Opaque/cutout terrain-sheet native models, with ordinary culling and depth writes.
+//! Opaque, cutout and translucent terrain-sheet native models, with ordinary culling and depth writes.
 
 /// Vanilla's `RenderTypes.createMovingBlockSetup` (`RenderTypes.java:528-543`) binds the
 /// blocks atlas with clamp-to-edge, linear minification, nearest magnification, and mipmaps
@@ -16,11 +16,12 @@ pub(super) fn pipelines(
     shader: &wgpu::ShaderModule,
     (format, linear): (wgpu::TextureFormat, bool),
     sprite_constants: &[(&str, f64)],
-) -> [wgpu::RenderPipeline; 3] {
+) -> [wgpu::RenderPipeline; 4] {
     std::array::from_fn(|i| {
         let mut constants = sprite_constants.to_vec();
         constants.extend(super::linear_blend::frame_constants(format, linear));
-        constants.push(("NATIVE_MODEL_ALPHA_CUTOFF", [0.0, 0.1, 0.5][i]));
+        constants.push(("NATIVE_MODEL_ALPHA_CUTOFF", [0.0, 0.1, 0.5, 0.1][i]));
+        constants.push(("NATIVE_MODEL_TRANSLUCENT", f64::from(u8::from(i == 3))));
         // The ordinary Vertex ABI is unchanged. This material's private payload uses
         // normal's four bytes for a float z, and glint UV for float normal x/y.
         let attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Uint32,3=>Unorm8x4,4=>Uint8x4,5=>Uint32,6=>Float32x2];
@@ -30,6 +31,7 @@ pub(super) fn pipelines(
                     "Native model solid",
                     "Native model cutout",
                     "Native model cutout mipmapped",
+                    "Native model translucent",
                 ][i],
             ),
             layout,
@@ -67,7 +69,7 @@ pub(super) fn pipelines(
                 },
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
+                    blend: (i == 3).then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),

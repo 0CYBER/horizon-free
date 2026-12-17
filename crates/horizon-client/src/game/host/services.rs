@@ -300,6 +300,13 @@ impl RenderAssets for Game<'_> {
         );
         self.native_model(id)
     }
+    fn block_state_model(&self, state: BlockStateId) -> Result<ModelRef, ModelError> {
+        mod_api::__private::check_access(
+            "block_state_model",
+            mod_api::__private::LoadAccess::PublishedResources,
+        );
+        self.native_block_state_model(horizon_world::registry::BlockStateId(state.0))
+    }
     fn render_pipeline(&self, id: &Identifier) -> Result<RenderPipelineRef, RenderPipelineError> {
         mod_api::__private::check_access(
             "render_pipeline",

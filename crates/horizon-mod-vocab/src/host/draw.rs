@@ -661,21 +661,31 @@ pub trait BlockEntityDrawContext {
     fn model(&mut self, model: ModelRef, tint: u32) -> Result<(), ModelError> {
         unimplemented!("BlockEntityDrawContext::draw_model")
     }
-    /// Draws the resolved standalone model under `draw`'s pose, as [`Self::model`] places it,
-    /// with the terrain's own materials: the block sprites (animated, mipmapped with vanilla's
-    /// moving-block sampler), back faces culled, colour and depth written as opaque terrain, lit
-    /// by `draw.light` raised by each quad's own emission. `options` picks the material
-    /// (each quad's `solid`, `cutout` or `cutout_mipped`, or one for all: cutout discards
-    /// under alpha 0.1, cutout-mipped under 0.5), the directional
-    /// shading (independent of light), one sprite drawn as another with moved UVs, a UV
-    /// shrink, and a `0xRRGGBB` tint on quads with a tint index. What a machine's belts,
-    /// shafts and casings draw with. A refusal draws nothing.
+    /// Draws the resolved standalone or block-state model under `draw`'s pose, as [`Self::model`]
+    /// places it, with the terrain's own materials: the block sprites (animated, mipmapped with the
+    /// moving-block sampler), back faces culled, colour and depth written (opaque or sorted translucent),
+    /// lit by `draw.light` raised by each quad's own emission. `options` picks the material
+    /// (each quad's `solid`, `cutout`, `cutout_mipped` or `translucent`, or one for all: cutout
+    /// discards under alpha 0.1, cutout-mipped under 0.5, translucent
+    /// alpha-blends far to near with cutout 0.1 and depth writes), the directional shading
+    /// (independent of light), one sprite drawn as another with moved UVs, a UV shrink, a
+    /// `0xRRGGBB` tint on quads with a tint index. A refusal draws nothing.
     fn terrain_model(
         &mut self,
         model: ModelRef,
         options: TerrainModelOptions<'_>,
     ) -> Result<(), TerrainModelError> {
         unimplemented!("BlockEntityDrawContext::draw_terrain_model")
+    }
+    /// Like [`Self::terrain_model`], multiplying every quad by `0xAARRGGBB` after baked colour
+    /// and tint. An alpha below `0xFF` draws the model translucent.
+    fn terrain_model_colored(
+        &mut self,
+        model: ModelRef,
+        options: TerrainModelOptions<'_>,
+        color: u32,
+    ) -> Result<(), TerrainModelError> {
+        unimplemented!("BlockEntityDrawContext::terrain_model_colored")
     }
     /// Draws `text` under `draw`'s pose as vanilla's `Font.drawInBatch` draws a component in
     /// the world (a sign's line, a text display's): in the pose's x-y plane, one unit a font
@@ -866,16 +876,19 @@ pub trait WorldDrawContext {
     ///
     /// One batch per model. The engine uploads only the instance records on the opaque
     /// and cutout route, and bakes the same prepared geometry on the CPU when a shader
-    /// pack, a copy with an [`Overlay`], or another route cannot take instances. A
-    /// `shaders/` pack shades those copies as block entities, with the program that shades
-    /// [`BlockEntityDrawContext::model`]. A model with a translucent face is refused with
-    /// [`InstanceError::Translucent`] and is never drawn as solid.
-    /// Tint is `0xAARRGGBB` and light is [`LightCoords`]: both stay in
+    /// pack, a copy with an [`Overlay`], a non-white [`ModelInstance::color`], non-zero
+    /// [`ModelInstance::hidden_faces`], a translucent model, or a block-state model cannot
+    /// take GPU instances. A `shaders/` pack shades opaque standalone CPU copies as block
+    /// entities, with the program that shades [`BlockEntityDrawContext::model`]; translucent
+    /// copies and block-state models draw through the terrain-model materials (sorted far to
+    /// near when translucent).
+    /// Tint and colour are `0xAARRGGBB` and light is [`LightCoords`]: all stay in
     /// vanilla's space, and the engine converts them to the frame. A tint's alpha
     /// multiplies only faces that have a tint index, the same as vanilla's model
-    /// renderer. The view budget is 16,384 copies. Pass at most that many: a longer
-    /// list is refused with [`InstanceError::CapacityExceeded`] before any copy is
-    /// examined. On wasm the guest pays for the list it passes, because the runtime
+    /// renderer; `color` multiplies every face after baked colour and `tint`, alpha included,
+    /// and an alpha below `0xFF` draws translucent. The view budget is 16,384 copies. Pass at
+    /// most that many: a longer list is refused with [`InstanceError::CapacityExceeded`] before
+    /// any copy is examined. On wasm the guest pays for the list it passes, because the runtime
     /// lifts the slice before that check. Within the bound, copies outside the frustum
     /// are omitted and do not count. On `Err`, nothing from this call is drawn.
     fn draw_model_instances(

@@ -19,7 +19,7 @@ use super::rt::scene::GEOMETRIES;
 /// ignored and they stay in the first one, in their order.
 /// Sorted still-fluid geometry follows, then the two native world-canvas text materials,
 /// NORMAL and POLYGON_OFFSET. Material storage order is independent of their draw stages.
-const MATERIALS: usize = 16;
+const MATERIALS: usize = 17;
 /// The materials particle quads take: the ordinary entities' (the opaque particle layer) and the
 /// translucent particle layer's.
 pub(super) const ORDINARY: usize = 0;
@@ -35,6 +35,10 @@ pub const TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY: u32 = 44;
 /// packs' Polytone `additive_translucent`): fog tints its colour as vanilla's particle shader
 /// does, which the other additive geometry does not take.
 pub const ADDITIVE_PARTICLE_OVERLAY: u32 = 45;
+/// Sorted depth-writing translucent terrain-sheet model (`RenderTypes.TRANSLUCENT_MOVING_BLOCK`):
+/// alpha cutout 0.1, alpha blending, back-face culling, depth GreaterEqual with write, min LINEAR
+/// / mag NEAREST mipmapped sampler.
+pub const TERRAIN_MODEL_TRANSLUCENT_OVERLAY: u32 = 48;
 /// Native terrain-array UV/payloads must never enter a shared-atlas shader-pack pass.
 pub fn is_native_terrain(layer: u32) -> bool {
     matches!(
@@ -43,6 +47,7 @@ pub fn is_native_terrain(layer: u32) -> bool {
             | TERRAIN_MODEL_SOLID_OVERLAY
             | TERRAIN_MODEL_CUTOUT_OVERLAY
             | TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY
+            | TERRAIN_MODEL_TRANSLUCENT_OVERLAY
     )
 }
 /// Sorted depth-writing still fluid, sampling terrain sprite arrays rather than the shared atlas.
@@ -138,8 +143,8 @@ pub(super) fn ordinary_vertices_at_cuts(
     walked
 }
 
-const OVERLAY_MATERIAL: [u8; 48] = {
-    let mut table = [0u8; 48];
+const OVERLAY_MATERIAL: [u8; 49] = {
+    let mut table = [0u8; 49];
     table[11] = 2;
     table[12] = 3;
     table[WATER_MASK_OVERLAY as usize] = 4;
@@ -157,6 +162,7 @@ const OVERLAY_MATERIAL: [u8; 48] = {
     table[TERRAIN_MODEL_SOLID_OVERLAY as usize] = 13;
     table[TERRAIN_MODEL_CUTOUT_OVERLAY as usize] = 14;
     table[TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY as usize] = 15;
+    table[TERRAIN_MODEL_TRANSLUCENT_OVERLAY as usize] = 16;
     table
 };
 const _: () = assert!(
@@ -192,8 +198,7 @@ pub(in crate::gfx) fn material(layer: u32, oit: bool) -> usize {
             layer & 0xffff,
             WORLD_TEXT_OVERLAY | WORLD_TEXT_POLYGON_OFFSET_OVERLAY | TEXT_POLYGON_OFFSET_OVERLAY
         )
-        && !(FLUID_OVERLAY as usize..=TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY as usize)
-            .contains(&overlay)
+        && !is_native_terrain(layer)
     {
         return 9;
     }
@@ -426,10 +431,30 @@ impl EntityBatch {
                 }
             }
             // Native solid/cutout models are depth writing and keep their submission order.
-            for runs in &self.runs[13..] {
+            for runs in &self.runs[13..16] {
                 for &(first, count) in runs {
                     self.combined
                         .extend_from_slice(&entities[first * 4..(first + count) * 4]);
+                }
+            }
+            // Translucent terrain models sort far to near (`RenderTypes.TRANSLUCENT_MOVING_BLOCK`).
+            let count = counts[16];
+            if count == 1 {
+                let (first, _) = self.runs[16][0];
+                self.combined.extend_from_slice(&quads[first]);
+            } else if count > 1 {
+                self.sort_keys.clear();
+                self.sort_keys.reserve(count);
+                for &(first, len) in &self.runs[16] {
+                    for (offset, quad) in quads[first..first + len].iter().enumerate() {
+                        self.sort_keys
+                            .push((quad_distance_sq(quad), (first + offset) as u32));
+                    }
+                }
+                self.sort_keys
+                    .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                for &(_, q) in &self.sort_keys {
+                    self.combined.extend_from_slice(&quads[q as usize]);
                 }
             }
         }
@@ -876,7 +901,7 @@ mod tests {
             &quad(0, 12.0),
             true,
         );
-        assert_eq!(counts, [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 2, 1, 1]);
+        assert_eq!(counts, [1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 2, 1, 1, 0]);
         let xs: Vec<_> = batch.combined.iter().step_by(4).map(|v| v.pos[0]).collect();
         assert_eq!(
             xs,
@@ -885,6 +910,42 @@ mod tests {
         assert_eq!(
             batch.combined[16].layer,
             TERRAIN_MODEL_SOLID_OVERLAY | 279 << 16
+        );
+    }
+    #[test]
+    fn translucent_terrain_models_sort_far_to_near_after_opaque_terrain_models() {
+        let quad = |layer, x| {
+            [Vertex {
+                layer,
+                pos: [x, 0.0, 0.0],
+                ..geometry(1, false)[0]
+            }; 4]
+        };
+        let entities: Vec<_> = [
+            (TERRAIN_MODEL_TRANSLUCENT_OVERLAY | 12 << 16, 2.0),
+            (TERRAIN_MODEL_SOLID_OVERLAY, 1.0),
+            (TERRAIN_MODEL_TRANSLUCENT_OVERLAY | 34 << 16, 9.0),
+            (TERRAIN_MODEL_TRANSLUCENT_OVERLAY | 56 << 16, 5.0),
+        ]
+        .into_iter()
+        .flat_map(|(layer, x)| quad(layer, x))
+        .collect();
+        let mut batch = EntityBatch::default();
+        let counts = batch.update(&entities, &[], &[], &[], true);
+        assert_eq!(counts, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 3]);
+        let xs: Vec<_> = batch.combined.iter().step_by(4).map(|v| v.pos[0]).collect();
+        assert_eq!(xs, [1.0, 9.0, 5.0, 2.0]);
+        assert_eq!(
+            batch.combined[4].layer,
+            TERRAIN_MODEL_TRANSLUCENT_OVERLAY | 34 << 16
+        );
+        assert_eq!(
+            batch.combined[8].layer,
+            TERRAIN_MODEL_TRANSLUCENT_OVERLAY | 56 << 16
+        );
+        assert_eq!(
+            batch.combined[12].layer,
+            TERRAIN_MODEL_TRANSLUCENT_OVERLAY | 12 << 16
         );
     }
     #[test]
@@ -925,7 +986,7 @@ mod tests {
         let mut batch = EntityBatch::default();
         assert_eq!(
             batch.update(&entities, &additive, &quad(0, 9.0), &quad(0, 10.0), true),
-            [1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 1, 0, 0, 0]
+            [1, 1, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 1, 0, 0, 0, 0]
         );
         let positions: Vec<_> = batch.combined.iter().step_by(4).map(|v| v.pos[0]).collect();
         assert_eq!(
@@ -1016,6 +1077,7 @@ mod tests {
                 TERRAIN_MODEL_SOLID_OVERLAY => return 13,
                 TERRAIN_MODEL_CUTOUT_OVERLAY => return 14,
                 TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY => return 15,
+                TERRAIN_MODEL_TRANSLUCENT_OVERLAY => return 16,
                 FLUID_OVERLAY => return 10,
                 // Text has its own OIT stages, not the general entity program.
                 WORLD_TEXT_OVERLAY => return 11,
@@ -1103,12 +1165,12 @@ mod tests {
         let mut batch = EntityBatch::default();
         // Off: the tag changes nothing, the quads keep their place.
         let counts = batch.update(&entities, &[], &[], &[], false);
-        assert_eq!(counts, [4, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(counts, [4, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let xs: Vec<f32> = batch.combined.iter().step_by(4).map(|v| v.pos[0]).collect();
         assert_eq!(xs, [0.0, 1.0, 2.0, 4.0, 3.0]);
         // On: the tagged quads come last, in order.
         let counts = batch.update(&entities, &[], &[], &[], true);
-        assert_eq!(counts, [2, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(counts, [2, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
         let xs: Vec<f32> = batch.combined.iter().step_by(4).map(|v| v.pos[0]).collect();
         assert_eq!(xs, [0.0, 2.0, 3.0, 1.0, 4.0]);
     }

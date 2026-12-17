@@ -23,7 +23,8 @@
     let unit = select(vec3(0.0), n / len, len > 0.0);
     let q = trunc(clamp(unit, vec3(-1.0), vec3(1.0)) * 127.0);
     let sn = vec4(q / 127.0, 1.0);
-    let color = select(vec4(1.0), tint, flags.x != 0u);
+    let face_color = unpack4x8unorm(flags.z ^ 0xffffffffu);
+    let color = face_color * select(vec4(1.0), tint, flags.x != 0u);
     let sky = light & 0xffu;
     let block = max((light >> 8u) & 0xffu, flags.y * 16u);
     return entity_vertex(world, uv.xy, 0u, color, vec4<u32>(sky, block, 0u, 0u), sn);

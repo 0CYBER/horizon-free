@@ -6,8 +6,9 @@
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum TerrainMaterial {
-    /// Each quad's own: solid, `cutout` or `cutout_mipped` as its model's `render_type` names
-    /// it. A translucent quad, or a render type the game doesn't know, refuses the whole draw.
+    /// Each quad's own: solid, `cutout`, `cutout_mipped` or `translucent` (and solid quads
+    /// marked `force_translucent`) as its model's `render_type` names it. A render type the game
+    /// doesn't know refuses the whole draw.
     #[default]
     Model,
     /// Opaque, with no alpha test.
@@ -141,12 +142,12 @@ impl<'a> TerrainModelOptions<'a> {
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum TerrainModelError {
-    /// The handle is stale or not a resolved standalone model.
+    /// The handle is stale or not a resolved standalone or block-state model.
     Model(crate::ModelError),
-    /// A quad could not be drawn, so none was: under [`TerrainMaterial::Model`] a translucent
-    /// quad or an unknown render type; a sprite missing from the block sprites; a pose or UV
-    /// that is not finite, or a pose that flattens the model; a shrink ratio outside
-    /// `0.0..=1.0`; or a shift whose scale or offset is not finite, whose sprites are unknown,
-    /// or whose source sprite no face of the model uses.
+    /// A quad could not be drawn, so none was: under [`TerrainMaterial::Model`] an unknown
+    /// render type; a sprite missing from the block sprites; a pose or UV that is not finite, or
+    /// a pose that flattens the model; a shrink ratio outside `0.0..=1.0`; or a shift whose scale
+    /// or offset is not finite, whose sprites are unknown, or whose source sprite no face of the
+    /// model uses.
     Refused,
 }

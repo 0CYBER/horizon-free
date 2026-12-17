@@ -9,7 +9,8 @@ pub struct PreparedModelVertex {
     pub pos: [f32; 4],
     pub uv: [f32; 4],
     pub normal: [f32; 4],
-    /// x is 1 when the face takes the instance tint; y is the face emission level.
+    /// x is 1 when the face takes the instance tint; y is the face emission level;
+    /// z is the bitwise-inverted packed ABGR baked face colour (0 means opaque white).
     pub flags: [u32; 4],
 }
 

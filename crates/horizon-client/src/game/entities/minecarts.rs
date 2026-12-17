@@ -2355,6 +2355,12 @@ impl Game<'_> {
             }
         }
     }
+    /// `BlockTintSource.color(state)` with no level: each tinted face's default colour.
+    pub(super) fn default_block_tint(&self, state: BlockStateId, index: i32) -> Option<u32> {
+        let grass = self.pack.item_renderer.grass_color(0.5, 1.0) as u32;
+        self.pack.context.tables.default_tint(state, index, grass)
+    }
+
     /// Baked block-state faces with default block tints and terrain shade or diffuse lighting.
     pub(super) fn block_model_vertices(
         &self,
@@ -2365,10 +2371,7 @@ impl Game<'_> {
         diffuse: bool,
         out: &mut Vec<Vertex>,
     ) {
-        // BlockTintSource.color(state) with no level: each tinted face's default colour.
-        let grass = self.pack.item_renderer.grass_color(0.5, 1.0) as u32;
-        let tables = &self.pack.context.tables;
-        let tint = |index: i32| tables.default_tint(state, index, grass);
+        let tint = |index: i32| self.default_block_tint(state, index);
         self.tinted_block_model_vertices(state, seed, m, |_| light, diffuse, tint, out);
     }
     /// `block_model_vertices` with each face multiplied by `tint` of its
@@ -2692,13 +2695,19 @@ mod minecart_tnt_tests;
 #[path = "minecarts/furnace_fuel_tests.rs"]
 mod furnace_fuel_tests;
 
+/// Seed used when resolving a block state's weighted model alternatives without a world
+/// position (`BlockModelResolver.MODEL_SEED`).
+pub(super) const BLOCK_MODEL_SEED: i64 = 42;
+
 /// Local geometry with atlas coordinates resolved for both CPU and GPU consumers.
 #[derive(Clone, Copy)]
 pub(super) struct PreparedModelFace {
     positions: [[f32; 3]; 4],
     uv: [[f32; 2]; 4],
     pub(super) facing: horizon_assets::model::Direction,
+    pub(super) cull: Option<horizon_assets::model::Direction>,
     pub(super) tint_index: i32,
+    color: u32,
     light_emission: u8,
 }
 
@@ -2716,9 +2725,20 @@ impl PreparedModelFace {
                 ]
             }),
             facing: quad.facing,
+            cull: quad.cull,
             tint_index: quad.tint_index,
+            color: quad.color.map_or(u32::MAX, |value| {
+                horizon_client::hud_layout::abgr(value as u32)
+            }),
             light_emission: quad.light_emission,
         }
+    }
+
+    pub(super) fn is_hidden(&self, hidden_faces: u8) -> bool {
+        hidden_faces != 0
+            && self
+                .cull
+                .is_some_and(|dir| (hidden_faces & (1u8 << (dir as u8))) != 0)
     }
 
     pub(super) fn positions(&self) -> [[f32; 3]; 4] {
@@ -2742,7 +2762,7 @@ impl PreparedModelFace {
             flags: [
                 u32::from(self.tint_index >= 0),
                 u32::from(self.light_emission),
-                0,
+                self.color ^ u32::MAX,
                 0,
             ],
         }
@@ -2767,9 +2787,12 @@ pub(super) fn emit_model_faces(
             D::West | D::East => 153,
         };
         let mut color = if diffuse {
-            u32::MAX
+            quad.color
         } else {
-            0xFF00_0000 | shade << 16 | shade << 8 | shade
+            horizon_client::hud_layout::multiply(
+                quad.color,
+                0xFF00_0000 | shade << 16 | shade << 8 | shade,
+            )
         };
         if let Some(t) = tint(quad.tint_index) {
             color =
@@ -2808,9 +2831,9 @@ pub(super) fn emit_model_faces(
 }
 
 /// Vanilla multiplies tint, alpha included, only when `tintIndex != -1`.
-pub(in crate::game) fn scale_tint_alpha(
+pub(in crate::game) fn scale_tint_alpha<'a>(
     vertices: &mut [Vertex],
-    faces: &[PreparedModelFace],
+    faces: impl IntoIterator<Item = &'a PreparedModelFace>,
     tint: u32,
 ) {
     let alpha = tint >> 24;
@@ -2818,7 +2841,7 @@ pub(in crate::game) fn scale_tint_alpha(
         return;
     }
     let (quads, _) = vertices.as_chunks_mut::<4>();
-    for (face, quad) in faces.iter().zip(quads) {
+    for (face, quad) in faces.into_iter().zip(quads) {
         if face.tint_index < 0 {
             continue;
         }

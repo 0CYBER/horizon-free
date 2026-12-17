@@ -28,12 +28,27 @@ use horizon_world::registry::BlockStateId;
 use mod_api::prelude::*;
 use mod_api::{Identifier, ModelError, ModelPart, ModelRef};
 
-/// Atlas-resolved standalone geometry, indexed by model slot and resource generation.
+/// High bit of a `ModelRef` slot distinguishing a block-state model from a standalone slot.
+pub(super) const BLOCK_STATE_SLOT_BIT: u32 = 1 << 31;
+
+pub(super) fn block_state_from_slot(slot: u32) -> Option<BlockStateId> {
+    (slot & BLOCK_STATE_SLOT_BIT != 0).then_some(BlockStateId(slot & !BLOCK_STATE_SLOT_BIT))
+}
+
+struct CachedBlockStateModel {
+    faces: Vec<horizon_client::models::catalog::BakedFace>,
+    translucent: bool,
+    bounds: [[f32; 3]; 2],
+}
+
+/// Atlas-resolved standalone geometry and lazily cached block-state models, indexed by resource
+/// generation.
 pub(super) struct StandaloneGeometry {
     generation: u64,
     slots: Vec<Option<Vec<super::minecarts::PreparedModelFace>>>,
     translucent: Vec<bool>,
     bounds: Vec<[[f32; 3]; 2]>,
+    block_states: std::cell::RefCell<FxHashMap<BlockStateId, CachedBlockStateModel>>,
     fluid_looks: std::cell::RefCell<
         FxHashMap<mod_api::FluidKey, Option<super::native_fluid_render::ResolvedFluidLook>>,
     >,
@@ -48,10 +63,29 @@ pub(super) struct StandaloneGeometry {
     >,
 }
 
-/// Whether a resolved slot can take instances, and the local box used to cull copies.
+/// Metadata for a resolved model slot (standalone or block state) and its local culling box.
 pub(super) struct InstanceSlot {
     pub translucent: bool,
+    pub block_state: bool,
     pub bounds: [[f32; 3]; 2],
+}
+
+fn baked_face_bounds(faces: &[horizon_client::models::catalog::BakedFace]) -> [[f32; 3]; 2] {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for face in faces {
+        for pos in face.quad.positions {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(pos[axis]);
+                max[axis] = max[axis].max(pos[axis]);
+            }
+        }
+    }
+    if min[0].is_finite() {
+        [min, max]
+    } else {
+        [[0.0; 3], [0.0; 3]]
+    }
 }
 
 fn face_bounds(faces: &[super::minecarts::PreparedModelFace]) -> [[f32; 3]; 2] {
@@ -109,6 +143,7 @@ impl StandaloneGeometry {
             slots,
             translucent,
             bounds,
+            block_states: std::cell::RefCell::new(FxHashMap::default()),
             fluid_looks: std::cell::RefCell::new(FxHashMap::default()),
             published_fluid_looks: horizon_client::mod_content::fluid_looks_snapshot(),
             fluid_box_visuals: std::cell::RefCell::new(Vec::new()),
@@ -159,11 +194,31 @@ impl StandaloneGeometry {
     }
 
     pub(super) fn instance_slot(&self, slot: u32) -> Option<InstanceSlot> {
+        if let Some(state) = block_state_from_slot(slot) {
+            let cache = self.block_states.borrow();
+            let cached = cache.get(&state)?;
+            return Some(InstanceSlot {
+                translucent: cached.translucent,
+                block_state: true,
+                bounds: cached.bounds,
+            });
+        }
         let index = slot as usize;
         self.slots.get(index)?.is_some().then_some(InstanceSlot {
             translucent: self.translucent[index],
+            block_state: false,
             bounds: self.bounds[index],
         })
+    }
+
+    pub(super) fn with_block_state_faces<R>(
+        &self,
+        state: BlockStateId,
+        f: impl FnOnce(&[horizon_client::models::catalog::BakedFace]) -> R,
+    ) -> Option<R> {
+        let cache = self.block_states.borrow();
+        let cached = cache.get(&state)?;
+        Some(f(&cached.faces))
     }
 
     pub(super) fn faces(&self, slot: u32) -> Option<&[super::minecarts::PreparedModelFace]> {
@@ -1500,7 +1555,14 @@ impl Game<'_> {
         };
         let pose = draw.pose();
         let start = draw.vertices.len();
-        self.block_model_vertices(id, 42, pose, draw.light, true, &mut draw.vertices);
+        self.block_model_vertices(
+            id,
+            super::minecarts::BLOCK_MODEL_SEED,
+            pose,
+            draw.light,
+            true,
+            &mut draw.vertices,
+        );
         if state
             .name
             .strip_prefix("minecraft:")
@@ -1565,6 +1627,94 @@ impl Game<'_> {
         self.pack.render.model(id)
     }
 
+    /// Resolve a block state as one drawable `ModelRef` (seed 42, default tints baked into the
+    /// faces). Cached per resource generation so repeated draws avoid re-collecting faces.
+    pub(super) fn native_block_state_model(
+        &self,
+        state: BlockStateId,
+    ) -> Result<ModelRef, ModelError> {
+        if state.0 >= BLOCK_STATE_SLOT_BIT {
+            return Err(ModelError::UnknownModel);
+        }
+        self.ensure_block_state_model(state)
+            .ok_or(ModelError::UnknownModel)?;
+        Ok(mod_api::__private::built::model_ref(
+            self.standalone_geometry.generation(),
+            BLOCK_STATE_SLOT_BIT | state.0,
+        ))
+    }
+
+    /// Populate and return the slot metadata for a block state model if the state is bound.
+    pub(super) fn ensure_block_state_model(&self, state: BlockStateId) -> Option<InstanceSlot> {
+        let mut cache = self.standalone_geometry.block_states.borrow_mut();
+        if let Some(cached) = cache.get(&state) {
+            return Some(InstanceSlot {
+                translucent: cached.translucent,
+                block_state: true,
+                bounds: cached.bounds,
+            });
+        }
+        let models = self
+            .pack
+            .render
+            .model_catalog
+            .collect_seeded(state, super::minecarts::BLOCK_MODEL_SEED)
+            .ok()?;
+        let mut faces = Vec::new();
+        for (_, model) in models {
+            for face in &model.faces {
+                let mut quad = face.quad.clone();
+                if quad.tint_index >= 0
+                    && let Some(rgb) = self.default_block_tint(state, quad.tint_index)
+                {
+                    let base = quad.color.map_or(u32::MAX, |v| v as u32);
+                    let r = ((base >> 16) & 0xff) * ((rgb >> 16) & 0xff) / 255;
+                    let g = ((base >> 8) & 0xff) * ((rgb >> 8) & 0xff) / 255;
+                    let b = (base & 0xff) * (rgb & 0xff) / 255;
+                    let a = (base >> 24) & 0xff;
+                    quad.color = Some(((a << 24) | (r << 16) | (g << 8) | b) as i32);
+                }
+                faces.push(horizon_client::models::catalog::BakedFace::new(
+                    quad,
+                    face.layer,
+                    face.opaque,
+                    face.translucent,
+                    face.fusion,
+                ));
+            }
+        }
+        let translucent = faces.iter().any(|face| {
+            face.translucent
+                || face.quad.material.force_translucent
+                || matches!(
+                    face.quad.render_type,
+                    Some(horizon_assets::bake::RenderType::Translucent)
+                )
+        });
+        let bounds = baked_face_bounds(&faces);
+        cache.insert(
+            state,
+            CachedBlockStateModel {
+                faces,
+                translucent,
+                bounds,
+            },
+        );
+        Some(InstanceSlot {
+            translucent,
+            block_state: true,
+            bounds,
+        })
+    }
+
+    /// Resolve a `ModelRef` slot (standalone or block state) to its `InstanceSlot`.
+    pub(super) fn resolve_instance_slot(&self, slot: u32) -> Option<InstanceSlot> {
+        if let Some(state) = block_state_from_slot(slot) {
+            return self.ensure_block_state_model(state);
+        }
+        self.standalone_geometry.instance_slot(slot)
+    }
+
     /// Draws the resolved standalone model under `draw`'s pose: unturned, from
     /// the block's lower north-west corner, lit by `draw.light`. Faces with a tint
     /// index are multiplied by `tint` (`0xAARRGGBB`, the same as `WorldQuad::color`;
@@ -1580,6 +1730,22 @@ impl Game<'_> {
         let fields = model.fields();
         if fields.generation != self.standalone_geometry.generation() {
             return Err(ModelError::StaleModel);
+        }
+        if let Some(state) = block_state_from_slot(fields.slot) {
+            self.ensure_block_state_model(state)
+                .ok_or(ModelError::UnknownModel)?;
+            let start = draw.vertices.len();
+            self.block_model_vertices(
+                state,
+                super::minecarts::BLOCK_MODEL_SEED,
+                draw.pose(),
+                draw.light,
+                true,
+                &mut draw.vertices,
+            );
+            draw.glint_from(start);
+            draw.unlit_from(start);
+            return Ok(());
         }
         let faces = self
             .standalone_geometry
@@ -2085,6 +2251,7 @@ mod tests {
         quad.light_emission = 12;
         let tinted = PreparedModelFace::new(&quad, sprite());
         quad.tint_index = -1;
+        quad.color = Some(0xFF80_4020u32 as i32);
         let plain = PreparedModelFace::new(&quad, sprite());
         let pose = Mat4::from_scale_rotation_translation(
             Vec3::new(2.0, 3.0, 4.0),
@@ -2113,7 +2280,7 @@ mod tests {
             assert_eq!(v.uv, uvs[i % 4]);
             assert_eq!(v.normal, [-127, 0, 0, 127]);
             assert_eq!(v.light, 0xC030);
-            assert_eq!(v.color, if i < 4 { 0xFF563412 } else { u32::MAX });
+            assert_eq!(v.color, if i < 4 { 0xFF563412 } else { 0xFF20_4080 });
         }
         assert_eq!(out.len(), 8);
     }
@@ -4016,7 +4183,11 @@ mod tests {
         impl BlockPart for Rotor {}
         #[mod_api::horizon_part]
         impl BlockEntityPart for Rotor {
-            fn block_entity_submit(&self, _: &dyn ClientHost, event: &mut BlockEntitySubmitEvent<'_>) {
+            fn block_entity_submit(
+                &self,
+                _: &dyn ClientHost,
+                event: &mut BlockEntitySubmitEvent<'_>,
+            ) {
                 SUBMITS.lock().unwrap().push(event.pos);
                 let draw = &mut *event.draw;
                 assert!(draw.quad(
@@ -4061,7 +4232,11 @@ mod tests {
         ) {
             return;
         }
-        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("draw_skip_machine", Box::new(Machine))].into();
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "draw_skip_machine",
+            Box::new(Machine),
+        )]
+        .into();
         mod_platform::__private::install(mods.clone());
         crate::game::api_values::install_parts(&mods).unwrap();
         let base = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
@@ -4115,5 +4290,36 @@ mod tests {
                 assert_eq!(BOUNDS.lock().unwrap().len(), 1);
             },
         );
+    }
+
+    #[test]
+    fn prepared_model_gpu_vertex_encodes_baked_face_color() {
+        use super::super::minecarts::PreparedModelFace;
+        let mut quad = bake_flat_face(
+            [0.0; 3],
+            [16.0; 3],
+            [0.0, 0.0, 16.0, 16.0],
+            Direction::South,
+            Material {
+                sprite: String::new(),
+                force_translucent: false,
+            },
+            -1,
+        )
+        .unwrap();
+        let white = PreparedModelFace::new(&quad, sprite()).gpu_vertex(0);
+        assert_eq!(white.flags[2], 0);
+        assert_eq!(white.flags[2] ^ u32::MAX, u32::MAX);
+
+        quad.color = Some(0xFF80_4020u32 as i32);
+        let tinted = PreparedModelFace::new(&quad, sprite()).gpu_vertex(0);
+        assert_eq!(
+            tinted.flags[2] ^ u32::MAX,
+            horizon_client::hud_layout::abgr(0xFF80_4020)
+        );
+
+        quad.color = Some(0);
+        let zero = PreparedModelFace::new(&quad, sprite()).gpu_vertex(0);
+        assert_eq!(zero.flags[2] ^ u32::MAX, 0);
     }
 }

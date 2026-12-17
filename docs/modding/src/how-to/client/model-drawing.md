@@ -1,10 +1,15 @@
 # Drawing resolved models
 
 Register standalone models during `standalone_models`, then resolve their `ModelRef`
-through `RenderAssets::model` after resources are published. World render hooks receive
+through `RenderAssets::model` after resources are published, or resolve any block state
+directly with `RenderAssets::block_state_model(BlockStateId)` (weighted alternatives at seed
+42, with default block tints baked into the faces). World render hooks receive
 `WorldDrawContext`: submit transient copies with `draw_model_instances`, or retain
-copies in a group. GUI scenes, mobs and kept/spinning renderers use their
-CPU routes; groups are a world-drawing facility, not another renderer.
+copies in a group. Each `ModelInstance` supports an `0xAARRGGBB` `color` multiplier across
+every face (`with_color`, alpha below `0xFF` draws translucent) and a `hidden_faces` bitmask
+(`with_hidden_faces`, bits `0..=5` in down, up, north, south, west, east order). GUI scenes,
+mobs and kept/spinning renderers use their CPU routes; groups are a world-drawing facility,
+not another renderer.
 
 ## Bake-time standalone forms
 
@@ -105,12 +110,12 @@ let options = TerrainModelOptions::default()
 draw.terrain_model(self.belt, options)?;
 ```
 
-- Faces sample the animated block sprites, cull back faces and write colour and depth like
-  opaque terrain. Light is the draw's own, raised by each quad's emission.
-- `material`: `Model` keeps each quad's `render_type` (solid, `cutout`, `cutout_mipped`), and
-  a translucent quad refuses the draw. `Solid`, `Cutout` (alpha under 0.1 discarded) and
-  `CutoutMipped` (under 0.5) choose one material for all quads; all three sample the block
-  atlas with mipmaps enabled (linear minification, nearest magnification).
+- Faces sample the animated block sprites, cull back faces and write colour and depth (opaque
+  or sorted translucent). Light is the draw's own, raised by each quad's emission.
+- `material`: `Model` keeps each quad's `render_type` (solid, `cutout`, `cutout_mipped` or
+  `translucent`, plus `force_translucent` quads in the translucent moving-block material).
+  `Solid`, `Cutout` (alpha under 0.1 discarded) and `CutoutMipped` (under 0.5)
+  choose one material for all quads. All use the mipmapped moving-block sampler.
 - `shade`: `Model` follows each quad's `shade` flag, `Off` turns directional shading off, and
   `Entity` shades every quad by the level's entity light directions. Full-bright light never
   turns shading off.
@@ -118,15 +123,19 @@ draw.terrain_model(self.belt, options)?;
   `uv_shrink_ratio` (`0.0..=1.0`, default `0.0`) pulls UVs towards each face's centre first,
   for a model baked with an older `FaceBakery`'s atlas shrink. The engine never guesses it.
 - `tint` (`0xRRGGBB`) multiplies only quads with a tint index.
+- `draw.terrain_model_colored(model, options, color)` multiplies every quad by
+  `color` (`0xAARRGGBB`) after baked colour and `tint`,
+  alpha included. An alpha below `0xFF` draws the model in the sorted translucent moving-block
+  material (alpha cutout 0.1, alpha blending, depth writes, min LINEAR / mag NEAREST mipmapped).
 - A stale handle returns `TerrainModelError::Model(ModelError)`. If any quad can't be drawn, the result is
-  `TerrainModelError::Refused` and nothing is drawn. That covers a translucent quad under
+  `TerrainModelError::Refused` and nothing is drawn. That covers an unknown render type under
   `Model`, a missing sprite, a pose that flattens the model, a ratio out of range, and a shift
   whose numbers aren't finite, whose sprites are unknown or whose source sprite no face uses.
 
 ## Persistent groups
 
-- `host.create_group(model, capacity)` reserves up to 16,384 copies of a solid model.
-  Initial drawn length is zero. Translucent models are refused.
+- `host.create_group(model, capacity)` reserves up to 16,384 copies of a resolved standalone
+  or block-state model (opaque or translucent). Initial drawn length is zero.
 - `group.write(host, first, copies)` atomically overwrites a range and extends drawn
   length if needed. Unwritten slots start as white, full-bright identity copies at
   world origin. Invalid coordinates or light, or a range beyond capacity, change nothing.

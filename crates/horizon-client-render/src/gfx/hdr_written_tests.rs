@@ -949,8 +949,19 @@ fn native_model_and_fluid_store_linear_light_and_keep_coverage() {
     };
     let mut draw = Draw::new(&device, &queue, true, &globals, 180);
     draw.raw = true;
-    for (entry, coverage) in [("fs_native_model", 1.0), ("fs_native_fluid", 180.0 / 255.0)] {
+    for (entry, extra, coverage) in [
+        ("fs_native_model", None, 1.0),
+        (
+            "fs_native_model",
+            Some(("NATIVE_MODEL_TRANSLUCENT", 1.0)),
+            180.0 / 255.0,
+        ),
+        ("fs_native_fluid", None, 180.0 / 255.0),
+    ] {
         draw.constants.clear();
+        if let Some(constant) = extra {
+            draw.constants.push(constant);
+        }
         let gamma = draw.render(true, entry, 0, 0, [0.0; 4]);
         draw.constants.push(("FRAME_LINEAR", 1.0));
         let linear = draw.render(true, entry, 0, 0, [0.0; 4]);
