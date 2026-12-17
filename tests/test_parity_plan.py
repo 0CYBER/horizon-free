@@ -130,17 +130,20 @@ class PlanTests(unittest.TestCase):
     def test_the_selection_is_parity_pys_listed_names_and_what_it_left_out(self):
         output = "3 files changed: 2 harnesses depend on them, 2 without a pass for their current inputs.\n" \
                  "skipped on mini (darwin): save_roundtrip: needs vscreen\n" \
-                 "not selected (runs when named, and nightly): lan: slow: 20 min\nfood\nlight\n2 of 9 harnesses would run\n"
+                 "not selected (runs when named, and nightly): lan: slow: 20 min\n" \
+                 "not selected (deep tier: runs with --deep, when named, and nightly): deep_tick\n" \
+                 "food\nlight\n2 of 9 harnesses would run\n"
         with mock.patch.object(parity_plan.subprocess, "run",
                                return_value=SimpleNamespace(returncode=0, stdout=output, stderr="")) as run, \
                 mock.patch.object(parity, "harnesses", return_value={"food": 1, "light": 2, "lan": 3}):
             self.assertEqual(parity_plan.selection(["--changed", "origin/main"]),
                              (["food", "light"], {"save_roundtrip": "skipped on mini (darwin): needs vscreen",
-                                                  "lan": "named only: slow: 20 min"}))
+                                                  "lan": "named only: slow: 20 min",
+                                                  "deep_tick": "deep tier: runs with --deep, when named, and nightly"}))
         self.assertEqual(run.call_args.args[0][-3:], ["--changed", "origin/main", "--list"])
 
     def test_the_left_out_lines_are_parity_pys_own(self):
-        found = {name: Path(f"test_{name}_parity.py") for name in ("food", "save_roundtrip", "lan")}
+        found = {name: Path(f"test_{name}_parity.py") for name in ("food", "save_roundtrip", "lan", "deep_tick")}
         config = {"linux_only": {"save_roundtrip": "needs vscreen"},
                   "named_only": {"lan": "slow: 20 min"}}
         output = io.StringIO()
@@ -153,6 +156,7 @@ class PlanTests(unittest.TestCase):
                 mock.patch.object(parity, "exit_on_termination"), \
                 mock.patch.object(parity, "HOST", "mini"), \
                 mock.patch.object(parity.sys, "platform", "darwin"), \
+                mock.patch.object(parity, "TIERS", {"deep_tick": "deep"}), \
                 mock.patch.object(parity.sys, "argv", ["parity", "--list"]), \
                 contextlib.redirect_stdout(output):
             code = parity.main()
@@ -161,7 +165,8 @@ class PlanTests(unittest.TestCase):
                 mock.patch.object(parity, "harnesses", return_value=found):
             self.assertEqual(parity_plan.selection([]), (
                 ["food"], {"save_roundtrip": "skipped on mini (darwin): needs vscreen",
-                           "lan": "named only: slow: 20 min"}))
+                           "lan": "named only: slow: 20 min",
+                           "deep_tick": "deep tier: runs with --deep, when named, and nightly"}))
 
 
 class MainTests(unittest.TestCase):

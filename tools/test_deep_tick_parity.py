@@ -3,10 +3,11 @@
 
 The per-pull-request harnesses check one activation in a synthetic world. This
 one keeps the same vanilla oracle ticking for hundreds of game ticks on
-circuits that feed back into themselves, and compares a state digest every
-window: changed blocks, pending block and fluid scheduled ticks, level events
-and the RNG fingerprint. A Horizon panic ends its probe and fails the harness,
-and so does any state the vanilla side does not reach.
+circuits that feed back into themselves, and compares the changed blocks every
+window. The digest after the last window adds the pending block and fluid
+scheduled ticks, the block and level events and the RNG fingerprint. A Horizon
+panic ends its probe and fails the harness, and so does any state the vanilla
+side does not reach.
 
 Cases: water falling down a staircase into a torch and a lava pool, a piston
 pushing a sand column up and down, a redstone torch burning out under a long
@@ -61,11 +62,11 @@ def staircase(facts):
     for i in range(8):
         for y in range(0, 7 - i + 1):
             cells.append([i, y, 0, stone])
-    cells.append([0, 8, 0, water])
     cells.append([7, 1, 1, lava])
     cells.append([8, 0, 0, torch])
     cells.append([8, -1, 0, stone])
-    yield run(cells, ticks(240))
+    # Loaded cells schedule nothing: placing the source starts the first fluid tick.
+    yield run(cells, [{'op': 'set', 'pos': [0, 8, 0], 'state': water, 'flags': 3}, *ticks(240)])
 
 
 def piston_column(facts):
@@ -116,8 +117,11 @@ def lava_meets_water(facts):
     for x in range(-3, 4):
         for z in range(-2, 3):
             cells.append([x, -1, z, stone])
-    cells += [[-2, 0, 0, lava], [2, 0, 0, water], [0, 0, 0, stone]]
-    ops = [*ticks(20, 5), {'op': 'set', 'pos': [0, 0, 0], 'state': air, 'flags': 3}, *ticks(180)]
+    cells.append([0, 0, 0, stone])
+    # Loaded cells schedule nothing: place each source so its fluid starts ticking.
+    ops = [{'op': 'set', 'pos': [-2, 0, 0], 'state': lava, 'flags': 3},
+           {'op': 'set', 'pos': [2, 0, 0], 'state': water, 'flags': 3},
+           *ticks(20, 5), {'op': 'set', 'pos': [0, 0, 0], 'state': air, 'flags': 3}, *ticks(180)]
     yield run(cells, ops, seed=13)
 
 
