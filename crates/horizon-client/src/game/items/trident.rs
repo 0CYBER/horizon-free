@@ -622,14 +622,45 @@ impl Game<'_> {
         self.native_trident_sizes();
         let catchers = self.trident_catchers();
         let ticking = self.entity_ticking_area();
+        let mut round = self.native_tick_round();
         let mut targets = self.projectile_targets();
         targets.extend(self.lan_projectile_targets());
-        let mut i = 0;
-        while i < self.tridents.len() {
+        let ids: Vec<u32> = self.tridents.iter().map(|t| t.id).collect();
+        let mut hint = 0;
+        for id in ids {
+            let Some(i) = (if self.tridents.get(hint).is_some_and(|t| t.id == id) {
+                Some(hint)
+            } else {
+                self.tridents.iter().position(|t| t.id == id)
+            }) else {
+                continue;
+            };
+            hint = i + 1;
             let at = self.tridents[i].position;
             if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
                 self.tridents[i].previous = at;
-                i += 1;
+                continue;
+            }
+            if !self.native_tick_pre_one(&mut round, id, "minecraft:trident") {
+                continue;
+            }
+            // The hook had `&mut self`: find the trident again by id.
+            let Some(i) = (if self.tridents.get(i).is_some_and(|t| t.id == id) {
+                Some(i)
+            } else {
+                self.tridents.iter().position(|t| t.id == id)
+            }) else {
+                continue;
+            };
+            hint = i + 1;
+            // A Pre hook may have discarded this trident: removal is only
+            // queued, so it is still listed. Skip its tick body and Post
+            // and leave it for the sweep.
+            if self
+                .persist
+                .removals
+                .contains(&super::commands::Target::Trident(id))
+            {
                 continue;
             }
             let mut t = self.tridents.remove(i);
@@ -1268,9 +1299,11 @@ impl Game<'_> {
                 }
             }
             let (id, from, to) = (t.id, t.previous, t.position);
-            self.tridents.insert(i, t);
+            let insert_at = i.min(self.tridents.len());
+            self.tridents.insert(insert_at, t);
+            hint = insert_at + 1;
             self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
-            i += 1;
+            self.native_tick_post_one(&round, id, "minecraft:trident");
         }
     }
     /// ThrownTridentRenderer.

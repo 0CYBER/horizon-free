@@ -418,12 +418,43 @@ impl Game<'_> {
         self.native_painting_sizes();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
-        let mut i = 0;
-        while i < self.paintings.len() {
+        let mut round = self.native_tick_round();
+        let ids: Vec<u32> = self.paintings.iter().map(|p| p.id).collect();
+        let mut hint = 0;
+        for id in ids {
+            let Some(i) = (if self.paintings.get(hint).is_some_and(|p| p.id == id) {
+                Some(hint)
+            } else {
+                self.paintings.iter().position(|p| p.id == id)
+            }) else {
+                continue;
+            };
+            hint = i + 1;
             let (lo, hi) = self.paintings[i].bounds();
             let centre = [0, 2].map(|k| ((lo[k] + hi[k]) / 2.0).floor() as i32);
             if !ticking(centre[0], centre[1]) {
-                i += 1;
+                continue;
+            }
+            if !self.native_tick_pre_one(&mut round, id, "minecraft:painting") {
+                continue;
+            }
+            // The hook had `&mut self`: find the painting again by id.
+            let Some(i) = (if self.paintings.get(i).is_some_and(|p| p.id == id) {
+                Some(i)
+            } else {
+                self.paintings.iter().position(|p| p.id == id)
+            }) else {
+                continue;
+            };
+            hint = i + 1;
+            // A Pre hook may have discarded this painting: removal is only
+            // queued, so it is still listed. Skip its tick body and Post
+            // and leave it for the sweep.
+            if self
+                .persist
+                .removals
+                .contains(&super::commands::Target::Painting(id))
+            {
                 continue;
             }
             self.paintings[i].check_interval += 1;
@@ -434,7 +465,11 @@ impl Game<'_> {
                     continue;
                 }
             }
-            i += 1;
+            if self.paintings.get(i).is_some_and(|p| p.id == id)
+                || self.paintings.iter().any(|p| p.id == id)
+            {
+                self.native_tick_post_one(&round, id, "minecraft:painting");
+            }
         }
     }
     /// PaintingRenderer: the variant on the front, the back texture behind and

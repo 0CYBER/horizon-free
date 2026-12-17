@@ -1046,12 +1046,8 @@ impl Game<'_> {
         let sweep = self.sweep_before_hit("minecraft:armor_stand", crit);
         let hurt = self.hit_armor_stand(i, |g, area, id| {
             let knockback = if admitted {
-                g.extra_knockback(
-                    "minecraft:armor_stand",
-                    Some([at.x, at.y, at.z]),
-                    scale,
-                )
-                .0
+                g.extra_knockback("minecraft:armor_stand", Some([at.x, at.y, at.z]), scale)
+                    .0
             } else {
                 0.0
             };
@@ -1295,6 +1291,7 @@ impl Game<'_> {
         self.build_stand_gravity_maps();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
+        let mut round = self.native_tick_round();
         // `EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS`: a datapack can add the
         // stand's type, and tag reloads apply to stands already placed.
         let powder_snow_walkable = self
@@ -1310,11 +1307,21 @@ impl Game<'_> {
             moved: Vec::new(),
             powder_snow_walkable,
         };
-        for i in 0..self.armor_stands.len() {
+        let ids: Vec<u32> = self.armor_stands.iter().map(|a| a.id).collect();
+        let mut hint = 0;
+        for id in ids {
+            let Some(i) = (if self.armor_stands.get(hint).is_some_and(|a| a.id == id) {
+                Some(hint)
+            } else {
+                self.armor_stands.iter().position(|a| a.id == id)
+            }) else {
+                continue;
+            };
+            hint = i + 1;
             if !take(&self.armor_stands[i]) {
                 continue;
             }
-            self.tick_one_armor_stand(i, &mut pass, &ticking)?;
+            self.tick_one_armor_stand(i, &mut pass, &ticking, &mut round)?;
         }
         // By id: a damage listener run for an earlier death may have removed a stand.
         for (id, damage_type) in pass.dead {
@@ -1392,6 +1399,7 @@ impl Game<'_> {
         i: usize,
         pass: &mut StandTickPass,
         ticking: &impl Fn(i32, i32) -> bool,
+        round: &mut crate::game::native_ticks::TickRound,
     ) -> Result<()> {
         // Written only if it changes: a `&mut` is a touch (sync_dirty), and
         // assigning before the skip paths below would rebuild every resting
@@ -1409,6 +1417,37 @@ impl Game<'_> {
                 self.armor_stands[i].previous = at;
                 self.armor_stands[i].previous_yaw = self.armor_stands[i].yaw;
             }
+            return Ok(());
+        }
+        let id = self.armor_stands[i].id;
+        let ticks = self.native_tick_pre_one(round, id, "minecraft:armor_stand");
+        // The Pre hook had `&mut self` and may have added or moved an
+        // obstacle: the pass's grid and rest answer predate it, so drop
+        // both and let this stand rebuild them. No listener, no callback,
+        // no drop: the pass keeps sharing its grid.
+        if round.listening() {
+            pass.obstacles = None;
+            pass.obstacle_free = None;
+        }
+        if !ticks {
+            return Ok(());
+        }
+        // The hook had `&mut self`: find the stand again by id.
+        let Some(i) = (if self.armor_stands.get(i).is_some_and(|a| a.id == id) {
+            Some(i)
+        } else {
+            self.armor_stands.iter().position(|a| a.id == id)
+        }) else {
+            return Ok(());
+        };
+        // A Pre hook may have discarded this stand: removal is only
+        // queued, so it is still listed. A discard promises no loot,
+        // so skip its tick body and Post and leave it for the sweep.
+        if self
+            .persist
+            .removals
+            .contains(&super::commands::Target::Stand(id))
+        {
             return Ok(());
         }
         if self.armor_stands[i].first_tick {
@@ -1503,6 +1542,13 @@ impl Game<'_> {
             let a = &self.armor_stands[i];
             let (id, at) = (a.id, a.position);
             self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
+            self.native_tick_post_one(round, id, "minecraft:armor_stand");
+            // The Post hook had `&mut self` and may have added or moved an
+            // obstacle: the next stand must not reuse the stale grid.
+            if round.listening() {
+                pass.obstacles = None;
+                pass.obstacle_free = None;
+            }
             return Ok(());
         }
         let dead_before = pass.dead.len();
@@ -1524,8 +1570,7 @@ impl Game<'_> {
         let (water_height, lava_height) =
             a.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context);
         let in_water = water_height > 0.0;
-        let medium =
-            horizon_client::entities::StandMedium::from_heights(water_height, lava_height);
+        let medium = horizon_client::entities::StandMedium::from_heights(water_height, lava_height);
         // Entity.collide asks for the entities meeting the box stretched
         // by this tick's movement (the fluid push is already in it).
         pass.nearby.clear();
@@ -1598,9 +1643,7 @@ impl Game<'_> {
         ) {
             // LivingEntity.aiStep: `travel` first, then the blocks' push.
             a.tick_settle(medium, step);
-            a.push_by_bubble_column_over(world, registry, facts, collision, |pos| {
-                tops.push(pos)
-            });
+            a.push_by_bubble_column_over(world, registry, facts, collision, |pos| tops.push(pos));
         }
         let section_step = (a.id, a.previous, a.position);
         loud |= !tops.is_empty();
@@ -1613,8 +1656,7 @@ impl Game<'_> {
             a.enchantment_fall_distance = 0.0;
         } else {
             // Entity.checkFallDamage narrows each movement before adding to the double.
-            a.enchantment_fall_distance +=
-                f64::from((a.previous.y - a.position.y).max(0.0) as f32);
+            a.enchantment_fall_distance += f64::from((a.previous.y - a.position.y).max(0.0) as f32);
         }
         let landed = a.on_ground && a.enchantment_fall_distance > 0.0;
         if a.on_ground {
@@ -1721,6 +1763,18 @@ impl Game<'_> {
         }
         let (id, from, to) = section_step;
         self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
+        if pass.dead.len() == dead_before
+            && (self.armor_stands.get(i).is_some_and(|a| a.id == id)
+                || self.armor_stands.iter().any(|a| a.id == id))
+        {
+            self.native_tick_post_one(round, id, "minecraft:armor_stand");
+            // The Post hook had `&mut self` and may have added or moved an
+            // obstacle: the next stand must not reuse the stale grid.
+            if round.listening() {
+                pass.obstacles = None;
+                pass.obstacle_free = None;
+            }
+        }
         Ok(())
     }
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's
@@ -4586,9 +4640,7 @@ mod stand_shulker_join_order_tests {
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.build_registries();
         game.set_allow_commands(true);
-        game.player = Some(
-            PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap(),
-        );
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(14.5, 200.0, 14.5)).unwrap());
         game.block_ticks
             .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
             .unwrap();
@@ -4599,8 +4651,7 @@ mod stand_shulker_join_order_tests {
         // The stand joins after it, falling toward the floor with its head
         // in the swept lid box (the shell's bottom face is at y 202, the
         // stand's top just above it).
-        assert!(game
-            .run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
+        assert!(game.run_command("summon minecraft:shulker 8.5 202.0 8.5 {AttachFace:1b,NoAI:1b}"));
         assert!(game.run_command(
             "summon minecraft:armor_stand 8.5 200.03 8.5 {Health:20f,Motion:[0.0d,-0.026d,0.0d]}"
         ));
