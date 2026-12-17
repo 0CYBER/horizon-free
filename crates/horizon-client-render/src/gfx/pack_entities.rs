@@ -485,13 +485,14 @@ impl PackEntities {
             // A native fluid carries sprite-array UVs, not shared-atlas UVs.
             // Keep it in its own material even when a shader pack draws the
             // model in the same block-entity run. Do not corrupt either UV space.
-            let whole: &[Vertex] = if whole
-                .chunks(4)
-                .any(|q| super::is_native_terrain(q[0].layer))
-            {
+            let whole: &[Vertex] = if whole.chunks(4).any(|q| {
+                super::is_native_terrain(q[0].layer) || super::is_dynamic_overlay(q[0].layer)
+            }) {
                 without_fluids.clear();
                 for quad in whole.chunks(4) {
-                    if super::is_native_terrain(quad[0].layer) {
+                    if super::is_native_terrain(quad[0].layer)
+                        || super::is_dynamic_overlay(quad[0].layer)
+                    {
                         if !span.hidden {
                             rest.extend_from_slice(quad);
                         }
@@ -742,9 +743,20 @@ pub(super) fn quad_indices(device: &wgpu::Device, quads: u32) -> wgpu::Buffer {
 /// celestial body, cloud, beam, End portal, crack or energy swirl (overlay codes Horizon's entity
 /// shader draws in its own way; entity.wgsl).
 fn plain(run: &[Vertex]) -> bool {
-    run.iter()
-        .step_by(4)
-        .all(|v| !matches!(v.layer & 0xffff, 2 | 4 | 6 | 9 | 10 | 11 | 12 | 34))
+    run.iter().step_by(4).all(|v| {
+        !matches!(
+            v.layer & 0xffff,
+            2 | 4
+                | 6
+                | 9
+                | 10
+                | 11
+                | 12
+                | 34
+                | super::entity_batch::DYNAMIC_OPAQUE_OVERLAY
+                | super::entity_batch::DYNAMIC_TRANSLUCENT_OVERLAY
+        )
+    })
 }
 
 /// What part of a block entity's run goes to which program (`prepare`).

@@ -1,0 +1,17 @@
+ids = [
+    "core:wire",
+    "call:ClientHost::create_dynamic_texture",
+    "call:ClientHost::update_dynamic_texture",
+    "call:ClientHost::free_dynamic_texture",
+    "call:ClientHost::dynamic_texture_budget",
+    "type:DynamicTextureError",
+    "type:DynamicTextureError.OutOfBounds",
+    "type:RenderTypeRef",
+    "method:prelude::ClientRenderClientHost::update_dynamic_texture_region",
+    "method:RenderAssets::entity_solid",
+    "method:RenderAssets::entity_cutout",
+    "method:RenderAssets::entity_translucent",
+    "method:BlockEntityDrawContext::textured_quad",
+]
+why = "Dynamic textures now own standalone GPU textures with sub-region updates (`update_dynamic_texture_region`, `DynamicTextureError::OutOfBounds`) and no atlas slot budget, surviving resource reloads until released. Entity and block-entity draws can sample live dynamic textures via memoized `RenderTypeRef` handles from `RenderAssets::entity_solid`, `entity_cutout` and `entity_translucent` passed to `BlockEntityDrawContext::textured_quad`. Adding `DynamicTextureError::OutOfBounds` and `Wire` for `RenderTypeRef` updates `core:wire` and the `DynamicTextureError` wire layout."
+migrate = "Rebuild wasm mods against this SDK for the updated wire layout; existing Rust call sites remain source-compatible."

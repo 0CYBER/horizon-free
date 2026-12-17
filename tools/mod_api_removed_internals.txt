@@ -404,6 +404,14 @@ horizon_client::game::campfire_douse::Game<'_>::modified_campfire  #22649
 horizon_client::game::native_components::ITEM_ENVIRONMENT_DAMAGE  kind=const  #23774
 horizon_client::game::native_feature_types::BIOME_WARNED  #22396
 horizon_client::game::native_merchant_refs::registry_index  #19382
+# Standalone textures replace the HUD atlas page and its slot allocator.
+horizon_client_render::hud::dynamic_textures::Cuts  #19396
+horizon_client_render::hud::dynamic_textures::Image  #19396
+horizon_client_render::hud::dynamic_textures::Limits  #19396
+horizon_client_render::hud::dynamic_textures::Node  #19396
+horizon_client_render::hud::dynamic_textures::Page  #19396
+horizon_client_render::hud::dynamic_textures::Space  #19396
+horizon_client_render::hud::dynamic_textures::State  #19396
 # Closing phases are tracked per dimension now (#22516): the guard truncates the closing stack instead of restoring one outer phase.
 horizon_client::game::transactions::ClosingPhase<'_,'_>::outer  kind=field  #22516
 horizon_client::game::native_hooks::NativeRecipeLayout  #22932

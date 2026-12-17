@@ -2053,8 +2053,15 @@ impl Game<'_> {
         }
     }
     /// Apply the player's switches at the canonical native and wasm dispatch boundary.
-    pub(super) fn sync_native_switches(&self) {
+    pub(super) fn sync_native_switches(&mut self) {
         let disabled = self.settings.mods.effective_disabled(&self.mods.native);
+        for owner in &disabled {
+            self.dynamic_textures.release_owner(owner);
+        }
+        self.gui
+            .atlas
+            .dynamic_sprites
+            .retain(|name, _| self.dynamic_textures.lookup(name).is_some());
         self.instance_groups.borrow_mut().retire_disabled(&disabled);
         self.toast_holds.retire_disabled(&disabled);
         self.prepared_world_texts

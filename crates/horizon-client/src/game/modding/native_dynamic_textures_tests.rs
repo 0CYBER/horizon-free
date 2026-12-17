@@ -1,12 +1,21 @@
-//! A client mod's dynamic textures through the game (#11138): with a native mod loaded and no
-//! mixin, an image the mod creates draws under its id on the real HUD pipeline from the next
-//! frame's patches, with no resource reload, goes up again for a new renderer, and lasts until
-//! the mod frees it.
-use crate::game::host::draw::GameDrawContext;
-use horizon_client::{gfx::entity_pixel_test::render_hud, hud::HudBatch};
+//! A client mod's standalone GPU dynamic textures and world-draw render-type binding (#19396).
+use crate::game::{host::draw::GameDrawContext, native_block_entity_draw::BlockEntityDraw};
+use glam::Mat4;
+use horizon_client::{
+    block_entity_render::diffuse_lights,
+    gfx::{
+        DYNAMIC_OPAQUE_OVERLAY, DYNAMIC_TRANSLUCENT_OVERLAY, dynamic_texture_handle,
+        entity_pixel_test::render_hud,
+    },
+    hud::{
+        HudBatch,
+        dynamic_textures::{DynamicRenderTypeKind, DynamicRenderTypes, DynamicTextures},
+    },
+    mesher::culls_back,
+};
 use mod_api::{
     DrawContext, DynamicTextureError, GuiEntityLook, GuiEntityView, GuiPlayerSkinError, Hooks,
-    Identifier, ModEntry, PlayerModel,
+    Identifier, ModEntry, PlayerModel, RenderAssets,
     content::crash::{ModCall, ModGuard},
 };
 use mod_platform::testing::with_mods;
@@ -27,6 +36,167 @@ fn in_mod(id: &'static str) -> ModGuard {
         hook: "client_tick_post",
         part: None,
     })
+}
+
+#[test]
+fn render_type_handles_are_memoized_per_kind_and_texture_id() {
+    let mut table = DynamicRenderTypes::default();
+    let tex_a = Identifier::parse("api-only:screen/a").unwrap();
+    let tex_b = Identifier::parse("api-only:screen/b").unwrap();
+
+    let solid_a1 = table.intern(DynamicRenderTypeKind::EntitySolid, &tex_a);
+    let solid_a2 = table.intern(DynamicRenderTypeKind::EntitySolid, &tex_a);
+    let cutout_a = table.intern(DynamicRenderTypeKind::EntityCutout, &tex_a);
+    let trans_a = table.intern(DynamicRenderTypeKind::EntityTranslucent, &tex_a);
+    let solid_b = table.intern(DynamicRenderTypeKind::EntitySolid, &tex_b);
+
+    assert_eq!(solid_a1, solid_a2);
+    assert_ne!(solid_a1, cutout_a);
+    assert_ne!(solid_a1, trans_a);
+    assert_ne!(cutout_a, trans_a);
+    assert_ne!(solid_a1, solid_b);
+
+    assert_eq!(
+        table.get(solid_a1),
+        Some((DynamicRenderTypeKind::EntitySolid, "api-only:screen/a"))
+    );
+    assert_eq!(
+        table.get(trans_a),
+        Some((
+            DynamicRenderTypeKind::EntityTranslucent,
+            "api-only:screen/a"
+        ))
+    );
+}
+
+#[test]
+fn textured_quad_validates_live_texture_hand_draw_and_encodes_handle() {
+    let atlas = horizon_client::hud::HudAtlas::boot();
+    let mut textures = DynamicTextures::default();
+    let mut render_types = DynamicRenderTypes::default();
+    let tex_id = Identifier::parse("api-only:monitor/feed").unwrap();
+    let solid_rt = render_types.intern(DynamicRenderTypeKind::EntitySolid, &tex_id);
+    let trans_rt = render_types.intern(DynamicRenderTypeKind::EntityTranslucent, &tex_id);
+
+    let corners = [
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+
+    let submit = |draw: &mut BlockEntityDraw,
+                  rt: mod_api::RenderTypeRef,
+                  c: [[f32; 3]; 4],
+                  u: [[f32; 2]; 4],
+                  textures: &DynamicTextures| {
+        let Some((kind, name)) = render_types.get(rt) else {
+            return false;
+        };
+        let Some((handle, _)) = textures.lookup(name) else {
+            return false;
+        };
+        draw.test_dynamic_textured_quad(kind, handle, c, u, 0xFF_FFFF)
+    };
+
+    let mut draw = BlockEntityDraw::posed(
+        0.0,
+        0,
+        0x00F0_00F0,
+        [0; 3],
+        Mat4::IDENTITY,
+        diffuse_lights(false),
+        Vec::new(),
+    );
+    // Texture not yet created -> refused, no vertices.
+    assert!(!submit(&mut draw, solid_rt, corners, uv, &textures));
+    assert!(draw.vertices_len() == 0);
+
+    // Create the dynamic texture.
+    textures
+        .create(
+            &atlas,
+            Some("api-only"),
+            &tex_id,
+            [16, 16],
+            &GREEN.repeat(16 * 16),
+        )
+        .unwrap();
+    let (handle, _) = textures.lookup("api-only:monitor/feed").unwrap();
+
+    // Non-finite corner or UV -> refused.
+    let mut bad_corners = corners;
+    bad_corners[0][0] = f32::NAN;
+    assert!(!submit(&mut draw, solid_rt, bad_corners, uv, &textures));
+    let mut bad_uv = uv;
+    bad_uv[1][1] = f32::INFINITY;
+    assert!(!submit(&mut draw, solid_rt, corners, bad_uv, &textures));
+    assert_eq!(draw.vertices_len(), 0);
+
+    // First-person hand draw -> refused.
+    let mut hand_draw = BlockEntityDraw::posed(
+        0.0,
+        0,
+        0x00F0_00F0,
+        [0; 3],
+        Mat4::IDENTITY,
+        diffuse_lights(false),
+        Vec::new(),
+    )
+    .for_hand();
+    assert!(!submit(&mut hand_draw, solid_rt, corners, uv, &textures));
+    assert_eq!(hand_draw.vertices_len(), 0);
+
+    // Valid solid and translucent quads emit 4 vertices each with unit UVs and encoded handle.
+    assert!(submit(&mut draw, solid_rt, corners, uv, &textures));
+    assert!(submit(&mut draw, trans_rt, corners, uv, &textures));
+    let verts = draw.into_vertices();
+    assert_eq!(verts.len(), 8);
+    assert_eq!(verts[0].layer, DYNAMIC_OPAQUE_OVERLAY);
+    assert_eq!(dynamic_texture_handle(&verts[0]), handle);
+    assert_eq!(verts[0].uv, [0.0, 0.0]);
+    assert_eq!(verts[2].uv, [1.0, 1.0]);
+    assert!(culls_back(verts[0].normal));
+
+    assert_eq!(verts[4].layer, DYNAMIC_TRANSLUCENT_OVERLAY);
+    assert_eq!(dynamic_texture_handle(&verts[4]), handle);
+    assert!(!culls_back(verts[4].normal));
+
+    // Unlit textured_quad emits FULL_BRIGHT light and full-brightness tint even at light 0.
+    let mut unlit_draw = BlockEntityDraw::posed(
+        0.0,
+        0,
+        0,
+        [0; 3],
+        Mat4::IDENTITY,
+        diffuse_lights(false),
+        Vec::new(),
+    );
+    unlit_draw.test_set_unlit(true);
+    assert!(submit(&mut unlit_draw, trans_rt, corners, uv, &textures));
+    assert!(submit(&mut unlit_draw, solid_rt, corners, uv, &textures));
+    let unlit_verts = unlit_draw.into_vertices();
+    assert_eq!(unlit_verts.len(), 8);
+    for v in &unlit_verts {
+        assert_eq!(v.light, horizon_client::mobs::render::FULL_BRIGHT);
+        assert_eq!(v.color, 0xFFFF_FFFF);
+    }
+    assert!(!culls_back(unlit_verts[0].normal));
+    assert!(culls_back(unlit_verts[4].normal));
+
+    // Releasing the texture makes future submissions return false.
+    textures.free(Some("api-only"), &tex_id).unwrap();
+    let mut after = BlockEntityDraw::posed(
+        0.0,
+        0,
+        0x00F0_00F0,
+        [0; 3],
+        Mat4::IDENTITY,
+        diffuse_lights(false),
+        Vec::new(),
+    );
+    assert!(!submit(&mut after, solid_rt, corners, uv, &textures));
 }
 
 #[test]
@@ -76,12 +246,11 @@ fn title_previews_an_owned_skin_with_both_models_and_outer_layers() {
             );
             assert!(refused.vertices.is_empty());
 
-            let mut patches = Vec::new();
-            game.dynamic_textures
-                .patches(&mut game.gui.atlas, &mut patches);
+            let commands = game.dynamic_textures.take_commands();
             let draw = |model| {
                 let mut batch = HudBatch::scratch(SIZE);
-                batch.patches.clone_from(&patches);
+                batch.dynamic_commands = commands.clone();
+                batch.dynamic_store = Some(Default::default());
                 GameDrawContext::new(game, &mut batch)
                     .player_skin(&skin, model, view)
                     .unwrap();
@@ -121,21 +290,17 @@ fn a_mods_dynamic_texture_draws_under_its_id_until_it_is_freed() {
             );
             let _call = in_mod("api-only");
             game.create_dynamic_texture(&id, 16, 16, &rgba).unwrap();
+            let rt = game.entity_solid(&id);
+            assert_eq!(rt, game.entity_solid(&id), "render type is memoized");
             let mut batch = HudBatch::scratch(SIZE);
-            game.dynamic_textures
-                .patches(&mut game.gui.atlas, &mut batch.patches);
-            let (src, dst) = ([0.0, 0.0, 16.0, 16.0], [16.0, 16.0, 32.0, 32.0]);
+            batch.dynamic_commands = game.dynamic_textures.take_commands();
+            batch.dynamic_store = Some(game.dynamic_textures.gpu_store());
+            assert!(game.gui_sprite(&id).is_some());
+            let (src, dst) = ([32.0, 0.0, 16.0, 16.0], [16.0, 16.0, 32.0, 32.0]);
             assert!(game.native_sprite(&mut batch, name, src, dst, None));
             let pixels = render_hud(&batch, &game.gui.atlas, SIZE).expect("software Vulkan draw");
             assert_eq!(pixel(&pixels, 32, 32), GREEN, "the mod's image");
             assert_eq!(pixel(&pixels, 4, 4), BLACK, "outside the sprite");
-            // A new renderer's atlas texture holds only the packed pixels: the image goes up
-            // again with the next frame.
-            game.forget_atlas_slots();
-            let mut again = Vec::new();
-            game.dynamic_textures
-                .patches(&mut game.gui.atlas, &mut again);
-            assert_eq!(again.len(), 1, "a new renderer gets the image again");
             game.free_dynamic_texture(&id).unwrap();
             let mut batch = HudBatch::scratch(SIZE);
             assert!(!game.native_sprite(&mut batch, name, src, dst, None));

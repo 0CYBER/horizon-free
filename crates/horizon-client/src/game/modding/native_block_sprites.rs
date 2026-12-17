@@ -139,6 +139,9 @@ impl Game<'_> {
     /// (a server's metrics-only atlas lacks them all). Looked up by GUI sprite id (`container/slot`,
     /// `minecraft:container/slot`, or a mod's `mymod:panel`), as well as dynamic textures and registered atlas sprites.
     pub(super) fn gui_sprite(&self, sprite: &Identifier) -> Option<AtlasRegion> {
+        if let Some((_, size)) = self.dynamic_textures.lookup(&sprite.to_string()) {
+            return Some(AtlasRegion::new([0.0, 0.0, 1.0, 1.0], size));
+        }
         gui_sprite_region(&self.gui.atlas, sprite)
     }
     /// For a client mod: the player's or mannequin's skin and cape in the GUI atlas and its model,

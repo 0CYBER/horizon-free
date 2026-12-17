@@ -948,20 +948,26 @@ impl Game<'_> {
         // visibility (set by player_model_visibility) hides body parts, and
         // translucent_body marks the body OIT for the ghostly look. Only first
         // person without opt-in and dead players skip the world draw.
+        let dynamic_skin = m
+            .skin
+            .as_deref()
+            .and_then(|s| self.dynamic_textures.lookup(s).map(|(h, _)| h));
         if body || self.spectator() {
-            horizon_client::mobs::render::render_with_hidden(
-                m,
-                alpha as f32,
-                camera,
-                &lookup,
-                packed,
-                self.res.mob_data(),
-                &Default::default(),
-                &armor,
-                hidden,
-                want_parts.then_some(&mut parts),
-                out,
-            );
+            horizon_client::mobs::render::with_dynamic_skin(dynamic_skin, || {
+                horizon_client::mobs::render::render_with_hidden(
+                    m,
+                    alpha as f32,
+                    camera,
+                    &lookup,
+                    packed,
+                    self.res.mob_data(),
+                    &Default::default(),
+                    &armor,
+                    hidden,
+                    want_parts.then_some(&mut parts),
+                    out,
+                );
+            });
         } else {
             horizon_client::mobs::render::render_layers(
                 m,
@@ -1133,23 +1139,29 @@ impl Game<'_> {
         let body = self.own_body_visible() || self.spectator();
         let (data, armour) = (self.res.mob_data(), self.player_armor_layers());
         let _model_posed = self.mod_model_posed_scope(true);
+        let dynamic_skin = m
+            .skin
+            .as_deref()
+            .and_then(|s| self.dynamic_textures.lookup(s).map(|(h, _)| h));
         // A screen preview: custom entity model animations see is_in_gui = 1.
         horizon_client::mobs::cem_anim::in_gui(|| {
             let light = 240 | 240 << 8;
             if body {
-                horizon_client::mobs::render::render_with_hidden(
-                    &m,
-                    1.0,
-                    camera,
-                    &lookup,
-                    light,
-                    data,
-                    &Default::default(),
-                    &armour,
-                    Default::default(),
-                    want_parts.then_some(&mut parts),
-                    &mut verts,
-                );
+                horizon_client::mobs::render::with_dynamic_skin(dynamic_skin, || {
+                    horizon_client::mobs::render::render_with_hidden(
+                        &m,
+                        1.0,
+                        camera,
+                        &lookup,
+                        light,
+                        data,
+                        &Default::default(),
+                        &armour,
+                        Default::default(),
+                        want_parts.then_some(&mut parts),
+                        &mut verts,
+                    );
+                });
             } else {
                 horizon_client::mobs::render::render_layers(
                     &m,
@@ -1644,25 +1656,42 @@ impl Game<'_> {
         {
             return;
         }
-        let sprites = &self.gui.atlas.sprites;
-        // The body's own fallback: a skin with no sprite draws the default.
-        let Some(rect) = m
+        let (uv, dynamic_handle) = if let Some((handle, _)) = m
             .skin
             .as_deref()
-            .and_then(|s| sprites.get(s))
-            .or_else(|| sprites.get(&m.kind.texture))
-        else {
-            return;
+            .and_then(|s| self.dynamic_textures.lookup(s))
+        {
+            ([0.0, 0.0, 1.0, 1.0], Some(handle))
+        } else {
+            let sprites = &self.gui.atlas.sprites;
+            // The body's own fallback: a skin with no sprite draws the default.
+            let Some(rect) = m
+                .skin
+                .as_deref()
+                .and_then(|s| sprites.get(s))
+                .or_else(|| sprites.get(&m.kind.texture))
+            else {
+                return;
+            };
+            ([rect.u0, rect.v0, rect.u1, rect.v1], None)
         };
+        let start = out.len();
         horizon_client::mobs::render::ears(
             m,
             partial,
             horizon_client::mobs::render::base_transform(m, partial, camera),
-            [rect.u0, rect.v0, rect.u1, rect.v1],
+            uv,
             light,
             self.res.mob_data(),
             out,
         );
+        if let Some(handle) = dynamic_handle {
+            let glint_uv = horizon_client::gfx::encode_dynamic_texture_handle(handle);
+            for v in &mut out[start..] {
+                v.layer = (v.layer & !0xffff) | horizon_client::gfx::DYNAMIC_OPAQUE_OVERLAY;
+                v.glint_uv = glint_uv;
+            }
+        }
     }
     /// Extract held-arm poses for this frame's draws: the local player model,
     /// then every humanoid mob and remote player (`AvatarRenderer.extractRenderState`
@@ -1916,12 +1945,14 @@ pub(super) fn entity_in_ui_shade(normal: glam::Vec3) -> f32 {
     (light * 0.6 + 0.4).min(1.0)
 }
 
+pub(super) type PreviewQuad = (f32, [[f32; 3]; 4], [[f32; 2]; 4], u32, Option<u32>);
+
 pub(super) fn player_preview_quads(
     verts: Vec<horizon_client_render::render_geometry::Vertex>,
     gui: glam::Mat4,
     fire: Option<(f32, f32)>,
     sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
-) -> Vec<(f32, [[f32; 3]; 4], [[f32; 2]; 4], u32)> {
+) -> Vec<PreviewQuad> {
     player_preview_quads_no_cull(verts, gui, fire, sprites, &[])
 }
 
@@ -1934,7 +1965,7 @@ pub(super) fn player_preview_quads_no_cull(
     fire: Option<(f32, f32)>,
     sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
     no_cull: &[std::ops::Range<usize>],
-) -> Vec<(f32, [[f32; 3]; 4], [[f32; 2]; 4], u32)> {
+) -> Vec<PreviewQuad> {
     let flame_start = verts.len();
     if let Some((width, height)) = fire {
         horizon_client::fire_render::flames(
@@ -1948,7 +1979,7 @@ pub(super) fn player_preview_quads_no_cull(
             &mut verts,
         );
     }
-    let mut quads: Vec<(f32, [[f32; 3]; 4], [[f32; 2]; 4], u32)> = Vec::new();
+    let mut quads: Vec<PreviewQuad> = Vec::new();
     for (index, q) in verts.as_chunks::<4>().0.iter().enumerate() {
         if q[0].layer & 0xffff == horizon_client::mobs::render::ARMOR_GLINT_ONLY {
             continue;
@@ -1977,7 +2008,9 @@ pub(super) fn player_preview_quads_no_cull(
             pos.reverse();
             uv.reverse();
         }
-        quads.push((depth, pos, uv, color));
+        let dynamic_handle = horizon_client::gfx::is_dynamic_overlay(q[0].layer)
+            .then(|| horizon_client::gfx::dynamic_texture_handle(&q[0]));
+        quads.push((depth, pos, uv, color, dynamic_handle));
     }
     // Keep far-to-near order for translucent faces; opaque overlap uses depth.
     quads.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2046,19 +2079,25 @@ pub(super) fn preview_glint_quads(
 /// same pass.
 pub(super) fn emit_preview(
     batch: &mut horizon_client::hud::HudBatch,
-    quads: Vec<(f32, [[f32; 3]; 4], [[f32; 2]; 4], u32)>,
+    quads: Vec<PreviewQuad>,
     glints: Vec<PreviewGlint>,
     clip: [f32; 4],
 ) {
     let start = batch.vertices.len();
-    for (_, p, uv, color) in quads {
+    let mut has_dynamic = false;
+    for &(_, p, uv, color, handle) in &quads {
         batch.quad_3d(p, uv, color);
+        has_dynamic |= handle.is_some();
     }
     let glint = batch.vertices.len();
     for (p, uv, glint_uv, armor) in glints {
         batch.quad_3d_glint(p, uv, glint_uv, armor);
     }
-    batch.depth_glint_since(start, glint, clip);
+    if has_dynamic {
+        batch.depth_materials_glint_since(start, glint, clip, quads.iter().map(|q| q.4));
+    } else {
+        batch.depth_glint_since(start, glint, clip);
+    }
 }
 
 /// `Entity.turn` adds the turn to `xRotO` as well as to `xRot`, so the local
@@ -2269,7 +2308,7 @@ mod preview_tests {
         let quads = player_preview_quads(verts, glam::Mat4::IDENTITY, None, &Default::default());
         assert_eq!(quads.len(), 2);
         let mut batch = HudBatch::scratch([320, 240]);
-        for (_, p, uv, color) in quads {
+        for (_, p, uv, color, _) in quads {
             batch.quad_3d(p, uv, color);
         }
         // Its centre is outside this scissor; the visible part must still be drawn.
@@ -2317,6 +2356,47 @@ mod preview_tests {
         // The first face is outside the range and still culled when it looks away.
         let first_away = player_preview_quads_no_cull(verts, gui, None, &sprites, &[]);
         assert_eq!(first_away.len(), 1);
+    }
+
+    #[test]
+    fn dynamic_skin_preview_emits_depth_dynamic_texture_alongside_atlas_quads() {
+        use horizon_client::hud::{Blend, HudBatch};
+        use horizon_client_render::render_geometry::Vertex;
+        let face = |z: f32, layer: u32, handle: u32| {
+            [[-1.0, -1.0], [-1.0, 1.0], [1.0, 1.0], [1.0, -1.0]].map(|[x, y]| Vertex {
+                pos: [x, y, z],
+                uv: [0.0, 0.0],
+                layer,
+                color: u32::MAX,
+                light: 0,
+                normal: [0; 4],
+                glint_uv: if handle == 0 {
+                    [0.0, 0.0]
+                } else {
+                    horizon_client::gfx::encode_dynamic_texture_handle(handle)
+                },
+            })
+        };
+        let verts: Vec<_> = face(0.0, horizon_client::gfx::DYNAMIC_TRANSLUCENT_OVERLAY, 42)
+            .into_iter()
+            .chain(face(1.0, 0, 0))
+            .collect();
+        let quads = player_preview_quads(verts, glam::Mat4::IDENTITY, None, &Default::default());
+        assert_eq!(quads.len(), 2);
+        let mut batch = HudBatch::scratch([320, 240]);
+        emit_preview(&mut batch, quads, Vec::new(), [0.0, 0.0, 64.0, 64.0]);
+        assert!(
+            batch
+                .blends
+                .iter()
+                .any(|(_, b)| matches!(b, Blend::DepthDynamicTexture(_, 42, Some(_))))
+        );
+        assert!(
+            batch
+                .blends
+                .iter()
+                .any(|(_, b)| matches!(b, Blend::DepthScene { .. }))
+        );
     }
 
     /// #12666: enchanted armour glints on the inventory's player as in the

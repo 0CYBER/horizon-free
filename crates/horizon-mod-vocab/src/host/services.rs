@@ -680,6 +680,42 @@ pub trait RenderAssets {
             crate::world::phase::LoadAccess::PublishedResources,
         )
     }
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
+    /// Vanilla's `RenderTypes.entitySolid(Identifier)` for a client mod's dynamic texture id:
+    /// back-face culled, depth-writing, drawn with [`BlockEntityDrawContext::textured_quad`].
+    /// Memoized per kind and texture id. Give it an opaque texture (alpha below 0.1 is discarded).
+    fn entity_solid(&self, texture: &Identifier) -> RenderTypeRef {
+        crate::world::phase::unprovided(
+            "RenderAssets::entity_solid",
+            "entity_solid",
+            crate::world::phase::LoadAccess::PublishedResources,
+        )
+    }
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
+    /// Vanilla's `RenderTypes.entityCutout(Identifier)` for a client mod's dynamic texture id:
+    /// back-face culled, alpha-tested at 0.1, depth-writing, drawn with
+    /// [`BlockEntityDrawContext::textured_quad`]. Memoized per kind and texture id.
+    fn entity_cutout(&self, texture: &Identifier) -> RenderTypeRef {
+        crate::world::phase::unprovided(
+            "RenderAssets::entity_cutout",
+            "entity_cutout",
+            crate::world::phase::LoadAccess::PublishedResources,
+        )
+    }
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
+    /// Vanilla's `RenderTypes.entityTranslucent(Identifier)` for a client mod's dynamic texture
+    /// id: two-sided, alpha-blended and sorted far to near, drawn with
+    /// [`BlockEntityDrawContext::textured_quad`]. Memoized per kind and texture id.
+    fn entity_translucent(&self, texture: &Identifier) -> RenderTypeRef {
+        crate::world::phase::unprovided(
+            "RenderAssets::entity_translucent",
+            "entity_translucent",
+            crate::world::phase::LoadAccess::PublishedResources,
+        )
+    }
 }
 
 /// Client-side persistent copies of resolved models.

@@ -210,20 +210,22 @@ mod resolve_player_skin_tests {
                         .unwrap();
                 }
 
-                let slim_rect = game
-                    .gui
-                    .atlas
-                    .sprites
-                    .get(&slim_id.to_string())
-                    .copied()
-                    .expect("slim dynamic texture in atlas");
-                let wide_rect = game
-                    .gui
-                    .atlas
-                    .sprites
-                    .get(&wide_id.to_string())
-                    .copied()
-                    .expect("wide dynamic texture in atlas");
+                let (slim_handle, _) = game
+                    .dynamic_textures
+                    .lookup(&slim_id.to_string())
+                    .expect("slim dynamic texture registered");
+                let (wide_handle, _) = game
+                    .dynamic_textures
+                    .lookup(&wide_id.to_string())
+                    .expect("wide dynamic texture registered");
+                let unit_rect = Rect {
+                    u0: 0.0,
+                    v0: 0.0,
+                    u1: 1.0,
+                    v1: 1.0,
+                    w: 64,
+                    h: 64,
+                };
 
                 // 1. Valid slim override updates body, first-person arm, local_player_arm_skin,
                 //    and inventory preview, then restores cleanly.
@@ -257,7 +259,11 @@ mod resolve_player_skin_tests {
                 game.camera_type = CameraType::FirstPerson;
                 let (slim_hand, _) = game.hand_geometry(1.0);
                 assert!(!slim_hand.is_empty());
-                assert!(slim_hand.iter().all(|v| uv_in_rect(v.uv, slim_rect)));
+                assert!(slim_hand.iter().all(|v| {
+                    horizon_client::gfx::is_dynamic_overlay(v.layer)
+                        && horizon_client::gfx::dynamic_texture_handle(v) == slim_handle
+                        && uv_in_rect(v.uv, unit_rect)
+                }));
 
                 game.camera_type = CameraType::ThirdPersonBack;
                 // The fixture never computes the camera view, so say the detached
@@ -268,13 +274,20 @@ mod resolve_player_skin_tests {
                 game.player_model_geometry(glam::DVec3::ZERO, 1.0, None, &mut body_verts);
                 game.view.detached = false;
                 assert!(!body_verts.is_empty());
-                assert!(body_verts.iter().any(|v| uv_in_rect(v.uv, slim_rect)));
+                assert!(body_verts.iter().any(|v| {
+                    horizon_client::gfx::is_dynamic_overlay(v.layer)
+                        && horizon_client::gfx::dynamic_texture_handle(v) == slim_handle
+                        && uv_in_rect(v.uv, unit_rect)
+                }));
                 game.camera_type = CameraType::FirstPerson;
 
                 let mut preview = HudBatch::scratch([320, 240]);
                 game.draw_player_preview(&mut preview, 26.0, 8.0, 75.0, 78.0, 30.0, 0.0625);
                 assert!(!preview.vertices.is_empty());
-                assert!(preview.vertices.iter().any(|v| uv_in_rect(v.uv, slim_rect)));
+                assert!(preview.blends.iter().any(|(_, b)| matches!(
+                    b,
+                    horizon_client::hud::Blend::DepthDynamicTexture(_, h, _) if *h == slim_handle
+                )));
 
                 game.restore_local_player_skin();
                 // Restore brings back the refreshed profile the HUD landed, not the
@@ -303,7 +316,11 @@ mod resolve_player_skin_tests {
                 );
                 let (wide_hand, _) = game.hand_geometry(1.0);
                 assert!(!wide_hand.is_empty());
-                assert!(wide_hand.iter().all(|v| uv_in_rect(v.uv, wide_rect)));
+                assert!(wide_hand.iter().all(|v| {
+                    horizon_client::gfx::is_dynamic_overlay(v.layer)
+                        && horizon_client::gfx::dynamic_texture_handle(v) == wide_handle
+                        && uv_in_rect(v.uv, unit_rect)
+                }));
                 assert_ne!(
                     slim_hand.iter().map(|v| v.pos).collect::<Vec<_>>(),
                     wide_hand.iter().map(|v| v.pos).collect::<Vec<_>>(),

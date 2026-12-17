@@ -2,6 +2,53 @@ use super::*;
 use crate::gfx::hud_coverage;
 
 #[test]
+fn dynamic_texture_repeats_without_glint_after_a_region_write() {
+    use dynamic_textures::DynamicTextureCommand;
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(mut gpu) = Gpu::new() else {
+        eprintln!("no HUD adapter: skipped");
+        return;
+    };
+    let mut batch = HudBatch::scratch([4, 2]);
+    batch.dynamic_store = Some(Default::default());
+    let commands = [
+        DynamicTextureCommand::Create {
+            handle: 1,
+            size: [2, 1],
+            pixels: [255, 0, 0, 255].repeat(2),
+        },
+        DynamicTextureCommand::UpdateRegion {
+            handle: 1,
+            origin: [1, 0],
+            size: [1, 1],
+            pixels: vec![0, 255, 0, 255],
+        },
+    ];
+    let mut uploads = crate::gfx::upload::Uploads::new(&gpu.device);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    batch.dynamic_store.as_ref().unwrap().lock().unwrap().apply(
+        &gpu.device,
+        &mut uploads,
+        &mut encoder,
+        &commands,
+    );
+    uploads.finish(&encoder);
+    gpu.queue.submit([encoder.finish()]);
+    quad(&mut batch, Blend::DynamicTexture(1), u32::MAX, 0.0, 2.25);
+    quad(
+        &mut batch,
+        Blend::DepthDynamicTexture([0, 0, 4, 2], 1, None),
+        u32::MAX,
+        2.0,
+        2.75,
+    );
+    gpu.prepare(&batch);
+    let (pixels, _) = gpu.draw(&batch, 0.0, 0.0, false);
+    assert_eq!(&pixels[..4], &[255, 0, 0, 255]);
+    assert_eq!(&pixels[8..12], &[0, 255, 0, 255]);
+}
+
+#[test]
 fn standalone_picture_draw_order_and_screen_exit_release() {
     let _gpu = crate::gfx::test_gpu::lock();
     let Some(mut gpu) = Gpu::new() else { return };

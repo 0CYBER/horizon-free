@@ -717,6 +717,17 @@ impl Wire for crate::RenderPipelineRef {
         Self::from_parts(input.take()?, input.take()?).map_err(WireError::Invalid)
     }
 }
+impl Wire for crate::RenderTypeRef {
+    layout_fields!("id" => u64);
+    const LAYOUT_SEED: u64 = crate::wire::layout_seed(stringify!(crate::RenderTypeRef));
+    const MIN: usize = 8;
+    fn put(&self, out: &mut Writer) {
+        out.put(&self.0);
+    }
+    fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
+        Self::from_id(input.take()?).map_err(WireError::Invalid)
+    }
+}
 impl Wire for crate::InstanceGroupRef {
     layout_fields!("generation" => u64, "slot" => u32);
     const LAYOUT_SEED: u64 = crate::wire::layout_seed(stringify!(crate::InstanceGroupRef));

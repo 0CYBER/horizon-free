@@ -249,6 +249,7 @@ fn handle_records_have_declared_field_bytes() {
     fields(ModelRef::from_parts(31, 7).unwrap(), (31u64, 7u32));
     fields(InstanceGroupRef::from_parts(37, 9).unwrap(), (37u64, 9u32));
     fields(RenderPipelineRef::from_parts(41, 5).unwrap(), (41u64, 5u32));
+    fields(RenderTypeRef::from_id(43).unwrap(), (43u64,));
     fields(AttachmentHolder::Entity(entity), (0u32, entity));
     fields(AttachmentHolder::Player(player), (1u32, player));
     fields(
@@ -1178,6 +1179,7 @@ fn out_of_scan_projections_keep_their_fields_both_ways() {
 
     both_ways(ModelRef(31, 7), (31u64, 7u32));
     both_ways(RenderPipelineRef(41, 5), (41u64, 5u32));
+    both_ways(RenderTypeRef(43), (43u64,));
     both_ways(InstanceGroupRef(37, 9), (37u64, 9u32));
 
     both_ways(ItemKey(1), (1u32,));

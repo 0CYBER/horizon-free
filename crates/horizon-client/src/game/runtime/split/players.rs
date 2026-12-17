@@ -241,7 +241,10 @@ impl Split<'_> {
         }
         let mut taken = self.others_taken();
         let options = &self.host.options;
-        taken.insert(0, self.p1_name.get(Instant::now(), || options.player_name()));
+        taken.insert(
+            0,
+            self.p1_name.get(Instant::now(), || options.player_name()),
+        );
         for g in self.guests.iter_mut().filter(|g| on_profiles(&g.game)) {
             g.game.ui.options.split_profiles.taken = taken.clone();
         }
@@ -537,7 +540,7 @@ impl Split<'_> {
                 None,
             )
         })?;
-        guest.renderer = Some(build_renderer(
+        let renderer = build_renderer(
             window.clone(),
             true,
             &guest.pack,
@@ -558,7 +561,11 @@ impl Split<'_> {
                 guest.settings.file.int("textureFiltering"),
                 guest.settings.file.int("maxAnisotropyBit"),
             ),
-        )?);
+        )?;
+        guest
+            .dynamic_textures
+            .set_max_side(renderer.max_texture_side());
+        guest.renderer = Some(renderer);
         guest.window = Some(window);
         guest.world_renderer_ready = true;
         guest.keyboard_mouse = false;

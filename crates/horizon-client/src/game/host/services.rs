@@ -321,6 +321,36 @@ impl RenderAssets for Game<'_> {
         );
         self.pack.render.animation(id)
     }
+    fn entity_solid(&self, texture: &Identifier) -> RenderTypeRef {
+        mod_api::__private::check_access(
+            "entity_solid",
+            mod_api::__private::LoadAccess::PublishedResources,
+        );
+        self.dynamic_render_types.borrow_mut().intern(
+            horizon_client::hud::dynamic_textures::DynamicRenderTypeKind::EntitySolid,
+            texture,
+        )
+    }
+    fn entity_cutout(&self, texture: &Identifier) -> RenderTypeRef {
+        mod_api::__private::check_access(
+            "entity_cutout",
+            mod_api::__private::LoadAccess::PublishedResources,
+        );
+        self.dynamic_render_types.borrow_mut().intern(
+            horizon_client::hud::dynamic_textures::DynamicRenderTypeKind::EntityCutout,
+            texture,
+        )
+    }
+    fn entity_translucent(&self, texture: &Identifier) -> RenderTypeRef {
+        mod_api::__private::check_access(
+            "entity_translucent",
+            mod_api::__private::LoadAccess::PublishedResources,
+        );
+        self.dynamic_render_types.borrow_mut().intern(
+            horizon_client::hud::dynamic_textures::DynamicRenderTypeKind::EntityTranslucent,
+            texture,
+        )
+    }
 }
 
 #[cfg(test)]

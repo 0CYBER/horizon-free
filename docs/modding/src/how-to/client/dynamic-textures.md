@@ -1,10 +1,11 @@
 # Textures made at run time
 
-A client mod that makes its images while the game runs (an emoji set it downloaded, a panel, a gauge, glyphs from
-its own font) creates each one under a name and draws it as a GUI sprite, with no resource reload. This is
-vanilla's `DynamicTexture`: Java registers one with `TextureManager.register(id, texture)`, sends its pixels with
-`DynamicTexture.upload()`, draws it with `GuiGraphics.blit(id, ...)` and frees it with `TextureManager.release(id)`.
-In Horizon the image lives in a page of the GUI atlas, so it draws wherever a GUI sprite does.
+A client mod that makes its images while the game runs (an emoji set it downloaded, a map or camera feed, a gauge,
+glyphs from its own font) creates each one under a name and draws it in the HUD or in the world, with no resource
+reload. This is vanilla's `DynamicTexture`: Java registers one with `TextureManager.register(id, texture)`, sends its
+pixels with `DynamicTexture.upload()`, draws it with `GuiGraphics.blit(id, ...)` or an entity `RenderType`, and
+frees it with `TextureManager.release(id)`. In Horizon each live dynamic texture owns a standalone `Rgba8Unorm` GPU
+texture (nearest filtering, repeat addressing, one mip) keyed by its id.
 
 ```rust,ignore
 use mod_api::prelude::*;
@@ -38,32 +39,39 @@ fn gui_render_post(&self, _: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>
 }
 ```
 
-The four calls are on the client host. Create, update and free change the game's atlas, so they take
-`&mut dyn ClientHost`: call them from a hook that has it, such as `client_tick_post`, not from inside a draw. The
-budget only reads, so a shared `&dyn ClientHost` is enough for it.
+The calls are on the client host. Create, update and free mutate the dynamic-texture table, so they take
+`&mut dyn ClientHost`: call them from a hook that has it, such as `client_tick_post`, not from inside a draw.
 
-- **`create_dynamic_texture(id, width, height, rgba)`** makes the image. From then on its id is a GUI sprite of
-  `width` x `height` pixels, and its pixels reach the GPU with the next frame.
-- **`update_dynamic_texture(id, width, height, rgba)`** gives it new pixels. The size may change: the image stays
-  where it is when the new size fits there, and moves when it is larger. Update when the image changed, not every
-  frame: each update copies the pixels and uploads the image.
-- **`free_dynamic_texture(id)`** frees it: the name is gone at once, and its room in the mod's half of the page and
-  its share of the budget come back. An image never freed lasts until the game ends.
-- **`dynamic_texture_budget()`** answers what the mod may still create, `DynamicTextureBudget { images, bytes }`.
+- **`create_dynamic_texture(id, width, height, rgba)`** allocates a standalone GPU texture of `width` x `height`
+  pixels and uploads its initial pixels on the next frame.
+- **`update_dynamic_texture(id, width, height, rgba)`** replaces its pixels and may change its size. Update when the
+  image changed, not every frame: each full update stages and uploads the whole image.
+- **`update_dynamic_texture_region(id, origin, size, rgba)`** uploads a sub-rectangle `[origin, origin + size)` into
+  an existing texture without reallocating or re-uploading the rest of the image.
+- **`free_dynamic_texture(id)`** removes the name at once and queues the GPU texture for release. An image never
+  freed lasts until the game ends.
+- **`dynamic_texture_budget()`** is retained for compatibility and reports unbounded remaining capacity (`u32::MAX`
+  images, `u64::MAX` bytes) because standalone GPU textures have no atlas slot or per-mod byte cap.
 
 ## Where it draws
 
-The id is a GUI sprite like any other:
+A live dynamic texture can be drawn in the HUD, on player models, and in world entity/block-entity draws:
 
-- `DrawContext::sprite(id, src, dst, tint)` draws it; `src` is in the image's own pixels.
-- `gui_sprite(&id)` finds where it lies in the atlas and its size.
+- `DrawContext::sprite(id, src, dst, tint)` binds the standalone texture directly; `src` is in the image's own
+  pixels.
+- `gui_sprite(&id)` returns the texture's unit UV region `[0.0, 0.0, 1.0, 1.0]` and pixel size.
 - An inline atlas object in text, `TextContent::Object(TextObject::Atlas { atlas: "minecraft:gui".into(), sprite:
   "mymod:emoji/smile".into(), fallback: None })`, draws it in one 8 x 8 glyph cell. That is how a chat emoji works:
   in `client_chat_received`, replace `message` with a `Text` whose `:smile:` spans are such objects. The text box the
   player types in holds plain characters, so it shows `:smile:` until the message is sent.
+- A 64 x 64 dynamic texture can be drawn with `DrawContext::player_skin` or selected by `Hooks::resolve_player_skin`
+  for the player body, first-person arm, and inventory preview.
+- In entity and block-entity world draws, obtain a memoized `RenderTypeRef` from `RenderAssets::entity_solid`,
+  `entity_cutout`, or `entity_translucent` and submit quads with `BlockEntityDrawContext::textured_quad` using unit
+  UVs `[0.0, 1.0]`. Per-frame pixel updates appear without rebuilding geometry.
 
-Sampling is the atlas's: nearest, as GUI sprites. Each image keeps a transparent texel to its right and below it,
-so its neighbours never bleed into its edges.
+Sampling is nearest filtering with repeat addressing and one mip level. Because each texture is standalone rather
+than packed into the GUI atlas, it has no neighbours that can bleed into its edges.
 
 ## Names
 
@@ -74,51 +82,13 @@ is `NotOwned`. An id that already names an image, or a GUI sprite of the packs, 
 An id has two forms, `mymod:emoji/smile` and `mymod:gui/sprites/emoji/smile`: `DrawContext::sprite` and
 `gui_sprite` find the first, and an inline atlas object of `minecraft:gui` looks for the second first. They don't
 map one onto the other: a pack's sprite in the `mymod:gui/sprites/...` form is not found by `DrawContext::sprite`
-or `gui_sprite` under the short id. So while
-either form names an image or a pack's sprite, `create` refuses the other one too, whichever came first. That way
-one id always draws one picture.
+or `gui_sprite` under the short id. So while either form names an image or a pack's sprite, `create` refuses the
+other one too, whichever came first. That way one id always draws one picture.
 
-## The page and the budgets
+## Limits and refusals
 
-The images live in one page of the GUI atlas, 2112 x 1056 texels (8.5 MiB), which the atlas holds only when a
-client mod is loaded: a game without mods pays nothing. The page is two halves of 1056 x 1056, and all of a mod's
-images go into one of them. A mod's first image picks the half that fewer mods hold images in, the left on a tie,
-and its later images follow it there:
-
-- the second mod always gets the half the first does not use, so with two mods neither can take room from the
-  other;
-- a third mod shares the half fewer mods use. That only happens while both halves hold other mods' images;
-- a mod that frees all its images picks again with its next one.
-
-In its half, each image takes its size plus one transparent texel to its right and one below it. An image takes the
-smallest free space it fits, so images of one size fill the half row by row, and a short image beside a tall one
-starts rows of its own next to it. When the mod's half has no space left for an image, `create` is `NoSlot`, and so
-is an `update` that grows an image past what fits. Free an image, or make it smaller.
-
-| Limit | Value | Refusal |
-|---|---|---|
-| Images a mod holds | `DYNAMIC_TEXTURE_MOD_IMAGES`, 1024 | `OverBudget` |
-| Pixels a mod holds | `DYNAMIC_TEXTURE_MOD_BYTES`, 4 MiB (`width * height * 4` an image) | `OverBudget` |
-| Longest side | `DYNAMIC_TEXTURE_MAX_SIDE`, 1024 pixels | `TooLarge` |
-
-What a half holds for a mod that has it to itself, as each of two mods does:
-
-- 1024 images of any one size up to 32 x 32, the whole image budget;
-- a whole byte budget of images of one size whose sides are powers of two from 32 to 1024: 1024 emoji of 32 x 32,
-  256 images of 64 x 64, 64 of 128 x 128, 16 of 256 x 256, 4 of 512 x 512, or one of 1024 x 1024. The same holds for
-  sides that differ, such as two images of 1024 x 512.
-
-Other shapes use the half less well, because the transparent texels cost more next to a short side. A strip of
-1 x 1024 takes 2 x 1025 texels, so a half holds 528 of them, not the 1024 the byte budget allows. Mixed sizes leave
-gaps between rows, so the half can be full before the budget is spent. Such a mod is refused with `NoSlot`, and
-the other half's room does not change.
-
-These are limits of the atlas page; vanilla's `TextureManager` has none, so read what remains with
-`dynamic_texture_budget` rather than assume. The bytes are what the game keeps of each image's last pixels, to put
-them back after a resource reload; an update counts its new size in place of the old, and a free gives its share
-back.
-
-## Refusals
+There is no atlas page, no slot allocator, and no per-mod image or byte budget. The only dimension limit is the
+active GPU's maximum 2D texture side (defaulting to `8192` before the renderer has initialized).
 
 Every call answers `Result<_, DynamicTextureError>`, and a refused call changes nothing:
 
@@ -126,26 +96,21 @@ Every call answers `Result<_, DynamicTextureError>`, and a refused call changes 
 |---|---|
 | `NotOwned` | the id is outside the calling mod's namespaces, or the image is another mod's |
 | `BadSize` | a side is 0, or the pixels are not `width * height * 4` bytes |
-| `TooLarge` | a side is longer than 1024 |
-| `NoSlot` | the mod's half of the page has no room left for the image |
-| `OverBudget` | the mod would pass 1024 images or 4 MiB |
+| `TooLarge` | a side exceeds the active GPU's maximum 2D texture dimension |
+| `OutOfBounds` | `update_dynamic_texture_region` has `origin + size` outside the texture's current dimensions |
 | `NameTaken` | `create` of an id that names an image or a GUI sprite, in either form |
-| `Unknown` | `update` or `free` of an id that names no image |
-| `Unavailable` | no page here: a server, or no client mod loaded |
+| `Unknown` | `update`, `update_region`, or `free` of an id that names no image |
+| `Unavailable` | called on a logical server, or outside a client mod context |
 
-Match `DynamicTextureError` non-exhaustively so future variants do not break callers. An `update` that grows an
-image past its current slot moves it to a larger free space in the mod's half of the page (or returns `NoSlot` if
-none fits).
+`NoSlot` and `OverBudget` remain on `DynamicTextureError` for compatibility, but standalone GPU textures do not
+return them. Match `DynamicTextureError` non-exhaustively so future variants do not break callers.
 
 ## Resource reloads
 
-A resource pack change rebuilds the GUI atlas. Every image keeps its name and its place in the new atlas's page,
-and the game puts its last pixels back by itself, with the next frame: there is nothing to upload again. Ask
-`gui_sprite` again after a reload if you kept a region: the page may lie elsewhere in the new atlas. Ask again
-too after an update that changes the size, and after a free and a new create: a moved image leaves its old room
-to the next one. If a resource
-pack brings a sprite under an image's id, in either form, the pack's sprite keeps the name until that pack is
-turned off again.
+A resource pack change rebuilds the GUI atlas, not the standalone dynamic-texture store. Live dynamic GPU textures
+survive resource reloads and renderer rebuilds on the same GPU device until explicitly freed, with no re-upload
+needed. Live dynamic textures resolve ahead of pack sprites in `DrawContext::sprite`, `gui_sprite`, and inline atlas
+objects, so a resource pack added later under a live dynamic texture's id does not shadow it while it remains live.
 
 ## Sprites made at load instead
 
@@ -154,5 +119,5 @@ An image that does not change while the game runs can be a GUI sprite source ins
 atlas stitches its `SpriteSourceOutput::Pixels` or `SpriteSourceOutput::Texture` entries at every load and reload.
 For example, a source that publishes `mymod:treasure` can use that ID in `gui_sprite`, `DrawContext::sprite`
 and map decorations. A GUI source does not populate the blocks atlas. `Hooks::register_runtime_sprites`
-still accepts PNGs for both the GUI and blocks atlases. Use a dynamic texture for a downloaded image set
-or anything the mod makes after startup.
+still accepts PNGs for both the GUI and blocks atlases. Use a dynamic texture for a downloaded image set, a live
+render target, or anything the mod makes after startup.

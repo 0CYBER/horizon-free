@@ -296,6 +296,26 @@ impl RenderPipelineRef {
     }
 }
 
+/// An entity or block-entity render type bound to a dynamic texture id, resolved through
+/// [`crate::RenderAssets::entity_solid`], [`crate::RenderAssets::entity_cutout`] or
+/// [`crate::RenderAssets::entity_translucent`] and drawn with
+/// [`crate::BlockEntityDrawContext::textured_quad`].
+///
+/// Handles are memoized per render-type kind and texture id and survive resource reloads.
+// no wire: the manual codec calls from_id to reject zero (an unpublished handle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+// exhaustive: private field; only the engine constructs render type handles
+pub struct RenderTypeRef(pub(crate) u64);
+
+impl RenderTypeRef {
+    pub(crate) fn from_id(id: u64) -> Result<Self, &'static str> {
+        if id == 0 {
+            return Err("unpublished render type handle");
+        }
+        Ok(Self(id))
+    }
+}
+
 /// Why a pipeline could not be resolved or drawn with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

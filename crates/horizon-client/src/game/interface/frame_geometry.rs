@@ -126,17 +126,35 @@ impl Game<'_> {
             (sky.star_brightness > 0.0).then(|| (frame(sky.star_angle), sky.star_brightness));
         (out, stars)
     }
-    /// The atlas entry and model width that the first-person arms use, including
-    /// the fallback when the player's skin has not reached the atlas.
-    fn first_person_arm_skin(&self) -> Option<(&str, &horizon_client::hud::Rect, bool)> {
+    /// The texture, UV region, optional standalone dynamic handle, and model width that the
+    /// first-person arms use, including the fallback when the player's skin has not reached the
+    /// atlas.
+    fn first_person_arm_skin(&self) -> Option<(&str, horizon_client::hud::Rect, Option<u32>, bool)> {
         let model = self.player_model.as_ref();
         let slim = model.is_some_and(|m| m.slim);
+        if let Some(skin) = model.and_then(|m| m.skin.as_deref())
+            && let Some((handle, [w, h])) = self.dynamic_textures.lookup(skin)
+        {
+            return Some((
+                skin,
+                horizon_client::hud::Rect {
+                    u0: 0.0,
+                    v0: 0.0,
+                    u1: 1.0,
+                    v1: 1.0,
+                    w,
+                    h,
+                },
+                Some(handle),
+                slim,
+            ));
+        }
         let sprites = &self.gui.atlas.sprites;
         let (sprite, rect) = model
             .and_then(|m| m.skin.as_deref())
             .and_then(|skin| sprites.get_key_value(skin))
             .or_else(|| sprites.get_key_value("entity/player/wide/steve"))?;
-        Some((sprite.as_str(), rect, slim))
+        Some((sprite.as_str(), *rect, None, slim))
     }
 
     pub(in crate::game) fn local_player_arm_skin(&self) -> Option<(&str, bool)> {
@@ -144,7 +162,7 @@ impl Game<'_> {
             return None;
         }
         self.first_person_arm_skin()
-            .map(|(sprite, _, slim)| (sprite, slim))
+            .map(|(sprite, _, _, slim)| (sprite, slim))
     }
 
     /// `renderPlayerHand` (`AvatarRenderer.renderHand`): the player's own
@@ -184,7 +202,7 @@ impl Game<'_> {
                 return;
             }
         }
-        let Some((_, r, slim)) = self.first_person_arm_skin() else {
+        let Some((_, r, dynamic_handle, slim)) = self.first_person_arm_skin() else {
             return;
         };
         let Some(arm) = self.res.player_arm(slim, left).as_ref() else {
@@ -198,7 +216,15 @@ impl Game<'_> {
             pose[5] = if p.name == arm.name { z_rot } else { 0.0 };
             pose
         };
+        let arm_start = out.len();
         horizon_client::mobs::render_model(arm, m, &pose, [r.u0, r.v0, r.u1, r.v1], light, 0, out);
+        if let Some(handle) = dynamic_handle {
+            let glint_uv = horizon_client::gfx::encode_dynamic_texture_handle(handle);
+            for v in &mut out[arm_start..] {
+                v.layer = (v.layer & !0xffff) | horizon_client::gfx::DYNAMIC_OPAQUE_OVERLAY;
+                v.glint_uv = glint_uv;
+            }
+        }
     }
     /// The hand's vertices from `start` on are item `name` (an arm or a mod's drawing with
     /// `None`) for the `[entity]` stage, up to the next mark: its `[[entity_materials]]` id, or 0.

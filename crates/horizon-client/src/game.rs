@@ -1848,9 +1848,12 @@ struct Game<'a> {
     dragon_model: Option<horizon_client::mobs::Part>,
     /// Map textures waiting for the next HUD batch to upload them.
     map_patches: Vec<horizon_client::font::Patch>,
-    /// Client mods' dynamic textures (`native_dynamic_textures`): their places in the GUI atlas's
-    /// page and their last pixels, kept through resource reloads.
+    /// Client mods' dynamic textures (`native_dynamic_textures`): standalone GPU textures keyed
+    /// by id, with pending commands and shared GPU store.
     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,
+    /// Memoized entity render types bound to dynamic texture ids (`RenderAssets::entity_*`).
+    dynamic_render_types:
+        std::cell::RefCell<horizon_client::hud::dynamic_textures::DynamicRenderTypes>,
     /// Client mods' kept models (`native_kept_models`): `ModelPart` trees drawn by handle. They
     /// hold no texture, so they outlive resource reloads, renderers and worlds.
     kept_models: kept_models::KeptModels,
@@ -7411,6 +7414,8 @@ impl Game<'_> {
             },
         )?;
         (renderer.screenshot, renderer.screenshot_result) = (screenshot, screenshot_result);
+        self.dynamic_textures.on_device_lost();
+        self.gui.atlas.dynamic_sprites.clear();
         self.adopt_renderer(renderer);
         self.safe_start_proof.recovered(Instant::now());
         log::info!("Horizon: graphics device recovered; rebuilding world meshes");
@@ -8482,6 +8487,8 @@ impl Game<'_> {
                 // so this frame's poses are extracted before it, as in the world pass.
                 self.extract_arm_poses();
                 let mut hud = self.prepare_frame_hud(size, reload_frame);
+                hud.dynamic_store = Some(self.dynamic_textures.gpu_store());
+                hud.dynamic_commands = self.dynamic_textures.take_commands();
                 hud.patches.append(&mut self.map_patches);
                 hud.patches.append(self.text_patches.get_mut());
                 pr.lap("pr_hud");
@@ -9186,9 +9193,9 @@ impl Game<'_> {
         // geometry (game/blocks/maps/mod.rs, world text) upload with this batch; draining
         // map_patches any earlier leaves them a frame behind.
         hud.patches.append(&mut self.map_patches);
-        // Client mods' dynamic textures created, updated or lost by a rebuilt atlas texture.
-        self.dynamic_textures
-            .patches(&mut self.gui.atlas, &mut hud.patches);
+        // Client mods' standalone dynamic textures queued this frame.
+        hud.dynamic_commands = self.dynamic_textures.take_commands();
+        hud.dynamic_store = Some(self.dynamic_textures.gpu_store());
         hud.patches.append(self.text_patches.get_mut());
         let entity_spans = std::mem::take(self.entity_spans.get_mut());
         let entity_motion = std::mem::take(self.entity_motion.get_mut());
@@ -11759,6 +11766,7 @@ impl<'a> Game<'a> {
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
             dynamic_textures: Default::default(),
+            dynamic_render_types: Default::default(),
             kept_models: Default::default(),
             name_tag_layouts: Default::default(),
             text_displays: Default::default(),

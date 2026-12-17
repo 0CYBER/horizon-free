@@ -373,6 +373,109 @@ impl HudRenderer {
         }
     }
 
+    pub(super) fn draw_dynamic_texture(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        handle: u32,
+        range: std::ops::Range<u32>,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        let group = self
+            .dynamic_groups
+            .get(&handle)
+            .map(|(_, g)| g)
+            .or(self.dynamic_missing_group.as_ref());
+        if let Some(group) = group {
+            pass.set_bind_group(0, group, &[]);
+            pass.set_pipeline(pipeline);
+            pass.draw(range, 0..1);
+            pass.set_bind_group(0, &self.group, &[]);
+        }
+    }
+
+    pub(super) fn prepare_dynamic_textures(
+        &mut self,
+        device: &wgpu::Device,
+        uploads: &mut crate::gfx::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        batch: &HudBatch,
+    ) {
+        let Some(store_arc) = batch.dynamic_store.as_ref() else {
+            return;
+        };
+        let mut store = store_arc.lock().unwrap();
+        let mut needed: Vec<u32> = Vec::new();
+        for (_, blend) in &batch.blends {
+            let handle = match *blend {
+                Blend::DynamicTexture(h) | Blend::DepthDynamicTexture(_, h, _) => h,
+                _ => continue,
+            };
+            if !needed.contains(&handle) {
+                needed.push(handle);
+            }
+        }
+        self.dynamic_groups
+            .retain(|handle, _| needed.contains(handle));
+        if needed.is_empty() {
+            return;
+        }
+        let sampler = store.sampler(device);
+        let make_group = |view: &wgpu::TextureView, label: &'static str| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&self.atlas_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&self.atlas_view),
+                    },
+                ],
+            })
+        };
+        for handle in needed {
+            let (view, rev) = store.view_and_revision(device, uploads, encoder, handle);
+            if rev == 0 {
+                self.dynamic_groups.remove(&handle);
+                if self.dynamic_missing_group.is_none() {
+                    self.dynamic_missing_group = Some(make_group(&view, "HUD dynamic missing"));
+                }
+                continue;
+            }
+            let cached = self
+                .dynamic_groups
+                .get(&handle)
+                .is_some_and(|(r, _)| *r == rev);
+            if !cached {
+                self.dynamic_groups
+                    .insert(handle, (rev, make_group(&view, "HUD dynamic texture")));
+            }
+        }
+    }
+
     pub(super) fn prepare_pictures(
         &mut self,
         device: &wgpu::Device,

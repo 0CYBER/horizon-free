@@ -651,6 +651,7 @@ impl ApplicationHandler for Game<'_> {
         drop(window_step);
         match self.new_renderer(window.clone()) {
             Ok(r) => {
+                self.dynamic_textures.set_max_side(r.max_texture_side());
                 self.renderer = Some(r);
                 self.world_renderer_ready = true;
                 self.apply_first_launch_preset();

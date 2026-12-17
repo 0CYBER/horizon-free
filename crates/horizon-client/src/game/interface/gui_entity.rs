@@ -47,7 +47,7 @@ struct Made {
 
 /// A face of the entity as seen: its depth, corners, UVs, ABGR colour and its
 /// place in the model's order.
-type SeenQuad = (f32, [[f32; 3]; 4], [[f32; 2]; 4], u32, usize);
+type SeenQuad = (f32, [[f32; 3]; 4], [[f32; 2]; 4], u32, usize, Option<u32>);
 
 #[derive(Default)]
 struct Scratch {
@@ -200,13 +200,21 @@ impl Game<'_> {
             .player_type
             .as_ref()
             .ok_or(GuiPlayerSkinError::Unavailable)?;
-        let atlas = &self.gui.atlas;
         let owner = mod_api::content::crash::current_native_mod();
         let name = texture.to_string();
-        let rect = self
+        let handle = self
             .dynamic_textures
-            .owned_sprite(atlas, owner, &name, [64, 64])
+            .owned_handle(owner, &name, [64, 64])
             .ok_or(GuiPlayerSkinError::BadTexture)?;
+        let rect = Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            w: 64,
+            h: 64,
+        };
+        let blend_start = batch.blends.len();
         draw_player_model(
             batch,
             (rest, kind),
@@ -214,7 +222,13 @@ impl Game<'_> {
             view,
             centre,
         )
-        .map_err(|_| GuiPlayerSkinError::BadView)
+        .map_err(|_| GuiPlayerSkinError::BadView)?;
+        for (_, blend) in batch.blends.iter_mut().skip(blend_start) {
+            if let horizon_client::hud::Blend::Depth(clip) = *blend {
+                *blend = horizon_client::hud::Blend::DepthDynamicTexture(clip, handle, None);
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::game) fn native_draw_player_profile(
@@ -492,23 +506,29 @@ impl Game<'_> {
         // carry `u32::MAX` and cloned world mobs their server id, so only the
         // local player matches here.
         let _model_posed = self.mod_model_posed_scope(mob.id == 0);
+        let dynamic_skin = mob
+            .skin
+            .as_deref()
+            .and_then(|s| self.dynamic_textures.lookup(s).map(|(h, _)| h));
         horizon_client::mobs::cem_anim::in_gui(|| {
             if modded {
                 return;
             }
-            horizon_client::mobs::render::render_with_hidden(
-                mob,
-                partial,
-                camera,
-                &lookup,
-                FULL_BRIGHT,
-                self.res.mob_data(),
-                &worn,
-                &[],
-                Default::default(),
-                added.is_some().then_some(&mut parts),
-                out,
-            );
+            horizon_client::mobs::render::with_dynamic_skin(dynamic_skin, || {
+                horizon_client::mobs::render::render_with_hidden(
+                    mob,
+                    partial,
+                    camera,
+                    &lookup,
+                    FULL_BRIGHT,
+                    self.res.mob_data(),
+                    &worn,
+                    &[],
+                    Default::default(),
+                    added.is_some().then_some(&mut parts),
+                    out,
+                );
+            });
         });
         let local_name = (&*mob.kind.id == "minecraft:player"
             && mob.id as i32 == self.own_entity_id())
@@ -620,8 +640,10 @@ fn emit_gui_geometry(
         return Err(GuiEntityError::BadView);
     }
     let start = batch.vertices.len();
-    for &(_, p, uv, color, _) in &scratch.quads {
+    let mut textured = false;
+    for &(_, p, uv, color, _, handle) in &scratch.quads {
         batch.quad_3d(p, uv, color);
+        textured |= handle.is_some();
     }
     let glint = batch.vertices.len();
     if let Some(frame) = frame {
@@ -631,7 +653,16 @@ fn emit_gui_geometry(
             batch.quad_3d_glint(p, uv, glint_uv, armor);
         }
     }
-    batch.depth_glint_since(start, glint, view.rect);
+    if textured {
+        batch.depth_materials_glint_since(
+            start,
+            glint,
+            view.rect,
+            scratch.quads.iter().map(|q| q.5),
+        );
+    } else {
+        batch.depth_glint_since(start, glint, view.rect);
+    }
     Ok(())
 }
 
@@ -675,6 +706,8 @@ fn seen_quads(verts: &[Vertex], gui: Mat4, quads: &mut Vec<SeenQuad>) {
             std::array::from_fn(|i| q[i].uv),
             color,
             order,
+            horizon_client::gfx::is_dynamic_overlay(q[0].layer)
+                .then(|| horizon_client::gfx::dynamic_texture_handle(&q[0])),
         ));
     }
     // Translucent faces over what is behind them; faces at one depth (a layer

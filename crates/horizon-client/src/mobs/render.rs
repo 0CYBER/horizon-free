@@ -2048,6 +2048,22 @@ pub fn packs(data: &MobData) -> RenderPacks<'_> {
 
 thread_local! {
     static LAYER_POOL: std::cell::RefCell<Vec<Vec<Layer>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Standalone dynamic GPU texture handle for the player/mannequin body currently being
+    /// rendered, set by [`with_dynamic_skin`].
+    static DYNAMIC_SKIN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `handle` active as the standalone dynamic GPU texture for an avatar's skin.
+pub fn with_dynamic_skin<R>(handle: Option<u32>, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<u32>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            DYNAMIC_SKIN.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = DYNAMIC_SKIN.with(|cell| cell.replace(handle));
+    let _guard = Reset(previous);
+    f()
 }
 struct PooledLayers(Vec<Layer>);
 impl PooledLayers {
@@ -3128,6 +3144,9 @@ fn render_visible_with_packs(
             }
         }
     }
+    let dynamic_handle = DYNAMIC_SKIN
+        .with(std::cell::Cell::get)
+        .filter(|_| avatar(m));
     // The GPU path takes the whole mob or none of it, so its draws keep their
     // order: only plain draws of models it can pose (no custom models,
     // translucent body or energy swirl, which the CPU path changes after
@@ -3135,7 +3154,8 @@ fn render_visible_with_packs(
     let mut skin = skin;
     let posable = match skin.as_deref_mut() {
         Some(skin) => {
-            custom_body.is_none()
+            dynamic_handle.is_none()
+                && custom_body.is_none()
                 && extra.is_empty()
                 && m.species() != Species::SulfurCube
                 && (!translucent_body(m)
@@ -3204,14 +3224,22 @@ fn render_visible_with_packs(
     let draw_body = |out: &mut Vec<Vertex>, skin: &mut Option<&mut super::skin::Skin>| {
         // A player or mannequin whose skin has no atlas sprite (an evicted or
         // never stored download) draws with its default skin, not invisibly.
-        let drawn = sprite(texture).or_else(|| Some((texture, atlas(texture)?)));
-        let uv = drawn.map(|(_, uv)| uv).or_else(|| {
-            if avatar(m) {
-                atlas(&m.kind.texture)
-            } else {
-                None
-            }
-        });
+        let drawn = if dynamic_handle.is_some() {
+            None
+        } else {
+            sprite(texture).or_else(|| Some((texture, atlas(texture)?)))
+        };
+        let uv = if dynamic_handle.is_some() {
+            Some([0.0, 0.0, 1.0, 1.0])
+        } else {
+            drawn.map(|(_, uv)| uv).or_else(|| {
+                if avatar(m) {
+                    atlas(&m.kind.texture)
+                } else {
+                    None
+                }
+            })
+        };
         if let (Some(tint), Some(uv)) = (paint, uv) {
             let start = out.len();
             let first_job = skin.as_deref().map(|skin| skin.frame.jobs.len());
@@ -3227,6 +3255,19 @@ fn render_visible_with_packs(
                 body_overlay(m, alpha),
                 out,
             );
+            let body_end = out.len();
+            if let Some(handle) = dynamic_handle {
+                let dynamic_layer = if translucent_body(m) || tint >> 24 != 0xFF {
+                    crate::gfx::DYNAMIC_TRANSLUCENT_OVERLAY
+                } else {
+                    crate::gfx::DYNAMIC_OPAQUE_OVERLAY
+                };
+                let glint_uv = crate::gfx::encode_dynamic_texture_handle(handle);
+                for v in &mut out[start..body_end] {
+                    v.layer = (v.layer & !0xffff) | dynamic_layer;
+                    v.glint_uv = glint_uv;
+                }
+            }
             if let Some(glow) = drawn.and_then(|(name, _)| emissive_uv(name)) {
                 put(
                     skin,
@@ -3275,7 +3316,7 @@ fn render_visible_with_packs(
                 }
             }
             // A body below full alpha (`forceTransparent`'s 654311423) blends too.
-            if translucent_body(m) || tint >> 24 != 0xFF {
+            if dynamic_handle.is_none() && (translucent_body(m) || tint >> 24 != 0xFF) {
                 mark_oit(&mut out[start..]);
                 if let (Some(skin), Some(first)) = (skin.as_deref_mut(), first_job) {
                     for job in &mut skin.frame.jobs[first..] {

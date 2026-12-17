@@ -552,6 +552,26 @@ pub trait BlockEntityDrawContext {
     fn quad(&mut self, sprite: &str, corners: [[f32; 3]; 4], uv: [f32; 4], tint: u32) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_quad")
     }
+    /// Draws a quad with `corners` in blocks under `draw`'s pose (top left, bottom left, bottom
+    /// right, top right as seen from its front) under `render_type` (from
+    /// [`RenderAssets::entity_solid`], [`RenderAssets::entity_cutout`] or
+    /// [`RenderAssets::entity_translucent`]), with unit-square per-corner `uv` coordinates
+    /// (`[0.0, 0.0]` to `[1.0, 1.0]`) and 0xRRGGBB `tint` (`0xFFFFFF` for none).
+    ///
+    /// Samples the dynamic texture live when the frame draws, so per-frame updates via
+    /// `update_dynamic_texture` or `update_dynamic_texture_region` appear without rebuilding
+    /// geometry. Returns `false` and draws nothing when `render_type` is unknown, the dynamic
+    /// texture is not live at submission time, a corner or UV is non-finite, or during a
+    /// first-person hand draw.
+    fn textured_quad(
+        &mut self,
+        render_type: RenderTypeRef,
+        corners: [[f32; 3]; 4],
+        uv: [[f32; 2]; 4],
+        tint: u32,
+    ) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_textured_quad")
+    }
     /// Draws a box from `from` to `to` (texels of 16 per block, as a block
     /// model's element) under `draw`'s pose, with the faces given, by
     /// `Direction` (down, up, north, south, west, east), baked as a model

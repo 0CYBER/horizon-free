@@ -93,23 +93,18 @@ pub trait ClientRenderClientHost {
     /// Side: client.
     /// Vanilla's `TextureManager.register(id, new DynamicTexture(...))`, without a resource
     /// reload: the calling mod's image `id` from `rgba`, `width * height` pixels of four bytes, row
-    /// by row from the top left, placed in the mod's half of the GUI atlas's page for dynamic
-    /// textures (a mod's first image picks the half fewer mods use, so a second mod gets the half
-    /// the first does not). `id` names it as a GUI sprite of `width` x `height` pixels:
-    /// `DrawContext::sprite`, an inline `TextObject::Atlas` of `minecraft:gui` and
-    /// [`gui_sprite`](Self::gui_sprite) draw and find it as they do any GUI sprite, and its pixels
-    /// reach the GPU with the next frame. It lasts, through resource reloads, until
-    /// [`free_dynamic_texture`](Self::free_dynamic_texture) or the game's end.
+    /// by row from the top left, backed by its own standalone `Rgba8Unorm` GPU texture (nearest
+    /// filtering, repeat addressing, one mip, no atlas slot budget). `DrawContext::sprite` and
+    /// world draws via [`RenderAssets::entity_solid`] / [`RenderAssets::entity_cutout`] /
+    /// [`RenderAssets::entity_translucent`] + [`BlockEntityDrawContext::textured_quad`] can draw
+    /// it immediately, and its pixels reach the GPU on the next frame. It survives resource
+    /// reloads until [`free_dynamic_texture`](Self::free_dynamic_texture) or the game's end.
     ///
     /// Refused by name, with nothing changed and nothing allocated, as [`DynamicTextureError`]
-    /// lists: `Unavailable` when the atlas has no page, `NotOwned` for an id outside the mod's
-    /// namespaces, `BadSize` for a side of 0 or pixels that are not `width * height * 4` bytes,
-    /// `TooLarge` for a side past [`DYNAMIC_TEXTURE_MAX_SIDE`], `NameTaken` for an id that
-    /// already names an image or a GUI sprite in either of its forms (`ns:path` and
-    /// `ns:gui/sprites/path`), `OverBudget` past the mod's [`DYNAMIC_TEXTURE_MOD_IMAGES`] images
-    /// or [`DYNAMIC_TEXTURE_MOD_BYTES`] of pixels, and `NoSlot` when the mod's half of the page
-    /// has no room left for the image. The game keeps a copy of the pixels, counted in the byte
-    /// budget, to upload them again into a rebuilt atlas.
+    /// lists: `Unavailable` on a server, `NotOwned` for an id outside the mod's namespaces,
+    /// `BadSize` for a side of 0 or pixels that are not `width * height * 4` bytes, `TooLarge`
+    /// for a side past the device's maximum 2D texture dimension, and `NameTaken` for an id that
+    /// already names a live dynamic texture or a GUI sprite.
     #[access(WorldOnly)]
     fn create_dynamic_texture(
         &mut self,
@@ -120,16 +115,12 @@ pub trait ClientRenderClientHost {
     ) -> Result<(), DynamicTextureError>;
     /// Side: client.
     /// Vanilla's `DynamicTexture.upload` of new pixels: the calling mod's image `id` takes
-    /// `rgba`, `width * height` pixels of four bytes, from the next frame on. The size may change:
-    /// the sprite `id` takes the new size, in the place the image holds when it fits there, or in
-    /// a new one (then the mod's half needs room for the new size beside the old). Each update is
-    /// one copy into the kept pixels and one upload of the image, so send one when the image
-    /// changed, not every frame.
+    /// `rgba`, `width * height` pixels of four bytes, from the next frame on. Changing the size
+    /// reallocates the underlying GPU texture in place under the same id.
     ///
     /// Refused by name, with nothing changed, as [`DynamicTextureError`] lists: `Unavailable`,
-    /// `NotOwned`, `Unknown` for an id that names no image, `BadSize`, `TooLarge`, `OverBudget`
-    /// when the new size would pass [`DYNAMIC_TEXTURE_MOD_BYTES`], and `NoSlot` when a larger
-    /// image finds no room.
+    /// `NotOwned`, `Unknown` for an id that names no live dynamic texture, `BadSize`, and
+    /// `TooLarge`.
     #[access(WorldOnly)]
     fn update_dynamic_texture(
         &mut self,
@@ -139,19 +130,34 @@ pub trait ClientRenderClientHost {
         rgba: &[u8],
     ) -> Result<(), DynamicTextureError>;
     /// Side: client.
-    /// Vanilla's `TextureManager.release`: frees the calling mod's image `id`. The GUI sprite
-    /// `id` is gone at once, its room goes back to the mod's half of the page, and the image and
-    /// its bytes go back to the mod's budget. Refused by name, with nothing changed:
-    /// `Unavailable`, `NotOwned` for an id outside the mod's namespaces or another mod's image,
-    /// and `Unknown` for one that names no image.
+    /// Vanilla's `CommandEncoder.writeToTexture` sub-region upload: updates the rectangle at
+    /// `origin` (`[x, y]`) of size `size` (`[width, height]`) in the calling mod's live dynamic
+    /// texture `id` with `rgba` (`width * height * 4` bytes), leaving the rest of the texture
+    /// untouched.
+    ///
+    /// Refused by name, with nothing changed: `Unavailable`, `NotOwned`, `Unknown`, `BadSize`
+    /// (zero side or wrong byte length), and `OutOfBounds` when `origin + size` exceeds the
+    /// texture's dimensions.
+    #[access(WorldOnly)]
+    fn update_dynamic_texture_region(
+        &mut self,
+        id: &Identifier,
+        origin: [u32; 2],
+        size: [u32; 2],
+        rgba: &[u8],
+    ) -> Result<(), DynamicTextureError>;
+    /// Side: client.
+    /// Vanilla's `TextureManager.release`: frees the calling mod's dynamic texture `id` and
+    /// releases its GPU texture. Draws submitted before release fall back to vanilla's missing
+    /// texture. Refused by name, with nothing changed: `Unavailable`, `NotOwned` for an id
+    /// outside the mod's namespaces or another mod's texture, and `Unknown` for one that names
+    /// no live dynamic texture.
     #[access(WorldOnly)]
     fn free_dynamic_texture(&mut self, id: &Identifier) -> Result<(), DynamicTextureError>;
     /// Side: client.
-    /// What the calling mod may still create: images and bytes of pixels left of its
-    /// [`DYNAMIC_TEXTURE_MOD_IMAGES`] and [`DYNAMIC_TEXTURE_MOD_BYTES`]. These are limits of the
-    /// atlas page, which vanilla's `TextureManager` does not have. The room left in the mod's half
-    /// of the page is not part of it. `Unavailable` when the atlas has no page, `NotOwned` when no
-    /// mod is calling.
+    /// Remaining dynamic texture budget for the calling mod. Standalone GPU dynamic textures have
+    /// no atlas slot or byte cap, so this reports `u32::MAX` images and `u64::MAX` bytes when
+    /// available. `Unavailable` on a server, `NotOwned` when no mod is calling.
     #[access(WorldOnly)]
     fn dynamic_texture_budget(&self) -> Result<DynamicTextureBudget, DynamicTextureError>;
     /// Side: client.

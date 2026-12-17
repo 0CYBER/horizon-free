@@ -908,6 +908,14 @@ pub fn render_hud(
             ..Default::default()
         });
     }
+    if let Some(store) = &batch.dynamic_store {
+        store.lock().unwrap().apply(
+            &frame.device,
+            &mut uploads,
+            &mut encoder,
+            &batch.dynamic_commands,
+        );
+    }
     hud.prepare(&frame.device, &mut uploads, &mut encoder, batch, size);
     uploads.finish(&encoder);
     hud.draw(&mut encoder, &color, &depth, batch, size);

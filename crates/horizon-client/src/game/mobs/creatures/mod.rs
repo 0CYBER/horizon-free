@@ -9540,87 +9540,93 @@ impl Game<'_> {
             let (mut skinned, mut parts, added) = (None, None, layer_plan.layers);
             let want_parts = hooks.any_post_for(is_player) || added.is_some();
             let mut hands = horizon_client::mobs::render::HeldTransforms::default();
-            if posable {
-                let mut models = self.skin_models.borrow_mut();
-                let mut frame = self.skin_frame.borrow_mut();
-                let mark = frame.mark();
-                let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
-                horizon_client::mobs::render::render_skinned_with_packs(
-                    mob,
-                    alpha as f32,
-                    camera,
-                    &lookup,
-                    packed,
-                    mob_data,
-                    &mob_packs,
-                    &worn,
-                    hidden,
-                    want_parts.then_some(&mut parts),
-                    out,
-                    &mut skin,
-                    Some(&mut hands),
-                );
-                skinned = Some((mark, skin.bounds));
-            } else if !modded {
-                if seen_invisible {
-                    horizon_client::mobs::render::render_seen_invisible(
+            let dynamic_skin = mob
+                .skin
+                .as_deref()
+                .and_then(|s| self.dynamic_textures.lookup(s).map(|(h, _)| h));
+            horizon_client::mobs::render::with_dynamic_skin(dynamic_skin, || {
+                if posable && dynamic_skin.is_none() {
+                    let mut models = self.skin_models.borrow_mut();
+                    let mut frame = self.skin_frame.borrow_mut();
+                    let mark = frame.mark();
+                    let mut skin = horizon_client::mobs::skin::Skin::new(&mut models, &mut frame);
+                    horizon_client::mobs::render::render_skinned_with_packs(
                         mob,
                         alpha as f32,
                         camera,
                         &lookup,
                         packed,
-                        self.res.mob_data(),
+                        mob_data,
+                        &mob_packs,
                         &worn,
-                        &armor,
                         hidden,
                         want_parts.then_some(&mut parts),
                         out,
+                        &mut skin,
+                        Some(&mut hands),
                     );
-                } else if layers_only {
-                    // `RenderTypes.outline(texture)`: a glowing body's outline, never its picture.
-                    if let Some(rgb) = outline {
-                        let mut silhouette = Vec::new();
-                        horizon_client::mobs::render::render_outline_body(
+                    skinned = Some((mark, skin.bounds));
+                } else if !modded {
+                    if seen_invisible {
+                        horizon_client::mobs::render::render_seen_invisible(
                             mob,
                             alpha as f32,
                             camera,
                             &lookup,
                             packed,
                             self.res.mob_data(),
+                            &worn,
+                            &armor,
                             hidden,
-                            &mut silhouette,
+                            want_parts.then_some(&mut parts),
+                            out,
                         );
-                        self.mark_outline(&silhouette, rgb);
+                    } else if layers_only {
+                        // `RenderTypes.outline(texture)`: a glowing body's outline, never its picture.
+                        if let Some(rgb) = outline {
+                            let mut silhouette = Vec::new();
+                            horizon_client::mobs::render::render_outline_body(
+                                mob,
+                                alpha as f32,
+                                camera,
+                                &lookup,
+                                packed,
+                                self.res.mob_data(),
+                                hidden,
+                                &mut silhouette,
+                            );
+                            self.mark_outline(&silhouette, rgb);
+                        }
+                        horizon_client::mobs::render::render_layers_with_hidden(
+                            mob,
+                            alpha as f32,
+                            camera,
+                            &lookup,
+                            packed,
+                            self.res.mob_data(),
+                            &worn,
+                            &armor,
+                            hidden,
+                            want_parts.then_some(&mut parts),
+                            out,
+                        );
+                    } else {
+                        horizon_client::mobs::render::render_with_hidden(
+                            mob,
+                            alpha as f32,
+                            camera,
+                            &lookup,
+                            packed,
+                            self.res.mob_data(),
+                            &worn,
+                            &armor,
+                            hidden,
+                            want_parts.then_some(&mut parts),
+                            out,
+                        );
                     }
-                    horizon_client::mobs::render::render_layers_with_hidden(
-                        mob,
-                        alpha as f32,
-                        camera,
-                        &lookup,
-                        packed,
-                        self.res.mob_data(),
-                        &worn,
-                        &armor,
-                        hidden,
-                        want_parts.then_some(&mut parts),
-                        out,
-                    );
-                } else {
-                    horizon_client::mobs::render::render_with_hidden(
-                        mob,
-                        alpha as f32,
-                        camera,
-                        &lookup,
-                        packed,
-                        self.res.mob_data(),
-                        &worn,
-                        &armor,
-                        hidden,
-                        want_parts.then_some(&mut parts),
-                        out,
-                    );
                 }
-            }
+            });
             // HDR output: mobs that are light shine by their kind, as blocks do (entity.wgsl
             // hdr_entity_mark); a tier's window lifts only their bright texels.
             if let Some(tier) = match mob.species() {
