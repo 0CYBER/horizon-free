@@ -1,0 +1,4 @@
+# The daily tests of horizon-ctl: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
+# where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
+horizon-ctl launch::tests::launch_gives_the_game_a_relative_socket_as_an_absolute_path bin:horizon-ctl daily child-process
+horizon-ctl launch::tests::launch_refuses_a_socket_path_too_long bin:horizon-ctl daily child-process

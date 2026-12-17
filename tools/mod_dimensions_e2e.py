@@ -485,7 +485,8 @@ def main():
         bins = Path(args.bin_dir).resolve()
     else:
         subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'horizon-game', '-p', 'horizon-client-lib',
-                        '-p', 'horizon-mod-dimension-game', '--bin', 'horizon-client', '--bin', 'horizon-ctl',
+                        '-p', 'horizon-mod-dimension-game', '--bin', 'horizon-client',
+                        '-p', 'horizon-ctl', '--bin', 'horizon-ctl',
                         '--bin', 'horizon-mod-dimension-game'], cwd=ROOT, check=True)
         bins = Path(lab.cargo_target()).resolve() / 'fast'
     failures = []

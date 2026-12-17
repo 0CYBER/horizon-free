@@ -1634,6 +1634,7 @@
   "May {what}": "可能{what}",
   "Memory": "内存",
   "Missing developer packaging inputs: {files}. Build the game and companions with cargo build -p horizon-game -p horizon-prepare -p horizon-server and cargo build -p horizon-client-lib --bin horizon-ctl. Run horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/.": "缺失开发者打包输入：{files}。请用 cargo build -p horizon-game -p horizon-prepare -p horizon-server 和 cargo build -p horizon-client-lib --bin horizon-ctl 构建游戏和配套程序。运行 horizon-prepare compile-exporters --root CHECKOUT，然后将其服务器、客户端和 manifest.json 复制到 CHECKOUT/exporters/。",
+  "Missing developer packaging inputs: {files}. Build the game and companions with cargo build -p horizon-game -p horizon-prepare -p horizon-server and cargo build -p horizon-ctl --bin horizon-ctl. Run horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/.": "缺失开发者打包输入：{files}。请用 cargo build -p horizon-game -p horizon-prepare -p horizon-server 和 cargo build -p horizon-ctl --bin horizon-ctl 构建游戏和配套程序。运行 horizon-prepare compile-exporters --root CHECKOUT，然后将其服务器、客户端和 manifest.json 复制到 CHECKOUT/exporters/。",
   "Missing mods removed: {count}": "已移除缺失的模组：{count}",
   "Mod build": "模组构建",
   "Mod build log": "模组构建日志",

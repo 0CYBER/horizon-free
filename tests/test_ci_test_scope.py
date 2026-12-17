@@ -10,7 +10,7 @@ def package(name, folder, *dependencies, source=None):
     return {
         "name": name,
         "manifest_path": f"/repo/{folder}/Cargo.toml",
-        "targets": [{"src_path": f"/repo/{source or folder + '/src'}/lib.rs"}],
+        "targets": [{"kind": ["lib"], "src_path": f"/repo/{source or folder + '/src'}/lib.rs"}],
         "dependencies": [{"name": dependency} for dependency in dependencies],
     }
 

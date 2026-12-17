@@ -8,7 +8,7 @@ runs of their own: building one turns on horizon-client-lib's dev-dependencies, 
 game.
 """
 
-PACKAGES = ('horizon-game', 'horizon-client-lib', 'horizon-server', 'horizon-official', 'horizon-relay')
+PACKAGES = ('horizon-game', 'horizon-client-lib', 'horizon-ctl', 'horizon-server', 'horizon-official', 'horizon-relay')
 
 
 def command(*programs):

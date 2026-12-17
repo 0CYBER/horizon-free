@@ -773,7 +773,7 @@
   "Minecraft {version}": "Minecraft {version}",
   "Minecraft {version} (Java Edition). Play downloads it from Mojang for your account the first time, with the Java it needs.": "Minecraft {version} (Java Edition). Play downloads it from Mojang for your account the first time, with the Java it needs.",
   "Minimise": "Minimise",
-  "Missing developer packaging inputs: {files}. Build the game and companions with cargo build -p horizon-game -p horizon-prepare -p horizon-server and cargo build -p horizon-client-lib --bin horizon-ctl. Run horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/.": "Missing developer packaging inputs: {files}. Build the game and companions with cargo build -p horizon-game -p horizon-prepare -p horizon-server and cargo build -p horizon-client-lib --bin horizon-ctl. Run horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/.",
+  "Missing developer packaging inputs: {files}. Build the game and companions with cargo build -p horizon-game -p horizon-prepare -p horizon-server and cargo build -p horizon-ctl --bin horizon-ctl. Run horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/.": "Missing developer packaging inputs: {files}. Build the game and companions with cargo build -p horizon-game -p horizon-prepare -p horizon-server and cargo build -p horizon-ctl --bin horizon-ctl. Run horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/.",
   "Missing mods removed: {count}": "Missing mods removed: {count}",
   "Mod": "Mod",
   "Mod API {api}": "Mod API {api}",

@@ -2571,7 +2571,6 @@ dependencies = [
  "horizon-hooks",
  "horizon-items",
  "horizon-java-properties",
- "horizon-mcp",
  "horizon-mod-api",
  "horizon-mod-api-macros",
  "horizon-mod-package",
@@ -2717,6 +2716,19 @@ dependencies = [
  "serde_json",
  "sha1 0.10.7",
  "ureq",
+]
+
+[[package]]
+name = "horizon-ctl"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "horizon-client-lib",
+ "horizon-core",
+ "horizon-mcp",
+ "horizon-threads",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

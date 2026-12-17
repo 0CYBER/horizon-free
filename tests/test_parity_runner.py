@@ -167,7 +167,8 @@ class ParityRunnerTests(unittest.TestCase):
         self.assertEqual(parity.prebuild_commands(old, packages), [
             ["cargo", "build", "--locked", "--profile", "fast", "--bin", "horizon-parity"],
             ["cargo", "build", "--locked", "--profile", "fast", "-p", "horizon-game", "-p", "horizon-client-lib",
-             "-p", "horizon-server", "-p", "horizon-official", "-p", "horizon-relay", "--bin", "horizon-client"],
+             "-p", "horizon-ctl", "-p", "horizon-server", "-p", "horizon-official", "-p", "horizon-relay",
+             "--bin", "horizon-client"],
             ["cargo", "build", "--locked", "--profile", "fast", "-p", "horizon-world", "--example", "world_probe"],
         ])
         tests = [parity.test_selection(["cargo", "test", flag, "-p", "horizon-world", "--lib"])
@@ -187,7 +188,8 @@ class ParityRunnerTests(unittest.TestCase):
                     ("bin", "horizon-relay"): "horizon-relay"}
         self.assertEqual(parity.prebuild_commands(artifacts, packages), [
             ["cargo", "build", "--locked", "--profile", "fast", "-p", "horizon-game", "-p", "horizon-client-lib",
-             "-p", "horizon-server", "-p", "horizon-official", "-p", "horizon-relay", "--bin", "horizon-client",
+             "-p", "horizon-ctl", "-p", "horizon-server", "-p", "horizon-official", "-p", "horizon-relay",
+             "--bin", "horizon-client",
              "--bin", "horizon-ctl", "--bin", "horizon-server", "--bin", "horizon-official", "--bin", "horizon-relay"],
         ])
 

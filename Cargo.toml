@@ -32,6 +32,8 @@ members = [
     "crates/horizon-mod-points",
     "crates/horizon-internals",
     "crates/horizon-client-lib",
+    # horizon-ctl, the control socket CLI and its MCP server (platform).
+    "crates/horizon-ctl",
     "crates/horizon-gameplay",
     "crates/horizon-client-gameplay",
     "crates/horizon-client-core",

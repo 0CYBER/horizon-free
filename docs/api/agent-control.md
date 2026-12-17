@@ -19,7 +19,7 @@ serves the same commands as MCP tools. The launcher's MCP server offers them too
 
 ## Guide
 
-1. Build `horizon-ctl` (`cargo build --profile fast -p horizon-client-lib --bin horizon-ctl`), then
+1. Build `horizon-ctl` (`cargo build --profile fast -p horizon-ctl --bin horizon-ctl`), then
    `horizon-ctl --socket $PWD/ctl.sock launch --world W --creative --wait --resources <prepared files>`.
 2. `horizon-ctl --socket … state`, `keys`, `turn`, `command`, `screenshot`, `quit`.
 3. For an agent: `horizon-ctl mcp`, or the launcher's `horizon-launcher mcp` with `agent-config` to connect a client
@@ -62,7 +62,7 @@ size limit (the most data a 44-byte header can size), finalizing the frames that
 ## Reference
 
 [horizon-ctl-commands.md](../horizon-ctl-commands.md), generated from the command table in
-`crates/horizon-client/src/bin/horizon-ctl/commands.rs`: every command, its MCP tool and its arguments.
+`crates/horizon-ctl/src/commands.rs`: every command, its MCP tool and its arguments.
 
 ## Examples
 

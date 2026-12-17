@@ -10,7 +10,7 @@ The packager needs it even if you only build native mods:
 
 ```sh
 cargo build -p horizon-game -p horizon-prepare -p horizon-server
-cargo build -p horizon-client-lib --bin horizon-ctl
+cargo build -p horizon-ctl --bin horizon-ctl
 cargo run --locked -p cargo-horizon-mod -- wasm-std CHECKOUT/target/debug/horizon-wasm-std.wasm
 ```
 
@@ -35,7 +35,7 @@ programs end in `.exe`:
 <!-- required inputs: crates/horizon-mod-package/src/sdk/inputs.json, checked by a test -->
 | File | Where | Needed by | How to make it |
 |---|---|---|---|
-| `horizon-ctl` | beside the game program | `package` | cargo build PROFILE -p horizon-client-lib --bin horizon-ctl |
+| `horizon-ctl` | beside the game program | `package` | cargo build PROFILE -p horizon-ctl --bin horizon-ctl |
 | `horizon-prepare` | beside the game program | `package`, `package-server` | cargo build PROFILE -p horizon-prepare |
 | `horizon-server` | beside the game program | `package`, `package-server` | cargo build PROFILE -p horizon-server |
 | `horizon-wasm-std.wasm` | beside the game program | `package`, `package-server` | cargo run --locked -p cargo-horizon-mod -- wasm-std PROGRAM_FOLDER/horizon-wasm-std.wasm |

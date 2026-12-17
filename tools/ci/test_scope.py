@@ -71,6 +71,8 @@ READERS = {
     ],
     # The daily Character comparator reads the original public-JDK API helper.
     "horizon-core": ["tools/JavaCharacterTables.java"],
+    # The generated-reference test reads the reference; launch reads the research lock.
+    "horizon-ctl": ["docs/horizon-ctl-commands.md", "research-lock.json"],
     # The build scripts hand the repository root to the generator.
     "horizon-engine-slots": MOD_API_GEN,
     "horizon-game": ["packaging/windows/exe.rs"],
@@ -149,6 +151,8 @@ class Workspace:
                 folder = max((d for d in home.values() if under(source, d)), key=len, default=None)
                 self.dirs[package["name"]].add(folder or posixpath.dirname(source))
         self.home = home
+        self.libs = {p["name"] for p in metadata["packages"]
+                     if any("lib" in target["kind"] for target in p["targets"])}
         self.dependents = {name: set() for name in names}
         for package in metadata["packages"]:
             for dependency in package["dependencies"]:

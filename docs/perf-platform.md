@@ -1015,7 +1015,7 @@ CLI subcommand of the same name, so CLI and MCP replies are identical.
 The tools open only files ending in `.hzperf`; `perf_diff` also takes benchmark-report `.json`. Anything else is refused whatever it holds. A `perf_follow` cursor is the number of top-level fields already read; each call re-reads the file, so no state outlives it.
 
 What leaves the game: there are no `profile-summary`, `-query`, `-diff`, `-list` or `-export` rows in `horizon-ctl`
-(`crates/horizon-client/src/bin/horizon-ctl/commands.rs:314-617`). There are no such tools in `horizon-server mcp`
+(`crates/horizon-ctl/src/commands.rs:314-617`). There are no such tools in `horizon-server mcp`
 (`crates/horizon-server/src/mcp.rs:32-207`), and no `game_profile_*` tools in the launcher's MCP
 (`launcher/src/game_tools.rs:1-4`). An agent drives the game with `horizon-ctl profile …`, as with every other
 `horizon-ctl` command, and reads the result with `horizon-perf`.
