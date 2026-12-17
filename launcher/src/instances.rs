@@ -297,17 +297,42 @@ struct Store {
 impl Store {
     fn load(data: &Path) -> Result<Store, String> {
         let path = data.join(FILE);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
                 return Ok(Self::default());
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        if !text.trim_start().starts_with('{') {
-            return Err(format!("{}: expected a JSON object", path.display()));
+        // Stream the parse instead of holding the whole file as text beside
+        // the store it becomes; only leading whitespace is peeked at, to keep
+        // refusing a file that is not a JSON object.
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(file);
+        loop {
+            let buf = reader
+                .fill_buf()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if buf.is_empty() {
+                return Err(format!("{}: expected a JSON object", path.display()));
+            }
+            // JSON whitespace only: a form feed is not, and must not be
+            // consumed here for the parse below to then accept.
+            let ws = buf
+                .iter()
+                .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+                .count();
+            if ws == buf.len() {
+                reader.consume(ws);
+                continue;
+            }
+            if buf[ws] != b'{' {
+                return Err(format!("{}: expected a JSON object", path.display()));
+            }
+            reader.consume(ws);
+            break;
         }
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+        serde_json::from_reader(reader).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn forget_missing(&mut self, own: &[String]) -> bool {
@@ -445,8 +470,10 @@ pub fn list() -> Vec<Instance> {
 }
 
 fn list_in(game_home: &Path, data: &Path) -> Vec<Instance> {
-    let own = own_folders(game_home).ok().flatten();
+    // The store loads before the folder names are read, so the names are not
+    // retained across the parse.
     let mut store = Store::load(data).unwrap_or_default();
+    let own = own_folders(game_home).ok().flatten();
     if own.as_ref().is_some_and(|own| store.forget_missing(own)) {
         let forget_missing = || {
             let _lock = lock_store(data)?;
@@ -463,7 +490,7 @@ fn list_in(game_home: &Path, data: &Path) -> Vec<Instance> {
             Err(e) => eprintln!("Horizon: instances.json is not saved: {e}"),
         }
     }
-    list_with_store(game_home, own.unwrap_or_default(), &store)
+    list_with_store(game_home, own.unwrap_or_default(), &mut store, true)
 }
 
 fn own_folders(game_home: &Path) -> Result<Option<Vec<String>>, String> {
@@ -509,21 +536,31 @@ fn own_folders(game_home: &Path) -> Result<Option<Vec<String>>, String> {
     read().map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn list_with_store(game_home: &Path, own: Vec<String>, store: &Store) -> Vec<Instance> {
+/// Builds the list from `store`. With `take`, the last use of each id moves its
+/// meta out of the store into the instance. Otherwise the shown fields are
+/// cloned and the store stays whole for a caller that edits or saves it.
+fn list_with_store(
+    game_home: &Path,
+    own: Vec<String>,
+    store: &mut Store,
+    take: bool,
+) -> Vec<Instance> {
     list_with_packs(
         game_home,
         own,
         store,
+        take,
         modpacks::listed_in(&game_home.join("ports")),
         registry_pack::list_in(&game_home.join("horizon-packs")),
     )
 }
 
-fn list_checked_with_store(game_home: &Path, store: &Store) -> Result<Vec<Instance>, String> {
+fn list_checked_with_store(game_home: &Path, store: &mut Store) -> Result<Vec<Instance>, String> {
     Ok(list_with_packs(
         game_home,
         own_folders(game_home)?.unwrap_or_default(),
         store,
+        false,
         modpacks::listed_checked_in(&game_home.join("ports"))?,
         registry_pack::list_checked_in(&game_home.join("horizon-packs"))?,
     ))
@@ -532,24 +569,62 @@ fn list_checked_with_store(game_home: &Path, store: &Store) -> Result<Vec<Instan
 fn list_with_packs(
     game_home: &Path,
     own: Vec<String>,
-    store: &Store,
+    store: &mut Store,
+    take: bool,
     ports: Vec<modpacks::Listed>,
     packs: Vec<registry_pack::Installed>,
 ) -> Vec<Instance> {
-    let mut out = vec![instance_at(
+    // One allocation for the result: growing by doubling would retain the
+    // overshoot and hold the old and new buffers together at the last realloc.
+    let mut out = Vec::with_capacity(1 + own.len() + ports.len() + packs.len());
+    // A copied registry pack keeps its id, and a manually named instance
+    // can share an id with a port, a pack or the default. Only the last
+    // occurrence can take the saved meta. Compare borrowed (prefix, id)
+    // pairs so this pass never allocates a second set of names.
+    let mut last = Vec::new();
+    if take {
+        let mut seen = std::collections::HashSet::new();
+        let ids = std::iter::once(("", DEFAULT))
+            .chain(own.iter().map(|id| match id.split_once(':') {
+                Some(pair @ ("port" | "pack", _)) => pair,
+                _ => ("", id.as_str()),
+            }))
+            .chain(ports.iter().map(|p| ("port", p.slug.as_str())))
+            .chain(packs.iter().map(|p| ("pack", p.id.as_str())));
+        last.extend(ids.rev().map(|id| seen.insert(id)));
+    }
+    let mut take_next = || last.pop().unwrap_or(false);
+    out.push(instance_at(
         store,
         DEFAULT.into(),
-        "Horizon",
+        NameFallback::Text("Horizon"),
         Kind::Default,
         game_home.to_path_buf(),
         game_home.to_path_buf(),
-    )];
+        take_next(),
+    ));
     out.extend(own.into_iter().map(|slug| {
         let dir = game_home.join(OWN).join(&slug);
-        instance_at(store, slug.clone(), &slug, Kind::Own, dir.clone(), dir)
+        instance_at(
+            store,
+            slug,
+            NameFallback::Id,
+            Kind::Own,
+            dir.clone(),
+            dir,
+            take_next(),
+        )
     }));
-    out.extend(ports.into_iter().map(|pack| port_instance(store, pack)));
-    out.extend(packs.into_iter().map(|pack| registry_instance(store, pack)));
+    out.extend(
+        ports
+            .into_iter()
+            .map(|pack| port_instance(store, take_next(), pack)),
+    );
+    out.extend(
+        packs
+            .into_iter()
+            .map(|pack| registry_instance(store, take_next(), pack)),
+    );
     // The lowercased keys are computed once per instance, not per comparison.
     out[1..].sort_by_cached_key(|i| {
         (
@@ -736,54 +811,123 @@ pub(crate) fn refuse_server_path_structural(path: &Path) -> Result<(), String> {
     refuse_paths_with(&[path], &resolved_path(&backend::game_home()), &[])
 }
 
-fn port_instance(store: &Store, pack: modpacks::Listed) -> Instance {
+fn port_instance(store: &mut Store, take: bool, pack: modpacks::Listed) -> Instance {
     let modpacks::Listed { slug, title, work } = pack;
     let home = modpacks::profile_home(&work);
     instance_at(
         store,
         format!("port:{slug}"),
-        &title,
+        NameFallback::Text(&title),
         Kind::Port,
         work,
         home,
+        take,
     )
 }
 
-fn registry_instance(store: &Store, pack: registry_pack::Installed) -> Instance {
+fn registry_instance(store: &mut Store, take: bool, pack: registry_pack::Installed) -> Instance {
     let registry_pack::Installed { id, name, work, .. } = pack;
     let home = registry_pack::home(&work);
-    instance_at(store, format!("pack:{id}"), &name, Kind::Pack, work, home)
+    instance_at(
+        store,
+        format!("pack:{id}"),
+        NameFallback::Text(&name),
+        Kind::Pack,
+        work,
+        home,
+        take,
+    )
+}
+
+/// Where an instance's shown name comes from when its saved meta has none.
+enum NameFallback<'a> {
+    Text(&'a str),
+    /// Its own id (an own instance's folder name is both): the second copy is
+    /// made only when the fallback is actually shown.
+    Id,
 }
 
 fn instance_at(
-    store: &Store,
+    store: &mut Store,
     id: String,
-    fallback: &str,
+    fallback: NameFallback<'_>,
     kind: Kind,
     work: PathBuf,
     home: PathBuf,
+    take: bool,
 ) -> Instance {
     // Each shown field is taken from the saved meta on its own, so a meta
     // the instance does not show (its kept Java settings) is never cloned
     // whole, and the fallback name is copied only when no saved name wins.
-    let meta = store.instances.get(&id);
+    // With `take` the fields move out of the store; without it they clone and
+    // the meta stays in the store whole.
+    let (
+        name,
+        icon,
+        group,
+        version,
+        channel,
+        native_profile,
+        played_secs,
+        last_played,
+        launch,
+        java,
+    ) = if take {
+        let meta = store.instances.remove(&id).unwrap_or_default();
+        (
+            meta.name,
+            meta.icon,
+            meta.group,
+            meta.version,
+            meta.channel,
+            meta.native_profile,
+            meta.played_secs,
+            meta.last_played,
+            meta.launch,
+            meta.java,
+        )
+    } else {
+        match store.instances.get(&id) {
+            Some(meta) => (
+                meta.name.clone(),
+                meta.icon.clone(),
+                meta.group.clone(),
+                meta.version.clone(),
+                meta.channel,
+                meta.native_profile,
+                meta.played_secs,
+                meta.last_played,
+                meta.launch.clone(),
+                meta.java.clone(),
+            ),
+            None => (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                0,
+                None,
+                Launch::default(),
+                None,
+            ),
+        }
+    };
     Instance {
-        name: meta
-            .and_then(|m| m.name.clone())
-            .unwrap_or_else(|| fallback.to_string()),
-        icon: meta.and_then(|m| m.icon.clone()),
-        group: meta.and_then(|m| m.group.clone()),
-        version: meta.and_then(|m| m.version.clone()),
-        channel: meta.and_then(|m| m.channel).unwrap_or_default(),
-        native_profile: meta
-            .and_then(|m| m.native_profile)
-            .unwrap_or(crate::native_mods::Profile::Optimized),
-        played: Duration::from_secs(meta.map_or(0, |m| m.played_secs)),
-        last_played: meta
-            .and_then(|m| m.last_played)
-            .map(|d| UNIX_EPOCH + Duration::from_secs(d)),
-        launch: meta.map_or_default(|m| m.launch.clone()),
-        java: meta.and_then(|m| m.java.clone()),
+        name: name.unwrap_or_else(|| match fallback {
+            NameFallback::Text(text) => text.to_string(),
+            NameFallback::Id => id.clone(),
+        }),
+        icon,
+        group,
+        version,
+        channel: channel.unwrap_or_default(),
+        native_profile: native_profile.unwrap_or(crate::native_mods::Profile::Optimized),
+        played: Duration::from_secs(played_secs),
+        last_played: last_played.map(|d| UNIX_EPOCH + Duration::from_secs(d)),
+        launch,
+        java,
         id,
         kind,
         work,
@@ -793,14 +937,14 @@ fn instance_at(
 
 /// The instance an id, a name (any case) or a pack's folder name names.
 pub fn find(query: &str) -> Result<Instance, String> {
-    find_in(&list(), query)
+    take_in(list(), query)
 }
 
 /// Read saved metadata before launching. A damaged store cannot select an unpinned default.
 pub fn for_launch(query: Option<&str>) -> Result<Instance, String> {
     let all = launch_instances()?;
     let instance = match query {
-        Some(query) => find_in(&all, query),
+        Some(query) => take_in(all, query),
         None => {
             let settings = backend::Settings::load_checked()?;
             let id = settings.instance.as_deref().unwrap_or(DEFAULT);
@@ -835,16 +979,21 @@ fn instance_unavailable(id: &str) -> String {
 
 /// Reads the requested pack's manifest and saved instance metadata before it can be played.
 pub fn pack_for_launch(work: &Path) -> Result<Instance, String> {
-    let store = load_launch_store()?;
+    let mut store = load_launch_store()?;
     let parent = work.parent();
     if parent == Some(modpacks::ports_dir().as_path()) {
         return ready(port_instance(
-            &store,
+            &mut store,
+            true,
             modpacks::read_listed(work.to_owned())?,
         ));
     }
     if parent == Some(registry_pack::packs_dir().as_path()) {
-        return ready(registry_instance(&store, registry_pack::read_record(work)?));
+        return ready(registry_instance(
+            &mut store,
+            true,
+            registry_pack::read_record(work)?,
+        ));
     }
     Err(instance_unavailable(&work.display().to_string()))
 }
@@ -860,11 +1009,12 @@ fn load_launch_store() -> Result<Store, String> {
 
 fn launch_instances() -> Result<Vec<Instance>, String> {
     let game_home = backend::game_home();
-    let store = load_launch_store()?;
+    let mut store = load_launch_store()?;
     Ok(list_with_store(
         &game_home,
         own_folders(&game_home)?.unwrap_or_default(),
-        &store,
+        &mut store,
+        true,
     ))
 }
 
@@ -876,15 +1026,31 @@ fn folded_name_eq(a: &str, b: &str) -> bool {
         .eq(b.chars().flat_map(char::to_lowercase))
 }
 
-fn find_in(all: &[Instance], query: &str) -> Result<Instance, String> {
+/// Where `query` matches in `all`, by id, then by name (any case), then by a
+/// pack's bare folder name: an exact id anywhere beats a name match anywhere.
+fn bare_id(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(_, rest)| rest)
+}
+
+fn position_in(all: &[Instance], query: &str) -> Result<usize, String> {
     let q = query.trim();
-    let bare = |id: &str| id.split_once(':').map_or(id, |(_, rest)| rest).to_string();
     all.iter()
-        .find(|i| i.id == q)
-        .or_else(|| all.iter().find(|i| folded_name_eq(&i.name, q)))
-        .or_else(|| all.iter().find(|i| bare(&i.id) == q))
-        .cloned()
+        .position(|i| i.id == q)
+        .or_else(|| all.iter().position(|i| folded_name_eq(&i.name, q)))
+        .or_else(|| all.iter().position(|i| bare_id(&i.id) == q))
         .ok_or_else(|| format!("No instance {q}: horizon-launcher instance list shows them"))
+}
+
+fn find_in(all: &[Instance], query: &str) -> Result<Instance, String> {
+    let pos = position_in(all, query)?;
+    Ok(all[pos].clone())
+}
+
+/// [`find_in`] for a list nobody needs afterwards: the match moves out instead
+/// of cloning beside the whole list.
+fn take_in(mut all: Vec<Instance>, query: &str) -> Result<Instance, String> {
+    let pos = position_in(&all, query)?;
+    Ok(all.swap_remove(pos))
 }
 
 /// Moves an instance's folder to the Trash (where the player can get it back, worlds and all)
@@ -948,7 +1114,7 @@ fn delete_in(
     let _lock = lock_store(data)?;
     let mut store = Store::load(data)?;
     let own = own_folders(game_home)?.unwrap_or_default();
-    let instance = find_in(&list_with_store(game_home, own, &store), query)?;
+    let instance = take_in(list_with_store(game_home, own, &mut store, false), query)?;
     if instance.kind == Kind::Default {
         return Err(format!(
             "{} is the game's own folder: it can't be deleted.",
@@ -971,7 +1137,12 @@ pub fn selected() -> Instance {
 }
 
 pub(crate) fn selected_with(settings: &backend::Settings) -> Instance {
-    selected_in(&list(), settings).clone()
+    let mut all = list();
+    let pos = all
+        .iter()
+        .position(|i| Some(i.id.as_str()) == settings.instance.as_deref())
+        .unwrap_or(0);
+    all.swap_remove(pos)
 }
 
 fn selected_in<'a>(all: &'a [Instance], settings: &backend::Settings) -> &'a Instance {
@@ -1063,7 +1234,8 @@ fn use_version_in(
     let all = list_with_store(
         &game_home,
         own_folders(&game_home)?.unwrap_or_default(),
-        &store,
+        &mut store,
+        false,
     );
     let instance = match id {
         Some(id) => all.iter().find(|i| i.id == id),
@@ -1107,8 +1279,8 @@ fn used_versions(
     settings: &backend::Settings,
 ) -> Result<impl Iterator<Item = (String, String)>, String> {
     let game_home = backend::game_home();
-    let store = Store::load(&backend::data_dir())?;
-    let all = list_checked_with_store(&game_home, &store)?;
+    let mut store = Store::load(&backend::data_dir())?;
+    let all = list_checked_with_store(&game_home, &mut store)?;
     let mut used = Vec::new();
     for instance in all {
         if let Some(tag) = instance
@@ -1184,7 +1356,7 @@ fn absorb_held_selection_in(
         .or_else(|| installed.first());
     let newest = nightly::latest_for(Channel::Nightly, installed, None);
     let mut store = Store::load(data)?;
-    let instances = list_checked_with_store(game_home, &store)?;
+    let instances = list_checked_with_store(game_home, &mut store)?;
     let mut changed = false;
     for instance in instances.into_iter().filter(Instance::follows_horizon) {
         let old = match instance.channel {
@@ -1358,7 +1530,7 @@ fn create_checked_in(
     if let Some(own) = &own {
         store.forget_missing(own);
     }
-    let all = list_with_store(game_home, own.unwrap_or_default(), &store);
+    let all = list_with_store(game_home, own.unwrap_or_default(), &mut store, false);
     if all.iter().any(|i| folded_name_eq(&i.name, name)) {
         return Err(name_taken(name));
     }
@@ -1426,11 +1598,12 @@ fn create_checked_in(
     let finished = (|| {
         crate::run_leases::publish(&dir).map_err(crate::native_mods::cache_error)?;
         store.save(data)?;
-        find_in(
-            &list_with_store(
+        take_in(
+            list_with_store(
                 game_home,
                 own_folders(game_home)?.unwrap_or_default(),
-                &store,
+                &mut store,
+                true,
             ),
             &slug,
         )
@@ -1583,8 +1756,9 @@ fn edit_checked_in(
     let _lock = lock_store(data)?;
     let mut store = Store::load(data)?;
     let own = own_folders(game_home)?.unwrap_or_default();
-    let all = list_with_store(game_home, own.clone(), &store);
-    let instance = find_in(&all, query)?;
+    let mut all = list_with_store(game_home, own.clone(), &mut store, false);
+    let pos = position_in(&all, query)?;
+    let instance = all.swap_remove(pos);
     let meta = store.instances.entry(instance.id.clone()).or_default();
     change(meta)?;
     meta.name = meta.name.take().map(|n| n.trim().to_string());
@@ -1611,7 +1785,10 @@ fn edit_checked_in(
         }
     }
     store.save(data)?;
-    find_in(&list_with_store(game_home, own, &store), &instance.id)
+    take_in(
+        list_with_store(game_home, own, &mut store, true),
+        &instance.id,
+    )
 }
 
 /// Adds a finished run of the game to the instance's play time (by id: a renamed instance keeps

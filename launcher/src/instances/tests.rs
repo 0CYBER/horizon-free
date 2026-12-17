@@ -1536,3 +1536,83 @@ fn component_prefix_matching_is_componentwise_and_folds_case_only_on_windows() {
         );
     }
 }
+
+/// A manually created `instances/horizon` folder lists beside the default
+/// instance under the same id: both entries show the one saved meta.
+#[test]
+fn a_manual_horizon_folder_shares_the_defaults_saved_meta() {
+    let root = scratch("manual-horizon");
+    let (home, data) = (root.join("home"), root.join("data"));
+    fs::create_dir_all(home.join(OWN).join(DEFAULT)).unwrap();
+    let mut store = Store::default();
+    store.instances.insert(
+        DEFAULT.into(),
+        Meta {
+            name: Some("Main".into()),
+            group: Some("Mine".into()),
+            version: Some("v0.1.0".into()),
+            ..Default::default()
+        },
+    );
+    store.save(&data).unwrap();
+    let all = list_in(&home, &data);
+    let shared: Vec<&Instance> = all.iter().filter(|i| i.id == DEFAULT).collect();
+    assert_eq!(shared.len(), 2, "the default and the manual folder");
+    for instance in shared {
+        assert_eq!(instance.name, "Main");
+        assert_eq!(instance.group.as_deref(), Some("Mine"));
+        assert_eq!(instance.version.as_deref(), Some("v0.1.0"));
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// Only JSON whitespace may precede the store object: a form feed is not
+/// JSON whitespace, so a store starting with one stays refused.
+#[test]
+fn a_store_starting_with_a_form_feed_is_refused() {
+    let root = scratch("form-feed-store");
+    let data = root.join("data");
+    put(&data.join(FILE), "\x0c{\"instances\":{}}");
+    assert!(Store::load(&data)
+        .unwrap_err()
+        .contains("expected a JSON object"));
+    put(&data.join(FILE), " \t\r\n{\"instances\":{}}");
+    assert!(Store::load(&data).unwrap().instances.is_empty());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn copied_registry_packs_and_a_manual_port_keep_their_pins() {
+    let root = scratch("shared-pack-ids");
+    player_home(&root);
+    let packs = root.join("horizon-packs");
+    fs::create_dir_all(packs.join("cozy-copy")).unwrap();
+    fs::copy(
+        packs.join("cozy/pack.json"),
+        packs.join("cozy-copy/pack.json"),
+    )
+    .unwrap();
+    let mut store = Store::default();
+    for id in ["port:small-pack", "pack:cozy"] {
+        store.instances.insert(
+            id.into(),
+            Meta {
+                group: Some("Mine".into()),
+                version: Some("v0.1.0".into()),
+                ..Default::default()
+            },
+        );
+    }
+    // Supply the manual folder directly: Windows forbids ':' in file names.
+    let all = list_with_store(&root, vec!["port:small-pack".into()], &mut store, true);
+    for id in ["port:small-pack", "pack:cozy"] {
+        let shared: Vec<_> = all.iter().filter(|i| i.id == id).collect();
+        assert_eq!(shared.len(), 2);
+        for instance in shared {
+            assert_eq!(instance.group.as_deref(), Some("Mine"));
+            assert_eq!(instance.version.as_deref(), Some("v0.1.0"));
+        }
+    }
+    assert!(store.instances.is_empty());
+    fs::remove_dir_all(&root).unwrap();
+}
