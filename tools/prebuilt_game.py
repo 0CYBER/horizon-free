@@ -277,7 +277,7 @@ def sync_unchanged(source: Path, destination: Path) -> tuple[int, int, int]:
 
 
 def cargo_features(server: bool, platform: str) -> list[str]:
-    """The game crate's features for this archive. The archive's std is a shared library with its own
+    """Package-qualified features for both the build and its metadata. The archive's std is a shared library with its own
     default-allocator `__rust_alloc`, and the wasm runtime's library, below the game, binds to it. Only ELF's
     dynamic linker (Linux) resolves every library's `__rust_alloc` to the first definition, the game's mimalloc.
     Windows (arismoko/horizon#2394) and macOS (arismoko/horizon#3877) bind each import to the library it was linked against, so a game allocator
@@ -286,7 +286,10 @@ def cargo_features(server: bool, platform: str) -> list[str]:
     library shares std's (the system heap)."""
     features = ["--no-default-features"] if server else []
     if platform != "linux":
-        features += ["--features", "system-allocator"]
+        features += ["--features", f"{GAME}/system-allocator"]
+    if platform == "win32":
+        # Share the host's rendering dependencies through the existing wasm DLL (#25039).
+        features += ["--features", "horizon-mod-wasm/sdk-render"]
     return features
 
 
@@ -586,9 +589,7 @@ def build(out: Path, server: bool) -> None:
     else:
         # The client's executable registers Horizon's official parts, as the release's does. They build in the game
         # library's own build, so features resolve once and every crate they share with it compiles once.
-        command = ["cargo", "build", "--locked", "-p", GAME, "-p", OFFICIAL, "--lib", *common,
-                   *(f"{GAME}/{flag}" if previous == "--features" else flag
-                     for previous, flag in zip([None, *features], features))]
+        command = ["cargo", "build", "--locked", "-p", GAME, "-p", OFFICIAL, "--lib", *common, *features]
         # The release profile's thin LTO never reaches the dylib build: a dylib root builds every crate as plain
         # objects. horizon-official, an rlib root, would make the crates only it uses bitcode only, which rustc
         # refuses with prefer-dynamic on Windows and the executable's plain link can't use anywhere.

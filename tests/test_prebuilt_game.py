@@ -582,11 +582,13 @@ class AllocatorSelectionTests(unittest.TestCase):
         # The repository's own number is the one the archive gate compares against.
         self.assertEqual(prebuilt_game.package_format(prebuilt_game.ROOT), 6)
 
-    def test_windows_and_macos_archives_use_the_system_allocator(self):
-        for platform in ("win32", "darwin"):
-            self.assertEqual(prebuilt_game.cargo_features(False, platform), ["--features", "system-allocator"])
-            self.assertEqual(prebuilt_game.cargo_features(True, platform),
-                             ["--no-default-features", "--features", "system-allocator"])
+    def test_only_windows_splits_render_exports_with_the_system_allocator(self):
+        allocator = ["--features", "horizon-mod-host/system-allocator"]
+        windows = [*allocator, "--features", "horizon-mod-wasm/sdk-render"]
+        for platform, features in (("win32", windows), ("darwin", allocator)):
+            with self.subTest(platform=platform):
+                self.assertEqual(prebuilt_game.cargo_features(False, platform), features)
+                self.assertEqual(prebuilt_game.cargo_features(True, platform), ["--no-default-features", *features])
 
     def test_linux_keeps_mimalloc(self):
         self.assertEqual(prebuilt_game.cargo_features(False, "linux"), [])
@@ -631,6 +633,8 @@ class AllocatorSelectionTests(unittest.TestCase):
         self.assertEqual(client[client.index("--features") + 1], f"{prebuilt_game.GAME}/system-allocator")
         self.assertEqual(server[:2], ["cargo", "rustc"])
         self.assertNotIn(prebuilt_game.OFFICIAL, server)
+        for command in (client, server):
+            self.assertIn("horizon-mod-wasm/sdk-render", command)
         # An rlib root would make the parts' own crates bitcode only (`-C linker-plugin-lto`), which rustc refuses with
         # prefer-dynamic on Windows; the server's dylib-only build keeps the profile as it is.
         self.assertEqual(lto, ["false", "false", "fat-sentinel"])
