@@ -854,6 +854,35 @@ impl PlayerMotion {
             .value(Some(key), ValueKind::Computed)
             .map_err(attribute_error)?)
     }
+    /// `ServerPlayer.updatePlayerAttributes`: keep the creative reach bonuses
+    /// on the live instances, alongside equipment and command modifiers.
+    pub fn update_creative_reach(&mut self, creative: bool) {
+        for (attribute, id, amount) in [
+            (
+                "minecraft:block_interaction_range",
+                "minecraft:creative_mode_block_range",
+                0.5,
+            ),
+            (
+                "minecraft:entity_interaction_range",
+                "minecraft:creative_mode_entity_range",
+                2.0,
+            ),
+        ] {
+            let Some(key) = self.attributes.key(attribute) else {
+                continue;
+            };
+            // getAttribute creates the instance, a creative player's or not.
+            if !matches!(self.attributes.get_instance(Some(key.clone())), Ok(Some(_))) {
+                continue;
+            }
+            let has = self.attributes.has_modifier(Some(key), id).unwrap_or(false);
+            if has != creative {
+                let _ = self.set_modifier(attribute, id, amount, "add_value", creative);
+            }
+        }
+    }
+
     /// Add (or remove) a transient attribute modifier, e.g. from equipment
     /// (`LivingEntity.collectEquipmentChanges` applying item modifiers).
     pub fn set_modifier(

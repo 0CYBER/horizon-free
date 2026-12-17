@@ -1285,14 +1285,8 @@ impl Game<'_> {
                         return None;
                     }
                     let eye = g.eye_position()?;
-                    let d2: f64 = (0..3)
-                        .map(|a| {
-                            let lo = f64::from(p.pos[a]);
-                            (eye[a] - eye[a].clamp(lo, lo + 1.0)).powi(2)
-                        })
-                        .sum();
-                    let range = g.reach() + 1.0;
-                    if d2 >= range * range {
+                    if !horizon_client::lan::guest::within_block_range(eye, g.reach() + 1.0, p.pos)
+                    {
                         return None;
                     }
                     // The block's item, a part's in its place, then the block

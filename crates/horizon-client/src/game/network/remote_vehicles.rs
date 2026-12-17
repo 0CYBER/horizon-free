@@ -107,7 +107,7 @@ impl Game<'_> {
     /// to what is behind. `attacking` keeps the special cases of each turn's own hit tests.
     pub(super) fn crosshair_entity(&self, attacking: bool) -> Option<EntityPick> {
         let (eye, dir) = self.aim()?;
-        let reach = self.entity_reach;
+        let reach = self.entity_interaction_range();
         let at = |d: f64, origin: Vec3| {
             [
                 eye[0] + dir[0] * d - origin.x,
@@ -212,7 +212,7 @@ impl Game<'_> {
                     Vec3::new(p.x - half, p.y, p.z - half),
                     Vec3::new(p.x + half, p.y + knot.height, p.z + half),
                 );
-                ray_box(eye, dir, self.entity_reach, bounds)
+                ray_box(eye, dir, self.entity_interaction_range(), bounds)
                     .map(|d| (id as i32, d, [p.x, p.y, p.z]))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -271,17 +271,17 @@ impl Game<'_> {
             let p = self.carts[i].position;
             hits.push((self.carts[i].id as i32, d, [p.x, p.y, p.z]));
         }
-        if let Some((tnt, distance)) = self.primed_tnt_hit(self.entity_reach) {
+        if let Some((tnt, distance)) = self.primed_tnt_hit(self.entity_interaction_range()) {
             let p = tnt.position;
             hits.push((tnt.id as i32, distance, [p.x, p.y, p.z]));
         }
-        if let Some((falling, distance)) = self.falling_block_hit(self.entity_reach) {
+        if let Some((falling, distance)) = self.falling_block_hit(self.entity_interaction_range()) {
             let p = falling.position;
             hits.push((falling.id as i32, distance, [p.x, p.y, p.z]));
         }
         // Interaction.isPickable: an invisible box the server clicks through
         // to its scripts, for both uses and attacks.
-        let reach = self.entity_reach;
+        let reach = self.entity_interaction_range();
         for (&id, i) in &self.interactions {
             if self.same_camera_vehicle_chain(id as u32) {
                 continue;
@@ -298,7 +298,7 @@ impl Game<'_> {
             // EndCrystal.isPickable: its 2 x 2 box, with the server's entity
             // id, not special_targets' local projectile target id.
             // Entity.interact passes on a crystal, so right clicks use the item.
-            let reach = self.entity_reach;
+            let reach = self.entity_interaction_range();
             for c in self
                 .crystals
                 .iter()

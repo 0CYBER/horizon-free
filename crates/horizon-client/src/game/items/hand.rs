@@ -167,24 +167,24 @@ impl Game<'_> {
     /// `getAttributeValue` of an interaction range of the player in place (a
     /// guest swapped in on a server): creative's modifiers are on it
     /// (`update_player_attributes`), as are `/attribute`'s and the items'.
-    pub(super) fn interaction_range(
-        &mut self,
-        attribute: &str,
-        survival: f64,
-        creative: f64,
-    ) -> f64 {
+    pub(super) fn interaction_range(&self, attribute: &str, survival: f64, creative: f64) -> f64 {
         let otherwise = if self.creative { creative } else { survival };
         self.player
-            .as_mut()
-            .and_then(|p| p.attribute(attribute).ok())
+            .as_ref()
+            .and_then(|p| p.attribute_value(attribute))
             .unwrap_or(otherwise)
     }
 
-    /// `Player.entityInteractionRange`/`blockInteractionRange` for the tick's picks:
-    /// the attribute carries creative's and a server's modifiers.
-    pub(super) fn update_interaction_ranges(&mut self) {
-        self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
-        self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
+    /// Live `Player.entityInteractionRange` (3.0 in survival, 5.0 in creative).
+    pub(super) fn entity_interaction_range(&self) -> f64 {
+        self.entity_reach_override.get().unwrap_or_else(|| {
+            self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0)
+        })
+    }
+
+    /// Live `Player.blockInteractionRange` (4.5 in survival, 5.0 in creative).
+    pub(super) fn block_interaction_range(&self) -> f64 {
+        self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0)
     }
 
     /// A stack's `minecraft:attack_range` component, falling back to the spear's
@@ -217,14 +217,13 @@ impl Game<'_> {
     /// place: the held item's `attack_range`, else `AttackRange.defaultFor`
     /// (0 to the entity interaction range, no margin). Out of range, vanilla
     /// drops the attack without a word.
-    pub(super) fn within_attack_range(&mut self, target: &Aabb) -> bool {
+    pub(super) fn within_attack_range(&self, target: &Aabb) -> bool {
         let Some(eye) = self.eye_position() else {
             return false;
         };
-        let stack = self.held().cloned();
-        let default = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
-        let reach = self.stack_attack_range(stack.as_ref(), true, self.creative, default);
-        let distance = target.distance_squared_to_point(v3(eye)).sqrt();
+        let default = self.entity_interaction_range();
+        let reach = self.stack_attack_range(self.held(), true, self.creative, default);
+        let distance = horizon_client::lan::guest::eye_to_aabb_distance_squared(eye, target).sqrt();
         reach.contains(distance, 3.0)
     }
 
@@ -261,12 +260,12 @@ impl Game<'_> {
 
     /// `Player.isWithinEntityInteractionRange(box, buffer)` for the player in
     /// place (ServerGamePacketListenerImpl.handleInteract, with 3).
-    pub(super) fn within_entity_interaction_range(&mut self, target: &Aabb, buffer: f64) -> bool {
+    pub(super) fn within_entity_interaction_range(&self, target: &Aabb, buffer: f64) -> bool {
         let Some(eye) = self.eye_position() else {
             return false;
         };
-        let range = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0) + buffer;
-        target.distance_squared_to_point(v3(eye)) < range * range
+        let range = self.entity_interaction_range() + buffer;
+        horizon_client::lan::guest::eye_to_aabb_distance_squared(eye, target) < range * range
     }
 
     /// A slot of the inventory (`OFFHAND_SLOT` for the off hand) was set to
@@ -372,16 +371,17 @@ impl Game<'_> {
         // filterHitResult turns an entity past the entity range into a miss. An entity between
         // the crosshair and a block in reach but out of reach itself hides that block: the
         // click neither uses nor mines it.
-        if hit.is_some() && self.block_reach > self.entity_reach {
-            let reach = self.entity_reach;
-            self.entity_reach = self.block_reach;
+        let block_reach = self.block_interaction_range();
+        let entity_reach = self.entity_interaction_range();
+        if hit.is_some() && block_reach > entity_reach {
+            self.entity_reach_override.set(Some(block_reach));
             let far = [true, false]
                 .into_iter()
                 .filter_map(|attacking| self.crosshair_entity(attacking))
                 .map(|p| p.distance)
                 .reduce(f64::min);
-            self.entity_reach = reach;
-            if far.is_some_and(|d| d > reach) {
+            self.entity_reach_override.set(None);
+            if far.is_some_and(|d| d > entity_reach) {
                 self.tick_hit.set(Some(None));
             }
         }
@@ -488,7 +488,9 @@ impl Game<'_> {
         }
         let to = eye.add_vector(look.scale(f64::from(reach.1) + movement.dot(look).max(0.0)));
         clip(eye, to)
-            .is_some_and(|block| eye.distance_squared(block) <= self.block_reach.powi(2))
+            .is_some_and(|block| {
+                eye.distance_squared(block) <= self.block_interaction_range().powi(2)
+            })
             .then_some(None)
     }
     /// The attack and use part of `Minecraft.tick` for the local player:
@@ -798,7 +800,9 @@ impl Game<'_> {
         }
         // An entity out of entity reach but in front of the block hides it too
         // (`GameRenderer.pick`'s ray runs to the block hit at the larger range).
-        let far = self.block_reach.max(self.entity_reach);
+        let far = self
+            .block_interaction_range()
+            .max(self.entity_interaction_range());
         let before = |d: Option<f64>| d.is_some_and(|d| self.before_block(d));
         self.crosshair_entity(true).is_some()
             // The local world's dragon (`dragon_hit`) is not among the server's entities.
@@ -985,8 +989,10 @@ impl Game<'_> {
             self.boat_hit().map(|h| h.1),
             self.cart_hit().map(|h| h.1),
             self.dragon_hit().map(|h| h.1),
-            self.primed_tnt_hit(self.entity_reach).map(|(_, d)| d),
-            self.falling_block_hit(self.entity_reach).map(|(_, d)| d),
+            self.primed_tnt_hit(self.entity_interaction_range())
+                .map(|(_, d)| d),
+            self.falling_block_hit(self.entity_interaction_range())
+                .map(|(_, d)| d),
         ]);
         let active = self
             .using
@@ -1055,10 +1061,16 @@ impl Game<'_> {
             self.dragon_hit().map(|h| h.1),
             // A nearer TNT or falling block outside the entity reach becomes a miss
             // after `LocalPlayer.pick` filters it, hiding a block menu behind it too.
-            self.primed_tnt_hit(self.block_reach.max(self.entity_reach))
-                .map(|(_, d)| d),
-            self.falling_block_hit(self.block_reach.max(self.entity_reach))
-                .map(|(_, d)| d),
+            self.primed_tnt_hit(
+                self.block_interaction_range()
+                    .max(self.entity_interaction_range()),
+            )
+            .map(|(_, d)| d),
+            self.falling_block_hit(
+                self.block_interaction_range()
+                    .max(self.entity_interaction_range()),
+            )
+            .map(|(_, d)| d),
         ];
         let nearest = cart
             .into_iter()

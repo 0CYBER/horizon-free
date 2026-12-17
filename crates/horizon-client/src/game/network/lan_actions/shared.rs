@@ -174,9 +174,6 @@ pub(super) struct GuestSwap {
     previous_mode: Option<horizon_client::command::args::GameMode>,
     /// The abilities of the turn this one nests in.
     abilities: Option<horizon_client::lan::abilities::PlayerAbilities>,
-    /// The host's cached interaction ranges, restored after the guest turn.
-    entity_reach: f64,
-    block_reach: f64,
     /// The host's command permission, swapped for the guest's for its turn.
     permission: u8,
     xp: Experience,
@@ -347,22 +344,15 @@ impl Rules for ItemRules<'_> {
 }
 
 /// `Player.isWithinEntityInteractionRange(entity, buffer)` for a guest: the
-/// eyes closer than the entity interaction range (3, 5 in creative) plus
+/// eyes closer than the live entity interaction range (3, 5 in creative) plus
 /// `buffer` to the entity's box.
 pub(super) fn guest_within_entity_range(
     g: &horizon_client::lan::guest::Guest,
     bounds: &horizon_core::geometry::Aabb,
     buffer: f64,
 ) -> bool {
-    let eye = [g.position[0], g.position[1] + g.eye_height(), g.position[2]];
-    let (lo, hi) = (bounds.min_position(), bounds.max_position());
-    let d = [
-        eye[0] - eye[0].clamp(lo.x, hi.x),
-        eye[1] - eye[1].clamp(lo.y, hi.y),
-        eye[2] - eye[2].clamp(lo.z, hi.z),
-    ];
-    let range = if g.creative() { 5.0 } else { 3.0 } + buffer;
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < range * range
+    let range = g.entity_interaction_range() + buffer;
+    horizon_client::lan::guest::eye_to_aabb_distance_squared(g.eye(), bounds) < range * range
 }
 fn building_player(g: &horizon_client::lan::guest::Guest) -> BuildingPlayer {
     BuildingPlayer {

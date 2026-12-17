@@ -2,7 +2,6 @@
 //! and whether the player may fly (NeoForge's `IPlayerExtension.mayFly`).
 //! A client applies the same rules to its local player and the target's displayed box.
 use super::Game;
-use horizon_core::geometry::{Aabb, Vec3};
 use mod_api::{EntityReach, EntityRef, Hand, LivingRef, PlayerRef};
 
 impl Game<'_> {
@@ -21,10 +20,9 @@ impl Game<'_> {
         if self.entity_level(me)? != self.entity_level(entity)? {
             return None;
         }
-        let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
         let [lo, hi] = self.entity_bounding_box(entity)?;
-        let eye = v(self.entity_eye_position(me)?);
-        let distance_squared = Aabb::new(v(lo), v(hi)).distance_squared_to_point(eye);
+        let eye = self.entity_eye_position(me)?;
+        let distance_squared = horizon_client::lan::guest::eye_to_box_distance_squared(eye, lo, hi);
         let living = LivingRef::new(me);
         let range = self.living_attribute_value(living, "minecraft:entity_interaction_range")?;
         // The server's buffers: 3.0 on its interact and attack checks, 4.0 for a container an

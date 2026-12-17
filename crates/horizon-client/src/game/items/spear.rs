@@ -187,7 +187,7 @@ impl Game<'_> {
         let reach = self
             .attack_range_component(stack)
             .map(|range| super::hand::attack_reach(&range, self.creative))
-            .unwrap_or((0.0, self.entity_reach as f32, 0.0));
+            .unwrap_or((0.0, self.entity_interaction_range() as f32, 0.0));
         let clip = |from, to| self.clip_collider(from, to);
         let mobs = self.mobs.len();
         let mut boxes = self.hittable_mob_boxes();

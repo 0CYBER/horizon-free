@@ -273,8 +273,8 @@ used and disappears from reads after its level is replaced.
 
 Reach remains attribute-backed: use the server player's living handle and
 `set_attribute_base(host, "minecraft:block_interaction_range", value)` or
-`"minecraft:entity_interaction_range"`. The client's cached reach follows the server's
-attribute updates. Client targeting controls do not grant extra server reach.
+`"minecraft:entity_interaction_range"`. The client reads reach directly from the
+synced attributes. Client targeting controls do not grant extra server reach.
 
 `client_attack_target` receives a mutable `targets` list before an ordinary melee click
 (spear jabs use their existing path). It starts with the crosshair entity. Replace it

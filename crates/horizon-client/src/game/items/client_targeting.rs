@@ -14,11 +14,11 @@ fn target_point(eye: [f64; 3], bounds: [[f64; 3]; 2], reach: f64) -> Option<([f6
     {
         return None;
     }
-    let point = std::array::from_fn(|i| eye[i].clamp(bounds[0][i], bounds[1][i]));
-    let distance = (0..3)
-        .map(|i| (point[i] - eye[i]).powi(2))
-        .sum::<f64>()
-        .sqrt();
+    let (point, distance_squared) =
+        horizon_client::lan::guest::eye_to_box_closest_and_distance_squared(
+            eye, bounds[0], bounds[1],
+        );
+    let distance = distance_squared.sqrt();
     (distance <= reach).then_some((point, distance))
 }
 
@@ -31,7 +31,12 @@ impl Game<'_> {
             return Some(hit);
         }
         let (origin, dir) = self.aim()?;
-        self.clip_ray(origin, dir, self.block_reach.max(self.entity_reach))
+        self.clip_ray(
+            origin,
+            dir,
+            self.block_interaction_range()
+                .max(self.entity_interaction_range()),
+        )
     }
 
     pub(super) fn targeting(&self) -> ClientTargeting {
@@ -139,7 +144,7 @@ impl Game<'_> {
             })
         })?;
         let eye = self.eye_position()?;
-        let (point, distance) = target_point(eye, bounds, self.entity_reach)?;
+        let (point, distance) = target_point(eye, bounds, self.entity_interaction_range())?;
         if !self.held_range_allows(distance) {
             return None;
         }
@@ -313,7 +318,6 @@ mod tests {
                 game.title = None;
                 game.player =
                     Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 1.0, 0.5)).unwrap());
-                game.entity_reach = 3.0;
                 game.world
                     .chunks
                     .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
@@ -447,12 +451,32 @@ mod tests {
                 *state.targets.lock().unwrap() = vec![entity];
                 game.yaw = 90.0; // The override is off the aiming ray.
                 assert!(game.entity_targeted());
-                game.entity_reach = 1.0;
+                game.player
+                    .as_mut()
+                    .unwrap()
+                    .set_modifier(
+                        "minecraft:entity_interaction_range",
+                        "test:short_reach",
+                        -2.0,
+                        "add_value",
+                        true,
+                    )
+                    .unwrap();
                 assert!(!game.entity_targeted());
                 assert!(game.targeting_entity_hit(entity).is_none());
                 assert!(game.mod_attack_targets());
                 assert!(sent_attacks(game, &mut server).is_empty());
-                game.entity_reach = 3.0;
+                game.player
+                    .as_mut()
+                    .unwrap()
+                    .set_modifier(
+                        "minecraft:entity_interaction_range",
+                        "test:short_reach",
+                        -2.0,
+                        "add_value",
+                        false,
+                    )
+                    .unwrap();
                 let stone = game
                     .pack
                     .assets

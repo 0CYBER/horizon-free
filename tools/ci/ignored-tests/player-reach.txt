@@ -1,1 +1,2 @@
 horizon-client game::native_player_reach::tests::reach_runs_from_the_eyes_to_the_closest_point_and_flight_follows_the_ability lib daily resources
+horizon-client game::reach_tests::live_interaction_range_modifiers_take_effect_immediately_mid_tick lib daily resources

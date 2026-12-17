@@ -1518,6 +1518,10 @@ impl Guest {
         if mode != self.game_mode {
             self.previous_game_mode = Some(self.game_mode);
             self.game_mode = mode;
+            // Guest menu validity runs before the next player attribute tick.
+            if let Some(body) = self.motion.as_mut() {
+                body.update_creative_reach(mode == CREATIVE);
+            }
         }
     }
     pub fn spectator(&self) -> bool {
@@ -1657,10 +1661,9 @@ impl Guest {
         f64::from(self.dimensions().eye_height)
     }
     /// `Player.isWithinBlockInteractionRange(pos, buffer)` for the guest:
-    /// its block interaction range is 4.5, 5 in creative.
+    /// reads the live `block_interaction_range` (4.5, 5 in creative, more with `/attribute`).
     pub fn within_block_range(&self, pos: [i32; 3], buffer: f64) -> bool {
-        let range = if self.creative() { 5.0 } else { 4.5 };
-        within_block_range(self.eye(), range + buffer, pos)
+        within_block_range(self.eye(), self.block_interaction_range() + buffer, pos)
     }
     /// Where the guest's eyes are: its feet raised by its pose's eye height.
     pub fn eye(&self) -> [f64; 3] {
@@ -1675,20 +1678,14 @@ impl Guest {
     /// ServerGamePacketListenerImpl.handleUseItemOn): from the eyes of the
     /// guest's body in its pose (crouching, swimming, gliding), with its
     /// `block_interaction_range` (4.5, 5 in creative, more with `/attribute`).
-    pub fn may_reach_block(&mut self, pos: [i32; 3]) -> bool {
+    pub fn may_reach_block(&self, pos: [i32; 3]) -> bool {
         let eye = self
             .motion
             .as_ref()
             .map_or_else(|| self.eye_height(), |m| f64::from(m.dimensions.eye_height));
-        let otherwise = if self.creative() { 5.0 } else { 4.5 };
-        let range = self
-            .motion
-            .as_mut()
-            .and_then(|m| m.attribute("minecraft:block_interaction_range").ok())
-            .unwrap_or(otherwise);
         within_block_range(
             [self.position[0], self.position[1] + eye, self.position[2]],
-            range + 1.0,
+            self.block_interaction_range() + 1.0,
             pos,
         )
     }
@@ -3211,17 +3208,12 @@ fn custom_model_data(t: &horizon_core::nbt::Tag) -> horizon_protocol::item::Comp
     }
 }
 
-/// `Player.isWithinBlockInteractionRange`: `eye` closer than `range` to the
-/// box of the block at `pos` (`AABB.distanceToSqr`).
-pub fn within_block_range(eye: [f64; 3], range: f64, pos: [i32; 3]) -> bool {
-    (0..3)
-        .map(|k| {
-            let lo = f64::from(pos[k]);
-            (lo - eye[k]).max(eye[k] - lo - 1.0).max(0.0).powi(2)
-        })
-        .sum::<f64>()
-        < range * range
-}
+#[path = "reach.rs"]
+mod reach;
+pub use reach::{
+    eye_to_aabb_distance_squared, eye_to_box_closest_and_distance_squared,
+    eye_to_box_distance_squared, within_block_range,
+};
 
 #[cfg(test)]
 mod tests {

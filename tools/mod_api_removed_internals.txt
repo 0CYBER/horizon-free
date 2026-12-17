@@ -102,6 +102,11 @@ horizon_client::game::tnt::Game<'_>::prime_tnt_event_checked  #21954
 horizon_client::entry::horizon_look  #15407
 horizon_client_render::sprites::Sprites::decode_file  kind=method  #20091
 horizon_client_render::sprites::Sprites::decode_file_data  kind=method  #20091
+horizon_client::game::Game<'_>::block_reach  kind=field  #23127
+horizon_client::game::Game<'_>::entity_reach  kind=field  #23127
+horizon_client::game::hand::Game<'_>::update_interaction_ranges  kind=method  #23127
+horizon_client::game::lan_actions::GuestSwap::block_reach  kind=field  #23127
+horizon_client::game::lan_actions::GuestSwap::entity_reach  kind=field  #23127
 horizon_client_render::mesher::mod_geometry::Renderer  kind=struct  #19713
 horizon_client::game::native_hooks::Game<'_>::screen_menu  kind=method  #20038
 horizon_client::game::Game<'_>::realm_session  #15378

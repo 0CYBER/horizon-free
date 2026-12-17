@@ -67,7 +67,7 @@ impl Game<'_> {
         // we cannot trace here, so only the local aim runs the entity test.
         if self.forced_hit.is_none()
             && let Some((eye, _)) = self.aim()
-            && let Some((_, mob, _)) = self.mob_hit_within(self.block_reach)
+            && let Some((_, mob, _)) = self.mob_hit_within(self.block_interaction_range())
         {
             let block = (
                 hit.point[0] - eye[0],

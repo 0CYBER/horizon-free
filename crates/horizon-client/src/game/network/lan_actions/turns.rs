@@ -410,7 +410,6 @@ impl Game<'_> {
         let selected = std::mem::replace(&mut self.selected, g.selected);
         let (mode, creative) = (self.mode, self.creative);
         let outer_abilities = self.acting_abilities.replace(g.abilities);
-        let (entity_reach, block_reach) = (self.entity_reach, self.block_reach);
         let (game_mode, guest_previous) = (g.game_mode, g.previous_game_mode);
         self.set_mode_raw(game_mode);
         let previous_mode = std::mem::replace(
@@ -621,8 +620,6 @@ impl Game<'_> {
             self.apply_effect_status();
         }
         self.update_totem_ready();
-        self.entity_reach = self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0);
-        self.block_reach = self.interaction_range("minecraft:block_interaction_range", 4.5, 5.0);
         let building_boxes = std::mem::replace(&mut self.lan_building_boxes, other_boxes);
         #[cfg(test)]
         LOCAL_SWAPS.with(|n| n.set(n.get() + 1));
@@ -642,8 +639,6 @@ impl Game<'_> {
             creative,
             previous_mode,
             abilities: outer_abilities,
-            entity_reach,
-            block_reach,
             permission,
             xp,
             level_up_sound,
@@ -804,8 +799,6 @@ impl Game<'_> {
             creative,
             previous_mode: outer_previous,
             abilities: outer_abilities,
-            entity_reach,
-            block_reach,
             permission,
             xp,
             level_up_sound,
@@ -1134,8 +1127,6 @@ impl Game<'_> {
             g.score = new_xp.score;
             self.mode = mode;
             self.creative = creative;
-            self.entity_reach = entity_reach;
-            self.block_reach = block_reach;
             g.selected = std::mem::replace(&mut self.selected, selected);
             std::mem::swap(&mut self.inventory, &mut g.inventory);
             std::mem::swap(&mut self.armor, &mut g.armor);
