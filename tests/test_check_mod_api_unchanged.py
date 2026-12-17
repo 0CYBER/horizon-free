@@ -629,7 +629,7 @@ class CompareTests(unittest.TestCase):
                 with self.subTest(name, borrowed=arm is self.BORROWED_ARM):
                     self.assertEqual(self.compare_hook_addition(records, arm, edit), 1)
 
-    def compare_bumped_hook(self, edit, with_note=True):
+    def compare_bumped_hook(self, edit, with_note=True, note_id="hook:dimension_transition_screen_draw"):
         """The gate's status for the base's dispatch against one whose first arm changed and whose later
         records moved up by one, as a version bump's arm would."""
         snaps = Snapshots(self)
@@ -640,7 +640,7 @@ class CompareTests(unittest.TestCase):
         head_changes.mkdir(parents=True)
         if with_note:
             (head_changes / "bumped-hook.toml").write_text(
-                'ids = ["hook:dimension_transition_screen_draw"]\nwhy = "x"\nmigrate = "y"\n', encoding="utf-8")
+                f'ids = ["{note_id}"]\nwhy = "x"\nmigrate = "y"\n', encoding="utf-8")
         hooks = [{"name": name, "neoforge": "none"} for name in (
             "dimension_transition_screen_draw", "effect_particle_modification", "enchantment_level_set")]
         catalog = json.dumps({"hooks": hooks})
@@ -651,10 +651,13 @@ class CompareTests(unittest.TestCase):
         return snaps.run(base, head, listed={}, allow_added=True, base_root=base_root, head_root=head_root)
 
     def test_a_version_bumped_hook_named_by_a_new_note_may_change_its_arm(self):
-        status, text = self.compare_bumped_hook(
-            lambda dispatch: dispatch.replace("let p1_0: f32", "let p1_0: mod_api::BlockPos"))
-        self.assertEqual(status, 0, text)
-        self.assertIn("version-bumped with a change note (accepted): dimension_transition_screen_draw", text)
+        for note_id in ("hook:dimension_transition_screen_draw", "method:Hooks::dimension_transition_screen_draw"):
+            with self.subTest(note_id=note_id):
+                status, text = self.compare_bumped_hook(
+                    lambda dispatch: dispatch.replace("let p1_0: f32", "let p1_0: mod_api::BlockPos"),
+                    note_id=note_id)
+                self.assertEqual(status, 0, text)
+                self.assertIn("version-bumped with a change note (accepted): dimension_transition_screen_draw", text)
 
     def test_a_version_bump_beside_a_changed_other_arm_fails(self):
         status, _ = self.compare_bumped_hook(

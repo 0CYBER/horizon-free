@@ -485,3 +485,7 @@ horizon_client::game::cosmetics::emote_wheel::Game<'_>::emote_wheel_click  kind=
 horizon_client::game::cosmetics::emote_wheel::Game<'_>::emote_wheel_event  kind=method  #15376
 horizon_client::game::cosmetics::emote_wheel::Game<'_>::emote_wheel_released  kind=method  #15376
 horizon_client::game::cosmetics::emote_wheel::Game<'_>::open_emote_wheel  kind=method  #15376
+
+# Renamed to extract_remote_arm_poses / extract_remote_arm_poses_body (#22725).
+horizon_client::game::remote::Game<'_>::tick_remote_arm_poses  kind=method  #22725
+horizon_client::game::remote::tick_entities::Game<'_>::tick_remote_arm_poses_body  kind=method  #22725

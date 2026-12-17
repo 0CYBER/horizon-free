@@ -516,6 +516,10 @@ pub struct HumanoidRenderState<'a> {
     pub main_arm_pose: ArmPose,
     /// Selected off-hand pose before any hook answers.
     pub off_arm_pose: ArmPose,
+    /// Whether the entity is currently swinging (`LivingEntity.isSwinging`), not the
+    /// interpolated animation; both hands see the same flag from the first tick of
+    /// a swing.
+    pub is_swinging: bool,
 }
 
 // no wire: borrowed call-scoped view; transport uses owned snapshots rather than serializing references.

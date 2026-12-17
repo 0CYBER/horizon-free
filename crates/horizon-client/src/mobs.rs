@@ -4478,6 +4478,12 @@ impl Mob {
     pub fn main_arm_left(&self) -> bool {
         self.extra.main_hand_left || self.extra.left_handed
     }
+    /// `LivingEntity.isSwinging`: whether the entity is currently swinging an arm.
+    /// The local player model mirrors its swing through `swing_right_arm`, other
+    /// humanoids through `ai.swinging`.
+    pub fn is_swinging(&self) -> bool {
+        self.ai.swinging || self.extra.swing_right_arm.is_some()
+    }
     /// The player hit this mob (melee): LivingEntity.hurt with knockback.
     pub fn hurt(
         &mut self,

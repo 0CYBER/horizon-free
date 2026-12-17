@@ -414,7 +414,7 @@ mod tests {
                     anim::setup(mob, &anim::state(mob, 0.0), &mut poses, &Default::default());
                     poses.get("left_arm")[3]
                 };
-                game.tick_remote_arm_poses();
+                game.extract_remote_arm_poses();
                 assert_eq!(arm(&game.mobs[i]), -0.9);
 
                 // Replacing the tag changes an already equipped stack's pose.
@@ -427,12 +427,12 @@ mod tests {
                     )],
                 )))
                 .unwrap();
-                game.tick_remote_arm_poses();
+                game.extract_remote_arm_poses();
                 assert_eq!(arm(&game.mobs[i]), 0.0);
                 game.mobs[i]
                     .extra
                     .set_slot_id(OFFHAND, Some("minecraft:emerald".into()));
-                game.tick_remote_arm_poses();
+                game.extract_remote_arm_poses();
                 assert_eq!(arm(&game.mobs[i]), -0.9);
                 game.mobs[i].extra.set_slot_stack(
                     OFFHAND,
@@ -441,7 +441,7 @@ mod tests {
                         0,
                     )),
                 );
-                game.tick_remote_arm_poses();
+                game.extract_remote_arm_poses();
                 assert_eq!(arm(&game.mobs[i]), 0.0);
             });
         });

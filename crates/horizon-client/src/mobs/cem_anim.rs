@@ -598,7 +598,7 @@ fn params(m: &Mob, s: &State, frame: &Frame, rule_index: f32, slots: &mut [f32])
         _ => m.extra.pose == 3 || (m.species() == super::Species::Drowned && m.extra.flag),
     };
     // The arm the current swing moves: the main arm unless the swing named its hand.
-    let swinging = m.ai.swinging || m.extra.swing_right_arm.is_some();
+    let swinging = m.is_swinging();
     let swing_right = m.extra.swing_right_arm.unwrap_or(!m.main_arm_left());
     // `HumanoidArm`'s items: the main hand is on the main arm.
     let (right_hand, left_hand) = if m.main_arm_left() {

@@ -297,6 +297,20 @@ impl Game<'_> {
         self.request_remote_mining_stop();
         self.mining = None;
     }
+    /// Mirror the local swing onto the player model, so a frame drawn before
+    /// the next `tick_player_model` reads the live swing state: set the moment
+    /// a swing starts, and cleared the moment `tick_hand` expires it, even on
+    /// a tick whose model update is skipped.
+    fn sync_swing_mirror(&mut self) {
+        let swing_right_arm = self.swing.swinging().then(|| {
+            (self.swing.attack_hand() == Hand::Main) != self.settings.main_hand_left
+        });
+        let swing_stab = self.swing.current.is_some_and(|c| c.animation.kind == 2);
+        if let Some(m) = self.player_model.as_mut() {
+            m.extra.swing_right_arm = swing_right_arm;
+            m.extra.swing_stab = swing_stab;
+        }
+    }
     /// `LivingEntity.swing` with `getModifiedSwingDuration`: the item's
     /// `on_entity_swing` Part first, which may keep the swing from starting.
     pub(super) fn swing_hand(&mut self, hand: Hand, animation: SwingAnimation) {
@@ -321,6 +335,7 @@ impl Game<'_> {
         let fatigue = effects.amplifier("mining_fatigue");
         let duration = swing_duration(animation, dig_speed, fatigue);
         if self.swing.start_if_able(hand, animation, duration) {
+            self.sync_swing_mirror();
             self.swings_started += 1;
             if let Some(r) = self.remote.as_ref()
                 && r.session.is_recording()
@@ -865,6 +880,7 @@ impl Game<'_> {
             self.sway.tick_wrapped(self.pitch, self.yaw);
         }
         self.swing.tick();
+        self.sync_swing_mirror();
         let main = self.inventory[self.selected].clone();
         // Player.tick: a different item resets the attack strength; any change
         // of the stack (`!ItemStack.matches`, e.g. another Efficiency level on

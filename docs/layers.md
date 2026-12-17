@@ -681,7 +681,9 @@ An additive API change may correct existing generated prose if `tools/mod_api_ho
 exact revision: `OLD_SHA256 NEW_SHA256 #ISSUE ## Heading`. Hash each section's UTF-8 text as returned by the
 checker's `note_sections` (include its heading but not trailing newline characters). The preamble, heading and
 order still have to match; new sections still require a new hook. The list does not exempt any catalog or guest
-dispatch changes.
+dispatch changes. A hook a new change note names (`hook:<name>` or `method:Hooks::<name>` under
+`crates/horizon-mod-vocab/changes/`) may change its own dispatch arm under that note — the surface gate
+judges whether the change is breaking — but every other hook's arm must still match the base.
 
 The removal list is the only way an internal may go: one line per path, as `internals.json` writes it, then the issue
 (`horizon_mod_package::manifest::inject::Inject  #19576`). To retire some of a path's entries, name their kind, their

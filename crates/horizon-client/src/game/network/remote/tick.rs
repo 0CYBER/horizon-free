@@ -111,7 +111,6 @@ impl Game<'_> {
         // reach its next move, this one.
         let pushed_after = self.remote_pushes(false);
         self.tick_remote_entities(running);
-        self.tick_remote_arm_poses();
         self.tick_random_textures();
         // Breeze.tick's block dust: drawn by each client for the breezes it sees.
         if running {

@@ -1,0 +1,8 @@
+ids = [
+    "hook:get_arm_pose",
+    "method:Hooks::get_arm_pose",
+    "method:Hooks::arm_pose_transform",
+    "type:HumanoidRenderState.is_swinging",
+]
+why = "Moves held arm-pose extraction from client tick to per-draw frame extraction and adds HumanoidRenderState::is_swinging (LivingEntity.isSwinging), bumping get_arm_pose to hook_version = 2."
+migrate = "Request hook_version = 2 for named get_arm_pose injections, and update listeners that previously assumed once-per-tick cadence. Destructure HumanoidRenderState with .. for the new is_swinging field; rebuild native and wasm mods against this SDK."

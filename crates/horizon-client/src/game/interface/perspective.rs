@@ -715,7 +715,6 @@ impl Game<'_> {
         m.extra.using_item = using;
         m.extra.using_off_hand = using_off_hand;
         m.extra.use_animation = use_animation;
-        m.extra.held_arm_pose = [None; 2];
         m.extra.charged = charged;
         m.extra.ints[5] = charge_duration;
         m.extra.elytra.tick(fall_flying, crouching, velocity);
@@ -730,12 +729,6 @@ impl Game<'_> {
         m.extra.swing_right_arm = swing_right_arm;
         m.extra.swing_stab = self.swing.current.is_some_and(|c| c.animation.kind == 2);
         m.hurt_time = hurt;
-        let poses = self.held_arm_poses_with_stacks(
-            self.own_entity_id() as u32,
-            self.player_model.as_ref().unwrap(),
-            [self.selected, super::shield::OFFHAND_SLOT].map(|slot| self.stack_in(slot)),
-        );
-        self.player_model.as_mut().unwrap().extra.held_arm_pose = poses;
     }
     /// `Entity.turn` for the player, by the mouse, a pad, the arrow keys or an
     /// agent's `turn`.
@@ -1584,8 +1577,38 @@ impl Game<'_> {
             out,
         );
     }
+    /// Extract held-arm poses for this frame's draws: the local player model,
+    /// then every humanoid mob and remote player (`AvatarRenderer.extractRenderState`
+    /// and `HumanoidMobRenderer.extractRenderState`).
+    pub(in crate::game) fn extract_arm_poses(&mut self) {
+        self.extract_player_arm_poses();
+        self.extract_remote_arm_poses();
+    }
+    /// Extract held-arm poses for the local player model before this frame's draws.
+    pub(in crate::game) fn extract_player_arm_poses(&mut self) {
+        if self.player_model.is_none() {
+            return;
+        }
+        // One snapshot for the hook's stacks and the poses they select: a hand
+        // filled between ticks (a creative number-key swap) is in the stacks
+        // this frame, so the model's equipment mirrors them before
+        // `humanoid_arm_poses` reads it, without advancing the model tick.
+        let main = self.inventory[self.selected].clone();
+        let off = self.offhand.as_ref().map(|s| s.item.clone());
+        {
+            let m = self.player_model.as_mut().unwrap();
+            m.extra.set_main_hand_stack(main);
+            m.extra.set_slot_id(horizon_items::equipment::OFFHAND, off);
+        }
+        let poses = self.held_arm_poses_with_stacks(
+            self.own_entity_id() as u32,
+            self.player_model.as_ref().unwrap(),
+            [self.selected, super::shield::OFFHAND_SLOT].map(|slot| self.stack_in(slot)),
+        );
+        self.player_model.as_mut().unwrap().extra.held_arm_pose = poses;
+    }
     /// Decide in the render layer, fire with a ClientHost, then stage the answer
-    /// on this tick's model. Stack snapshots are converted only with subscribers.
+    /// on this frame's model. Stack snapshots are converted only with subscribers.
     pub(super) fn held_arm_poses(
         &self,
         entity_id: u32,
@@ -1635,6 +1658,7 @@ impl Game<'_> {
             use_animation: m.extra.use_animation,
             main_arm_pose: main_arm_pose.try_into_api().unwrap(),
             off_arm_pose: off_arm_pose.try_into_api().unwrap(),
+            is_swinging: m.is_swinging(),
         };
         for ((pose, stack), hand) in poses
             .iter_mut()

@@ -616,8 +616,12 @@ def noted_bumped_hooks(base_dir, head_dir, base_root, head_root, base_revision=N
         except (OSError, tomllib.TOMLDecodeError):
             continue
         for entry in note.get("ids", []):
-            if isinstance(entry, str) and entry.startswith("hook:"):
+            if not isinstance(entry, str):
+                continue
+            if entry.startswith("hook:"):
                 named.add(entry[len("hook:"):].split(".", 1)[0])
+            elif entry.startswith("method:Hooks::"):
+                named.add(entry[len("method:Hooks::"):].split(".", 1)[0])
     return named & before & after
 
 

@@ -185,3 +185,26 @@ fn a_zombies_melee_goal_swings_the_spear_it_holds() {
         "the goal's attack swings the spear for its 19 ticks and still hits"
     );
 }
+
+#[test]
+fn is_swinging_reflects_live_mob_and_player_model_swing_state() {
+    let mut m = zombie();
+    assert!(!m.is_swinging(), "idle mob is not swinging");
+
+    m.swing_hand_modified(false, SwingAnimation::DEFAULT);
+    assert!(
+        m.is_swinging(),
+        "swinging mob reports is_swinging from tick 0"
+    );
+    // `swing_time` starts at -1, so `duration + 1` ticks finish the swing.
+    for _ in 0..=m.swing_duration() {
+        tick_swing(&mut m);
+    }
+    assert!(!m.is_swinging(), "finished swing clears is_swinging");
+
+    // Local player model mirrors swing state through `swing_right_arm` without `ai.swinging`.
+    m.extra.swing_right_arm = Some(true);
+    assert!(m.is_swinging(), "swing_right_arm alone marks swinging");
+    m.extra.swing_right_arm = None;
+    assert!(!m.is_swinging(), "clearing swing_right_arm clears swinging");
+}

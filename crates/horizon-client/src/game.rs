@@ -8530,6 +8530,9 @@ impl Game<'_> {
                 self.native_camera_frame = None;
                 self.locator_camera = None;
                 self.screen_blur_requested.set(false);
+                // The inventory preview in the HUD below draws the player model,
+                // so this frame's poses are extracted before it, as in the world pass.
+                self.extract_arm_poses();
                 let mut hud = self.prepare_frame_hud(size, reload_frame);
                 hud.patches.append(&mut self.map_patches);
                 hud.patches.append(self.text_patches.get_mut());
@@ -8941,10 +8944,15 @@ impl Game<'_> {
         );
         let _projection_frame = world_camera_active.then(|| self.activate_projection_frame());
         pr.lap("pr_projection");
-        // Resolved once here; the HUD's skin resolution re-applies it (see
-        // `reapply_local_player_skin_override`) so previews and world/hand extraction
-        // below all draw the override, and it is restored after the hand.
+        // Held-arm poses for this frame's draws, extracted before the HUD builds
+        // its inventory preview of the player model, so the preview and the
+        // world geometry pose the arms the same way.
+        // Local player skin override is resolved once here; the HUD's skin resolution
+        // re-applies it (see `reapply_local_player_skin_override`) so previews and
+        // world/hand extraction below all draw the override, and it is restored after
+        // the hand.
         if !title {
+            self.extract_arm_poses();
             self.apply_local_player_skin_override();
         }
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
