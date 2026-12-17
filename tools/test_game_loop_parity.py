@@ -131,12 +131,24 @@ def key_cases(rng):
         yield dict(t='key', toggle=toggle, keyboard=rng.random() < 0.7, restore=rng.random() < 0.6, ops=ops)
 
 
+def reload_cases(rng):
+    # A worker ready before the first frame, and one that finishes after the hold.
+    for done in (0, 1537):
+        finish = max(1000, done)
+        times = [0, 1, 74, 75, 76, 125, 250, 499, 500, 999, 1000]
+        if done > 1000:
+            times += [1000, done - 1, done]
+        times += [finish + offset for offset in (1, 250, 500, 999, 1000, 1001, 1500, 1999, 2000)]
+        yield dict(t='reload', done=done,
+                   ops=[[ms, lab.fbits(1.0 if ms >= done else rng.choice([0, 1/3, 2/3]))] for ms in times])
+
+
 def make_cases(build):
     rng = random.Random(0x4c4f4f50)
     path = build / 'cases.jsonl'
     count = 0
     with path.open('w') as out:
-        for generator in (timer_cases, rate_cases, scale_cases, limit_cases, mouse_cases, scroll_cases, key_cases):
+        for generator in (timer_cases, rate_cases, scale_cases, limit_cases, mouse_cases, scroll_cases, key_cases, reload_cases):
             for case in generator(rng):
                 out.write(json.dumps(case, separators=(',', ':')) + '\n')
                 count += 1
@@ -150,11 +162,12 @@ def main():
              'limits (not the focus-lost exclusive-fullscreen branch, which reads SDL), MouseHandler.onMove/turnPlayer with '
              'sensitivity, cinematic smoothing, scoping and inversion, Entity.turn clamps, onScroll with ScrollWheelHandler '
              'accumulation, discrete scrolling, hotbar selection and spectator flight speed, and ToggleKeyMapping/KeyMapping down, click and '
-             'screen-release state. The frame clock source (Blaze3D.getTime, System.nanoTime) is injected, so sleeping in '
+             'screen-release state. LoadingOverlay tick and render extraction: completion, eased progress and layer '
+             'alphas with an injected clock. The frame clock source (Blaze3D.getTime, System.nanoTime) is injected, so sleeping in '
              'FramerateLimiter and vsync present-mode selection are covered by Rust unit tests only.')
     harness.differential(
         'rust-game-loop-parity', 'VanillaGameLoopOracle', 'game_loop_probe', make_cases, scope,
-        sources=[lab.ROOT / 'crates/horizon-client/src/clock.rs']
+        sources=[lab.ROOT / 'crates/horizon-client/src/clock.rs', lab.ROOT / 'crates/horizon-client-render/src/level_loading.rs']
         + [lab.ROOT / f'crates/horizon-client-input/src/{name}.rs' for name in ('mouse', 'window', 'keymapping')])
 
 

@@ -7,6 +7,7 @@ use crate::{
     text::Text,
 };
 use mod_api::DimensionTransitionCause;
+use std::time::{Duration, Instant};
 
 /// `Minecraft.doWorldLoad`: `max(5, 3) + ChunkLevel.RADIUS_AROUND_FULL_CHUNK + 1`.
 pub const STATUS_RADIUS: i32 = 8;
@@ -473,8 +474,9 @@ const fn swap_red_blue(color: u32) -> u32 {
     (color & 0xFF00_FF00) | (color & 0xFF) << 16 | (color >> 16 & 0xFF)
 }
 
-/// `LoadingOverlay.extractRenderState`: background, the `logo` fills, the
-/// progress bar at 83.25% of the height, then the stage text above it.
+/// Startup and style previews draw immediately, without a reload's transitions:
+/// background, the `logo` fills, the progress bar at 83.25% of the height, then
+/// the stage text above it (`LoadingOverlay.extractRenderState`).
 pub fn draw_loading_overlay_with_style(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
@@ -483,30 +485,153 @@ pub fn draw_loading_overlay_with_style(
     style: &LoadingOverlayStyle,
     logo: &[LogoFill],
 ) {
-    let (w, h) = (batch.width, batch.height);
-    batch.fill(atlas, 0.0, 0.0, w, h, swap_red_blue(style.background));
-    let (_, _, half_width, _) = logo_layout(w, h);
-    // Native fills record one run under `blend`; a pack's `core/gui` would add a second.
-    let mut draw_logo = |tint: u32, blend| {
-        for &([x, y, rw, rh], color) in logo {
-            let color = swap_red_blue(modulate(color, tint));
-            let rect = [x as f32, y as f32, rw as f32, rh as f32];
-            batch.fill_native(atlas, rect, color, blend);
+    let half_width = draw_brand(batch, atlas, style, logo, 255, 255);
+    draw_bar(batch, atlas, half_width, progress, style, 255, line);
+}
+
+/// `LoadingOverlay` with fade-in enabled, for an in-game resource reload.
+#[derive(Default)]
+pub struct ReloadOverlay {
+    started: Option<Instant>,
+    finished: Option<Instant>,
+    progress: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct ReloadFrame {
+    pub progress: f32,
+    pub background_alpha: u8,
+    pub logo_alpha: u8,
+    pub bar_alpha: Option<u8>,
+}
+
+impl ReloadOverlay {
+    /// `LoadingOverlay.isReadyToFadeOut`: measured from the first draw, not worker launch.
+    pub fn ready_to_finish(&self, now: Instant) -> bool {
+        self.finished.is_none()
+            && self
+                .started
+                .is_some_and(|start| now.duration_since(start) >= Duration::from_secs(1))
+    }
+
+    /// `LoadingOverlay.tick`: the completion callback runs before the fade starts.
+    pub fn finish(&mut self, now: Instant) {
+        self.finished = Some(now);
+    }
+
+    pub fn complete(&self, now: Instant) -> bool {
+        self.finished
+            .is_some_and(|end| now.duration_since(end) >= Duration::from_secs(2))
+    }
+
+    /// `LoadingOverlay.extractRenderState`: ease once per draw. After completion the
+    /// bar fades for one second, then the background and logo for another.
+    pub fn frame(&mut self, now: Instant, actual: f32) -> ReloadFrame {
+        let start = *self.started.get_or_insert(now);
+        let elapsed = |at| now.duration_since(at).as_millis() as f32;
+        let fade_out = self.finished.map_or(0.0, |end| elapsed(end) / 1000.0);
+        let (background_alpha, logo) = if fade_out >= 1.0 {
+            let alpha = 1.0 - (fade_out - 1.0).min(1.0);
+            ((alpha * 255.0).ceil() as u8, alpha)
+        } else {
+            let alpha = (elapsed(start) / 500.0).min(1.0);
+            ((f64::from(alpha).max(0.15) * 255.0).ceil() as u8, alpha)
+        };
+        self.progress = (self.progress * 0.95 + actual * (1.0 - 0.95)).clamp(0.0, 1.0);
+        ReloadFrame {
+            progress: self.progress,
+            background_alpha,
+            logo_alpha: (logo * 255.0) as u8,
+            bar_alpha: (fade_out < 1.0).then(|| ((1.0 - fade_out) * 255.0).round() as u8),
         }
-    };
-    match &style.logo {
-        LoadingOverlayLogo::Original => draw_logo(u32::MAX, Blend::Alpha),
-        LoadingOverlayLogo::Hidden => {}
-        LoadingOverlayLogo::Tint(color) => draw_logo(*color, Blend::Alpha),
-        LoadingOverlayLogo::ChannelDeltas { darken, lighten } => {
-            if darken >> 24 != 0 {
-                draw_logo(*darken, Blend::AlphaSubtract);
+    }
+}
+
+impl ReloadFrame {
+    pub fn draw(
+        &self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        style: &LoadingOverlayStyle,
+        logo: &[LogoFill],
+    ) {
+        let half_width = draw_brand(
+            batch,
+            atlas,
+            style,
+            logo,
+            self.background_alpha,
+            self.logo_alpha,
+        );
+        if let Some(alpha) = self.bar_alpha {
+            draw_bar(batch, atlas, half_width, self.progress, style, alpha, "");
+        }
+    }
+}
+
+// Preserve the straight alpha of a mod's colors under the overlay's animation.
+fn faded(color: u32, alpha: u8) -> u32 {
+    let opacity = (color >> 24) * u32::from(alpha) / 255;
+    swap_red_blue(color & 0x00ff_ffff | opacity << 24)
+}
+
+/// `LoadingOverlay.extractRenderState`: draw the backdrop and the `logo` fills,
+/// returning the logo area's half-width for the progress bar.
+fn draw_brand(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    style: &LoadingOverlayStyle,
+    logo: &[LogoFill],
+    background_alpha: u8,
+    logo_alpha: u8,
+) -> i32 {
+    let (w, h) = (batch.width, batch.height);
+    batch.fill(
+        atlas,
+        0.0,
+        0.0,
+        w,
+        h,
+        faded(style.background, background_alpha),
+    );
+    let (_, _, half_width, _) = logo_layout(w, h);
+    if logo_alpha != 0 {
+        // Native fills record one run under `blend`; a pack's `core/gui` would add a second.
+        let mut draw_logo = |tint: u32, blend| {
+            for &([x, y, rw, rh], color) in logo {
+                let color = faded(modulate(color, tint), logo_alpha);
+                let rect = [x as f32, y as f32, rw as f32, rh as f32];
+                batch.fill_native(atlas, rect, color, blend);
             }
-            if lighten >> 24 != 0 {
-                draw_logo(*lighten, Blend::AlphaAdd);
+        };
+        match &style.logo {
+            LoadingOverlayLogo::Original => draw_logo(u32::MAX, Blend::Alpha),
+            LoadingOverlayLogo::Hidden => {}
+            LoadingOverlayLogo::Tint(color) => draw_logo(*color, Blend::Alpha),
+            LoadingOverlayLogo::ChannelDeltas { darken, lighten } => {
+                if darken >> 24 != 0 {
+                    draw_logo(*darken, Blend::AlphaSubtract);
+                }
+                if lighten >> 24 != 0 {
+                    draw_logo(*lighten, Blend::AlphaAdd);
+                }
             }
         }
     }
+    half_width
+}
+
+/// `LoadingOverlay.extractProgressBar`: the bar at 83.25% of the height.
+fn draw_bar(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    half_width: i32,
+    progress: f32,
+    style: &LoadingOverlayStyle,
+    alpha: u8,
+    line: &str,
+) {
+    let (w, h) = (batch.width, batch.height);
     let bar_y = (f64::from(h) * 0.8325) as i32;
     let x_center = (w as i32) / 2;
     let [x0, y0, x1, y1] = [
@@ -523,20 +648,23 @@ pub fn draw_loading_overlay_with_style(
             batch,
             atlas,
             [x0 + 1, y0 + 1, x1 - 1, y1 - 1],
-            swap_red_blue(background),
+            faded(background, alpha),
         );
     }
     fill_corners(
         batch,
         atlas,
         [x0 + 2, y0 + 2, x0 + filled, y1 - 2],
-        swap_red_blue(style.bar_fill),
+        faded(style.bar_fill, alpha),
     );
-    let border = swap_red_blue(style.bar_border);
+    let border = faded(style.bar_border, alpha);
     fill_corners(batch, atlas, [x0 + 1, y0, x1 - 1, y0 + 1], border);
     fill_corners(batch, atlas, [x0 + 1, y1, x1 - 1, y1 - 1], border);
     fill_corners(batch, atlas, [x0, y0, x0 + 1, y1], border);
     fill_corners(batch, atlas, [x1, y0, x1 - 1, y1], border);
+    if line.is_empty() {
+        return;
+    }
     let text = Text::literal(line);
     let tw = atlas.font.width_text(&text) as i32;
     let text_top = (y0 - 9 - 3) as f32;
@@ -618,6 +746,23 @@ fn styled_loading_overlay_blends_the_logo_fills_on_gpu() {
     assert_pixel(&pixels, 200, 199, [0, 0, 0, 255]);
     assert_pixel(&pixels, 100, 199, [255; 4]);
     assert_pixel(&pixels, 200, 194, [255; 4]);
+
+    let mut overlay = ReloadOverlay::default();
+    let start = Instant::now();
+    let mut reload = HudBatch::scratch(size);
+    reload.fill(&atlas, 0.0, 0.0, 320.0, 240.0, 0xff00_0000);
+    overlay
+        .frame(start, 1.0)
+        .draw(&mut reload, &atlas, &style, &logo);
+    let pixels = render_hud(&reload, &atlas, size).expect("reload over the previous screen");
+    // First frame: 39/255 background, no logo, opaque bar eased to 5%.
+    assert_pixel(&pixels, 130, 95, [4, 15, 21, 255]);
+    assert_pixel(&pixels, 50, 199, [160, 176, 192, 255]);
+    assert_pixel(&pixels, 52, 199, [48, 64, 80, 255]);
+    let pixels = pixels.as_chunks::<4>().0;
+    for pixel in &pixels[180 * 320..194 * 320] {
+        assert_eq!(pixel, &pixels[0], "no stage text above the bar");
+    }
 }
 
 /// Mods' startup bars under the stage bar, newest first, each with its label above it, as many

@@ -928,7 +928,9 @@ mod tests {
                     .unwrap();
                 assert!(!(game as &dyn ClientHost).preview_loading_overlay(PREVIEW_MS));
                 game.render_with(|renderer, frame| {
-                    assert_eq!(frame.hud.vertices[0].color, BACKGROUND);
+                    // The reload fades in over Options, unlike the opaque preview.
+                    assert_ne!(frame.hud.vertices[0].color, BACKGROUND);
+                    assert!(frame.hud.vertices.iter().any(|v| v.color == 0x272c_732c));
                     renderer.render(frame)
                 })
                 .unwrap();

@@ -4,6 +4,7 @@ import com.google.gson.*;
 import com.mojang.blaze3d.platform.FramerateLimitTracker;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
+import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -13,14 +14,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.*;
 import net.minecraft.client.*;
 import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.Hud;
+import net.minecraft.client.gui.screens.LoadingOverlay;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.tutorial.Tutorial;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ServerTickRateManager;
+import net.minecraft.server.packs.resources.ReloadInstance;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.util.Util;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Inventory;
 
@@ -155,11 +162,63 @@ public final class VanillaGameLoopOracle {
                     case "mouse" -> mouse(c, out);
                     case "scroll" -> scroll(c, out);
                     case "key" -> key(c, out);
+                    case "reload" -> reload(c, out);
                     default -> throw new IllegalArgumentException(line);
                 }
             }
         }
         System.exit(0);
+    }
+
+    // Record the real overlay's draw colors without creating a graphics device.
+    static final class OverlayGraphics extends GuiGraphicsExtractor {
+        int background, logo, bar;
+        OverlayGraphics() { super(null, null, 0, 0); }
+        @Override public int guiWidth() { return 320; }
+        @Override public int guiHeight() { return 240; }
+        @Override public void nextStratum() {}
+        @Override public void fill(int x0, int y0, int x1, int y1, int color) {
+            if (x0 == 0 && x1 == guiWidth()) background = color >>> 24;
+            else bar = color >>> 24;
+        }
+        @Override public void blit(RenderPipeline pipeline, Identifier id, int x, int y, float u, float v,
+                                   int w, int h, int sw, int sh, int tw, int th, int color) {
+            logo = color >>> 24;
+        }
+    }
+
+    static void reload(JsonObject c, PrintWriter out) throws Exception {
+        Gui gui = make(Gui.class);
+        field(Gui.class, "hud").set(gui, make(Hud.class));
+        field(Minecraft.class, "gui").set(shell, gui);
+        field(Minecraft.class, "options").set(shell, options);
+        var graphics = make(OverlayGraphics.class);
+        var pending = new ReloadInstance() {
+            final java.util.concurrent.CompletableFuture<Void> work = new java.util.concurrent.CompletableFuture<>();
+            float actual;
+            public java.util.concurrent.CompletableFuture<Void> done() { return work; }
+            public float getActualProgress() { return actual; }
+        };
+        int[] callbacks = {0};
+        var overlay = new LoadingOverlay(shell, pending, result -> callbacks[0]++, true);
+        gui.setOverlay(overlay);
+        var progress = field(LoadingOverlay.class, "currentProgress");
+        try {
+            for (var entry : c.getAsJsonArray("ops")) {
+                var op = entry.getAsJsonArray();
+                long ms = op.get(0).getAsLong();
+                Util.setTimeSource(() -> ms * 1_000_000L);
+                pending.actual = f(op.get(1));
+                if (ms >= c.get("done").getAsLong()) pending.work.complete(null);
+                graphics.background = graphics.logo = graphics.bar = -1;
+                overlay.tick();
+                overlay.extractRenderState(graphics, 0, 0, 0);
+                out.println("reload " + ms + " " + callbacks[0] + " " + fb(progress.getFloat(overlay))
+                    + " " + graphics.background + " " + graphics.logo + " " + graphics.bar + " " + (gui.overlay() == null));
+            }
+        } finally {
+            Util.setTimeSource(System::nanoTime);
+        }
     }
 
     static void timer(JsonObject c, PrintWriter out) {

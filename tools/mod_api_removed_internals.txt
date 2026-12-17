@@ -440,3 +440,12 @@ horizon_client::game::pad_menu::Game<'_>::pad_synthetic_input  kind=method  #153
 horizon_client::game::pad_menu::Game<'_>::pad_take_pointer  kind=method  #15394
 horizon_client::game::pad_menu::Game<'_>::pad_wheel  kind=method  #15394
 horizon_client::game::pad_menu::Game<'_>::pad_with_modifier  kind=method  #15394
+
+# ReloadOverlay now owns the one-second minimum as part of the fade timing.
+horizon_client::game::packs::OVERLAY_HOLD  kind=const  #23982
+# A worker no longer carries an independent wait duration.
+horizon_client::game::packs::PackReload::hold  kind=field  #23982
+# Tests advance the frame clock instead of spawning a worker with a different delay.
+horizon_client::game::packs::PackReload::spawn_holding  kind=method  #23982
+# The first rendered frame starts the animation, not the worker's launch.
+horizon_client::game::packs::PackReload::started  kind=field  #23982
