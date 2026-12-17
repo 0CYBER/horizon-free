@@ -64,6 +64,7 @@ fn open_blockless(game: &mut Game<'_>, menu_id: &'static str, pos: Option<(i32, 
         inputs: vec![],
         crafting: None,
         links: None,
+        player_equipment: false,
     }));
     game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
         g.menu_generation += 1;

@@ -166,6 +166,7 @@ fn blockless_menu_recipe_book_placement_and_individual_hidden_slots() {
             inputs: vec![],
             crafting: None,
             links: None,
+            player_equipment: false,
         }));
         game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
             g.menu_generation = 1;
@@ -294,6 +295,7 @@ fn blockless_snapshot_refuses_duplicate_physical_places() {
             inputs: vec![],
             crafting: None,
             links: None,
+            player_equipment: false,
         }));
         game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
             g.menu_generation = 1;
@@ -419,6 +421,7 @@ fn blockless_held_item_recipe_book_placement_writes_physical_backing() {
                 inputs: vec![],
                 crafting: None,
                 links: None,
+                player_equipment: false,
             }));
             game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
                 g.selected = 0;

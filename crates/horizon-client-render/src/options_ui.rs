@@ -6013,7 +6013,7 @@ mod tests {
             label.plain()
         );
         assert!(
-            tooltip_text(&s, &conflicted).is_some(),
+            tooltip_text(&ui, &s, &conflicted).is_some(),
             "conflicting ModKey exposes duplicate keybind tooltip"
         );
         let reset = find_button(&mut ui, &s, Act::ResetModKey(0, 0));
