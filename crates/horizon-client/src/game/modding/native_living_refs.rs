@@ -911,6 +911,26 @@ impl Game<'_> {
         broken
     }
 
+    /// The gameplay level of `enchantment` on the stack in `slot`
+    /// (`EnchantmentHelper.getItemEnchantmentLevel(enchantment, getItemBySlot(slot))`): 0 when the
+    /// slot is empty or missing, None for a stale handle.
+    pub(super) fn living_enchantment_level(
+        &self,
+        living: LivingRef,
+        slot: EquipmentSlot,
+        enchantment: &str,
+    ) -> Option<u32> {
+        let stack = match self.native_living_read_target(living)? {
+            // A mob keeps a loot table's enchantments in its gear overlay, which `equipment_stacks`
+            // leaves out for a plain single stack: `equipment_stack` merges it.
+            Target::Mob(id) => {
+                let mob = self.mobs.iter().find(|m| m.id == id)?;
+                horizon_client::mobs::finalize::equipment_stack(mob, world_equipment_slot(slot))
+            }
+            _ => self.living_equipment(living, slot),
+        };
+        Some(stack.map_or(0, |stack| stack.enchantment_level(enchantment)))
+    }
     /// The stack in hand `hand` (`LivingEntity.getItemInHand`). API 382.
     pub(super) fn living_hand_item(&self, living: LivingRef, hand: Hand) -> Option<ItemStack> {
         self.living_equipment(living, hand_slot(hand))
@@ -2373,6 +2393,54 @@ mod tests {
             let count = |name: &str| events.iter().filter(|e| e.ends_with(name)).count();
             assert_eq!(count("minecraft:equip"), 3);
             assert_eq!(count("minecraft:unequip"), 2);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn enchantment_level_reads_a_mobs_worn_stack() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let kind = game.res.mob_types().get("minecraft:zombie").unwrap().clone();
+            game.mobs.push(Mob::new(31, kind, Vec3::ZERO, 0.0));
+            let zombie = game.living(game.entity(31).unwrap()).unwrap();
+            assert_eq!(
+                game.living_enchantment_level(zombie, EquipmentSlot::Feet, "minecraft:frost_walker"),
+                Some(0),
+                "an empty slot reads 0"
+            );
+            let mut boots = ItemStack::new("minecraft:iron_boots", 1);
+            boots.data_mut().enchantments = vec![("minecraft:frost_walker".into(), 2)];
+            assert!(game.living_set_equipment(zombie, EquipmentSlot::Feet, Some(boots)));
+            assert_eq!(
+                zombie.enchantment_level(game, EquipmentSlot::Feet, "minecraft:frost_walker"),
+                Some(2)
+            );
+            assert_eq!(
+                game.living_enchantment_level(zombie, EquipmentSlot::Feet, "minecraft:protection"),
+                Some(0)
+            );
+            assert_eq!(
+                game.living_enchantment_level(zombie, EquipmentSlot::Head, "minecraft:frost_walker"),
+                Some(0)
+            );
+            // A loot table's enchanted boots live in the gear overlay of a plain stack.
+            let skeleton = game.res.mob_types().get("minecraft:skeleton").unwrap().clone();
+            let mut mob = Mob::new(32, skeleton, Vec3::ZERO, 0.0);
+            horizon_client::mobs::finalize::set_item(&mut mob, horizon_client::mobs::finalize::FEET, "minecraft:iron_boots");
+            horizon_client::mobs::finalize::set_slot_enchantments(
+                &mut mob,
+                horizon_client::mobs::finalize::FEET,
+                vec![("minecraft:frost_walker".into(), 3)],
+            );
+            game.mobs.push(mob);
+            let skeleton = game.living(game.entity(32).unwrap()).unwrap();
+            assert_eq!(
+                skeleton.enchantment_level(game, EquipmentSlot::Feet, "minecraft:frost_walker"),
+                Some(3),
+                "the overlay's level"
+            );
         });
     }
 

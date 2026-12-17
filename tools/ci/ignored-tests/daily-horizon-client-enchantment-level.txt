@@ -1,0 +1,2 @@
+# LivingRef::enchantment_level reads a mob's worn stack.
+horizon-client game::native_living_refs::tests::enchantment_level_reads_a_mobs_worn_stack lib daily resources
