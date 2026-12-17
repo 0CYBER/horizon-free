@@ -29,6 +29,7 @@ mod bounded;
 mod check;
 mod cli;
 mod dev;
+mod game_pins;
 mod internals;
 mod jar;
 mod layouts;
@@ -777,7 +778,7 @@ fn build(
     } else {
         None
     };
-    pack_prepared(root, &package, &output, uses.as_deref())?;
+    pack_prepared(root, &package, &output, uses.as_deref(), None)?;
     println!("Built {}", output.path.display());
     if package.manifest.native.is_some()
         && let Some(hint) = uses_table::package_hint(&output.path)
@@ -788,14 +789,19 @@ fn build(
 }
 
 fn build_in(root: &Path) -> Result<PathBuf, String> {
-    pack_into(root, &root.join("target/horizon-mod"), None)
+    pack_into(root, &root.join("target/horizon-mod"), None, None)
 }
 
-fn pack_into(root: &Path, dir: &Path, uses: Option<&[u8]>) -> Result<PathBuf, String> {
+fn pack_into(
+    root: &Path,
+    dir: &Path,
+    uses: Option<&[u8]>,
+    group_pins: Option<&game_pins::GamePins>,
+) -> Result<PathBuf, String> {
     let manifest = read_manifest(root)?;
     let output = PackageOutput::prepare_in(root, dir, &manifest)?;
     let package = Package::read(root)?;
-    pack_prepared(root, &package, &output, uses)?;
+    pack_prepared(root, &package, &output, uses, group_pins)?;
     Ok(output.path)
 }
 
@@ -804,6 +810,7 @@ fn pack_prepared(
     package: &Package,
     output: &PackageOutput,
     uses: Option<&[u8]>,
+    group_pins: Option<&game_pins::GamePins>,
 ) -> Result<(), String> {
     let content = Content::read(root, &package.manifest)?;
     let report = horizon_mod_package::content::references::check(&content, &package.manifest)?;
@@ -815,7 +822,7 @@ fn pack_prepared(
         return Err(report.format_errors());
     }
     if package.manifest.native.is_some() || package.manifest.wasm.is_some() {
-        layouts::build(root)?;
+        layouts::build(root, group_pins)?;
     }
     let mut files = package.directory_files(root)?;
     recipe_compat::normalize_legacy_ingredients(&mut files)?;

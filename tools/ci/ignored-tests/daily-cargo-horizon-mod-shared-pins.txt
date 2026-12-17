@@ -1,0 +1,4 @@
+cargo-horizon-mod game_pins::tests::resolve_ignores_non_target_dev_and_disabled_optional_dependencies bin:cargo-horizon-mod daily child-process
+cargo-horizon-mod game_pins::tests::the_excluding_transitive_requirement_is_attributed_to_its_group_member bin:cargo-horizon-mod daily child-process
+cargo-horizon-mod native_stage_uses_the_prebuilt_game_line_but_not_for_a_private_minor test:shared_pins daily child-process
+cargo-horizon-mod wasm::group::tests::group_stage_seeds_game_pins_resolves_for_wasm_and_locks_build bin:cargo-horizon-mod daily child-process

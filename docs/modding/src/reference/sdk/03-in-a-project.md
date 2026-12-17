@@ -62,6 +62,16 @@ reads the path. An editor needs that first command too: until it runs, `horizon-
 `.horizon/` is in the template's `.gitignore`, and the package walker skips it: it is never packed, copied by the
 launcher or sent to a registry.
 
+## Shared crates in standalone builds
+
+When `cargo horizon-mod` stages a native registry build, it prefers the versions in the pinned prebuilt
+SDK's game lock. A layout probe or a wasm group uses the versions shipped with the pinned API source
+(or the game checkout for an in-tree project). This applies to crates.io dependencies on the same
+Cargo-compatible version line: for example, a mod locked to `1.2.4` that asks for `1.2` can build with
+the game's `1.2.3`. A requirement of `=1.2.4` instead stops the build and names the conflict. Other
+lines, such as `2.x`, can coexist. This does not repin the project's existing lock or change the
+[launcher's registry lock rules](../../how-to/native-mods/01-the-mods-crate.md).
+
 ## Mirrors and offline use
 
 `HORIZON_SDK_BASE` replaces the releases' base for the SDK fetches of the tool and the launcher alike:

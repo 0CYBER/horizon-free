@@ -367,6 +367,28 @@ fn invalidate_member_outputs(root: &Path, target: &Path, members: &[Member]) -> 
     Ok(())
 }
 
+fn prepare_group_build(
+    root: &Path,
+    stage: &Path,
+    lock: &Path,
+    mods: &[(&str, &str)],
+    features: &[String],
+    mut cargo: Command,
+    command: &mut Command,
+) -> Result<crate::game_pins::GamePins, String> {
+    let pins = crate::game_pins::GamePins::for_project(root)?;
+    write_changed(&stage.join("Cargo.lock"), pins.seed(lock)?.as_bytes())?;
+    cargo.arg("metadata").current_dir(stage);
+    command.args(["--workspace", "--locked"]);
+    if !features.is_empty() {
+        let features = features.join(",");
+        cargo.args(["--features", &features]);
+        command.args(["--features", &features]);
+    }
+    pins.resolve(cargo, TARGET, mods)?;
+    Ok(pins)
+}
+
 pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let toolchain = toolchain()?;
@@ -630,11 +652,6 @@ pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
             .ok_or("no workspace root")?,
     )
     .join("Cargo.lock");
-    if lock.is_file() {
-        copy_file(&lock, &stage.join("Cargo.lock"))?;
-    } else if std::fs::symlink_metadata(stage.join("Cargo.lock")).is_ok() {
-        remove(&stage.join("Cargo.lock"))?;
-    }
     let mut workspace = toml_edit::DocumentMut::new();
     for metadata in &metadatas {
         let directory = Path::new(
@@ -673,14 +690,29 @@ pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
     );
     workspace["workspace"]["resolver"] = toml_edit::value("3");
     write_changed(&stage.join("Cargo.toml"), workspace.to_string().as_bytes())?;
+    let mods = members
+        .iter()
+        .map(|m| {
+            (
+                m.package.as_str(),
+                m.manifest["id"].as_str().expect("checked mod id"),
+            )
+        })
+        .collect::<Vec<_>>();
     let mut command = cargo_command("build", "member", &stage, &target, &toolchain)?;
-    command.arg("--workspace").env(
+    command.env(
         "HORIZON_GROUP_WRAPPER",
         serde_json::to_string(&configs).map_err(|e| e.to_string())?,
     );
-    if !features.is_empty() {
-        command.args(["--features", &features.join(",")]);
-    }
+    let pins = prepare_group_build(
+        &root,
+        &stage,
+        &lock,
+        &mods,
+        &features,
+        pinned("cargo"),
+        &mut command,
+    )?;
     if !command.status().map_err(|e| e.to_string())?.success() {
         return Err("Cargo group build failed".into());
     }
@@ -752,7 +784,7 @@ pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
     }
     for member in &members {
         // A group member packs no uses table yet, so it counts as made for its build only.
-        crate::pack_into(&member.root, &target, None)?;
+        crate::pack_into(&member.root, &target, None, Some(&pins))?;
     }
     Ok(())
 }
@@ -1327,5 +1359,131 @@ ordinary = { path = "ordinary", default-features = false }
         assert!(!target.join("alpha.hmod").exists());
         assert!(!target.join("beta.hmod").exists());
         assert!(target.join("unrelated.hmod").is_file());
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn group_stage_seeds_game_pins_resolves_for_wasm_and_locks_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path();
+        let mod_root = game.join("mod");
+        let stage = game.join("stage");
+        let write = |path: PathBuf, body: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        };
+        let checksum = "a".repeat(64);
+        let pin = |version: &str| {
+            format!(
+                "[[package]]\nname='shared'\nversion='{version}'\nsource='{}'\nchecksum='{checksum}'\n",
+                horizon_addresses::CARGO_CRATES_IO_SOURCE
+            )
+        };
+        write(
+            game.join("Cargo.toml"),
+            "[workspace]\nmembers=['crates/horizon-mod-api']\n",
+        );
+        write(
+            game.join("crates/horizon-mod-api/Cargo.toml"),
+            "[package]\nname='horizon-mod-api'\nversion='0.1.0'\n",
+        );
+        write(game.join("crates/horizon-mod-api/src/lib.rs"), "");
+        write(
+            game.join("Cargo.lock"),
+            &format!("version=4\n{}", pin("0.1.1")),
+        );
+        write(
+            mod_root.join("Cargo.toml"),
+            "[package]\nname='my-mod'\nversion='0.1.0'\n[dependencies]\nhorizon-mod-api={path='../crates/horizon-mod-api'}\n",
+        );
+        write(mod_root.join("src/lib.rs"), "");
+        let mod_lock = mod_root.join("Cargo.lock");
+        let mod_lock_body = format!("version=4\n{}", pin("0.1.2"));
+        write(mod_lock.clone(), &mod_lock_body);
+
+        write(
+            stage.join(".cargo/config.toml"),
+            "[source.crates-io]\nreplace-with='local'\n[source.local]\ndirectory='vendor'\n",
+        );
+        for (dir, version) in [("vendor/old", "0.1.1"), ("vendor/new", "0.1.2")] {
+            write(
+                stage.join(format!("{dir}/Cargo.toml")),
+                &format!("[package]\nname='shared'\nversion='{version}'\n"),
+            );
+            write(stage.join(format!("{dir}/src/lib.rs")), "");
+            write(
+                stage.join(format!("{dir}/.cargo-checksum.json")),
+                &format!(r#"{{"package":"{checksum}","files":{{}}}}"#),
+            );
+        }
+        write(
+            stage.join("Cargo.toml"),
+            "[workspace]\nmembers=['member']\nresolver='3'\n",
+        );
+        let write_member = |req: &str| {
+            write(
+                stage.join("member/Cargo.toml"),
+                &format!(
+                    "[package]\nname='my-mod'\nversion='0.1.0'\n[dependencies]\nshared='{req}'\n[features]\nopt=[]\n"
+                ),
+            );
+            write(stage.join("member/src/lib.rs"), "");
+        };
+        let cargo_cmd = || {
+            let mut cargo = Command::new(env!("CARGO"));
+            cargo
+                .env("CARGO_NET_OFFLINE", "true")
+                .env("CARGO_HOME", game.join("cargo-home"))
+                .env("CARGO_ENCODED_RUSTFLAGS", "");
+            cargo
+        };
+
+        write_member("0.1");
+        let mut build_cmd = Command::new(env!("CARGO"));
+        prepare_group_build(
+            &mod_root,
+            &stage,
+            &mod_lock,
+            &[("my-mod", "my_mod")],
+            &["my-mod/opt".into()],
+            cargo_cmd(),
+            &mut build_cmd,
+        )
+        .unwrap();
+        let staged_lock = std::fs::read_to_string(stage.join("Cargo.lock")).unwrap();
+        assert!(
+            staged_lock.contains("name = \"shared\"\nversion = \"0.1.1\""),
+            "{staged_lock}"
+        );
+        assert!(
+            !staged_lock.contains("version = \"0.1.2\""),
+            "{staged_lock}"
+        );
+        assert_eq!(std::fs::read_to_string(&mod_lock).unwrap(), mod_lock_body);
+        let args: Vec<_> = build_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--workspace".to_owned()), "{args:?}");
+        assert!(args.contains(&"--locked".to_owned()), "{args:?}");
+        assert!(args.contains(&"--features".to_owned()), "{args:?}");
+        assert!(args.contains(&"my-mod/opt".to_owned()), "{args:?}");
+
+        write_member("=0.1.2");
+        let mut build_cmd = Command::new(env!("CARGO"));
+        let error = prepare_group_build(
+            &mod_root,
+            &stage,
+            &mod_lock,
+            &[("my-mod", "my_mod")],
+            &[],
+            cargo_cmd(),
+            &mut build_cmd,
+        )
+        .err()
+        .expect("conflicting pin must be refused");
+        for word in ["my_mod", "shared", "=0.1.2", "0.1.1"] {
+            assert!(error.contains(word), "{error}");
+        }
     }
 }
