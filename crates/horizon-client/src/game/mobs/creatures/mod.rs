@@ -323,6 +323,30 @@ pub(super) struct Creatures {
 /// `projectiles[j]` during `tick_projectiles`, below the dragon's reserved ids.
 const PICKABLE_PROJECTILE_IDS: u32 = super::dragon::SPECIAL - 0x10000;
 
+/// The pearl already received its push in Projectile::tick. Only collect the
+/// bubble-column tops for the server's particle pass.
+fn collect_pearl_bubble_tops(
+    w: &MobWorld<'_>,
+    p: &Projectile,
+    keep: bool,
+    hit: Hit,
+    bubble_tops: &mut Vec<BlockPos>,
+) {
+    if keep && hit == Hit::None && matches!(p.kind, ProjectileKind::EnderPearl) {
+        let (at, h) = (p.position, 0.125);
+        bubble_tops.extend(horizon_client::motion::bubble_column_surfaces(
+            w.world,
+            w.registry,
+            w.facts,
+            w.collision,
+            Aabb::new(
+                Vec3::new(at.x - h, at.y, at.z - h),
+                Vec3::new(at.x + h, at.y + 2.0 * h, at.z + h),
+            ),
+        ));
+    }
+}
+
 /// The index of the projectile a `pickable_projectile_hitboxes` id stands for.
 pub(super) fn pickable_projectile_hit(id: u32) -> Option<usize> {
     (PICKABLE_PROJECTILE_IDS..super::dragon::SPECIAL)
@@ -5492,22 +5516,7 @@ impl Game<'_> {
                     if super::remote_projectiles::has_smoke_trail(&p.kind) {
                         trails.push(p.position);
                     }
-                    // ThrownEnderpearl.onAboveBubbleColumn / onInsideBubbleColumn.
-                    if keep && hit == Hit::None && matches!(p.kind, ProjectileKind::EnderPearl) {
-                        let (at, h) = (p.position, 0.125);
-                        horizon_client::motion::bubble_column_push_over(
-                            w.world,
-                            w.registry,
-                            w.facts,
-                            w.collision,
-                            Aabb::new(
-                                Vec3::new(at.x - h, at.y, at.z - h),
-                                Vec3::new(at.x + h, at.y + 2.0 * h, at.z + h),
-                            ),
-                            &mut p.velocity,
-                            |pos| bubble_tops.push(pos),
-                        );
-                    }
+                    collect_pearl_bubble_tops(&w, p, keep, hit, &mut bubble_tops);
                     let events_from = arrow_events.len();
                     if let Some(a) = p.arrow.as_mut() {
                         arrow_events.extend(a.events.drain(..).map(|e| {
