@@ -1,0 +1,2 @@
+# /give's too-many error names the prototype stack, with the prepared 26.3 data.
+horizon-client game::item_entities::give_fake_item_tests::a_too_many_give_names_the_prototype_stack lib daily resources

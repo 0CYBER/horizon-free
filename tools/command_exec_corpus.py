@@ -2121,6 +2121,7 @@ def items_and_loot():
         cmd('/give @s minecraft:potion[minecraft:potion_contents={potion:"minecraft:swiftness"}] 2'),
         cmd('/give @s minecraft:air'),
         cmd('/give @s minecraft:stone 6401'),
+        cmd('/give @s minecraft:stone[minecraft:custom_name="Shiny"] 6401'),
         cmd('/clear @s #minecraft:logs'),
         cmd('/clear @s *[minecraft:custom_data]'),
         cmd('/clear @s'),
@@ -2675,6 +2676,24 @@ def world_misc():
         cmd('/fill 0 210 0 2 212 2 minecraft:glass keep'),
         cmd('/fill 0 210 0 2 212 2 minecraft:dirt replace #minecraft:base_stone_overworld'),
         cmd('/fill 0 210 0 2 212 2 minecraft:air strict'),
+        # CloneCommands' final neighbour pass (not its placement order)
+        # primes a cloned TNT beside a cloned powered wire: the destination
+        # torch and wire are in place, the TNT block is gone and its primed
+        # entity is there.
+        cmd('/setblock 0 212 0 minecraft:stone strict'),
+        cmd('/setblock 1 212 0 minecraft:stone strict'),
+        cmd('/setblock 2 212 0 minecraft:stone strict'),
+        cmd('/setblock 0 213 0 minecraft:redstone_torch strict'),
+        cmd('/setblock 1 213 0 minecraft:redstone_wire[power=15] strict'),
+        cmd('/setblock 2 213 0 minecraft:tnt strict'),
+        cmd('/clone 0 212 0 2 213 0 10 212 0'),
+        cmd('/execute if block 10 213 0 minecraft:redstone_torch', expect_result=1),
+        cmd('/execute if block 11 213 0 minecraft:redstone_wire[power=15]', expect_result=1),
+        cmd('/execute if block 12 213 0 minecraft:air', expect_result=1),
+        cmd('/execute if entity @e[type=minecraft:tnt,x=12,y=213,z=0,distance=..2.0,limit=1]', expect_result=1),
+        *setup('/kill @e[type=minecraft:tnt]',
+               '/fill 0 212 0 2 213 0 minecraft:air',
+               '/fill 10 212 0 12 213 0 minecraft:air'),
         # A connected server loads more terrain than the oracle's 5x5 core.
         # Keep the far corner unambiguously unloaded in both executions.
         cmd('/fill 0 210 0 1000 300 1000 minecraft:stone'),

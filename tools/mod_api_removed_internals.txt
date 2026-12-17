@@ -290,6 +290,13 @@ horizon_client::game::lan_actions::attack_checks::arrow_attackable  #22416
 horizon_client::game::creatures::pickable_projectile_hitboxes_into  #22416
 horizon_client::game::lan_screen::port_error  kind=fn  #22571
 horizon_client::game::armor_stands::Game<'_>::first_shulker_join  #22986
+horizon_client::game::commands::Game<'_>::clone_between  #22896
+horizon_client::game::commands::Game<'_>::clone_dimension  #22896
+horizon_client::game::commands::Game<'_>::clone_enter  #22896
+horizon_client::game::commands::Game<'_>::clone_levels  #22896
+horizon_client::game::commands::Game<'_>::clone_loaded  #22896
+horizon_client::game::commands::Game<'_>::cmd_clone  #22896
+horizon_client::game::commands::Game<'_>::item_display_name  #22896
 horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
 horizon_client::game::perspective::Game<'_>::snap_player_model_pitch  kind=method  #23289
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371

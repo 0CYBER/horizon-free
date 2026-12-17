@@ -2,3 +2,6 @@
 horizon-client game::commands::profiles::kick_ban_names_tests::kick_names_the_player_as_their_team_does lib daily resources
 horizon-client game::commands::profiles::kick_ban_names_tests::ban_ip_names_the_players_it_kicks_as_their_team_does lib daily resources
 horizon-client game::commands::profiles::kick_ban_names_tests::an_expired_ip_ban_still_bans_the_address_until_it_is_removed lib daily resources
+horizon-client game::commands::profiles::kick_ban_names_tests::a_command_block_and_minecart_ban_in_their_own_names lib daily resources
+horizon-client game::commands::profiles::kick_ban_names_tests::a_command_block_ban_keeps_its_name_after_execute_in lib daily resources
+horizon-client game::commands::profiles::kick_ban_names_tests::a_command_block_ban_keeps_the_name_it_was_created_with lib daily resources

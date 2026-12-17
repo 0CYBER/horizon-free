@@ -565,6 +565,12 @@ impl Game<'_> {
                     .command_block(pos)
                     .map(|c| Text::plain(&c.name()))
                     .unwrap_or_default();
+                // The stack's names provider is the constant `getName()` from
+                // when it is created, so capture it with the source: the
+                // command may destroy or rename this block before it acts.
+                let block_name = self
+                    .command_block(pos)
+                    .map(|c| super::commands::execute::capture_block_name(c.name()));
                 Self::executing_command_block(name, &command, || {
                     let source = Source {
                         entity: None,
@@ -583,6 +589,7 @@ impl Game<'_> {
                         level: None,
                         block: Some(pos),
                         cart: None,
+                        block_name,
                     };
                     self.run_as_game_master(&command, source)
                 })

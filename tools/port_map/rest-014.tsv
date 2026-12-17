@@ -86,7 +86,7 @@ ChaseCommand.follow	skip:debug		/chase follow, a developer tool
 ClearInventoryCommands.register	port	crates/horizon-command/src/vanilla.rs::registered	/clear syntax (vanilla.rs line 319)
 CloneCommands.register	port	crates/horizon-command/src/vanilla.rs::registered	/clone syntax root
 CloneCommands.beginEndDestinationAndModeSuffix	port	crates/horizon-command/src/vanilla.rs::clone_begin	begin, end, to dimension
-CloneCommands.getLoadedDimensionAndPosition	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_clone	position resolve (block_pos_arg) inside cmd_clone
+CloneCommands.getLoadedDimensionAndPosition	inline	crates/horizon-client/src/game/administration/commands/clone.rs::Game::clone_loaded	clone_loaded is the getLoadedBlockPos port (loaded/bounds checks, clone.rs:59-82); positions resolve in clone_levels (clone.rs:32-37)
 CloneCommands.destinationAndStrictSuffix	port	crates/horizon-command/src/vanilla.rs::clone_destination	destination and strict
 CloneCommands.modeSuffix	port	crates/horizon-command/src/vanilla.rs::clone_mask	replace, masked, filtered
 CloneCommands.wrapWithCloneMode	port	crates/horizon-command/src/vanilla.rs::clone_mode	force, move, normal

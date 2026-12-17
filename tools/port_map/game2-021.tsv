@@ -12,7 +12,7 @@ BoundingBox.encapsulatingBoxes	port	crates/horizon-world/src/worldgen/structure/
 BoundingBox.encapsulating	port	crates/horizon-core/src/bounding_box.rs::BoundingBox::encapsulate	mutates self instead of returning a new box
 BoundingBox.move	port	crates/horizon-core/src/bounding_box.rs::BoundingBox::moved	returns a new box; vanilla mutates in place
 BoundingBox.inflatedBy	port	crates/horizon-core/src/bounding_box.rs::BoundingBox::inflated	takes xz and y amounts; vanilla callers all pass equal x and z
-BoundingBox.getLength	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_clone	size vector computed inline for clone; no execute-if-blocks port
+BoundingBox.getLength	inline	crates/horizon-client/src/game/administration/commands/clone.rs::Game::clone_between	size vector computed inline in clone_between (clone.rs:118); no execute-if-blocks port
 BoundingBox.getCenter	port	crates/horizon-core/src/bounding_box.rs::BoundingBox::center
 BoundingBox.forAllCorners	port	crates/horizon-core/src/bounding_box.rs::BoundingBox::corners	corner order differs; the empty-corner count lives in FossilFeature::place
 BoundingBox.toString	skip:debug		debug string

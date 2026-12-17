@@ -169,3 +169,42 @@ fn a_clone_refuses_a_box_that_spans_an_unloaded_column() {
     );
     assert!(run(&mut game, "execute if block 16 200 0 stone").0);
 }
+
+/// `CloneCommands.clone` places the solid and block-entity lists before the
+/// other blocks and only then, in reverse order, tells the neighbours
+/// (`updateNeighboursOnBlockSet`): the cloned wire signals the cloned TNT
+/// there, and priming is immediate, so the TNT is gone from the destination
+/// — a clone that interleaved its neighbour updates in scan order would
+/// place the TNT after its wire and never signal it.
+#[test]
+#[ignore = "daily"]
+fn a_cloned_tnt_is_primed_by_its_cloned_wire() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    load_chunk(&mut game, 0, 0);
+    // The source, placed strict so nothing fires while it is built: a row
+    // of ground, then a torch, its powered wire and a TNT beside the wire.
+    for command in [
+        "setblock 0 100 0 stone strict",
+        "setblock 1 100 0 stone strict",
+        "setblock 2 100 0 stone strict",
+        "setblock 0 101 0 redstone_torch strict",
+        "setblock 1 101 0 redstone_wire[power=15] strict",
+        "setblock 2 101 0 tnt strict",
+    ] {
+        assert!(game.run_command(command), "{command}");
+    }
+    assert!(run(&mut game, "clone 0 100 0 2 101 0 10 100 0").0);
+    assert!(run(&mut game, "execute if block 10 101 0 redstone_torch").0);
+    assert!(
+        run(
+            &mut game,
+            "execute if block 11 101 0 redstone_wire[power=15]"
+        )
+        .0
+    );
+    assert!(
+        run(&mut game, "execute if block 12 101 0 air").0,
+        "the wire's neighbour pass primed the TNT, removing its block"
+    );
+}

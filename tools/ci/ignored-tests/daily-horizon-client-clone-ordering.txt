@@ -1,0 +1,3 @@
+# /clone's placement order (solids and block entities before other blocks,
+# then the reverse neighbour pass), with the prepared 26.3 data.
+horizon-client game::commands::clone_writes_tests::a_cloned_tnt_is_primed_by_its_cloned_wire lib daily resources

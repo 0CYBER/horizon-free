@@ -228,6 +228,7 @@ impl Game<'_> {
             level: None,
             block: None,
             cart: None,
+            block_name: None,
         }
     }
     /// Run a sign's `run_command` line as the prefixed command vanilla runs

@@ -406,6 +406,7 @@ impl Game<'_> {
             level: None,
             block: None,
             cart: None,
+            block_name: None,
         };
         self.with_source(source, |g| g.resolve_book_pages(&mut written));
         book.data_mut().written = Some(written);

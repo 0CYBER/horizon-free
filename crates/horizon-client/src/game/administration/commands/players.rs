@@ -97,6 +97,36 @@ impl Game<'_> {
         Text::literal(if self.rcon_source { "Rcon" } else { "Server" })
     }
 
+    /// The `source` command block's own name (`BaseCommandBlock.getName`):
+    /// the name captured when its source was created, so a command that
+    /// destroys or renames the block before acting (a function whose first
+    /// line is `setblock ~ ~ ~ minecraft:air` at its own position) still
+    /// names the issuer. A source built without a capture falls back to a
+    /// lookup in the level the block issued the command from
+    /// (`origin_dimension`): `execute in` puts another level in place
+    /// (`with_source`) while keeping the block and its origin, so the block
+    /// at those coordinates in the level now in place is not the issuer.
+    pub(in crate::game) fn source_block_name(
+        &self,
+        source: &super::execute::Source,
+    ) -> Option<Text> {
+        if let Some(id) = source.block_name {
+            return super::execute::captured_block_name(id);
+        }
+        let pos = source.block?;
+        let world = if source.origin_dimension == self.dim {
+            Some(&self.world)
+        } else {
+            self.levels.parked_world(source.origin_dimension)
+        }?;
+        match world.block_entities.get(&pos) {
+            Some(horizon_client::containers::BlockEntity::CommandBlock(block)) => {
+                Some(block.name())
+            }
+            _ => None,
+        }
+    }
+
     /// `CommandSourceStack.getDisplayName`: the executing entity's name, the
     /// command block's or minecart's own name when the source has no entity,
     /// or the server's.
@@ -108,14 +138,8 @@ impl Game<'_> {
                 None if self.regions.remote_source.is_some() => self
                     .remote_source_name()
                     .unwrap_or_else(|| self.server_name()),
-                None => source
-                    .block
-                    .and_then(|pos| match self.world.block_entities.get(&pos) {
-                        Some(horizon_client::containers::BlockEntity::CommandBlock(block)) => {
-                            Some(block.name())
-                        }
-                        _ => None,
-                    })
+                None => self
+                    .source_block_name(&source)
                     .or_else(|| {
                         source.cart.and_then(|id| {
                             self.carts

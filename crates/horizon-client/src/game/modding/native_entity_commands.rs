@@ -107,6 +107,7 @@ impl Game<'_> {
                     level: None,
                     block: None,
                     cart: None,
+                    block_name: None,
                 };
                 self.run_command_from(source, line, permission)
             }

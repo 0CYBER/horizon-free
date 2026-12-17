@@ -103,6 +103,7 @@ impl Game<'_> {
                         level: None,
                         block: None,
                         cart: Some(id),
+                        block_name: None,
                     };
                     self.run_as_game_master(&command, source)
                 })
