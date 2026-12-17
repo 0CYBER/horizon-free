@@ -915,7 +915,9 @@ impl Game<'_> {
         if self.screen == Screen::Options {
             return self.options_key(KeyCode::Escape, None);
         }
-        if let Some(title) = self.title.as_mut() {
+        if self.title_input_active()
+            && let Some(title) = self.title.as_mut()
+        {
             title.escape();
             self.save_title_options();
             return Ok(());

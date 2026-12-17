@@ -294,6 +294,12 @@ const TAB_H: f32 = 24.0;
 const FOOTER: f32 = 33.0;
 impl Game<'_> {
     pub(super) fn open_stats(&mut self) {
+        self.open_stats_inner(false);
+    }
+    pub(super) fn open_stats_direct(&mut self) {
+        self.open_stats_inner(true);
+    }
+    fn open_stats_inner(&mut self, direct: bool) {
         self.load_stats();
         // StatsScreen.init: a server's client asks for its statistics.
         if self.remote.is_some() {
@@ -302,7 +308,12 @@ impl Game<'_> {
             ));
         }
         self.stats_ui = StatsUi::default();
-        self.set_screen(Screen::Stats);
+        if direct {
+            self.apply_screen_with_mod_book(Screen::Stats, None);
+            self.capture(false);
+        } else {
+            self.set_screen(Screen::Stats);
+        }
     }
     /// The list's scrollbar column (right of the 280 pixel list) and the
     /// pixels it scrolls.

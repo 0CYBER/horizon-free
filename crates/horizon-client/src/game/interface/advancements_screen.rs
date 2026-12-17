@@ -156,6 +156,12 @@ impl Game<'_> {
         self.send(horizon_protocol::packets::play::Serverbound::SeenAdvancements(closed_screen()));
     }
     pub(super) fn open_advancements(&mut self, from_pause: bool) {
+        self.open_advancements_inner(from_pause, false);
+    }
+    pub(super) fn open_advancements_direct(&mut self, from_pause: bool) {
+        self.open_advancements_inner(from_pause, true);
+    }
+    fn open_advancements_inner(&mut self, from_pause: bool, direct: bool) {
         self.load_advancements();
         let tab = self.adv_ui.tab;
         self.adv_ui = AdvUi {
@@ -164,7 +170,11 @@ impl Game<'_> {
             from_pause,
             ..Default::default()
         };
-        self.set_screen(Screen::Advancements);
+        if direct {
+            self.apply_screen_with_mod_book(Screen::Advancements, None);
+        } else {
+            self.set_screen(Screen::Advancements);
+        }
         self.capture(false);
     }
     pub(super) fn close_advancements(&mut self) {

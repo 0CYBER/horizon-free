@@ -571,11 +571,6 @@ fn existing_fieldless_enum_layouts_match_baseline() {
         "ScheduleError"
     );
     assert_eq!(
-        <crate::client::types::ScreenOpening as Wire>::layout(&mut vec![]),
-        0x9ed3c4e52a797d6c,
-        "ScreenOpening"
-    );
-    assert_eq!(
         <crate::entity::types::Sentiment as Wire>::layout(&mut vec![]),
         0x464ef8a760edfcb8,
         "Sentiment"

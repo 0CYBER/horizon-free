@@ -97,19 +97,21 @@ pub trait ScreensClientHost {
     #[access(ClientSetup)]
     fn menu_blur_radius(&self) -> f32;
     /// Side: client.
-    /// Opens a screen of mod `mod_id`'s own over the world: the screen hooks
-    /// fire over it as over any other, so the mod draws it in
-    /// `screen_render_post` and takes its clicks, scroll, keys and
-    /// typing there; the mouse is freed, and Escape closes it. Every mod's own
+    /// Opens a screen of mod `mod_id`'s own over the world or the title
+    /// screen: the screen hooks fire over it as over any other, so the mod
+    /// draws it in `screen_render_post` and takes its clicks, scroll, keys and
+    /// typing there; the mouse is freed, and Escape closes it (back to the
+    /// world, or to the title mode that opened it). Every mod's own
     /// screen has the `ScreenView.id` `mod`, so a mod's screen hooks
-    /// check `native_mod_screen()` is its own before drawing. It doesn't pause
+    /// check `mod_screen()` is its own before drawing. `mod_id` must be the
+    /// calling mod's id. It doesn't pause
     /// a single-player game (as the inventory doesn't). True when it is open:
-    /// false while another screen is (or another mod's), over the title
-    /// screen, a book, a sign editor, a dialog or a prompt, while the world
-    /// loads, and anywhere but the window's own client (the server thread, a dedicated server). A
+    /// false while another screen is (or another mod's), over a book, a sign
+    /// editor, a dialog or a prompt, while the world loads, and anywhere but
+    /// the window's own client (the server thread, a dedicated server). A
     /// gamepad's clicks, wheel and drags reach the mouse hooks as the mouse's do, B and Start ask
     /// the Escape hook first, and the on-screen keyboard types into a focused `widget_text_field`.
-    #[access(WorldOnly)]
+    #[access(ClientSetup)]
     fn mod_screen_open(&mut self, mod_id: &str) -> bool;
     /// Side: client.
     /// Opens a screen of mod `mod_id`'s own over an open server menu's
@@ -128,8 +130,9 @@ pub trait ScreensClientHost {
     #[access(WorldOnly)]
     fn mod_screen_open_over_menu(&mut self, mod_id: &str) -> bool;
     /// Side: client.
-    /// Closes mod `mod_id`'s own screen, if it is open.
-    #[access(WorldOnly)]
+    /// Closes the calling mod's own screen if it is open and `mod_id` is the
+    /// caller's id. Other mods' screens are unaffected.
+    #[access(ClientSetup)]
     fn mod_screen_close(&mut self, mod_id: &str);
     /// Side: client.
     /// Grabs (`grab`) or frees the pointer over mod `mod_id`'s own screen,

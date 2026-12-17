@@ -841,6 +841,25 @@ impl Screen {
         crate::ui::tooltip(batch, atlas, &lines, cursor);
     }
 
+    /// The Direct Connection screen, with an empty address field.
+    pub fn direct() -> Self {
+        Self::Direct {
+            address: String::new(),
+        }
+    }
+
+    /// The Add Server screen (`index: None`), with the default server name and
+    /// focus on the address field.
+    pub fn add_server() -> Self {
+        Self::Edit {
+            index: None,
+            name: crate::lang::get_or("selectServer.defaultName", "Minecraft Server"),
+            address: String::new(),
+            focus: 1,
+            packs: None,
+        }
+    }
+
     #[horizon_mod_api_macros::replaceable]
     pub fn list(saves: &Path) -> Self {
         let servers = servers::load(&servers_file(saves));
@@ -1818,19 +1837,11 @@ impl Screen {
                 }
             }
             (Self::List { .. }, Some(41)) => {
-                return Outcome::Open(Box::new(Self::Direct {
-                    address: String::new(),
-                }));
+                return Outcome::Open(Box::new(Self::direct()));
             }
             (Self::List { .. }, Some(47)) => return Outcome::Open(Box::new(Self::friend(false))),
             (Self::List { .. }, Some(42)) => {
-                return Outcome::Open(Box::new(Self::Edit {
-                    index: None,
-                    name: crate::lang::get_or("selectServer.defaultName", "Minecraft Server"),
-                    address: String::new(),
-                    focus: 1,
-                    packs: None,
-                }));
+                return Outcome::Open(Box::new(Self::add_server()));
             }
             (
                 Self::List {

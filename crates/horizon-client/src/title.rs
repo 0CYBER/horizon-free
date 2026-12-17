@@ -1030,6 +1030,24 @@ pub fn apply_fetched_account_properties() {
 }
 
 impl Title {
+    fn prepare_mode(&mut self, mode: &mut Mode) {
+        if matches!(mode, Mode::Main) {
+            self.request_folder = None;
+        }
+        if let Mode::Multiplayer(crate::multiplayer::Screen::Direct { address }) = mode {
+            address.clone_from(&self.last_server);
+        }
+        if let Mode::Create { options, .. } = mode {
+            options.set_additional_data_packs(self.additional_data_packs.clone());
+            options.refresh_presets(&self.resources, self.preset_data.as_deref());
+        }
+    }
+    /// Opens `mode` immediately without queueing through `gated` (used when
+    /// applying a `screen_opening` replacement so hooks do not fire again).
+    fn apply_mode_direct(&mut self, mut mode: Mode) {
+        self.prepare_mode(&mut mode);
+        self.apply_mode(mode);
+    }
     /// Opens `mode` (`Minecraft.setScreen`). While `gated`, a screen with a
     /// different id waits in `requested` for the game; the same screen again
     /// (its id unchanged) is applied at once.
@@ -1052,13 +1070,7 @@ impl Title {
     /// settling the gated request); a veto leaves `realms_create`, the
     /// Create form's resources and any upload worker untouched.
     fn set_mode_with_pending(&mut self, mut mode: Mode, pending: Option<PendingRealmsCreate>) {
-        if matches!(mode, Mode::Main) {
-            self.request_folder = None;
-        }
-        if let Mode::Create { options, .. } = &mut mode {
-            options.set_additional_data_packs(self.additional_data_packs.clone());
-            options.refresh_presets(&self.resources, self.preset_data.as_deref());
-        }
+        self.prepare_mode(&mut mode);
         if self.gated && mode.id() != self.mode.id() {
             self.requested = Some(mode);
             self.pending_realms_create = pending;
@@ -1546,6 +1558,57 @@ impl Title {
                 selected: None,
             }
         });
+    }
+    /// Opens the multiplayer server list directly, without re-triggering
+    /// `gated` screen hooks.
+    pub fn open_multiplayer(&mut self) {
+        self.apply_mode_direct(Mode::Multiplayer(crate::multiplayer::Screen::list(
+            &self.saves,
+        )));
+    }
+    /// Opens a title screen mode directly by its stable screen id (for
+    /// `ScreenOpening::Vanilla` replacements, without re-firing `screen_opening`).
+    /// Returns `false` if `id` is not a supported title target.
+    pub fn open_by_id(&mut self, id: &str) -> bool {
+        match id {
+            "title" => {
+                self.apply_mode_direct(Mode::Main);
+                true
+            }
+            "world_select" => {
+                self.search.clear();
+                self.search_focused = true;
+                self.scroll.set(crate::ui::Scroll::default());
+                let worlds = list_worlds(&self.saves);
+                self.create_return_to_main = worlds.is_empty();
+                self.create_recreated = false;
+                self.apply_mode_direct(Mode::Select {
+                    worlds,
+                    selected: None,
+                });
+                true
+            }
+            "world_create" => {
+                self.create_return_to_main = true;
+                self.create_recreated = false;
+                let mode = self.new_world();
+                self.apply_mode_direct(mode);
+                true
+            }
+            "multiplayer" => {
+                self.open_multiplayer();
+                true
+            }
+            "add_server" => {
+                self.apply_mode_direct(Mode::Multiplayer(crate::multiplayer::Screen::add_server()));
+                true
+            }
+            "direct_connect" => {
+                self.apply_mode_direct(Mode::Multiplayer(crate::multiplayer::Screen::direct()));
+                true
+            }
+            _ => false,
+        }
     }
     /// Multiplayer: TitleScreen.init opens SafetyScreen first, unless it was turned off.
     pub fn open_server_list(&mut self) {
@@ -4403,10 +4466,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             return crate::multiplayer::Outcome::None;
         };
         match screen.click(hit, x, y, size, &self.saves) {
-            crate::multiplayer::Outcome::Open(mut next) => {
-                if let crate::multiplayer::Screen::Direct { address } = &mut *next {
-                    address.clone_from(&self.last_server);
-                }
+            crate::multiplayer::Outcome::Open(next) => {
                 self.set_mode(Mode::Multiplayer(*next));
                 crate::multiplayer::Outcome::None
             }

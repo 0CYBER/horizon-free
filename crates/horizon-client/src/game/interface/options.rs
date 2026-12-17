@@ -280,10 +280,20 @@ impl Game<'_> {
         self.open_options_at(from_title, Page::Main);
     }
     pub(super) fn open_options_at(&mut self, from_title: bool, page: Page) {
+        self.open_options_at_inner(from_title, page, false);
+    }
+    pub(super) fn open_options_at_direct(&mut self, from_title: bool, page: Page) {
+        self.open_options_at_inner(from_title, page, true);
+    }
+    fn open_options_at_inner(&mut self, from_title: bool, page: Page, direct: bool) {
         // Gameplay keys must not stay held behind the options screen, where
         // bindings can also change before the physical key is released.
         self.keys.clear();
-        self.set_screen(Screen::Options);
+        if direct {
+            self.apply_screen_with_mod_book(Screen::Options, None);
+        } else {
+            self.set_screen(Screen::Options);
+        }
         self.options_from_title = from_title;
         let minecart_improvements = self.minecart_improvements();
         // Restore fullbright when leaving another server.
@@ -293,6 +303,9 @@ impl Game<'_> {
         ui.minecart_improvements = minecart_improvements;
         ui.languages = lang::available(&[&self.pack.source]);
         self.refresh_pack_lists();
+        if direct {
+            self.capture(false);
+        }
     }
     /// While the resource pack screen is open, `resourcepacks/` is looked at once a second
     /// and the list found again when its packs changed (`PackSelectionScreen.tick`'s

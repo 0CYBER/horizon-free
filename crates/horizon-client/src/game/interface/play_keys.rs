@@ -4,6 +4,39 @@ use super::*;
 use winit::event::MouseButton;
 
 impl Game<'_> {
+    /// Opens the player's own inventory (`Screen::Creative` in creative mode,
+    /// `Screen::Inventory` otherwise), refreshing creative tabs and saved
+    /// hotbars when creative.
+    pub(super) fn open_player_inventory(&mut self) {
+        self.open_player_inventory_inner(false);
+    }
+
+    /// Direct variant for `ScreenOpening::Vanilla(ScreenTarget::Inventory)`:
+    /// closes any open server/container menu first and applies the inventory
+    /// screen without re-firing `screen_opening`.
+    pub(super) fn open_player_inventory_direct(&mut self) {
+        self.close_container();
+        self.open_player_inventory_inner(true);
+    }
+
+    fn open_player_inventory_inner(&mut self, direct: bool) {
+        if self.creative {
+            if direct {
+                self.apply_screen_with_mod_book(Screen::Creative, None);
+            } else {
+                self.set_screen(Screen::Creative);
+            }
+            self.refresh_creative_tabs();
+            self.creative_screen.reopen();
+            self.refresh_saved_hotbars();
+        } else if direct {
+            self.apply_screen_with_mod_book(Screen::Inventory, None);
+        } else {
+            self.set_screen(Screen::Inventory);
+        }
+        self.capture(false);
+    }
+
     /// A key press while a world is open (keyboard or control socket). `key`
     /// is the vanilla default the pressed mapping translates to, `raw` the
     /// physical key as pressed (the same where the caller had no window key):
@@ -216,15 +249,7 @@ impl Game<'_> {
                         if self.tutorial.open_inventory() {
                             self.persist_tutorial_step();
                         }
-                        if self.creative {
-                            self.set_screen(Screen::Creative);
-                            self.refresh_creative_tabs();
-                            self.creative_screen.reopen();
-                            self.refresh_saved_hotbars();
-                        } else {
-                            self.set_screen(Screen::Inventory);
-                        }
-                        self.capture(false);
+                        self.open_player_inventory();
                     }
                 }
                 Screen::Creative => {

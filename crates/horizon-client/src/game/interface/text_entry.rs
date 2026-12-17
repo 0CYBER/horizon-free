@@ -150,7 +150,7 @@ impl Game<'_> {
             if let Err(e) = result {
                 log::warn!("Horizon: on-screen keyboard: {e}");
             }
-        } else if self.title.is_some() {
+        } else if self.title_input_active() {
             match key {
                 Some(KeyCode::Enter) => {
                     if let Some(t) = self.title.as_mut() {

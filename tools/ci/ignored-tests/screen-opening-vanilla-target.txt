@@ -1,0 +1,7 @@
+# ScreenOpening::Vanilla(ScreenTarget) and ModScreen-over-title integration tests use prepared game resources.
+horizon-client game::native_hooks::base::screen_open_tests::a_chat_link_over_a_book_opens_its_prompt_not_vanilla_pause lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::a_title_mod_owns_its_screen_across_client_ticks lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::death_screen_to_title_replaced_by_vanilla_multiplayer lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::mod_screen_opens_over_title_and_closes_back_to_title_mode lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::opening_options_over_the_title_does_not_close_it_twice lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::vanilla_target_switches_to_another_vanilla_screen_and_keeps_pointer_free lib daily resources

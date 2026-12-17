@@ -270,6 +270,25 @@ fn direct_connection_remembers_the_address_on_cancel_escape_and_join() {
     assert!(f.title.focused_field().unwrap().1.is_empty());
 }
 
+#[test]
+fn redirected_direct_connection_keeps_the_remembered_address_on_escape() {
+    let mut f = Fixture::new();
+    f.title.last_server = "localhost:25566".into();
+    assert!(f.title.open_by_id("direct_connect"));
+    assert_eq!(f.title.focused_field().unwrap().1, "localhost:25566");
+    f.title.escape();
+    assert_eq!(f.title.last_server, "localhost:25566");
+}
+
+#[test]
+fn open_by_id_world_create_resets_create_recreated() {
+    let mut f = Fixture::new();
+    f.title.create_recreated = true;
+    assert!(f.title.open_by_id("world_create"));
+    assert!(!f.title.create_recreated);
+    assert!(f.title.create_return_to_main);
+}
+
 /// While the game gates the title (a mod listens to the screen hooks), the
 /// multiplayer list's own steps are asked for, not applied: the game fires
 /// `screen_opening` first, then applies them (`take_requested`).

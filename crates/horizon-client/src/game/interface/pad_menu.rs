@@ -1300,10 +1300,11 @@ impl Game<'_> {
     /// order; other screens register their tabs).
     fn pad_tab(&mut self, event_loop: &dyn EventLoopCtl, next: bool) {
         // The server list has no tabs: the bumpers move the selected server.
-        if self
-            .title
-            .as_mut()
-            .is_some_and(|title| title.multiplayer_move_selected(next))
+        if self.title_input_active()
+            && self
+                .title
+                .as_mut()
+                .is_some_and(|title| title.multiplayer_move_selected(next))
         {
             return;
         }
@@ -2011,7 +2012,7 @@ impl Game<'_> {
     /// Whether the screen under the keyboard can still be typed in.
     fn pad_has_typing_screen(&self) -> bool {
         self.pad_typing()
-            || self.title.is_some()
+            || self.title_input_active()
             || matches!(self.screen, Screen::Options | Screen::WorldOptions)
             || self.pad_mod_field_focused()
     }

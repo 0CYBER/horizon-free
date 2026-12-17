@@ -1086,6 +1086,12 @@ impl Game<'_> {
     /// draft (`ChatComponent.createScreen`), which draws grey italic until it
     /// is edited.
     pub(super) fn begin_chat_screen(&mut self, initial: &str, is_draft: bool) {
+        self.begin_chat_screen_inner(initial, is_draft, false);
+    }
+    pub(super) fn begin_chat_screen_direct(&mut self, initial: &str, is_draft: bool) {
+        self.begin_chat_screen_inner(initial, is_draft, true);
+    }
+    fn begin_chat_screen_inner(&mut self, initial: &str, is_draft: bool, direct: bool) {
         if self.player.is_none() {
             return;
         }
@@ -1114,7 +1120,11 @@ impl Game<'_> {
         screen.auto_suggestions = self.settings.auto_suggestions;
         self.ui.chat_screen = Some(screen);
         self.ui.chat_opened = Some(std::time::Instant::now());
-        self.set_screen(Screen::Chat);
+        if direct {
+            self.apply_screen_with_mod_book(Screen::Chat, None);
+        } else {
+            self.set_screen(Screen::Chat);
+        }
         self.keys.clear();
         self.left = false;
         self.right = false;
