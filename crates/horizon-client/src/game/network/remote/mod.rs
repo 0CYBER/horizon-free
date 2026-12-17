@@ -1840,7 +1840,7 @@ fn look_at_rotation(from: [f64; 3], to: [f64; 3]) -> (f32, f32) {
 
 /// `PositionMoveRotation.calculateAbsolute`'s pitch: the packet's pitch,
 /// added to `source` when it is relative, clamped to +-90.
-fn position_packet_pitch(source: f32, change: f32, relative: bool) -> f32 {
+pub(super) fn position_packet_pitch(source: f32, change: f32, relative: bool) -> f32 {
     let offset = if relative { source } else { 0.0 };
     (offset + change).clamp(-90.0, 90.0)
 }

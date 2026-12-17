@@ -5595,6 +5595,123 @@ fn look_at_turns_towards_the_target() {
     );
 }
 
+/// `handleLookAt`: a named boat is looked at at its live anchor, not the
+/// point the packet snapshot carries, and `Entity.lookAt` snaps `yHeadRot`,
+/// `yRotO` and `xRotO` with the new turn.
+#[test]
+#[ignore = "daily"]
+fn look_at_turns_to_a_boats_live_anchor_and_snaps_the_old_look() {
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+
+    super::super::native_entity_refs::tests::with_client_game(|game| {
+        let _connection = connect_menu_test(game);
+        game.handle_packet(C::Login(play::Login {
+            player_id: 7,
+            hardcore: false,
+            levels: vec!["minecraft:overworld".into()],
+            max_players: 20,
+            chunk_radius: 8,
+            simulation_distance: 8,
+            reduced_debug_info: false,
+            show_death_screen: true,
+            limited_crafting: false,
+            spawn: play::SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 1,
+                game_type: 0,
+                previous_game_type: None,
+                debug: false,
+                flat: false,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            },
+            online_mode: false,
+            enforces_secure_chat: false,
+        }))
+        .unwrap();
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 1,
+            position: [10.5, 70.0, 10.5],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: 0,
+        }))
+        .unwrap();
+        game.yaw = 45.0;
+        game.pitch = 30.0;
+        game.rope_rot_old = (45.0, 30.0);
+        let kind = game.res.player_type().clone().unwrap();
+        let mut model = horizon_client::mobs::Mob::new(0, kind, Vec3::new(10.5, 70.0, 10.5), 45.0);
+        model.head_yaw = 45.0;
+        model.previous_head_yaw = 33.0;
+        model.head_pitch = 30.0;
+        model.previous_head_pitch = 30.0;
+        game.player_model = Some(model);
+        // The boat sits due east of the player; the packet's point says due
+        // south, where it was when the server sent the packet.
+        game.boats.push(super::super::boats::Boat::new(
+            9,
+            "oak".into(),
+            Vec3::new(13.5, 70.0, 10.5),
+            0.0,
+        ));
+        let look_at = |game: &mut Game, anchor: i32| {
+            game.handle_packet(C::PlayerLookAt(play::PlayerLookAt {
+                from: 0,
+                target: [10.5, 70.0, 13.5],
+                entity: Some(play::LookAtEntity { id: 9, anchor }),
+            }))
+            .unwrap();
+        };
+        // Feet anchor: due east is yaw -90 at level pitch.
+        look_at(game, 0);
+        assert!(
+            (game.yaw + 90.0).abs() < 1e-3 && game.pitch.abs() < 1e-3,
+            "{} {}",
+            game.yaw,
+            game.pitch
+        );
+        assert!((game.rope_rot_old.0 + 90.0).abs() < 1e-3 && game.rope_rot_old.1.abs() < 1e-3);
+        let m = game.player_model.as_ref().unwrap();
+        assert!((m.yaw + 90.0).abs() < 1e-3 && (m.previous_yaw + 90.0).abs() < 1e-3);
+        assert!(
+            (m.head_yaw + 90.0).abs() < 1e-3
+                && m.head_pitch.abs() < 1e-3
+                && m.previous_head_pitch.abs() < 1e-3
+        );
+        assert_eq!(m.previous_head_yaw, 33.0, "lookAt does not snap yHeadRotO");
+
+        // Eyes anchor after the boat moved due south: yaw 0, looking down
+        // at the boat's eyes (0.5625 over a 3-block run).
+        game.boats
+            .update(0, |b| b.position = Vec3::new(10.5, 70.0, 13.5));
+        look_at(game, 1);
+        assert!(game.yaw.abs() < 1e-3, "{}", game.yaw);
+        assert!(game.pitch < -10.0 && game.pitch > -11.0, "{}", game.pitch);
+
+        // A thrown eye of ender is tracked outside the camera view, in
+        // `end.eyes`: its live feet anchor (due east here, while the
+        // packet's point says due south) applies all the same.
+        game.end.add_remote_eye(11, [13.5, 70.0, 10.5], [0.0; 3]);
+        game.handle_packet(C::PlayerLookAt(play::PlayerLookAt {
+            from: 0,
+            target: [10.5, 70.0, 13.5],
+            entity: Some(play::LookAtEntity { id: 11, anchor: 0 }),
+        }))
+        .unwrap();
+        assert!(
+            (game.yaw + 90.0).abs() < 1e-3 && game.pitch.abs() < 1e-3,
+            "{} {}",
+            game.yaw,
+            game.pitch
+        );
+    });
+}
+
 /// `handleMovePlayer` moves the player's pitch and the model's old pitch
 /// (`xRotO`) alike: a relative change keeps the ease a tick began, each
 /// end clamped on its own, and an absolute one snaps both (arismoko/horizon#3844).

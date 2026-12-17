@@ -1,0 +1,2 @@
+# ClientboundPlayerLookAtPacket against a boat's live anchor, using prepared vanilla resources.
+horizon-client game::remote::tests::look_at_turns_to_a_boats_live_anchor_and_snaps_the_old_look lib daily resources

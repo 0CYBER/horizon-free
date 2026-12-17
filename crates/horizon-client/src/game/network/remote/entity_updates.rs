@@ -197,20 +197,48 @@ impl Game<'_> {
         if p.from == EYES {
             from[1] += f64::from(player.dimensions.eye_height);
         }
+        // `ClientboundPlayerLookAtPacket.getPosition`: the named entity's
+        // live anchor (`Anchor.apply`) while this client tracks it — a mob,
+        // boat, cart, display, item or any other kind — else the point the
+        // packet carries.
         let to = p
             .entity
             .as_ref()
             .and_then(|e| {
-                let m = self.mobs.iter().find(|m| m.id == e.id as u32)?;
-                let y = if e.anchor == EYES {
-                    m.eye_y()
-                } else {
-                    m.position.y
-                };
-                Some([m.position.x, y, m.position.z])
+                if let Some(view) = self.camera_entities().view(e.id as u32) {
+                    let y = if e.anchor == EYES {
+                        view.position[1] + f64::from(view.eye_height)
+                    } else {
+                        view.position[1]
+                    };
+                    return Some([view.position[0], y, view.position[2]]);
+                }
+                // A thrown eye of ender flies in `end.eyes`, outside the
+                // camera view, but it is a tracked entity all the same:
+                // its live anchor (feet, or eyes at `EntityType.EYE_OF_ENDER`'s
+                // default eye height, 0.85 of its 0.25 height) applies too.
+                let (_, at) = self
+                    .end
+                    .eye_positions()
+                    .find(|(id, _)| *id == e.id as u32 && *id != 0)?;
+                let y = if e.anchor == EYES { at[1] + 0.2125 } else { at[1] };
+                Some([at[0], y, at[2]])
             })
             .unwrap_or(p.target);
-        (self.yaw, self.pitch) = look_at_rotation(from, to);
+        let (yaw, pitch) = look_at_rotation(from, to);
+        self.yaw = yaw;
+        self.pitch = pitch;
+        // `Entity.lookAt`: `yHeadRot` and `yRotO` take the new yaw with
+        // `yRot`, and `xRotO` the new pitch with `xRot`, so the model's
+        // head and the held lead's old look snap instead of easing.
+        self.rope_rot_old = (yaw, pitch);
+        if let Some(m) = self.player_model.as_mut() {
+            m.previous_yaw = yaw;
+            m.yaw = yaw;
+            m.head_yaw = yaw;
+            m.previous_head_pitch = pitch;
+            m.head_pitch = pitch;
+        }
     }
     /// ClientPacketListener.handleMovePlayer.
     pub(super) fn remote_teleport_body(&mut self, p: &play::PlayerPosition) -> Result<()> {

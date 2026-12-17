@@ -224,6 +224,107 @@ fn a_teleported_driven_mount_takes_the_packets_motion() {
     });
 }
 
+/// `handleMoveVehicle` walks to `getRootVehicle`: the mount this client
+/// drives rides a root horse, so the correction snaps the root (and
+/// answers with its place), not the mount below it. A NoAI root's
+/// `Mob.getControllingPassenger` fallback gives no controller, and a root
+/// whose first passenger is someone else gives the mount below it none
+/// either, so corrections for those are ignored.
+#[test]
+#[ignore = "daily"]
+fn a_corrected_root_vehicle_above_the_driven_mount_is_snapped_and_answered() {
+    with_driven_horse(|game, reader| {
+        let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
+        let mut root = Mob::new(8, kind, Vec3::new(10.5, 64.0, 0.5), 0.0);
+        root.velocity = Vec3::new(0.0, 0.0, -0.4);
+        // As `SetPassengers` seats it: the driven mount is the root's
+        // first passenger, its controller.
+        root.extra.rider = Some(7);
+        game.mobs.push(root);
+        game.mobs[0].extra.mount = Some(8);
+        game.handle_packet(C::MoveVehicle(play::MoveVehicle {
+            position: [20.5, 65.0, 0.5],
+            yaw: 90.0,
+            pitch: 0.0,
+        }))
+        .unwrap();
+        assert_eq!(game.mobs[1].position, Vec3::new(20.5, 65.0, 0.5));
+        assert_eq!(
+            game.mobs[1].velocity,
+            Vec3::new(0.0, 0.0, -0.4),
+            "absSnapTo keeps the root's motion"
+        );
+        assert_eq!(
+            game.mobs[0].position,
+            Vec3::new(0.5, 64.0, 0.5),
+            "the driven mount below the root is not snapped"
+        );
+        let moves = sent_moves(reader);
+        assert_eq!(moves.len(), 1, "answered once, at once: {moves:?}");
+        assert_eq!(moves[0].position, [20.5, 65.0, 0.5]);
+
+        game.mobs[1].no_ai = true;
+        game.handle_packet(C::MoveVehicle(play::MoveVehicle {
+            position: [30.5, 65.0, 0.5],
+            yaw: 0.0,
+            pitch: 0.0,
+        }))
+        .unwrap();
+        assert_eq!(game.mobs[1].position, Vec3::new(20.5, 65.0, 0.5));
+        assert!(sent_moves(reader).is_empty(), "a NoAI root is not answered");
+
+        game.mobs[1].no_ai = false;
+        game.mobs[1].extra.rider = Some(999);
+        game.handle_packet(C::MoveVehicle(play::MoveVehicle {
+            position: [30.5, 65.0, 0.5],
+            yaw: 0.0,
+            pitch: 0.0,
+        }))
+        .unwrap();
+        assert_eq!(game.mobs[1].position, Vec3::new(20.5, 65.0, 0.5));
+        assert!(
+            sent_moves(reader).is_empty(),
+            "a root whose first passenger is not the driven mount is not answered"
+        );
+    });
+}
+
+/// `setValuesFromPositionPacket` puts the driven mount's old position and
+/// rotations through the packet's relative rules too: a relative axis
+/// advances the old values by the same change, an absolute one snaps them.
+#[test]
+#[ignore = "daily"]
+fn a_relative_teleport_of_the_driven_mount_advances_its_old_place() {
+    use play::relative::{X, X_ROT, Y_ROT, Z};
+    with_driven_horse(|game, _reader| {
+        let m = &mut game.mobs[0];
+        m.previous = Vec3::new(0.25, 63.5, 0.75);
+        m.yaw = 20.0;
+        m.previous_yaw = 15.0;
+        m.head_pitch = 10.0;
+        m.previous_head_pitch = 5.0;
+        game.handle_packet(C::TeleportEntity(play::TeleportEntity {
+            id: 7,
+            position: [101.0, 70.0, -1.0],
+            delta: [0.0; 3],
+            yaw: 30.0,
+            pitch: 12.0,
+            relatives: X | Z | Y_ROT | X_ROT,
+            on_ground: false,
+        }))
+        .unwrap();
+        let m = &game.mobs[0];
+        assert_eq!(m.position, Vec3::new(101.5, 70.0, -0.5));
+        assert_eq!(
+            m.previous,
+            Vec3::new(101.25, 70.0, -0.25),
+            "X and Z keep the tick's movement, Y snaps"
+        );
+        assert_eq!((m.yaw, m.previous_yaw), (50.0, 45.0));
+        assert_eq!((m.head_pitch, m.previous_head_pitch), (22.0, 17.0));
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn driven_mount_tracks_relative_targets_through_corrections() {
