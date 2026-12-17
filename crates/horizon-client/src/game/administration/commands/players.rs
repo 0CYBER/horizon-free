@@ -7,7 +7,6 @@
 //! their chat.
 use super::{Game, Target};
 use horizon_client::{command::args::Selector, lan::guest::Guest, text::Text};
-use horizon_protocol::packets::play::{self, Clientbound as C};
 
 impl Target {
     /// A player, in place or not (`instanceof ServerPlayer`).
@@ -325,47 +324,10 @@ impl Game<'_> {
             Target::Guest(conn) => conn,
             _ => return None,
         };
-        let back = self.dim;
-        let theirs = self
-            .lan
-            .as_ref()?
-            .hub
-            .guest(conn)
-            .map(|g| super::super::Dim::from_name(g.dimension));
-        if let Some(dim) = theirs.filter(|d| *d != back)
-            && let Err(e) = self.enter_level(dim)
-        {
-            log::error!("could not open {}: {e}", dim.id());
-        }
-        let Some(swap) = self.enter_guest_in_dimension(conn, back) else {
-            if self.dim != back
-                && let Err(e) = self.enter_level(back)
-            {
-                log::error!("could not reopen {}: {e}", back.id());
-            }
-            return None;
-        };
-        let source = self.chat_capture.replace(Vec::new());
-        let (out, told) = self.in_entered_turn(swap, |game| {
-            let out = f(game);
-            let told = std::mem::replace(&mut game.chat_capture, source).unwrap_or_default();
-            (out, told)
-        });
-        for line in told {
-            self.lan.as_ref()?.hub.send_to(
-                conn,
-                &C::SystemChat(play::SystemChat {
-                    content: horizon_client::lan::data::component_nbt(&line.component()),
-                    overlay: false,
-                }),
-            );
-        }
-        if self.dim != back
-            && let Err(e) = self.enter_level(back)
-        {
-            log::error!("could not reopen {}: {e}", back.id());
-        }
-        Some(out)
+        let dimension = self.lan.as_ref()?.hub.guest(conn)?.dimension;
+        self.in_guest_level(dimension, |game, back| {
+            game.as_guest_messaged_from(conn, back, f)
+        })
     }
 }
 

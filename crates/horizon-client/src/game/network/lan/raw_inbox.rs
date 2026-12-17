@@ -113,36 +113,15 @@ impl Game<'_> {
         conn: u32,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
-        let theirs = self.payload_turn(conn)?;
-        let back = self.dim;
-        if theirs != back
-            && let Err(e) = self.enter_level(theirs)
-        {
-            log::error!("could not open {}: {e}", theirs.id());
-            if self.dim != back
-                && let Err(e) = self.enter_level(back)
-            {
-                log::error!("could not reopen {}: {e}", back.id());
-            }
-            return None;
-        }
-        let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.as_guest_messaged_from(conn, back, f)
-        }));
-        if self.dim != back
-            && let Err(e) = self.enter_level(back)
-        {
-            log::error!("could not reopen {}: {e}", back.id());
-        }
-        turn.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        self.in_guest_level(self.payload_turn(conn)?, |game, back| {
+            game.as_guest_messaged_from(conn, back, f)
+        })
     }
 
-    /// The level of the player on connection `conn` when a payload from them can run in their
-    /// turn: they are in the world, and not already the player acting.
-    fn payload_turn(&self, conn: u32) -> Option<crate::game::Dim> {
+    /// The sender's level only when they are placed and not already acting.
+    fn payload_turn(&self, conn: u32) -> Option<horizon_core::LevelName> {
         let guest = self.lan.as_ref()?.hub.guest(conn)?;
-        (guest.placed && !self.lan_guest_swaps.contains(&conn))
-            .then(|| crate::game::Dim::from_name(guest.dimension))
+        (guest.placed && !self.lan_guest_swaps.contains(&conn)).then_some(guest.dimension)
     }
 }
 

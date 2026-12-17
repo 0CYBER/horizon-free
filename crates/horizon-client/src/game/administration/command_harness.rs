@@ -92,19 +92,17 @@ impl Game<'_> {
         let Some(guest) = guest else {
             return Err("command harness: owner is not connected".into());
         };
-        let (conn, dim, back) = (guest.conn, super::Dim::from_name(guest.dimension), self.dim);
-        self.enter_level(dim)?;
-        let swap = self
-            .enter_guest_in_dimension(conn, back)
-            .ok_or("command harness: owner is already acting")?;
-        let result = self.in_entered_turn(swap, f);
-        if let Some(host) = self.lan.as_mut() {
-            host.hub.sync_all_effects();
-        }
-        self.run_level_teleports();
-        let restored = self.enter_level(back);
-        restored?;
-        result
+        let conn = guest.conn;
+        self.in_guest_level(guest.dimension, |game, back| {
+            let swap = game.enter_guest_in_dimension(conn, back)?;
+            let result = game.in_entered_turn(swap, f);
+            if let Some(host) = game.lan.as_mut() {
+                host.hub.sync_all_effects();
+            }
+            game.run_level_teleports();
+            Some(result)
+        })
+        .ok_or("command harness: cannot enter the owner's turn")?
     }
 
     /// The connected owner's authoritative block/crafting menu, without

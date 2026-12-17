@@ -30,7 +30,77 @@ fn keep_name(name: String) {
     });
 }
 
+/// A stale dimension must not send a player write to `Dim::from_name`'s Overworld fallback.
+fn guest_dimension(name: horizon_core::LevelName) -> Option<Dim> {
+    let dim = Dim::from_name(name);
+    if dim.id() != name.as_str() {
+        log::error!("cannot act for a guest in unknown level {name}");
+        return None;
+    }
+    Some(dim)
+}
+
+#[test]
+fn an_unknown_guest_dimension_cannot_redirect_a_write_to_the_overworld() {
+    assert_eq!(guest_dimension("test:removed_guest_level".into()), None);
+}
+
 impl Game<'_> {
+    /// Put the guest's level in place *before* borrowing their body. The outer player still
+    /// belongs to `back`, including their open ender chest, even in a nested guest turn.
+    /// Only cross-level calls park a level and, if open, copy back the chest's 27 slots.
+    pub(in crate::game) fn in_guest_level<R>(
+        &mut self,
+        dimension: horizon_core::LevelName,
+        f: impl FnOnce(&mut Self, Dim) -> Option<R>,
+    ) -> Option<R> {
+        let back = self.dim;
+        let target = guest_dimension(dimension)?;
+        let chest = self.ender_open.filter(|_| target != back);
+        if chest.is_some() {
+            self.close_ender_chest();
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if target != back {
+                if let Err(e) = self.enter_level(target) {
+                    log::error!("could not open {}: {e}", target.id());
+                    return None;
+                }
+                if self.dim != target {
+                    return None;
+                }
+            }
+            f(self, back)
+        }));
+        // Both a refused turn and an unwinding one take this same way back. Never install
+        // the outer player's chest in a different level if restoration itself fails.
+        if self.dim != back
+            && let Err(e) = self.enter_level(back)
+        {
+            log::error!("could not reopen {}: {e}", back.id());
+        }
+        if self.dim == back
+            && let Some((key, expected)) = chest
+            && self.world.block_entities.generation(&key) == expected
+        {
+            self.open_ender_chest(key);
+        }
+        result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    }
+
+    /// A player write can originate in any level, also when a transaction commits.
+    pub(in crate::game) fn as_guest_in_own_level<R>(
+        &mut self,
+        conn: u32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let dimension = self.lan.as_ref()?.hub.guest(conn)?.dimension;
+        self.in_guest_level(dimension, |game, back| {
+            let gi = game.guest_index(conn)?;
+            game.as_guest_at_from(gi, conn, back, f).ok()
+        })
+    }
+
     /// Run `f` as the guest `conn`: the host's player state is swapped for theirs.
     /// Returns `None` if the guest is missing or already active in a nested turn.
     pub(in crate::game) fn as_guest<R>(

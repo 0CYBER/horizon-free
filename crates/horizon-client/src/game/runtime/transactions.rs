@@ -1465,7 +1465,7 @@ impl Game<'_> {
             } else {
                 self.lan
                     .as_ref()
-                    .and_then(|host| host.hub.holder_guest(uuid, self.dim.id()))
+                    .and_then(|host| host.hub.holder_guest_any_level(uuid, self.dim.id()))
                     .map(|guest| super::commands::Target::Guest(guest.conn))
             };
             if let Some(target) = target {

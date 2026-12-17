@@ -1572,9 +1572,8 @@ impl Game<'_> {
         };
         // Pull any cross-region node hide first so replacing it refreshes local sight too.
         let synced = host.hub.sync_shared_names();
-        let had_node = host.hub.take_node_sight_dirty()
-            | synced
-            | host.hub.node_hidden.contains_key(&uuid);
+        let had_node =
+            host.hub.take_node_sight_dirty() | synced | host.hub.node_hidden.contains_key(&uuid);
         // Every hub of the server takes it (with regions on, the other regions at their next tick).
         // A level replaces any hide by a permission node (`player_hide_node`).
         host.hub.set_hidden(uuid, level);
@@ -1884,12 +1883,12 @@ impl Game<'_> {
             f(self);
             return true;
         };
-        self.as_guest(conn, f).is_some()
+        self.as_guest_in_own_level(conn, f).is_some()
     }
 
     /// Runs `f` with the player `uuid`'s state in place: theirs already when
     /// they are the acting player (the host, or a guest swapped in), else a
-    /// guest's through `as_guest`, including within another guest's turn.
+    /// guest's in their current level, including within another guest's turn.
     /// False when it didn't run: no such player here, or dead.
     pub(super) fn native_as_player(&mut self, uuid: u128, f: impl FnOnce(&mut Self)) -> bool {
         self.native_as_player_with(uuid, false, f)
@@ -1916,11 +1915,11 @@ impl Game<'_> {
         // UUID is `native_acting_id`'s fallback all the same (`player_lookup`'s order).
         if self.lan_acting_uuid != Some(uuid)
             && let Some((conn, dead)) = self.lan.as_ref().and_then(|host| {
-                let guest = host.hub.holder_guest(uuid, self.dim.id())?;
+                let guest = host.hub.holder_guest_any_level(uuid, self.dim.id())?;
                 Some((guest.conn, guest.dead))
             })
         {
-            return (allow_dead || !dead) && self.as_guest(conn, f).is_some();
+            return (allow_dead || !dead) && self.as_guest_in_own_level(conn, f).is_some();
         }
         if uuid == self.native_acting_id() {
             if self

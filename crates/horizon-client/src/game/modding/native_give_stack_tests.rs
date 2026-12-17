@@ -279,6 +279,89 @@ fn a_dead_player_is_given_nothing() {
     });
 }
 
+/// Writing to a player in another level runs in that player's own level, so overflow from
+/// `give_stack` drops into their current dimension rather than the hook's level.
+#[test]
+#[ignore = "daily"]
+fn giving_to_a_player_in_another_level_drops_overflow_in_their_level() {
+    with_guests(|game| {
+        game.enter_level(super::Dim::Nether).unwrap();
+        game.enter_level(super::Dim::Overworld).unwrap();
+        let b = game.players().server_players()[1];
+        let rock = r#"{id:"minecraft:stone",count:10,components:{"minecraft:custom_name":"Rock"}}"#;
+        let named = api_item(game, rock).unwrap();
+        let engine = game.item_from_snbt(rock).unwrap();
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(13, |g| {
+                g.dimension = super::Dim::Nether.id().into();
+                let dirt = Some(horizon_client::items::ItemStack::new("minecraft:dirt", 64));
+                g.inventory.iter_mut().for_each(|s| *s = dirt.clone());
+            })
+            .unwrap();
+        let overworld_before = game.dropped.len();
+        let chest = (3, 64, 5);
+        game.as_guest(12, |game| {
+            game.ender_items = vec![None; 27];
+            game.open_ender_chest(chest);
+            let Some(horizon_client::containers::BlockEntity::Chest(items)) =
+                game.world.block_entities.get_mut(&chest)
+            else {
+                panic!("outer ender chest missing");
+            };
+            items[0] = Some(engine.clone());
+
+            // Immediate PlayerRef write, then the UUID-based GiveRest at root commit.
+            assert_eq!(b.give_stack(game, named.clone()), Ok(()));
+            mod_api::HostTransaction::transaction(game, |game, _| {
+                b.give_stack(game, named.clone())
+            })
+            .unwrap();
+            assert_eq!(game.lan_acting, Some(12));
+            assert_eq!(game.dim, super::Dim::Overworld);
+            assert_eq!(game.ender_open.map(|(key, _)| key), Some(chest));
+            let Some(horizon_client::containers::BlockEntity::Chest(items)) =
+                game.world.block_entities.get(&chest)
+            else {
+                panic!("outer ender chest not restored");
+            };
+            assert_eq!(items[0].as_ref(), Some(&engine));
+            game.close_ender_chest();
+            game.container = None;
+        })
+        .unwrap();
+        // A fake player in another level also resolves on UUID-based deferred effects at commit.
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(13, |g| {
+                g.kind = horizon_client::lan::guest::GuestKind::Fake;
+            })
+            .unwrap();
+        mod_api::HostTransaction::transaction(game, |game, _| b.give_stack(game, named)).unwrap();
+        assert_eq!(game.dim, super::Dim::Overworld);
+        assert_eq!(
+            game.dropped.len(),
+            overworld_before,
+            "overflow must not drop in the overworld"
+        );
+        game.enter_level(super::Dim::Nether).unwrap();
+        assert!(!game.world.block_entities.contains_key(&chest));
+        assert_eq!(game.dropped.len(), 3);
+        for dropped in &game.dropped {
+            assert_eq!(dropped.stack.count, 10);
+            assert_eq!(dropped.stack.extra, engine.extra);
+            assert_eq!(
+                dropped.target,
+                Some(horizon_client::lan::playerdata::uuid_ints(13))
+            );
+        }
+    });
+}
+
 /// `item_to_snbt` writes the compound `item_from_snbt` reads back to the same stack, and
 /// refuses air.
 #[test]

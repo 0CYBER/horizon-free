@@ -1750,6 +1750,22 @@ impl Hub {
         }
     }
 
+    /// Resolve a placed guest by UUID across any level, preferring an online player, then a
+    /// fake player in `preferred_dimension`, then a placed fake player in another level.
+    pub fn holder_guest_any_level(&self, uuid: u128, preferred_dimension: &str) -> Option<&Guest> {
+        self.holder_guest(uuid, preferred_dimension).or_else(|| {
+            match self.guests.uuid_row_info(uuid)? {
+                (first, 1) => {
+                    let g = &self.guests[first];
+                    g.placed.then_some(g)
+                }
+                (first, _) => self.guests[first..]
+                    .iter()
+                    .find(|g| g.placed && g.uuid == uuid),
+            }
+        })
+    }
+
     /// Placed network players in join order.
     pub fn online_players(&self) -> impl Iterator<Item = &Guest> {
         self.guests
@@ -9198,12 +9214,22 @@ mod guest_lookup_and_sync_hidden_tests {
             Some(0)
         );
         assert!(hub.holder_guest(55, "minecraft:overworld").is_none());
+        assert_eq!(
+            hub.holder_guest_any_level(55, "minecraft:overworld")
+                .map(|g| g.conn),
+            Some(0)
+        );
         // Single-row fast paths:
         assert_eq!(
             hub.holder_guest(56, "minecraft:the_end").map(|g| g.uuid),
             Some(56)
         );
         assert!(hub.holder_guest(56, "minecraft:overworld").is_none());
+        assert_eq!(
+            hub.holder_guest_any_level(56, "minecraft:overworld")
+                .map(|g| g.uuid),
+            Some(56)
+        );
         assert_eq!(
             hub.holder_guest(57, "minecraft:overworld").map(|g| g.conn),
             Some(12)
