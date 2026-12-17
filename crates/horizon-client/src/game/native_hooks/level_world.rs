@@ -24,8 +24,7 @@ impl Game<'_> {
     /// stands: draw with `LevelRef::with_random`, which stores the stream
     /// back, so the draws move the level's own. `None` on a client of a
     /// server, for a stale handle and for a level not open: the Nether and
-    /// the End open when someone first goes there and close after 300 ticks
-    /// with nobody in them (`close_idle_levels`).
+    /// the End open on first use and stay open when their chunks unload.
     pub(in crate::game) fn level_random(&self, level: LevelRef) -> Option<LegacyRandom> {
         self.native_level_world(level)?;
         if level.dimension() == self.dim.key() {

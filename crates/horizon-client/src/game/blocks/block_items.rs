@@ -1653,8 +1653,9 @@ mod styled_name_model_tests {
             );
 
             // Unloading an unmodified chunk publishes Pass::Unload without another Pass::Save.
+            assert!(game.save_departing_chunk_keys(&[(0, 0)]));
             let mut unloaded = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
-            game.persist_unloaded_chunks(&mut unloaded);
+            game.persist_unloaded_chunks(&unloaded);
 
             // Reloading the chunk with its 24 diamonds must raise no false CountInflation.
             game.world.chunks.insert((0, 0), unloaded.pop().unwrap());
@@ -1665,8 +1666,9 @@ mod styled_name_model_tests {
             assert!(alerts.is_empty(), "unexpected alerts: {alerts:?}");
 
             // Genuine inflation (disk reloads 48 diamonds after sealing 24) must still alert.
+            assert!(game.save_departing_chunk_keys(&[(0, 0)]));
             let mut unloaded = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
-            game.persist_unloaded_chunks(&mut unloaded);
+            game.persist_unloaded_chunks(&unloaded);
             game.world.chunks.insert((0, 0), unloaded.pop().unwrap());
             game.world
                 .block_entities
@@ -1740,11 +1742,12 @@ mod styled_name_model_tests {
             .unwrap();
             assert!(id.is_tracked() && game.world.block_stack_id((4, 64, 5)).same_id(id));
 
-            // Simulate `streaming.complete_commit` removing `(0, 0)` from `world.chunks` before
-            // `persist_unloaded_chunks` runs.
+            // Save departing chunks while `(0, 0)` is still resident in `world.chunks`, then
+            // remove it as `streaming.complete_commit` does before `persist_unloaded_chunks`.
             game.world.mark_dirty((0, 0));
+            assert!(game.save_departing_chunk_keys(&[(0, 0)]));
             let mut unloaded = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
-            game.persist_unloaded_chunks(&mut unloaded);
+            game.persist_unloaded_chunks(&unloaded);
 
             // Re-inserting and loading the chunk must see the placed shulker as saved (no Resurrection).
             let chunk = unloaded.pop().unwrap();
@@ -1758,8 +1761,9 @@ mod styled_name_model_tests {
             // Genuine stale reload after the shulker was removed and saved must still raise Resurrection.
             game.world.clear_block_stack_id((4, 64, 5));
             game.world.mark_dirty((0, 0));
-            let mut empty_unload = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
-            game.persist_unloaded_chunks(&mut empty_unload);
+            assert!(game.save_departing_chunk_keys(&[(0, 0)]));
+            let empty_unload = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
+            game.persist_unloaded_chunks(&empty_unload);
             game.world.chunks.insert((0, 0), chunk);
             let stale = game.collect_chunk_provenance([(0, 0)]).unwrap();
             game.publish_provenance_census(Pass::Load, &stale);

@@ -34,6 +34,7 @@ ITEM = '@e[type=minecraft:item,distance=0..]'
 SUMMON = ('summon minecraft:item 0.5 100 0.5 {UUID:[I;1,2,3,4],NoGravity:1b,PickupDelay:32767s,Age:-32768s,'
           'Motion:[0.2d,0.0d,0.0d],Item:{id:"minecraft:stick",count:3}}')
 TELEPORT = 'execute in minecraft:the_nether run tp @e[type=minecraft:item] 0.5 100 0.5'
+NETHER_ITEM = f'execute in {LEVELS[1]} if entity {ITEM}'
 
 
 def items(fields):
@@ -80,6 +81,20 @@ def run_side(label, command, build, world):
                 replies[(step, command_line)] = answer(server, command_line, f'{step} {n}')
                 n += 1
             wait_ticks(server, 20)
+        # The Nether loses its last ticket. Check before the old 300-tick level close could
+        # mask retained chunks, then force it again and compare the item saved on departure.
+        server.console(f'execute in {LEVELS[1]} run forceload remove 0 0')
+        wait_ticks(server, 100)
+        replies['parked', NETHER_ITEM] = answer(server, NETHER_ITEM, 'parked')
+        server.console(f'execute in {LEVELS[1]} run forceload add 0 0')
+        for poll in range(60):
+            wait_ticks(server, 10)
+            if 'passed' in answer(server, NETHER_ITEM, f'returned {poll}'):
+                break
+        else:
+            raise AssertionError(f'{label}: the unloaded item did not return')
+        for i, query in enumerate(items(('UUID', 'Item'))):
+            replies['returned', query] = answer(server, query, f'check {i}')
     finally:
         server.stop()
     return replies
@@ -105,15 +120,15 @@ def main():
                 for step, command in vanilla if normal(vanilla[step, command]) != normal(horizon[step, command])]
     if problems:
         raise AssertionError('the item teleport differs:\n' + '\n'.join(problems))
-    if 'passed' not in vanilla[('after', f'execute in {LEVELS[1]} if entity {ITEM}')]:
-        raise AssertionError(f'vanilla left no item in the Nether: the script did not run (see {build})')
+    if 'passed' not in vanilla['after', NETHER_ITEM] or 'passed' in vanilla['parked', NETHER_ITEM]:
+        raise AssertionError(f'vanilla did not load then unload the item (see {build})')
     lab.write_json(report, dict(
         schema=1, minecraft=lock['minecraft']['version'], platform=platform.platform(),
         java=subprocess.check_output(['java', '--version'], text=True).splitlines()[0],
         replies={f'{step}: {command}': reply for (step, command), reply in vanilla.items()},
         scope='An item teleported from the Overworld into the Nether by the console (`execute in ... run tp`): '
-              'both levels\' items before and after, and the teleport\'s reply.'))
-    print(f'server dimension item: {len(vanilla)} replies identical')
+              'both levels\' items before and after, the teleport\'s reply, then unload and revisit.'))
+    print(f'server dimension item: {len(vanilla)} replies identical including Nether unload and revisit')
 
 
 if __name__ == '__main__':

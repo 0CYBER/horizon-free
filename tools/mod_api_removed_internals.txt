@@ -392,6 +392,9 @@ horizon_client::game::persist::save_index::SaveIndex::boats  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::carts  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::mounted  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #24543
+# Departing chunks now collect provenance before unloading from world.chunks (#24001).
+horizon_client::game::saving::Game<'_>::collect_unloaded_chunk_provenance  kind=method  #24001
+horizon_client::game::saving::provenance_pot_in_chunk  kind=fn  #24001
 horizon_client::game::lan_mobs::Game<'_>::lan_hook_triggers  #24494
 horizon_client::game::pad_craft::RecipeKey  #15395
 horizon_client::game::pad_craft::RecipeKey::display  #15395

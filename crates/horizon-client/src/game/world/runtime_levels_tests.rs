@@ -396,7 +396,7 @@ fn a_handle_from_before_an_unload_never_names_the_reopened_level() {
     });
 }
 
-/// The idle close drops a runtime level from memory as any level, but it stays open: entering
+/// The idle close drops a runtime level from memory like other extras, but it stays open: entering
 /// it opens it again with the same handle, and only `unload` closes it for good.
 #[test]
 #[ignore = "daily"]

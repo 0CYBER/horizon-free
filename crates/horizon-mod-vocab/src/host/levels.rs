@@ -854,8 +854,7 @@ pub trait LevelsBackend {
     /// stands: draw with `LevelRef::with_random`, which stores the stream
     /// back, so the draws move the level's own. `None` on a client of a
     /// server, for a stale handle and for a level not open: the Nether and
-    /// the End open when someone first goes there and close after 300 ticks
-    /// with nobody in them (`close_idle_levels`).
+    /// the End open on first use and stay open when their chunks unload.
     #[access(WorldOnly)]
     fn level_random(&self, level: LevelRef) -> Option<LegacyRandom>;
     /// Side: server.

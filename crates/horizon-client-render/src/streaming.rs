@@ -959,6 +959,19 @@ pub struct StreamingUpdate {
     paused: bool,
 }
 
+impl StreamingUpdate {
+    /// Live columns this sweep will remove at commit. Save them while the
+    /// world still owns their chunk state, light and capability generations.
+    pub fn planned_unloads(&self) -> &[(i32, i32)] {
+        &self.far
+    }
+
+    /// A refused save postpones just the dirty columns until another sweep.
+    pub fn defer_dirty_unloads(&mut self, world: &World) {
+        self.far.retain(|key| !world.modified.contains(key));
+    }
+}
+
 /// Result of processing generation results, pausing before a late full save.
 pub enum PlanStep {
     Ready(StreamingUpdate),
@@ -2475,6 +2488,17 @@ impl Streaming {
             || self.chunks_in_flight()
             || !self.meshing.is_empty()
             || self.pending() != 0
+    }
+    /// Columns a parked server must sweep and work still to collect after its
+    /// last full column leaves. A proto checked out to a save comes back on
+    /// completion; a late light result can outlive its column.
+    pub fn has_parked_work(&self, world: &World) -> bool {
+        !world.chunks.is_empty()
+            || !self.protos.is_empty()
+            || self.saving != 0
+            || self.chunks_in_flight()
+            || !self.deferred.is_empty()
+            || self.shared.done.try_lock().is_some_and(|q| !q.is_empty())
     }
     /// Whether the near terrain is still coming in: chunks generating,
     /// decorating, finishing or being lit (or their neighbours' light views),

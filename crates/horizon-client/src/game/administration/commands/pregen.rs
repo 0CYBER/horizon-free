@@ -79,6 +79,15 @@ fn duration(seconds: f64) -> String {
 }
 
 impl Game<'_> {
+    /// The command source can be in a different level from the running task.
+    fn release_pregen_band(&mut self, dim: Dim) {
+        if self.dim == dim {
+            self.streaming.set_band(None);
+        } else if let Some(streaming) = self.levels.parked_streaming_of_mut(dim.id()) {
+            streaming.set_band(None);
+        }
+    }
+
     pub(super) fn cmd_pregen(&mut self, id: &str, ctx: &Context) -> R<i32> {
         match id {
             "pregen.start" => {
@@ -138,8 +147,8 @@ impl Game<'_> {
                     }
                 }
                 let (progress, dim) = (task.progress(), task.dim);
-                if pause && self.dim == dim {
-                    self.streaming.set_band(None);
+                if pause {
+                    self.release_pregen_band(dim);
                 }
                 self.feedback(
                     Text::literal(if pause { "Paused. " } else { "Continuing. " }).append(progress),
@@ -152,9 +161,7 @@ impl Game<'_> {
                     .pregen
                     .take()
                     .ok_or_else(|| failure("No pregeneration is running"))?;
-                if self.dim == task.dim {
-                    self.streaming.set_band(None);
-                }
+                self.release_pregen_band(task.dim);
                 self.feedback(Text::literal("Cancelled. ").append(task.progress()));
                 Ok(task.pregen.done as i32)
             }

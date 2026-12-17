@@ -39,6 +39,17 @@ order. Block positions are shuffled before destruction. An empty entity list
 spares direct entity effects, not indirect consequences of destroying support
 blocks. With no subscriber the game does not build a target list.
 
+## Server level lifetime
+
+Keep per-level state from `level_load` until `level_unload`. Once opened, the Overworld, Nether and
+End stay open until the server stops or the level is explicitly reset. When the last player leaves,
+unticketed chunks can unload, but a return does not fire another `level_load` or restart the level's
+random stream. Use `chunk_unload` to release per-chunk state.
+
+For level hooks and `LevelRef` random access, use this rule in place of the 300-tick limit in the
+hook notes: **only extra levels close for idleness**, never the Nether or End. For the difference
+between an idle close and an explicit unload, see [runtime levels](../how-to/world/runtime-levels.md).
+
 ## Saving and game events
 
 To save from inside a hook, use `level.request_save(host)` so the save runs at the next settled

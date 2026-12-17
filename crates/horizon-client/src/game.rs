@@ -8072,6 +8072,12 @@ impl Game<'_> {
         }
         inventory
     }
+    /// `MinecraftServer.isAutoSave`: /save-off applies to all of the server's levels.
+    fn automatic_saves_enabled(&self) -> bool {
+        self.server_lists
+            .as_ref()
+            .is_none_or(|lists| lists.lock().unwrap().autosave)
+    }
     /// `ChunkMap.saveChunksEagerly`: snapshot only while the tick and writer
     /// have room. NBT encoding, compression and durable writes stay on workers.
     fn save_chunks_eagerly(&mut self) {
@@ -8082,10 +8088,7 @@ impl Game<'_> {
             || self.world_root.as_os_str().is_empty()
             || self.agent.hold_server
             || self.clock.sprinting()
-            || self
-                .server_lists
-                .as_ref()
-                .is_some_and(|lists| !lists.lock().unwrap().autosave)
+            || !self.automatic_saves_enabled()
         {
             return;
         }

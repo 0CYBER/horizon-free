@@ -4,8 +4,8 @@
 pub trait Hooks {
     /// `dimension`'s level closed (NeoForge's `LevelEvent.Unload`, posted after
     /// `level.close()` in `MinecraftServer.stopServer`), after its last save:
-    /// drop what the mod kept for it. A level other than the Overworld closes
-    /// once nobody has been in it for 300 ticks, after its chunks' unloads;
+    /// drop what the mod kept for it. Only extra levels close for idleness,
+    /// after 300 idle ticks, their save and their chunks' unloads;
     /// every level still open closes when the server stops, before
     /// `WorldCloseFinal`, and when its open or its loop fails, before
     /// `WorldOpenFailed` or `WorldCloseFailed`. Once for each

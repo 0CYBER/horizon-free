@@ -25,3 +25,6 @@ An item marked **Not on wasm** is unavailable to [WebAssembly mods](../how-to/wa
 
 [Hook notes](hook-notes.md) holds longer explanations that go with groups of hooks, and
 [NeoForge counterparts](neoforge-counterparts.md) lists each hook's NeoForge event or method.
+For `level_load`, `level_unload` and `LevelRef` random access, see
+[Server level lifetime](../concepts/hooks-and-the-host.md#server-level-lifetime):
+the 300-tick idle close in the hook notes applies only to extra levels.

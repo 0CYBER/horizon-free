@@ -31,7 +31,7 @@ the other dimensions' levels as `Parked` values and swaps one into place (`enter
 | `ServerLevel.players` | `Hub::here`: the guests whose `dimension` is the level in place |
 | `ServerPlayer.teleport` into another level | `server_travel.rs`: a Respawn packet, then the teleport once the destination has loaded (portals and `execute in … tp`). An End gateway teleports within the End. |
 | `PlayerList.respawn` | `guest_respawn`: into the respawn point's level, the Overworld unless the player has an anchor or a `spawnpoint` elsewhere (`Guest::respawn_elsewhere`), resolved through its block once that level has loaded |
-| `ServerLevel.noPlayersEmptyTime`, chunk unloading | `close_idle_levels`: a level other than the Overworld with nobody in it for 300 ticks is saved and closed |
+| `ServerLevel.tick`, `ChunkMap.tick` | The Overworld, Nether and End stay open after first use. `drain_idle_levels` streams out unticketed chunks even on paused passes. Only extra levels are saved and closed after 300 idle passes. |
 | `CommandSourceStack.getLevel` | `with_source` puts the source's level in place for a command (`execute in`, `execute at` a player in another level) |
 | the levels' shared `LevelData` | not swapped: game time, day time, weather, game rules, scoreboard, maps, entity ids (`next_entity`, unique across levels) |
 
@@ -66,7 +66,8 @@ server thread) check it from the two sides.
 
 ## Cost of an extra level
 
-Measured on the Mac mini (M4 Pro) at render distance 12, on 2026-10-22. The host and a guest each
+Historical measurements, before built-in levels stayed open: Mac mini (M4 Pro), render distance 12,
+2026-10-22. The host and a guest each
 played a fresh world on the server thread. RSS is the host's whole process, window included. Tick time
 is `/tick query`'s average over 100 ticks.
 
@@ -77,16 +78,20 @@ is `/tick query`'s average over 100 ticks.
 | guest in the End (the Nether still parked) | 0.9 ms | 1.1 ms | 1324 MB |
 | both back, the Nether and End closed after 300 idle ticks | 0.8 ms | 0.9 ms | 1335 MB |
 
-- A level costs only while a player is in it: its chunks around that player, their entities, and the
-  tick. With nobody outside the Overworld, `tick_server` runs one pass, as before.
-- A closed level's memory goes back to the allocator, not always to the system.
-- Entering a level the first time opens its region files and streaming (`open_level`). That cost
-  comes once, before the player's chunks load.
+- An opened built-in level keeps its region files, streamer and level state (such as its border
+  and random stream). It does not keep a departed player's view. With no tickets or viewers, the
+  server collects outstanding generation and releases chunks, entities and streaming buffers
+  without ticking the level. Freed memory can stay with the allocator rather than reduce RSS.
+- Returning streams the player's chunks again, without a second `level_load`. The matching
+  `level_unload` comes at shutdown, not when the last player leaves. An explicit mod reset still
+  replaces built-in levels.
 
 ## Saving
 
 `save_game` saves the level in place, then every parked level (`save_parked_levels`). Each level has
-its own region folder, as in vanilla (`DIM-1`, `DIM1`). A level closed for being idle is saved first.
+its own region folder, as in vanilla (`DIM-1`, `DIM1`). With `save-off`, parked built-in levels
+keep their pending work and the server skips the automatic save on entering pause. `save-on`
+lets the drain resume. An explicit `save-all` and the final save still write parked levels.
 Each player's saved data holds its dimension (`Dimension`). A guest who leaves in
 the Nether, or whose host saves and quits, joins again in the Nether where it was.
 
@@ -119,9 +124,10 @@ block the save.
 
 A world's enabled data pack adds a level with `data/<ns>/dimension/<path>.json` and, unless its
 stem names a vanilla type, `data/<ns>/dimension_type/<path>.json`. `world_loading::level_shapes`
-reads them into `LevelShapes::extra`, and `Dim::Extra` names them. They open, tick, close and save
-as the Nether and the End do, in `dimensions/<ns>/<path>/`, and a player saved in one comes back
-there. `execute in` reaches them; the pack's dimension type goes to clients in the registry, so a
+reads them into `LevelShapes::extra`, and `Dim::Extra` names them. These and mod-added levels
+keep their idle close: after 300 unused passes the server queues a save and drops the level when
+the writes finish. A player saved in one comes back there, in `dimensions/<ns>/<path>/`.
+`execute in` reaches them; the pack's dimension type goes to clients in the registry, so a
 client takes the level's build height from it. The generator reads the stem as it does a vanilla
 level's, so only `minecraft:noise` generators and those a native mod registered work. The sky and
 the fog are the Overworld's.

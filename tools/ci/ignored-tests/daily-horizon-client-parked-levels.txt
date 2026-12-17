@@ -1,0 +1,5 @@
+horizon-client game::levels::tests::parked_built_ins_drain_during_pause_and_reopen_no_levels lib daily resources
+horizon-client game::levels::tests::parked_built_ins_expire_gateway_tickets_only_on_running_ticks lib daily resources
+horizon-client game::levels::tests::parked_built_ins_keep_dirty_chunks_when_the_save_is_refused lib daily resources
+horizon-client game::levels::tests::parked_built_ins_release_a_pregen_cancelled_in_another_level lib daily resources
+horizon-client game::levels::tests::parked_built_ins_wait_for_save_on_before_unloading lib daily resources
