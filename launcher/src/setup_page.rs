@@ -456,10 +456,13 @@ impl Render for Setup {
         glass_ui::set_on(t.glass);
         glass_ui::set_light(!t.dark);
         glass_ui::set_look(t.look);
-        crate::glass::begin_build(window);
+        // Defer atlas frees until a frame actually painted content, not a cached-layer replay.
+        let painted = crate::glass::begin_build(window);
         crate::glass::set_look(t.look);
         crate::glass::set_light(!t.dark);
-        self.sky.free_replaced(window);
+        if painted {
+            self.sky.free_replaced(window);
+        }
         // The launcher's own backdrop: the redesign's scene in the dark look, tinted by the
         // player's accent as the launcher tints it, and the dawn sky in the light one (the
         // redesign has no light scene yet). The setup therefore looks like the client it
@@ -495,6 +498,8 @@ impl Render for Setup {
             .size_full()
             .bg(t.side)
             .child(sky)
+            // Acknowledge content paints (including non-glass themes) so atlas frees are gated.
+            .child(crate::glass::content_paint_ack())
             .children(titlebar::render(&t, window))
             .child(
                 div()

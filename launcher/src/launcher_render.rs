@@ -74,9 +74,6 @@ impl Render for Launcher {
             Page::Shop => self.shop_page(cx),
             Page::Settings => self.settings_page(cx),
         };
-        self.pictures.free_retired(window);
-        self.wardrobe_marks.free_replaced(window);
-        self.shop.free_replaced(window);
         // The new page fades in and rises a few pixels, as the website's tabs do (`hzl-pop`).
         let content = div()
             .relative()
@@ -84,6 +81,9 @@ impl Render for Launcher {
             // Let the page shrink inside the padded flex row so long notices can wrap.
             .min_w_0()
             .child(content)
+            // Marks frames that actually paint content (including non-glass themes) so retired
+            // atlas images are only freed after a real paint, not a cached-layer replay (#23953).
+            .child(glass::content_paint_ack())
             .with_animation(
                 ElementId::named_usize("page", self.switches),
                 motion::eased(motion::PAGE),
@@ -95,7 +95,14 @@ impl Render for Launcher {
         // The glass look draws the new design's scene in the dark appearance; the light look and
         // the blocky looks keep the baked sky. The sky is tiles that don't depend on the
         // window's size, so a resize costs no rebake.
-        glass::begin_build(window);
+        // A scroll-only frame never paints the page: GPUI Fast just replays its cached scroll
+        // layer, whose paint operations can still reference the atlas tiles of images retired
+        // then (#23953). Free those images only once a frame has painted content again.
+        if glass::begin_build(window) {
+            self.pictures.free_retired(window);
+            self.wardrobe_marks.free_replaced(window);
+            self.shop.free_replaced(window);
+        }
         let painted = (!sunset).then(|| {
             let (night, size) = (t.night, (size.width.into(), size.height.into()));
             // A new blur, size or theme is blurred on a worker; the plates keep the last one

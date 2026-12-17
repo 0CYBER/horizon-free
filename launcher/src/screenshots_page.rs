@@ -331,6 +331,9 @@ impl Launcher {
                 .bg(t.page.opacity(0.96))
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .occlude()
+                // Sibling overlay outside `content`: acknowledge paint so non-glass themes
+                // still free evicted screenshot atlas images when only the viewer repaints.
+                .child(crate::glass::content_paint_ack())
                 .child(top)
                 .child(
                     // The picture fills what the bars leave, whatever its own size.
@@ -352,5 +355,91 @@ impl Launcher {
                 )
                 .child(bottom),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glass;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct Harness {
+        ack_on_viewer: bool,
+        painted_before_build: Rc<Cell<Option<bool>>>,
+        retired: Vec<std::sync::Arc<gpui::RenderImage>>,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let painted = glass::begin_build(window);
+            self.painted_before_build.set(Some(painted));
+            if painted {
+                for image in self.retired.drain(..) {
+                    let _ = window.drop_image(image);
+                }
+            }
+
+            // `content` is the main scroll/content tree; the screenshot viewer is a sibling overlay.
+            let content = div().relative().size_full().child(div().size_full());
+            let viewer = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .when(self.ack_on_viewer, |d| d.child(glass::content_paint_ack()));
+
+            div()
+                .relative()
+                .size(px(200.))
+                .h(px(120.))
+                .child(content)
+                .child(viewer)
+        }
+    }
+
+    // Screenshot viewer is a sibling overlay outside `content`. In non-glass themes (e.g. Blocks),
+    // stepping full-size screenshots can evict older images while only the viewer repaints.
+    // The viewer must ack paint so retired atlas images are actually freed.
+    #[gpui::test]
+    fn screenshot_viewer_overlay_ack_allows_retired_cleanup(cx: &mut gpui::TestAppContext) {
+        let seen = Rc::new(Cell::new(None));
+        let seen_for_view = seen.clone();
+        let retired = vec![std::sync::Arc::new(gpui::RenderImage::new([
+            image::Frame::new(image::RgbaImage::new(2, 2)),
+        ]))];
+
+        // Start with no viewer ack and drain any stale ack left by other tests.
+        let (view, cx) = cx.add_window_view(|_, _| Harness {
+            ack_on_viewer: false,
+            painted_before_build: seen_for_view,
+            retired,
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(seen.get(), Some(false));
+        cx.read(|app| assert_eq!(view.read(app).retired.len(), 1));
+
+        // Viewer overlay paints its ack (as screenshot viewer does), but cleanup happens on the
+        // next build after that painted frame.
+        cx.update(|window, app| {
+            view.update(app, |this, cx| {
+                this.ack_on_viewer = true;
+                cx.notify();
+            });
+            window.refresh();
+        });
+        cx.run_until_parked();
+        assert_eq!(seen.get(), Some(false));
+        cx.read(|app| assert_eq!(view.read(app).retired.len(), 1));
+
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(seen.get(), Some(true));
+        cx.read(|app| assert!(view.read(app).retired.is_empty()));
     }
 }
