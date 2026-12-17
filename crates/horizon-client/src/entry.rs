@@ -291,6 +291,14 @@ pub(crate) fn install_client_hooks() {
         blockless_menu_still_valid_listens: |menu| {
             mod_api::__private::menu_listens(mod_api::HookId::BlocklessMenuStillValid, menu)
         },
+        block_interaction_range: |context, player, pos, buffer, within| {
+            if !mod_api::__private::listened(mod_api::HookId::BlockInteractionRange) {
+                return;
+            }
+            let reader = horizon_client_render::api_context::LoopReader(context);
+            let context = reader.context();
+            mod_api::dispatch_block_interaction_range(&context, player, pos, buffer, within);
+        },
         item_stacked_on_other: |context, event, canceled| {
             game::api_values::stacked_on_other(context, event, canceled);
         },

@@ -1,0 +1,2 @@
+# Per-block interaction reach hook tests (require prepared resources).
+horizon-client game::native_server::fake_action_tests::a_mods_interaction_range_lets_a_player_act_on_a_far_block lib daily resources

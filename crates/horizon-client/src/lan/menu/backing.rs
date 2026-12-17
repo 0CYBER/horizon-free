@@ -55,6 +55,7 @@ impl Slots {
     /// ender chest's block is `at` (`PlayerEnderChestContainer.activeChest`).
     pub fn still_valid(
         self,
+        context: &LoopContext,
         world: &World,
         guest: &Guest,
         at: Option<(i32, i32, i32)>,
@@ -62,7 +63,7 @@ impl Slots {
     ) -> bool {
         self.valid(world)
             && self.ender_entity_valid(world, at, generation)
-            && self.in_reach(guest, at)
+            && self.in_reach(context, guest, at)
     }
 }
 
@@ -75,14 +76,19 @@ impl Menu {
     /// are not asked, nor is a block menu whose block entities are gone: it closes.
     pub fn still_valid(&self, context: &LoopContext, world: &World, guest: &Guest) -> bool {
         if !self.asks_still_valid {
-            return self
-                .slots
-                .still_valid(world, guest, self.pos, self.block_entity_generation);
+            return self.slots.still_valid(
+                context,
+                world,
+                guest,
+                self.pos,
+                self.block_entity_generation,
+            );
         }
         match self.slots {
             Slots::Block(k) | Slots::Double(k, _) => {
                 if k.1 == VEHICLE_KEY_Y {
                     return self.slots.still_valid(
+                        context,
                         world,
                         guest,
                         self.pos,
@@ -92,7 +98,7 @@ impl Menu {
                 if !self.slots.valid(world) {
                     return false;
                 }
-                let mut valid = self.slots.in_reach(guest, self.pos);
+                let mut valid = self.slots.in_reach(context, guest, self.pos);
                 native_menu_still_valid(
                     context,
                     guest.uuid,
@@ -106,6 +112,7 @@ impl Menu {
             Slots::Ender => {
                 let Some(k) = self.pos.filter(|k| k.1 != VEHICLE_KEY_Y) else {
                     return self.slots.still_valid(
+                        context,
                         world,
                         guest,
                         self.pos,
@@ -119,7 +126,7 @@ impl Menu {
                 {
                     return false;
                 }
-                let mut valid = self.slots.in_reach(guest, self.pos);
+                let mut valid = self.slots.in_reach(context, guest, self.pos);
                 native_menu_still_valid(
                     context,
                     guest.uuid,

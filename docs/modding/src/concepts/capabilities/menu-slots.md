@@ -124,9 +124,10 @@ types with no listening part never pay for it, and the asks of one click share o
 ## Keeping a block menu open
 
 The server closes a player's block menu when `AbstractContainerMenu.stillValid` says no: by default when the
-block entity is gone or the player's eyes are farther than their block interaction range plus 4 from it. A
-large machine whose menu belongs to a core block deep inside it answers `menu_still_valid` on its menu type
-instead, as a Java menu overrides `stillValid`:
+block entity is gone or the player's eyes are farther than their block interaction range plus 4 from it (which
+a server listener on `Hooks::block_interaction_range` may extend or shorten per block, for both vanilla and
+modded block menus). A large machine whose menu belongs to a core block deep inside it answers
+`menu_still_valid` on its menu type instead, as a Java menu overrides `stillValid`:
 
 ```rust,ignore
 struct ShellReach;

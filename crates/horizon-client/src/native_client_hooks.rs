@@ -93,6 +93,9 @@ pub struct NativeClientHooks {
     ),
     /// `max_stack_size` for a specific item stack in a menu; `max_stack` arrives with vanilla's answer.
     pub max_stack_size: fn(&LoopContext, &ItemStack, &mut u32),
+    /// `block_interaction_range`: whether `player` is within interaction reach of `pos`
+    /// with `buffer`; `within` arrives with the game's answer.
+    pub block_interaction_range: fn(&LoopContext, u128, BlockPos, f64, &mut bool),
 }
 
 static HOOKS: OnceLock<NativeClientHooks> = OnceLock::new();
@@ -148,6 +151,20 @@ pub(crate) fn blockless_menu_still_valid_listens(menu: &str) -> bool {
     HOOKS
         .get()
         .is_some_and(|hooks| (hooks.blockless_menu_still_valid_listens)(menu))
+}
+
+/// Ask installed mods whether `player` is within interaction reach of `pos` with `buffer`;
+/// with no adapter installed, `within` keeps the game's answer.
+pub(crate) fn block_interaction_range(
+    context: &LoopContext,
+    player: u128,
+    pos: BlockPos,
+    buffer: f64,
+    within: &mut bool,
+) {
+    if let Some(hooks) = HOOKS.get() {
+        (hooks.block_interaction_range)(context, player, pos, buffer, within);
+    }
 }
 
 pub(crate) fn item_stacked_on_other(

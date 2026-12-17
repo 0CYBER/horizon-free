@@ -123,7 +123,12 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return Err(ActionRefused::Stale);
         };
-        if !host.hub.guests.update(gi, |g| g.may_reach_block(pos)) {
+        let context = &host.hub.loop_context;
+        if !host
+            .hub
+            .guests
+            .update(gi, |g| g.may_reach_block(context, pos))
+        {
             return Err(ActionRefused::OutOfReach);
         }
         let (min_y, max_y) = (self.world.shape.min_y, self.world.shape.max_y() - 1);

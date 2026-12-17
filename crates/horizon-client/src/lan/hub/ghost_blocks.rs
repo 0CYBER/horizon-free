@@ -130,8 +130,9 @@ impl Hub {
             _ => [x + 1, y, z],
         };
         let tick = self.ticks;
+        let context = &self.loop_context;
         self.guests.update(i, |g| {
-            if g.may_reach_block(pos) {
+            if g.may_reach_block(context, pos) {
                 let level = level_of(&g.dimension);
                 g.claim_blocks.in_level(level).cause = Some((tick, [pos, beside]));
             }

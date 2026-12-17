@@ -7593,6 +7593,98 @@ pub(super) mod fake_action_tests {
 
     #[test]
     #[ignore = "daily"]
+    fn a_mods_interaction_range_lets_a_player_act_on_a_far_block() {
+        use horizon_core::position::BlockPos;
+
+        struct RemoteReach;
+
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for RemoteReach {
+            fn block_interaction_range(
+                &self,
+                _: &dyn mod_api::LoopContext,
+                event: &mut mod_api::BlockInteractionRangeEvent,
+            ) {
+                if event.pos == BlockPos::new(10, 63, 0) {
+                    event.within = true;
+                } else if event.pos == BlockPos::new(2, 63, 0) {
+                    event.within = false;
+                }
+            }
+        }
+
+        crate::entry::install_client_hooks();
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let (player, fake_conn, _) = fake(game, Some("minecraft:oak_log"), 0);
+            let far = [10, 63, 0];
+            let beside = [10, 63, 1];
+            let near = [2, 63, 0];
+            place(game, far, "minecraft:stone");
+            place(game, beside, "minecraft:stone");
+            place(game, near, "minecraft:stone");
+
+            // Without a mod, the far block is out of reach for both actions and menus.
+            assert_eq!(
+                game.player_perform_action(player, on_top(far)),
+                Err(ActionRefused::OutOfReach)
+            );
+            {
+                let host = game.lan.as_ref().unwrap();
+                let guest = host.hub.guest(fake_conn).unwrap();
+                assert!(!guest.within_interaction_range(&host.hub.loop_context, far, 4.0));
+                assert!(guest.within_interaction_range(&host.hub.loop_context, near, 4.0));
+            }
+
+            // With a mod extending reach to `far` and refusing `near`:
+            let mods = vec![mod_api::ModEntry::new(
+                "remote_reach",
+                Box::new(RemoteReach),
+            )];
+            mod_platform::testing::with_mods(mods.into(), || {
+                {
+                    let host = game.lan.as_ref().unwrap();
+                    let guest = host.hub.guest(fake_conn).unwrap();
+                    assert!(guest.within_interaction_range(&host.hub.loop_context, far, 4.0));
+                    assert!(!guest.within_interaction_range(&host.hub.loop_context, beside, 4.0));
+                    assert!(!guest.within_interaction_range(&host.hub.loop_context, near, 4.0));
+                }
+                assert_eq!(
+                    game.player_perform_action(player, on_top(far)),
+                    Ok(ActionOutcome::Consumed),
+                    "mod allows using the far block"
+                );
+                let level = game.level(game.dim.id()).unwrap();
+                assert_eq!(
+                    game.level_block(level, [10, 64, 0])
+                        .and_then(mod_api::__private::block_key_id),
+                    Some("minecraft:oak_log")
+                );
+                assert_eq!(
+                    game.player_perform_action(player, on_top(near)),
+                    Err(ActionRefused::OutOfReach),
+                    "mod refuses using the near block"
+                );
+                assert_eq!(
+                    game.player_perform_action(player, PlayerAction::BreakBlock { pos: near }),
+                    Err(ActionRefused::OutOfReach),
+                    "mod refuses breaking the near block"
+                );
+                assert_eq!(
+                    game.player_perform_action(player, PlayerAction::BreakBlock { pos: far }),
+                    Ok(ActionOutcome::Consumed),
+                    "mod allows breaking the far block"
+                );
+                assert_eq!(
+                    game.level_block(level, far)
+                        .and_then(mod_api::__private::block_key_id),
+                    Some("minecraft:air")
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn fake_player_creation_continues_past_i32_max() {
         super::super::native_entity_refs::tests::with_game(|game| {
             super::super::bossbars::audience_tests::add_real_and_fake(game);

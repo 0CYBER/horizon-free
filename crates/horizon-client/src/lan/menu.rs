@@ -368,7 +368,7 @@ impl Slots {
     }
     /// The reach half of `still_valid`: the guest is within its block
     /// interaction range plus 4 of each block behind the slots.
-    fn in_reach(self, guest: &Guest, at: Option<(i32, i32, i32)>) -> bool {
+    fn in_reach(self, context: &LoopContext, guest: &Guest, at: Option<(i32, i32, i32)>) -> bool {
         let blocks = match self {
             Slots::Ender => at.into_iter().collect(),
             Slots::Native => Vec::new(),
@@ -376,9 +376,9 @@ impl Slots {
         };
         // A vehicle's container is kept under a key, not a block: the game
         // checks its reach to the vehicle (`isChestVehicleStillValid`).
-        blocks
-            .iter()
-            .all(|k| k.1 == VEHICLE_KEY_Y || guest.within_block_range([k.0, k.1, k.2], 4.0))
+        blocks.iter().all(|k| {
+            k.1 == VEHICLE_KEY_Y || guest.within_interaction_range(context, [k.0, k.1, k.2], 4.0)
+        })
     }
     /// Container slot `n`, borrowed where the menu's storage can lend it: the
     /// ender chest, a mod's menu and the block entities are, a crafting result

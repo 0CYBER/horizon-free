@@ -460,9 +460,9 @@ impl Game<'_> {
         if self.remote.is_some() {
             return;
         }
-        let Some(eye) = self.eye_position() else {
+        if self.eye_position().is_none() {
             return;
-        };
+        }
         if self
             .container
             .is_none_or(|k| k.1 == super::minecarts::CART_KEY_Y)
@@ -494,15 +494,45 @@ impl Game<'_> {
             self.capture(true);
             return;
         }
-        let range = self.reach() + 4.0;
-        let near = self.container_parts().iter().all(|&((x, y, z), _)| {
-            horizon_client::lan::guest::within_block_range(eye, range, [x, y, z])
-        });
+        let near = self
+            .container_parts()
+            .iter()
+            .all(|&((x, y, z), _)| self.within_block_interaction_range([x, y, z], 4.0));
         if !near {
             self.close_container();
             self.set_screen(super::Screen::Playing);
             self.capture(true);
         }
+    }
+    /// `Player.isWithinBlockInteractionRange(pos, buffer)` for the acting player
+    /// (the guest during `as_guest`, or the world's own player), including any
+    /// server mod listening to `block_interaction_range`.
+    pub(in crate::game) fn within_block_interaction_range(
+        &self,
+        pos: [i32; 3],
+        buffer: f64,
+    ) -> bool {
+        let Some(eye) = self.eye_position() else {
+            return false;
+        };
+        let mut within =
+            horizon_client::lan::guest::within_block_range(eye, self.reach() + buffer, pos);
+        if self.remote.is_none()
+            && let Some(player) = self.lan_acting_uuid.or_else(|| {
+                self.level
+                    .player_uuid
+                    .map(horizon_client::lan::playerdata::ints_uuid)
+            })
+        {
+            horizon_client::lan::guest::native_block_interaction_range(
+                &self.loop_context,
+                player,
+                horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]),
+                buffer,
+                &mut within,
+            );
+        }
+        within
     }
     /// `CraftingMenu.stillValid`: the open crafting table closes once its
     /// block is no longer a crafting table or the player's eyes are out of
@@ -512,13 +542,15 @@ impl Game<'_> {
         if self.remote.is_some() || self.craft_size != 3 {
             return;
         }
-        let (Some(pos), Some(eye)) = (self.craft_table, self.eye_position()) else {
+        let Some(pos) = self.craft_table else {
             return;
         };
+        if self.eye_position().is_none() {
+            return;
+        }
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let table = &*self.res.facts().get(state).name == "minecraft:crafting_table";
-        let range = self.reach() + 4.0;
-        if !(table && horizon_client::lan::guest::within_block_range(eye, range, pos)) {
+        if !(table && self.within_block_interaction_range(pos, 4.0)) {
             self.close_container();
             self.set_screen(super::Screen::Playing);
             self.capture(true);

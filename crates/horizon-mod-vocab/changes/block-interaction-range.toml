@@ -1,0 +1,3 @@
+ids = ["hook:block_interaction_range", "type:BlockInteractionRangeEvent"]
+why = "Server mods can decide per block whether a player is within interaction reach (#22558), extending or shortening reach for block actions and open menu or sign still-valid checks without widening the global block_interaction_range attribute."
+migrate = "Nothing to change: additive. Without a listener the game keeps its own reach check."

@@ -95,6 +95,15 @@ pub(crate) fn install() {
             menu_still_valid_listens: |menu| matches!(menu, "test:rules" | "minecraft:generic_9x3"),
             blockless_menu_still_valid: |_, _, _, _, _, _| {},
             blockless_menu_still_valid_listens: |_| false,
+            block_interaction_range: |context, _, pos, _, within| {
+                if context.setting("rules_mod", "reach").is_some() {
+                    if pos == horizon_core::position::BlockPos::new(10, 64, 0) {
+                        *within = true;
+                    } else if pos == horizon_core::position::BlockPos::new(2, 64, 0) {
+                        *within = false;
+                    }
+                }
+            },
             item_stacked_on_other: |context, event, canceled| {
                 *canceled = context.setting("rules_mod", "stack").is_some()
                     || (CANCEL_CARRIED.get()
