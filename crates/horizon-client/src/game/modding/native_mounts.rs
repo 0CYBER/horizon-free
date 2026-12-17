@@ -69,18 +69,8 @@ impl Game<'_> {
             "minecraft:cushion".into()
         } else if let Some(m) = self.mob_object(id) {
             mob_kind(m)
-        } else if let Some(row) = self
-            .resident_entities
-            .general
-            .rows
-            .iter()
-            .find(|row| row.id == id)
-        {
-            // A declared general entity mounts by its registered type, the
-            // key mount listeners match on.
-            crate::game::general::general_type_catalog()
-                .key(row.type_slot)
-                .to_owned()
+        } else if self.general_row(id).is_some() {
+            self.target_type(Target::General(id))
         } else if self.armor_stands.iter().any(|a| a.id == id) {
             self.target_type(Target::Stand(id))
         } else if self.others.iter().any(|o| o.id == id) {
@@ -106,7 +96,9 @@ impl Game<'_> {
             return false;
         }
         let kind = match rider {
-            Some(id) => self.mob_object(id).map_or_else(String::new, mob_kind),
+            Some(id) => self
+                .mob_object(id)
+                .map_or_else(|| self.target_type(Target::General(id)), mob_kind),
             None => "minecraft:player".into(),
         };
         let vehicle_kind = self.native_vehicle_kind(vehicle);

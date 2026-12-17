@@ -8,3 +8,13 @@ horizon-client game::general::tick_tests::a_general_rider_gets_off_at_the_discar
 horizon-client game::general::tick_tests::a_rider_discarding_its_vehicle_advances_exactly_once lib daily resources
 horizon-client game::general::tick_tests::a_rider_whose_vehicle_discards_itself_still_ticks_once lib daily resources
 horizon-client game::general::tick_tests::a_cross_level_teleport_inside_the_walk_refuses_until_after_it lib daily resources
+horizon-client game::general::save_load_tests::general_rider_selector_and_mixed_boat_save_keep_boarding_order lib daily resources
+horizon-client game::general::save_load_tests::general_rider_with_missing_mod_keeps_the_opaque_subtree lib daily resources
+horizon-client game::general::save_load_tests::general_rider_owns_first_seat_and_blocks_piglin_stacking lib daily resources
+horizon-client game::general::tick_tests::general_rider_reversed_boarding_survives_index_refresh_and_reload lib daily resources
+horizon-client game::general::save_load_tests::general_rider_discard_rechecks_later_edges_and_keeps_vetoes lib daily resources
+horizon-client game::general::save_load_tests::general_rider_nested_discard_cannot_override_the_inflight_dismount_veto lib daily resources
+horizon-client game::general::save_load_tests::general_vehicle_ride_command_saves_mob_passenger_and_root_walks_mixed_tree lib daily resources
+horizon-client game::general::save_load_tests::vetoed_general_rider_saves_as_root_when_mount_is_gone lib daily resources
+horizon-client game::lan_actions::interaction_target_box_tests::general_rider_named_guest_attack_checks_range_and_spends_charge_without_a_ray lib daily game-boot
+horizon-client game::minecarts::rejected_passenger_tests::general_rider_blocks_cart_pickup_and_player_interaction_until_ejected lib daily resources

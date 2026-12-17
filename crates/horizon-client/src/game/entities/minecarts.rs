@@ -276,7 +276,7 @@ impl Game<'_> {
     /// sits in it. `getSlowdownFactor` (0.997) and the 0.75 speed scale key on
     /// this, not on who rides.
     fn cart_is_vehicle(&self, id: u32) -> bool {
-        self.riding == Some(id) || self.ridden_by_guest(id) || self.mob_rides(id)
+        self.seat_counts(id).0 != 0
     }
     /// `OldMinecartBehavior.moveAlongTrack`.
     fn move_along_track(
@@ -1100,12 +1100,13 @@ impl Game<'_> {
                     self.riding = None;
                 }
                 for (_, rider, player) in self.seated_passengers(c.id) {
-                    if !player
-                        && self
-                            .mob_object(rider)
-                            .is_some_and(|mob| !mob.removed && mob.extra.mount == Some(c.id))
-                    {
-                        self.dismount_mob_from_cart(rider, c);
+                    if player {
+                        continue;
+                    }
+                    if self.general_row(rider).is_some() {
+                        self.stop_general_riding(rider, c.id);
+                    } else {
+                        self.dismount_cart_mob_at(rider, c);
                     }
                 }
                 if c.hurt_time == 0 {
@@ -1671,19 +1672,10 @@ impl Game<'_> {
             }
         }
     }
-    /// `ejectPassengers` for the mobs in cart `i`.
+    /// `Entity.setRemoved` for the cart at `i`.
     pub(super) fn eject_cart_mobs(&mut self, i: usize) {
-        let (id, y) = (self.carts[i].id, self.carts[i].position.y);
-        for (_, rider, player) in self.seated_passengers(id) {
-            if player
-                || self
-                    .mob_object(rider)
-                    .is_none_or(|mob| mob.removed || mob.extra.mount != Some(id))
-            {
-                continue;
-            }
-            self.dismount_cart_mob_at(rider, y);
-        }
+        let cart = &self.carts[i];
+        self.dismount_removed_passengers(cart.id, Some(cart.position.y));
     }
     /// Refuse a removed target before carrying its owning slot into a tick clone.
     pub(super) fn store_cart_back(&mut self, index: usize, cart: Minecart) -> bool {
@@ -2156,10 +2148,8 @@ impl Game<'_> {
         match self.carts[i].kind {
             CartKind::Rideable => {
                 let id = self.carts[i].id;
-                // isVehicle: a mob already sits in it. A player in another
-                // vehicle may board: `Entity.startRiding` leaves the old one.
-                let has_mob = !self.seated_passengers(id).is_empty();
-                if sneaking || self.ridden_by_guest(id) || has_mob {
+                // `Entity.startRiding` leaves the player's previous vehicle.
+                if sneaking || self.cart_is_vehicle(id) {
                     return false;
                 }
                 self.start_riding_target(
@@ -3503,6 +3493,42 @@ mod rejected_passenger_tests {
             ),
             ("Passengers", Tag::List(children)),
         ])
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn general_rider_blocks_cart_pickup_and_player_interaction_until_ejected() {
+        crate::game::general::save_load_tests::with_types(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let cart = 5000;
+            game.carts.push(Minecart::new(
+                cart,
+                CartKind::Rideable,
+                Vec3::new(8.0, 64.0, 8.0),
+            ));
+            let candidate = game.load_mob(pig(3, vec![]), None).unwrap();
+            let slot = crate::game::general::general_type_catalog()
+                .slot("mymod:robot")
+                .unwrap();
+            let rider = game
+                .spawn_fresh_general_row(slot, [8.0, 64.0, 8.0], [0.0; 3], [0.0; 2])
+                .unwrap();
+            assert!(game.start_riding_target(Target::General(rider), Target::Cart(cart), false));
+            game.carts
+                .update(0, |c| c.velocity = Vec3::new(0.2, 0.0, 0.0));
+            game.pickup_from_cart(0, &mut CartIndex::default());
+            assert_eq!(game.mob_object(candidate).unwrap().extra.mount, None);
+            assert!(!game.interact_cart(Some(InteractTarget {
+                id: cart as i32,
+                location: [0.0; 3]
+            })));
+            assert_eq!(game.riding, None);
+            let mut active = game.carts[0].clone();
+            game.activate_cart(&mut active, true);
+            assert_eq!(game.general_row(rider).unwrap().mount, None);
+            game.pickup_from_cart(0, &mut CartIndex::default());
+            assert_eq!(game.mob_object(candidate).unwrap().extra.mount, Some(cart));
+        });
     }
 
     #[test]

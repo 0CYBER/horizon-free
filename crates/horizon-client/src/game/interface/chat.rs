@@ -953,6 +953,21 @@ impl Game<'_> {
         // After the export: its damage type entry brings vanilla's tags, which the ids join.
         self.sync_damage_type_registry();
         let reg = &mut self.ui.registries;
+        // EntitySelectorParser uses the keyed registry in preference to
+        // the flat list. Keep the export's tags and vanilla ids in both views.
+        let catalog = super::general::general_type_catalog();
+        if catalog.len() != 0 {
+            let keyed = reg
+                .by_registry
+                .entry("minecraft:entity_type".into())
+                .or_default();
+            reg.entity_types.extend(keyed.ids.iter().cloned());
+            reg.entity_types
+                .extend((0..catalog.len()).map(|slot| catalog.key(slot).to_owned()));
+            reg.entity_types.sort_unstable();
+            reg.entity_types.dedup();
+            keyed.ids.clone_from(&reg.entity_types);
+        }
         // Native component names were validated and frozen before resources loaded.
         // The same inventory supplies both wire IDs and command components.
         for (_, name) in horizon_protocol::item::custom::entries() {

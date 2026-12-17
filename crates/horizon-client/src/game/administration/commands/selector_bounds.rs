@@ -26,8 +26,7 @@ impl Game<'_> {
     /// table (`find_listed`), so a selector over every entity does not scan a whole list per candidate.
     pub(in crate::game) fn selector_target_bounds(&self, target: Target) -> Option<Aabb> {
         match target {
-            // Stage 3's insertion joins live rows; the point fallback stands.
-            Target::General(_) => None,
+            Target::General(id) => self.general_row(id).map(Entity::bounds),
             Target::Player => self.player.as_ref().map(|p| p.bounds()),
             Target::Guest(conn) => self.command_guest(conn).map(|p| p.bounds()),
             Target::Hook(id) => self.fishing_hook_by_id(id).map(|(h, _)| h.bounds()),

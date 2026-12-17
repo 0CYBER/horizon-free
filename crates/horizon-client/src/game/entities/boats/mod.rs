@@ -1689,7 +1689,6 @@ impl Game<'_> {
             }
             if self
                 .with_destroying_vehicle(super::commands::Target::Boat(id), |game| {
-                    game.dismount_destroyed_vehicle_players(id);
                     if let Some(i) = game.boats.iter().position(|boat| boat.id == id) {
                         game.eject_boat_mobs(i, true);
                     }

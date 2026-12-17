@@ -2125,6 +2125,11 @@ impl Game<'_> {
             match target {
                 Target::Player => self.stop_riding(),
                 Target::Mob(rider) => self.dismount_mob(rider),
+                Target::General(rider) => {
+                    if let Some(vehicle) = super::super::native_entities::target_id(v) {
+                        self.stop_general_riding(rider, vehicle);
+                    }
+                }
                 _ => {
                     if let Some(id) = super::super::native_entities::target_id(target) {
                         let vehicle = super::super::native_entities::target_id(v);
@@ -2195,7 +2200,7 @@ impl Game<'_> {
     }
 
     /// `RideCommand.mount` once the targets are known: `target` (the player
-    /// in place or a mob) rides `vehicle`, as `startRiding(vehicle, true,
+    /// in place, a mob or a general entity) rides `vehicle`, as `startRiding(vehicle, true,
     /// true)` forces it (also for `native_mount`).
     pub(in crate::game) fn ride_mount(&mut self, target: Target, vehicle: Target) -> R<()> {
         let name = self.target_name(target);
@@ -2237,7 +2242,8 @@ impl Game<'_> {
         }
         // Existing simulated seats keep their rules. Other registered entities
         // use Entity.startRiding's forced relationship, not a mob-only stand-in.
-        if target != Target::Player
+        if !matches!(target, Target::Player | Target::General(_))
+            && !matches!(vehicle, Target::General(_))
             && (!matches!(target, Target::Mob(_))
                 || !matches!(
                     vehicle,

@@ -27,6 +27,32 @@ fn trap_horse_scatter(random: &mut LegacyRandom) -> (f64, f64) {
 }
 
 impl Game<'_> {
+    /// `Entity.setRemoved` can run after handle retirement but before the
+    /// boat slot goes away. Capture its height before callbacks can move it.
+    pub(super) fn dismount_killed_boat(&mut self, id: u32) {
+        if let Some(boat) = self.boat_object(id) {
+            self.dismount_removed_passengers(id, Some(boat.position.y));
+        }
+    }
+
+    /// `Entity.setRemoved` for the actual cart, including a retained one.
+    pub(super) fn dismount_killed_cart(&mut self, id: u32) {
+        if let Some(cart) = self.cart_object(id) {
+            self.dismount_removed_passengers(id, Some(cart.position.y));
+        }
+    }
+
+    /// `Minecart.activateMinecart`: dismount from the cart at its position
+    /// on the rail, not from its stored copy at the start of the tick.
+    pub(super) fn dismount_cart_mob_at(&mut self, rider: u32, cart: &super::minecarts::Minecart) {
+        if self
+            .mob_object(rider)
+            .is_some_and(|mob| !mob.removed && mob.extra.mount == Some(cart.id))
+        {
+            self.dismount_mob_from_cart(rider, cart);
+        }
+    }
+
     /// Keep the actual removed object only while a passenger still refers to it.
     pub(super) fn retain_removed_vehicle(
         &mut self,
@@ -35,7 +61,8 @@ impl Game<'_> {
     ) {
         if self.riding == Some(id)
             || self.ridden_by_guest(id)
-            || self.mob_objects().any(|mob| mob.extra.mount == Some(id))
+            || self.mob_rides(id)
+            || self.general_riders(id).next().is_some()
         {
             vehicle.retire_attachment_registration();
             self.persist.removed_vehicles.insert(id, vehicle);
@@ -47,7 +74,8 @@ impl Game<'_> {
         if self.persist.removed_vehicles.contains_key(&id)
             && self.riding != Some(id)
             && !self.ridden_by_guest(id)
-            && !self.mob_objects().any(|mob| mob.extra.mount == Some(id))
+            && !self.mob_rides(id)
+            && self.general_riders(id).next().is_none()
         {
             self.persist.removed_vehicles.remove(&id);
             self.forget_entity(id);
@@ -92,24 +120,28 @@ impl Game<'_> {
         };
         self.start_riding_target(super::commands::Target::Mob(rider), vehicle, true)
     }
-    /// `Mob.startRiding` from a brain event, which `riders::start_riding`
-    /// decides (`canAddPassenger` and the boarding cooldown): false when the
-    /// mob did not board.
+    /// `Mob.startRiding` from a brain event. Check the actual seat at
+    /// the top of a piglin stack, including non-mob occupants.
     pub(super) fn start_riding_mob(&mut self, rider: u32, vehicle: u32) -> bool {
+        let Some(vehicle) = riders::riding_target(&mut self.mobs, rider, vehicle) else {
+            return false;
+        };
+        let Some(mob) = self.mobs.iter().find(|m| m.id == vehicle && !m.removed) else {
+            return false;
+        };
+        let aboard = self.seat_counts(vehicle).0;
+        if !riders::can_add_passenger(mob, aboard) {
+            return false;
+        }
         // `HappyGhast.addPassenger`: the goggles go down for the first rider
         // aboard, before it joins. The event is made now (the rider is not
         // linked yet) and played only if the boarding succeeds.
-        let down = if self.aboard_passenger_count(vehicle) == 0 {
-            self.mobs
-                .iter()
-                .find(|m| m.id == vehicle && m.species() == Species::HappyGhast)
-                .and_then(|m| happy_ghast::goggles(true, m))
+        let down = if aboard == 0 && mob.species() == Species::HappyGhast {
+            happy_ghast::goggles(true, mob)
         } else {
             None
         };
-        if !horizon_client::mobs::riders::start_riding(&mut self.mobs, rider, vehicle) {
-            return false;
-        }
+        riders::link(&mut self.mobs, rider, vehicle);
         let _ = self.handle_mob_events_reusable(&mut down.into_iter().collect::<Vec<_>>());
         self.seat_mob(rider);
         self.boarded_mob(rider, vehicle);
@@ -198,6 +230,7 @@ impl Game<'_> {
                 }
             }
         }
+        riding.retain(|&vehicle, (order, _)| self.mob_can_lead_seats(vehicle, *order));
         for m in &mut self.mobs {
             m.extra.rider = riding.get(&m.id).map(|&(_, id)| id);
         }
@@ -271,6 +304,7 @@ impl Game<'_> {
                     .or_insert(place);
             }
         }
+        first.retain(|&vehicle, (order, _)| self.mob_can_lead_seats(vehicle, *order));
         let ids: Vec<_> = self.mob_objects().map(|m| m.id).collect();
         for id in ids {
             self.mob_object_mut(id).unwrap().extra.rider = first.get(&id).map(|&(_, id)| id);
@@ -906,7 +940,7 @@ impl Game<'_> {
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
         if let Some(b) = self.boats.iter().find(|b| b.id == vehicle) {
-            let count = self.boat_players(vehicle).max(1) + self.boat_mobs(vehicle).len();
+            let count = self.boat_passengers(vehicle).max(1);
             let at = b.seat(0, count, false, 0.0, false);
             return Some(glam::DVec3::new(at.x, at.y, at.z));
         }
@@ -2762,6 +2796,8 @@ mod nested_vehicle_discard_tests {
                     later.extra.vehicle_order = 2;
                     let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
                     game.mobs.push(Mob::new(74, kind, Vec3::ZERO, 0.0));
+                    // A broken boat/cart spawns an item after the replacement.
+                    game.next_entity = game.next_entity.max(74);
                     match mode {
                         0 => game.kill_target_in_level(super::super::commands::Target::Boat(71)),
                         1 => {
@@ -2951,28 +2987,6 @@ mod nested_vehicle_discard_tests {
                 assert_eq!(game.mob_object(72).unwrap().extra.mount, None);
             })
         });
-    }
-}
-
-impl Game<'_> {
-    pub(super) fn dismount_killed_boat(&mut self, id: u32) {
-        if let Some(y) = self.boats.iter().find(|b| b.id == id).map(|b| b.position.y) {
-            self.dismount_destroyed_vehicle_mobs(id, y);
-        }
-    }
-}
-
-impl Game<'_> {
-    pub(super) fn dismount_killed_cart(&mut self, id: u32) {
-        if let Some(y) = self.carts.iter().find(|c| c.id == id).map(|c| c.position.y) {
-            self.dismount_destroyed_vehicle_mobs(id, y);
-        }
-    }
-}
-
-impl Game<'_> {
-    pub(super) fn dismount_cart_mob_at(&mut self, rider: u32, y: f64) {
-        self.dismount_mob_from_removed_vehicle(rider, y);
     }
 }
 

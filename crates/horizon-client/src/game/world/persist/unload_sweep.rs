@@ -126,6 +126,13 @@ impl Game<'_> {
             let ridden: HashSet<u32> = self
                 .mob_objects()
                 .filter_map(|m| m.extra.mount)
+                .chain(
+                    self.resident_entities
+                        .general
+                        .rows
+                        .iter()
+                        .filter_map(|row| row.mount),
+                )
                 .chain(riding)
                 .collect();
             self.persist.off_level.retain(|id, object| {
@@ -170,6 +177,9 @@ impl Game<'_> {
             .filter(|row| row.mount.is_none() && gone(row.position))
             .map(|row| row.id)
             .collect();
+        if !self.resident_entities.general.rows.is_empty() {
+            gone_general_roots.extend(removed.iter().copied());
+        }
         loop {
             let before = gone_general_roots.len();
             for row in &self.resident_entities.general.rows {

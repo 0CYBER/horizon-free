@@ -27,17 +27,28 @@ impl Game<'_> {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// `Player.attack` reaches TNT, but `PrimedTnt.hurtServer` always declines damage.
+    /// `Player.attack` reaches primed TNT, but `PrimedTnt.hurtServer`
+    /// always declines the damage.
     pub(super) fn attack_primed_tnt(&mut self, id: u32) {
         let ((_, scale, _, _), admitted) =
             self.melee_damage_with_admission("minecraft:tnt", false, Some(id));
+        self.attack_nonliving_without_damage("minecraft:tnt", scale, admitted);
+    }
+
+    /// `Player.attack` after the target declines a nonliving hit.
+    pub(super) fn attack_nonliving_without_damage(
+        &mut self,
+        kind: &str,
+        scale: f32,
+        admitted: bool,
+    ) {
         // `Player.onAttack` resets the server's charge even on a refused hit.
         self.attack_ticks = 0;
         if admitted {
             if scale > 0.9 && self.player.as_ref().is_some_and(|p| p.sprinting) {
                 self.play_at_feet("minecraft:entity.player.attack.knockback");
             }
-            self.sweep_decision(scale, false, "minecraft:tnt");
+            self.sweep_decision(scale, false, kind);
             self.play_at_feet("minecraft:entity.player.attack.nodamage");
         }
     }

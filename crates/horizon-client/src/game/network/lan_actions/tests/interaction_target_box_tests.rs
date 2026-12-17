@@ -186,6 +186,62 @@ fn join_guest(game: &mut Game<'_>, at: [f64; 3]) -> mpsc::Receiver<Out> {
     rx
 }
 
+#[test]
+#[ignore = "daily"]
+fn general_rider_named_guest_attack_checks_range_and_spends_charge_without_a_ray() {
+    use std::sync::{Arc, Mutex};
+    struct VetoFirst(Arc<Mutex<Vec<i32>>>);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for VetoFirst {
+        fn attack_entity(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::AttackEntityEvent<'_>,
+        ) -> mod_api::Flow {
+            let mut heard = self.0.lock().unwrap();
+            heard.push(event.entity);
+            if heard.len() == 1 {
+                mod_api::Flow::Cancel
+            } else {
+                mod_api::Flow::Continue
+            }
+        }
+    }
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let watcher = mod_api::ModEntry::new("observer", Box::new(VetoFirst(heard.clone())));
+    crate::game::general::save_load_tests::with_types_and(vec![watcher], |game| {
+        game.options.dedicated = Some(Vec::new());
+        game.creative = false;
+        level_at_origin(game);
+        assert!(game.run_command("summon pig 0.5 101 6.0 {NoAI:1b,NoGravity:1b}"));
+        let slot = crate::game::general::general_type_catalog()
+            .slot("mymod:robot")
+            .unwrap();
+        let near = game
+            .spawn_fresh_general_row(slot, [2.5, 100.0, 4.5], [0.0; 3], [0.0; 2])
+            .unwrap();
+        let far = game
+            .spawn_fresh_general_row(slot, [13.5, 100.0, 4.5], [0.0; 3], [0.0; 2])
+            .unwrap();
+        let _rx = join_guest(game, [0.5, 100.0, 4.5]);
+        game.as_guest(1, |g| g.attack_ticks = 20).unwrap();
+        let full = game.mobs[0].health;
+        game.lan_guest_packet(1, S::Attack(play::Attack { id: far as i32 }));
+        assert_eq!(game.as_guest(1, |g| g.attack_ticks), Some(20));
+        assert!(heard.lock().unwrap().is_empty());
+        game.lan_guest_packet(1, S::Attack(play::Attack { id: near as i32 }));
+        assert_eq!(*heard.lock().unwrap(), [near as i32]);
+        assert_eq!(game.as_guest(1, |g| g.attack_ticks), Some(20));
+        game.lan_guest_packet(1, S::Attack(play::Attack { id: near as i32 }));
+        assert_eq!(*heard.lock().unwrap(), [near as i32, near as i32]);
+        assert_eq!(game.as_guest(1, |g| g.attack_ticks), Some(0));
+        assert_eq!(
+            game.mobs[0].health, full,
+            "the pig under the crosshair was not named"
+        );
+    });
+}
+
 /// The level's own `minecraft:interaction` is a guest's click target: the box
 /// `ServerGamePacketListenerImpl.handleInteract` measures the 3-block range
 /// from is `Interaction.makeBoundingBox` of its saved width and height, so a

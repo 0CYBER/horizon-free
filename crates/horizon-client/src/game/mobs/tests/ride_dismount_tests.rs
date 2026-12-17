@@ -435,6 +435,8 @@ fn a_general_row_aboard_a_ghast_blocks_both_goggles_edges() {
         custom_name: None,
         custom_name_visible: false,
         mount: Some(id),
+        vehicle_order: 0,
+        boarding_cooldown: 0,
         attachment_lifetime: Default::default(),
         base: Default::default(),
     });

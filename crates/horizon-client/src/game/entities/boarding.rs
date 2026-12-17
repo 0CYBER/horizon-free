@@ -37,52 +37,70 @@ impl Game<'_> {
     /// it is a player. Places tie only for those that never boarded through `addPassenger` (a
     /// load keeps its list order), players ahead.
     pub(in crate::game) fn seated_passengers(&self, vehicle: u32) -> Vec<(i64, u32, bool)> {
+        let mut seats = Vec::new();
+        self.visit_seats(vehicle, |seat| seats.push(seat));
+        seats.sort_by_key(|&(place, ..)| place);
+        seats
+    }
+
+    /// `Entity.getPassengers`: capacity and ordering use the same live links.
+    /// Counting must not build or sort a passenger list.
+    fn visit_seats(&self, vehicle: u32, mut visit: impl FnMut((i64, u32, bool))) {
         let acting = self.lan_acting.filter(|_| self.player.is_some());
         let mut acting_listed = false;
-        let mut seats: Vec<(i64, u32, bool)> = self
-            .lan
-            .iter()
-            .flat_map(|h| h.hub.guests.iter())
-            .filter(|g| g.placed && g.dimension == self.dim.id())
-            .filter(|g| {
+        if let Some(host) = &self.lan {
+            for g in host
+                .hub
+                .guests
+                .iter()
+                .filter(|g| g.placed && g.dimension == self.dim.id())
+            {
                 let rides = if acting == Some(g.conn) {
                     acting_listed = true;
                     self.riding
                 } else {
                     g.vehicle
                 };
-                rides == Some(vehicle)
-            })
-            .map(|g| (g.vehicle_order, g.entity_id as u32, true))
-            .collect();
-        // An acting player absent from the placed list has no place kept: it still rides
-        // through `riding`, at the front.
-        if let Some(me) = self.lan_acting_entity
-            && self.lan_acting_uuid.is_some()
-            && !acting_listed
-            && self.player.is_some()
-            && self.riding == Some(vehicle)
-        {
-            seats.push((i64::MIN, me, true));
+                if rides == Some(vehicle) {
+                    visit((g.vehicle_order, g.entity_id as u32, true));
+                }
+            }
         }
-        seats.extend(
-            self.mob_objects()
-                .filter(|m| m.extra.mount == Some(vehicle) && !m.removed)
-                .map(|m| (m.extra.vehicle_order, m.id, false)),
-        );
-        // A general row that rides `vehicle` is a passenger too: it counts
-        // toward the admission checks even though no seat place is kept for
-        // it, so it is listed last.
-        seats.extend(
-            self.resident_entities
-                .general
-                .rows
-                .iter()
-                .filter(|row| row.mount == Some(vehicle))
-                .map(|row| (i64::MAX, row.id, false)),
-        );
-        seats.sort_by_key(|&(place, ..)| place);
-        seats
+        // A player acting outside the placed list sits at the front.
+        if !acting_listed && self.riding == Some(vehicle) {
+            visit((i64::MIN, self.lan_acting_entity.unwrap_or(0), true));
+        }
+        self.visit_vehicle_mobs(vehicle, |m| {
+            if !m.removed {
+                visit((m.extra.vehicle_order, m.id, false));
+            }
+        });
+        if !self.resident_entities.general.rows.is_empty() {
+            for row in self.general_riders(vehicle) {
+                visit((row.vehicle_order, row.id, false));
+            }
+        }
+    }
+
+    /// (Total occupants, players), including retained riders.
+    pub(in crate::game) fn seat_counts(&self, vehicle: u32) -> (usize, usize) {
+        let mut count = (0, 0);
+        self.visit_seats(vehicle, |(_, _, player)| {
+            count.0 += 1;
+            count.1 += usize::from(player);
+        });
+        count
+    }
+    /// A general passenger follows all players (in a tie) and mobs in the
+    /// seat walk. Its boarding order is unique among general passengers.
+    pub(in crate::game) fn general_seat(&self, vehicle: u32, order: i64) -> (usize, usize) {
+        let mut seat = 0;
+        let mut total = 0;
+        self.visit_seats(vehicle, |(place, ..)| {
+            total += 1;
+            seat += usize::from(place < order);
+        });
+        (seat, total)
     }
     /// `Entity.addPassenger`: the place of `rider` getting on `vehicle`. On a server a player
     /// goes ahead of a first passenger that is no player; everything else goes last.
@@ -95,6 +113,17 @@ impl Game<'_> {
             _ => 0,
         }
     }
+    /// Only the first passenger can be the mob controller. Players sit
+    /// ahead of mobs, and an earlier general rider does not yield its seat.
+    pub(in crate::game) fn mob_can_lead_seats(&self, vehicle: u32, order: i64) -> bool {
+        self.riding != Some(vehicle)
+            && !self.ridden_by_guest(vehicle)
+            && (self.resident_entities.general.rows.is_empty()
+                || self
+                    .general_riders(vehicle)
+                    .next()
+                    .is_none_or(|row| row.vehicle_order >= order))
+    }
     /// `addPassenger` for the mob `id`, linked to its vehicle just now.
     pub(in crate::game) fn seat_mob(&mut self, id: u32) {
         let mount = self.mob_object(id);
@@ -104,6 +133,12 @@ impl Game<'_> {
         let order = self.boarding_order(vehicle, id, false);
         if let Some(m) = self.mob_object_mut(id) {
             m.extra.vehicle_order = order;
+        }
+        if !self.mob_can_lead_seats(vehicle, order)
+            && let Some(m) = self.mob_object_mut(vehicle)
+            && m.extra.rider == Some(id)
+        {
+            m.extra.rider = None;
         }
     }
     /// `addPassenger` for the acting guest, now in `vehicle`.

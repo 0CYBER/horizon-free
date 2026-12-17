@@ -328,14 +328,38 @@ pub fn start_riding_slots<L: super::mob_slot::MobSlots + ?Sized>(
     rider: u32,
     vehicle: u32,
 ) -> bool {
+    let Some(vehicle) = riding_target(mobs, rider, vehicle) else {
+        return false;
+    };
+    let Some(v) = mobs.iter_mobs().find(|m| m.id == vehicle) else {
+        return false;
+    };
+    let count = usize::from(v.rider.is_some())
+        + mobs
+            .iter_mobs()
+            .filter(|m| m.extra.mount == Some(vehicle))
+            .count()
+            .max(usize::from(v.extra.rider.is_some()));
+    if !can_add_passenger(v, count) {
+        return false;
+    }
+    link_slots(mobs, rider, vehicle);
+    true
+}
+
+/// Resolve the actual vehicle (including the piglin stack) before the
+/// caller checks occupancy against its own passenger storage.
+pub fn riding_target<L: super::mob_slot::MobSlots + ?Sized>(
+    mobs: &mut L,
+    rider: u32,
+    vehicle: u32,
+) -> Option<u32> {
     // `Shulker.startRiding` puts its attach face back before the ride is
     // decided, so a shulker that is refused still ends up lid up.
     if let Some(m) = mobs.mob_by_id_mut(rider) {
         super::shulker::on_start_riding(m);
     }
-    let Some(r) = mobs.iter_mobs().find(|m| m.id == rider) else {
-        return false;
-    };
+    let r = mobs.iter_mobs().find(|m| m.id == rider)?;
     let on_hoglin = mobs
         .iter_mobs()
         .any(|m| m.id == vehicle && m.species() == Species::Hoglin);
@@ -344,8 +368,8 @@ pub fn start_riding_slots<L: super::mob_slot::MobSlots + ?Sized>(
     } else {
         vehicle
     };
-    if rider == vehicle || r.extra.mount == Some(vehicle) {
-        return false;
+    if rider == vehicle || r.extra.mount == Some(vehicle) || r.extra.boarding_cooldown > 0 {
+        return None;
     }
     // Nothing that rides the rider (through any number of vehicles) can be
     // its vehicle.
@@ -356,23 +380,10 @@ pub fn start_riding_slots<L: super::mob_slot::MobSlots + ?Sized>(
             .find(|m| m.id == v)
             .and_then(|m| m.extra.mount);
         if up == Some(rider) {
-            return false;
+            return None;
         }
     }
-    let Some(v) = mobs.iter_mobs().find(|m| m.id == vehicle) else {
-        return false;
-    };
-    let count = usize::from(v.rider.is_some())
-        + mobs
-            .iter_mobs()
-            .filter(|m| m.extra.mount == Some(vehicle))
-            .count()
-            .max(usize::from(v.extra.rider.is_some()));
-    if r.extra.boarding_cooldown > 0 || !can_add_passenger(v, count) {
-        return false;
-    }
-    link_slots(mobs, rider, vehicle);
-    true
+    Some(vehicle)
 }
 /// `Mob.startRiding` for a brain's `StartRiding` event: link the rider, and
 /// when it is leashed replace the event with the `LeashBreak` the game applies

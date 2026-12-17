@@ -144,10 +144,14 @@ impl Game<'_> {
     /// vehicles tick, one walk over the mobs answers for every vehicle until the mob list is
     /// next written: each boat asks for its passengers and each cart on rails whether it is
     /// ridden, and each one walked every mob of the level.
-    fn vehicle_riders(&self, id: u32) -> Vec<usize> {
-        let rides = |v: u32| move |&j: &usize| self.mobs[j].extra.mount == Some(v);
+    fn vehicle_riders(&self, id: u32, mut visit: impl FnMut(usize)) {
         if !self.vehicle_mobs_indexed() {
-            return (0..self.mobs.len()).filter(rides(id)).collect();
+            for (j, mob) in self.mobs.iter().enumerate() {
+                if mob.extra.mount == Some(id) {
+                    visit(j);
+                }
+            }
+            return;
         }
         let stamp = self.mobs.stamp();
         let mut riders = self.vehicle_mobs.riders.borrow_mut();
@@ -160,18 +164,33 @@ impl Game<'_> {
             }
             *riders = Some((stamp, by_vehicle));
         }
-        let of = riders
+        if let Some(slots) = riders
             .as_ref()
-            .and_then(|(_, by_vehicle)| by_vehicle.get(&id));
-        of.cloned().unwrap_or_default()
+            .and_then(|(_, by_vehicle)| by_vehicle.get(&id))
+        {
+            for &j in slots {
+                visit(j);
+            }
+        }
     }
-    /// Whether a mob (one not removed) rides vehicle `id`: `Entity.isVehicle` for a cart.
+
+    /// `Entity.isVehicle` for mob links, including retained objects. A
+    /// dying passenger still owns its seat until it has been removed.
     pub(in crate::game) fn mob_rides(&self, id: u32) -> bool {
-        let riders = self.vehicle_riders(id);
-        riders.iter().any(|&j| !self.mobs[j].removed)
-            || self.persist.off_level.values().any(|entity| {
-                matches!(entity, super::persist::OffLevel::Mob(m) if !m.removed && m.extra.mount == Some(id))
-            })
+        let mut aboard = false;
+        self.visit_vehicle_mobs(id, |mob| aboard |= !mob.removed);
+        aboard
+    }
+
+    pub(in crate::game) fn visit_vehicle_mobs(&self, id: u32, mut visit: impl FnMut(&Mob)) {
+        self.vehicle_riders(id, |j| visit(&self.mobs[j]));
+        for object in self.persist.off_level.values() {
+            if let super::persist::OffLevel::Mob(mob) = object
+                && mob.extra.mount == Some(id)
+            {
+                visit(mob);
+            }
+        }
     }
     /// Whether what a stretch of vehicle ticks reads from the mob list may stand in for a walk
     /// over it: a stretch runs, and no native mod is loaded (a hook can move a mob unseen, as
@@ -263,20 +282,18 @@ impl Game<'_> {
         });
         usize::from(self.riding == Some(id)) + guests
     }
-    /// The mobs in boat `id`, in their seat order after the players
-    /// (`Entity.addPassenger` puts a player first).
-    pub(super) fn boat_mobs(&self, id: u32) -> Vec<usize> {
-        let mut riders = self.vehicle_riders(id);
-        riders.retain(|&j| !self.mobs[j].removed && self.mobs[j].alive());
-        riders
+    /// The live resident mobs in boat `id`, in slot order. Unlike seat
+    /// capacity, picking needs only bodies that can stand in the ray.
+    pub(super) fn boat_mobs(&self, id: u32, mut visit: impl FnMut(usize)) {
+        self.vehicle_riders(id, |j| {
+            if !self.mobs[j].removed && self.mobs[j].alive() {
+                visit(j);
+            }
+        });
     }
     /// `getPassengers().size()` of boat `id`.
     pub(super) fn boat_passengers(&self, id: u32) -> usize {
-        self.boat_players(id)
-            + self
-                .mob_objects()
-                .filter(|m| m.extra.mount == Some(id) && !m.removed)
-                .count()
+        self.seat_counts(id).0
     }
     /// `AbstractBoat.canAddPassenger`: a seat is free and the boat is not
     /// under water.
@@ -326,12 +343,8 @@ impl Game<'_> {
     /// `Entity.positionRider` for a player whose seat the server has assigned.
     pub(super) fn boat_seat(&self, i: usize, index: usize) -> Vec3 {
         let b = &self.boats[i];
-        let players = self.boat_players(b.id);
-        let count = if self.persist.off_level.is_empty() {
-            players.max(1) + self.boat_mobs(b.id).len()
-        } else {
-            self.boat_passengers(b.id) + usize::from(players == 0)
-        };
+        let (aboard, players) = self.seat_counts(b.id);
+        let count = aboard + usize::from(players == 0);
         b.seat(index, count, false, PLAYER_RIDING_OFFSET, false)
     }
     /// `getRootVehicle` of mob `j`: the mob or boat at the bottom of what it
@@ -424,9 +437,9 @@ impl Game<'_> {
             f64::from(-0.01_f32),
             f64::from(0.2_f32),
         ));
-        let mut count = self.boat_passengers(id);
+        let (mut count, players) = self.seat_counts(id);
         // getControllingPassenger is a player: one rides it (players sit first).
-        let pick_up = self.boat_players(id) == 0;
+        let pick_up = players == 0;
         // canAddPassenger, which startRiding asks after the checks below.
         let room = !self.boats[i].under_water();
         // The mobs near the two boxes: the teams are only worked out when something
@@ -630,9 +643,7 @@ impl Game<'_> {
             self.boats
                 .update(i, |b| b.velocity = b.velocity.subtract(v));
         }
-        let ridden = self.riding == Some(cart)
-            || self.guest_vehicles().contains(&cart)
-            || self.mobs.iter().any(|m| m.extra.mount == Some(cart));
+        let ridden = self.seat_counts(cart).0 != 0;
         if !ridden {
             self.carts
                 .update(c, |c| c.velocity = c.velocity.add_vector(v));
@@ -678,8 +689,9 @@ impl Game<'_> {
             let players = self.boat_players(id);
             // A server's client counts and seats the server's passenger list.
             let listed = self.listed_boat_passengers(i);
-            let retained_seats =
-                (!self.persist.off_level.is_empty()).then(|| self.seated_passengers(id));
+            let retained_seats = (!self.persist.off_level.is_empty()
+                || self.general_riders(id).next().is_some())
+            .then(|| self.seated_passengers(id));
             let count = match (listed.len(), retained_seats.as_ref()) {
                 (0, Some(seats)) => seats.len(),
                 (0, None) => players + mobs.len(),
@@ -766,13 +778,10 @@ impl Game<'_> {
         };
         if !self.persist.notified_vehicle_removals.remove(&id)
             && self
-                .with_destroying_vehicle(target, |game| {
-                    game.dismount_destroyed_vehicle_players(id);
-                    match target {
-                        Target::Boat(_) => game.dismount_killed_boat(id),
-                        Target::Cart(_) => game.dismount_killed_cart(id),
-                        _ => unreachable!(),
-                    }
+                .with_destroying_vehicle(target, |game| match target {
+                    Target::Boat(_) => game.dismount_killed_boat(id),
+                    Target::Cart(_) => game.dismount_killed_cart(id),
+                    _ => unreachable!(),
                 })
                 .is_none()
         {
@@ -806,56 +815,54 @@ impl Game<'_> {
         true
     }
 
-    /// `Entity.setRemoved` also attempts the player edges, using their own
-    /// server context and rechecking each after earlier callbacks.
-    pub(super) fn dismount_destroyed_vehicle_players(&mut self, vehicle: u32) {
-        let players: Vec<_> = self
-            .seated_passengers(vehicle)
-            .into_iter()
-            .filter_map(|(_, id, player)| player.then_some(id))
-            .collect();
-        let local_listed = self
-            .lan_acting_entity
-            .is_some_and(|id| players.contains(&id));
-        for id in players {
-            if self
-                .seated_passengers(vehicle)
-                .iter()
-                .any(|&(_, rider, player)| player && rider == id)
-                && let Some(rider) = self.entity(id)
-            {
-                self.entity_stop_riding(rider);
-            }
-        }
-        // A local player outside a server guest turn has no seated entity ID.
-        if !local_listed
-            && self.lan_acting.is_none()
-            && self.player.is_some()
-            && self.riding == Some(vehicle)
-        {
+    /// `Entity.setRemoved`: process the player at this place in the
+    /// snapshot, in their own context, if still aboard.
+    pub(super) fn dismount_destroyed_vehicle_players(&mut self, vehicle: u32, rider: u32) {
+        if self.riding == Some(vehicle) && self.lan_acting_entity.unwrap_or(0) == rider {
             self.stop_riding();
+        } else if let Some(entity) = self.entity(rider)
+            && let Some(target) = self.native_entity_target(entity)
+            && self.native_vehicle_id(target) == Some(vehicle)
+        {
+            self.entity_stop_riding(entity);
         }
     }
 
-    /// `Entity.setRemoved`: attempt each passenger once; a veto keeps the edge.
-    pub(super) fn dismount_destroyed_vehicle_mobs(&mut self, vehicle: u32, y: f64) {
-        for rider in self.mob_passenger_ids(vehicle) {
-            if self
-                .mob_object(rider)
-                .is_some_and(|mob| !mob.removed && mob.extra.mount == Some(vehicle))
-            {
-                self.dismount_cart_mob_at(rider, y);
-            }
+    /// `Entity.setRemoved`: recheck the mob edge even for an object
+    /// refused level residency. Boats and carts use the removed height.
+    pub(super) fn dismount_destroyed_vehicle_mobs(
+        &mut self,
+        vehicle: u32,
+        rider: u32,
+        y: Option<f64>,
+    ) {
+        if self.native_vehicle_id(super::commands::Target::Mob(rider)) != Some(vehicle) {
+            return;
+        }
+        if let Some(y) = y {
+            self.dismount_mob_from_removed_vehicle(rider, y);
+        } else {
+            self.dismount_mob(rider);
         }
     }
 
-    /// `ejectPassengers` for the mobs in boat `i`: each gets out where
-    /// `getDismountLocationForPassenger` puts it (beside the boat when it
-    /// broke: `LivingEntity.dismountVehicle`) and can't board for a while.
+    /// `ejectPassengers` for boat `i`. A destroyed boat uses `setRemoved`
+    /// instead, including its players and retained objects in passenger order.
     pub(super) fn eject_boat_mobs(&mut self, i: usize, broken: bool) {
         let b = &self.boats[i];
         let (id, y) = (b.id, b.position.y);
-        for rider in self.mob_passenger_ids(id) {
+        if broken {
+            self.dismount_removed_passengers(id, Some(y));
+            return;
+        }
+        for (_, rider, player) in self.seated_passengers(id).into_iter().rev() {
+            if player {
+                continue;
+            }
+            if self.mob_object(rider).is_none() {
+                self.stop_general_riding(rider, id);
+                continue;
+            }
             if self
                 .mob_object(rider)
                 .is_none_or(|m| m.removed || m.extra.mount != Some(id))
@@ -882,9 +889,7 @@ impl Game<'_> {
                     None,
                 )
             };
-            let (at, pose) = if broken {
-                removed()
-            } else if let Some(boat) = self.boats.iter().find(|b| b.id == id) {
+            let (at, pose) = if let Some(boat) = self.boats.iter().find(|b| b.id == id) {
                 self.boat_mob_dismount_full(boat, m)
             } else {
                 removed()
@@ -910,6 +915,12 @@ impl Game<'_> {
 mod tests {
     use super::*;
 
+    fn boat_indices(game: &Game<'_>, id: u32) -> Vec<usize> {
+        let mut slots = Vec::new();
+        game.boat_mobs(id, |slot| slots.push(slot));
+        slots
+    }
+
     #[test]
     #[ignore = "daily"]
     fn rejected_boat_passengers_fill_actual_capacity_without_becoming_resident() {
@@ -928,7 +939,8 @@ mod tests {
                     .off_level
                     .insert(id, super::super::persist::OffLevel::Mob(rider));
             }
-            assert!(game.boat_mobs(71).is_empty());
+            assert!(boat_indices(game, 71).is_empty());
+            assert!(game.mob_rides(71));
             // An ordinary oak boat has two seats; rejected passengers still own both.
             assert_eq!(game.boat_passengers(71), 2);
             assert!(!game.boat_has_room(0));
@@ -1057,7 +1069,10 @@ mod tests {
                 game.carts.push(cart);
             }
             game.boat_contacts(0);
-            assert!(game.mob_rides(1), "the sheep is picked up either way");
+            assert!(
+                !boat_indices(&game, 1).is_empty(),
+                "the sheep is picked up either way"
+            );
             game.boats[0].velocity.z
         });
         assert!(back[0] > 0.0, "cart first: pushed back south, {}", back[0]);
@@ -1133,8 +1148,12 @@ mod tests {
         for id in 1..=4 {
             game.mobs.push(Mob::new(id, pig.clone(), Vec3::ZERO, 0.0));
         }
-        let riders =
-            |game: &Game| [100, 101, 102].map(|id| (game.mob_rides(id), game.boat_mobs(id)));
+        let riders = |game: &Game| {
+            [100, 101, 102].map(|id| {
+                assert_eq!(game.boat_passengers(id) != 0, game.mob_rides(id));
+                (game.mob_rides(id), boat_indices(game, id))
+            })
+        };
         game.mobs[0].extra.mount = Some(100);
         game.vehicles_ticking(true);
         let none = (false, vec![]);
