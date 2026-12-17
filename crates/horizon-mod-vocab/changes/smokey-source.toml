@@ -1,0 +1,3 @@
+ids = ["hook:smokey_source"]
+why = "CampfireBlock.isSmokeyPos counts a lit campfire up to five blocks below a hive, so harvesting calms the bees. Simple Copper Pipes wraps isLitCampfire so a smoke-filled copper pipe counts too. The engine read lit campfires from block names and properties only; a mod block could not take part."
+migrate = "Additive. A block part answers smokey_source with Some(true) for its own blocks that should smoke a hive; with no listener nothing changes."

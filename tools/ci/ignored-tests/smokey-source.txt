@@ -1,0 +1,2 @@
+# A mod block smokes a beehive through a BlockPart (#24985).
+horizon-client game::native_hooks::smokey_source_tests::a_block_part_only_mod_makes_its_block_smoke_the_hive lib daily resources

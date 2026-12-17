@@ -410,9 +410,23 @@ pub fn smokey_with<'s>(
     has_tag: impl Fn(&str, &str) -> bool,
     boxes: impl Fn(i32, i32, i32) -> Vec<horizon_core::geometry::Aabb>,
 ) -> bool {
+    smokey_with_source(at, block_name, prop, has_tag, boxes, |_, _, _| false)
+}
+
+/// [`smokey_with`] where `source` also counts a block as a lit campfire (a content mod's
+/// `smokey_source` answer), as the wrapped `CampfireBlock.isLitCampfire` call does.
+pub fn smokey_with_source<'s>(
+    at: [i32; 3],
+    block_name: impl Fn(i32, i32, i32) -> &'s str,
+    prop: impl Fn(i32, i32, i32, &str) -> Option<&'s str>,
+    has_tag: impl Fn(&str, &str) -> bool,
+    boxes: impl Fn(i32, i32, i32) -> Vec<horizon_core::geometry::Aabb>,
+    source: impl Fn(i32, i32, i32) -> bool,
+) -> bool {
     let lit = |y: i32| {
-        has_tag("minecraft:campfires", block_name(at[0], y, at[2]))
-            && prop(at[0], y, at[2], "lit") == Some("true")
+        (has_tag("minecraft:campfires", block_name(at[0], y, at[2]))
+            && prop(at[0], y, at[2], "lit") == Some("true"))
+            || source(at[0], y, at[2])
     };
     for i in 1..=5 {
         let y = at[1] - i;
@@ -445,6 +459,51 @@ pub fn facing_step(facing: Option<&str>) -> [i32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mods_smokey_source_counts_as_a_lit_campfire_up_to_five_blocks_down() {
+        let at = [0, 70, 0];
+        let none = |_: i32, _: i32, _: i32| Vec::new();
+        for (source_y, want) in [(69, true), (65, true), (64, false), (71, false)] {
+            let got = smokey_with_source(
+                at,
+                |_, _, _| "minecraft:air",
+                |_, _, _, _| None,
+                |_, _| false,
+                none,
+                |_, y, _| y == source_y,
+            );
+            assert_eq!(got, want, "source at y {source_y}");
+        }
+        // No source and no campfire: not smokey; a plain smokey_with agrees.
+        assert!(!smokey_with(
+            at,
+            |_, _, _| "minecraft:air",
+            |_, _, _, _| None,
+            |_, _| false,
+            none
+        ));
+        // A solid block between the source and the hive stops the smoke, as for a campfire.
+        let wall = |_: i32, y: i32, _: i32| {
+            if y == 68 {
+                vec![horizon_core::geometry::Aabb::new(
+                    horizon_core::geometry::Vec3::new(0.0, 68.0, 0.0),
+                    horizon_core::geometry::Vec3::new(1.0, 69.0, 1.0),
+                )]
+            } else {
+                Vec::new()
+            }
+        };
+        let blocked = smokey_with_source(
+            at,
+            |_, _, _| "minecraft:air",
+            |_, _, _, _| None,
+            |_, _| false,
+            wall,
+            |_, y, _| y == 66,
+        );
+        assert!(!blocked);
+    }
 
     #[test]
     fn a_bee_with_nectar_as_any_number_stays_longer() {
