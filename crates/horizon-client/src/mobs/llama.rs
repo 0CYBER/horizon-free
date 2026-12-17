@@ -239,45 +239,21 @@ pub(super) fn carpet(m: &Mob) -> Option<&str> {
         .and_then(|i| i.strip_prefix("minecraft:"))
         .and_then(|i| i.strip_suffix("_carpet"))
 }
-/// `LlamaDecorLayer`: the carpet of an adult, else the trader's blanket.
-pub fn decor(m: &Mob) -> Option<(&'static str, std::borrow::Cow<'static, str>)> {
+/// `LlamaDecorLayer.submit`: a trader blanket for a baby or a missing body asset id.
+pub fn trader_decor(m: &Mob) -> Option<(&'static str, &'static str)> {
     let baby = m.is_baby();
     let model = if baby {
         "llama_baby#decor"
     } else {
         "llama#decor"
     };
-    if let Some(color) = carpet(m)
-        && !baby
-    {
-        let texture = match color {
-            "white" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/white"),
-            "orange" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/orange"),
-            "magenta" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/magenta"),
-            "light_blue" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/light_blue"),
-            "yellow" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/yellow"),
-            "lime" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/lime"),
-            "pink" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/pink"),
-            "gray" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/gray"),
-            "light_gray" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/light_gray"),
-            "cyan" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/cyan"),
-            "purple" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/purple"),
-            "blue" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/blue"),
-            "brown" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/brown"),
-            "green" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/green"),
-            "red" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/red"),
-            "black" => std::borrow::Cow::Borrowed("entity/equipment/llama_body/black"),
-            other => std::borrow::Cow::Owned(format!("entity/equipment/llama_body/{other}")),
-        };
-        return Some((model, texture));
-    }
     is_trader(m).then(|| {
         let texture = if baby {
             "entity/equipment/llama_body/trader_llama_baby"
         } else {
             "entity/equipment/llama_body/trader_llama"
         };
-        (model, std::borrow::Cow::Borrowed(texture))
+        (model, texture)
     })
 }
 #[cfg(test)]

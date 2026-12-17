@@ -48,8 +48,8 @@ IronGolemFlowerLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.
 ItemInHandLayer.submit	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::held_item_geometry	both hands through the item pipeline
 ItemInHandLayer.useBabyOffset	port	crates/horizon-client/src/mobs/render.rs::hand_base	baby hand offset
 LivingEntityEmissiveLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers	emissive layers drawn full bright; warden alpha is in warden::emissive_layers
-LlamaDecorLayer.submit	port	crates/horizon-client/src/mobs/llama.rs::decor	carpet, or the trader llama's blanket
-LlamaDecorLayer.renderEquipment	port	crates/horizon-client/src/mobs/llama.rs::decor	same decor model and texture
+LlamaDecorLayer.submit	port	crates/horizon-client/src/mobs/render.rs::layers_into	adult body equipment or the trader's blanket via llama::trader_decor
+LlamaDecorLayer.renderEquipment	port	crates/horizon-client/src/mobs/render.rs::body_equipment	llama_body asset layers on the decor model
 MushroomCowMushroomLayer.submitMushroomBlock	port	crates/horizon-client/src/game/mobs/mob_blocks.rs::Game::worn_block_geometry	mushrooms on an adult mooshroom
 PandaHoldsItemLayer.submit	port	crates/horizon-client/src/mobs/panda.rs::item_offset	item in the mouth of a sitting panda, with the eating bob
 ParrotOnShoulderLayer.submit	port	crates/horizon-client/src/mobs/render.rs::shoulder_parrot

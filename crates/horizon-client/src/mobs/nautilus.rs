@@ -652,20 +652,6 @@ pub fn model(m: &Mob) -> &'static str {
         _ => "nautilus#main",
     }
 }
-/// The `NAUTILUS_BODY` equipment texture of a nautilus armour item.
-pub fn armor_texture(item: &str) -> Option<std::borrow::Cow<'static, str>> {
-    let material = item
-        .strip_prefix("minecraft:")?
-        .strip_suffix("_nautilus_armor")?;
-    Some(match material {
-        "copper" => std::borrow::Cow::Borrowed("entity/equipment/nautilus_body/copper"),
-        "iron" => std::borrow::Cow::Borrowed("entity/equipment/nautilus_body/iron"),
-        "golden" => std::borrow::Cow::Borrowed("entity/equipment/nautilus_body/gold"),
-        "diamond" => std::borrow::Cow::Borrowed("entity/equipment/nautilus_body/diamond"),
-        "netherite" => std::borrow::Cow::Borrowed("entity/equipment/nautilus_body/netherite"),
-        other => std::borrow::Cow::Owned(format!("entity/equipment/nautilus_body/{other}")),
-    })
-}
 /// `NautilusModel.setupAnim` (and `ZombieNautilusCoralModel`'s corals,
 /// hidden under armour).
 pub fn anim(m: &Mob, s: &State, p: &mut Poses, animations: &HashMap<String, Animation>) {

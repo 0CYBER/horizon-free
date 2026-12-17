@@ -13,6 +13,7 @@ use horizon_client::{
     items::ItemStack,
     mobs::{Mob, Species, equine, llama, nautilus},
 };
+use horizon_core::random::RandomSource;
 
 /// Menu slot ids: the saddle, the body armour and the chest from 710.
 pub(super) const SADDLE: usize = 700;
@@ -77,6 +78,7 @@ impl MountMenu {
 struct Open {
     mob: u32,
     species: Species,
+    kind: String,
     columns: usize,
     saddle: Option<ItemStack>,
     armor: Option<ItemStack>,
@@ -90,16 +92,24 @@ struct Open {
 pub(super) fn can_wear_horse_armor(species: Species) -> bool {
     matches!(species, Species::Horse | Species::ZombieHorse)
 }
-/// Whether `item` fits the body slot of the species (`isEquippableInSlot`).
-fn body_armor_fits(species: Species, item: &str) -> bool {
-    if llama::is_llama(species) {
-        return item.ends_with("_carpet");
+/// Whether `stack` fits the body slot of a mount of `species` and entity type `kind`
+/// (`LivingEntity.canUseSlot(BODY)` and `LivingEntity.isEquippableInSlot(stack, BODY)`).
+pub(super) fn body_armor_fits_with(
+    species: Species,
+    kind: &str,
+    stack: &ItemStack,
+    items: &horizon_client::items::Items,
+    tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    builtin: Option<&horizon_protocol::registry::Builtin>,
+) -> bool {
+    if !shows_body(species) {
+        return false;
     }
-    // EntityTypeTags.CAN_WEAR_NAUTILUS_ARMOR: the nautilus armours.
-    if nautilus::is_nautilus(species) {
-        return item.ends_with("_nautilus_armor");
-    }
-    can_wear_horse_armor(species) && item.ends_with("_horse_armor")
+    let Some(eq) = horizon_client::item_sync::equippable(stack, items) else {
+        return false;
+    };
+    eq.slot == "body"
+        && horizon_client::item_sync::equippable_allows(stack, items, kind, tags, builtin)
 }
 
 impl Game<'_> {
@@ -128,6 +138,7 @@ impl Game<'_> {
         self.mount_menu.open = Some(Open {
             mob: m.id,
             species,
+            kind: m.kind.id.to_string(),
             columns: mount_columns(m),
             saddle: m.saddle_item(),
             armor: show_armor
@@ -142,12 +153,12 @@ impl Game<'_> {
     /// `ClientPacketListener.handleMountScreenOpen`: a server's horse
     /// inventory over mount `entity`, its slots to come in the menu's content.
     pub(super) fn open_remote_mount_menu(&mut self, entity: u32, columns: usize) -> bool {
-        let Some(species) = self
+        let Some((species, kind)) = self
             .mobs
             .iter()
             .find(|m| m.id == entity)
-            .map(Mob::species)
-            .filter(|s| has_mount_menu(*s))
+            .map(|m| (m.species(), m.kind.id.to_string()))
+            .filter(|(s, _)| has_mount_menu(*s))
         else {
             return false;
         };
@@ -163,6 +174,7 @@ impl Game<'_> {
         self.mount_menu.open = Some(Open {
             mob: entity,
             species,
+            kind,
             columns,
             saddle: None,
             armor: None,
@@ -429,6 +441,45 @@ impl Game<'_> {
             _ => &mut self.scratch_slot,
         }
     }
+    /// Whether `stack` fits the body slot of mount `species`/`kind`, reading
+    /// the stack's effective `minecraft:equippable` component.
+    pub(in crate::game) fn body_armor_fits(
+        &self,
+        species: Species,
+        kind: &str,
+        stack: &ItemStack,
+    ) -> bool {
+        let builtin = self
+            .remote
+            .as_ref()
+            .map(|r| &*r.builtin)
+            .or_else(|| self.lan.as_ref().map(|lan| &lan.hub.sync_data().builtin));
+        let tags = &world_stations!(self).enchantments.entity_tags;
+        body_armor_fits_with(species, kind, stack, self.res.items(), tags, builtin)
+    }
+    /// `LivingEntity.onEquipItem` for body equipment put on by hand.
+    pub(in crate::game) fn equip_mount_body(&mut self, index: usize, mut stack: ItemStack) {
+        stack.count = 1;
+        let sound = horizon_client::item_sync::equip_sound(&stack, self.res.items())
+            .unwrap_or_else(|| "minecraft:item.armor.equip_generic".into());
+        let sound = self.mod_equip_sound(&stack, "body", Some(sound));
+        let m = &mut self.mobs[index];
+        m.extra.set_body_stack(Some(stack));
+        horizon_client::mobs::finalize::guarantee_equipped_drop(m, horizon_items::equipment::BODY);
+        let id = m.id;
+        let feet = [m.position.x, m.position.y, m.position.z];
+        if !m.silent
+            && let Some(sound) = sound
+        {
+            self.audio
+                .play_seeded(&sound, Some(feet), 1.0, 1.0, m.random.next_long(), None);
+        }
+        self.consume_held_for_transfer();
+        self.mob_equip_event(id, feet, true);
+        self.world
+            .modified
+            .insert((feet[0].floor() as i32 >> 4, feet[2].floor() as i32 >> 4));
+    }
     /// `ArmorSlot.mayPlace` and the stack limits of the mount's slots.
     pub(super) fn mount_slot_rules(&self, slot: usize, stack: &ItemStack) -> (bool, u32) {
         let Some(open) = self.mount_menu.open.as_ref() else {
@@ -436,7 +487,7 @@ impl Game<'_> {
         };
         match slot {
             SADDLE => (&*stack.item == "minecraft:saddle", 1),
-            ARMOR => (body_armor_fits(open.species, &stack.item), 1),
+            ARMOR => (self.body_armor_fits(open.species, &open.kind, stack), 1),
             _ => (true, 64),
         }
     }
@@ -690,6 +741,85 @@ mod reach_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_client::items::{ItemInfo, Items};
+    use horizon_core::nbt::Tag;
+    use std::collections::{HashMap, HashSet};
+
+    fn test_items() -> Items {
+        let mut items = Items::for_tests(Default::default());
+        let map = std::sync::Arc::make_mut(&mut items.items);
+        let mut add = |id: &str, slot: &str, allowed: &[&str]| {
+            map.insert(
+                id.into(),
+                ItemInfo {
+                    equip_slot: Some(slot.into()),
+                    equip_allowed: Some(allowed.iter().map(|s| (*s).into()).collect()),
+                    ..ItemInfo::default()
+                },
+            );
+        };
+        add(
+            "minecraft:iron_horse_armor",
+            "body",
+            &["minecraft:horse", "minecraft:zombie_horse"],
+        );
+        add(
+            "minecraft:diamond_horse_armor",
+            "body",
+            &["minecraft:horse", "minecraft:zombie_horse"],
+        );
+        add(
+            "minecraft:red_carpet",
+            "body",
+            &["minecraft:llama", "minecraft:trader_llama"],
+        );
+        add(
+            "minecraft:copper_nautilus_armor",
+            "body",
+            &["minecraft:nautilus", "minecraft:zombie_nautilus"],
+        );
+        map.insert(
+            "minecraft:iron_chestplate".into(),
+            ItemInfo {
+                equip_slot: Some("chest".into()),
+                ..ItemInfo::default()
+            },
+        );
+        items
+    }
+
+    fn test_tags() -> HashMap<String, HashSet<String>> {
+        HashMap::from([
+            (
+                "minecraft:can_wear_horse_armor".into(),
+                HashSet::from(["minecraft:horse".into(), "minecraft:zombie_horse".into()]),
+            ),
+            (
+                "minecraft:can_wear_nautilus_armor".into(),
+                HashSet::from([
+                    "minecraft:nautilus".into(),
+                    "minecraft:zombie_nautilus".into(),
+                ]),
+            ),
+        ])
+    }
+
+    fn with_equippable(item: &str, fields: Vec<(&str, Tag)>) -> ItemStack {
+        let mut stack = ItemStack::new(item, 1);
+        stack
+            .data_mut()
+            .set_other("minecraft:equippable", Some(Tag::compound(fields)));
+        stack
+    }
+
+    fn without_equippable(item: &str) -> ItemStack {
+        let mut stack = ItemStack::new(item, 1);
+        stack.data_mut().set_other(
+            "!minecraft:equippable",
+            Some(Tag::Compound(Default::default())),
+        );
+        stack
+    }
 
     #[test]
     fn a_remote_mount_packet_keeps_its_supplied_columns() {
@@ -707,35 +837,318 @@ mod tests {
         assert_eq!(remote_mount_columns(i32::MAX), MAX_MOUNT_COLUMNS);
     }
 
+    /// `VanillaCommandExecOracle.writeMountControlReference`: the same three
+    /// stacks as a guest's delimited patches, in horse, llama, nautilus order.
+    #[test]
+    fn mount_body_wire_restrictions_and_removal() {
+        use horizon_protocol::item::{Stack, WirePatch, component::EQUIPPABLE};
+        use horizon_protocol::registry::{Builtin, Dynamic, Ids};
+
+        let mut builtin = Builtin::default();
+        let mut components = vec![String::new(); EQUIPPABLE as usize + 1];
+        components[EQUIPPABLE as usize] = "minecraft:equippable".into();
+        builtin.registries.insert(
+            "minecraft:data_component_type".into(),
+            Ids::from_names(components),
+        );
+        builtin.registries.insert(
+            "minecraft:item".into(),
+            Ids::from_names(vec![
+                "minecraft:stick".into(),
+                "minecraft:iron_horse_armor".into(),
+            ]),
+        );
+        builtin.registries.insert(
+            "minecraft:entity_type".into(),
+            Ids::from_names(vec!["minecraft:horse".into()]),
+        );
+        builtin.registries.insert(
+            "minecraft:sound_event".into(),
+            Ids::from_names(vec!["custom:equip".into()]),
+        );
+        let decode = |item, patch: Vec<u8>| {
+            let mut raw = Stack::new(item, 1);
+            (raw.added, raw.removed) = WirePatch::decode(&patch).unwrap();
+            raw.wire = WirePatch(Some(patch.into()));
+            horizon_client::item_sync::from_network(&raw, &builtin, &Dynamic::default())
+        };
+        let stick = |holders: &[u8]| {
+            // Body, sound holder 0, no asset or overlay, present holder set.
+            let mut value = vec![6, 1, 0, 0, 1];
+            value.extend_from_slice(holders);
+            value.extend_from_slice(&[1, 1, 1, 1, 0, 1]);
+            let mut patch = vec![1, 0, EQUIPPABLE as u8, value.len() as u8];
+            patch.extend(value);
+            decode(0, patch)
+        };
+        let restricted = stick(&[2, 0]);
+        let nobody = stick(&[1]);
+        let stripped = decode(1, vec![0, 1, EQUIPPABLE as u8]);
+        let items = test_items();
+        let tags = test_tags();
+        assert_eq!(
+            horizon_client::item_sync::equip_sound(&restricted, &items).as_deref(),
+            Some("custom:equip")
+        );
+        assert!(horizon_client::item_sync::equip_on_interact(
+            &restricted,
+            &items
+        ));
+        assert!(!horizon_client::item_sync::equip_on_interact(
+            &stripped, &items
+        ));
+        let mut actual = Vec::new();
+        for stack in [&restricted, &nobody, &stripped] {
+            for (species, kind) in [
+                (Species::Horse, "minecraft:horse"),
+                (Species::Llama, "minecraft:llama"),
+                (Species::Nautilus, "minecraft:nautilus"),
+            ] {
+                let fits =
+                    body_armor_fits_with(species, kind, stack, &items, &tags, Some(&builtin));
+                // The shared LAN menu reads the saved component rather than the wire.
+                assert_eq!(
+                    fits,
+                    horizon_client::mobs::equip::equippable_in_slot(
+                        &items, &tags, stack, "body", kind
+                    )
+                );
+                actual.push(fits);
+            }
+        }
+        assert_eq!(
+            actual,
+            [true, false, false, false, false, false, false, false, false]
+        );
+        if let Some(path) = std::env::var_os("HORIZON_MOUNT_BODY_REFERENCE") {
+            let expected: Vec<bool> =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
+
     #[test]
     fn only_horses_wear_horse_armour() {
-        assert!(body_armor_fits(
+        let items = test_items();
+        let tags = test_tags();
+        let iron = ItemStack::new("minecraft:iron_horse_armor", 1);
+        let diamond = ItemStack::new("minecraft:diamond_horse_armor", 1);
+        let chest = ItemStack::new("minecraft:iron_chestplate", 1);
+        assert!(body_armor_fits_with(
             Species::Horse,
-            "minecraft:iron_horse_armor"
+            "minecraft:horse",
+            &iron,
+            &items,
+            &tags,
+            None,
         ));
-        assert!(body_armor_fits(
+        assert!(body_armor_fits_with(
             Species::ZombieHorse,
-            "minecraft:diamond_horse_armor"
+            "minecraft:zombie_horse",
+            &diamond,
+            &items,
+            &tags,
+            None,
         ));
-        assert!(!body_armor_fits(
+        assert!(!body_armor_fits_with(
             Species::Donkey,
-            "minecraft:iron_horse_armor"
+            "minecraft:donkey",
+            &iron,
+            &items,
+            &tags,
+            None,
         ));
-        assert!(!body_armor_fits(
+        assert!(!body_armor_fits_with(
             Species::Horse,
-            "minecraft:iron_chestplate"
+            "minecraft:horse",
+            &chest,
+            &items,
+            &tags,
+            None,
         ));
     }
 
     #[test]
     fn llamas_wear_carpets_and_no_saddle() {
-        assert!(body_armor_fits(Species::Llama, "minecraft:red_carpet"));
-        assert!(!body_armor_fits(
+        let items = test_items();
+        let tags = test_tags();
+        let carpet = ItemStack::new("minecraft:red_carpet", 1);
+        let horse_armor = ItemStack::new("minecraft:iron_horse_armor", 1);
+        assert!(body_armor_fits_with(
             Species::Llama,
-            "minecraft:iron_horse_armor"
+            "minecraft:llama",
+            &carpet,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Llama,
+            "minecraft:llama",
+            &horse_armor,
+            &items,
+            &tags,
+            None,
         ));
         assert!(shows_body(Species::TraderLlama));
         assert!(!shows_saddle(Species::Llama));
         assert!(shows_saddle(Species::Donkey) && !shows_body(Species::Donkey));
+    }
+
+    #[test]
+    fn custom_equippable_body_component_and_removal_decide_mount_body_armor() {
+        let items = test_items();
+        let tags = test_tags();
+
+        // Custom-named stacks with a body equippable component fit their allowed mounts.
+        let custom_horse = with_equippable(
+            "mymod:custom_barding",
+            vec![
+                ("slot", Tag::String("body".into())),
+                (
+                    "allowed_entities",
+                    Tag::String("#minecraft:can_wear_horse_armor".into()),
+                ),
+            ],
+        );
+        assert!(body_armor_fits_with(
+            Species::Horse,
+            "minecraft:horse",
+            &custom_horse,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Llama,
+            "minecraft:llama",
+            &custom_horse,
+            &items,
+            &tags,
+            None,
+        ));
+
+        let custom_llama = with_equippable(
+            "mymod:fancy_blanket",
+            vec![
+                ("slot", Tag::String("body".into())),
+                ("allowed_entities", Tag::String("minecraft:llama".into())),
+            ],
+        );
+        assert!(body_armor_fits_with(
+            Species::Llama,
+            "minecraft:llama",
+            &custom_llama,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Nautilus,
+            "minecraft:nautilus",
+            &custom_llama,
+            &items,
+            &tags,
+            None,
+        ));
+
+        let custom_nautilus = with_equippable(
+            "mymod:coral_shell",
+            vec![
+                ("slot", Tag::String("body".into())),
+                (
+                    "allowed_entities",
+                    Tag::String("#minecraft:can_wear_nautilus_armor".into()),
+                ),
+            ],
+        );
+        assert!(body_armor_fits_with(
+            Species::Nautilus,
+            "minecraft:nautilus",
+            &custom_nautilus,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(body_armor_fits_with(
+            Species::ZombieNautilus,
+            "minecraft:zombie_nautilus",
+            &custom_nautilus,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Horse,
+            "minecraft:horse",
+            &custom_nautilus,
+            &items,
+            &tags,
+            None,
+        ));
+
+        // Omitted allowed_entities fits mounts that have a body slot, still not donkeys.
+        let any_body = with_equippable(
+            "minecraft:stick",
+            vec![("slot", Tag::String("body".into()))],
+        );
+        assert!(body_armor_fits_with(
+            Species::Horse,
+            "minecraft:horse",
+            &any_body,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(body_armor_fits_with(
+            Species::Llama,
+            "minecraft:llama",
+            &any_body,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(body_armor_fits_with(
+            Species::Nautilus,
+            "minecraft:nautilus",
+            &any_body,
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Donkey,
+            "minecraft:donkey",
+            &any_body,
+            &items,
+            &tags,
+            None,
+        ));
+
+        // Vanilla-named stacks with `!minecraft:equippable` removed are refused.
+        assert!(!body_armor_fits_with(
+            Species::Horse,
+            "minecraft:horse",
+            &without_equippable("minecraft:iron_horse_armor"),
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Llama,
+            "minecraft:llama",
+            &without_equippable("minecraft:red_carpet"),
+            &items,
+            &tags,
+            None,
+        ));
+        assert!(!body_armor_fits_with(
+            Species::Nautilus,
+            "minecraft:nautilus",
+            &without_equippable("minecraft:copper_nautilus_armor"),
+            &items,
+            &tags,
+            None,
+        ));
     }
 }

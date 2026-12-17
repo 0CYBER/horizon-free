@@ -143,14 +143,14 @@ impl Game<'_> {
                 self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);
                 return true;
             }
-            if item.ends_with("_nautilus_armor") && tame && m.extra.body_id().is_none() {
-                m.extra
-                    .set_body_stack(held.map(|s| ItemStack { count: 1, ..s }));
-                self.nautilus_sound(index, "item.armor.equip_nautilus");
-                self.consume_held_for_transfer();
-                let id = self.mobs[index].id;
-                let pos = self.mobs[index].position;
-                self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);
+            let m = &self.mobs[index];
+            if tame
+                && m.extra.body_id().is_none()
+                && let Some(stack) = held
+                && horizon_client::item_sync::equip_on_interact(&stack, self.res.items())
+                && self.body_armor_fits(m.species(), &m.kind.id, &stack)
+            {
+                self.equip_mount_body(index, stack);
                 return true;
             }
         }

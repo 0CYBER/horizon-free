@@ -229,6 +229,8 @@ impl ArmorStandAssets {
                     "wings",
                     "wolf_body",
                     "horse_body",
+                    "llama_body",
+                    "nautilus_body",
                 ] {
                     // Every layer of the kind: leather's overlay is layer 1.
                     let layers: Vec<(String, Option<u32>)> = v["layers"][kind]
@@ -311,12 +313,21 @@ pub(super) fn worn_equipment_layers<'a>(
     let body_kind = match m.species() {
         Species::Wolf => Some("wolf_body"),
         Species::Horse | Species::ZombieHorse | Species::SkeletonHorse => Some("horse_body"),
+        Species::Llama | Species::TraderLlama => Some("llama_body"),
+        Species::Nautilus | Species::ZombieNautilus => Some("nautilus_body"),
         _ => None,
     };
     let body = body_kind.and_then(|kind| {
         let stack = m.extra.slot_stack(BODY)?;
         let asset = horizon_client::item_sync::equippable(stack, items)?.asset_id?;
-        assets.equipment.get(&asset)?.get(kind).map(Vec::as_slice)
+        // LlamaDecorLayer chooses the asset before looking up its layers.
+        Some(
+            assets
+                .equipment
+                .get(&asset)
+                .and_then(|layers| layers.get(kind))
+                .map_or(&[][..], Vec::as_slice),
+        )
     });
     let armor = ARMOR.map(|slot| {
         // The effective stack: spawned equipment (`equip_stack`) keeps the
@@ -3510,7 +3521,7 @@ mod worn_equipment_tests {
     /// The equipment table the tests resolve against, built here: two assets
     /// with the same layers under different names, iron's three layer types
     /// and leather's dyeable pair.
-    fn assets() -> ArmorStandAssets {
+    pub(super) fn assets() -> ArmorStandAssets {
         use horizon_assets::resource_source::Resource;
         let json = |layers: &str| Resource::bytes(format!(r#"{{"layers":{layers}}}"#).into_bytes());
         ArmorStandAssets::load(
@@ -3564,6 +3575,17 @@ mod worn_equipment_tests {
                                  "dyeable":{}}]}"#,
                         ),
                     ),
+                    (
+                        "assets/minecraft/equipment/red_carpet.json".into(),
+                        json(r#"{"llama_body":[{"texture":"minecraft:red"}]}"#),
+                    ),
+                    (
+                        "assets/minecraft/equipment/gold.json".into(),
+                        json(
+                            r#"{"horse_body":[{"texture":"minecraft:gold"}],
+                                "nautilus_body":[{"texture":"minecraft:gold"}]}"#,
+                        ),
+                    ),
                 ]),
             ),
             None,
@@ -3571,7 +3593,7 @@ mod worn_equipment_tests {
     }
     /// A husk built here, without the prepared resources a test machine may not have:
     /// its own model, and the baby one the renderer picks while it is a baby.
-    fn husk() -> Mob {
+    pub(super) fn husk() -> Mob {
         let model = Arc::new(Part {
             name: "root".into(),
             pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -3628,7 +3650,7 @@ mod worn_equipment_tests {
     }
     /// A stack wearing `asset` in `slot` when it has one (`None`: the component
     /// names the slot but no asset, as `carved_pumpkin`'s does).
-    fn worn(item: &str, slot: &str, asset: Option<&str>) -> ItemStack {
+    pub(super) fn worn(item: &str, slot: &str, asset: Option<&str>) -> ItemStack {
         let mut stack = ItemStack::new(item, 1);
         let mut fields = vec![("slot", Tag::String(slot.into()))];
         if let Some(asset) = asset {
@@ -3798,74 +3820,11 @@ mod worn_equipment_tests {
             "entity/equipment/humanoid_leggings/iron"
         );
     }
-    /// `WolfArmorLayer` and `SimpleEquipmentLayer(HORSE_BODY)` draw every layer of
-    /// the body stack's asset (`EquipmentLayerRenderer.renderLayers`): wolf armour's
-    /// dyeable overlay has no colour when undyed, so only a dyed stack draws it, in
-    /// the dye's colour; leather horse armour's base takes the dye over its brown,
-    /// and its overlay is drawn untinted over it.
-    #[test]
-    fn body_armour_draws_its_assets_layers_in_the_dye_colour() {
-        let assets = assets();
-        let items = Items::for_tests(Default::default());
-        let body = |m: &Mob| -> Vec<(String, u32)> {
-            let worn = worn_equipment_layers(m, &items, &assets);
-            horizon_client::mobs::render::layers(m, 0.0, &worn)
-                .into_iter()
-                .filter(|l| l.worn == Some(mod_api::EquipmentRenderSlot::Body))
-                .map(|l| (l.texture.to_string(), l.color))
-                .collect()
-        };
-        let of = |species: Species, stack: ItemStack| {
-            let mut m = husk();
-            Arc::make_mut(&mut m.kind).species = species;
-            m.extra.tame = true;
-            m.extra.set_body_stack(Some(stack));
-            m
-        };
-        let scute = "entity/equipment/wolf_body/armadillo_scute";
-        let armour = worn(
-            "minecraft:wolf_armor",
-            "body",
-            Some("minecraft:armadillo_scute"),
-        );
-        let mut wolf = of(Species::Wolf, armour.clone());
-        assert_eq!(body(&wolf), [(scute.to_owned(), 0xFFFF_FFFF)]);
-        let mut red = armour;
-        red.data_mut().dyed_color = Some(0xFF_0000);
-        wolf.extra.set_body_stack(Some(red));
-        assert_eq!(
-            body(&wolf),
-            [
-                (scute.to_owned(), 0xFFFF_FFFF),
-                (format!("{scute}_overlay"), 0xFF00_00FF),
-            ]
-        );
-        let leather = "entity/equipment/horse_body/leather";
-        let armour = worn(
-            "minecraft:leather_horse_armor",
-            "body",
-            Some("minecraft:leather"),
-        );
-        let mut horse = of(Species::Horse, armour.clone());
-        assert_eq!(
-            body(&horse),
-            [
-                (leather.to_owned(), 0xFF40_65A0),
-                (format!("{leather}_overlay"), 0xFFFF_FFFF),
-            ]
-        );
-        let mut blue = armour;
-        blue.data_mut().dyed_color = Some(0x00_00FF);
-        horse.extra.set_body_stack(Some(blue));
-        assert_eq!(
-            body(&horse),
-            [
-                (leather.to_owned(), 0xFFFF_0000),
-                (format!("{leather}_overlay"), 0xFFFF_FFFF),
-            ]
-        );
-    }
 }
+
+#[cfg(test)]
+#[path = "armor_stands/mount_body_armor_tests.rs"]
+mod mount_body_armor_tests;
 
 #[cfg(test)]
 mod pumpkin_equippable_use_tests {

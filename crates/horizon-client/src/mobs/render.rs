@@ -1000,15 +1000,13 @@ fn layers_into(m: &Mob, age: f32, worn: &WornArmor, v: &mut Vec<Layer>) {
             });
             push(v, "breeze#eyes", "entity/breeze/breeze_eyes", white, true);
         }
-        // LlamaDecorLayer: the carpet, or the trader's blanket.
+        // LlamaDecorLayer: the body stack's `llama_body` layers on an adult,
+        // else the trader's blanket.
         S::Llama | S::TraderLlama => {
-            if let Some((model, texture)) = super::llama::decor(m) {
-                // The carpet is worn in the body slot; the trader's own blanket is not.
-                if super::llama::carpet(m).is_some() && !m.is_baby() {
-                    push_body(v, model, texture, white);
-                } else {
-                    push(v, model, texture, white, false);
-                }
+            if !m.is_baby() && worn.body.is_some() {
+                body_equipment(m, worn, "llama#decor", v);
+            } else if let Some((model, texture)) = super::llama::trader_decor(m) {
+                push(v, model, texture, white, false);
             }
         }
         // HorseMarkingLayer, the saddle and the horse armour.
@@ -1077,9 +1075,7 @@ fn layers_into(m: &Mob, age: f32, worn: &WornArmor, v: &mut Vec<Layer>) {
         }
         // NautilusRenderer: the armour and saddle SimpleEquipmentLayers.
         S::Nautilus | S::ZombieNautilus if !m.is_baby() => {
-            if let Some(texture) = m.extra.body_id().and_then(super::nautilus::armor_texture) {
-                push_body(v, "nautilus_armor#main", texture, white);
-            }
+            body_equipment(m, worn, "nautilus_armor#main", v);
             if m.extra.saddled() {
                 push(
                     v,
@@ -1315,8 +1311,7 @@ pub struct WornArmor<'a> {
     /// Per slot (`equipment::ARMOR`'s order: head, chest, legs, feet) the
     /// asset's layers in vanilla's layer type for that mob, and its trim.
     pub armor: [Option<WornPiece<'a>>; 4],
-    /// The body slot's asset layers in the mob's body layer type
-    /// (`wolf_body`, `horse_body`), when the mob draws one.
+    /// Body asset layers (`wolf_body`, `horse_body`, `llama_body`, `nautilus_body`).
     pub body: Option<&'a EquipmentLayers>,
 }
 /// One armour slot of [`WornArmor`].
@@ -6610,17 +6605,21 @@ mod texture_table_tests {
             }
         }
         llama.extra.age = 0;
-        for color in DYE_COLORS.iter().copied().chain(["custom"]) {
-            llama
-                .extra
-                .set_body(Some(format!("minecraft:{color}_carpet").into()));
-            let decor = crate::mobs::llama::decor(&llama).expect("carpet decor");
-            let expected = format!("entity/equipment/llama_body/{color}");
-            assert_eq!(decor.0, "llama#decor");
-            assert_eq!(decor.1.as_ref(), expected.as_str());
-        }
+        let carpet_layers = vec![("entity/equipment/llama_body/red".to_owned(), None)];
+        let worn_carpet = super::WornArmor {
+            body: Some(&carpet_layers),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::layers(&llama, 0.0, &worn_carpet)
+                .iter()
+                .map(|l| (l.model.as_ref(), l.texture.as_ref()))
+                .collect::<Vec<_>>(),
+            [("llama#decor", "entity/equipment/llama_body/red")]
+        );
         llama.extra.age = -24_000;
-        assert!(crate::mobs::llama::decor(&llama).is_none());
+        assert!(super::layers(&llama, 0.0, &worn_carpet).is_empty());
+        assert!(crate::mobs::llama::trader_decor(&llama).is_none());
         let mut trader = mob_of_species(Species::TraderLlama);
         for (baby, model, tex) in [
             (
@@ -6635,9 +6634,9 @@ mod texture_table_tests {
             ),
         ] {
             trader.extra.age = if baby { -24_000 } else { 0 };
-            let decor = crate::mobs::llama::decor(&trader).expect("trader decor");
+            let decor = crate::mobs::llama::trader_decor(&trader).expect("trader decor");
             assert_eq!(decor.0, model);
-            assert_eq!(decor.1.as_ref(), tex);
+            assert_eq!(decor.1, tex);
         }
 
         // Panda adult & baby genes.
@@ -6722,19 +6721,19 @@ mod texture_table_tests {
             zombie_nautilus.extra.variant = variant;
             assert_eq!(crate::mobs::nautilus::texture(&zombie_nautilus), expected);
         }
-        for (material, tex_name) in [
-            ("copper", "copper"),
-            ("iron", "iron"),
-            ("golden", "gold"),
-            ("diamond", "diamond"),
-            ("netherite", "netherite"),
-            ("custom", "custom"),
-        ] {
-            let item = format!("minecraft:{material}_nautilus_armor");
-            let tex = crate::mobs::nautilus::armor_texture(&item).expect("nautilus armor");
-            let expected = format!("entity/equipment/nautilus_body/{tex_name}");
-            assert_eq!(tex.as_ref(), expected.as_str());
-        }
-        assert!(crate::mobs::nautilus::armor_texture("minecraft:iron_horse_armor").is_none());
+        nautilus.extra.age = 0;
+        let shell_layers = vec![("entity/equipment/nautilus_body/gold".to_owned(), None)];
+        let worn_shell = super::WornArmor {
+            body: Some(&shell_layers),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::layers(&nautilus, 0.0, &worn_shell)
+                .iter()
+                .map(|l| (l.model.as_ref(), l.texture.as_ref()))
+                .collect::<Vec<_>>(),
+            [("nautilus_armor#main", "entity/equipment/nautilus_body/gold")]
+        );
+        assert!(super::layers(&nautilus, 0.0, &super::WornArmor::default()).is_empty());
     }
 }

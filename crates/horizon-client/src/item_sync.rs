@@ -321,12 +321,29 @@ pub fn equip_sound(stack: &ItemStack, items: &crate::items::Items) -> Option<Str
         return None;
     }
     if let Some(tag) = data.and_then(|d| d.other("minecraft:equippable")) {
-        return match tag.get("equip_sound") {
-            Some(Tag::String(sound)) => Some(sound.to_string_lossy()),
+        let sound = tag.get("equip_sound")?;
+        return match sound.get("sound_id").unwrap_or(sound) {
+            Tag::String(id) => Some(id.to_string_lossy()),
             _ => None,
         };
     }
     items.get(&stack.item).and_then(|i| i.equip_sound.clone())
+}
+
+/// `ItemStack.interactLivingEntity`: a replacement component defaults to false.
+pub fn equip_on_interact(stack: &ItemStack, items: &crate::items::Items) -> bool {
+    if let Some(data) = stack.data() {
+        if data.other("!minecraft:equippable").is_some() {
+            return false;
+        }
+        if let Some(tag) = data.other("minecraft:equippable") {
+            return tag
+                .get("equip_on_interact")
+                .and_then(crate::item_data::component_bool)
+                .unwrap_or(false);
+        }
+    }
+    items.get(&stack.item).is_some_and(|i| i.equip_on_interact)
 }
 
 /// `Equippable.damageOnHurt`: a present component's field (default true),
@@ -735,6 +752,12 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
                 };
                 state
             }
+            Component::Raw(bytes) if *kind == component::EQUIPPABLE => {
+                let Some(tag) = equippable_tag(bytes, builtin) else {
+                    continue;
+                };
+                tag
+            }
             Component::Raw(bytes) if *kind == component::CONSUMABLE => {
                 let Some(tag) = consumable_tag(bytes, builtin) else {
                     continue;
@@ -977,6 +1000,7 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
                 component::DEATH_PROTECTION
                     | component::BUNDLE_CONTENTS
                     | component::TOOLTIP_STYLE
+                    | component::EQUIPPABLE
                     | component::TOOL
             ) && let Some(name) = name(*id)
             {
@@ -1475,6 +1499,39 @@ fn holder_set_tag(r: &mut Reader, registry: &str, builtin: &Builtin) -> Option<T
             })
         }
     }
+}
+
+/// `Equippable.STREAM_CODEC` to `Equippable.CODEC`. Resolve holders while
+/// the decoding registry is available, including for a guest's menu clicks.
+fn equippable_tag(bytes: &[u8], builtin: &Builtin) -> Option<Tag> {
+    let mut r = Reader::new(bytes);
+    let slot = equipment_slot_name(r.varint().ok()?)?;
+    let mut fields = vec![
+        ("slot", Tag::String(slot.into())),
+        ("equip_sound", sound_tag(&mut r, builtin)?),
+    ];
+    for key in ["asset_id", "camera_overlay"] {
+        if r.bool().ok()? {
+            fields.push((key, Tag::String(r.string(32767).ok()?.as_str().into())));
+        }
+    }
+    if r.bool().ok()? {
+        fields.push((
+            "allowed_entities",
+            holder_set_tag(&mut r, "minecraft:entity_type", builtin)?,
+        ));
+    }
+    for key in [
+        "dispensable",
+        "swappable",
+        "damage_on_hurt",
+        "equip_on_interact",
+        "can_be_sheared",
+    ] {
+        fields.push((key, Tag::Byte(i8::from(r.bool().ok()?))));
+    }
+    fields.push(("shearing_sound", sound_tag(&mut r, builtin)?));
+    Some(Tag::compound(fields))
 }
 
 /// `SoundEvent.STREAM_CODEC` as `SoundEvent.CODEC` saves it: the event's name,

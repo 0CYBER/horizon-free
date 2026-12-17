@@ -239,6 +239,7 @@ horizon_client::game::resource_load::GameplayTables::behaviour_json  kind=field 
 horizon_client::game::resource_load::GameplayTables::gameplay_projection  kind=field  #21237
 horizon_client::game::mob_gear::MAX_COST_SPAN  #21724
 horizon_client::game::mob_gear::MIN_COST  #21724
+horizon_client::game::mount_menu::body_armor_fits  #23117
 horizon_client::game::functions::datapack_names  kind=fn  #20846
 horizon_client_lib::menu::Menu::damageable  kind=method  #21886
 horizon_client::game::pad::hardware::PadRouter::connected  kind=method  cfg=not (feature = "controllers")  #21896
