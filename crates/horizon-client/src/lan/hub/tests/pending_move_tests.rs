@@ -96,6 +96,66 @@ fn look(hub: &Hub) -> [f32; 2] {
 }
 
 #[test]
+fn a_missing_displacement_echo_resynchronizes_instead_of_reapplying_the_move() {
+    let mut hub = standing(false, vec![at(1.0)]);
+    hub.guests.update(0, |g| {
+        g.record_player_displacement(1, 10, g.position, [1.0, 64.0, 0.0], true);
+    });
+    hub.ticks = 31;
+    drain(&mut hub);
+    assert_eq!(hub.guests[0].position, [1.0, 64.0, 0.0]);
+    assert!(hub.guests[0].awaiting_teleport.is_some());
+}
+
+#[test]
+fn recheck_displaced_report_refusal_keeps_last_reported_at_guest_position() {
+    use super::ground_claim_tests::air_only;
+    use horizon_core::geometry::{Aabb, Vec3};
+    use horizon_world::{
+        block_collision::BlockCollisionRegistry, collision::CachedCollisionRegistry,
+        registry::BlockStateId,
+    };
+    use std::sync::Arc;
+
+    let (registry, table) = air_only();
+    let cached = CachedCollisionRegistry::from_nbt(&table, &registry).unwrap();
+    let collision = BlockCollisionRegistry::new(Arc::new(cached)).unwrap();
+    let world = World::new(BlockStateId(0), 0);
+    let border = crate::worldborder::WorldBorder::default();
+
+    let mut hub = standing(true, vec![at(0.5)]);
+    let conn = hub.guests[0].conn;
+    assert_eq!(moves(&drain(&mut hub)), [conn]);
+
+    hub.guests.update(0, |g| {
+        g.record_player_displacement(1, 10, g.position, [2.0, 64.0, 0.0], true);
+    });
+    // Place a solid obstacle across the translated walk remainder [2.0 -> 2.5].
+    hub.entity_colliders.push(Aabb::new(
+        Vec3::new(2.3, 64.0, -1.0),
+        Vec3::new(3.3, 66.0, 1.0),
+    ));
+    hub.recheck_displaced_report(conn, &world, &collision, border.geometry());
+
+    let pending = hub.guests[0].pending_move.as_ref().unwrap();
+    assert_eq!(pending.report.to, [2.0, 64.0, 0.0]);
+    assert_eq!(hub.guests[0].last_reported.0, [2.0, 64.0, 0.0]);
+
+    hub.resolve_move(conn, true);
+    assert_eq!(hub.guests[0].position, [2.0, 64.0, 0.0]);
+    assert_eq!(hub.guests[0].last_reported.0, [2.0, 64.0, 0.0]);
+
+    // After acknowledging the displacement, a stationary report at the true position
+    // must not be held as a change against a stale baseline.
+    let ack = 1u64.to_be_bytes();
+    hub.guests.update(0, |g| {
+        g.acknowledge_player_displacement(&ack);
+        g.inbox.push_back(InboxItem::uncredited(at(2.0)));
+    });
+    assert!(moves(&drain(&mut hub)).is_empty());
+}
+
+#[test]
 fn loading_blocks_movement_and_attacks_until_the_load_timeout_expires() {
     for (timeout, accepted) in [(2, false), (0, true)] {
         let mut hub = standing(false, vec![S::Attack(play::Attack { id: 7 }), walking(1.0)]);

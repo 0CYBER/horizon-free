@@ -4156,3 +4156,114 @@ fn native_living_jump_forwards_jump_velocity() {
         Some(expected)
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn move_player_displacement_error_rolls_back_player_and_queued_landing_writes() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, binding, resources) = (&v.assets, &v.render, &v.collision, &v.motion);
+    let mut scene = World::test_scene(assets, render, 1).unwrap();
+    let stone = assets.registry.default_state("minecraft:stone").unwrap();
+    scene.set(10, 63, 10, stone).unwrap();
+    let mut player = PlayerMotion::new(resources, Vec3::new(10.5, 65.0, 10.5)).unwrap();
+    player.velocity = Vec3::new(0.0, -0.5, 0.0);
+    player.fall_distance = 4.0;
+    let before = player.clone();
+
+    let _ = crate::block_contact::take_pending();
+    let earlier_pos = BlockPos::new(1, 64, 1);
+    crate::block_contact::landed(
+        stone,
+        earlier_pos,
+        vec![horizon_world::level::LandingWrite::DestroyBlock { drop: true }],
+    );
+
+    let gate = crate::move_gate::armed(
+        crate::test_resources::server_loop_context(),
+        player.entity_id as u32,
+        "minecraft:player",
+        MoverType::SelfMovement,
+        Vec3::new(0.0, -2.0, 0.0),
+    );
+    let mut world = MotionWorld {
+        tag_items: None,
+        block_registries: None,
+        loop_context: crate::test_resources::server_loop_context(),
+        damage_hooks: &crate::health::DamageHooks::NONE,
+        entities: &[],
+        player: &mut player,
+        scene: &mut scene,
+        assets,
+        collision_binding: binding,
+        resources,
+        health: &resources.health,
+    };
+    let err = world.move_player_displacement_with(&gate, |_| {
+        crate::block_contact::landed(
+            stone,
+            BlockPos::new(10, 63, 10),
+            vec![horizon_world::level::LandingWrite::DestroyBlock { drop: false }],
+        );
+        Err("simulated support refresh failure".into())
+    });
+    assert!(err.is_err());
+    assert_eq!(player.position, before.position);
+    assert_eq!(player.velocity, before.velocity);
+    assert_eq!(player.fall_distance, before.fall_distance);
+    assert_eq!(player.ground, before.ground);
+
+    let pending = crate::block_contact::take_pending();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0],
+        crate::block_contact::Pending::Landed(crate::block_contact::Landed {
+            state: stone,
+            position: earlier_pos,
+            writes: vec![horizon_world::level::LandingWrite::DestroyBlock { drop: true }],
+        })
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn predict_player_displacement_off_platform_clears_ground_and_supporting_block() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, binding, resources) = (&v.assets, &v.render, &v.collision, &v.motion);
+    let mut scene = World::test_scene(assets, render, 1).unwrap();
+    let stone = assets.registry.default_state("minecraft:stone").unwrap();
+    let platform = BlockPos::new(10, 63, 10);
+    scene
+        .set(platform.x, platform.y, platform.z, stone)
+        .unwrap();
+    let mut player = PlayerMotion::new(resources, Vec3::new(10.5, 64.0, 10.5)).unwrap();
+    player.client_side = true;
+    player.ground.on_ground = true;
+    player.ground.supporting_block = Some(platform);
+    player.ground.on_ground_no_blocks = false;
+
+    let mut world = MotionWorld {
+        tag_items: None,
+        block_registries: None,
+        loop_context: crate::test_resources::server_loop_context(),
+        damage_hooks: &crate::health::DamageHooks::NONE,
+        entities: &[],
+        player: &mut player,
+        scene: &mut scene,
+        assets,
+        collision_binding: binding,
+        resources,
+        health: &resources.health,
+    };
+    world
+        .predict_player_displacement(Vec3::new(2.0, 0.0, 0.0))
+        .unwrap();
+
+    assert_eq!(player.position, Vec3::new(12.5, 64.0, 10.5));
+    assert!(!player.ground.on_ground);
+    assert_eq!(player.ground.supporting_block, None);
+    assert!(!player.ground.on_ground_no_blocks);
+}

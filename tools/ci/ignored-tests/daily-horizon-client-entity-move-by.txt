@@ -1,3 +1,7 @@
 # entity_move_by takes riders, leash knots and remembered places along (#21352): starts a game on the prepared
-# resources, so it runs daily. Rows: PACKAGE TEST TARGET daily REASON.
+# resources, so it runs daily. Also covers collision-resolved SELF moves (#19774).
+# Rows: PACKAGE TEST TARGET daily REASON.
+horizon-client game::native_entity_moves::tests::physical_move_adds_to_outstanding_player_walk_and_stops_at_a_wall lib daily resources
 horizon-client game::native_entity_moves::tests::a_move_by_takes_the_riders_the_leash_knot_and_what_the_mob_remembers lib daily resources
+horizon-client-lib motion::tests::move_player_displacement_error_rolls_back_player_and_queued_landing_writes lib daily resources
+horizon-client-lib motion::tests::predict_player_displacement_off_platform_clears_ground_and_supporting_block lib daily resources

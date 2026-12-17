@@ -1,7 +1,7 @@
 //! The collision part of `ServerGamePacketListenerImpl.handlePlayerPositionChange`, through the
 //! guest's collision exclusions (arismoko/horizon#3717): a mod's boxes in which the level's blocks don't stop the
 //! player are the same boxes its client moves it through.
-use super::{Guest, Hub, TickCtx};
+use super::{BlockCollisionRegistry, Guest, Hub, TickCtx, World};
 use crate::collisions::{EntityCollisions, SceneCollisions};
 use crate::lan::pullback::Cause;
 use horizon_core::geometry::{Aabb, Axis, COLLISION_EPSILON, ShapeOp, Vec3, VoxelShape};
@@ -38,7 +38,7 @@ impl Hub {
         // Entity.collide: the level's blocks, the entities that `canBeCollidedWith` the
         // player and the world border's walls (`CollisionGetter.borderCollision`, at the
         // player's x and z before the move).
-        let mut scene = EntityCollisions {
+        let scene = EntityCollisions {
             blocks: SceneCollisions {
                 world: ctx.world,
                 binding,
@@ -74,23 +74,7 @@ impl Hub {
             !owner
                 && crate::move_gate::move_check_allowed(&self.loop_context, g.uuid, &g.name, reason)
         };
-        // A move with no exclusions pays this one check.
-        if g.collision_exclusions.is_empty() {
-            return check_move(g, to, requested, movement, overridden, &allow, &mut scene);
-        }
-        let boxes = g.collision_exclusions.boxes();
-        check_move(
-            g,
-            to,
-            requested,
-            movement,
-            overridden,
-            &allow,
-            &mut Excluding {
-                world: &mut scene,
-                boxes,
-            },
-        )
+        check_scene_move(g, to, requested, movement, overridden, &allow, scene)
     }
 
     /// Whether guest `i`'s box at `at` rests on something: the same collision as a move's,
@@ -120,6 +104,86 @@ impl Hub {
             },
         )
     }
+
+    /// A mod displaced the player while their already-validated walking report
+    /// was in the move hook. Validate its translated remainder in the new scene
+    /// without firing that hook or the movement gate a second time.
+    pub fn recheck_displaced_report(
+        &mut self,
+        conn: u32,
+        world: &World,
+        binding: &BlockCollisionRegistry<'_>,
+        border: &horizon_core::geometry::border::BorderGeometry,
+    ) {
+        let Some(i) = self.guests.connection_index(conn) else {
+            return;
+        };
+        let g = &self.guests[i];
+        let Some(pending) = g.pending_move.as_ref() else {
+            return;
+        };
+        let to = pending.report.to;
+        let [x, y, z] = g.position;
+        let requested = Vec3::new(to[0] - x, to[1] - y, to[2] - z);
+        if g.spectator() {
+            return;
+        }
+        let scene = EntityCollisions {
+            blocks: SceneCollisions {
+                world,
+                binding,
+                subject: None,
+            },
+            entities: &self.entity_colliders,
+            border: Some((border, [x, z])),
+        };
+        let (_, refusal, stands) =
+            check_scene_move(g, to, requested, requested, false, &|_| false, scene);
+        self.guests.update(i, |g| {
+            if let Some(pending) = g.pending_move.as_mut() {
+                if refusal.is_some() {
+                    // Keep any look change. Walking cannot be written through
+                    // a block just because it was valid before the displacement.
+                    pending.report.to = g.position;
+                    g.last_reported.0 = g.position;
+                    pending.report.flags = (pending.report.flags & !1) | u8::from(g.on_ground);
+                    pending.report.stands = g.rests_on_ground;
+                    pending.report.floating = false;
+                    pending.report.on_ground = g.on_ground;
+                    pending.report.glide_support = g.rests_on_ground;
+                } else {
+                    pending.report.stands = stands;
+                    pending.report.floating &= !stands;
+                }
+            }
+        });
+    }
+}
+
+fn check_scene_move(
+    g: &Guest,
+    to: [f64; 3],
+    requested: Vec3,
+    movement: Vec3,
+    overridden: bool,
+    allow: &dyn Fn(mod_api::MoveFail) -> bool,
+    mut scene: impl BlockCollisionWorld<Error = io::Error> + EntityMovementWorld<Error = io::Error>,
+) -> (bool, Option<Cause>, bool) {
+    if g.collision_exclusions.is_empty() {
+        return check_move(g, to, requested, movement, overridden, allow, &mut scene);
+    }
+    check_move(
+        g,
+        to,
+        requested,
+        movement,
+        overridden,
+        allow,
+        &mut Excluding {
+            world: &mut scene,
+            boxes: g.collision_exclusions.boxes(),
+        },
+    )
 }
 
 /// [`Hub::supported`] against `world`'s blocks.

@@ -3249,6 +3249,7 @@ impl Hub {
             g.held_ticket_chunk = Some(g.ticket_chunk()); // teleport has no move
             g.pending_move = None;
             g.movement_boundary = None;
+            g.clear_player_displacements();
             if let Some(p) = position {
                 g.position = p;
                 (g.previous_position, g.first_good) = (p, p); // connection.resetPosition
@@ -3730,6 +3731,12 @@ impl Hub {
                     self.apply_last_seen(i, &c.last_seen, events);
                 }
                 S::ChatAck(c) => self.chat_ack(i, c.offset, events),
+                S::CustomPayload(p)
+                    if p.channel == horizon_protocol::player_displacement::CHANNEL =>
+                {
+                    self.guests
+                        .update(i, |g| g.acknowledge_player_displacement(&p.data));
+                }
                 S::AcceptTeleportation(_)
                 | S::PlayerLoaded(_)
                 | S::ChunkBatchReceived(_)
@@ -6244,6 +6251,13 @@ impl Hub {
                     self.move_player(i, None, None, p.flags, ctx, events);
                 }
                 S::CustomPayload(p)
+                    if p.channel == horizon_protocol::player_displacement::CHANNEL =>
+                {
+                    // The echo and ordinary movement arrive on the same play stream.
+                    self.guests
+                        .update(i, |g| g.acknowledge_player_displacement(&p.data));
+                }
+                S::CustomPayload(p)
                     if p.channel == horizon_protocol::passage_sync::CROSS_CHANNEL =>
                 {
                     *held = self.passage_leg(i, p, ctx, events);
@@ -6624,6 +6638,15 @@ impl Hub {
             self.kick(conn, invalid_movement());
             return;
         }
+        // A position sent before a server displacement was seen is still in the old
+        // coordinate frame. Rotation-only/status reports already use the current position.
+        if self.guests[i].displacement_expired(self.ticks) {
+            // A missing echo leaves the coordinate frame ambiguous. Resynchronize
+            // rather than applying the same translation to reports indefinitely.
+            self.resend_teleport(i, None);
+            return;
+        }
+        let pos = pos.map(|p| self.guests[i].rebase_player_position(p));
         if self.anticheat.is_some() {
             self.anticheat_moved(i, pos, rot, flags);
         }
@@ -6817,14 +6840,29 @@ impl Hub {
             }
         };
         let (wrongly, refusal, stands) = self.collide(i, to, ctx);
-        if wrongly {
+        // Walking and a displacement may not commute at a wall. An old-frame
+        // report that cannot be rebased legally must not move the server body,
+        // but a teleport for it would discard the client's newer prediction.
+        let stale_at_obstacle = refusal.is_some()
+            && refusal != Some(Cause::Gate)
+            && hearing == Hearing::Heard
+            && has_position
+            && self.guests[i].has_player_displacement();
+        if wrongly && !stale_at_obstacle {
             let line = format!("{} moved wrongly!", self.guests[i].name);
             events.push(HostEvent::Warn(line));
         }
         if let Some(cause) = refusal {
-            self.guests.update(i, |g| (g.yaw, g.pitch) = (yaw, pitch));
-            self.note_pullback(i, cause, start, to, ctx);
-            self.resend_teleport(i, Some(start));
+            self.guests.update(i, |g| {
+                (g.yaw, g.pitch) = (yaw, pitch);
+                if stale_at_obstacle {
+                    g.head_yaw = yaw;
+                }
+            });
+            if !stale_at_obstacle {
+                self.note_pullback(i, cause, start, to, ctx);
+                self.resend_teleport(i, Some(start));
+            }
             return;
         }
         // The anticheat's `ground`: a claim of the ground with nothing to
@@ -7734,6 +7772,7 @@ impl Hub {
             }
             // PlayerList.respawn: into the level in place (the respawn level).
             g.dimension = self.config.dimension.as_str().into();
+            g.clear_player_displacements();
             // A new player: a mod's collision exclusions were the dead one's (arismoko/horizon#3717),
             // and so were the blocks told under its ground claims.
             g.collision_exclusions.clear();
@@ -7948,6 +7987,7 @@ impl Hub {
             super::chunk_watch::unwatch_all(&mut self.chunk_watches, g);
             g.dimension = self.config.dimension.as_str().into();
             g.level_entered = self.ticks;
+            g.clear_player_displacements();
             // A mod's collision exclusions were the old level's (arismoko/horizon#3717).
             g.collision_exclusions.clear();
             // A mod's weather and time for the player were the old level's.

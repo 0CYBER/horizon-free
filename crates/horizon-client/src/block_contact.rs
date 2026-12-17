@@ -883,6 +883,16 @@ pub fn has_pending() -> bool {
     PENDING.with_borrow(|pending| !pending.is_empty())
 }
 
+/// Number of contacts currently queued.
+pub fn pending_len() -> usize {
+    PENDING.with_borrow(Vec::len)
+}
+
+/// Discard contacts queued after `len`, preserving earlier entries.
+pub fn truncate_pending(len: usize) {
+    PENDING.with_borrow_mut(|pending| pending.truncate(len));
+}
+
 /// The contacts noted since the last call, in the order they happened.
 pub fn take_pending() -> Vec<Pending> {
     PENDING.with_borrow_mut(std::mem::take)
@@ -904,6 +914,34 @@ pub fn is_precise(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn truncate_pending_discards_only_later_writes() {
+        let _ = take_pending();
+        let earlier = BlockPos::new(1, 64, 2);
+        let later = BlockPos::new(3, 64, 4);
+        landed(
+            BlockStateId(10),
+            earlier,
+            vec![LandingWrite::DestroyBlock { drop: true }],
+        );
+        let mark = pending_len();
+        landed(
+            BlockStateId(20),
+            later,
+            vec![LandingWrite::DestroyBlock { drop: false }],
+        );
+        truncate_pending(mark);
+        let kept = take_pending();
+        assert_eq!(
+            kept,
+            vec![Pending::Landed(Landed {
+                state: BlockStateId(10),
+                position: earlier,
+                writes: vec![LandingWrite::DestroyBlock { drop: true }],
+            })]
+        );
+    }
+
     /// `checkInsideBlocks`' `isPrecise`: a long move, or the box at the target
     /// touching the block.
     #[test]

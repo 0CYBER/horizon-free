@@ -569,6 +569,165 @@ impl Game<'_> {
         }
     }
 
+    /// `Entity.move(SELF)` for an independently simulated non-player body.
+    /// Like a lid push, this uses the family's position write after the
+    /// ordinary world/border sweep; it has no piston movement budget.
+    pub(super) fn move_unridden_entity(&mut self, handle: EntityHandle, delta: Vec3) -> bool {
+        if !matches!(
+            handle,
+            EntityHandle::Mob(_)
+                | EntityHandle::Item(_)
+                | EntityHandle::Orb(_)
+                | EntityHandle::Boat(_)
+                | EntityHandle::Cart(_)
+                | EntityHandle::ArmorStand(_)
+                | EntityHandle::Tnt(_)
+                | EntityHandle::Falling(_)
+                | EntityHandle::Projectile(_)
+                | EntityHandle::Rocket(_)
+                | EntityHandle::Trident(_)
+        ) {
+            return false;
+        }
+        let (id, from, bounds, on_ground, step, no_physics, alive) = with_entity!(self, handle, entity => (
+            entity.id(),
+            entity.position(),
+            Entity::bounds(entity),
+            entity.on_ground(),
+            entity.get_step_height(),
+            entity.no_physics(self.persist.no_physics.get(&entity.id()).copied()),
+            entity.is_alive(),
+        ));
+        if !alive || !self.ordered_live_passengers(id).is_empty() {
+            return false;
+        }
+        let target = MoveWho::Entity(handle);
+        let mut gate = self.entity_move(target, MoverType::SelfMovement, delta);
+        let movement = gate.delta();
+        let in_bounds = super::native_entity_moves::in_bounds;
+        if gate.skipped() || !in_bounds(from.add_vector(movement).components()) {
+            return false;
+        }
+        if no_physics {
+            self.write_entity_displacement(handle, id, &mut gate, movement);
+            return true;
+        }
+        let (stuck, fall) = with_entity!(self, handle, entity => (
+            entity.stuck_multiplier(),
+            entity.current_fall_distance(),
+        ));
+        let held = stuck.length_squared() > 1.0e-7;
+        let movement = if held { movement.multiply(stuck) } else { movement };
+        let step = match handle {
+            EntityHandle::Mob(i) => self.mobs[i].max_up_step(&self.motion.attributes),
+            _ => step,
+        };
+        let entities = match handle {
+            EntityHandle::Boat(i) => self.boat_move_obstacles(&self.boats[i]),
+            EntityHandle::Cart(i) => self.cart_entity_collisions(&self.carts[i]),
+            _ => self.pushed_entity_colliders(target),
+        };
+        let scene = || SceneCollisions {
+            world: &self.world,
+            binding: self.collision,
+            subject: None,
+        };
+        let Ok(moved) = pushed_movement(
+            &mut gate,
+            scene(),
+            self.border.geometry(),
+            [from.x, from.z],
+            bounds,
+            movement,
+            step,
+            on_ground,
+            None,
+            &entities,
+        ) else {
+            return false;
+        };
+        let length = moved.length_squared();
+        let moved = if length > 1.0e-7 || movement.length_squared() - length < 1.0e-7 {
+            moved
+        } else {
+            Vec3::ZERO
+        };
+        let position = from.add_vector(moved);
+        if !in_bounds(position.components()) {
+            return false;
+        }
+        let mut ground = horizon_world::ground_support::GroundState::default();
+        if ground
+            .check_support(true, bounds.move_by(moved), None, |area| {
+                horizon_world::ground_support::find_supporting_block(
+                    &mut scene(),
+                    CollisionContext::position(position.y),
+                    position,
+                    area,
+                    1_000_000,
+                )
+            })
+            .is_err()
+        {
+            return false;
+        }
+        let reset_fall = fall != 0.0
+            && length >= 1.0
+            && horizon_client::entities::fall_reset_hit(
+                &self.loop_context,
+                &self.world,
+                &self.motion.fluids,
+                |p| {
+                    let block = self.world.block(p.x, p.y, p.z);
+                    self.motion.fall_reset.contains(&*self.res.facts().get(block).name)
+                },
+                from,
+                moved,
+            );
+        let below = movement.y < 0.0 && movement.y != moved.y;
+        let grounded = below || ground.supporting_block.is_some();
+        // Only spend a pending multiplier once the whole sweep succeeded.
+        with_entity_mut!(self, handle, entity => {
+            if held && let Some(stuck) = entity.stuck_multiplier_mut() {
+                *stuck = Vec3::ZERO;
+                *entity.velocity_mut() = Vec3::ZERO;
+            }
+            if reset_fall {
+                entity.reset_fall_distance();
+            }
+            entity.set_on_ground(grounded);
+        });
+        if let EntityHandle::Mob(i) = handle {
+            let mob = &mut self.mobs[i];
+            mob.supporting = ground.supporting_block.map(|b| [b.x, b.y, b.z]);
+            mob.horizontal_collision = (movement.x - moved.x).abs() >= f64::from(1.0e-5_f32)
+                || (movement.z - moved.z).abs() >= f64::from(1.0e-5_f32);
+            mob.vertical_collision_below = below;
+        }
+        if moved != Vec3::ZERO {
+            self.write_entity_displacement(handle, id, &mut gate, moved);
+        }
+        if let EntityHandle::Mob(i) = handle {
+            if self.mobs[i].horizontal_collision || movement.y != moved.y {
+                self.restitute_mob_move(i, movement, moved);
+            }
+        } else {
+            self.restitute_piston(target, movement, moved);
+        }
+        true
+    }
+
+    fn write_entity_displacement(
+        &mut self,
+        handle: EntityHandle,
+        id: u32,
+        gate: &mut MoveGate,
+        movement: Vec3,
+    ) {
+        with_entity_mut!(self, handle, entity => entity.move_entity(gate, movement));
+        self.entity_section_moved_id(id);
+    }
+
     /// `Entity.move(lid.mover(), movement)` for one body a lid pushes.
     fn move_by_lid(
         &mut self,
@@ -1102,28 +1261,7 @@ impl Game<'_> {
         }
         // Restitution reads the new landing block even when the push was blocked.
         if let Some(i) = mob {
-            let mut mobs = self.mobs.lift();
-            let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
-            // Restitution may call a block Part. Return both loans, including
-            // their progressed state, before propagating a callback panic.
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let world = self.mob_world_base(&[]);
-                let mut level = horizon_client::health::DamageLevel::lent(
-                    &self.world,
-                    self.pack.assets.registry,
-                    &mut lent,
-                    Some(world_items!(self)),
-                    Some(&self.pack.block_registries),
-                    &self.damage_hooks,
-                );
-                mobs[i].restitute_movement(&world, &mut level, limited, resolved);
-            }));
-            lent.give_back(&mut self.world);
-            self.mobs
-                .restore(mobs, horizon_client::join_seq::RestoreOrder::SurvivorsFirst);
-            if let Err(payload) = result {
-                std::panic::resume_unwind(payload);
-            }
+            self.restitute_mob_move(i, limited, resolved);
         } else if tnt_after_move {
             self.restitute_piston(target, limited, resolved);
         }
@@ -1145,7 +1283,32 @@ impl Game<'_> {
         self.piston_cactus_contact(target, before, after, pricked);
     }
 
-    /// `Entity.restituteMovementAfterCollisions` after a block's push, for a
+    fn restitute_mob_move(&mut self, i: usize, limited: Vec3, resolved: Vec3) {
+        let mut mobs = self.mobs.lift();
+        let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
+        // Restitution may call a block Part. Return both loans, including
+        // their progressed state, before propagating a callback panic.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let world = self.mob_world_base(&[]);
+            let mut level = horizon_client::health::DamageLevel::lent(
+                &self.world,
+                self.pack.assets.registry,
+                &mut lent,
+                Some(world_items!(self)),
+                Some(&self.pack.block_registries),
+                &self.damage_hooks,
+            );
+            mobs[i].restitute_movement(&world, &mut level, limited, resolved);
+        }));
+        lent.give_back(&mut self.world);
+        self.mobs
+            .restore(mobs, horizon_client::join_seq::RestoreOrder::SurvivorsFirst);
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
+    }
+
+    /// `Entity.restituteMovementAfterCollisions` after a displacement, for a
     /// server entity (`canSimulateMovement`; a player's own client moves it):
     /// an axis the collision cut off stops (no entity bounces off walls), and
     /// a cut-off vertical push stops the fall or rise, except a fall onto
