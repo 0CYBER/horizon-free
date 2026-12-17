@@ -155,7 +155,7 @@ public final class VanillaCommandParseOracle {
         }
         dispatcher.register(Commands.literal("boundedlong")
             .then(Commands.argument("value", com.mojang.brigadier.arguments.LongArgumentType.longArg(0, 5000000000L))
-                .executes(context -> 1)));
+                .executes(ignored -> 1)));
         MinecraftServer server = (MinecraftServer) unsafe.allocateInstance(DedicatedServer.class);
         // The minimal state of a freshly created world that suggestion providers read:
         // empty command storage, stopwatches, boss bars, random sequences and
