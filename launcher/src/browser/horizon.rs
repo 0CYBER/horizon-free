@@ -6,7 +6,8 @@
 //! Horizon's signed registry list pins ([`list`]).
 use super::{
     details::{Details, GitHub, Link},
-    download, installed, java, FileRef, Kind, Project, Query, Source, SourceId, Version, GAME,
+    download, installed, java, FileRef, Kind, Project, Query, SearchPage, Source, SourceId,
+    Version, GAME,
 };
 use crate::i18n::{tr, trf};
 use horizon_platform::mod_package::index::{self, Index, Trust};
@@ -717,7 +718,7 @@ pub const SORTS: [super::details::Sort; 3] = [
 /// most downloaded first, or the newest (first published) or most recently updated (latest
 /// version) when the query asks, ties by downloads; those no version of which installs here are
 /// left out, or last with `everything`.
-fn search(index: &Index, query: &Query) -> Vec<Project> {
+fn search_page(index: &Index, query: &Query) -> SearchPage {
     use super::details::Sort;
     // One card per group: only primary projects are listed, and a group's
     // words are every member's, so a companion's name finds its primary's
@@ -792,9 +793,9 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
     finish_search(index, query, found)
 }
 
-/// The rest of [`search`] on its sorted primary projects: the build filter
+/// The rest of [`search_page`] on its sorted primary projects: the build filter
 /// and blocked handling, then paging.
-fn finish_search(index: &Index, query: &Query, found: Vec<&index::Project>) -> Vec<Project> {
+fn finish_search(index: &Index, query: &Query, found: Vec<&index::Project>) -> SearchPage {
     // Filter before paging. Compare the version Install would pick, not an older pin
     // the user would never receive. An unknown local revision cannot rule a mod out.
     let plays = query
@@ -822,12 +823,25 @@ fn finish_search(index: &Index, query: &Query, found: Vec<&index::Project>) -> V
         })
         .collect();
     found.sort_by_key(|(_, blocked)| *blocked);
-    found
+    let total = found.len();
+    let projects: Vec<Project> = found
         .into_iter()
         .skip(query.offset)
         .take(query.limit)
         .filter_map(|(p, _)| project_of(index, p))
-        .collect()
+        .collect();
+    let next = query.offset.saturating_add(projects.len());
+    let next_offset = (query.limit > 0 && next < total).then_some(next);
+    SearchPage {
+        projects,
+        next_offset,
+        total: Some(total),
+    }
+}
+
+#[cfg(test)]
+fn search(index: &index::Index, query: &Query) -> Vec<Project> {
+    search_page(index, query).projects
 }
 
 /// A project's screenshots as its page's gallery, in the index's order: those the registry
@@ -969,9 +983,13 @@ impl Source for Registry {
     }
 
     fn search(&self, query: &Query) -> Result<Vec<Project>, String> {
-        let found = search(&*index()?, query);
+        self.search_page(query).map(|page| page.projects)
+    }
+
+    fn search_page(&self, query: &Query) -> Result<SearchPage, String> {
+        let page = search_page(&*index()?, query);
         refresh_ratings();
-        Ok(found)
+        Ok(page)
     }
 
     fn project(&self, id: &str) -> Result<Project, String> {
