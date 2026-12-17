@@ -23,16 +23,18 @@ pub fn decode_namespaces(bytes: &[u8]) -> Vec<String> {
     namespaces
 }
 
-/// The namespaces whose tags loaders read in `root`: `minecraft`, and in a
-/// root built by `mod_content::build` the convention tags (`c`, shared between mods as
-/// on NeoForge and Fabric) and the content mods' own.
+/// Vanilla, shared convention namespaces, and the content mods' own.
 pub fn tag_namespaces(root: &Path) -> Vec<String> {
-    let mods = namespaces(root);
-    let mut out = vec!["minecraft".to_owned()];
-    if !mods.is_empty() {
-        out.push("c".to_owned());
-        out.extend(mods);
-    }
+    let mut out = vec![
+        "minecraft".to_owned(),
+        "c".to_owned(),
+        "neoforge".to_owned(),
+    ];
+    out.extend(
+        namespaces(root)
+            .into_iter()
+            .filter(|ns| !matches!(ns.as_str(), "c" | "neoforge")),
+    );
     out
 }
 

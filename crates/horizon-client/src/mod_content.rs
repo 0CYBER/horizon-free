@@ -3415,7 +3415,7 @@ struct Known {
     /// The worldgen loader's biomes and biome tags.
     biomes: std::collections::BTreeSet<String>,
     biome_tags: std::collections::BTreeSet<String>,
-    /// `data/<ns>/tags/<kind>/<path>.json` files the mods add.
+    /// The mods' tag paths and the virtual files in the convention layer.
     tag_files: std::collections::BTreeSet<String>,
     /// Vanilla's block and item tags, by kind (their paths in the base's
     /// `data/minecraft/tags/<kind>/`); a kind whose folder the base lacks is
@@ -3442,7 +3442,12 @@ impl Known {
             })
         };
         let mut vanilla_tags = BTreeMap::new();
+        let mut tag_files: std::collections::BTreeSet<_> = tags.keys().cloned().collect();
         for kind in ["block", "item"] {
+            for (id, _) in horizon_core::convention_tags::defaults(kind) {
+                let (ns, path) = id.split_once(':').unwrap();
+                tag_files.insert(format!("data/{ns}/tags/{kind}/{path}.json"));
+            }
             let dir = base.join("data/minecraft/tags").join(kind);
             if dir.is_dir() {
                 let mut paths = std::collections::BTreeSet::new();
@@ -3455,7 +3460,7 @@ impl Known {
             items,
             biomes: keys("worldgen/biomes.json")?,
             biome_tags: keys(BIOME_TAGS)?,
-            tag_files: tags.keys().cloned().collect(),
+            tag_files,
             vanilla_tags,
         })
     }

@@ -820,10 +820,26 @@ fn content_id(file: &str) -> Option<String> {
     let (ns, rest) = rest.split_once('/')?;
     let (kind, rest) = rest.split_once('/')?;
     let kind = match kind {
-        "recipe" | "recipe_filter" | "loot_table" | "advancement" | "trade_set"
-        | "villager_trade" | "dialog" | "damage_type" | "dimension_type" | "data_maps"
-        | "enchantment" | "jukebox_song" | "instrument" | "predicate" | "item_modifier"
-        | "painting_variant" | "banner_pattern" | "trim_material" | "trim_pattern" => kind,
+        "recipe"
+        | "recipe_filter"
+        | "loot_table"
+        | "advancement"
+        | "trade_set"
+        | "villager_trade"
+        | "dialog"
+        | "damage_type"
+        | "dimension_type"
+        | "data_maps"
+        | "enchantment"
+        | "enchantment_provider"
+        | "jukebox_song"
+        | "instrument"
+        | "predicate"
+        | "item_modifier"
+        | "painting_variant"
+        | "banner_pattern"
+        | "trim_material"
+        | "trim_pattern" => kind,
         kind if MOB_VARIANT_KINDS.contains(&kind) => kind,
         // A tag id is `{ns}:{path-under-tags}` (`tags/worldgen/biome/
         // test:sub/mytag`), the whole path after the namespace, so nested
@@ -975,6 +991,7 @@ impl DataStore {
                 "dialog",
                 "dimension_type",
                 "enchantment",
+                "enchantment_provider",
                 "function",
                 "instrument",
                 "item_modifier",
@@ -3119,6 +3136,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let kinds = [
             "enchantment",
+            "enchantment_provider",
             "jukebox_song",
             "instrument",
             "predicate",

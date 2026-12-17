@@ -127,6 +127,30 @@ impl std::fmt::Display for TagBuildError {
 }
 impl std::error::Error for TagBuildError {}
 impl TagDefinitions {
+    /// Seed optional members directly, before any file can replace them.
+    pub fn add_convention(&mut self, name: &str, ids: &[&str]) -> Result<(), DecodeError> {
+        let entries = ids
+            .iter()
+            .map(|id| {
+                Ok(TagEntry {
+                    id: identifier(id.trim_start_matches('#'))?,
+                    tag: id.starts_with('#'),
+                    required: false,
+                })
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        self.add(
+            name,
+            "conventions",
+            TagFile {
+                entries,
+                replace: false,
+                remove: Vec::new(),
+                entry_removals: vec![false; ids.len()],
+            },
+        )
+    }
+
     /// Apply resources in their pack priority order. A successfully decoded
     /// replace file clears earlier entries; a rejected file changes nothing.
     pub fn add(&mut self, name: &str, source: &str, file: TagFile) -> Result<(), DecodeError> {
@@ -175,19 +199,71 @@ impl TagDefinitions {
     pub fn definitions(&self) -> &BTreeMap<String, Vec<TagEntryWithSource>> {
         &self.entries
     }
+    /// `TagLoader.build` for gameplay and network tags. ResourceManager lists
+    /// stacks in file order (path first, then namespace), regardless of the
+    /// order in which namespaces or packs supplied their layers.
+    pub fn build_resources<T: Clone + Ord>(
+        mut self,
+        lookup: impl Fn(&str) -> Option<T>,
+    ) -> BTreeMap<String, Vec<T>> {
+        self.insertion_order.sort_by_cached_key(|id| {
+            let (ns, path) = id.split_once(':').expect("canonical tag identifier");
+            (format!("{path}.json"), ns.to_owned())
+        });
+        // Keep cycle pruning even on a Java tree bin. The strict worldgen
+        // entry point instead reports when the fast bucket simulation ends.
+        let Ok(built) = self.build_with_tree_order(
+            |id, _| lookup(id),
+            |names| {
+                let mut map = horizon_core::java_hash_map::JavaHashMap::default();
+                for &name in &names {
+                    let Ok(key) = horizon_core::identifier::Identifier::parse(name) else {
+                        // The tag codec permits a '..' namespace; the filesystem
+                        // identifier type does not. Retain the supplied order.
+                        return Ok::<_, std::convert::Infallible>(names);
+                    };
+                    map.put(key, name);
+                }
+                Ok(map.entries().map(|(_, name)| *name).collect())
+            },
+        );
+        for (id, missing) in built.missing {
+            let missing: Vec<_> = missing.iter().map(|entry| entry.entry.display()).collect();
+            log::error!(
+                "Couldn't load tag {id} as it is missing following references: {}",
+                missing.join(", ")
+            );
+        }
+        built.tags
+    }
+
     /// Missing required references invalidate their own tags, not unrelated tags.
     /// Element lookup receives the entry's required flag, as in vanilla.
     pub fn build<T: Clone + Ord>(
         &self,
-        mut lookup: impl FnMut(&str, bool) -> Option<T>,
+        lookup: impl FnMut(&str, bool) -> Option<T>,
     ) -> Result<BuiltTags<T>, TagBuildError> {
-        // DependencySorter owns a fresh default-sized HashMap. Required edges
-        // are inserted for every tag before any optional edge is considered.
+        self.build_with_tree_order(lookup, |_| Err(TagBuildError::HashTreeBucket))
+    }
+
+    /// `TagEntry.build` contributes a member or an already built tag;
+    /// only a missing required reference fails the tag being built.
+    fn build_with_tree_order<T: Clone + Ord, E>(
+        &self,
+        mut lookup: impl FnMut(&str, bool) -> Option<T>,
+        tree_order: impl for<'a> Fn(Vec<&'a str>) -> Result<Vec<&'a str>, E>,
+    ) -> Result<BuiltTags<T>, E> {
+        // DependencySorter.orderByDependencies uses a fresh default-sized
+        // HashMap. All required edges are considered before any optional edge.
         // The resource loader creates keys with HashMap.computeIfAbsent,
         // which inserts at the head of a bucket. DependencySorter then copies
         // that map with put (tail insertion), retaining the reversed order of
         // colliding resource keys. Resizing preserves each split chain's order.
-        let order = java_bucket_order(self.insertion_order.iter().rev().map(String::as_str), 16)?;
+        let order = java_bucket_order(
+            self.insertion_order.iter().rev().map(String::as_str),
+            16,
+            &tree_order,
+        )?;
         let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
         for mandatory in [true, false] {
             for &name in &order {
@@ -206,8 +282,8 @@ impl TagDefinitions {
         // values). Their native bucket order matters when cycles are pruned.
         let edges = edges
             .into_iter()
-            .map(|(key, children)| Ok((key, java_bucket_order(children, 4)?)))
-            .collect::<Result<BTreeMap<_, _>, TagBuildError>>()?;
+            .map(|(key, children)| Ok((key, java_bucket_order(children, 4, &tree_order)?)))
+            .collect::<Result<BTreeMap<_, _>, E>>()?;
         let sorted = visit(order, &edges);
         let mut result: BuiltTags<T> = BuiltTags {
             tags: BTreeMap::new(),
@@ -326,10 +402,11 @@ fn bucket_counts(hashes: &[u32], capacity: usize) -> Vec<u32> {
     }
     counts
 }
-fn java_bucket_order<'a>(
+fn java_bucket_order<'a, E>(
     names: impl IntoIterator<Item = &'a str>,
     initial: usize,
-) -> Result<Vec<&'a str>, TagBuildError> {
+    tree_order: impl FnOnce(Vec<&'a str>) -> Result<Vec<&'a str>, E>,
+) -> Result<Vec<&'a str>, E> {
     let names: Vec<_> = names.into_iter().collect();
     let hashes: Vec<u32> = names.iter().map(|name| hash(name)).collect();
     let mut capacity = initial;
@@ -347,7 +424,7 @@ fn java_bucket_order<'a>(
                 capacity *= 2;
                 counts = bucket_counts(&hashes[..count], capacity);
             } else {
-                return Err(TagBuildError::HashTreeBucket);
+                return tree_order(names);
             }
         }
         if count > capacity * 3 / 4 {
@@ -397,6 +474,39 @@ mod tests {
                 .unwrap();
         assert_eq!(built.tags["test:probe"], ["test:damage"]);
         assert!(built.missing.is_empty());
+    }
+
+    #[test]
+    fn colliding_resource_names_do_not_drop_optional_cycle_members() {
+        let mut definitions = TagDefinitions::default();
+        // "an" and "c0" have the same Java string hash. A tree bin
+        // elsewhere in the registry must not change how cycles are bound.
+        for mask in 0..16 {
+            let suffix: String = (0..4)
+                .map(|bit| if mask & (1 << bit) == 0 { "an" } else { "c0" })
+                .collect();
+            definitions
+                .apply_json(&format!("test:{suffix}"), "fixture", r#"{"values":[]}"#)
+                .unwrap();
+        }
+        definitions
+            .add_convention("c:ingots", &["#c:ingots/gold"])
+            .unwrap();
+        definitions
+            .add_convention("c:ingots/gold", &["gold_ingot"])
+            .unwrap();
+        definitions
+            .apply_json(
+                "c:ingots/gold",
+                "fixture",
+                r##"{"values":[{"id":"#c:ingots","required":false},"gold_nugget"]}"##,
+            )
+            .unwrap();
+        let tags = definitions.build_resources(|id| Some(id.to_owned()));
+        assert_eq!(
+            tags["c:ingots/gold"],
+            ["minecraft:gold_ingot", "minecraft:gold_nugget"]
+        );
     }
 
     #[test]

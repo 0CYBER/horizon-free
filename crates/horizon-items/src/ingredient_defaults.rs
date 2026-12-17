@@ -18,12 +18,12 @@ impl Items {
             mob_visibility: HashMap::new(),
             order: Vec::new(),
             registry_order: Vec::new(),
-            block_tags: load_tags(root, "block", overlay)?,
-            item_tags: load_tags(root, "item", overlay)?,
-            fluid_tags: load_tags(root, "fluid", overlay)?,
-            item_tag_order: load_tag_lists(root, "item", overlay)?,
-            block_tag_order: load_tag_lists(root, "block", overlay)?,
-            fluid_tag_order: load_tag_lists(root, "fluid", overlay)?,
+            block_tags: Default::default(),
+            item_tags: Default::default(),
+            fluid_tags: Default::default(),
+            item_tag_order: Default::default(),
+            block_tag_order: Default::default(),
+            fluid_tag_order: Default::default(),
             biome_tag_order: load_tag_lists(root, "worldgen/biome", overlay)?,
             structure_tag_order: load_tag_lists(root, "worldgen/structure", overlay)?,
             entity_type_tags: Arc::new(entity_type_tags),
@@ -34,6 +34,7 @@ impl Items {
             instrument_tag_order: load_tag_lists(root, "instrument", overlay)?,
             enchantments,
         };
+        items.load_registry_tags(root, overlay)?;
         load_component_damage_registry(root, overlay, &mut items)?;
         Ok(items)
     }

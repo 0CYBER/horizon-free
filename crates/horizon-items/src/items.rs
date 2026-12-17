@@ -11,7 +11,7 @@ use horizon_world::registry::{BlockRegistry, BlockStateId};
 use horizon_world::{
     item_defaults::ItemDefaults,
     loot::{MAX_LOOT_LEVEL, PackOverlay},
-    tag_layers::TagLayers,
+    worldgen::tags::TagDefinitions,
 };
 use serde_json::Value;
 use std::{
@@ -764,16 +764,6 @@ pub fn load_tags(
         .map(|(k, v)| (k, v.into_iter().collect()))
         .collect())
 }
-/// The vanilla-backed `c:` item conventions NeoForge supplies to recipe
-/// ingredients. These are seeded below content mods, which can extend or
-/// replace them with their own `data/c/tags/item` files.
-const VANILLA_CONVENTION_ITEM_TAGS: &[(&str, &[&str])] = &[
-    ("c:ingots/iron", &["minecraft:iron_ingot"]),
-    ("c:ingots/copper", &["minecraft:copper_ingot"]),
-    ("c:nuggets/iron", &["minecraft:iron_nugget"]),
-    ("c:dusts/redstone", &["minecraft:redstone"]),
-    ("c:glass_blocks/colorless", &["minecraft:glass"]),
-];
 /// The fluid tags of `root` and `overlay` (`data/<ns>/tags/fluid`): each tag
 /// id to the fluids it names, in the sources' order. What a recipe load puts
 /// into its context, for the fluid ingredients' `#tags`.
@@ -794,19 +784,79 @@ pub(crate) fn load_tag_lists(
     kind: &str,
     overlay: &PackOverlay,
 ) -> Result<HashMap<String, Vec<String>>> {
-    let mut raw: HashMap<String, TagLayers> = HashMap::new();
-    /// Through `json_folder`: from the prepared data file, and read once for
-    /// the tables a load builds from the same tags.
-    fn walk(
-        dir: &Path,
-        namespace: &str,
-        kind: &str,
-        overlay: &PackOverlay,
-        raw: &mut HashMap<String, TagLayers>,
-    ) -> Result<()> {
-        for file in &horizon_world::json_folder::read(dir)?.files {
-            // A pack's filter hides the game's own tag file.
-            if overlay.hides(namespace, &format!("tags/{kind}/{}.json", file.name)) {
+    let namespaces = if kind == "enchantment" {
+        // Enchantment registries also load loose definitions in unmarked roots.
+        horizon_world::json_folder::namespaces(&root.join("data"))
+    } else {
+        crate::content_namespaces::tag_namespaces(root)
+    };
+    let definitions = load_tag_definitions(root, &namespaces, kind, overlay);
+    // The instrument registry is data-driven, so its members are the
+    // instruments the packs define (`load_instruments`), not a frozen
+    // export's: a tag element naming no loaded instrument is missing like
+    // any other registry's (`ElementLookup.fromFrozenRegistry` over the
+    // registry being built). A root carrying no instrument files at all
+    // keeps every element, as a root without the export does above.
+    let known = if kind == "instrument" {
+        let ids: HashSet<String> = load_instruments(root, overlay).into_keys().collect();
+        (!ids.is_empty()).then_some(ids)
+    } else {
+        frozen_registry_ids(root, kind)
+    };
+    Ok(definitions
+        .build_resources(|id| {
+            known
+                .as_ref()
+                .is_none_or(|ids| ids.contains(id))
+                .then(|| id.to_owned())
+        })
+        .into_iter()
+        .collect())
+}
+
+/// The same resource stack for gameplay and network binding. Resolve only
+/// after all layers have been visited: a higher file can change a nested tag.
+pub fn load_tag_definitions(
+    root: &Path,
+    namespaces: &[String],
+    kind: &str,
+    overlay: &PackOverlay,
+) -> TagDefinitions {
+    let mut definitions = TagDefinitions::default();
+    let folder = format!("tags/{kind}");
+    for (id, entries) in horizon_core::convention_tags::defaults(kind) {
+        if !overlay.hides_id(&folder, id)
+            && let Err(e) = definitions.add_convention(id, entries)
+        {
+            log::warn!("Horizon: convention tag {id} skipped: {e}");
+        }
+    }
+    let mut apply = |id: &str, bytes: &[u8], source: &str| {
+        let result = std::str::from_utf8(bytes)
+            .map_err(|e| e.to_string())
+            .and_then(|json| {
+                definitions
+                    .apply_json(id, source, json)
+                    .map_err(|e| e.to_string())
+            });
+        if let Err(e) = result {
+            log::warn!("Horizon: tag {id} from {source} skipped: {e}");
+        }
+    };
+    for namespace in namespaces {
+        let dir = root.join("data").join(namespace).join(&folder);
+        let files = match horizon_world::json_folder::read(&dir) {
+            Ok(files) => files,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                log::warn!("Horizon: tag directory {} skipped: {e}", dir.display());
+                continue;
+            }
+        };
+        for file in &files.files {
+            if !overlay.hidden.is_empty()
+                && overlay.hides(namespace, &format!("{folder}/{}.json", file.name))
+            {
                 continue;
             }
             // One malformed prepared file is skipped with a warning naming
@@ -823,42 +873,7 @@ pub(crate) fn load_tag_lists(
                     continue;
                 }
             };
-            let v: Value = match serde_json::from_slice(bytes) {
-                Ok(v) => v,
-                Err(e) => {
-                    log::warn!(
-                        "Horizon: tag {tag} from {} skipped: {e}",
-                        file.path.display()
-                    );
-                    continue;
-                }
-            };
-            if namespace == "c" && kind == "item" {
-                raw.entry(tag).or_default().push(&v);
-            } else {
-                raw.insert(tag, TagLayers::from_file(&v));
-            }
-        }
-        Ok(())
-    }
-    // Vanilla's tags; with content mods also the convention (`c`) tags and the mods' own.
-    let namespaces = crate::content_namespaces::tag_namespaces(root);
-    if kind == "item" && namespaces.iter().any(|namespace| namespace == "c") {
-        for (id, values) in VANILLA_CONVENTION_ITEM_TAGS {
-            let Some((namespace, path)) = id.split_once(':') else {
-                continue;
-            };
-            if overlay.hides(namespace, &format!("tags/{kind}/{path}.json")) {
-                continue;
-            }
-            let file = serde_json::json!({"values": values});
-            raw.insert((*id).to_owned(), TagLayers::from_file(&file));
-        }
-    }
-    for namespace in namespaces {
-        let dir = root.join(format!("data/{namespace}/tags/{kind}"));
-        if dir.exists() {
-            walk(&dir, &namespace, kind, overlay, &mut raw)?;
+            apply(&tag, bytes, namespace);
         }
     }
     // The packs' entries join the game's own, in pack order; a `replace`
@@ -869,33 +884,10 @@ pub(crate) fn load_tag_lists(
     // map is keyed by.
     for (id, files) in overlay.tag_kind(kind) {
         for bytes in files {
-            // A malformed pack file is skipped with a warning naming its
-            // tag, as in vanilla's `TagLoader.load`.
-            match serde_json::from_slice::<Value>(bytes) {
-                Ok(v) => {
-                    raw.entry(id.to_owned()).or_default().push(&v);
-                }
-                Err(e) => {
-                    log::warn!("Horizon: tag {id} from a data pack skipped: {e}");
-                }
-            }
+            apply(&id, bytes, "data pack");
         }
     }
-    // The instrument registry is data-driven, so its members are the
-    // instruments the packs define (`load_instruments`), not a frozen
-    // export's: a tag element naming no loaded instrument is missing like
-    // any other registry's (`ElementLookup.fromFrozenRegistry` over the
-    // registry being built). A root carrying no instrument files at all
-    // keeps every element, as a root without the export does above.
-    let known = if kind == "instrument" {
-        let ids: HashSet<String> = load_instruments(root, overlay).into_keys().collect();
-        (!ids.is_empty()).then_some(ids)
-    } else {
-        frozen_registry_ids(root, kind)
-    };
-    Ok(TagLayers::resolve_all(raw, |id| {
-        known.as_ref().is_none_or(|ids| ids.contains(id))
-    }))
+    definitions
 }
 /// The fluids the loaded mods declared with `declare_fluid`, plugged in by
 /// the game layer at startup (an engine crate cannot depend on the mod
@@ -1375,7 +1367,7 @@ impl Items {
             root, overlay, defaults,
         )?);
         let stew_holders = Arc::new(crate::flowers::SuspiciousStewHolders::load(root)?);
-        Ok(Self {
+        let mut table = Self {
             items: Arc::new(items),
             block_items: Default::default(),
             stew_holders,
@@ -1388,12 +1380,12 @@ impl Items {
             mob_visibility,
             order,
             registry_order,
-            block_tags: load_tags(root, "block", overlay)?,
-            item_tags: load_tags(root, "item", overlay)?,
-            fluid_tags: load_tags(root, "fluid", overlay)?,
-            item_tag_order: load_tag_lists(root, "item", overlay)?,
-            block_tag_order: load_tag_lists(root, "block", overlay)?,
-            fluid_tag_order: load_tag_lists(root, "fluid", overlay)?,
+            block_tags: Default::default(),
+            item_tags: Default::default(),
+            fluid_tags: Default::default(),
+            item_tag_order: Default::default(),
+            block_tag_order: Default::default(),
+            fluid_tag_order: Default::default(),
             biome_tag_order: load_tag_lists(root, "worldgen/biome", overlay)?,
             structure_tag_order: load_tag_lists(root, "worldgen/structure", overlay)?,
             entity_type_tags: Arc::new(entity_tags),
@@ -1403,8 +1395,23 @@ impl Items {
             instruments: load_instruments(root, overlay),
             instrument_tag_order: load_tag_lists(root, "instrument", overlay)?,
             enchantments,
-        })
+        };
+        table.load_registry_tags(root, overlay)?;
+        Ok(table)
     }
+
+    /// Build membership and ordered queries from one binding per registry.
+    fn load_registry_tags(&mut self, root: &Path, overlay: &PackOverlay) -> Result<()> {
+        for (registry, kind) in [
+            (TagRegistry::Block, "block"),
+            (TagRegistry::Item, "item"),
+            (TagRegistry::Fluid, "fluid"),
+        ] {
+            self.set_tags(registry, load_tag_lists(root, kind, overlay)?);
+        }
+        Ok(())
+    }
+
     /// Use the server's loaded loot-table snapshot for item and block drops.
     pub fn set_loot_tables(&mut self, tables: Arc<horizon_world::loot::LootTables>) {
         self.loot = tables;

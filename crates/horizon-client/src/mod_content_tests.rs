@@ -1485,7 +1485,7 @@ fn ruby_mod_with_pistons(dir: &Path, pistons: bool) -> ContentMod {
         ),
         (
             "data/c/tags/item/gems/ruby.json",
-            r#"{"values": ["ruby:ruby", "othermod:ruby"]}"#,
+            r##"{"values": ["ruby:ruby", "othermod:ruby", "#c:gems/diamond"]}"##,
         ),
         (
             "assets/ruby/lang/en_us.json",
@@ -1898,7 +1898,10 @@ fn content_root_loads_with_every_table() {
         assert!(!pickaxe.contains("ruby:left_out") && !pickaxe.contains("othermod:thing"));
         assert!(pickaxe.contains("minecraft:stone"));
         // Convention tags load, with the ids nobody registers dropped.
-        assert_eq!(items.item_tag_order["c:gems/ruby"], ["ruby:ruby"]);
+        assert_eq!(
+            items.item_tag_order["c:gems/ruby"],
+            ["ruby:ruby", "minecraft:diamond"]
+        );
 
         crate::collisions::load(&root, new).unwrap();
         crate::models::load_visibility(&root, new).unwrap();

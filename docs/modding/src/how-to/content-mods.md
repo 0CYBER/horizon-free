@@ -1095,6 +1095,12 @@ this content into its block and item tables (`horizon_client::mod_content`, [mod
 naming an id nobody registers (a block a port left out, another mod's item) is dropped, so the rest of the tag
 loads; vanilla would drop the whole tag.
 
+Common convention tags have default members even without a content mod. For example, `#c:ingots/gold`
+includes gold ingots, `#c:rods/wooden` includes sticks, and an enchantment provider can use
+`#c:increase_block_drops` for Fortune. Mods can borrow the names from `mod_api::convention_tags`
+(`tags.key(&convention_tags::item::INGOTS_IRON)`). The names stay the same across reloads;
+membership follows the active packs. Replacing a material tag also changes its parent, such as `#c:ingots`.
+
 Tags merge as a data pack's do. Every mod's file for one tag (vanilla's `data/minecraft/tags/`, the convention
 `data/c/tags/`, or another mod's) adds its values after vanilla's and the mods' before it, in load order. A file with
 `"replace": true` first drops what came before it, vanilla's entries and the earlier mods', and the mods after it

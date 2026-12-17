@@ -65,6 +65,7 @@ fn flat_world() -> World {
 struct Bot {
     c: Connection,
     name: String,
+    tags: Vec<cfg::RegistryTags>,
 }
 impl Bot {
     fn recv_play(&mut self) -> Result<C, String> {
@@ -125,7 +126,7 @@ fn connect(port: u16, name: &str, known_pack: bool) -> Result<Bot, String> {
     }
     c.send(&cfg::Serverbound::ClientInformation(ClientInformation::new(4)).encode())
         .map_err(e)?;
-    let (mut registries, mut tags, mut features) = (0, 0, 0);
+    let (mut registries, mut tags, mut features) = (0, Vec::new(), 0);
     loop {
         let (id, payload) = c.recv().map_err(e)?;
         match cfg::Clientbound::decode(id, &payload).map_err(e)? {
@@ -146,7 +147,7 @@ fn connect(port: u16, name: &str, known_pack: bool) -> Result<Bot, String> {
                 let has_data = r.entries.iter().any(|e| e.data.is_some());
                 assert_eq!(has_data, !known_pack, "{}", r.registry);
             }
-            cfg::Clientbound::UpdateTags(t) => tags += t.registries.len(),
+            cfg::Clientbound::UpdateTags(t) => tags.extend(t.registries),
             cfg::Clientbound::UpdateEnabledFeatures(_) => features += 1,
             cfg::Clientbound::FinishConfiguration(_) => {
                 c.send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
@@ -157,11 +158,12 @@ fn connect(port: u16, name: &str, known_pack: bool) -> Result<Bot, String> {
         }
     }
     assert!(registries >= 28, "registries: {registries}");
-    assert!(tags >= 5, "tag registries: {tags}");
+    assert!(tags.len() >= 5, "tag registries: {}", tags.len());
     assert_eq!(features, 1);
     Ok(Bot {
         c,
         name: name.into(),
+        tags,
     })
 }
 
@@ -299,6 +301,137 @@ fn run<T: Send + 'static>(
         assert!(start.elapsed() < Duration::from_secs(40), "timed out");
     }
     handle.join().unwrap().unwrap()
+}
+
+/// A world pack supplies a cost provider but no tags. After reload a second
+/// pack replaces its pool and extends an ingredient used by a nested tag.
+#[test]
+fn convention_tags_reach_providers_and_lan_guests_after_reload() {
+    use horizon_client::{
+        crafting::ResolvedSources,
+        datapack::{DataPack, DataStore},
+        items::{ItemStack, Items},
+        resource_source::ResourceSource,
+    };
+    use horizon_core::random::LegacyRandom;
+    use horizon_world::loot::PackOverlay;
+
+    let Some(root) = resources() else {
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let pack = |name: &str, files: &[(&str, &str)]| {
+        let dir = scratch.path().join(name);
+        for (path, json) in files {
+            let path = dir.join("data").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, json).unwrap();
+        }
+        DataPack::from_source(name.into(), ResourceSource::directory(dir))
+    };
+    let provider = pack(
+        "provider",
+        &[(
+            "test/enchantment_provider/mining.json",
+            r##"{"type":"minecraft:by_cost","cost":30,"enchantments":"#c:increase_block_drops"}"##,
+        )],
+    );
+    let changes = pack(
+        "changes",
+        &[
+            (
+                "c/tags/enchantment/increase_block_drops.json",
+                r#"{"replace":true,"values":["minecraft:silk_touch"]}"#,
+            ),
+            (
+                "c/tags/item/ingots/gold.json",
+                r#"{"values":["minecraft:gold_nugget"]}"#,
+            ),
+        ],
+    );
+    let defaults = horizon_world::item_defaults::read(&root).unwrap();
+    let mut previous: Option<Arc<SyncData>> = None;
+    for (packs, enchantment) in [
+        (&[&provider][..], "minecraft:fortune"),
+        (&[&provider, &changes][..], "minecraft:silk_touch"),
+    ] {
+        let store = DataStore::load(packs);
+        let files = store.files.into_iter().collect::<Vec<_>>();
+        let overlay = PackOverlay::new(&files);
+        let items = Items::tags_only(&root, &overlay, &defaults).unwrap();
+        let picked = items.enchantments.enchant_from_provider(
+            &items,
+            "test:mining",
+            &mut LegacyRandom::new(42),
+            &ItemStack::new("minecraft:diamond_pickaxe", 1),
+            1.0,
+        );
+        assert_eq!(picked.len(), 1);
+        assert_eq!(&*picked[0].0, enchantment);
+
+        let sources = ResolvedSources::load_or_empty(&root, &overlay, &server_load());
+        let sync = match &previous {
+            None => SyncData::load(&root, &overlay, &defaults, &sources),
+            Some(old) => SyncData::reload(&root, &overlay, old, &defaults, &sources),
+        }
+        .unwrap();
+        let sync = Arc::new(sync);
+        let mut server = server_sync(sync.clone(), NetConfig::loopback(0, "Test".into(), 8));
+        let port = server.hub.lan.port;
+        let guest = run(&mut server, move || connect(port, "Miner", true));
+        let sent = |registry: &str, name: &str| {
+            &guest
+                .tags
+                .iter()
+                .find(|r| r.registry == registry)
+                .unwrap()
+                .tags
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap()
+                .ids
+        };
+        assert_eq!(
+            sent("minecraft:enchantment", "c:increase_block_drops"),
+            &[sync.id("minecraft:enchantment", enchantment).unwrap()]
+        );
+        let mut gold = vec![sync.id("minecraft:item", "minecraft:gold_ingot").unwrap()];
+        if previous.is_some() {
+            gold.push(sync.id("minecraft:item", "minecraft:gold_nugget").unwrap());
+        }
+        assert_eq!(sent("minecraft:item", "c:ingots/gold"), &gold);
+        if previous.is_none() {
+            // Validate the lower layer against the real registries. Optional
+            // references must not conceal stale names on the pinned version.
+            for kind in ["item", "block", "fluid", "enchantment"] {
+                let registry = format!("minecraft:{kind}");
+                for (tag, entries) in horizon_core::convention_tags::defaults(kind) {
+                    let actual = sent(&registry, tag);
+                    for entry in entries {
+                        if let Some(child) = entry.strip_prefix('#') {
+                            assert!(!sent(&registry, child).is_empty(), "{registry} {child}");
+                        } else {
+                            let name = format!("minecraft:{entry}");
+                            let id = sync.id(&registry, &name).unwrap_or_else(|| {
+                                panic!("{registry} {tag}: unknown member {name}")
+                            });
+                            assert!(actual.contains(&id), "{registry} {tag}: missing {name}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            sent("minecraft:item", "c:ingots")
+                .contains(&sync.id("minecraft:item", "minecraft:gold_nugget").unwrap()),
+            previous.is_some()
+        );
+        assert_eq!(
+            items.item_in_tag("c:ingots", "minecraft:gold_nugget"),
+            previous.is_some()
+        );
+        previous = Some(sync);
+    }
 }
 
 /// An integrated server opened to LAN with a signed-in owner: a guest's
