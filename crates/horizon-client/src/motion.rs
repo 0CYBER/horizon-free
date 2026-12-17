@@ -2141,6 +2141,9 @@ impl MotionWorld<'_, '_, '_> {
             crate::block_contact::QuietBox::learn(&*self.scene, bounds, key, facts).map(Box::new);
     }
     fn effects_from_blocks(&mut self, pass: BlockPass) -> Result<()> {
+        self.effects_from_blocks_for(pass, None)
+    }
+    fn effects_from_blocks_for(&mut self, pass: BlockPass, from: Option<Vec3>) -> Result<()> {
         use horizon_world::entity_move::MovementRecord;
         thread_local! {
             static SCRATCH: std::cell::RefCell<(
@@ -2185,14 +2188,16 @@ impl MotionWorld<'_, '_, '_> {
             }
         }
         movements.clear();
-        movements.extend(self.player.history.records().iter().copied());
-        if pass != BlockPass::ServerStuck {
-            self.player.history.clear();
+        if from.is_none() {
+            movements.extend(self.player.history.records().iter().copied());
+            if pass != BlockPass::ServerStuck {
+                self.player.history.clear();
+            }
         }
         let position = self.player.position;
         match movements.last() {
             None => movements.push(MovementRecord {
-                from: self.player.old_position,
+                from: from.unwrap_or(self.player.old_position),
                 to: position,
                 original: None,
             }),
@@ -2840,6 +2845,28 @@ impl MotionWorld<'_, '_, '_> {
         }
         entity_move::move_entity(self, mover, gate.delta())
     }
+    /// `PistonMovingBlockEntity.moveEntityByPiston`: the player's ordinary
+    /// `Entity.move` owns the limiter and collision flags. Even a spent budget
+    /// leaves an immediate block-contact check at the resulting position.
+    pub fn piston_push(&mut self, movement: Vec3) -> Result<()> {
+        let gate = crate::move_gate::armed(
+            self.loop_context,
+            self.player.entity_id as u32,
+            "minecraft:player",
+            MoverType::Piston,
+            movement,
+        );
+        if gate.skipped() {
+            return Ok(());
+        }
+        let from = self.player.position;
+        self.move_local(MoverType::Piston, gate.delta())?;
+        if self.player.block_effects {
+            self.effects_from_blocks_for(BlockPass::Client, Some(from))?;
+        }
+        self.player.history.remove_latest();
+        Ok(())
+    }
 
     /// `Entity.move(SELF)`: a game-side move gate has already admitted the mod's
     /// displacement. Run the normal player physics, then refresh the actual
@@ -2961,8 +2988,12 @@ impl MotionWorld<'_, '_, '_> {
         if gate.skipped() {
             return Ok(());
         }
+        self.move_local(MoverType::SelfMovement, gate.delta())
+    }
+
+    fn move_local(&mut self, mover: MoverType, delta: Vec3) -> Result<()> {
         let before = self.player.position;
-        entity_move::move_entity(self, MoverType::SelfMovement, gate.delta())?;
+        entity_move::move_entity(self, mover, delta)?;
         let dx = (self.player.position.x - before.x) as f32;
         let dz = (self.player.position.z - before.z) as f32;
         self.update_auto_jump(dx, dz)
@@ -3002,7 +3033,7 @@ impl crate::auto_jump::AutoJumpWorld for MotionWorld<'_, '_, '_> {
 impl MovementStatisticsWorld for MotionWorld<'_, '_, '_> {
     type Error = Box<dyn std::error::Error>;
     fn passenger(&mut self) -> Result<bool> {
-        Ok(false)
+        Ok(self.player.is_passenger)
     }
     fn swimming(&mut self) -> Result<bool> {
         Ok(self.player.swimming)

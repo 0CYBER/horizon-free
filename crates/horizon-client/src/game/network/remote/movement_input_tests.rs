@@ -311,6 +311,215 @@ fn movement_input_disabled_listener_keeps_vanilla_keys() {
     );
 }
 
+/// `Minecraft.tick`: the player travels before the extending block sweeps it.
+/// The server sees the result, not a pre-push move followed by a correction.
+#[test]
+#[ignore = "daily"]
+fn piston_after_travel_reports_the_resolved_move_once() {
+    use crate::game::native_client_session::tests::logged_client;
+    use horizon_core::{geometry::Direction, position::BlockPos};
+    use horizon_protocol::{connection::Connection, packets::play::Serverbound as S};
+    use horizon_world::level::pistons::MovingPiston;
+
+    with_client_game(|game| {
+        let mut server = Connection::local(logged_client(game));
+        server
+            .reader
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        local_rotation_tests::finish_login(&mut server);
+        let remote = game.remote.as_mut().unwrap();
+        remote.loaded_sent = true;
+        remote.level_load.finish();
+        game.title = None;
+        game.screen = Screen::Playing;
+        let state = |name| game.pack.assets.registry.default_state(name).unwrap();
+        let stone = state("minecraft:stone");
+        let slime = state("minecraft:slime_block");
+        let moving = state("minecraft:moving_piston");
+        let mut chunk = Chunk::empty(0, 0);
+        for z in [4, 7, 10, 13] {
+            chunk.set(5, 63, z, stone.0);
+            chunk.set(5, if z == 13 { 65 } else { 64 }, z, moving.0);
+        }
+        chunk.set(6, 64, 7, stone.0);
+        chunk.set(6, 65, 7, stone.0);
+        chunk.set(5, 65, 10, moving.0);
+        game.streaming.insert_remote(&mut game.world, chunk);
+
+        let mut trace = Vec::new();
+        let half = f64::from(0.3_f32);
+        for (z, expected_x, flags, vx) in [
+            (4, 5.5 + half + 0.01, 0, 1.0),
+            (7, 6.0 - half, 2, 0.0),
+            (10, 5.5 + 0.51, 0, 0.0),
+            (13, 5.5, 1, 0.0),
+        ] {
+            let start = Vec3::new(5.5, 64.0, f64::from(z) + 0.5);
+            let mut player = PlayerMotion::new(game.motion, start).unwrap();
+            player.velocity.y = -0.08;
+            player.ground.on_ground = true;
+            game.player = Some(player);
+            let mut extend = |y, direction, moved_state, progress| {
+                game.block_ticks.load_moving_piston(
+                    BlockPos::new(5, y, z),
+                    MovingPiston {
+                        moved_state,
+                        direction,
+                        extending: true,
+                        source: false,
+                        progress,
+                        progress_o: progress,
+                        last_ticked: 0,
+                        death_ticks: 0,
+                        id: 0,
+                    },
+                );
+            };
+            match z {
+                10 => {
+                    // Different progress: together the two pushes ask for more than 0.51.
+                    // Keep the head clear during travel so the player doesn't start crawling.
+                    extend(65, Direction::East, stone, 0.0);
+                    extend(64, Direction::East, stone, 0.5);
+                }
+                13 => extend(65, Direction::Down, stone, 0.0),
+                _ => extend(64, Direction::East, slime, 0.0),
+            }
+            game.sync_moving_pistons();
+            let age = game.player_model.as_ref().map(|m| m.age);
+            game.tick_remote().unwrap();
+
+            let mut moves = Vec::new();
+            loop {
+                let (id, payload) = server.recv().unwrap();
+                match S::decode(id, &payload).unwrap() {
+                    S::MovePlayerPos(p) => moves.push(([p.x, p.y, p.z], p.flags)),
+                    S::MovePlayerPosRot(p) => moves.push(([p.x, p.y, p.z], p.flags)),
+                    S::MovePlayerRot(_) | S::MovePlayerStatus(_) => {
+                        panic!("unexpected extra movement for lane {z}")
+                    }
+                    S::ClientTickEnd(_) => break,
+                    _ => {}
+                }
+            }
+            let player = game.player.as_ref().unwrap();
+            assert_eq!(game.previous_position, start, "travel origin in lane {z}");
+            assert_eq!(moves, [([expected_x, 64.0, start.z], flags)], "lane {z}");
+            assert_eq!(player.position.components(), moves[0].0);
+            assert_eq!(player.velocity.x, vx, "slime launch in lane {z}");
+            // EntityRenderer interpolates from the tick origin to the pushed body.
+            // LivingEntity has already animated: a push is not a walking step.
+            let model = game.player_model.as_ref().unwrap();
+            assert_eq!(model.previous, start, "render origin in lane {z}");
+            assert_eq!(
+                model.position, player.position,
+                "render endpoint in lane {z}"
+            );
+            assert_eq!(model.limb_position, 0.0, "walk cycle in lane {z}");
+            if let Some(age) = age {
+                assert_eq!(model.age, age + 1, "one animation tick in lane {z}");
+            }
+            trace.push((moves[0].0, moves[0].1, player.velocity.x));
+        }
+        if let Some(path) = std::env::var_os("HORIZON_PLAYER_PISTON_TRACE") {
+            std::fs::write(path, serde_json::to_vec(&trace).unwrap()).unwrap();
+        }
+    });
+}
+
+/// Piston A ticks before piston B: A pushes the local player into a boat's old
+/// cell, and B pushes that boat away. Interleaving player and non-player bodies
+/// per piston in ticker order makes A stop the player at the boat's pre-B edge.
+#[test]
+#[ignore = "daily"]
+fn remote_piston_interleaves_player_and_boat_in_ticker_order() {
+    use crate::game::boats::Boat;
+    use crate::game::native_client_session::tests::logged_client;
+    use horizon_core::{geometry::Direction, position::BlockPos};
+    use horizon_protocol::connection::Connection;
+    use horizon_world::level::pistons::MovingPiston;
+
+    with_client_game(|game| {
+        let mut server = Connection::local(logged_client(game));
+        server
+            .reader
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        local_rotation_tests::finish_login(&mut server);
+        let remote = game.remote.as_mut().unwrap();
+        remote.loaded_sent = true;
+        remote.level_load.finish();
+        game.title = None;
+        game.screen = Screen::Playing;
+
+        let state = |name| game.pack.assets.registry.default_state(name).unwrap();
+        let stone = state("minecraft:stone");
+        let moving = state("minecraft:moving_piston");
+        let mut chunk = Chunk::empty(0, 0);
+        for x in 5..=8 {
+            chunk.set(x, 63, 4, stone.0);
+        }
+        // Keep the player from stepping up onto the 0.5625-tall boat (step_height = 0.6).
+        chunk.set(5, 66, 4, stone.0);
+        chunk.set(6, 66, 4, stone.0);
+        chunk.set(5, 64, 4, moving.0);
+        chunk.set(7, 64, 4, moving.0);
+        game.streaming.insert_remote(&mut game.world, chunk);
+
+        let start = Vec3::new(5.5, 64.0, 4.5);
+        let mut player = PlayerMotion::new(game.motion, start).unwrap();
+        player.velocity.y = -0.08;
+        player.ground.on_ground = true;
+        game.player = Some(player);
+
+        let boat_start = Vec3::new(6.6, 64.0, 4.5);
+        let boat = Boat::new(42, "oak".into(), boat_start, 0.0);
+        let boat_min_x = boat.bounds().min_position().x;
+        game.boats.push(boat);
+
+        let mut extend = |x| {
+            game.block_ticks.load_moving_piston(
+                BlockPos::new(x, 64, 4),
+                MovingPiston {
+                    moved_state: stone,
+                    direction: Direction::East,
+                    extending: true,
+                    source: false,
+                    progress: 0.0,
+                    progress_o: 0.0,
+                    last_ticked: 0,
+                    death_ticks: 0,
+                    id: 0,
+                },
+            );
+        };
+        // Piston A (x=5) ticks before piston B (x=7).
+        extend(5);
+        extend(7);
+        game.sync_moving_pistons();
+        game.tick_remote().unwrap();
+
+        let half = f64::from(0.3_f32);
+        let player = game.player.as_ref().unwrap();
+        assert!(
+            (player.position.x - (boat_min_x - half)).abs() < 1e-6,
+            "expected player to stop at boat's pre-B edge ({}), got {}",
+            boat_min_x - half,
+            player.position.x
+        );
+        assert!(
+            player.collision.horizontal,
+            "player should record horizontal collision against boat's pre-B cell"
+        );
+        assert!(
+            game.boats[0].position.x > boat_start.x + 0.4,
+            "piston B should still push the boat east after piston A, got {}",
+            game.boats[0].position.x
+        );
+    });
+}
+
 #[path = "controller_stick_tests.rs"]
 mod controller_stick_tests;
 

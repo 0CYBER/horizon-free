@@ -5,13 +5,13 @@ use crate::auto_jump::AutoJumper;
 impl MotionWorld<'_, '_, '_> {
     pub fn update_auto_jump(&mut self, xa: f32, za: f32) -> Result<()> {
         let p = &*self.player;
-        // canAutoJump; MotionWorld drives an unmounted player (not a passenger).
+        // LocalPlayer.canAutoJump: a passenger never arms auto-jump, including on a piston move.
         let ready = crate::auto_jump::can_auto_jump(
             p.auto_jump_enabled,
             p.auto_jump_time,
             p.ground.on_ground,
             p.shift_key_down,
-            false,
+            p.is_passenger,
             p.move_vector,
             1.0,
         );

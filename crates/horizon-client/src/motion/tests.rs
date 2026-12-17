@@ -416,6 +416,47 @@ fn auto_jump_detects_collidable_entities() {
 
 #[test]
 #[ignore = "daily"]
+fn piston_push_does_not_arm_auto_jump_for_passenger() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, binding, resources) = (&v.assets, &v.render, &v.collision, &v.motion);
+    let mut scene = World::test_scene(assets, render, 1).unwrap();
+    let entities = [
+        // Floor under the player so a downward piston push keeps on_ground = true.
+        Aabb::new(Vec3::new(9.0, 99.0, 9.0), Vec3::new(11.0, 100.0, 11.0)),
+        // Step obstacle directly ahead (+Z).
+        Aabb::new(Vec3::new(9.5, 100.0, 10.5), Vec3::new(10.5, 100.8, 11.5)),
+    ];
+    let mut run = |is_passenger| {
+        let mut player = PlayerMotion::new(resources, Vec3::new(10.0, 100.0, 10.0)).unwrap();
+        player.auto_jump_enabled = true;
+        player.ground.on_ground = true;
+        player.move_vector = [0.0, 1.0];
+        player.is_passenger = is_passenger;
+        MotionWorld {
+            tag_items: None,
+            block_registries: None,
+            loop_context: crate::test_resources::server_loop_context(),
+            damage_hooks: &crate::health::DamageHooks::NONE,
+            entities: &entities,
+            player: &mut player,
+            scene: &mut scene,
+            assets,
+            collision_binding: binding,
+            resources,
+            health: &resources.health,
+        }
+        .piston_push(Vec3::new(0.0, -0.1, 0.0))
+        .unwrap();
+        player.auto_jump_time
+    };
+    assert_eq!(run(true), 0, "passenger piston push must not arm auto-jump");
+    assert_eq!(run(false), 1, "unmounted piston push arms auto-jump");
+}
+
+#[test]
+#[ignore = "daily"]
 fn player_stands_walks_sneaks_and_jumps_on_ghast() {
     let Some(v) = crate::test_fixtures::vanilla() else {
         return;

@@ -132,9 +132,12 @@ impl Game<'_> {
             self.with_level(|b, level, ticks| {
                 b.client_tick_block_entities(level, ticks);
             });
-            let pushes = std::mem::take(&mut self.block_ticks.piston_pushes);
-            self.push_piston_entities(pushes);
-            self.sync_moving_pistons();
+            // Defer piston entity sweeps (player and other bodies together in
+            // ticker order) until after local travel, keeping pre-tick piston
+            // collision shapes visible during travel.
+            if self.block_ticks.piston_pushes.is_empty() {
+                self.sync_moving_pistons();
+            }
         }
         self.tick_hand();
         if running {
@@ -170,13 +173,15 @@ impl Game<'_> {
         {
             r.own_tick_count = r.own_tick_count.wrapping_add(1);
         }
-        let Some(remote) = self.remote.as_mut().filter(|r| r.loaded_sent) else {
-            return Ok(());
-        };
-        if self.player.is_none() {
-            return Ok(());
+        if self.player.is_none() || !self.remote.as_ref().is_some_and(|r| r.loaded_sent) {
+            // Block entities still tick while LocalPlayer.tick and sendChanges wait for loading.
+            return horizon_client::block_contact::in_client_level(self.dim.id(), || {
+                self.push_remote_piston_entities()
+            });
         }
-        remote.creative_drops = remote.creative_drops.saturating_sub(1);
+        if let Some(remote) = self.remote.as_mut() {
+            remote.creative_drops = remote.creative_drops.saturating_sub(1);
+        }
         // LocalPlayer.tick reaches Player.tick once the client has loaded
         // (`ClientPacketListener.hasClientLoaded`), wherever the player is; its
         // endpoints bracket that work alone, also on the death screen, not the
@@ -412,10 +417,72 @@ impl Game<'_> {
         // server (ServerboundPlayerCommandPacket START_FALL_FLYING).
         let started_gliding = player.fall_flying && !was_gliding;
         let events = std::mem::take(&mut player.events);
-        let sneaking = player.pose == horizon_client::pose::Pose::Crouching;
-        let swimming = player.swimming;
         self.previous_eye = self.eye;
         self.eye += (player.dimensions.eye_height - self.eye) * 0.5;
+        self.play_remote_motion_events(events);
+        // A stand riding the player follows this move (tickPassenger).
+        self.seat_own_stands();
+        // Other players on this player (possibly through a plugin seat) follow this tick too;
+        // the full pass only when something rides this player.
+        if self.remote.as_ref().is_some_and(|r| {
+            let me = r.entity_id as u32;
+            r.passenger_vehicles.values().any(|seat| seat.vehicle == me)
+        }) {
+            self.position_riders();
+        }
+        // The server owns health and hunger.
+        self.apply_remote_health();
+        self.tick_avatar(before, false);
+        // LivingEntity.tick: a sleeper's xRot is 0.
+        if sleeping.is_some() {
+            self.pitch = 0.0;
+            self.snap_player_model_rotation();
+        }
+        // The player's own model (third person, the inventory's preview).
+        if !self.replay.playing() {
+            self.tick_player_model();
+        }
+        self.client_hooks_tick();
+        if !dead {
+            self.remote_tick_using();
+        }
+        if flying != was_flying {
+            self.send(S::PlayerAbilities(play::PlayerAbilitiesRequest {
+                flags: if flying { 2 } else { 0 },
+            }));
+        }
+        if started_gliding {
+            let id = self.remote.as_ref().map_or(0, |r| r.entity_id);
+            self.send(S::PlayerCommand(play::PlayerCommand {
+                id,
+                action: 6,
+                data: 0,
+            }));
+        }
+        // LocalPlayer.sendChanges sends `input.keyPresses`, which an auto-jump's `makeJump` set to
+        // jump for this tick: the server's prediction plays the jump from it. Sent as held, the jump
+        // was the client's alone, and the server saw a jump its keys didn't allow.
+        let auto_jumped = self.player.as_ref().is_some_and(|p| p.was_auto_jump);
+        // Minecraft.tick: travel (including a passenger's rideTick) is over. Apply the
+        // moving blocks before sampling the position and flags for this tick's one send.
+        if !self.block_ticks.piston_pushes.is_empty() {
+            self.push_remote_piston_entities()?;
+            if let Some(player) = &mut self.player {
+                let events = std::mem::take(&mut player.events);
+                self.play_remote_motion_events(events);
+            }
+        }
+        self.remote_send_state(input | u8::from(auto_jumped) << 4);
+        Ok(())
+    }
+
+    fn play_remote_motion_events(&mut self, events: Vec<horizon_client::motion::MotionEvent>) {
+        let (sneaking, swimming) = self.player.as_ref().map_or((false, false), |player| {
+            (
+                player.pose == horizon_client::pose::Pose::Crouching,
+                player.swimming,
+            )
+        });
         for event in events {
             match event {
                 horizon_client::motion::MotionEvent::Emission {
@@ -517,51 +584,6 @@ impl Game<'_> {
                 _ => {}
             }
         }
-        // A stand riding the player follows this move (tickPassenger).
-        self.seat_own_stands();
-        // Other players on this player (possibly through a plugin seat) follow this tick too;
-        // the full pass only when something rides this player.
-        if self.remote.as_ref().is_some_and(|r| {
-            let me = r.entity_id as u32;
-            r.passenger_vehicles.values().any(|seat| seat.vehicle == me)
-        }) {
-            self.position_riders();
-        }
-        // The server owns health and hunger.
-        self.apply_remote_health();
-        self.tick_avatar(before, false);
-        // LivingEntity.tick: a sleeper's xRot is 0.
-        if sleeping.is_some() {
-            self.pitch = 0.0;
-            self.snap_player_model_rotation();
-        }
-        // The player's own model (third person, the inventory's preview).
-        if !self.replay.playing() {
-            self.tick_player_model();
-        }
-        self.client_hooks_tick();
-        if !dead {
-            self.remote_tick_using();
-        }
-        if flying != was_flying {
-            self.send(S::PlayerAbilities(play::PlayerAbilitiesRequest {
-                flags: if flying { 2 } else { 0 },
-            }));
-        }
-        if started_gliding {
-            let id = self.remote.as_ref().map_or(0, |r| r.entity_id);
-            self.send(S::PlayerCommand(play::PlayerCommand {
-                id,
-                action: 6,
-                data: 0,
-            }));
-        }
-        // LocalPlayer.sendChanges sends `input.keyPresses`, which an auto-jump's `makeJump` set to
-        // jump for this tick: the server's prediction plays the jump from it. Sent as held, the jump
-        // was the client's alone, and the server saw a jump its keys didn't allow.
-        let auto_jumped = self.player.as_ref().is_some_and(|p| p.was_auto_jump);
-        self.remote_send_state(input | u8::from(auto_jumped) << 4);
-        Ok(())
     }
 }
 

@@ -44,6 +44,11 @@ impl MovementHistory {
         }
         self.records.push_back(record);
     }
+    /// `Entity.removeLatestMovementRecording`: a piston has already applied
+    /// the effects of this movement.
+    pub fn remove_latest(&mut self) {
+        self.records.pop_back();
+    }
     pub fn clear(&mut self) {
         self.records.clear();
     }

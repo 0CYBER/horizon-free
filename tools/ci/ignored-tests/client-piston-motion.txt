@@ -1,0 +1,3 @@
+horizon-client game::remote::movement_input_tests::piston_after_travel_reports_the_resolved_move_once lib daily resources
+horizon-client game::remote::movement_input_tests::remote_piston_interleaves_player_and_boat_in_ticker_order lib daily resources
+horizon-client-lib motion::tests::piston_push_does_not_arm_auto_jump_for_passenger lib daily resources

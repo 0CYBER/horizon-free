@@ -227,7 +227,12 @@ public final class VanillaPlayerTickOracle {
         set(Entity.class, entity, "passengers", com.google.common.collect.ImmutableList.of());
     }
 
-    private static void counts(Path trace, Object unsafe, java.lang.reflect.Method allocate) throws Exception {
+    private static void counts(Path trace) throws Exception {
+        var runtime = Class.forName("sun.misc.Unsafe");
+        var instance = runtime.getDeclaredField("theUnsafe");
+        instance.setAccessible(true);
+        var unsafe = instance.get(null);
+        var allocate = runtime.getMethod("allocateInstance", Class.class);
         var level = (ClientLevel) allocate.invoke(unsafe, ClientLevel.class);
         set(net.minecraft.world.level.Level.class, level, "isClientSide", true);
         var player = (LocalPlayer) allocate.invoke(unsafe, LocalPlayer.class);
@@ -255,19 +260,18 @@ public final class VanillaPlayerTickOracle {
         Files.writeString(trace, List.of(running, frozen, respawn).toString());
     }
 
-    public static void main(String[] args) throws Exception {
+    static <T extends Scene> T newScene(Class<T> sceneType) throws Exception {
         ParityData.init();
         var runtime = Class.forName("sun.misc.Unsafe");
         var instance = runtime.getDeclaredField("theUnsafe");
         instance.setAccessible(true);
         var unsafe = instance.get(null);
         var allocate = runtime.getMethod("allocateInstance", Class.class);
-        if (args.length > 1) counts(Path.of(args[1]), unsafe, allocate);
         SERVER = (MinecraftServer) allocate.invoke(unsafe, net.minecraft.server.dedicated.DedicatedServer.class);
         var debug = MinecraftServer.class.getDeclaredField("debugSubscribers");
         debug.setAccessible(true);
         debug.set(SERVER, new net.minecraft.util.debug.ServerDebugSubscribers(SERVER));
-        var scene = (Scene) allocate.invoke(unsafe, Scene.class);
+        var scene = sceneType.cast(allocate.invoke(unsafe, sceneType));
         scene.border = new net.minecraft.world.level.border.WorldBorder();
         scene.waypoints = new net.minecraft.server.waypoints.ServerWaypointManager();
         var biome = net.minecraft.core.Holder.Reference.createStandAlone(
@@ -283,6 +287,12 @@ public final class VanillaPlayerTickOracle {
             new net.minecraft.world.level.ChunkPos(0, 0),
             net.minecraft.world.level.chunk.UpgradeData.EMPTY,
             net.minecraft.world.level.LevelHeightAccessor.create(-64, 384), factory, null);
+        return scene;
+    }
+
+    public static void main(String[] args) throws Exception {
+        var scene = newScene(Scene.class);
+        if (args.length > 1) counts(Path.of(args[1]));
         var out = new StringBuilder("[");
         for (var row : CASES) {
             var actor = new Actor(scene);
