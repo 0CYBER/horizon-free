@@ -141,6 +141,13 @@ impl Game<'_> {
                     r.clocks.clear();
                     r.clock_game_time = 0;
                     self.world.game_time = 0;
+                    // ...and fresh chat state: its nextChatIndex is 0, so a
+                    // backend switch that logs in again without reconfiguring
+                    // counts its chat from 0 too.
+                    r.next_chat_index = 0;
+                    r.signatures = Default::default();
+                    r.chat_validators.clear();
+                    r.chat_sessions.clear();
                 }
                 // handleLogin makes a new MultiPlayerGameMode (carried index 0) and a
                 // new LocalPlayer (slot 0, no effects, riding nothing: the server

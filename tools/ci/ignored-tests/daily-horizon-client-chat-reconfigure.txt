@@ -1,3 +1,4 @@
 # ClientPacketListener.nextChatIndex starting at 0 again after a reconfiguration (a proxy's server
 # restart), using prepared vanilla resources.
+horizon-client game::remote::chat::tests::chat_after_a_bare_login_counts_from_zero_again lib daily resources
 horizon-client game::remote::chat::tests::chat_after_a_reconfiguration_counts_from_zero_again lib daily resources
