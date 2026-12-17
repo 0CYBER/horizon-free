@@ -334,6 +334,51 @@ fn rotation(yaw: f32) -> S {
     })
 }
 
+/// #24560: a held drop key sends several drops a tick, and they all come
+/// before the move the client sends for that tick. Every one of them is handed
+/// to the game in the same tick, as vanilla handles every packet of the tick in
+/// order; only the move waits for the next one.
+#[test]
+fn every_drop_before_a_move_is_handled_in_its_tick() {
+    let (mut hub, _out) = hub_with_a_guest();
+    hub.guests.update(0, |g| g.load_timeout = 0);
+    let toss = || {
+        S::PlayerAction(play::PlayerAction {
+            action: 5,
+            pos: [0; 3],
+            direction: 0,
+            sequence: 0,
+        })
+    };
+    for _ in 0..3 {
+        publish_packet(&hub, toss());
+    }
+    publish_packet(&hub, rotation(10.0));
+    with_input_context(|ctx| {
+        drop(hub.poll(ctx));
+        let handled: Vec<S> = hub
+            .drain_packets(ctx)
+            .into_iter()
+            .filter_map(|event| match event {
+                HostEvent::Packet(_, packet) => Some(*packet),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            handled
+                .iter()
+                .filter(|p| matches!(p, S::PlayerAction(a) if a.action == 5))
+                .count(),
+            3,
+            "every drop before the move was handed over: {handled:?}"
+        );
+        assert_eq!(hub.guests[0].yaw, 0.0, "the move waits for the next tick");
+        drop(hub.poll(ctx));
+        drop(hub.drain_packets(ctx));
+        assert_eq!(hub.guests[0].yaw, 10.0, "the move runs in the next tick");
+    });
+}
+
 #[test]
 fn raw_boundary_orders_earlier_actions_callback_effect_and_later_movement() {
     crate::raw_payloads::test_support::with_peer(|transport| {
