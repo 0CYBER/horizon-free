@@ -904,9 +904,20 @@ impl PacketNames<'_> {
             SlotDisplay::Tag(set) => {
                 out.extend(self.holder_set(set).iter().map(|n| ItemStack::new(n, 1)))
             }
-            SlotDisplay::WithAnyPotion(source) | SlotDisplay::OnlyWithComponent(source, _) => {
-                self.stacks(source, out)
+            SlotDisplay::WithAnyPotion(source) => {
+                let mut base = Vec::new();
+                self.stacks(source, &mut base);
+                for stack in base {
+                    for potion in crate::brewing::POTIONS {
+                        out.push(
+                            stack
+                                .clone()
+                                .with_potion(&format!("minecraft:{}", potion.id)),
+                        );
+                    }
+                }
             }
+            SlotDisplay::OnlyWithComponent(source, _) => self.stacks(source, out),
             SlotDisplay::Dyed { dye, target } => {
                 let mut targets = Vec::new();
                 let mut dyes = Vec::new();
@@ -1066,12 +1077,32 @@ fn sorted_sets(e: &Entry) -> Vec<Vec<&str>> {
     sets.sort_unstable();
     sets
 }
+/// Whether two recipe results have the same item and components (ignoring count,
+/// because `SlotDisplay::Item` carries no count, and ignoring cached `wire` bytes).
+fn same_result_stack(own: &ItemStack, server: &ItemStack) -> bool {
+    own.item == server.item
+        && own.damage == server.damage
+        && match (own.data(), server.data()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a == b,
+            (Some(a), None) => *a == crate::item_data::StackData::default(),
+            (None, Some(b)) => *b == crate::item_data::StackData::default(),
+        }
+}
 /// Whether the book's own entry is the recipe a server's entry describes: the
-/// same result, category and display. A shaped recipe must have the same size
-/// and each cell, empty ones included, accepting the same items; a shapeless or
-/// smelting one, the same ingredients in any order.
+/// same result (including components), category and display. A shaped recipe
+/// must have the same size and each cell, empty ones included, accepting the
+/// same items; a shapeless or smelting one, the same ingredients in any order.
 fn same_recipe(own: &Entry, server: &Entry) -> bool {
-    if own.category != server.category || own.result.item != server.result.item {
+    if own.category != server.category
+        || !same_result_stack(&own.result, &server.result)
+        || own.variants.len() != server.variants.len()
+        || !own
+            .variants
+            .iter()
+            .zip(&server.variants)
+            .all(|(a, b)| same_result_stack(a, b))
+    {
         return false;
     }
     match (&own.display, &server.display) {

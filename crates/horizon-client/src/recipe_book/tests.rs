@@ -1406,3 +1406,211 @@ fn the_pad_recipe_view_reads_a_book_by_stable_key() {
         Some(true)
     );
 }
+
+/// A server recipe result sent as `SlotDisplay::ItemStack` with custom
+/// components (custom name, lore, custom model data) keeps its components in
+/// the recipe-book preview, in the ghost result slot, and in recipe-book search
+/// — even when it overrides an existing vanilla recipe at the same display id
+/// and ingredients (#21971). Plain component-free results still match
+/// `same_recipe` (even with cached `wire` bytes).
+#[test]
+fn server_recipe_result_preserves_components_in_preview_ghost_and_search() {
+    use horizon_core::nbt::Tag;
+    use horizon_protocol::item::Stack;
+
+    let mut book = local_book();
+    let tags = |_: &str| Vec::new();
+    let base_names = names(&tags);
+
+    // Build a custom-component result stack for display_id 12 (which matches
+    // the local vanilla `minecraft:stick` shapeless gunpowder recipe in `local_book()`).
+    let mut custom_result = ItemStack::new("minecraft:stick", 1);
+    custom_result.data_mut().custom_name = Some(Tag::String("Buttons Hub".into()));
+    custom_result.data_mut().set_other(
+        "minecraft:lore",
+        Some(Tag::List(vec![Tag::String(
+            "Opens the control panel".into(),
+        )])),
+    );
+    custom_result.data_mut().set_other(
+        "minecraft:item_model",
+        Some(Tag::String("demo:buttons_hub".into())),
+    );
+
+    let mut packet = packet_entry(12, 2, 3);
+    if let RecipeDisplay::Shapeless { result, .. } = &mut packet.display {
+        *result = SlotDisplay::ItemStack(Stack::new(2, 1));
+    }
+
+    let decode_custom = |_sent: &Stack| Some(custom_result.clone());
+    book.use_server_entries(
+        &[packet.clone()],
+        &PacketNames {
+            item: base_names.item,
+            category: base_names.category,
+            tag: base_names.tag,
+            dye: base_names.dye,
+            stack: Some(&decode_custom),
+        },
+    );
+
+    // The server entry replaced the plain local entry rather than being dropped by `same_recipe`.
+    let entry_index = book.entry_of_display(12).expect("display 12 exists");
+    let entry = &book.entries[entry_index];
+    assert_eq!(entry.result.custom_name().as_deref(), Some("Buttons Hub"));
+    assert_eq!(
+        entry
+            .result
+            .data()
+            .and_then(|d| d.other("minecraft:item_model")),
+        Some(&Tag::String("demo:buttons_hub".into()))
+    );
+
+    // Ghost result slot preserves all decoded components.
+    let items = Items::empty();
+    let ghost = book.ghost(entry, BookType::Crafting, 3, true, &items);
+    let result_slot = ghost
+        .iter()
+        .find(|slot| slot.target == GhostTarget::Result)
+        .expect("ghost result slot");
+    assert_eq!(result_slot.items, vec![custom_result.clone()]);
+
+    // Recipe-book search matches the custom name and lore via `item_tooltip::lines`.
+    let enchantments = crate::enchant::Enchantments::default();
+    let tooltip = |stack: &ItemStack| {
+        crate::item_tooltip::lines(
+            stack,
+            None,
+            &crate::item_tooltip::NoAttributeListener,
+            &enchantments,
+            &|k| Some(k.to_owned()),
+            &|_| None,
+        )
+    };
+    assert!(book.collection_matches(&[entry_index], "buttons hub", &tooltip));
+    assert!(book.collection_matches(&[entry_index], "control panel", &tooltip));
+    assert!(!book.collection_matches(&[entry_index], "unrelated", &tooltip));
+
+    // A plain component-free stack (even with cached empty wire metadata) still
+    // matches `same_recipe` and keeps the local entry confirmed.
+    let mut plain_book = local_book();
+    let mut plain_with_wire = ItemStack::new("minecraft:stick", 1);
+    let snapshot = plain_with_wire.clone();
+    plain_with_wire.data_mut().wire =
+        crate::item_data::Wire::new(snapshot, std::sync::Arc::from([]));
+    let decode_plain = |_sent: &Stack| Some(plain_with_wire.clone());
+    plain_book.use_server_entries(
+        &[packet],
+        &PacketNames {
+            item: base_names.item,
+            category: base_names.category,
+            tag: base_names.tag,
+            dye: base_names.dye,
+            stack: Some(&decode_plain),
+        },
+    );
+    assert_eq!(plain_book.confirmed_ids("minecraft:stick").as_ref(), &[12]);
+}
+
+/// `SlotDisplay::WithAnyPotion` expands into the potion-bearing result stacks
+/// matching local `Imbue` (tipped-arrow) recipes, so a matching server entry
+/// keeps the local entry (including its lingering-potion ingredient stacks) and
+/// confirms its server display id.
+#[test]
+fn server_with_any_potion_display_matches_local_imbue_variants() {
+    use horizon_protocol::item::Stack;
+
+    let potions: Vec<ItemStack> = crate::brewing::POTIONS
+        .iter()
+        .map(|p| {
+            ItemStack::new("minecraft:tipped_arrow", 8).with_potion(&format!("minecraft:{}", p.id))
+        })
+        .collect();
+    let lingering: Vec<ItemStack> = crate::brewing::POTIONS
+        .iter()
+        .map(|p| {
+            ItemStack::new("minecraft:lingering_potion", 1)
+                .with_potion(&format!("minecraft:{}", p.id))
+        })
+        .collect();
+    let cells: Vec<Option<Ingredient>> = (0..9)
+        .map(|i| {
+            Some(ing(&[if i == 4 {
+                "minecraft:lingering_potion"
+            } else {
+                "minecraft:arrow"
+            }]))
+        })
+        .collect();
+    let mut book = Book {
+        entries: vec![Entry {
+            id: "minecraft:tipped_arrow".into(),
+            display_id: 40,
+            category: Category::CraftingEquipment,
+            group: None,
+            display: Display::Shaped {
+                width: 3,
+                height: 3,
+                cells,
+            },
+            result: potions[0].clone(),
+            variants: potions.clone(),
+            stacks: vec![(4, lingering.clone())],
+        }],
+        ..Book::default()
+    };
+
+    let packet = RecipeBookEntry {
+        id: 40,
+        display: RecipeDisplay::Shaped {
+            width: 3,
+            height: 3,
+            ingredients: (0..9)
+                .map(|i| {
+                    if i == 4 {
+                        SlotDisplay::WithAnyPotion(Box::new(SlotDisplay::Item(2)))
+                    } else {
+                        SlotDisplay::Item(1)
+                    }
+                })
+                .collect(),
+            result: SlotDisplay::WithAnyPotion(Box::new(SlotDisplay::ItemStack(Stack::new(3, 8)))),
+            station: SlotDisplay::Item(0),
+        },
+        group: 0,
+        category: 1,
+        requirements: None,
+        flags: 0,
+    };
+    let item = |id: i32| {
+        match id {
+            1 => Some("minecraft:arrow"),
+            2 => Some("minecraft:lingering_potion"),
+            3 => Some("minecraft:tipped_arrow"),
+            _ => None,
+        }
+        .map(str::to_owned)
+    };
+    let category = |id: i32| (id == 1).then(|| "minecraft:crafting_equipment".to_owned());
+    let tag = |_: &str| Vec::new();
+    let decode =
+        |sent: &Stack| item(sent.item).map(|name| ItemStack::new(&name, sent.count.max(1) as u32));
+
+    book.use_server_entries(
+        &[packet],
+        &PacketNames {
+            item: &item,
+            category: &category,
+            tag: &tag,
+            dye: None,
+            stack: Some(&decode),
+        },
+    );
+
+    assert_eq!(book.confirmed_ids("minecraft:tipped_arrow").as_ref(), &[40]);
+    let entry = book
+        .entry("minecraft:tipped_arrow")
+        .expect("local entry kept");
+    assert_eq!(entry.variants, potions);
+    assert_eq!(entry.stacks, vec![(4, lingering)]);
+}
