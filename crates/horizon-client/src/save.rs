@@ -5489,15 +5489,47 @@ fn restore_level_dat(dir: &Path) {
     }
 }
 /// `PlayerDataStorage.backup`: a player file that fails to load is copied to
-/// `<uuid>_corrupted_<time>.dat` before it is written over.
+/// `<uuid>_corrupted_<time>.dat` at load, before the `.dat_old` fallback.
+///
+/// Vanilla copies with `REPLACE_EXISTING|COPY_ATTRIBUTES`. Horizon deliberately
+/// refuses an existing destination instead (`create_new`): a file already standing
+/// at the `_corrupted_<time>` name (the stamp has one-second resolution), or a
+/// planted symlink there, is left alone rather than truncated or followed out of
+/// the player-data directory. With no existing destination the copy is vanilla's.
 pub(crate) fn back_up_unreadable_player(path: &Path) {
     if path.is_file()
         && read_dat(path).is_none()
         && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
     {
-        // Vanilla's `Files.copy` has no `REPLACE_EXISTING`: an existing (or
-        // planted symlink) destination refuses the copy instead of being
-        // truncated or followed out of the player-data directory.
+        // The same unreadable bytes already copied aside (by the load that
+        // preceded this save, say) are not copied again under a later second's
+        // stamp: one copy of a given broken file is enough. The comparison
+        // reads through the load's bounded reader, so a source or a candidate
+        // backup past that bound is never read whole: the scan just misses,
+        // and an oversized source still gets the streaming copy below.
+        let max = Limits::saved().max_stored_bytes();
+        if let (Ok(bytes), Some(parent)) = (read_dat_bytes(path, max), path.parent()) {
+            let prefix = format!("{stem}_corrupted_");
+            if let Ok(entries) = fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if name.to_string_lossy().starts_with(&prefix)
+                        && entry.path().extension().is_some_and(|e| e == "dat")
+                        && !entry
+                            .path()
+                            .symlink_metadata()
+                            .is_ok_and(|m| m.file_type().is_symlink())
+                        && entry
+                            .path()
+                            .metadata()
+                            .is_ok_and(|m| m.len() == bytes.len() as u64)
+                        && read_dat_bytes(&entry.path(), max).is_ok_and(|seen| seen == bytes)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
         let destination = path.with_file_name(format!("{stem}_corrupted_{}.dat", backup_stamp()));
         if let Ok(mut backup) = fs::OpenOptions::new()
             .write(true)
@@ -6494,14 +6526,14 @@ impl Level {
         }
     }
     pub fn read(dir: &Path) -> Option<Self> {
-        Self::read_root(dir, read_level_dat(dir)?, Default::default())
+        Self::read_root(dir, read_level_dat(dir)?, Default::default(), true)
     }
     /// Load a world using its session rule definitions.
     pub fn read_with_registry(
         dir: &Path,
         registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
     ) -> Option<Self> {
-        Self::read_root(dir, read_level_dat(dir)?, registry)
+        Self::read_root(dir, read_level_dat(dir)?, registry, true)
     }
     /// Read the current world metadata without falling back to level.dat_old.
     /// `readLevelSummary`: a `Data.version` `makeLevelSummary` rejects makes the
@@ -6516,12 +6548,18 @@ impl Level {
             dir,
             horizon_world::datafix::summary(root),
             Default::default(),
+            false,
         )
     }
+    /// `backup_unreadable`: an actual load backs a player file that does not
+    /// read up aside first (vanilla `load`); a summary read (the world list)
+    /// writes nothing — the broken file stays broken, so listing must not
+    /// copy it once per visit.
     fn read_root(
         dir: &Path,
         root: Tag,
         registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
+        backup_unreadable: bool,
     ) -> Option<Self> {
         if is_native_guard(&root) {
             return None;
@@ -6648,11 +6686,16 @@ impl Level {
         // own file, not another player's (`PlayerList.loadPlayerData`): `load_owner` does.
         let uuid = uuid_from_tag(data.get("singleplayer_uuid"));
         let player_dir = dir.join("players").join("data");
-        // PlayerDataStorage.load: the player's file, else its .dat_old.
+        // `PlayerDataStorage.load`: the player's file; if it does not read, copy it aside
+        // (`<uuid>_corrupted_<time>.dat`) before its `.dat_old` is tried, as the guest load does.
         let owner = uuid.and_then(|u| {
             let name = uuid_text(u);
-            read_player_dat(&player_dir.join(format!("{name}.dat")))
-                .or_else(|| read_player_dat(&player_dir.join(format!("{name}.dat_old"))))
+            let main = player_dir.join(format!("{name}.dat"));
+            let read = read_player_dat(&main);
+            if backup_unreadable && read.is_none() {
+                back_up_unreadable_player(&main);
+            }
+            read.or_else(|| read_player_dat(&player_dir.join(format!("{name}.dat_old"))))
         });
         level.singleplayer_file = owner.is_some();
         let player = owner.or_else(|| data.get("Player").cloned());
@@ -7158,6 +7201,11 @@ impl Level {
             .join("players")
             .join("data")
             .join(format!("{}.dat", uuid_text(uuid)));
+        // Safety net for a destination no load backed up (a legacy world whose
+        // `Data.Player` names this file, which `Level::read` never tried to
+        // read): copy an unreadable file aside before replacing it. A file the
+        // load already copied is not copied again (same bytes, see
+        // `back_up_unreadable_player`).
         back_up_unreadable_player(&player_file);
         write_dat(&player_file, self.player_tag())
     }

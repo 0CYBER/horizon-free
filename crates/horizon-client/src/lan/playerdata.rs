@@ -105,7 +105,7 @@ pub fn load_disk(
     // `PlayerDataStorage.load`: a `.dat` that does not read is copied aside
     // (`<uuid>_corrupted_<time>.dat`) before the `.dat_old` is tried, so the
     // guest's next save does not bury the only copy of it. The owner's load
-    // from level.dat defers the same copy to its own save (`save_owner`).
+    // from level.dat (`Level::read`) makes the same copy at its load.
     let main = read_player_dat(&file);
     if main.is_none() {
         crate::save::back_up_unreadable_player(&file);
@@ -142,6 +142,14 @@ pub fn load_owner(
     prototypes: &crate::item_data::ItemPrototypes,
 ) -> bool {
     if let Some(level) = saved.filter(|l| l.singleplayer_file) {
+        // The named file loaded, but the owner's own file — the one their
+        // saves write — may be a different file (`Level::read` backed that
+        // one up, not this). Copy an unreadable own file aside at load too,
+        // so a later save cannot bury the only copy of it. When the named
+        // file is their own, `Level::read` already made the copy.
+        if level.player_uuid != Some(uuid_ints(guest.uuid)) {
+            crate::save::back_up_unreadable_player(&path(world, guest.uuid));
+        }
         apply(guest, level, prototypes);
         return level.position.is_some();
     }
@@ -165,6 +173,9 @@ pub fn save_owner(guest: &Guest, level: &mut Level, world: &Path) -> bool {
     // then the owner's own, not another player's the world happened to name.
     level.player_uuid = Some(uuid_ints(guest.uuid));
     store(guest, level, None);
+    // Safety net (see `Level::write_player`): the owner's load copies an
+    // unreadable own file aside already, and the same bytes are not copied
+    // again; this covers a destination no load reached.
     crate::save::back_up_unreadable_player(&path(world, guest.uuid));
     if !save(guest, world) {
         return false;

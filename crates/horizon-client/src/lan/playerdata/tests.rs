@@ -679,6 +679,181 @@ fn a_corrupted_guest_file_is_copied_aside_at_load() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `PlayerDataStorage.load` for the owner (`Level::read`): a `.dat` that does
+/// not read is copied aside at load, with no save, before the `.dat_old`
+/// fallback; a valid `.dat` makes no copy, and the owner's later save adds none.
+#[test]
+fn a_corrupted_owner_file_is_copied_aside_at_load() {
+    let backups = |dir: &Path, uuid: u128| {
+        let stem = format!("{}_corrupted_", uuid_string(uuid));
+        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
+            .collect();
+        found.sort();
+        found
+    };
+    let owner = 45;
+    let dir = world("corrupted-owner");
+    let mut level = Level::default();
+    store(&holding(owner, "minecraft:diamond", 5), &mut level, None);
+    level.player_uuid = Some(uuid_ints(owner));
+    level.write(&dir).unwrap();
+    let file = path(&dir, owner);
+    std::fs::copy(&file, file.with_extension("dat_old")).unwrap();
+    // A valid `.dat` loads and makes no copy.
+    let valid = Level::read(&dir).unwrap();
+    assert!(valid.singleplayer_file);
+    assert!(backups(&dir, owner).is_empty());
+    // The broken `.dat` is copied aside by the load itself, before any save,
+    // and the readable `.dat_old` still loads.
+    std::fs::write(&file, b"cut short").unwrap();
+    let saved = Level::read(&dir).unwrap();
+    assert!(
+        saved.singleplayer_file,
+        "the `.dat_old` fallback still loads"
+    );
+    let mut g = guest();
+    g.uuid = owner;
+    assert!(load_owner(&mut g, &dir, Some(&saved), &Default::default()));
+    assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
+    let kept = backups(&dir, owner);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"cut short");
+    // The owner's save writes over the broken file without a second copy:
+    // the load already copied these bytes aside.
+    assert!(save_owner(&g, &mut Level::default(), &dir));
+    assert_eq!(backups(&dir, owner).len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The named file loads for the owner, but their own file — the one their
+/// saves write — is a different, unreadable file: `load_owner` copies that
+/// one aside at load too, with the named file's precedence unchanged.
+#[test]
+fn a_corrupted_own_file_is_copied_aside_when_the_named_file_loads() {
+    let backups = |dir: &Path, uuid: u128| {
+        let stem = format!("{}_corrupted_", uuid_string(uuid));
+        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
+            .collect();
+        found.sort();
+        found
+    };
+    let owner = horizon_protocol::crypto::offline_uuid("Player46606");
+    let dir = world("corrupted-own-named");
+    save(&holding(owner, "minecraft:diamond", 5), &dir);
+    let mut level = Level::default();
+    store(&holding(owner, "minecraft:gold_ingot", 7), &mut level, None);
+    level.write(&dir).unwrap();
+    assert_ne!(ints_uuid(level.player_uuid.unwrap()), owner);
+    std::fs::write(path(&dir, owner), b"cut short").unwrap();
+    let saved = Level::read(&dir).unwrap();
+    assert!(saved.singleplayer_file);
+    assert!(
+        backups(&dir, owner).is_empty(),
+        "the world opening backs up the named file, not the owner's own"
+    );
+    let mut g = guest();
+    g.uuid = owner;
+    assert!(load_owner(&mut g, &dir, Some(&saved), &Default::default()));
+    assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)));
+    let kept = backups(&dir, owner);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"cut short");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A world-summary read (the world list) writes nothing: a corrupted named
+/// player file is copied aside only by an actual load.
+#[test]
+fn a_world_summary_read_does_not_copy_a_corrupted_player_file_aside() {
+    let backups = |dir: &Path, uuid: u128| {
+        let stem = format!("{}_corrupted_", uuid_string(uuid));
+        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
+            .collect();
+        found.sort();
+        found
+    };
+    let owner = 47;
+    let dir = world("corrupted-summary");
+    let mut level = Level::default();
+    store(&holding(owner, "minecraft:diamond", 5), &mut level, None);
+    level.player_uuid = Some(uuid_ints(owner));
+    level.write(&dir).unwrap();
+    let file = path(&dir, owner);
+    std::fs::copy(&file, file.with_extension("dat_old")).unwrap();
+    std::fs::write(&file, b"cut short").unwrap();
+    assert!(Level::read_summary(&dir).is_some());
+    assert!(
+        backups(&dir, owner).is_empty(),
+        "listing the world copies nothing aside"
+    );
+    assert!(Level::read(&dir).is_some());
+    assert_eq!(backups(&dir, owner).len(), 1, "an actual load copies it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `write_player` on a destination no load backed up (a legacy world's
+/// `Data.Player` file) copies an unreadable file aside before replacing it;
+/// a load that already copied it is not duplicated by the save.
+#[test]
+fn write_player_copies_aside_a_destination_no_load_backed_up() {
+    let backups = |dir: &Path, uuid: u128| {
+        let stem = format!("{}_corrupted_", uuid_string(uuid));
+        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
+            .collect();
+        found.sort();
+        found
+    };
+    // No load since the corruption: the save-side copy is the only one.
+    let owner = 48;
+    let dir = world("corrupted-write-player");
+    let mut level = Level::default();
+    store(&holding(owner, "minecraft:diamond", 5), &mut level, None);
+    level.player_uuid = Some(uuid_ints(owner));
+    level.write(&dir).unwrap();
+    std::fs::write(path(&dir, owner), b"cut short").unwrap();
+    assert!(backups(&dir, owner).is_empty());
+    let mut writer = Level {
+        player_uuid: Some(uuid_ints(owner)),
+        ..Level::default()
+    };
+    writer.write_player(&dir).unwrap();
+    let kept = backups(&dir, owner);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"cut short");
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Loaded first (copy made at load): the save adds no second copy.
+    let owner = 49;
+    let dir = world("corrupted-write-player-loaded");
+    let mut level = Level::default();
+    store(&holding(owner, "minecraft:diamond", 5), &mut level, None);
+    level.player_uuid = Some(uuid_ints(owner));
+    level.write(&dir).unwrap();
+    let file = path(&dir, owner);
+    std::fs::copy(&file, file.with_extension("dat_old")).unwrap();
+    std::fs::write(&file, b"cut short").unwrap();
+    let mut saved = Level::read(&dir).unwrap();
+    assert_eq!(backups(&dir, owner).len(), 1);
+    saved.write_player(&dir).unwrap();
+    assert_eq!(backups(&dir, owner).len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `PlayerDataStorage.backup` copies without `REPLACE_EXISTING`: a file
 /// already standing at the `_corrupted_<time>` destination (the stamp has
 /// one-second resolution) is left alone, not truncated by the backup.
@@ -707,6 +882,52 @@ fn a_planted_corrupted_backup_destination_is_not_clobbered() {
             "{destination:?}"
         );
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The dedup scan compares through the load's bounded reader: a source past
+/// that bound (and a planted candidate backup of the same oversized bytes)
+/// is not read whole to compare it, so the source is still copied aside by
+/// the streaming copy, next to the planted file.
+#[test]
+fn an_oversized_corrupted_file_is_copied_aside_without_a_dedup_read() {
+    let backups = |dir: &Path, uuid: u128| {
+        let stem = format!("{}_corrupted_", uuid_string(uuid));
+        let mut found: Vec<PathBuf> = std::fs::read_dir(path(dir, uuid).parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(&stem))
+            .collect();
+        found.sort();
+        found
+    };
+    let dir = world("corrupted-guest-oversized");
+    save(&holding(46, "minecraft:diamond", 5), &dir);
+    let file = path(&dir, 46);
+    let oversized = horizon_core::nbt::Limits::saved().max_stored_bytes() as u64 + 1;
+    std::fs::File::create(&file)
+        .unwrap()
+        .set_len(oversized)
+        .unwrap();
+    let planted = file.parent().unwrap().join(format!(
+        "{}_corrupted_2000-01-01_00-00-00.dat",
+        uuid_string(46)
+    ));
+    std::fs::File::create(&planted)
+        .unwrap()
+        .set_len(oversized)
+        .unwrap();
+    let mut g = guest();
+    g.uuid = 46;
+    assert!(!load(&mut g, &dir, &Default::default()));
+    let kept = backups(&dir, 46);
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert!(
+        kept.iter()
+            .any(|p| p != &planted && p.metadata().unwrap().len() == oversized),
+        "{kept:?}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
