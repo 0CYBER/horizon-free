@@ -72,6 +72,7 @@ use horizon_core::{
 };
 use horizon_world::level::{BonemealCheck, PlaceContext};
 use mod_api::CommandSource;
+use mod_api::CreativeTabEdit;
 use mod_api::ExportState;
 use mod_api::GameMode;
 use mod_api::GameTests;

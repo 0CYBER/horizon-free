@@ -115,6 +115,20 @@ pub trait ItemsHost {
     #[access(WorldOnly)]
     fn jukebox_song(&self, stack: &ItemStack) -> Option<JukeboxSongInfo>;
     /// Side: both.
+    /// The active creative catalog before code hooks, with declared stacks and pack overrides.
+    /// The server uses its own resources and a player-independent, non-operator view.
+    #[access(PublishedResources)]
+    fn creative_tabs(&self) -> Result<CreativeModeTabs, CreativeTabReadError> {
+        Err(CreativeTabReadError::Unavailable)
+    }
+    /// Side: both.
+    /// The last completed catalog with code-hook edits. On the client, the legacy append hook
+    /// contributes after the creative screen has run its normal refresh.
+    #[access(PublishedResources)]
+    fn built_creative_tabs(&self) -> Result<CreativeModeTabs, CreativeTabReadError> {
+        Err(CreativeTabReadError::Unavailable)
+    }
+    /// Side: both.
     /// Encodes an optional [`ItemStack`] as vanilla JSON matching `ItemStack.OPTIONAL_CODEC`
     /// over `JsonOps`: `None` encodes as `{}`; a non-empty stack writes `"id"`, `"count"`
     /// (`1..=99`), and `"components"` when non-empty (with `"!id": {}` for explicit removals,
@@ -241,6 +255,12 @@ pub trait ItemsClientHost {
     /// Whether enchantment `id` can go on `item` (`Enchantment.isSupportedItem`).
     #[access(ClientSetup)]
     fn enchantment_supports(&self, id: &str, item: ItemKey) -> bool;
+    /// Side: client.
+    /// The unfiltered Search tab stacks, in the same order as the built creative catalog.
+    /// Empty if no creative catalog has been published.
+    #[access(PublishedResources)]
+    #[default_on_unavailable]
+    fn creative_search_items(&self) -> Vec<ItemStack>;
 }
 /// The handles' reads of the `items` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

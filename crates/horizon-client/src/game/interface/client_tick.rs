@@ -37,6 +37,8 @@ impl Game<'_> {
             // Horizon but are not `InventoryScreen` in vanilla, so only
             // the bare survival inventory swaps.
             self.enter_creative_screen();
+        } else {
+            self.refresh_creative_catalog();
         }
         Ok(())
     }
