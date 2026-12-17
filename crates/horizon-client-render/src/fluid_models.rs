@@ -290,6 +290,8 @@ mod tests {
             id: id.into(),
             sprite: sprite.map(Into::into),
             tint,
+            bucket_item: None,
+            light_level: 0,
             world: Some(WorldFluid::default()),
         }
     }

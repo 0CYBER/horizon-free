@@ -19,22 +19,28 @@ fn fluid_wire_round_trips_and_truncation() {
         slope_find_distance: 3,
         source_conversion: true,
         bucket: false,
+        flowing: Some("a:oil_flowing".into()),
     });
     round(FluidLook {
         id: "a:oil".into(),
         sprite: Some("a:block/oil".into()),
         tint: Some(0x3F2A10),
+        bucket_item: Some("a:oil_jug".into()),
+        light_level: 10,
         world: Some(WorldFluid {
             tick_delay: 9,
             drop_off: 3,
             slope_find_distance: 2,
             source_conversion: false,
             bucket: true,
+            flowing: None,
         }),
     });
     round(FluidFile {
         sprite: Some("a:block/brine".into()),
         tint: Some(0x123456),
+        bucket_item: Some("a:brine_bucket".into()),
+        light_level: Some(7),
         world: None,
     });
 }

@@ -40,4 +40,4 @@ Worlds are vanilla's format, so any tool that reads a 26.3 world reads a Horizon
 
 - Benchmark report version 1; telemetry schema 1, consent version 2.
 - Content mods can declare mob effects in `data/<id>/horizon/mob_effect/<name>.json` (`category`, `color`).
-- Content mods can declare how a fluid looks on the client in `data/<id>/horizon/fluid/<name>.json` (`sprite`, an atlas sprite id, and `tint`, `0xAARRGGBB`, both optional), as NeoForge's `IClientFluidTypeExtensions`; the fluid needs no block.
+- Content mods can declare how a fluid looks in `data/<id>/horizon/fluid/<name>.json` (`sprite`, an atlas sprite id, and `tint`, `0xAARRGGBB`, both optional), its `light_level` (0–15), and its filled `bucket_item` id. Without `world`, or with `world.bucket: false`, the item must already exist. Otherwise the game generates the bucket in the fluid's namespace. `world.flowing` overrides the flowing id in that namespace. Native world declarations replace `world` and keep the file's bucket id unless code supplies one.

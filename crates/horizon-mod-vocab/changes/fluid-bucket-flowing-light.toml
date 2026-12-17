@@ -1,0 +1,3 @@
+ids = ["type:WorldFluid", "type:WorldFluid.bucket_item", "type:WorldFluid.flowing", "method:prelude::TagsHost::bucket_fluid", "call:Registrar::declare_world_fluid"]
+why = "Lets mod fluids declare their bucket item id, flowing-form id, and light level (0..=15) so ports can keep their original ids. WorldFluid gains optional bucket_item and flowing fields (becoming Clone instead of Copy), and TagsHost gains bucket_fluid for game-registered bucket items so GameBucket fills and drains mod fluid buckets."
+migrate = "Replace Copy uses of WorldFluid with Clone, and set bucket_item and flowing via field assignment on WorldFluid::default() when overriding the default <id>_bucket or <namespace>:flowing_<path> ids. TagsHost::bucket_fluid is additive."

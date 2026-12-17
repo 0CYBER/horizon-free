@@ -30,6 +30,11 @@ impl Hooks for Oily {
         fluid.drop_off = 2;
         r.declare_world_fluid("oil", fluid);
         r.fluid_part("oily:oil", Thick);
+        let mut xp = WorldFluid::default();
+        xp.flowing = Some("oily:xp_flowing".into());
+        xp.bucket_item = Some("oily:xp_bucket".into());
+        r.declare_world_fluid("xp_still", xp);
+        r.declare_fluid("tank_only_xp");
     }
 }
 
@@ -156,6 +161,91 @@ fn a_mods_fluid_is_placed_flows_is_collected_and_saved() {
             let loaded = horizon_client::save::decode(&saved, registry, &biomes).unwrap();
             assert_eq!(loaded.block(1, 64, 1), oil);
             assert_eq!(loaded.block(2, 64, 1), flowing);
+
+            // A world fluid with custom flowing id and bucket item flows under its flowing id,
+            // fills/empties through its custom bucket, and reports its bucket and light level.
+            let xp_still = registry.default_state("oily:xp_still").unwrap();
+            let (xp_content, xp_sound, _) =
+                horizon_client::items::bucket_contents("oily:xp_bucket").unwrap();
+            let xp_at = BlockPos::new(16, 64, 4);
+            let placed = game.with_level(|b, level, ticks| {
+                b.bucket_empty(
+                    level, ticks, xp_at, None, xp_content, xp_sound, false, false,
+                )
+            });
+            assert_eq!(placed, Some(xp_at));
+            assert_eq!(game.world.block(16, 64, 4), xp_still);
+            game.with_level(|b, level, ticks| b.scheduled_fluid_tick(level, ticks, xp_at));
+            assert_eq!(fluid_at(game, 17, 4).kind().name(), "oily:xp_flowing");
+            let filled =
+                game.with_level(|b, level, ticks| b.bucket_pickup(level, ticks, xp_at, false));
+            assert_eq!(filled, Some("oily:xp_bucket"));
+            assert_eq!(game.world.block(16, 64, 4), air);
+
+            use mod_api::{Host, HostFluidStates};
+            let host: &dyn Host = game;
+            let xp_bucket_key = mod_api::__private::item_key("oily:xp_bucket").unwrap();
+            assert_eq!(host.fluid_bucket("oily:xp_still"), Some(xp_bucket_key));
+            assert_eq!(host.fluid_bucket("oily:xp_flowing"), Some(xp_bucket_key));
+            assert_eq!(
+                host.bucket_fluid(xp_bucket_key)
+                    .and_then(mod_api::__private::fluid_id),
+                Some("oily:xp_still")
+            );
+            // Tank-only fluid without a bucket has no bucket or sounds.
+            assert_eq!(host.fluid_bucket("oily:tank_only_xp"), None);
+            assert_eq!(host.fluid_pickup_sound("oily:tank_only_xp"), None);
+            assert_eq!(host.fluid_empty_sound("oily:tank_only_xp"), None);
+            // Load appearance data in this test's isolated game, including a tank-only
+            // fluid whose filled item already exists.
+            let mut content = horizon_mod_package::Content::declared("oily");
+            let mut xp = horizon_client::mod_content::fluid_look("oily:xp_still").unwrap();
+            xp.light_level = 12;
+            content.fluids.push(xp);
+            content
+                .fluids
+                .push(horizon_mod_package::content::FluidLook {
+                    id: "oily:tank_only_xp".into(),
+                    sprite: None,
+                    tint: None,
+                    bucket_item: Some("minecraft:glass_bottle".into()),
+                    light_level: 7,
+                    world: None,
+                });
+            horizon_client::mod_content::set_fluid_looks(&[
+                horizon_client::mod_content::ContentMod {
+                    id: "oily".into(),
+                    content,
+                    jars: Vec::new(),
+                },
+            ]);
+            let tank = host.fluid_key("oily:tank_only_xp").unwrap();
+            let bottle = mod_api::__private::item_key("minecraft:glass_bottle").unwrap();
+            assert_eq!(host.fluid_bucket("oily:tank_only_xp"), Some(bottle));
+            assert_eq!(host.bucket_fluid(bottle), Some(tank));
+            assert_eq!(
+                host.fluid_states()
+                    .type_properties(tank)
+                    .unwrap()
+                    .light_level,
+                7
+            );
+            let xp_key = host.fluid_key("oily:xp_still").unwrap();
+            let xp_flowing_key = host.fluid_key("oily:xp_flowing").unwrap();
+            assert_eq!(
+                host.fluid_states()
+                    .type_properties(xp_key)
+                    .unwrap()
+                    .light_level,
+                12
+            );
+            assert_eq!(
+                host.fluid_states()
+                    .type_properties(xp_flowing_key)
+                    .unwrap()
+                    .light_level,
+                12
+            );
         });
     }
 }

@@ -26,7 +26,7 @@ pub mod tests {
                 value
             };
             assert_ne!(
-                registrar.declare_world_fluid(first, options),
+                registrar.declare_world_fluid(first, options.clone()),
                 mod_vocab::__private::parts_installation::fluid_key(u32::MAX)
             );
             assert_eq!(
@@ -34,7 +34,7 @@ pub mod tests {
                 mod_vocab::__private::parts_installation::fluid_key(u32::MAX)
             );
             assert_eq!(registrar.world_fluids.len(), 1);
-            let world = registrar.world_fluids[0].1;
+            let world = &registrar.world_fluids[0].1;
             assert_eq!(
                 (
                     world.tick_delay,
@@ -45,6 +45,70 @@ pub mod tests {
                 ),
                 (20, 2, 3, true, false)
             );
+        }
+    }
+
+    #[test]
+    fn world_fluid_custom_flowing_and_bucket_item_validation() {
+        let mut registrar = super::PartRegistrar::new("maker");
+        let mut xp = crate::WorldFluid::default();
+        xp.flowing = Some("maker:xp_flowing".into());
+        xp.bucket_item = Some("maker:xp_bucket".into());
+        assert_ne!(
+            registrar.declare_world_fluid("xp_still", xp),
+            mod_vocab::__private::parts_installation::fluid_key(u32::MAX)
+        );
+        let keys = registrar.registry_keys.borrow();
+        assert!(keys.declared_fluids.contains_key("maker:xp_still"));
+        assert!(keys.declared_fluids.contains_key("maker:xp_flowing"));
+        assert!(!keys.declared_fluids.contains_key("maker:flowing_xp_still"));
+        drop(keys);
+
+        // bucket: false allows a bucket_item in another namespace.
+        let mut custom = crate::WorldFluid::default();
+        custom.bucket = false;
+        custom.bucket_item = Some("other:jar".into());
+        assert_ne!(
+            registrar.declare_world_fluid("nectar", custom),
+            mod_vocab::__private::parts_installation::fluid_key(u32::MAX)
+        );
+        assert!(registrar.refused.is_empty(), "{:?}", registrar.refused);
+
+        // Refusals: self-named flowing, wrong namespace, invalid ids, wrong bucket namespace.
+        for bad in [
+            {
+                let mut f = crate::WorldFluid::default();
+                f.flowing = Some("maker:bad".into());
+                f
+            },
+            {
+                let mut f = crate::WorldFluid::default();
+                f.flowing = Some("other:bad_flowing".into());
+                f
+            },
+            {
+                let mut f = crate::WorldFluid::default();
+                f.flowing = Some("not_namespaced".into());
+                f
+            },
+            {
+                let mut f = crate::WorldFluid::default();
+                f.bucket = true;
+                f.bucket_item = Some("other:bad_bucket".into());
+                f
+            },
+            {
+                let mut f = crate::WorldFluid::default();
+                f.bucket_item = Some("not_namespaced".into());
+                f
+            },
+        ] {
+            let before = registrar.refused.len();
+            assert_eq!(
+                registrar.declare_world_fluid("bad", bad),
+                mod_vocab::__private::parts_installation::fluid_key(u32::MAX)
+            );
+            assert_eq!(registrar.refused.len(), before + 1);
         }
     }
 
@@ -618,8 +682,44 @@ impl FluidsRegistrar for PartRegistrar {
                 return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
             }
         };
-        let (namespace, path) = id.split_once(':').expect("validated declaration id");
-        let flowing = format!("{namespace}:flowing_{path}");
+        let (namespace, fluid_path) = id.split_once(':').expect("validated declaration id");
+        if let Err(error) = fluid.check() {
+            self.refused.push(format!(
+                "mod {}: world fluid {fluid_path:?}: {error}",
+                self.mod_id
+            ));
+            return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
+        }
+        let flowing = match &fluid.flowing {
+            Some(flowing) => {
+                if flowing.split_once(':').map(|(ns, _)| ns) != Some(namespace) {
+                    self.refused.push(format!(
+                        "mod {}: world fluid {fluid_path:?}: flowing {flowing:?} must be in namespace {namespace:?}",
+                        self.mod_id
+                    ));
+                    return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
+                }
+                if flowing == &id {
+                    self.refused.push(format!(
+                        "mod {}: world fluid {fluid_path:?}: flowing cannot be the fluid's own id {id:?}",
+                        self.mod_id
+                    ));
+                    return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
+                }
+                flowing.clone()
+            }
+            None => format!("{namespace}:flowing_{fluid_path}"),
+        };
+        if fluid.bucket
+            && let Some(bucket_item) = &fluid.bucket_item
+            && bucket_item.split_once(':').map(|(ns, _)| ns) != Some(namespace)
+        {
+            self.refused.push(format!(
+                "mod {}: world fluid {fluid_path:?}: bucket_item {bucket_item:?} must be in namespace {namespace:?} when bucket is true",
+                self.mod_id
+            ));
+            return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
+        }
         if [id.as_str(), flowing.as_str()].iter().any(|id| {
             self.registry_keys
                 .borrow()
@@ -628,13 +728,6 @@ impl FluidsRegistrar for PartRegistrar {
         }) {
             self.refused
                 .push(format!("world fluid {id}: name declared twice"));
-            return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
-        }
-        if let Err(error) = fluid.check() {
-            self.refused.push(format!(
-                "mod {}: world fluid {path:?}: {error}",
-                self.mod_id
-            ));
             return mod_vocab::__private::parts_installation::fluid_key(u32::MAX);
         }
         let key = self.insert_declared_fluid(id.clone());

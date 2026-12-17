@@ -381,6 +381,15 @@ impl crate::prelude::TagsHost for FakeHost {
     fn tags(&self) -> &dyn crate::Tags {
         &self.registries
     }
+    fn fluid_bucket(&self, fluid: &str) -> Option<crate::ItemKey> {
+        let item = self.registries.fluid_bucket_item(fluid)?;
+        crate::content::registry_keys::item_key(item)
+    }
+    fn bucket_fluid(&self, item: crate::ItemKey) -> Option<crate::FluidKey> {
+        let id = FakeRegistries::resolved_item_id(item)?;
+        let fluid = self.registries.bucket_fluid_id(id)?;
+        crate::content::registry_keys::fluid_key(fluid)
+    }
     fn fluid_pickup_sound(&self, fluid: &str) -> Option<&'static str> {
         self.registries.fluid_sound(fluid, true)
     }

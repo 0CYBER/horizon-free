@@ -372,6 +372,7 @@ horizon_client_render::audio::SoundCache  #21122
 horizon_client::game::remote_vehicles::Game<'_>::remote_set_passengers  #23109
 horizon_client::game::native_fluid_render::draw_fluid_box  #22697
 horizon_client::game::native_fluid_render::fluid_visual  #22697
+horizon_client::game::world_fluids::FluidEffects::fluid  kind=field  #22620
 horizon_client::game::native_hooks::Game<'_>::player_place_canceled  #22614
 horizon_client::game::dragon::Dragon::hurt_part_from  cfg=  #22721
 horizon_client_render::gfx::MeshFacts<'_>::translucent  kind=field  #20493

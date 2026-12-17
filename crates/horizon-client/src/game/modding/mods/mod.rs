@@ -387,7 +387,7 @@ fn native_declared() -> std::borrow::Cow<'static, NativeDeclared> {
                     .ok()
             })
             .collect();
-        let mut items: Vec<horizon_mod_package::content::Item> = items
+        let items: Vec<horizon_mod_package::content::Item> = items
             .iter()
             .filter_map(|v| {
                 v.try_into_engine(&())
@@ -418,7 +418,6 @@ fn native_declared() -> std::borrow::Cow<'static, NativeDeclared> {
             .map(|draft| draft.try_into_engine(&()).unwrap())
             .collect();
         blocks.extend(fluids.iter().filter_map(|f| f.world_block()));
-        items.extend(fluids.iter().filter_map(|f| f.world_bucket()));
         NativeDeclared {
             errors,
             blocks,
@@ -895,13 +894,21 @@ pub(super) fn content_overlay(
     .map_err(|error| error.to_string())?;
     let order = resolution.order;
     // Hooks are queried on the calling thread, never from a content reader.
-    let native_items = &native_declared().items;
+    let native = native_declared();
     let requests: Vec<_> = order
         .iter()
         .map(|&index| {
             let source = &packages[index];
-            let declared =
-                super::native_content_items::owned_item_ids(source.manifest, native_items);
+            let mut declared =
+                super::native_content_items::owned_item_ids(source.manifest, &native.items);
+            declared.extend(native.fluids.iter().filter_map(|fluid| {
+                let (ns, _) = fluid.id.split_once(':')?;
+                source
+                    .manifest
+                    .owned_namespaces()
+                    .any(|owned| owned == ns)
+                    .then(|| fluid.bucket_id())?
+            }));
             (source.path, source.manifest, declared)
         })
         .collect();
@@ -959,9 +966,15 @@ pub(super) fn content_overlay(
         types,
         fluids,
         vanilla_shapes,
-    } = &*native_declared();
+    } = &*native;
     if !errors.is_empty() {
         return Err(errors.join("\n").into());
+    }
+    let mut items = std::borrow::Cow::Borrowed(items);
+    for fluid in fluids {
+        if let Some(bucket) = mod_content::native_world_bucket(&mods, fluid)? {
+            items.to_mut().push(bucket);
+        }
     }
     let declared_ids = (blocks.iter().map(|b| ("block", b.id.as_str())))
         .chain(items.iter().map(|i| ("item", i.id.as_str())))
@@ -995,7 +1008,7 @@ pub(super) fn content_overlay(
             Some(types) => types,
             None => known.insert(mod_content::known_components(root)?),
         };
-        let errors = mod_content::accept_declared(&mut mods, blocks, items, types, known);
+        let errors = mod_content::accept_declared(&mut mods, blocks, &items, types, known);
         if !errors.is_empty() {
             return Err(errors.join("\n").into());
         }
@@ -3056,6 +3069,8 @@ mod tests {
                             id: "reload_fluid:oil".into(),
                             sprite: None,
                             tint: None,
+                            bucket_item: None,
+                            light_level: 0,
                             world: Some(Default::default()),
                         },
                     ]);

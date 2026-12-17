@@ -425,6 +425,8 @@ mod tests {
             id: id.into(),
             sprite: sprite.map(Into::into),
             tint,
+            bucket_item: None,
+            light_level: 0,
             world: None,
         }
     }
@@ -783,6 +785,8 @@ mod tests {
             id: "fluid_look_test:honey".into(),
             sprite: Some("fluid_look_test:block/honey_still".into()),
             tint: Some(0xFFE0_A020),
+            bucket_item: None,
+            light_level: 0,
             world: None,
         };
         let layers = BTreeMap::from([

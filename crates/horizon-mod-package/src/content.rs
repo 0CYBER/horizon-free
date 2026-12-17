@@ -842,13 +842,15 @@ struct CreativeTabIconStack {
 struct FluidFile {
     sprite: Option<String>,
     tint: Option<u32>,
+    bucket_item: Option<String>,
+    light_level: Option<u8>,
     world: Option<WorldFluid>,
 }
 
 /// What makes a fluid exist in the world: a block holding it, as `minecraft:water`'s does, and
 /// how it flows. Each value defaults to water's, in `data/<id>/horizon/fluid/` as in code
 /// (`Registrar::declare_world_fluid`).
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, horizon_mod_api_macros::Wire)]
 #[wire(crate = ::mod_vocab::wire)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorldFluid {
@@ -861,8 +863,10 @@ pub struct WorldFluid {
     /// Whether two sources make a third (`FlowingFluid.canConvertToSource`). Off by default:
     /// water's comes from a game rule, which a mod's fluid does not read.
     pub source_conversion: bool,
-    /// Whether it has a filled bucket, the item `<id>_bucket`.
+    /// Whether it registers a filled bucket item (`<id>_bucket` unless `bucket_item` overrides it).
     pub bucket: bool,
+    /// The flowing form's id in the fluid's namespace (`<namespace>:flowing_<path>` when unset).
+    pub flowing: Option<String>,
 }
 impl Default for WorldFluid {
     fn default() -> Self {
@@ -872,11 +876,13 @@ impl Default for WorldFluid {
             slope_find_distance: 4,
             source_conversion: false,
             bucket: true,
+            flowing: None,
         }
     }
 }
 impl WorldFluid {
-    /// Refuses values the simulation cannot run: no step, no spread, or an unbounded search.
+    /// Refuses values the simulation cannot run: no step, no spread, an unbounded search, or an
+    /// invalid flowing identifier.
     pub fn check(&self) -> Result<(), String> {
         if self.tick_delay < 1 {
             return Err("tick_delay is 1 or more".into());
@@ -886,6 +892,11 @@ impl WorldFluid {
         }
         if !(1..=4).contains(&self.slope_find_distance) {
             return Err("slope_find_distance is 1 to 4".into());
+        }
+        if let Some(flowing) = &self.flowing
+            && !namespaced_id(flowing)
+        {
+            return Err("flowing is a namespaced identifier (namespace:path)".into());
         }
         Ok(())
     }
@@ -903,26 +914,36 @@ pub struct FluidLook {
     pub sprite: Option<String>,
     /// `0xAARRGGBB`.
     pub tint: Option<u32>,
+    /// The filled bucket item's id (`Fluid.getBucket`), when declared explicitly.
+    pub bucket_item: Option<String>,
+    /// Emitted light level (`FluidType.getLightLevel`), 0 to 15.
+    pub light_level: u8,
     /// How it exists in the world; none for a fluid only a tank holds.
     pub world: Option<WorldFluid>,
 }
 impl FluidLook {
-    /// The registry name of its flowing form: `<namespace>:flowing_<path>`.
+    /// The registry name of its flowing form: `world.flowing` when declared, else
+    /// `<namespace>:flowing_<path>`.
     pub fn flowing_id(&self) -> String {
+        if let Some(flowing) = self.world.as_ref().and_then(|w| w.flowing.as_deref()) {
+            return flowing.to_owned();
+        }
         match self.id.split_once(':') {
             Some((namespace, path)) => format!("{namespace}:flowing_{path}"),
             None => format!("flowing_{}", self.id),
         }
     }
-    /// The filled bucket a world fluid has.
+    /// The generated filled bucket item a world fluid registers when `world.bucket` is true.
     pub fn bucket_id(&self) -> Option<String> {
-        self.world
-            .filter(|world| world.bucket)
-            .map(|_| format!("{}_bucket", self.id))
+        self.world.as_ref().filter(|world| world.bucket).map(|_| {
+            self.bucket_item
+                .clone()
+                .unwrap_or_else(|| format!("{}_bucket", self.id))
+        })
     }
     /// The block a world fluid is in the world: water's behaviour and states under its own id.
     pub fn world_block(&self) -> Option<Block> {
-        self.world.map(|_| Block {
+        self.world.as_ref().map(|_| Block {
             id: self.id.clone(),
             template: "minecraft:water".into(),
             ..Block::default()
@@ -2021,13 +2042,46 @@ impl Content {
                     "{name}: sprite is an atlas sprite id (namespace:path)"
                 ));
             }
+            let light_level = file.light_level.unwrap_or(0);
+            if light_level > 15 {
+                return Err(format!("{name}: light_level is 0 to 15"));
+            }
+            let fluid_namespace = fluid.split_once(':').map(|(ns, _)| ns).unwrap_or("");
+            if let Some(bucket_item) = &file.bucket_item {
+                if !namespaced_id(bucket_item) {
+                    return Err(format!(
+                        "{name}: bucket_item is a namespaced identifier (namespace:path)"
+                    ));
+                }
+                if file.world.as_ref().is_some_and(|w| w.bucket)
+                    && bucket_item.split_once(':').map(|(ns, _)| ns) != Some(fluid_namespace)
+                {
+                    return Err(format!(
+                        "{name}: bucket_item {bucket_item:?} must be in namespace {fluid_namespace:?} when world.bucket is true"
+                    ));
+                }
+            }
             if let Some(world) = &file.world {
                 world.check().map_err(|e| format!("{name}: world: {e}"))?;
+                if let Some(flowing) = &world.flowing {
+                    if flowing.split_once(':').map(|(ns, _)| ns) != Some(fluid_namespace) {
+                        return Err(format!(
+                            "{name}: world.flowing {flowing:?} must be in namespace {fluid_namespace:?}"
+                        ));
+                    }
+                    if flowing == &fluid {
+                        return Err(format!(
+                            "{name}: world.flowing cannot be the fluid's own id {fluid:?}"
+                        ));
+                    }
+                }
             }
             let look = FluidLook {
                 id: fluid,
                 sprite: file.sprite,
                 tint: file.tint,
+                bucket_item: file.bucket_item,
+                light_level,
                 world: file.world,
             };
             // Every registry name a fluid takes: its id, and its flowing form if it flows.
@@ -4684,8 +4738,8 @@ capabilities = ["registries"]
         let content = hmod("world-fluid", MANIFEST_TEXT, files).unwrap();
         let oil = content.fluids.iter().find(|f| f.id == "ruby:oil").unwrap();
         assert_eq!(oil.flowing_id(), "ruby:flowing_oil");
-        assert_eq!(oil.world.unwrap().tick_delay, 20);
-        assert!(!oil.world.unwrap().source_conversion);
+        assert_eq!(oil.world.as_ref().unwrap().tick_delay, 20);
+        assert!(!oil.world.as_ref().unwrap().source_conversion);
         let block = content.blocks.iter().find(|b| b.id == "ruby:oil").unwrap();
         assert_eq!(block.template, "minecraft:water");
         assert!(!block.item, "the fluid's block has no block item");
@@ -4721,6 +4775,72 @@ capabilities = ["registries"]
                 .unwrap_err()
                 .contains("declared twice")
         );
+    }
+
+    #[test]
+    fn fluids_declare_custom_bucket_flowing_id_and_light_level() {
+        let files: &[(&str, &[u8])] = &[
+            (
+                "data/ruby/horizon/fluid/xp_still.json",
+                br#"{"bucket_item":"ruby:xp_bucket","light_level":12,"world":{"flowing":"ruby:xp_flowing"}}"#,
+            ),
+            (
+                "data/ruby/horizon/fluid/tank_xp.json",
+                br#"{"bucket_item":"other:tank_xp_bucket","light_level":10}"#,
+            ),
+            (
+                "data/ruby/horizon/fluid/custom_world.json",
+                br#"{"bucket_item":"other:custom_bucket","light_level":15,"world":{"bucket":false}}"#,
+            ),
+        ];
+        let content = hmod("custom-fluid", MANIFEST_TEXT, files).unwrap();
+        let xp = content
+            .fluids
+            .iter()
+            .find(|f| f.id == "ruby:xp_still")
+            .unwrap();
+        assert_eq!(xp.flowing_id(), "ruby:xp_flowing");
+        assert_eq!(xp.bucket_id().as_deref(), Some("ruby:xp_bucket"));
+        assert_eq!(xp.light_level, 12);
+        assert!(content.items.iter().any(|i| i.id == "ruby:xp_bucket"));
+        assert!(!content.items.iter().any(|i| i.id == "ruby:xp_still_bucket"));
+
+        let tank_xp = content
+            .fluids
+            .iter()
+            .find(|f| f.id == "ruby:tank_xp")
+            .unwrap();
+        assert_eq!(tank_xp.bucket_item.as_deref(), Some("other:tank_xp_bucket"));
+        assert_eq!(tank_xp.bucket_id(), None);
+        assert_eq!(tank_xp.light_level, 10);
+
+        let custom_world = content
+            .fluids
+            .iter()
+            .find(|f| f.id == "ruby:custom_world")
+            .unwrap();
+        assert_eq!(
+            custom_world.bucket_item.as_deref(),
+            Some("other:custom_bucket")
+        );
+        assert_eq!(custom_world.bucket_id(), None);
+        assert_eq!(custom_world.light_level, 15);
+
+        for (bad_json, expected) in [
+            (br#"{"light_level":16}"#.as_slice(), "light_level"),
+            (br#"{"bucket_item":"no_namespace"}"#, "bucket_item"),
+            (
+                br#"{"bucket_item":"other:xp_bucket","world":{"bucket":true}}"#,
+                "bucket_item",
+            ),
+            (br#"{"world":{"flowing":"no_namespace"}}"#, "flowing"),
+            (br#"{"world":{"flowing":"other:xp_flowing"}}"#, "flowing"),
+            (br#"{"world":{"flowing":"ruby:bad"}}"#, "flowing"),
+        ] {
+            let bad: &[(&str, &[u8])] = &[("data/ruby/horizon/fluid/bad.json", bad_json)];
+            let err = hmod("bad-custom-fluid", MANIFEST_TEXT, bad).unwrap_err();
+            assert!(err.contains(expected), "{err}");
+        }
     }
 
     #[test]
@@ -4774,12 +4894,16 @@ capabilities = ["registries"]
                     id: "ruby:bare".into(),
                     sprite: None,
                     tint: None,
+                    bucket_item: None,
+                    light_level: 0,
                     world: None,
                 },
                 FluidLook {
                     id: "ruby:steam".into(),
                     sprite: Some("ruby:gui/fluids/steam".into()),
                     tint: Some(4291343520),
+                    bucket_item: None,
+                    light_level: 0,
                     world: None,
                 },
             ]

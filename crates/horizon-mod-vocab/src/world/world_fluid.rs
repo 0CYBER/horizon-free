@@ -1,6 +1,6 @@
 //! Mod-owned world fluid registration values.
 /// Simulation and bucket settings for a declared world fluid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub struct WorldFluid {
@@ -14,6 +14,13 @@ pub struct WorldFluid {
     pub source_conversion: bool,
     /// Whether a filled bucket is registered.
     pub bucket: bool,
+    /// The filled bucket item's id (`Fluid.getBucket`), `<id>_bucket` when unset.
+    /// When `bucket` is true, this is the generated item's id and must be in the fluid's
+    /// namespace; when `bucket` is false, it names an item the mod declares itself, in any
+    /// namespace.
+    pub bucket_item: Option<String>,
+    /// The flowing form's id in the fluid's namespace, `<namespace>:flowing_<path>` when unset.
+    pub flowing: Option<String>,
 }
 impl Default for WorldFluid {
     fn default() -> Self {
@@ -23,12 +30,15 @@ impl Default for WorldFluid {
             slope_find_distance: 4,
             source_conversion: false,
             bucket: true,
+            bucket_item: None,
+            flowing: None,
         }
     }
 }
 
 impl WorldFluid {
-    /// Refuses values the simulation cannot run: no step, no spread, or an unbounded search.
+    /// Refuses values the simulation cannot run: no step, no spread, an unbounded search, or
+    /// invalid bucket/flowing identifiers.
     pub fn check(&self) -> Result<(), String> {
         if self.tick_delay < 1 {
             return Err("tick_delay is 1 or more".into());
@@ -38,6 +48,16 @@ impl WorldFluid {
         }
         if !(1..=4).contains(&self.slope_find_distance) {
             return Err("slope_find_distance is 1 to 4".into());
+        }
+        if let Some(bucket_item) = &self.bucket_item
+            && crate::Identifier::parse_namespaced(bucket_item).is_none()
+        {
+            return Err("bucket_item is a namespaced identifier (namespace:path)".into());
+        }
+        if let Some(flowing) = &self.flowing
+            && crate::Identifier::parse_namespaced(flowing).is_none()
+        {
+            return Err("flowing is a namespaced identifier (namespace:path)".into());
         }
         Ok(())
     }

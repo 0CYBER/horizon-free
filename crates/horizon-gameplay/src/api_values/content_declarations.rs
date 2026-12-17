@@ -317,12 +317,15 @@ impl TryIntoEngine<()> for (String, mod_api::WorldFluid) {
             id: id.clone(),
             sprite: None,
             tint: None,
+            bucket_item: fluid.bucket_item.clone(),
+            light_level: 0,
             world: Some(engine::WorldFluid {
                 tick_delay: fluid.tick_delay,
                 drop_off: fluid.drop_off,
                 slope_find_distance: fluid.slope_find_distance,
                 source_conversion: fluid.source_conversion,
                 bucket: fluid.bucket,
+                flowing: fluid.flowing.clone(),
             }),
         })
     }

@@ -13,6 +13,7 @@ pub struct FakeRegistries {
     enchantment_effects: HashSet<(String, String)>,
     loaded: HashSet<String>,
     fluid_sounds: HashMap<String, (&'static str, &'static str)>,
+    fluid_buckets: HashMap<String, String>,
 }
 
 impl FakeRegistries {
@@ -79,6 +80,12 @@ impl FakeRegistries {
         self.fluid_sounds.insert(fluid.to_owned(), (pickup, empty));
         self
     }
+    /// Gives fluid `fluid` the bucket item `item`, so `fluid_bucket` and `bucket_fluid` answer
+    /// as the game does for a registered fluid's bucket.
+    pub fn fluid_bucket(&mut self, fluid: &str, item: &str) -> &mut Self {
+        self.fluid_buckets.insert(fluid.to_owned(), item.to_owned());
+        self
+    }
     /// Marks mod `id` as loaded.
     pub fn loaded(&mut self, id: &str) -> &mut Self {
         self.loaded.insert(id.to_owned());
@@ -117,6 +124,43 @@ impl FakeRegistries {
     pub(super) fn fluid_sound(&self, fluid: &str, pickup: bool) -> Option<&'static str> {
         let (fill, empty) = self.fluid_sounds.get(fluid)?;
         Some(if pickup { fill } else { empty })
+    }
+    /// The bucket item registered for `fluid`, or vanilla's water/lava default.
+    pub(super) fn fluid_bucket_item(&self, fluid: &str) -> Option<&str> {
+        if let Some(item) = self.fluid_buckets.get(fluid) {
+            crate::content::registry_keys::fluid_key(fluid)?;
+            return Some(item.as_str());
+        }
+        match fluid {
+            "minecraft:water" | "water" | "minecraft:flowing_water" | "flowing_water" => {
+                Some("minecraft:water_bucket")
+            }
+            "minecraft:lava" | "lava" | "minecraft:flowing_lava" | "flowing_lava" => {
+                Some("minecraft:lava_bucket")
+            }
+            _ => None,
+        }
+    }
+    /// The fluid held by bucket `item`, or vanilla's water/lava default.
+    /// Returns `None` when more than one fluid claims the same bucket item.
+    pub(super) fn bucket_fluid_id(&self, item: &str) -> Option<&str> {
+        let mut found = None;
+        for (fluid, bucket) in &self.fluid_buckets {
+            if bucket == item {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(fluid.as_str());
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+        match item {
+            "minecraft:water_bucket" => Some("minecraft:water"),
+            "minecraft:lava_bucket" => Some("minecraft:lava"),
+            _ => None,
+        }
     }
     pub(super) fn is_loaded(&self, id: &str) -> bool {
         self.loaded.contains(id)

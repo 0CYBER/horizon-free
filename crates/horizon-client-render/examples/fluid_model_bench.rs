@@ -74,6 +74,8 @@ fn build(small: bool) -> Workload {
             id: id.clone(),
             sprite,
             tint,
+            bucket_item: None,
+            light_level: 0,
             world: Some(WorldFluid::default()),
         });
         models.push(FluidModel {

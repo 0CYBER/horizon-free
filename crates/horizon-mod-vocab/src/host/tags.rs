@@ -47,22 +47,32 @@ pub trait TagsHost {
     fn fluid_is_same(&self, fluid: &str, other: &str) -> bool;
     /// Side: both.
     /// The bucket item that picks `fluid` up (`Fluid.getBucket`), `minecraft:water_bucket` for
-    /// water and flowing water. None for `minecraft:empty`, whose bucket is air, and for a name
-    /// no fluid has.
+    /// water and flowing water, or the declared bucket for a registered mod world or tank-only
+    /// fluid. None for `minecraft:empty`, for an unregistered fluid, for a missing item, or for
+    /// one of the game's own buckets that would not keep the fluid.
     #[access(Metadata)]
     fn fluid_bucket(&self, fluid: &str) -> Option<ItemKey>;
     /// Side: both.
+    /// The fluid a game-registered bucket item holds (`BucketItem.content`): `minecraft:water`
+    /// for `minecraft:water_bucket`, `minecraft:lava` for `minecraft:lava_bucket`, and a mod
+    /// fluid's source id for its generated or uniquely declared bucket. None for the empty
+    /// bucket, mob buckets, non-bucket items, and ambiguous declarations.
+    #[access(Metadata)]
+    fn bucket_fluid(&self, item: ItemKey) -> Option<FluidKey>;
+    /// Side: both.
     /// The sound event a bucket plays as it picks `fluid` up (`Fluid.getPickupSound`),
-    /// `minecraft:item.bucket.fill_lava` for lava and flowing lava. None for
-    /// `minecraft:empty`, which has none, and for a name no fluid has.
+    /// `minecraft:item.bucket.fill_lava` for lava and flowing lava, and
+    /// `minecraft:item.bucket.fill` for water, mod world fluids and tank-only fluids with a
+    /// bucket. None for `minecraft:empty`, for a tank-only fluid without a bucket, and for a
+    /// name no fluid has.
     #[access(Metadata)]
     fn fluid_pickup_sound(&self, fluid: &str) -> Option<&'static str>;
     /// Side: both.
     /// The sound event a bucket plays as it empties `fluid` (`BucketItem.playEmptySound`, the
     /// `BUCKET_EMPTY` sound of NeoForge's `FluidType`), `minecraft:item.bucket.empty_lava` for
-    /// lava and flowing lava and `minecraft:item.bucket.empty` for water and a mod's world
-    /// fluid. None for `minecraft:empty`, for a tank-only fluid, which has no world form, and
-    /// for a name no fluid has.
+    /// lava and flowing lava and `minecraft:item.bucket.empty` for water, mod world fluids and
+    /// tank-only fluids with a bucket. None for `minecraft:empty`, for a tank-only fluid
+    /// without a bucket, and for a name no fluid has.
     #[access(Metadata)]
     fn fluid_empty_sound(&self, fluid: &str) -> Option<&'static str>;
 }

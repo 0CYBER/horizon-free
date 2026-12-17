@@ -74,9 +74,16 @@ impl BlockTables<'_> {
         let kind = FluidKind::from_name(id);
         let water = kind.is_some_and(|kind| kind.same_family(FluidKind::Water));
         let lava = kind.is_some_and(|kind| kind.same_family(FluidKind::Lava));
+        let light_level = if lava {
+            15
+        } else if let Some(FluidKind::Mod(m) | FluidKind::ModFlowing(m)) = kind {
+            horizon_client::mod_content::fluid_look(&m.get().id).map_or(0, |look| look.light_level)
+        } else {
+            horizon_client::mod_content::fluid_look(id).map_or(0, |look| look.light_level)
+        };
         Some(FluidTypeProperties {
             description_id,
-            light_level: block.map_or(0, |block| block.emission),
+            light_level,
             fall_distance_modifier: match (water, lava) {
                 (true, _) => 0.0,
                 (_, true) => 0.5,

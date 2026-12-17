@@ -300,24 +300,19 @@ impl ResourceHandler<FluidResource> for GameFluids {
 /// Fluid held by an item, as NeoForge 26.3's `Capabilities.Fluid.ITEM`: a handler for the item at
 /// one place, whose changes rewrite the item there with an [`exchange`](ItemPlace::exchange) of
 /// one, so from a stack of more than one the changed item splits off. The game answers it for
-/// vanilla's buckets (NeoForge's `BucketResourceHandler`): one tank of a bucket, filled and drained
-/// whole, an empty bucket taking plain water or lava.
+/// the empty bucket and every game-registered filled bucket (NeoForge's `BucketResourceHandler`):
+/// one tank of a bucket, filled and drained whole, an empty bucket taking any plain fluid that
+/// has a bucket (`TagsHost::fluid_bucket`).
 pub const ITEM_FLUIDS: ItemCapabilityKey<dyn ResourceHandler<FluidResource>> = ItemCapabilityKey {
     name: "horizon:item_fluids",
     default: Some(|host, place, stack| {
-        let buckets = [
-            host.item_key(&BUCKET_IDS[0])?,
-            host.item_key(&BUCKET_IDS[1])?,
-            host.item_key(&BUCKET_IDS[2])?,
-        ];
-        if !buckets.contains(&stack.item()) {
+        let empty = host.item_key(&BUCKET_IDS[0])?;
+        if stack.item() != empty && host.bucket_fluid(stack.item()).is_none() {
             return None;
         }
         Some(Box::new(GameBucket {
             place: place.clone(),
-            water: host.fluid_key("minecraft:water")?,
-            lava: host.fluid_key("minecraft:lava")?,
-            buckets,
+            empty,
         }) as Box<dyn ResourceHandler<FluidResource>>)
     }),
     handler: PhantomData,
@@ -344,35 +339,31 @@ const BUCKET: u32 = 1000;
 /// The game's own [`ITEM_FLUIDS`] for one bucket place.
 struct GameBucket {
     place: ItemPlace,
-    water: FluidKey,
-    lava: FluidKey,
-    buckets: [crate::ItemKey; 3],
+    empty: crate::ItemKey,
 }
 impl GameBucket {
-    /// What the bucket here holds: none for an empty one, or where no bucket is now.
+    /// What the bucket here holds: none for an empty one, or where no game bucket is now.
     fn held(&self, host: &mut dyn ServerHost) -> Option<FluidKey> {
         let stack = self.place.stack(host)?;
-        if stack.item() == self.buckets[1] {
-            Some(self.water)
-        } else if stack.item() == self.buckets[2] {
-            Some(self.lava)
-        } else {
-            None
-        }
+        host.bucket_fluid(stack.item())
     }
-    /// The bucket holding `fluid`, plain water or lava; none for another fluid.
-    fn bucket_of(&self, fluid: &FluidResource) -> Option<crate::ItemKey> {
+    /// The bucket holding `fluid`, for any plain fluid that has one; none for another fluid.
+    fn bucket_of(
+        &self,
+        host: &mut dyn ServerHost,
+        fluid: &FluidResource,
+    ) -> Option<crate::ItemKey> {
         if fluid.0.has_components() {
             return None;
         }
         let key = fluid.fluid().key()?;
-        if key == self.water {
-            Some(self.buckets[1])
-        } else if key == self.lava {
-            Some(self.buckets[2])
-        } else {
-            None
+        let id = crate::content::registry_keys::fluid_id(key)?;
+        let bucket = host.fluid_bucket(id)?;
+        let held = host.bucket_fluid(bucket)?;
+        if held != key && !host.fluid_is_same(id, crate::content::registry_keys::fluid_id(held)?) {
+            return None;
         }
+        Some(bucket)
     }
     /// One bucket here exchanged for `bucket`: `BUCKET` when that goes through, else 0.
     fn exchange(&self, host: &mut dyn ServerHost, tx: &Transaction, bucket: crate::ItemKey) -> u32 {
@@ -397,8 +388,8 @@ impl ResourceHandler<FluidResource> for GameBucket {
             None => 0,
         }
     }
-    fn capacity(&self, _: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
-        match self.bucket_of(resource) {
+    fn capacity(&self, host: &mut dyn ServerHost, index: usize, resource: &FluidResource) -> u32 {
+        match self.bucket_of(host, resource) {
             Some(_) if index == 0 => BUCKET,
             _ => 0,
         }
@@ -414,8 +405,8 @@ impl ResourceHandler<FluidResource> for GameBucket {
         let empty = self
             .place
             .stack(host)
-            .is_some_and(|stack| stack.item() == self.buckets[0]);
-        match self.bucket_of(resource) {
+            .is_some_and(|stack| stack.item() == self.empty);
+        match self.bucket_of(host, resource) {
             Some(full) if index == 0 && empty && amount >= BUCKET => self.exchange(host, tx, full),
             _ => 0,
         }
@@ -431,7 +422,7 @@ impl ResourceHandler<FluidResource> for GameBucket {
         let held = self.resource(host, index);
         match held {
             Some(held) if held == *resource && amount >= BUCKET => {
-                self.exchange(host, tx, self.buckets[0])
+                self.exchange(host, tx, self.empty)
             }
             _ => 0,
         }
