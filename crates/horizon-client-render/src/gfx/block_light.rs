@@ -38,6 +38,9 @@ pub struct BlockLight {
     table: LightTable,
     /// The world corner and the sources' revision the texture was last built for.
     built: Option<([i32; 3], u64)>,
+    /// Whether any stage reads `block_light_colors` or `block_light_grid` (`NativePack::new`).
+    /// A pack that never reads them keeps the blank texture and grid untouched.
+    used: bool,
 }
 
 impl BlockLight {
@@ -69,7 +72,14 @@ impl BlockLight {
             grid,
             table,
             built: None,
+            used: true,
         }
+    }
+
+    /// Sets whether any stage reads the block light grid (`NativePack::new`): when none does,
+    /// [`Self::update`] skips both the CPU rebuild and the uploads.
+    pub fn set_used(&mut self, used: bool) {
+        self.used = used;
     }
 
     /// Places the grid around `camera`, rebuilding it when it moved or `revision` (of
@@ -81,6 +91,9 @@ impl BlockLight {
         sections: &SectionLights,
         revision: u64,
     ) {
+        if !self.used {
+            return;
+        }
         let half = (SIZE as f32 * CELL / 2.0) as f64;
         let origin = ((camera - half) / f64::from(STEP))
             .floor()
