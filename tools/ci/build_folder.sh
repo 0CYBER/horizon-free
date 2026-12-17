@@ -20,4 +20,9 @@ else
   mkdir -p "$dir"
 fi
 echo "CARGO_TARGET_DIR=$dir" >> "$GITHUB_ENV"
+# Dev builds with incremental compilation: CI=true there turns it off, so a changed crate recompiles
+# whole on every job. This script is its own step, so the variable reaches the cargo steps after it,
+# and the sticky disk keeps the incremental state between jobs of this part. A cold build pays for
+# writing that state and stays on disk; the wipe above bounds both.
+echo "CARGO_INCREMENTAL=1" >> "$GITHUB_ENV"
 python3 tools/ci/source_mtimes.py "$dir/source-mtimes-v1.json"
