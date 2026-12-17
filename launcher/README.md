@@ -38,9 +38,9 @@ The opening, then Play ([clip](docs/opening.webm)):
 - **Play**: prepares resources as `PLAY.txt` describes (your launcher's 26.3 install, the
   26.3 server jar from that version's own json, and Java 25) and copies its sounds from your
   launcher's asset store (`horizon-prepare sounds`; a launcher install without them only
-  leaves the game silent), then starts the client. Preparing is
-  horizon-prepare: linked into the launcher, used in-process when a version ships the same
-  preparer sources, else that version's own `horizon-prepare`; versions released before it
+  leaves the game silent), then starts the client. Cancel or close the launcher to stop
+  preparation, including its Java processes. A version with matching preparer sources uses
+  the launcher's copy of `horizon-prepare`, else that version's own; versions released before it
   still prepare with their Python script and need Python 3.10+. Before importing,
   preparation reuses checksum-verified game jars and libraries from the current
   or another installed Horizon version, so the original Minecraft install is

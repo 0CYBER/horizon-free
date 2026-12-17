@@ -478,14 +478,13 @@ impl Launcher {
             mod_state,
             Some(native_status::State::NotBuilt | native_status::State::Outdated)
         );
+        let waiting_for_update = stable && update.is_some() && self.stable_update_waits();
         let busy: Option<(SharedString, Option<f32>)> =
             match (installing, self.preparing, is_selected_starting) {
                 (Some(p), _, _) => Some((tr("Updating").into(), Some(p))),
                 (_, _, _) if own.is_some() => Some((tr("Installing").into(), own.flatten())),
                 // A Stable update never replaces another download: it waits, and says so.
-                _ if stable && update.is_some() && self.stable_update_waits() => {
-                    Some((tr("Waiting for another download").into(), None))
-                }
+                _ if waiting_for_update => Some((tr("Waiting for another download").into(), None)),
                 (_, true, _) => Some((
                     tr("Preparing").into(),
                     home::download_progress().map(|(d, n)| d as f32 / n.max(1) as f32),
@@ -573,7 +572,14 @@ impl Launcher {
         let stop_pre_launch = (is_selected_starting || (other_is_starting && other_without_home))
             && self.pre_launch_stoppable();
         let stop_other = other_is_running && other_without_home && busy.is_none();
-        let more = if building || stop_pre_launch || stop_other {
+        let prepare_stop = prepare_stop(
+            self.prepare_job.is_some(),
+            installing,
+            own,
+            waiting_for_update || building || stop_pre_launch,
+        );
+        let stop_prepare = prepare_stop == Some(PrepareStop::Inline);
+        let more = if building || stop_pre_launch || stop_other || stop_prepare {
             div()
                 .id("play-cancel")
                 .occlude()
@@ -589,6 +595,8 @@ impl Launcher {
                 .child(ui::icon("stop", 18., glyph))
                 .tooltip(ui::tip(if building {
                     tr("Stop the build")
+                } else if stop_prepare {
+                    tr("Cancel preparation")
                 } else {
                     tr("Stop")
                 }))
@@ -599,6 +607,8 @@ impl Launcher {
                         if !this.native_stopping {
                             this.stop_native_build();
                         }
+                    } else if stop_prepare {
+                        this.cancel_preparation();
                     } else if stop_pre_launch {
                         this.stop_pre_launch();
                     } else {
@@ -881,6 +891,20 @@ impl Launcher {
         // which presses nothing, doesn't.
         let more = keyboard(more, &t);
         let mut wrap = div().relative().child(group.child(more));
+        // Don't attach the preparation's Stop to an unrelated download's
+        // progress, or replace a build's own Stop.
+        if prepare_stop == Some(PrepareStop::Separate) {
+            let cancel = hero_button("cancel-prepare", "stop", tr("Cancel preparation").into())
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.cancel_preparation();
+                    cx.notify();
+                }));
+            wrap = wrap
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(keyboard(cancel, &t));
+        }
         if open {
             let locked = any_game_active || !busy_none || self.pending_build_import.is_some();
             let mut items: Vec<(&'static str, SharedString, String, bool, PlayItem)> = Vec::new();
@@ -1550,6 +1574,25 @@ fn launch_command(id: &str) -> String {
     format!("horizon-launcher play --instance {id}")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrepareStop {
+    Inline,
+    Separate,
+}
+
+fn prepare_stop(
+    active: bool,
+    updating: Option<f32>,
+    installing: Option<Option<f32>>,
+    occupied: bool,
+) -> Option<PrepareStop> {
+    active.then_some(if updating.is_some() || installing.is_some() || occupied {
+        PrepareStop::Separate
+    } else {
+        PrepareStop::Inline
+    })
+}
+
 fn play_busy_caption(label: &str, progress: Option<f32>) -> String {
     match progress {
         Some(p) => format!("{label} {:.0}%", p * 100.),
@@ -1610,6 +1653,21 @@ mod tests {
         let (_, window) = cx.add_window_view(|_, _| ErrorNotice);
         let copy = window.debug_bounds("home-play-notice-copy").unwrap();
         assert!(copy.size.width > px(0.) && copy.size.height > px(0.));
+    }
+
+    #[test]
+    fn an_unrelated_install_keeps_its_progress_and_prepare_gets_its_own_stop() {
+        use PrepareStop::{Inline, Separate};
+        for (update, install) in [
+            (Some(0.5), None),
+            (None, Some(None)),
+            (None, Some(Some(0.2))),
+        ] {
+            assert_eq!(prepare_stop(true, update, install, false), Some(Separate));
+            assert_eq!(prepare_stop(false, update, install, false), None);
+        }
+        assert_eq!(prepare_stop(true, None, None, true), Some(Separate));
+        assert_eq!(prepare_stop(true, None, None, false), Some(Inline));
     }
 
     #[test]

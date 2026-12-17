@@ -713,9 +713,16 @@ async fn unknown_size_disconnect_restarts_without_appending_the_whole_response()
 fn cancelled_install_does_not_cancel_independent_metadata() {
     let server = run(Server::new(b"metadata".to_vec(), Duration::ZERO));
     crate::mojang::CANCEL.store(true, Relaxed);
-    let result = get_bytes(&format!("{}/file", server.url));
+    let url = format!("{}/file", server.url);
+    let result = get_bytes(&url);
+    let prepare = AtomicBool::new(false);
+    let prepared = install_metadata_with(&url, &prepare);
     crate::mojang::CANCEL.store(false, Relaxed);
     assert_eq!(result.unwrap(), b"metadata");
+    assert_eq!(prepared.unwrap(), b"metadata");
+    prepare.store(true, Relaxed);
+    assert!(install_metadata_with(&url, &prepare).is_err());
+    assert_eq!(install_metadata(&url).unwrap(), b"metadata");
 }
 #[tokio::test]
 #[ignore = "daily"]

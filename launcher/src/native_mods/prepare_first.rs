@@ -53,6 +53,21 @@ pub struct Waiting {
     pub started: bool,
 }
 
+impl Waiting {
+    /// Whether this build started `base`'s preparation or needs `base`'s prepared files.
+    pub fn depends_on(&self, base: &str) -> bool {
+        self.started || self.needs == base
+    }
+}
+
+/// A build can be waiting its turn behind an unrelated preparation. Only
+/// cancel one that started this preparation or needs the same files.
+pub fn cancel_for(waiting: &mut Option<Waiting>, base: &str) -> bool {
+    waiting
+        .take_if(|request| request.depends_on(base))
+        .is_some()
+}
+
 /// What the window is doing when a waiting build looks again.
 pub struct Now<'a> {
     /// [`Snapshot::of`] the build's instance now, with its base and back-up choice; `None` once
@@ -178,6 +193,19 @@ mod tests {
         // A base to reinstall is no preparation: the build says so itself.
         let reinstall = |_: &str| Err(NotReady::Reinstall("reinstall v1".into()));
         assert_eq!(next(&w, &now(), reinstall), Next::Build);
+    }
+
+    #[test]
+    fn cancelling_a_preparation_drops_its_build_even_if_the_files_are_ready() {
+        let prepared = Cell::new(true);
+        let mut pending = Some(waiting());
+        assert!(!cancel_for(&mut pending, "v2"));
+        assert_eq!(
+            next(pending.as_ref().unwrap(), &now(), disk(&prepared)),
+            Next::Build
+        );
+        assert!(cancel_for(&mut pending, "v1"));
+        assert!(pending.is_none());
     }
 
     #[test]

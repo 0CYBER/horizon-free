@@ -255,7 +255,8 @@ impl Launcher {
             ("step", "wait" | "prepare") => {
                 let needs = "nightly-2026-11-13".to_owned();
                 if self.preparing {
-                    self.prepare_tag = Some(needs.clone());
+                    self.prepare_job =
+                        Some(backend::prepare_job::Preparation::preview(needs.clone()));
                 }
                 self.wait_for_prepare(nm::prepare_first::Waiting {
                     snapshot: nm::prepare_first::Snapshot::of(

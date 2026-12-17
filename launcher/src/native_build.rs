@@ -197,9 +197,9 @@ impl Launcher {
     /// preparation of its own base. Every install/prepare exit re-evaluates this wait.
     pub(super) fn wait_for_prepare(&mut self, waiting: Waiting) {
         let version = self
-            .prepare_tag
-            .as_deref()
-            .filter(|tag| self.preparing && backend::prepared_in(tag) == waiting.needs)
+            .prepare_job
+            .as_ref()
+            .filter(|job| self.preparing && backend::prepared_in(&job.tag) == waiting.needs)
             .map(|_| backend::game_version(&waiting.needs));
         self.native_prepare_first = Some(Pending {
             waiting,
@@ -296,6 +296,21 @@ impl Launcher {
         });
     }
 
+    /// Drop the pending request before an install or the preparation's Exit
+    /// can notice that the files are ready and start the cancelled build.
+    pub(super) fn cancel_dependent_build(&mut self, base: &str) {
+        if self
+            .native_prepare_first
+            .take_if(|pending| pending.waiting.depends_on(base))
+            .is_some()
+        {
+            self.play_after_build = None;
+            self.native_step = None;
+            self.native_progress = None;
+            self.native_done = Some(tr(native_mods::CANCELLED).into());
+        }
+    }
+
     /// The build card's Stop: the build under way, or one waiting for a preparation. A
     /// preparation this build started stops too, as Home's Cancel stops it; one the player
     /// started goes on.
@@ -305,7 +320,7 @@ impl Launcher {
             Some(pending) => {
                 self.native_progress = None;
                 if pending.waiting.started {
-                    horizon_launcher::mojang::CANCEL.store(true, Ordering::Relaxed);
+                    self.cancel_preparation();
                 }
                 self.native_step = None;
                 self.native_done = Some(tr(native_mods::CANCELLED).into());

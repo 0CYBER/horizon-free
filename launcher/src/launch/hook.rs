@@ -212,7 +212,7 @@ pub(super) fn run(mut pre: Command, stop: &AtomicBool) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-mod tree {
+pub(crate) mod tree {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
@@ -231,7 +231,7 @@ mod tree {
     };
 
     /// The job the command and everything it starts run in.
-    pub(super) struct Tree(HANDLE);
+    pub(crate) struct Tree(HANDLE);
 
     impl Drop for Tree {
         fn drop(&mut self) {
@@ -261,7 +261,7 @@ mod tree {
 
     /// Starts `command` in a new job that ends what is in it when its last handle closes. It
     /// starts suspended and runs once it is in the job, so nothing it starts escapes it.
-    pub(super) fn spawn(mut command: Command) -> io::Result<(Child, Tree)> {
+    pub(crate) fn spawn(mut command: Command) -> io::Result<(Child, Tree)> {
         // SAFETY: no security attributes and no name: a new anonymous job.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
@@ -321,7 +321,7 @@ mod tree {
 
     impl Tree {
         /// Ends the command and everything it started.
-        pub(super) fn kill(&self, _child: &mut Child) {
+        pub(crate) fn kill(&self, _child: &mut Child) {
             // SAFETY: the job's handle is open.
             unsafe { TerminateJobObject(self.0, 1) };
         }

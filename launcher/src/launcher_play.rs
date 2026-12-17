@@ -50,8 +50,12 @@ impl Launcher {
     pub(crate) fn install(&mut self, release: &Release) {
         if release.asset.is_none()
             || (self.installing.is_some()
-                && !self.prepare_tag.as_deref().is_some_and(|tag| {
-                    prepare_overlaps_install(tag, &backend::prepared_in(tag), &release.tag)
+                && !self.prepare_job.as_ref().is_some_and(|job| {
+                    prepare_overlaps_install(
+                        &job.tag,
+                        &backend::prepared_in(&job.tag),
+                        &release.tag,
+                    )
                 }))
             || self.removing.contains(&release.tag)
         {
@@ -81,9 +85,9 @@ impl Launcher {
             return;
         }
         let preparing = self
-            .prepare_tag
-            .as_deref()
-            .map(|tag| (tag.to_owned(), backend::prepared_in(tag)));
+            .prepare_job
+            .as_ref()
+            .map(|job| (job.tag.clone(), backend::prepared_in(&job.tag)));
         while let Some(QueuedInstall { release, source }) = take_next_install(
             &mut self.install_queue,
             &self.removing,
@@ -508,8 +512,6 @@ impl Launcher {
         {
             return false;
         }
-        self.prepare_tag = Some(tag.clone());
-        horizon_launcher::mojang::CANCEL.store(false, Ordering::Relaxed);
         let minecraft = self
             .settings
             .minecraft_dir
@@ -520,43 +522,26 @@ impl Launcher {
         self.prepare_fix = None;
         self.prepare_log
             .push_back("Checking Java and your Minecraft install".into());
-        let tx = self.tx.clone();
-        // The checks may download the server jar, so they run on the thread too.
-        std::thread::spawn(move || {
-            let log = |line| {
-                let _ = tx.send(Msg::Line(Job::Prepare, line));
-            };
-            // A native build reads its base's files: those are the ones prepared.
-            let tag = backend::prepared_in(&tag);
-            let result = backend::preparer(&tag, &minecraft, from, &log)
-                .inspect(|(_, minecraft)| backend::sounds(&tag, minecraft, &log))
-                .map(|(p, _)| {
-                    backend::set_prepare_step(backend::PrepareStep::Prepare);
-                    p
-                })
-                .and_then(|p| match p {
-                    backend::Preparer::Process(cmd) => {
-                        backend::spawn(Job::Prepare, cmd, tx.clone()).map(|_running| false)
-                    }
-                    backend::Preparer::InProcess(options) => {
-                        backend::prepare_in_process(&options, &log).map(|_| true)
-                    }
-                });
-            match result {
-                // A process sends its own Exit when it ends.
-                Ok(false) => {}
-                Ok(true) => {
-                    let _ = tx.send(Msg::Exit(Job::Prepare, Ok(())));
-                }
-                Err(e) => {
-                    let _ = tx.send(Msg::Exit(Job::Prepare, Err(e)));
-                }
-            }
-        });
+        self.prepare_job = Some(backend::prepare_job::Preparation::start(
+            tag,
+            minecraft,
+            from,
+            self.tx.clone(),
+        ));
         self.preparing = true;
         self.prepare_started = Some(Instant::now());
         self.download_seen = None;
         true
+    }
+
+    pub(super) fn cancel_preparation(&mut self) {
+        if let Some(job) = &self.prepare_job {
+            job.cancel();
+            self.play_when_prepared = None;
+            if self.native_prepare_first.is_some() {
+                self.cancel_dependent_build(&backend::prepared_in(&job.tag));
+            }
+        }
     }
 
     pub(crate) fn play(&mut self) {

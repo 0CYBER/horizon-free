@@ -420,7 +420,7 @@ fn cmd_line(line: &str) -> Command {
 }
 
 #[path = "launch/hook.rs"]
-mod hook;
+pub(crate) mod hook;
 
 /// The hand-off of a start whose pre-launch command could be stopped: once Stop was pressed
 /// (`stop`), the game does not start, even when the command had already succeeded.

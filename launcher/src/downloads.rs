@@ -1439,6 +1439,9 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     run(shared()?.metadata(url, &AtomicBool::new(false)))
 }
 pub fn install_metadata(url: &str) -> Result<Vec<u8>, String> {
+    install_metadata_with(url, &crate::mojang::CANCEL)
+}
+pub(crate) fn install_metadata_with(url: &str, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let engine = shared()?;
     let metrics = VISIBLE
         .lock()
@@ -1446,10 +1449,8 @@ pub fn install_metadata(url: &str) -> Result<Vec<u8>, String> {
         .as_ref()
         .and_then(Weak::upgrade);
     match metrics {
-        Some(metrics) => run(engine
-            .with_metrics(metrics)
-            .metadata(url, &crate::mojang::CANCEL)),
-        None => run(engine.metadata(url, &crate::mojang::CANCEL)),
+        Some(metrics) => run(engine.with_metrics(metrics).metadata(url, cancel)),
+        None => run(engine.metadata(url, cancel)),
     }
 }
 /// `spec` as curl spells a proxy, which reqwest and the native builds' Cargo read: SOCKS5 as

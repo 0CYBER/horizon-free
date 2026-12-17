@@ -5,7 +5,16 @@ fn selected_jdk_reaches_external_preparers() {
     const CHILD: &str = "HORIZON_LAUNCHER_JAVA_TEST";
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);
-        let home = java(25, true, &[], &root.join("missing.json"), &|_| {}).unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let home = java(
+            25,
+            true,
+            &[],
+            &root.join("missing.json"),
+            &|_| {},
+            &prepare_job::Stop::Window(&stop),
+        )
+        .unwrap();
         assert_eq!(
             fs::canonicalize(&home).unwrap(),
             fs::canonicalize(root.join("jdk25")).unwrap()

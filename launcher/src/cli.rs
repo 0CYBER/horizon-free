@@ -1579,19 +1579,9 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
                 backend::MinecraftFrom::Install
             };
             let (tag, native) = backend::prepare_target(&tag);
-            let (preparer, minecraft) =
-                backend::preparer(&tag, &minecraft, from, &|line| eprintln!("{line}"))?;
-            backend::sounds(&tag, &minecraft, &|line| println!("{line}"));
-            match preparer {
-                backend::Preparer::Process(cmd) => {
-                    let code = attached(cmd)?;
-                    if code != 0 {
-                        return Ok(code);
-                    }
-                }
-                backend::Preparer::InProcess(options) => {
-                    backend::prepare_in_process(&options, &|line| println!("{line}"))?
-                }
+            let code = backend::prepare_job::attached(&tag, &minecraft, from)?;
+            if code != 0 {
+                return Ok(code);
             }
             if !backend::check_prepared(&tag) {
                 return Err(trf(

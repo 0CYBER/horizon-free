@@ -248,8 +248,7 @@ impl Launcher {
             _ => None,
         };
         if self.preparing {
-            // Play waits for the steps below it; a download can stop (the next one goes on from
-            // there).
+            // Play waits for the steps below it. Cancel also stops the preparer after download.
             let download = download_progress();
             let busy = match download {
                 Some((done, total)) => format!(
@@ -269,12 +268,13 @@ impl Launcher {
                         .cursor_default()
                         .child(crate::glass_ui::tabular(label(busy))),
                 )
-                .children(download.map(|_| {
+                .children(self.prepare_job.as_ref().map(|_| {
                     action("download-cancel", Action::Quiet, &t)
                         .child(label(tr("Cancel").to_string()))
-                        .on_click(|_, _, _| {
-                            horizon_launcher::mojang::CANCEL.store(true, Ordering::Relaxed)
-                        })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.cancel_preparation();
+                            cx.notify();
+                        }))
                 }));
         }
         let mut play = if let Some((phase, status)) = other_game {

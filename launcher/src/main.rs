@@ -610,7 +610,7 @@ struct Launcher {
     install_started: Option<Instant>,
     prepare_started: Option<Instant>,
     /// The version the preparation under way is for: its end checks that one is ready.
-    prepare_tag: Option<String>,
+    prepare_job: Option<backend::prepare_job::Preparation>,
     /// The download under way as first seen (when, files done), for the time left.
     download_seen: Option<(Instant, usize)>,
     /// The tab open under Home's hero (`home_tabs.rs`).
@@ -709,6 +709,7 @@ actions!(horizon_launcher, [Quit, CloseWindow]);
 /// What closing the last window does: stop the servers this launcher started, send the telemetry,
 /// exit. A game that is running keeps running. Cmd+Q goes through here too.
 fn shut_down(cx: &mut App) {
+    backend::prepare_job::stop_on_quit();
     servers_page::stop_on_quit();
     telemetry::send_before_exit();
     // A downloaded launcher update goes in once this process has exited; the game keeps running.
