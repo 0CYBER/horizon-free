@@ -109,27 +109,40 @@ class EggTests(unittest.TestCase):
                 result = subprocess.run([interpreter, "-n", str(path)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def run_install(self, bash, tmp, curl, **env):
+        # Write LF even on Windows so Git Bash can read the shebang.
+        tools = tmp / "bin"
+        tools.mkdir(exist_ok=True)
+        for name, script in (("curl", curl), ("openssl", "#!/bin/sh\nexit 0\n")):
+            path = tools / name
+            path.write_text(script, newline="\n")
+            path.chmod(0o755)
+
+        # Git Bash puts its own tools first on startup. Set PATH inside the shell,
+        # keep mktemp in the fixture and refuse to call the real curl or openssl.
+        setup = (
+            'export PATH="$PWD/bin:/usr/bin:/bin" TMPDIR="$PWD"\n'
+            'export HORIZON_INSTALL_DIR="$PWD/srv" CURL_LOG="$PWD/curl.log" SERVED="$PWD/served.sh"\n'
+            'for tool in curl openssl; do\n'
+            '  [[ $(command -v "$tool") == "$PWD/bin/$tool" ]] || { echo "missing fake $tool" >&2; exit 1; }\n'
+            'done\n'
+        )
+        return subprocess.run([bash, "-c", setup + self.egg["scripts"]["installation"]["script"]],
+                              cwd=tmp, env=env, capture_output=True, text=True)
+
     def test_the_install_script_rejects_a_version_that_is_not_a_release_tag(self):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("no bash")
-        script = self.egg["scripts"]["installation"]["script"]
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "install.sh").write_text(script)
-            fake = tmp / "bin"
-            fake.mkdir()
             # A curl that only records the address it was asked for, then fails: no network, no download.
-            (fake / "curl").write_text('#!/bin/sh\nfor a; do last=$a; done\necho "$last" >> "$CURL_LOG"\nexit 22\n')
-            (fake / "curl").chmod(0o755)
-            (fake / "openssl").write_text("#!/bin/sh\nexit 0\n")  # never reached: the installer isn't served
-            (fake / "openssl").chmod(0o755)
+            curl = '#!/bin/sh\nfor a; do last=$a; done\necho "$last" >> "$CURL_LOG"\nexit 22\n'
 
             def run(version):
                 log = tmp / "curl.log"
                 log.unlink(missing_ok=True)
-                env = {"PATH": f"{fake}:/usr/bin:/bin", "CURL_LOG": str(log), "HORIZON_INSTALL_DIR": str(tmp / "srv"), "HORIZON_VERSION": version}
-                done = subprocess.run([bash, str(tmp / "install.sh")], capture_output=True, text=True, env=env)
+                done = self.run_install(bash, tmp, curl, HORIZON_VERSION=version)
                 return done, log.read_text() if log.exists() else ""
 
             for bad in ("v1';touch pwned;'", "../latest", "-x", "v1/../nightly", "a" * 65, "v 1"):
@@ -147,30 +160,23 @@ class EggTests(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("no bash")
-        script = self.egg["scripts"]["installation"]["script"]
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "install.sh").write_text(script)
-            fake = tmp / "bin"
-            fake.mkdir()
             # The installer it fetches: lays a release out as install.sh does, named by the --version it was given.
             (tmp / "served.sh").write_text(
                 '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --version) v=$2 ;; --dir) d=$2 ;; esac; shift 2; done\n'
                 'mkdir -p "$d/releases/$v/.local" "$d/game-files"\nln -s "$d/game-files" "$d/releases/$v/.local/horizon-client"\n'
                 'printf "#!/bin/sh\\necho %s\\n" "$v" > "$d/releases/$v/horizon-server"\nchmod +x "$d/releases/$v/horizon-server"\n'
-                'ln -s "$d/releases/$v" "$d/current"\n'
+                'ln -s "$d/releases/$v" "$d/current"\n',
+                newline="\n",
             )
-            (fake / "curl").write_text('#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\ncp "$SERVED" "$out"\n')
-            (fake / "curl").chmod(0o755)
-            (fake / "openssl").write_text("#!/bin/sh\nexit 0\n")
-            (fake / "openssl").chmod(0o755)
+            curl = ('#!/bin/sh\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+                    'cp "$SERVED" "$out"\n')
             server = tmp / "srv"
             (server / "horizon").mkdir(parents=True)
             (server / "horizon" / "stale").write_text("old program")
             (server / "server.toml").write_text("port = 1\n")
-            env = {"PATH": f"{fake}:/usr/bin:/bin", "SERVED": str(tmp / "served.sh"), "HORIZON_INSTALL_DIR": str(server),
-                   "HORIZON_VERSION": "nightly-2026-12-06-89abcde"}
-            done = subprocess.run([bash, str(tmp / "install.sh")], capture_output=True, text=True, env=env)
+            done = self.run_install(bash, tmp, curl, HORIZON_VERSION="nightly-2026-12-06-89abcde")
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             command = [str(server / "horizon" / "horizon-server")]
             if os.name == "nt":
@@ -188,29 +194,21 @@ class EggTests(unittest.TestCase):
         bash = shutil.which("bash")
         if not bash:
             self.skipTest("no bash")
-        script = self.egg["scripts"]["installation"]["script"]
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            (tmp / "install.sh").write_text(script)
-            fake = tmp / "bin"
-            fake.mkdir()
             (tmp / "served.sh").write_text(
                 '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --dir) d=$2 ;; esac; shift 2; done\n'
-                'mkdir -p "$d/releases/x"\nln -s "$d/releases/x" "$d/current"\n'
+                'mkdir -p "$d/releases/x"\nln -s "$d/releases/x" "$d/current"\n',
+                newline="\n",
             )
             # dl.playhorizon.dev answers an error; any other host serves the installer. Every address asked is logged.
-            (fake / "curl").write_text(
+            curl = (
                 '#!/bin/sh\nfor a; do url=$a; done\necho "$url" >> "$CURL_LOG"\n'
                 'case "$url" in https://dl.playhorizon.dev/*) exit 22 ;; esac\n'
                 'while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done\ncp "$SERVED" "$out"\n'
             )
-            (fake / "curl").chmod(0o755)
-            (fake / "openssl").write_text("#!/bin/sh\nexit 0\n")
-            (fake / "openssl").chmod(0o755)
             log = tmp / "curl.log"
-            env = {"PATH": f"{fake}:/usr/bin:/bin", "SERVED": str(tmp / "served.sh"), "CURL_LOG": str(log),
-                   "HORIZON_INSTALL_DIR": str(tmp / "srv")}
-            done = subprocess.run([bash, str(tmp / "install.sh")], capture_output=True, text=True, env=env)
+            done = self.run_install(bash, tmp, curl)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             asked = log.read_text().split()
             self.assertEqual(len(asked), 2, asked)
