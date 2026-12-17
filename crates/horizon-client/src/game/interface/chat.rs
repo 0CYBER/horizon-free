@@ -9,8 +9,7 @@ mod suggestion_completion_tests;
 use super::{Game, Screen};
 use horizon_client::{
     chat::{
-        Chat, ChatAbilities, ChatAction, ChatQol, ChatScreen, ChatSource, ChatVisibility,
-        Commands,
+        Chat, ChatAbilities, ChatAction, ChatQol, ChatScreen, ChatSource, ChatVisibility, Commands,
         QUEUE_EXPAND_ID, SYSTEM_INDICATOR, normalize_chat_message,
     },
     command::{
@@ -1709,7 +1708,10 @@ impl Game<'_> {
             return;
         }
         if self.settings.chat_links_prompt {
-            self.open_screen_overlay("link_prompt", |game| game.link_prompt = Some(url));
+            self.open_screen_overlay("link_prompt", |game| {
+                game.keys.clear();
+                game.link_prompt = Some(url);
+            });
         } else {
             super::packs::open_uri(&url);
         }
@@ -1751,7 +1753,7 @@ impl Game<'_> {
         });
         let atlas = &self.gui.atlas;
         let (w, h) = (batch.width, batch.height);
-        horizon_client::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
+        horizon_client::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.player.is_some());
         let labels = [
             Text::translate("gui.yes", &[]),
             Text::translate("chat.copy", &[]),
@@ -1761,12 +1763,15 @@ impl Game<'_> {
         layout.declare_no(2);
         layout.draw(batch, atlas, self.cursor.pixel(), &labels);
     }
-    /// The prompt's answer: the link opens on yes; either way the chat is back.
+    /// The prompt's answer: the link opens on yes; either way the screen underneath is back.
     pub(super) fn answer_link_prompt(&mut self, yes: bool) {
         if let Some(url) = self.link_prompt.take()
             && yes
         {
             super::packs::open_uri(&url);
+        }
+        if self.screen == Screen::Playing && !self.screen_over_playing() && self.player.is_some() {
+            self.capture(true);
         }
     }
     pub(super) fn link_prompt_click(&mut self) {

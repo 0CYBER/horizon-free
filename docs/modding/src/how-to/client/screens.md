@@ -449,3 +449,46 @@ resource-pack and Create New World screens continues to run unchanged. Paths are
 OS `PathBuf`s without UTF-8 conversion; the engine reads no dropped file and sends no packet.
 Nothing is collected when no mod listens, and drops while no screen is open (or on connect,
 loading, or modal prompt screens) fire nothing.
+
+## Opening a link or folder
+
+A client mod's screen or button can ask to open a web link or a folder on the player's computer
+without needing `&mut dyn ClientHost` — both methods take `&self`, so they can be called directly
+from screen input hooks such as `screen_mouse_button_pressed_pre`:
+
+```rust,ignore
+fn screen_mouse_button_pressed_pre(
+    &self,
+    host: &dyn ClientHost,
+    event: &mut ScreenMouseButtonPressedPreEvent<'_>,
+) -> Flow {
+    if host.mod_screen() != Some(ID) || event.button != 0 {
+        return Flow::Continue;
+    }
+    if self.wiki_button.contains(event.screen.mouse) {
+        host.open_url("https://example.com/wiki");
+        return Flow::Cancel;
+    }
+    if self.config_button.contains(event.screen.mouse) {
+        host.open_folder(ClientFolder::Config);
+        return Flow::Cancel;
+    }
+    Flow::Continue
+}
+```
+
+- **`ClientHost::open_url(url)`** shows vanilla's untrusted link confirmation screen
+  (`ConfirmLinkScreen`) over the current screen before anything opens: the player chooses **Yes**
+  to open it in the system browser, **Copy to Clipboard**, or **No** / Escape to return to the
+  screen underneath. Only `http://` and `https://` URLs with a non-empty host and no whitespace or
+  control characters are accepted. Returns `false` for any other URL, while another link
+  confirmation prompt is already open or queued, on a server, for a splitscreen guest, or in
+  headless mode.
+- **`ClientHost::open_folder(folder)`** opens one of three allowed folders in the desktop's file
+  manager (`Blaze3D.openPath`), creating the folder first if it does not exist:
+  - `ClientFolder::Config`: the calling mod's own `config/<mod id>/` folder
+  - `ClientFolder::Data`: the calling mod's own `horizon-mod-data/<mod id>/` folder
+  - `ClientFolder::Screenshots`: the player's `screenshots/` folder
+  `ClientFolder` is `#[non_exhaustive]`. Returns `false` on a server, for a splitscreen guest, in
+  headless mode, outside a mod call (for `Config` and `Data`), or if creating or opening the
+  folder fails.

@@ -5,6 +5,7 @@ pub(crate) mod block_state_definition;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]
 pub mod camera;
+pub(crate) mod client_folder;
 pub(crate) mod client_reload;
 pub(crate) mod client_session;
 pub(crate) mod closing_save;

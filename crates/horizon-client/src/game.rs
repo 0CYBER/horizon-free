@@ -1080,8 +1080,11 @@ struct Game<'a> {
     server_packs: server_packs::ServerPackState,
     /// `seenInsecureChatWarning` and its toast (game/network/insecure_chat.rs).
     insecure_chat: insecure_chat::InsecureChatWarning,
-    /// The link a chat click asks to open (`ConfirmLinkScreen`).
+    /// The link a chat click or client mod asks to open (`ConfirmLinkScreen`).
     link_prompt: Option<String>,
+    /// A link queued by `ClientHost::open_url` from a read-only hook, opened as
+    /// `link_prompt` as soon as `&mut self` is available.
+    pending_mod_link: std::cell::RefCell<Option<String>>,
     /// A command the player didn't type, waiting for their answer
     /// (game/network/remote_chat.rs).
     command_prompt: Option<remote_chat::CommandPrompt>,
@@ -11281,6 +11284,7 @@ impl Game<'_> {
         // key callback, so a key's characters reach the screen the key left
         // open, after the key's own effects (`KeyboardHandler.charTyped`).
         self.screen_chars_typed(typed.as_deref());
+        self.apply_pending_mod_link();
         if let Err(e) = result {
             if self.export.is_some() {
                 self.abort_export(Some(e.to_string()));
@@ -11403,6 +11407,7 @@ impl<'a> Game<'a> {
             server_packs: Default::default(),
             insecure_chat: Default::default(),
             link_prompt: None,
+            pending_mod_link: std::cell::RefCell::new(None),
             command_prompt: None,
             code_of_conduct: None,
             dialogs: Default::default(),

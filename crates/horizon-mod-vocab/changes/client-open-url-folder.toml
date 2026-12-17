@@ -1,0 +1,2 @@
+ids = ["type:ClientFolder", "method:prelude::ScreensClientHost::open_url", "method:prelude::ScreensClientHost::open_folder"]
+why = "Additive: ScreensClientHost::open_url shows vanilla's untrusted link confirmation screen for http/https URLs, and ScreensClientHost::open_folder opens the calling mod's own config or data folder or the player's screenshots folder on the client; both do nothing on a server."

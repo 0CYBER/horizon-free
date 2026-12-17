@@ -1,0 +1,3 @@
+# ClientHost::open_url and ClientHost::open_folder (#24950) on a client Game.
+horizon-client game::native_client_open::tests::open_url_shows_confirm_link_for_http_and_https_and_refuses_other_urls_and_servers lib daily resources
+horizon-client game::native_client_open::tests::open_folder_opens_only_the_calling_mods_folders_and_screenshots_on_client lib daily resources
