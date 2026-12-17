@@ -258,6 +258,7 @@ impl Game<'_> {
         }
         self.shulker_bullet_destroyed(&p);
         self.vehicle_attack_sounds(p.aabb(), sweep, magic.then_some(p.id as i32));
+        self.set_player_hurt_target(None);
         self.reset_attack_strength();
         self.swing_arm();
     }

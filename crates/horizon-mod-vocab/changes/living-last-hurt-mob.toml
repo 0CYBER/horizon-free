@@ -1,0 +1,2 @@
+ids = ["handle:LivingRef::last_hurt_mob"]
+why = "Read the last living target and the attacker's tick count together, so a goal can respond to a fresh attack without confusing it with damage the owner took. Arrow and wind charge contact counts even when damage is refused."

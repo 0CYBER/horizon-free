@@ -9,7 +9,9 @@ use horizon_client::{
     Result,
     entities::{ArmorStand, ItemFrame, Painting},
     item_data::parse_stack,
+    mobs::{Damage, DamageKind, Mob, Who},
     motion::PlayerMotion,
+    projectiles::{Hit, Projectile, ProjectileKind},
 };
 use horizon_core::geometry::Vec3;
 use serde_json::Value;
@@ -19,6 +21,9 @@ impl Game<'_> {
         let kind = op["target"]
             .as_str()
             .ok_or("special attack target missing")?;
+        if kind == "memory" {
+            return self.fixture_attack_memory();
+        }
         let creative = op["creative"].as_bool().unwrap_or(false);
         let mut player = PlayerMotion::new(self.motion, Vec3::new(0.5, 0.0, -2.0))?;
         player.invulnerable = creative;
@@ -154,7 +159,16 @@ impl Game<'_> {
         let dz = center.z - eye[2];
         self.yaw = (-dx).atan2(dz).to_degrees() as f32;
         self.pitch = (-dy).atan2((dx * dx + dz * dz).sqrt()).to_degrees() as f32;
+        // A prior living target distinguishes a cleared record from no write.
+        self.combat.last_hurt_mob = Some((99, 31));
+        self.player.as_mut().unwrap().health.tick_count = 42;
         self.attack();
+        let memory = match self.combat.last_hurt_mob {
+            Some((99, at)) => format!("previous:{at}"),
+            Some((1, at)) => format!("stand:{at}"),
+            Some((id, _)) => return Err(format!("unexpected target {id}").into()),
+            None => "none".into(),
+        };
         // A ray miss must not pass as an accepted hit with an unchanged cost.
         let accepted = match kind {
             "boat" => Some(self.boats.first().is_none_or(|b| b.hurt_time > 0)),
@@ -170,13 +184,80 @@ impl Game<'_> {
         let outcome = accepted.map_or("control", |hit| if hit { "accepted" } else { "unchanged" });
         let player = self.player.take().ok_or("special attack player missing")?;
         Ok(vec![format!(
-            "special {outcome} {:08x} {:016x} {:016x} {} {}",
+            "special {outcome} {:08x} {:016x} {:016x} {} {} {memory}",
             player.health.food.exhaustion.to_bits(),
             player.velocity.x.to_bits(),
             player.velocity.z.to_bits(),
             player.sprinting,
             self.attack_ticks
         )])
+    }
+
+    /// A mob's real attack and projectile paths, read back via LivingRef.
+    fn fixture_attack_memory(&mut self) -> Result<Vec<String>> {
+        let zombie = self
+            .res
+            .mob_types()
+            .get("minecraft:zombie")
+            .unwrap()
+            .clone();
+        for id in 11..=13 {
+            self.mobs.push(Mob::new(
+                id,
+                zombie.clone(),
+                Vec3::new(f64::from(id), 64.0, 0.0),
+                0.0,
+            ));
+        }
+        let entity = self.entity(11).ok_or("missing attacker")?;
+        let attacker = self.mob(entity).unwrap();
+        let living = self.living(entity).unwrap();
+        let first = self.living(self.entity(12).unwrap()).unwrap();
+        let mut trace = String::from("special memory");
+        let mut record = |game: &Self| {
+            use std::fmt::Write;
+            match living.last_hurt_mob(game) {
+                Some((target, at)) => write!(trace, " {}:{at}", target.id()).unwrap(),
+                None => trace.push_str(" none"),
+            }
+        };
+        for tick in [31, 32] {
+            self.mobs[0].age = tick;
+            assert!(self.mob_attack(attacker, first));
+            record(self);
+        }
+        self.mobs[0].age = 33;
+        let mut thorns = Damage::mob(11, [11.0, 64.0, 0.0]);
+        thorns.kind = DamageKind::Thorns;
+        assert!(self.mob_hits_mob(13, 1.0, thorns));
+        record(self);
+        let arrow = ProjectileKind::Arrow {
+            base_damage: 2.0,
+            critical: false,
+            effect: None,
+        };
+        let at = Vec3::new(13.0, 64.0, 0.0);
+        self.mobs[2].invulnerable_flag = true;
+        self.boats.push(Boat::new(14, "oak".into(), at, 0.0));
+        for (tick, kind, id) in [
+            (34, arrow.clone(), 13),
+            (35, ProjectileKind::Trident { critical: false }, 12),
+            (36, ProjectileKind::WindCharge, 12),
+            (37, arrow, 14),
+        ] {
+            self.mobs[0].age = tick;
+            let mut shot = Projectile::new(kind, at, Some(Who::Mob(11)));
+            shot.velocity = Vec3::new(1.0, 0.0, 0.0);
+            self.projectile_hit(
+                &shot,
+                Hit::Entity {
+                    who: Who::Mob(id),
+                    at,
+                },
+            )?;
+            record(self);
+        }
+        Ok(vec![trace])
     }
 }
 

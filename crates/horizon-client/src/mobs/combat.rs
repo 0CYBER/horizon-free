@@ -211,6 +211,11 @@ pub fn do_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
         cx.events
             .push(cx.w.route_player_event(MobEvent::IgniteIfHit(who, burn)));
     }
+    // Overrides that don't call super (sting, ram, etc.) don't set this.
+    // Creeper.doHurtTarget just returns true.
+    if m.species() != Species::Creeper {
+        cx.events.push(cx.w.set_last_hurt_mob(m.id, who, true));
+    }
     // Mob.doHurtTarget ends with playAttackSound once the hit landed.
     if super::creaking::is_creaking(m) {
         m.voice("entity.creaking.attack", cx.events);

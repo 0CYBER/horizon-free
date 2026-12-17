@@ -171,6 +171,7 @@ impl Game<'_> {
                 game.native_player_tick_pre(mod_api::__private::PlayerTickPreCall { player })
             });
             self.guest_sleep_tick(gi);
+            self.tick_player_hurt_target(Some(conn));
             let Some(host) = self.lan.as_mut() else {
                 return;
             };

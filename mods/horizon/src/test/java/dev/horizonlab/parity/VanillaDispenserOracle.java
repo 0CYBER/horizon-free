@@ -893,12 +893,13 @@ public final class VanillaDispenserOracle {
      * statistics follow.
      */
     /** Actual Player.attack, including skipAttackInteraction and its accepted-hurt tail.
-     * Only attacker exhaustion, horizontal movement, sprint state and cooldown are compared.
+     * Compare exhaustion, horizontal movement, sprint, cooldown and last living target.
      */
     static List<String> specialAttack(VanillaBlockUpdateOracle.World w, JsonObject op) throws Exception {
         // Bind the inherited level field to the already allocated, inert harness
         // server. No server constructor, world loader or main loop is invoked.
         VanillaBlockUpdateOracle.set(ServerLevel.class, w, "server", w.server);
+        if (op.get("target").getAsString().equals("memory")) return attackMemory(w);
         Attacker player = attacker(w, op);
         VanillaBlockUpdateOracle.set(Entity.class, player, "level", w);
         VanillaBlockUpdateOracle.set(Entity.class, player, "levelCallback", net.minecraft.world.level.entity.EntityInLevelCallback.NULL);
@@ -942,7 +943,13 @@ public final class VanillaDispenserOracle {
             target.snapTo(0.5, 1, 0.5, 0, 0);
         }
         w.entities.add(target);
+        player.tickCount = 31;
+        player.setLastHurtMob(player);
+        player.tickCount = 42;
         player.attack(target);
+        var remembered = player.getLastHurtMob();
+        String memory = remembered == null ? "none" : (remembered == player ? "previous" : "stand")
+            + ":" + player.getLastHurtMobTimestamp();
         String outcome = "control";
         if (original instanceof net.minecraft.world.entity.vehicle.VehicleEntity vehicle) {
             outcome = original.isRemoved() || vehicle.getHurtTime() > 0 ? "accepted" : "unchanged";
@@ -956,10 +963,53 @@ public final class VanillaDispenserOracle {
         Field exhaustion = net.minecraft.world.food.FoodData.class.getDeclaredField("exhaustionLevel");
         exhaustion.setAccessible(true);
         var motion = player.getDeltaMovement();
-        return List.of(String.format(java.util.Locale.ROOT, "special %s %08x %016x %016x %s %d", outcome,
+        return List.of(String.format(java.util.Locale.ROOT, "special %s %08x %016x %016x %s %d %s", outcome,
             Float.floatToRawIntBits(exhaustion.getFloat(player.getFoodData())),
             Double.doubleToRawLongBits(motion.x), Double.doubleToRawLongBits(motion.z),
-            player.isSprinting(), ticker.getInt(player)));
+            player.isSprinting(), ticker.getInt(player), memory));
+    }
+
+    /** The actual mob attack result and the virtual onHitEntity of each projectile. */
+    static List<String> attackMemory(VanillaBlockUpdateOracle.World w) throws Exception {
+        var attacker = EntityTypes.ZOMBIE.create(w, EntitySpawnReason.COMMAND);
+        var first = EntityTypes.ZOMBIE.create(w, EntitySpawnReason.COMMAND);
+        var second = EntityTypes.ZOMBIE.create(w, EntitySpawnReason.COMMAND);
+        var boat = EntityTypes.OAK_BOAT.create(w, EntitySpawnReason.COMMAND);
+        var entities = List.of(attacker, first, second, boat);
+        for (int i = 0; i < entities.size(); i++) {
+            entities.get(i).snapTo(11 + i, 64, 0, 0, 0);
+            w.entities.add(entities.get(i));
+        }
+        var trace = new StringBuilder("special memory");
+        Runnable record = () -> {
+            var target = attacker.getLastHurtMob();
+            if (target == null) trace.append(" none");
+            else trace.append(" ").append(11 + entities.indexOf(target)).append(":").append(attacker.getLastHurtMobTimestamp());
+        };
+        for (int tick = 31; tick <= 32; tick++) {
+            attacker.tickCount = tick;
+            attacker.doHurtTarget(w, first);
+            record.run();
+        }
+        attacker.tickCount = 33;
+        if (!second.hurtServer(w, w.damageSources().thorns(attacker), 1)) throw new AssertionError("Thorns refused");
+        record.run();
+        second.setPermanentlyInvulnerable(true);
+        var onHit = net.minecraft.world.entity.projectile.Projectile.class.getDeclaredMethod(
+            "onHitEntity", net.minecraft.world.phys.EntityHitResult.class);
+        onHit.setAccessible(true);
+        var victims = List.of(second, first, first, boat);
+        int i = 0;
+        for (var type : List.of(EntityTypes.ARROW, EntityTypes.TRIDENT, EntityTypes.WIND_CHARGE, EntityTypes.ARROW)) {
+            attacker.tickCount = 34 + i;
+            var shot = type.create(w, EntitySpawnReason.COMMAND);
+            shot.setOwner(attacker);
+            shot.setPos(13, 64, 0);
+            shot.setDeltaMovement(1, 0, 0);
+            onHit.invoke(shot, new net.minecraft.world.phys.EntityHitResult(victims.get(i++)));
+            record.run();
+        }
+        return List.of(trace.toString());
     }
 
     static Attacker attacker(VanillaBlockUpdateOracle.World w, JsonObject op) throws Exception {

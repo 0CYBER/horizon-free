@@ -369,6 +369,7 @@ impl Game<'_> {
             if l.magic {
                 self.critical_hit(self.lan_acting, l.id, l.feet, l.width, l.height, true);
             }
+            self.set_player_hurt_target(Some(l.id as u32));
             // itemAttackInteraction on the stack `stabAttack` captured for
             // this stab: hurtEnemy (statistic, wear), and the post-attack
             // enchantments when the target was hurt.

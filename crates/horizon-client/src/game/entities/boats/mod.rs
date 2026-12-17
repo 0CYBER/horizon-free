@@ -1565,6 +1565,7 @@ impl Game<'_> {
         if damage > 0.0
             && let Some(destroyed) = hurt
         {
+            self.set_player_hurt_target(None);
             let (knockback, _) =
                 self.extra_knockback(&kind, Some([victim.x, victim.y, victim.z]), scale);
             if knockback > 0.0 {

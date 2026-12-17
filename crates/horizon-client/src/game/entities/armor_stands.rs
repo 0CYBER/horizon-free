@@ -1059,6 +1059,9 @@ impl Game<'_> {
                 super::mace::Spared::Stand(id),
                 magic.then_some(id as i32),
             );
+            if admitted {
+                g.set_player_hurt_target(Some(id));
+            }
             g.special_attack_slowdown(knockback);
         });
         // Player.onAttack: the hit starts the attack strength again, hurt or

@@ -587,7 +587,7 @@ impl Game<'_> {
             last_hurt: self
                 .combat
                 .last_hurt_mob
-                .map(|(id, at)| (self.hurt_mob_who(id, own_id), at)),
+                .map(|(id, at)| (self.hurt_mob_who(id, own_id), i64::from(at))),
             team: self
                 .player_team()
                 .map(|t| (std::sync::Arc::from(t.name.as_str()), t.allow_friendly_fire)),
@@ -2973,8 +2973,22 @@ impl Game<'_> {
                     self.combat.post_attack = attack;
                     // The landed hit of this blow, as `AttackPlayer` records
                     // it: what follows it in the batch (`IgniteIfHit`, a
-                    // spear stab's Fire Aspect) runs only if it hurt.
+                    // spear stab's Fire Aspect, `RememberHurtTarget`) runs only
+                    // if it hurt.
                     self.combat.hit_landed = self.mob_hits_player(amount, from, kind);
+                }
+                MobEvent::RememberHurtTarget {
+                    attacker,
+                    target,
+                    require_damage,
+                } => {
+                    if !require_damage || self.combat.hit_landed {
+                        let id = match target {
+                            Who::Mob(id) => id,
+                            Who::Player => self.own_entity_id() as u32,
+                        };
+                        self.set_mob_hurt_target(attacker, Some(id));
+                    }
                 }
                 MobEvent::ElderCurse { at, silent } => self.elder_curse(at, silent),
                 MobEvent::SetVelocity { target, velocity } => {
@@ -6341,6 +6355,32 @@ impl Game<'_> {
         });
     }
 
+    /// `LivingEntity.setLastHurtMob` for a mob's own attack or projectile.
+    fn set_mob_hurt_target(&mut self, attacker: u32, target: Option<u32>) {
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == attacker && !m.removed) {
+            m.last_hurt_mob = target.map(|id| (id, m.age as i32));
+        }
+    }
+
+    /// `LivingEntity.setLastHurtMob` for a projectile's living owner.
+    /// The player in place on impact may be the victim, not the shooter.
+    pub(super) fn remember_projectile_target(&mut self, p: &Projectile, target: Option<u32>) {
+        match p.owner {
+            Some(Who::Mob(id)) => self.set_mob_hurt_target(id, target),
+            Some(Who::Player) if p.guest == self.lan_acting => self.set_player_hurt_target(target),
+            Some(Who::Player) => {
+                if let Some(conn) = p.guest
+                    && let Some(shooter) = self.lan.as_ref().and_then(|h| h.hub.guest(conn))
+                    && let Some(body) = shooter.motion.as_ref()
+                {
+                    self.guest_combat.entry(conn).or_default().last_hurt_mob =
+                        target.map(|id| (id, body.health.tick_count));
+                }
+            }
+            None => {}
+        }
+    }
+
     /// A projectile's hit, landed in the attack of its owner.
     pub(super) fn projectile_hit(&mut self, p: &Projectile, hit: Hit) -> Result<()> {
         let attack = self.projectile_attack(p);
@@ -6393,6 +6433,28 @@ impl Game<'_> {
             && self.lan_projectile_hit(p, id, at)
         {
             return Ok(());
+        }
+        // AbstractArrow.onHitEntity and AbstractWindCharge.onHitEntity
+        // record contact before asking the victim to take damage. A trident
+        // overrides the former, even though it also carries arrow state.
+        if let Hit::Entity { who, .. } = hit
+            && p.owner.is_some()
+            && matches!(
+                p.kind,
+                ProjectileKind::Arrow { .. }
+                    | ProjectileKind::WindCharge
+                    | ProjectileKind::BreezeWindCharge
+            )
+        {
+            let target = match who {
+                Who::Player => Some(self.own_entity_id() as u32),
+                Who::Mob(id) => matches!(
+                    self.level_entity(id as i32),
+                    Some(super::commands::Target::Mob(_) | super::commands::Target::Stand(_))
+                )
+                .then_some(id),
+            };
+            self.remember_projectile_target(p, target);
         }
         // An armor stand or an item frame (`projectile_targets.rs`).
         if let Hit::Entity {

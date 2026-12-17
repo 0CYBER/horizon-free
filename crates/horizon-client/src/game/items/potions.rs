@@ -1433,6 +1433,7 @@ impl Game<'_> {
     /// tick (`/tick freeze`) leaves the potions where they are
     /// (`TickRateManager.isEntityFrozen`); players' effects still run.
     pub(super) fn tick_effects(&mut self, running: bool) {
+        self.tick_player_hurt_target(None);
         self.tick_mob_effects();
         if running {
             self.tick_thrown_potions();

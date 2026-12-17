@@ -122,6 +122,15 @@ pub trait LivingBackend {
     #[access(WorldOnly)]
     fn living_alive(&self, living: LivingRef) -> Option<bool>;
     /// Side: server.
+    /// `LivingEntity.getLastHurtMob` and `getLastHurtMobTimestamp`: the
+    /// last living target and this attacker's tick count at the attack.
+    /// An arrow or wind charge records contact even when damage is refused.
+    /// Unlike `last_attacker`, this has no timeout. None for no target,
+    /// a stale handle, an unavailable target, an armor stand or dragon
+    /// as the attacker, or a client.
+    #[access(WorldOnly)]
+    fn living_last_hurt_mob(&self, living: LivingRef) -> Option<(EntityRef, i32)>;
+    /// Side: server.
     /// `LivingEntity.getKillCredit`: the remembered player takes precedence,
     /// even if the player cannot be resolved; otherwise the last hurting mob,
     /// following it across loaded dimensions. A handle for an attacker now

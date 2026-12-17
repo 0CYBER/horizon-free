@@ -54,6 +54,7 @@ fn blow(landed: bool) -> (i32, [f64; 2], [f64; 2]) {
     g.handle_mob_events(events).unwrap();
     let p = g.player.as_ref().unwrap();
     let z = &g.mobs[0];
+    assert_eq!(z.last_hurt_mob, landed.then_some((77, 0)));
     (
         p.fire_ticks,
         [p.velocity.x, p.velocity.z],

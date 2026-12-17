@@ -127,8 +127,8 @@ pub(super) struct CombatTracker {
     last_hurt_by_uuid: Option<[i32; 4]>,
     /// `LivingEntity.lastHurtByPlayer` and its timestamp.
     last_hurt_by_player: Option<(PlayerCredit, i64)>,
-    /// The mob the player last hurt (`getLastHurtMob`) and when.
-    pub(super) last_hurt_mob: Option<(u32, i64)>,
+    /// `LivingEntity.getLastHurtMob` and the player's own tickCount.
+    pub(super) last_hurt_mob: Option<(u32, i32)>,
     /// The attack the hits on the player land in now: who attacks and what they hold. Set only
     /// by [`Game::with_attack`], which restores the previous one on return.
     attack: Attack,
@@ -513,6 +513,38 @@ impl Game<'_> {
             None => Text::translate(&format!("entity.{}", m.kind.id.replace(':', ".")), &[]),
         })
     }
+    /// `LivingEntity.setLastHurtMob`: an attack, not a damage attribution.
+    /// A nonliving target replaces the previous living target with nothing.
+    pub(super) fn set_player_hurt_target(&mut self, target: Option<u32>) {
+        self.combat.last_hurt_mob = target.zip(self.own_tick_count());
+    }
+
+    /// `LivingEntity.baseTick`: forget dead targets, without the 100-tick
+    /// timeout of the opposite (hurt-by) record. Guest checks run with the
+    /// hub in place, before swapping out a player's body.
+    pub(super) fn tick_player_hurt_target(&mut self, guest: Option<u32>) {
+        let record = match guest {
+            Some(conn) => self.guest_combat.get(&conn).and_then(|c| c.last_hurt_mob),
+            None => self.combat.last_hurt_mob,
+        };
+        if let Some((id, _)) = record
+            && !self.hurt_target_alive(id)
+        {
+            match guest {
+                Some(conn) => self.guest_combat.get_mut(&conn).unwrap().last_hurt_mob = None,
+                None => self.combat.last_hurt_mob = None,
+            }
+        }
+    }
+
+    /// The mob pass uses its own indexed snapshot for lent mobs. All
+    /// other living targets still resolve in the server's resident table.
+    pub(super) fn hurt_target_alive(&self, id: u32) -> bool {
+        use horizon_client::join_seq::residency::table::EntityLookup;
+        matches!(self.server_resident_entity(id), EntityLookup::Found { value, .. }
+            if self.target_alive(value))
+    }
+
     /// `getLastHurtByMob`: who hurt the player last, for 100 ticks. The
     /// recorded entity id is classified itself (mob, guest, acting player
     /// or host — `hurt_mob_who`), never raced against the

@@ -422,11 +422,13 @@ fn stab_attack(
             "minecraft:player",
         ),
     };
-    if dismounts && !immune && w.target_info(target).is_some_and(|t| t.passenger) {
+    let dismounted = dismounts && !immune && w.target_info(target).is_some_and(|t| t.passenger);
+    if dismounted {
         affected = true;
         events.push(w.route_player_event(MobEvent::StabDismount { target }));
     }
     if affected {
+        events.push(w.set_last_hurt_mob(m.id, target, !deals_knockback && !dismounted));
         // `LivingEntity.stabAttack` ends with `playAttackSound` once the
         // stab affected its target. A damaging stab of a mob leaves the
         // axolotl's sound to `mob_hits_mob`, which plays it when the hit

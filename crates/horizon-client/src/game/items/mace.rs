@@ -562,7 +562,7 @@ impl Game<'_> {
     ) -> Option<Vec3> {
         let p = self.player.as_mut()?;
         let marked = std::mem::take(&mut p.health.sync_velocity);
-        self.combat.last_hurt_mob = Some((dealt.id as u32, self.world.game_time));
+        self.set_player_hurt_target(Some(dealt.id as u32));
         self.weapon_hit_player(victim);
         let p = self.player.as_mut()?;
         let sent = std::mem::replace(&mut p.health.sync_velocity, marked).then_some(p.velocity);

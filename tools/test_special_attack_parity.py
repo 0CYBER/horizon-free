@@ -3,7 +3,9 @@
 
 Both sides run the full attack entry, not just the target hurt or a copied tail.
 The scoped output first proves the special target accepted the hit, then compares
-exhaustion, horizontal attacker velocity, sprint and cooldown.
+exhaustion, horizontal attacker velocity, sprint, cooldown and last living target.
+A mob trace compares melee, cooldown refusal, Thorns, an arrow refused by an
+invulnerable target, a trident, a wind charge and an arrow hitting a boat.
 Target movement, drops, sound delivery and weapon/enchantment effects are outside
 this probe. Painting/frame controls exercise skipAttackInteraction and rejected
 fixed-frame handling without the accepted tail. The zero-damage stand controls
@@ -26,6 +28,8 @@ except ImportError:
 
 
 def cases():
+    yield dict(seed=0, time=100, pos=[0, 0, 0], cells=[], items=[], entities=[],
+               special_attack=dict(target='memory'))
     for target in ('boat', 'cart', 'stand', 'dragon', 'painting', 'frame', 'filled_frame', 'fixed_frame'):
         for creative in (False, True):
             for sprint in (False, True):
@@ -91,6 +95,12 @@ def main():
     source_paths = [lab.ROOT / path for path in (
         'crates/horizon-client/src/game.rs',
         'crates/horizon-client/src/game/entities/melee.rs',
+        'crates/horizon-client/src/mobs.rs',
+        'crates/horizon-client/src/game/modding/native_mob_attack.rs',
+        'crates/horizon-client/src/mobs/combat.rs',
+        'crates/horizon-client/src/game/items/combat.rs',
+        'crates/horizon-client/src/game/mobs/creatures/mod.rs',
+        'crates/horizon-client/src/game/modding/native_living_refs.rs',
         'crates/horizon-client/src/game/items/special_attacks.rs',
         'crates/horizon-client/src/game/entities/armor_stands.rs',
         'crates/horizon-client/src/game/entities/boats/mod.rs',
@@ -108,7 +118,7 @@ def main():
     for name in ('native.txt', 'rust.txt', 'report.json', 'differences.json', 'tail-only-target-differences.json'):
         (work / name).unlink(missing_ok=True)
     fixtures = list(cases())
-    assert len(fixtures) == 156
+    assert len(fixtures) == 157
     assert sum(bool(case['special_attack'].get('tail_only')) for case in fixtures) == 12
     assert all(not case['cells'] and not case['items'] and not case['entities']
                and not case.get('ticks') for case in fixtures), 'scratch proof requires empty, unticked cases'
@@ -163,7 +173,7 @@ def main():
         input_sha256=lab.digest(input_path, 'sha256'),
         server_jar_sha256=lab.digest(jars['server'], 'sha256'), scope=__doc__))
     assert not differences, f'{len(differences)}/{len(fixtures)} differ: {differences[:3]}'
-    print(f'{len(fixtures)}/{len(fixtures)} actual special-target attack tails match vanilla')
+    print(f'{len(fixtures)}/{len(fixtures)} attack tails and target memory match vanilla')
 
 
 if __name__ == '__main__':

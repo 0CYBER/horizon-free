@@ -612,6 +612,10 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         self.native_lifecycle.epoch()
     }
 
+    fn last_hurt_mob_record(&self, living: LivingRef) -> Option<(u32, i32)> {
+        self.native_last_hurt_mob(living)
+    }
+
     fn merchant_is_live(&self, mob: &Mob) -> bool {
         self.is_logical_server() && !mob.removed
     }

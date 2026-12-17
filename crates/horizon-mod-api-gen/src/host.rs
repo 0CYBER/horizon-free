@@ -50,6 +50,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_portal_cooldown",
     "entity_invulnerable_to_damage",
     "living_is_climbing",
+    "living_last_hurt_mob",
     "living_last_attacker",
     "living_kill_credit",
     "entity_direction",
@@ -997,7 +998,9 @@ fn goal_view(
                 }
             })
             .collect();
-        let body = if entity_data && !game_entities.is_empty() {
+        // A player's last victim can itself be the mob lent to this tick;
+        // the goal view must resolve that result even for a resident player.
+        let body = if entity_data && !game_entities.is_empty() && name != "living_last_hurt_mob" {
             let all_available = game_entities
                 .iter()
                 .map(|entity| format!("self.is_game_entity({entity})"))

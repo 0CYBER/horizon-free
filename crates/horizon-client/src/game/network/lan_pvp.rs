@@ -455,6 +455,16 @@ impl Game<'_> {
             who: Who::Player,
             at,
         };
+        // A guest shooter's record remains available during the victim's
+        // turn. The host's is swapped out, so record their arrow here.
+        if p.guest.is_none()
+            && matches!(p.kind, ProjectileKind::Arrow { .. })
+            && let Hit::Entity {
+                who: Who::Mob(id), ..
+            } = hit
+        {
+            self.remember_projectile_target(p, Some(id));
+        }
         let shooter = self.player_attacker(p.guest);
         let effect_attacker = shooter
             .as_ref()

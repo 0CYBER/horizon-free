@@ -56,6 +56,8 @@ pub struct Seen {
     pub delay: i32,
     /// `getLastHurtByMob` and its timestamp.
     pub hurt_by: Option<(Who, i32)>,
+    /// `getLastHurtMob` target id and attacker tick (`LivingEntity.lastHurtMob`).
+    pub last_hurt_mob: Option<(u32, i32)>,
     /// `Entity.isInvisible`: the flag, or the invisibility effect.
     pub invisible: bool,
     /// Whether other mobs' target selection may pick it: false once a mod switched it off

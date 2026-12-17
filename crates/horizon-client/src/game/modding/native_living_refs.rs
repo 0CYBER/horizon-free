@@ -699,6 +699,21 @@ impl Game<'_> {
         }
     }
 
+    /// `LivingEntity.getLastHurtMob` and `LivingEntity.getLastHurtMobTimestamp`.
+    pub(super) fn living_last_hurt_mob(&self, living: LivingRef) -> Option<(EntityRef, i32)> {
+        let (id, tick) = self.native_last_hurt_mob(living)?;
+        Some((self.entity(id)?, tick))
+    }
+
+    pub(super) fn native_last_hurt_mob(&self, living: LivingRef) -> Option<(u32, i32)> {
+        match self.native_living_target(living)? {
+            Target::Player => self.combat.last_hurt_mob,
+            Target::Guest(conn) => self.guest_combat.get(&conn)?.last_hurt_mob,
+            Target::Mob(id) => self.mob_by_id(id).filter(|m| !m.removed)?.last_hurt_mob,
+            _ => None,
+        }
+    }
+
     /// `LivingEntity.getKillCredit`: the remembered player takes precedence,
     /// even if the player cannot be resolved; otherwise the last hurting mob,
     /// following it across loaded dimensions.

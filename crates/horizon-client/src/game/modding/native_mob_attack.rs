@@ -188,8 +188,8 @@ mod tests {
     use horizon_core::geometry::Vec3;
     use mod_api::{EntityRef, WorldEpoch};
 
-    /// A zombie (id 12) hits a zombie (id 13) for its 3.0 attack damage, and the struck one loses
-    /// exactly that; a mob that names itself, a dragon and a stale handle are refused.
+    /// A zombie (id 12) hits an unarmored pig (id 13) for its 3.0 attack
+    /// damage. A mob that names itself or a stale handle is refused.
     #[test]
     #[ignore = "daily"]
     fn a_mob_blow_hits_the_target_with_its_own_attack_damage() {
@@ -200,23 +200,77 @@ mod tests {
                 .get("minecraft:zombie")
                 .unwrap()
                 .clone();
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
             game.mobs
-                .push(Mob::new(12, zombie.clone(), Vec3::new(3.5, 65.0, 3.5), 0.0));
+                .push(Mob::new(12, zombie, Vec3::new(3.5, 65.0, 3.5), 0.0));
             game.mobs
-                .push(Mob::new(13, zombie, Vec3::new(4.5, 65.0, 3.5), 0.0));
+                .push(Mob::new(13, pig, Vec3::new(4.5, 65.0, 3.5), 0.0));
             let attacker = game.mob(game.entity(12).unwrap()).unwrap();
             let victim = game.living(game.entity(13).unwrap()).unwrap();
+            game.mobs[0].age = 37;
             let before = game.mobs[1].health;
             assert!(game.mob_attack(attacker, victim));
             assert_eq!(game.mobs[1].health, before - 3.0);
             let itself = game.living(game.entity(12).unwrap()).unwrap();
+            assert_eq!(itself.last_hurt_mob(game), Some((victim.entity(), 37)));
+            assert_eq!(victim.last_hurt_mob(game), None);
+            assert_eq!(victim.last_attacker(game), Some(itself.entity()));
+            game.mobs[0].age += 101;
+            assert!(game.mob_attack(attacker, victim)); // hurt cooldown refuses a second blow
+            assert_eq!(itself.last_hurt_mob(game), Some((victim.entity(), 37)));
             assert!(!game.mob_attack(attacker, itself));
             let stale = MobRef::new(EntityRef::new(
                 WorldEpoch::new(attacker.entity().epoch().get() + 1),
                 12,
             ));
             assert!(!game.mob_attack(stale, victim));
+            assert_eq!(LivingRef::new(stale.entity()).last_hurt_mob(game), None);
             assert_eq!(game.mobs[1].health, before - 3.0);
+
+            // Death does not rewrite the attacker's target during the hit.
+            // It is the attacker's next base tick that forgets the dead body.
+            game.options.dedicated = Some(Vec::new());
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            game.mobs[0].no_ai = true;
+            game.mobs[1].health = 0.0;
+            assert_eq!(itself.last_hurt_mob(game), Some((victim.entity(), 37)));
+            game.tick_creature_entities().unwrap();
+            assert_eq!(itself.last_hurt_mob(game), None);
+
+            // Same-pass death: killer in slot 0 kills victim in slot 2 before
+            // attacker in slot 1 runs its base-tick cleanup.
+            let puffer_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:pufferfish")
+                .unwrap()
+                .clone();
+            let zombie_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            let pig_kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs.clear();
+            let mut killer = Mob::new(14, puffer_kind, Vec3::new(8.5, 65.0, 8.5), 0.0);
+            killer.extra.size = 2;
+            let mut middle = Mob::new(15, zombie_kind, Vec3::new(3.5, 65.0, 3.5), 0.0);
+            middle.no_ai = true;
+            middle.last_hurt_mob = Some((16, 50));
+            let mut later_victim = Mob::new(16, pig_kind, Vec3::new(8.5, 65.0, 8.5), 0.0);
+            later_victim.no_ai = true;
+            later_victim.health = 1.0;
+            game.mobs.push(killer);
+            game.mobs.push(middle);
+            game.mobs.push(later_victim);
+            let middle_living = game.living(game.entity(15).unwrap()).unwrap();
+            game.tick_creature_entities().unwrap();
+            assert!(!game.mob_by_id(16).unwrap().alive());
+            assert_eq!(middle_living.last_hurt_mob(game), None);
         });
     }
 

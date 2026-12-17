@@ -34,7 +34,11 @@ fn a_guest_sword_blow_on_a_guest_counts_damage_dealt() {
             g.set_game_mode(GameMode::Survival);
         })
         .unwrap();
-        game.as_guest(12, |g| g.attack_ticks = 100).unwrap();
+        game.as_guest(12, |g| {
+            g.attack_ticks = 100;
+            g.player.as_mut().unwrap().health.tick_count = 27;
+        })
+        .unwrap();
         let health = |game: &super::Game<'_>| {
             let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
             guest.motion.as_ref().unwrap().health.health()
@@ -54,6 +58,46 @@ fn a_guest_sword_blow_on_a_guest_counts_damage_dealt() {
             .unwrap();
         assert_eq!(dealt, (lost * 10.0).round() as i32);
         assert_eq!(last_hurt, Some(13));
+        let attacker = game.living(game.entity(12).unwrap()).unwrap();
+        let target = game.living(game.entity(13).unwrap()).unwrap();
+        assert_eq!(attacker.last_hurt_mob(game), Some((target.entity(), 27)));
+        assert_eq!(target.last_hurt_mob(game), None);
+
+        // A projectile runs on the victim's turn, not the shooter's.
+        use horizon_client::mobs::Who;
+        use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+        let at = Vec3::new(3.0, 64.0, 5.0);
+        let mut arrow = Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            },
+            at,
+            Some(Who::Player),
+        );
+        arrow.guest = Some(12);
+        arrow.velocity = Vec3::new(1.0, 0.0, 0.0);
+        game.as_guest(12, |g| g.player.as_mut().unwrap().health.tick_count = 35)
+            .unwrap();
+        let hit = Hit::Entity {
+            who: Who::Mob(13),
+            at,
+        };
+        let victim = game.projectile_pvp_victim(&arrow, hit).unwrap();
+        game.projectile_hits_player(&arrow, hit, victim).unwrap();
+        assert_eq!(attacker.last_hurt_mob(game), Some((target.entity(), 35)));
+        assert_eq!(target.last_hurt_mob(game), None);
+        game.tick_player_hurt_target(Some(12));
+        assert_eq!(attacker.last_hurt_mob(game), Some((target.entity(), 35)));
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(13, |g| g.dead = true)
+            .unwrap();
+        game.tick_player_hurt_target(Some(12));
+        assert_eq!(attacker.last_hurt_mob(game), None);
     });
 }
 

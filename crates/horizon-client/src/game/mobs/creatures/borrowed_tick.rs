@@ -643,6 +643,30 @@ impl Game<'_> {
                     }
                     horizon_client::mobs::apply_mob_pushes(m, &mut pushes);
                     horizon_client::mobs::blocks_changed(m, &path_changes);
+                    if !resuming
+                        && let Some((id, _)) = mobs[i].last_hurt_mob
+                    {
+                        // LivingEntity.baseTick: lastHurtMob is a live object,
+                        // not the selected opponent or the last damage source.
+                        // Check the live mob list rather than the tick-start
+                        // snapshot so a target killed earlier in this pass is
+                        // forgotten before this attacker's goal tick.
+                        let alive = if let Some(target_i) = match &positions {
+                            Some(pos) => pos.get(&id).copied(),
+                            None => index.get(&id).map(|&slot| slot as usize),
+                        } {
+                            let kept = index.get(&id).is_none_or(|&slot| keep[slot as usize]);
+                            kept && mobs[target_i].alive() && !mobs[target_i].removed
+                        } else if index.contains_key(&id) {
+                            false
+                        } else {
+                            self.hurt_target_alive(id)
+                        };
+                        if !alive {
+                            mobs[i].last_hurt_mob = None;
+                        }
+                    }
+                    let m = &mut mobs[i];
                     if !resuming {
                         // LivingEntity.aiStep -> EntityEquipment.tick, before movement.
                         super::super::inventory_tick::equipment_inventory_tick(
