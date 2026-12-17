@@ -57,6 +57,7 @@ fn stage_input(
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let frame = texture(LINEAR_FRAME, wgpu::TextureUsages::TEXTURE_BINDING);
@@ -349,6 +350,7 @@ fn a_fading_section_mixes_toward_the_fog_in_gamma() {
             format: LINEAR_FRAME,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         {

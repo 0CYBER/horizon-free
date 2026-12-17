@@ -630,19 +630,43 @@ fn check_entry(
     if kind == StageKind::Material {
         own.text += crate::stages::PBR_STUB;
     }
-    let module = parse(&own).map_err(|mut problems| {
-        // A motion guide name the pack didn't ask for: say how to ask.
-        let names = ["`scene_motion`", "`motion_at`", "`MotionData`", "`MOTION_"];
-        for p in problems
-            .iter_mut()
-            .filter(|_| pack.manifest.motion.is_none())
-        {
-            if kind == StageKind::Post && names.iter().any(|n| p.message.contains(n)) {
-                p.message += "; the motion guide's names need `[motion]` in the manifest";
+    let module = match parse(&own) {
+        Ok(m) => m,
+        Err(mut problems) => {
+            // In naga 31+, `parse_str` type-checks the prelude's `trace_step` call to `ray_step`
+            // before `step_rules` runs. If `trace_step` failed due to a mistyped `ray_step`,
+            // re-parse with that stub call blanked out so `step_rules` reports the signature.
+            const STUB_CALL: &str = "_ = ray_step(RayCandidate(-1.0, 0u), state);";
+            if stepped(&own)
+                && problems.len() == 1
+                && problems[0].line == 0
+                && problems[0].column == 0
+                && !problems[0].message.contains("defines `struct RayState`")
+                && !problems[0].message.contains("WGSL has no recursion")
+                && let Some(pos) = own.text.find(STUB_CALL)
+            {
+                let mut stripped = own.text.clone();
+                stripped.replace_range(pos..pos + STUB_CALL.len(), &" ".repeat(STUB_CALL.len()));
+                if let Ok(m) = naga::front::wgsl::parse_str(&stripped) {
+                    let step_problems = step_rules(&m, &own);
+                    if !step_problems.is_empty() {
+                        return Err(step_problems);
+                    }
+                }
             }
+            // A motion guide name the pack didn't ask for: say how to ask.
+            let names = ["`scene_motion`", "`motion_at`", "`MotionData`", "`MOTION_"];
+            for p in problems
+                .iter_mut()
+                .filter(|_| pack.manifest.motion.is_none())
+            {
+                if kind == StageKind::Post && names.iter().any(|n| p.message.contains(n)) {
+                    p.message += "; the motion guide's names need `[motion]` in the manifest";
+                }
+            }
+            return Err(undeclared(problems, &pack.manifest, kind));
         }
-        undeclared(problems, &pack.manifest, kind)
-    })?;
+    };
     own.text.truncate(entries.1.start);
     let mut problems = signature(&module, kind, file);
     if kind == StageKind::Material && pack.manifest.displacement.is_some() {
@@ -1745,6 +1769,7 @@ fn translate_entry_backends(
         },
         &naga::back::hlsl::PipelineOptions {
             entry_point: Some((stage, entry_point.to_owned())),
+            multisampled: false,
         },
     )
     .write(m, i, None)

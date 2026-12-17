@@ -806,6 +806,7 @@ fn calibrate_fragment_unit(device: &wgpu::Device, queue: &wgpu::Queue) -> Option
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default());
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -1656,6 +1657,7 @@ mod tests {
                         format,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     })
                     .create_view(&Default::default())
             };

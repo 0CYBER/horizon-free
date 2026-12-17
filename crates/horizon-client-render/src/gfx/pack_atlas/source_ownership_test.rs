@@ -55,6 +55,7 @@ fn terrain_source_ownership_gpu() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
     let atlas = PackAtlas::new(&device, &mut encoder, &[texture], 1, 1, 1).unwrap();
@@ -311,6 +312,7 @@ fn terrain_source_ownership_gpu() {
         format: wgpu::TextureFormat::Rgba32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = target.create_view(&Default::default());
     let pixels = device.create_buffer(&wgpu::BufferDescriptor {
@@ -442,6 +444,7 @@ fn packed_and_fallback_sources_reach_shader_gpu() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
     let atlas = PackAtlas::new(&device, &mut encoder, &[texture], 1, 1, 1).unwrap();
@@ -642,6 +645,7 @@ fn far_packed_sources_reach_shader_gpu() {
             | wgpu::TextureUsages::COPY_DST
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
     let atlas = PackAtlas::new(&device, &mut encoder, &[texture], 1, 1, 1).unwrap();

@@ -899,6 +899,7 @@ impl TfrGpuResources {
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let history_color_view = history_color.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -917,6 +918,7 @@ impl TfrGpuResources {
                 | wgpu::TextureUsages::STORAGE_BINDING
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let history_depth_view = history_depth.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -933,6 +935,7 @@ impl TfrGpuResources {
             format: SUPPORTED_COLOR_FORMAT,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let motion_view = motion.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -949,6 +952,7 @@ impl TfrGpuResources {
             format: SUPPORTED_EDGE_FORMAT,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let edge_view = edge.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -967,6 +971,7 @@ impl TfrGpuResources {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let compose_out_view = compose_out.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -1504,6 +1509,7 @@ mod tests {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         let params = device.create_buffer(&wgpu::BufferDescriptor {

@@ -310,6 +310,7 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         // The readback rows sit 256 bytes apart: a copy's row stride must be
         // a multiple of 256.

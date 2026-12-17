@@ -56,6 +56,7 @@ fn world_view_slot_delivers_only_drawable_requests() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let target = color.create_view(&Default::default());
     let mut encoder = device.create_command_encoder(&Default::default());

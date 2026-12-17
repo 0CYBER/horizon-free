@@ -29,7 +29,7 @@ pub struct ExportFrame {
 struct Copy {
     index: u32,
     buffer: wgpu::Buffer,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     bgra: bool,
 }
 
@@ -92,7 +92,7 @@ impl Readbacks {
                     });
                     device
                         .poll(wgpu::PollType::Wait {
-                            submission_index: Some(copy.submission),
+                            submission_index: copy.submission,
                             timeout: Some(Duration::from_secs(10)),
                         })
                         .map_err(|e| io::Error::other(e.to_string()))?;
@@ -193,7 +193,7 @@ impl Readbacks {
         Ok(())
     }
 
-    pub(super) fn submitted(&mut self, submission: wgpu::SubmissionIndex) -> Result<()> {
+    pub(super) fn submitted(&mut self, submission: Option<wgpu::SubmissionIndex>) -> Result<()> {
         let (index, buffer) = self.armed.take().expect("submitted export copy");
         self.copies.as_ref().unwrap().send(Copy {
             index,
@@ -675,6 +675,7 @@ mod tests {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let (out, frames) = sync_channel(1);
             let mut readbacks = Readbacks::new(

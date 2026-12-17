@@ -352,6 +352,7 @@ impl CustomSky {
                         format: wgpu::TextureFormat::Rgba8Unorm,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                         view_formats: &[],
+                        texture_binding_view_dimension: None,
                     },
                     wgpu::util::TextureDataOrder::LayerMajor,
                     rgba,
@@ -605,6 +606,7 @@ mod tests {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &[204, 102, 51, 128],
@@ -624,6 +626,7 @@ mod tests {
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = target.create_view(&Default::default());
         // A frame of linear light (`FRAME_LINEAR`, `[frame] blend = "linear"`): the layer stored

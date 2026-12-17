@@ -302,7 +302,14 @@ impl Retained {
             let transform = [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z];
             // Below `MOST_QUADS`, so it fits the custom data's 24 bits.
             let first_quad = self.slots.first(*key).map_or(0, |at| at / 4) as u32;
-            wgpu::TlasInstance::new(blas, transform, first_quad, RAY_ENTITY as u8)
+            wgpu::TlasInstance::new(
+                blas,
+                transform,
+                first_quad,
+                RAY_ENTITY as u8,
+                0,
+                wgpu::AccelerationStructureInstanceFlags::empty(),
+            )
         })
     }
 }

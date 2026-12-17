@@ -121,6 +121,7 @@ impl CenterDepth {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let texel_view = texel.create_view(&Default::default());
         Self {
@@ -329,6 +330,7 @@ mod tests {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = depth.create_view(&Default::default());
         for threaded in [false, true] {
@@ -410,6 +412,7 @@ mod tests {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = depth.create_view(&Default::default());
         let mut center = CenterDepth::new(&device);
@@ -457,6 +460,7 @@ mod tests {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = depth.create_view(&Default::default());
         let mut center = CenterDepth::new(&device);

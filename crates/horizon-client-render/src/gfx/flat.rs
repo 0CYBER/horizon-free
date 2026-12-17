@@ -2000,6 +2000,8 @@ mod tests {
             &wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits {
                     max_storage_buffers_per_shader_stage: 3,
+                    max_storage_buffers_in_vertex_stage: 3,
+                    max_storage_buffers_in_fragment_stage: 3,
                     ..wgpu::Limits::downlevel_defaults()
                 },
                 ..Default::default()

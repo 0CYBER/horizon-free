@@ -35,7 +35,7 @@ fn compared_as(body: &str) -> naga::ScalarKind {
         })
         .expect("a >= comparison");
     let kind = |h: naga::Handle<naga::Expression>| match f.expressions[h] {
-        naga::Expression::As { kind, .. } => kind,
+        naga::Expression::As { target, .. } => target.kind,
         _ => naga::ScalarKind::Uint, // the uvec3 argument itself, unconverted
     };
     assert_eq!(kind(left), kind(right), "{body}");

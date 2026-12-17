@@ -21,6 +21,7 @@ fn sized_texture(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
             format: T::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default())
 }

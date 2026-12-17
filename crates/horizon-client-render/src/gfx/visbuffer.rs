@@ -459,6 +459,7 @@ impl Visbuffer {
             format: IDS,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         (texture.create_view(&Default::default()), size)
     }
@@ -963,6 +964,7 @@ mod tests {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             for layer in 0..layers {
                 queue.write_texture(
@@ -1080,6 +1082,7 @@ mod tests {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Visbuffer test depth"),
@@ -1094,6 +1097,7 @@ mod tests {
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let color_view = color_tex.create_view(&Default::default());
         let depth_view = depth_tex.create_view(&Default::default());

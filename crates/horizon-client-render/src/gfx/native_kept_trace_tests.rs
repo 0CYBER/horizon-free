@@ -108,7 +108,14 @@ impl Scene {
             update_mode: wgpu::AccelerationStructureUpdateMode::Build,
         });
         let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        tlas[0] = Some(wgpu::TlasInstance::new(&blas, identity, 0, 1));
+        tlas[0] = Some(wgpu::TlasInstance::new(
+            &blas,
+            identity,
+            0,
+            1,
+            0,
+            wgpu::AccelerationStructureInstanceFlags::empty(),
+        ));
         let mut encoder = device.create_command_encoder(&Default::default());
         let entry = wgpu::BlasBuildEntry {
             blas: &blas,
@@ -140,6 +147,7 @@ impl Scene {
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 })
                 .create_view(&wgpu::TextureViewDescriptor {
                     dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -248,6 +256,7 @@ impl World {
                 format,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         use wgpu::TextureUsages as T;
@@ -454,7 +463,7 @@ fn a_kept_post_pass_reads_its_previous_and_traces() {
 /// and its groups for both parities once, then once for the other scene. Nothing else, ever.
 #[test]
 fn a_traced_pack_makes_its_layouts_and_groups_once() {
-    let Some((instance, device, queue)) = ray_device() else {
+    let Some((_instance, device, queue)) = ray_device() else {
         return;
     };
     let scene = Scene::new(&device, &queue, 4.0, 1);
@@ -462,14 +471,15 @@ fn a_traced_pack_makes_its_layouts_and_groups_once() {
     let (traced, regrown) = (scene.traced(), other.traced());
     let world = World::new(&device);
     let count = || {
-        let hub = instance.generate_report()?.hub;
+        device.as_core()?;
+        let hal = device.get_internal_counters().hal;
         let counts = [
-            hub.bind_group_layouts,
-            hub.bind_groups,
-            hub.render_pipelines,
-            hub.compute_pipelines,
+            &hal.bind_group_layouts,
+            &hal.bind_groups,
+            &hal.render_pipelines,
+            &hal.compute_pipelines,
         ];
-        Some(counts.map(|c| c.num_allocated))
+        Some(counts.map(|c| c.read() as usize))
     };
     // The counts are of live objects: every frame's groups are held to the end, so a group
     // remade counts as made rather than netting to nothing.
@@ -666,6 +676,7 @@ impl EntityLayer {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         Self {
             vertices,

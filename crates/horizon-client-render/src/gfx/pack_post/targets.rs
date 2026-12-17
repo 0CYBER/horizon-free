@@ -121,6 +121,7 @@ impl PackPost {
                 format,
                 usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let texture = |label: &str, format, usage| texture_sized(label, format, usage, 1, size);
@@ -322,6 +323,7 @@ impl PackPost {
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                         | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 FinalTarget {
                     size,

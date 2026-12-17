@@ -174,6 +174,7 @@ fn ftransform(
         format: wgpu::TextureFormat::Rgba32Uint,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let read = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

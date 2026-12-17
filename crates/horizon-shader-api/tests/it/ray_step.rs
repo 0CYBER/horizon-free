@@ -398,7 +398,7 @@ fn the_check_refuses_a_step_it_can_t_run() {
     refused(
         &LAYERS_STEP
             .replace("fn ray_step(c: RayCandidate,", "fn ray_step(c: u32,")
-            .replace("candidate_stops(c)", "c == 0u"),
+            .replace("!candidate_stops(c)", "c == 0u"),
         "`fn ray_step(u32, ptr<function, RayState>) -> u32` should be",
     );
     // A step that traces: itself (WGSL's recursion) or through another trace function.

@@ -309,6 +309,7 @@ mod tests {
                 format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = target(

@@ -91,6 +91,15 @@ Naga's rules for when `Expression`s are evaluated are as follows:
     [`RayQuery`] statement whose [`Proceed::result`] points to it is
     executed.
 
+-   A [`SubgroupBallotResult`] expression is evaluated when the
+    [`SubgroupBallot`] statement whose [`result`][Statement::SubgroupBallot::result]
+    field points to it is executed.
+
+-   A [`SubgroupOperationResult`] expression is evaluated when the
+    [`SubgroupCollectiveOperation`] statement whose
+    [`result`][Statement::SubgroupCollectiveOperation::result]
+    field points to it is executed.
+
 -   All other expressions are evaluated when the (unique) [`Statement::Emit`]
     statement that covers them is executed.
 
@@ -167,6 +176,7 @@ variants, whose operands (if any) are also constant expressions:
 - [`Relational`]
 - [`Math`]
 - [`As`]
+- [`Bitcast`]
 
 A constant expression can be evaluated at module translation time.
 
@@ -179,6 +189,8 @@ An override expression can be evaluated at pipeline creation time.
 
 [`AtomicResult`]: Expression::AtomicResult
 [`RayQueryProceedResult`]: Expression::RayQueryProceedResult
+[`SubgroupBallotResult`]: Expression::SubgroupBallotResult
+[`SubgroupOperationResult`]: Expression::SubgroupOperationResult
 [`CallResult`]: Expression::CallResult
 [`Constant`]: Expression::Constant
 [`ZeroValue`]: Expression::ZeroValue
@@ -196,6 +208,8 @@ An override expression can be evaluated at pipeline creation time.
 [`Emit`]: Statement::Emit
 [`Store`]: Statement::Store
 [`RayQuery`]: Statement::RayQuery
+[`SubgroupBallot`]: Statement::SubgroupBallot
+[`SubgroupCollectiveOperation`]: Statement::SubgroupCollectiveOperation
 
 [`Proceed::result`]: RayQueryFunction::Proceed::result
 
@@ -215,6 +229,7 @@ An override expression can be evaluated at pipeline creation time.
 [`Relational`]: Expression::Relational
 [`Math`]: Expression::Math
 [`As`]: Expression::As
+[`Bitcast`]: Expression::Bitcast
 
 [constant expression]: #constant-expressions
 */
@@ -489,6 +504,10 @@ pub enum BuiltIn {
     /// the intersection function if any, otherwise this is 254 (0xFE) for a
     /// front facing triangle and 255 (0xFF) for a back facing triangle
     HitKind,
+    /// Read in closest hit and any hit shaders, the second and third barycentric
+    /// coordinates of the hit point on the triangle. The first can be computed as
+    /// `1.0 - x - y`. Only meaningful if the hit was a triangle.
+    HitBarycentrics,
 }
 
 /// Number of bytes per scalar.
@@ -975,6 +994,30 @@ pub enum TypeInner {
 
     /// Locally used handle for ray queries.
     RayQuery { vertex_return: bool },
+
+    /// Opaque handle to ray traversal state (hit / miss / empty) used by ray
+    /// tracing invocation reordering.
+    ///
+    /// Like [`RayQuery`], values of this type may only live in local variables
+    /// in the [`Function`] address space, and may only be manipulated through
+    /// [`Statement::HitObject`] and [`Expression::HitObjectQuery`]. Such
+    /// variables are only valid in functions reachable from the
+    /// [`RayGeneration`], [`ClosestHit`] and [`Miss`] stages.
+    ///
+    /// A hit object local variable is empty (as if by
+    /// [`HitObjectFunction::RecordEmpty`]) when its function starts executing.
+    /// A declaration inside a loop is not reset automatically on each
+    /// iteration; front ends that want that behavior should emit a
+    /// [`RecordEmpty`] where the declaration appears in the loop body, as the
+    /// WGSL front end does.
+    ///
+    /// [`RayQuery`]: TypeInner::RayQuery
+    /// [`Function`]: AddressSpace::Function
+    /// [`RayGeneration`]: ShaderStage::RayGeneration
+    /// [`ClosestHit`]: ShaderStage::ClosestHit
+    /// [`Miss`]: ShaderStage::Miss
+    /// [`RecordEmpty`]: HitObjectFunction::RecordEmpty
+    HitObject,
 
     /// Array of bindings.
     ///
@@ -1527,6 +1570,20 @@ pub enum CollectiveOperation {
     ExclusiveScan = 2,
 }
 
+/// The specific bit a [`SubgroupBallotFindBit`] statement is looking for.
+///
+/// [`SubgroupBallotFindBit`]: Statement::SubgroupBallotFindBit
+#[derive(Clone, Copy, Debug, Hash, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+#[cfg_attr(feature = "deserialize", derive(Deserialize))]
+#[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
+pub enum BallotFindBitOrder {
+    /// Find the least significant set bit (the lowest invocation index).
+    Lsb = 0,
+    /// Find the most significant set bit (the highest invocation index).
+    Msb = 1,
+}
+
 bitflags::bitflags! {
     /// Memory barrier flags.
     #[cfg_attr(feature = "serialize", derive(Serialize))]
@@ -1818,15 +1875,29 @@ pub enum Expression {
         arg2: Option<Handle<Expression>>,
         arg3: Option<Handle<Expression>>,
     },
-    /// Cast a simple type to another kind.
+    /// Convert the components of a scalar, vector or matrix to another scalar type.
+    ///
+    /// The result has the same shape as `expr`, with its scalar type replaced
+    /// by `target`. To reinterpret bits instead, see [`Bitcast`].
+    ///
+    /// [`Bitcast`]: Expression::Bitcast
     As {
+        /// Source expression, which can only be a scalar, a vector or a matrix.
+        expr: Handle<Expression>,
+        /// Scalar type of the result's components.
+        target: Scalar,
+    },
+    /// Reinterpret the bits of a scalar or vector as another scalar or vector type.
+    ///
+    /// `ty` and the type of `expr` must both be numeric scalars or vectors with
+    /// the same size in bytes. Components are laid out as in memory, so a
+    /// `vec2<f16>` can be bitcast to a `u32`, whose low bits are the first
+    /// component.
+    Bitcast {
         /// Source expression, which can only be a scalar or a vector.
         expr: Handle<Expression>,
-        /// Target scalar kind.
-        kind: ScalarKind,
-        /// If provided, converts to the specified byte width.
-        /// Otherwise, bitcast.
-        convert: Option<Bytes>,
+        /// Type of the result.
+        ty: Handle<Type>,
     },
     /// Result of calling another function.
     CallResult(Handle<Function>),
@@ -1887,6 +1958,27 @@ pub enum Expression {
     RayQueryGetIntersection {
         query: Handle<Expression>,
         committed: bool,
+    },
+
+    /// Query the state recorded in a [`HitObject`].
+    ///
+    /// The `hit_object` operand must be a pointer in the [`Function`] address
+    /// space to a [`TypeInner::HitObject`]. Unlike the operand of a
+    /// [`Statement::HitObject`] statement, it can be a function argument.
+    ///
+    /// Like [`RayQueryGetIntersection`], this is an ordinary expression that is
+    /// evaluated by the [`Emit`] statement that covers it.
+    ///
+    /// [`HitObject`]: TypeInner::HitObject
+    /// [`Function`]: AddressSpace::Function
+    /// [`RayQueryGetIntersection`]: Expression::RayQueryGetIntersection
+    /// [`Emit`]: Statement::Emit
+    HitObjectQuery {
+        /// The hit object to inspect.
+        hit_object: Handle<Expression>,
+
+        /// The property of `hit_object` to retrieve.
+        query: HitObjectQuery,
     },
 
     /// Result of a [`SubgroupBallot`] statement.
@@ -1992,6 +2084,14 @@ pub enum RayQueryFunction {
     ConfirmIntersection,
 
     Terminate,
+
+    /// Resets a variable's to appear as though it was previously unused.
+    ///
+    /// For most types in variables which don't have initialisers, a zero store
+    /// is fine when resetting a variable in a loop (as functions always have
+    /// their variables outside all blocks while wgsl and others can have blocks
+    /// in loops) but ray queries cannot be stored to nor can be zero initialized.
+    Begin,
 }
 
 //TODO: consider removing `Clone`. It's not valid to clone `Statement::Emit` anyway.
@@ -2323,6 +2423,20 @@ pub enum Statement {
     },
     /// A ray tracing pipeline shader intrinsic.
     RayPipelineFunction(RayPipelineFunction),
+    /// An operation on a hit object.
+    HitObject {
+        /// The [`HitObject`] this statement operates on.
+        ///
+        /// This must be a [`LocalVariable`] expression whose type is
+        /// [`TypeInner::HitObject`].
+        ///
+        /// [`HitObject`]: TypeInner::HitObject
+        /// [`LocalVariable`]: Expression::LocalVariable
+        hit_object: Handle<Expression>,
+
+        /// The specific operation we're performing on `hit_object`.
+        fun: HitObjectFunction,
+    },
     /// Calculate a bitmask using a boolean from each active thread in the subgroup
     SubgroupBallot {
         /// The [`SubgroupBallotResult`] expression representing this load's result.
@@ -2356,10 +2470,28 @@ pub enum Statement {
         /// [`SubgroupOperationResult`]: Expression::SubgroupOperationResult
         result: Handle<Expression>,
     },
+    /// Find the invocation index of a set bit in a subgroup ballot.
+    SubgroupBallotFindBit {
+        /// Which set bit to find.
+        order: BallotFindBitOrder,
+        /// The ballot to search, a `vec4<u32>`, usually a [`SubgroupBallotResult`] expression.
+        ///
+        /// [`SubgroupBallotResult`]: Expression::SubgroupBallotResult
+        argument: Handle<Expression>,
+        /// The [`SubgroupOperationResult`] expression representing this load's result.
+        ///
+        /// [`SubgroupOperationResult`]: Expression::SubgroupOperationResult
+        result: Handle<Expression>,
+    },
     /// Store a cooperative primitive into memory.
     CooperativeStore {
         target: Handle<Expression>,
         data: CooperativeData,
+    },
+    /// This corresponds to `debugPrintf` in WGSL when the `wgpu_debug_printf` extension is enabled.
+    DebugPrintf {
+        format: String,
+        arguments: Vec<Handle<Expression>>,
     },
 }
 
@@ -2398,6 +2530,12 @@ pub struct FunctionResult {
 #[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
 pub struct Function {
     /// Name of the function, if any.
+    ///
+    /// Unlike WGSL, Naga IR allows a module to have multiple functions with the
+    /// same name. Since functions are generally identified by handle, the name
+    /// is mostly needed for diagnostics and as a hint to [`Namer`].
+    ///
+    /// [`Namer`]: crate::proc::Namer
     pub name: Option<String>,
     /// Information about function argument.
     pub arguments: Vec<FunctionArgument>,
@@ -2489,7 +2627,9 @@ pub struct Function {
 pub struct EntryPoint {
     /// Name of this entry point, visible externally.
     ///
-    /// Entry point names for a given `stage` must be distinct within a module.
+    /// Unlike WGSL, Naga IR allows a module to have multiple entry points with
+    /// the same name, as long as they are for different shader stages. That is,
+    /// `(name, stage)` pairs must be distinct within a module.
     pub name: String,
     /// Shader stage.
     pub stage: ShaderStage,
@@ -2753,6 +2893,178 @@ pub enum RayPipelineFunction {
         // Do we want miss index? What about sbt offset and sbt stride (could be hard to validate)?
         // https://github.com/gfx-rs/wgpu/issues/8894
     },
+
+    /// Reorder the invocations in the ray generation shader according to a
+    /// user-supplied hint.
+    ///
+    /// Only valid in the [`RayGeneration`] stage.
+    ///
+    /// [`RayGeneration`]: ShaderStage::RayGeneration
+    ReorderThread {
+        /// The value to reorder by. Must be a [`U32`] scalar.
+        ///
+        /// [`U32`]: Scalar::U32
+        hint: Handle<Expression>,
+
+        /// How many of the low bits of `hint` are significant. Must be a
+        /// [`U32`] scalar. Values greater than 32 are undefined behavior.
+        ///
+        /// [`U32`]: Scalar::U32
+        bits: Handle<Expression>,
+    },
+}
+
+/// An operation that a [`HitObject` statement] applies to its [`hit_object`] operand.
+///
+/// [`HitObject` statement]: Statement::HitObject
+/// [`hit_object`]: Statement::HitObject::hit_object
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+#[cfg_attr(feature = "deserialize", derive(Deserialize))]
+#[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
+pub enum HitObjectFunction {
+    /// Trace a ray, recording the result in the hit object without executing
+    /// any closest hit or miss shaders.
+    TraceRay {
+        /// The acceleration structure within which this ray should search for hits.
+        ///
+        /// The expression must be an [`AccelerationStructure`].
+        ///
+        /// [`AccelerationStructure`]: TypeInner::AccelerationStructure
+        acceleration_structure: Handle<Expression>,
+
+        #[allow(rustdoc::private_intra_doc_links)]
+        /// A struct of detailed parameters for the ray.
+        ///
+        /// This expression should have the struct type given in
+        /// [`SpecialTypes::ray_desc`]. This is available in the WGSL
+        /// front end as the `RayDesc` type.
+        descriptor: Handle<Expression>,
+
+        /// A pointer in the `ray_payload` or `incoming_ray_payload` address spaces.
+        payload: Handle<Expression>,
+    },
+
+    /// Record a miss in the hit object, without tracing a ray.
+    ///
+    /// The `cull_mask` of the descriptor is ignored, and the miss index is
+    /// always zero.
+    RecordMiss {
+        #[allow(rustdoc::private_intra_doc_links)]
+        /// A struct of detailed parameters describing the recorded ray.
+        ///
+        /// This expression should have the struct type given in
+        /// [`SpecialTypes::ray_desc`]. This is available in the WGSL
+        /// front end as the `RayDesc` type.
+        descriptor: Handle<Expression>,
+    },
+
+    /// Record the committed intersection of a ray query in the hit object.
+    ///
+    /// If the ray query's committed intersection is a hit, the hit object
+    /// records that hit. The shader binding table record used for a hit is
+    /// chosen exactly as a [`TraceRay`] would choose it: the shader binding
+    /// table offset and stride are zero, so the hit group is the intersected
+    /// instance's shader binding table record offset. For a triangle hit, the
+    /// hit kind and barycentric attributes come from the ray query. Ray queries
+    /// carry no hit kind or attributes for procedural (AABB) hits, so those are
+    /// recorded with zeroed attributes and an unspecified hit kind. As a
+    /// result, a [`HitObjectQuery::Intersection`] of such a hit can report it
+    /// as a triangle hit, with an incorrect `front_face` and barycentrics.
+    ///
+    /// If the ray query has no committed intersection, the hit object records
+    /// a miss along the ray the query was initialized with, with a miss index
+    /// of zero, exactly as a [`TraceRay`] that missed would have.
+    ///
+    /// If the ray query has not finished traversal, the hit object is recorded
+    /// as empty instead. A [`RayQueryFunction::Terminate`] does not finish
+    /// traversal.
+    ///
+    /// [`TraceRay`]: HitObjectFunction::TraceRay
+    RecordFromQuery {
+        /// The ray query whose committed intersection should be recorded.
+        ///
+        /// Like [`Statement::RayQuery::query`], this must be a
+        /// [`LocalVariable`] expression whose type is [`TypeInner::RayQuery`].
+        ///
+        /// [`LocalVariable`]: Expression::LocalVariable
+        query: Handle<Expression>,
+    },
+
+    /// Record that the hit object is empty: neither a hit nor a miss.
+    ///
+    /// An empty hit object does not run any shader when passed to
+    /// [`ExecuteShader`].
+    ///
+    /// [`ExecuteShader`]: HitObjectFunction::ExecuteShader
+    RecordEmpty,
+
+    /// Execute the closest hit or miss shader recorded in the hit object.
+    ExecuteShader {
+        /// A pointer in the `ray_payload` or `incoming_ray_payload` address spaces.
+        payload: Handle<Expression>,
+    },
+
+    /// Reorder invocations by the contents of the hit object, optionally
+    /// combined with a user-supplied hint.
+    ///
+    /// Only valid in the [`RayGeneration`] stage.
+    ///
+    /// [`RayGeneration`]: ShaderStage::RayGeneration
+    Reorder {
+        /// An extra user hint to reorder by, in addition to the hit object.
+        hint: Option<ReorderHint>,
+    },
+}
+
+/// A user-supplied hint for [`HitObjectFunction::Reorder`].
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+#[cfg_attr(feature = "deserialize", derive(Deserialize))]
+#[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
+pub struct ReorderHint {
+    /// The value to reorder by. Must be a [`U32`] scalar.
+    ///
+    /// [`U32`]: Scalar::U32
+    pub hint: Handle<Expression>,
+
+    /// How many of the low bits of `hint` are significant. Must be a [`U32`]
+    /// scalar. Values greater than 32 are undefined behavior.
+    ///
+    /// [`U32`]: Scalar::U32
+    pub bits: Handle<Expression>,
+}
+
+/// A property of a [`HitObject`] retrieved by an [`Expression::HitObjectQuery`].
+///
+/// [`HitObject`]: TypeInner::HitObject
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(feature = "serialize", derive(Serialize))]
+#[cfg_attr(feature = "deserialize", derive(Deserialize))]
+#[cfg_attr(feature = "arbitrary", derive(Arbitrary))]
+pub enum HitObjectQuery {
+    /// Whether the hit object is empty. Returns a [`Bool`] scalar.
+    ///
+    /// [`Bool`]: ScalarKind::Bool
+    IsEmpty,
+
+    /// Whether the hit object represents a hit. Returns a [`Bool`] scalar.
+    ///
+    /// [`Bool`]: ScalarKind::Bool
+    IsHit,
+
+    /// Whether the hit object represents a miss. Returns a [`Bool`] scalar.
+    ///
+    /// [`Bool`]: ScalarKind::Bool
+    IsMiss,
+
+    #[allow(rustdoc::private_intra_doc_links)]
+    /// The intersection recorded in the hit object.
+    ///
+    /// Returns a [`SpecialTypes::ray_intersection`] struct. For a miss or an
+    /// empty hit object, all members are zero, so `kind` is
+    /// [`RayQueryIntersection::None`].
+    Intersection,
 }
 
 /// Shader module.

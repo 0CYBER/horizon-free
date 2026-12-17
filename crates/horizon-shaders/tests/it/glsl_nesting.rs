@@ -198,6 +198,7 @@ fn write_with_every_backend(module: &naga::Module, info: &naga::valid::ModuleInf
     };
     let hlsl_pipeline = hlsl::PipelineOptions {
         entry_point: Some((stage, point.clone())),
+        multisampled: false,
     };
     let mut out = String::new();
     hlsl::Writer::new(&mut out, &hlsl_options, &hlsl_pipeline)

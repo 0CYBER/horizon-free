@@ -135,7 +135,7 @@ pub(super) fn record_candidate0_retry(
 /// Polls `device` until `submission` completes or `deadline` expires.
 fn poll_before_deadline(
     device: &wgpu::Device,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     deadline: Instant,
 ) -> bool {
     let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -143,7 +143,7 @@ fn poll_before_deadline(
     };
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(remaining),
         })
         .is_ok()
@@ -153,7 +153,7 @@ fn poll_before_deadline(
 /// `deadline` and returns all valid positive GPU durations in nanoseconds.
 fn read_gpu_samples_ns(
     device: &wgpu::Device,
-    submission: wgpu::SubmissionIndex,
+    submission: Option<wgpu::SubmissionIndex>,
     ring: &TimestampRing,
     pair_count: usize,
     deadline: Instant,
@@ -363,6 +363,7 @@ fn build_scene(req: &BenchRequest<'_>) -> BenchScene {
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let sprite_views: Vec<wgpu::TextureView> = (0..crate::gfx::bound_sprite_arrays())
         .map(|_| {
@@ -385,6 +386,7 @@ fn build_scene(req: &BenchRequest<'_>) -> BenchScene {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let light_view = light_tex.create_view(&Default::default());
     let thresh_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -400,6 +402,7 @@ fn build_scene(req: &BenchRequest<'_>) -> BenchScene {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let thresh_view = thresh_tex.create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
@@ -447,6 +450,7 @@ fn build_scene(req: &BenchRequest<'_>) -> BenchScene {
         format: req.color_cfg.0,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let color_view = color_tex.create_view(&Default::default());
     let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -462,6 +466,7 @@ fn build_scene(req: &BenchRequest<'_>) -> BenchScene {
         format: wgpu::TextureFormat::Depth32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let depth_view = depth_tex.create_view(&Default::default());
 

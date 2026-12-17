@@ -81,11 +81,9 @@ original classes, game shaders, textures or prepared resources are distributed h
 
 ## wgpu-hal
 
-`third_party/wgpu-hal` is [wgpu-hal](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs
-developers, with upstream fixes applied
-([gfx-rs/wgpu#10124](https://github.com/gfx-rs/wgpu/pull/10124),
-[gfx-rs/wgpu#10714](https://github.com/gfx-rs/wgpu/pull/10714)). On NVIDIA with a Wayland surface
-its Vulkan backend also waits for each swapchain image on the CPU (an acquire fence), by default in
+`third_party/wgpu-hal` is [wgpu-hal](https://github.com/gfx-rs/wgpu) 31.0.1 by the gfx-rs
+developers. On NVIDIA with a Wayland surface
+its Vulkan backend waits for each swapchain image on the CPU (an acquire fence), by default in
 every present mode but Immediate, so no frame waits on the GPU for an image the compositor still
 holds (`HORIZON_ACQUIRE_FENCE=0` or `=1` turns it off or on in any mode).
 Its GL backend also reports
@@ -94,14 +92,13 @@ where WebGL2's minimum 16 was reported before), so a pipeline layout the driver 
 not refused. Its GL backend copies depth and stencil textures with a framebuffer blit, where
 `glCopyTexSubImage` read only colour and left the copy empty. Its DirectX 12 backend leaves out
 an adapter that offers neither `IDXGIAdapter4` nor `IDXGIAdapter3`, where an `unwrap` ended the
-program, and gives an intermediate texture-copy buffer's allocation back when its command
-encoder is reset, where only the resource was dropped and the allocation leaked. It is licensed under MIT or
+program. It is licensed under MIT or
 Apache-2.0; both licenses are in that folder
 (`LICENSE.MIT`, `LICENSE.APACHE`).
 
 ## naga
 
-`third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs developers, with
+`third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 31.0.1 by the gfx-rs developers, with
 fixes to its GLSL frontend and dead override branch pruning in its pipeline-constants pass, each applied in the commit that needed it. It is licensed under MIT or Apache-2.0; both licenses
 are in that folder (`LICENSE.MIT`, `LICENSE.APACHE`).
 

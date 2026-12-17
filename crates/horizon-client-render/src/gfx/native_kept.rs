@@ -1048,6 +1048,7 @@ fn unmade(device: &wgpu::Device, kept: &Kept) -> Option<String> {
                 format: format(f),
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .destroy();
         if let Some(e) = pollster::block_on(scope.pop()) {
@@ -1127,6 +1128,7 @@ fn make(device: &wgpu::Device, name: &str, shape: Shape, size: [u32; 2]) -> Held
                 format: format(f),
                 usage: TEXTURE_USAGES,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             texture.create_view(&Default::default())
         })
@@ -1168,20 +1170,30 @@ impl StageReads {
         manifest: &Manifest,
         stage: Option<&horizon_shader_api::Stage>,
         frame: &super::NativeFrame,
-    ) -> Option<Self> {
-        let bindings = kept_bindings(manifest, stage?);
+    ) -> Result<Option<Self>, String> {
+        let Some(stage) = stage else {
+            return Ok(None);
+        };
+        let bindings = kept_bindings(manifest, stage);
+        if bindings.is_empty() {
+            return Ok(None);
+        }
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let entries = layout_entries(&manifest.kept, &bindings, fragment);
+        let group = [frame.entries(), &entries].concat();
+        if let Some(why) = super::trace::over_limits(&group, &[], &device.limits(), fragment) {
+            return Err(format!("{}: {why}", stage.file));
+        }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Native shader pack stage, kept"),
-            entries: &[frame.entries(), &entries].concat(),
+            entries: &group,
         });
-        (!bindings.is_empty()).then_some(Self {
+        Ok(Some(Self {
             bindings,
             entries,
             layout,
             groups: None,
-        })
+        }))
     }
 
     /// Why the fragment stage, group 3 with these and the stage's `others` groups' entries,

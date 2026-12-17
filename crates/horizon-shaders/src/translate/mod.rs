@@ -1463,8 +1463,7 @@ fn lengths_of_loaded_arrays(module: &mut naga::Module) {
             f.expressions[loaded] = E::ArrayLength(pointer);
             f.expressions[at] = E::As {
                 expr: loaded,
-                kind: naga::ScalarKind::Uint,
-                convert: Some(4),
+                target: naga::Scalar::U32,
             };
         }
     }

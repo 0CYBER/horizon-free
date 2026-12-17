@@ -612,7 +612,7 @@ impl Writer {
         {
             self.write_debug_printf(
                 &mut invalid_block,
-                "Naga ignored invalid arguments to rayQueryInitialize with flags: %u t_min: %f t_max: %f origin: %v4f dir: %v4f",
+                "Naga ignored invalid arguments to rayQueryInitialize with flags: %u t_min: %f t_max: %f origin: %v3f dir: %v3f",
                 &[
                     ray_flags_id,
                     tmin_id,
@@ -997,7 +997,7 @@ impl Writer {
                 f32_type_id,
                 latest_t_id,
                 query_id,
-                intersection_id,
+                committed_intersection_id,
             ));
         committed_block
             .body
@@ -1583,6 +1583,21 @@ impl BlockContext<'_> {
                     func_id,
                     &[query_id, tracker_ids.initialized_tracker],
                 ));
+            }
+            crate::RayQueryFunction::Begin => {
+                // Reset the ray query initialization tracker to zero as this is equivalent to it being a new variable.
+                // If initialization tracking is disabled, then the previous state doesn't matter as it is UB.
+                if self.writer.ray_query_initialization_tracking {
+                    let zero_value = self
+                        .writer
+                        .get_constant_scalar(crate::Literal::U32(RayQueryPoint::empty().bits()));
+
+                    block.body.push(Instruction::store(
+                        tracker_ids.initialized_tracker,
+                        zero_value,
+                        None,
+                    ));
+                }
             }
         }
     }

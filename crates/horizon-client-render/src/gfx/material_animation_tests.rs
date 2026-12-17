@@ -144,6 +144,7 @@ fn assert_uploaded_mips(animation: &crate::sprites::SpriteAnimation, expected: &
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     });
     let mut animator = MaterialAnimations::new(std::slice::from_ref(animation));

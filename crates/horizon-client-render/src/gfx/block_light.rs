@@ -55,6 +55,7 @@ impl BlockLight {
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let grid = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Native shader pack block light grid"),

@@ -1,5 +1,6 @@
 use alloc::{
     borrow::Cow,
+    boxed::Box,
     string::{String, ToString},
     vec::Vec,
 };
@@ -40,7 +41,7 @@ pub enum PipelineConstantError {
     #[error(transparent)]
     ConstantEvaluatorError(#[from] ConstantEvaluatorError),
     #[error(transparent)]
-    ValidationError(#[from] WithSpan<ValidationError>),
+    ValidationError(#[from] Box<WithSpan<ValidationError>>),
     #[error("workgroup_size override isn't strictly positive")]
     NegativeWorkgroupSize,
     #[error("max vertices or max primitives is negative")]
@@ -52,6 +53,10 @@ pub enum PipelineConstantError {
 /// `module` must be valid. Both compaction and constant evaluation may produce
 /// invalid results (e.g. replace an invalid expression with a constant) for
 /// invalid modules.
+///
+/// If `entry_point` is specified, remove all other entry points from the
+/// returned module. Without this, re-validation will fail if any entry point
+/// uses an override whose value wasn't provided.
 ///
 /// If no changes are needed, this just returns `Cow::Borrowed` references to
 /// `module` and `module_info`. Otherwise, it clones `module`, retains only the
@@ -684,8 +689,13 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
         }
         Expression::As {
             ref mut expr,
-            kind: _,
-            convert: _,
+            target: _,
+        } => {
+            adjust(expr);
+        }
+        Expression::Bitcast {
+            ref mut expr,
+            ty: _,
         } => {
             adjust(expr);
         }
@@ -720,6 +730,12 @@ fn adjust_expr(new_pos: &HandleVec<Expression, Handle<Expression>>, expr: &mut E
         } => {
             adjust(query);
         }
+        Expression::HitObjectQuery {
+            ref mut hit_object,
+            query: _,
+        } => {
+            adjust(hit_object);
+        }
         Expression::CooperativeLoad { ref mut data, .. } => {
             adjust(&mut data.pointer);
             adjust(&mut data.stride);
@@ -746,6 +762,20 @@ fn adjust_block(new_pos: &HandleVec<Expression, Handle<Expression>>, block: &mut
 
 /// Replace every expression handle in `stmt` with its counterpart
 /// given by `new_pos`.
+fn adjust_reorder_hint(
+    hint: &mut Option<crate::ReorderHint>,
+    adjust: impl Fn(&mut Handle<Expression>),
+) {
+    if let Some(crate::ReorderHint {
+        ref mut hint,
+        ref mut bits,
+    }) = *hint
+    {
+        adjust(hint);
+        adjust(bits);
+    }
+}
+
 fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut Statement) {
     let adjust = |expr: &mut Handle<Expression>| {
         *expr = new_pos[*expr];
@@ -900,6 +930,14 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
             adjust(argument);
             adjust(result)
         }
+        Statement::SubgroupBallotFindBit {
+            order: _,
+            ref mut argument,
+            ref mut result,
+        } => {
+            adjust(argument);
+            adjust(result);
+        }
         Statement::Call {
             ref mut arguments,
             ref mut result,
@@ -933,6 +971,37 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
                 }
                 crate::RayQueryFunction::ConfirmIntersection => {}
                 crate::RayQueryFunction::Terminate => {}
+                crate::RayQueryFunction::Begin => {}
+            }
+        }
+        Statement::HitObject {
+            ref mut hit_object,
+            ref mut fun,
+        } => {
+            adjust(hit_object);
+            match *fun {
+                crate::HitObjectFunction::TraceRay {
+                    ref mut acceleration_structure,
+                    ref mut descriptor,
+                    ref mut payload,
+                } => {
+                    adjust(acceleration_structure);
+                    adjust(descriptor);
+                    adjust(payload);
+                }
+                crate::HitObjectFunction::RecordMiss { ref mut descriptor } => {
+                    adjust(descriptor);
+                }
+                crate::HitObjectFunction::RecordFromQuery { ref mut query } => {
+                    adjust(query);
+                }
+                crate::HitObjectFunction::RecordEmpty => {}
+                crate::HitObjectFunction::ExecuteShader { ref mut payload } => {
+                    adjust(payload);
+                }
+                crate::HitObjectFunction::Reorder { ref mut hint } => {
+                    adjust_reorder_hint(hint, adjust);
+                }
             }
         }
         Statement::CooperativeStore {
@@ -944,6 +1013,13 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
             adjust(&mut data.stride);
         }
         Statement::RayPipelineFunction(ref mut func) => match *func {
+            crate::RayPipelineFunction::ReorderThread {
+                ref mut hint,
+                ref mut bits,
+            } => {
+                adjust(hint);
+                adjust(bits);
+            }
             crate::RayPipelineFunction::TraceRay {
                 ref mut acceleration_structure,
                 ref mut descriptor,
@@ -954,6 +1030,14 @@ fn adjust_stmt(new_pos: &HandleVec<Expression, Handle<Expression>>, stmt: &mut S
                 adjust(payload);
             }
         },
+        Statement::DebugPrintf {
+            format: _,
+            ref mut arguments,
+        } => {
+            for argument in arguments.iter_mut() {
+                adjust(argument);
+            }
+        }
         Statement::Break
         | Statement::Continue
         | Statement::Kill
@@ -1119,15 +1203,34 @@ fn collect_live_exprs_in_block(
                 live.insert(data.pointer);
                 live.insert(data.stride);
             }
-            Statement::RayPipelineFunction(ref fun) => {
-                let crate::RayPipelineFunction::TraceRay {
+            Statement::RayPipelineFunction(ref fun) => match *fun {
+                crate::RayPipelineFunction::TraceRay {
                     acceleration_structure,
                     descriptor,
                     payload,
-                } = *fun;
-                live.insert(acceleration_structure);
-                live.insert(descriptor);
-                live.insert(payload);
+                } => {
+                    live.insert(acceleration_structure);
+                    live.insert(descriptor);
+                    live.insert(payload);
+                }
+                crate::RayPipelineFunction::ReorderThread { hint, bits } => {
+                    live.insert(hint);
+                    live.insert(bits);
+                }
+            },
+            Statement::HitObject { hit_object, .. } => {
+                live.insert(hit_object);
+            }
+            Statement::SubgroupBallotFindBit {
+                argument, result, ..
+            } => {
+                live.insert(argument);
+                live.insert(result);
+            }
+            Statement::DebugPrintf { ref arguments, .. } => {
+                for &arg in arguments {
+                    live.insert(arg);
+                }
             }
             Statement::Break
             | Statement::Continue

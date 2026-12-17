@@ -21,6 +21,7 @@ fn array(device: &wgpu::Device, queue: &wgpu::Queue, side: u32) -> wgpu::Texture
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         },
         wgpu::util::TextureDataOrder::LayerMajor,
         &vec![255; (side * side * 3 * 4) as usize],

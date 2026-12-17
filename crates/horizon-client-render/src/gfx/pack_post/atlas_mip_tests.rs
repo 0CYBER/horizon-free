@@ -50,6 +50,7 @@ fn atlas(gpu: &Fixture) -> wgpu::TextureView {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     for (level, side, value) in [(0u32, 4u32, 0u8), (1, 2, 255)] {
         gpu.queue.write_texture(

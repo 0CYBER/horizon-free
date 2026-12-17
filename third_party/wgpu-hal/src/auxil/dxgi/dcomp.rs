@@ -1,13 +1,13 @@
 use alloc::sync::Arc;
 use core::{ffi, ptr};
 
-use once_cell::sync::Lazy;
+use wgpu_sync::Lazy;
 use windows::{
     core::Interface as _,
     Win32::{Foundation::HWND, Graphics::DirectComposition},
 };
 
-use super::DynLib;
+use crate::auxil::dyn_lib::DynLib;
 
 // Lazy-loaded DirectComposition library
 #[derive(Debug)]

@@ -8,9 +8,7 @@
 use alloc::{boxed::Box, vec};
 use core::ops;
 
-use super::{
-    ExpressionError, FunctionError, ImmediateSlots, ModuleInfo, ShaderStages, ValidationFlags,
-};
+use super::{ExpressionError, FunctionError, ModuleInfo, ShaderStages, ValidationFlags};
 use crate::diagnostic_filter::{DiagnosticFilterNode, StandardFilterableTriggeringRule};
 use crate::span::{AddSpan as _, WithSpan};
 use crate::{
@@ -304,10 +302,6 @@ pub struct FunctionInfo {
     /// See [`DiagnosticFilterNode`] for details on how the tree is represented and used in
     /// validation.
     diagnostic_filter_leaf: Option<Handle<DiagnosticFilterNode>>,
-
-    /// A bitmask, tracking which 4-byte slots this function (possibly transitively) reads.
-    /// Used to determine the minimum set of slots that must be written via `set_immediates`.
-    pub immediate_slots_used: ImmediateSlots,
 }
 
 impl FunctionInfo {
@@ -403,6 +397,14 @@ impl FunctionInfo {
     #[must_use]
     fn add_ref(&mut self, expr: Handle<crate::Expression>) -> NonUniformResult {
         self.add_ref_impl(expr, GlobalUse::READ)
+    }
+
+    /// Record uses of the operands of an optional invocation reordering hint.
+    fn add_reorder_hint_refs(&mut self, hint: Option<crate::ReorderHint>) {
+        if let Some(crate::ReorderHint { hint, bits }) = hint {
+            let _ = self.add_ref(hint);
+            let _ = self.add_ref(bits);
+        }
     }
 
     /// Record a use of `expr`, and indicate which global variable it
@@ -503,7 +505,6 @@ impl FunctionInfo {
         for (mine, other) in self.global_uses.iter_mut().zip(callee.global_uses.iter()) {
             *mine |= *other;
         }
-        self.immediate_slots_used |= callee.immediate_slots_used;
 
         Ok(FunctionUniformity {
             result: callee.uniformity.clone(),
@@ -681,18 +682,6 @@ impl FunctionInfo {
             },
             E::Load { pointer } => {
                 let non_uniform_result = self.add_ref(pointer);
-                // Track which immediate slots this load touches.
-                if let Some(global) = self.expressions[pointer.index()].assignable_global {
-                    if resolve_context.global_vars[global].space == crate::AddressSpace::Immediate {
-                        self.immediate_slots_used |= ImmediateSlots::for_pointer(
-                            pointer,
-                            global,
-                            expression_arena,
-                            resolve_context.global_vars,
-                            resolve_context.types,
-                        );
-                    }
-                }
                 Uniformity {
                     non_uniform_result,
                     requirements: UniformityRequirements::empty(),
@@ -823,7 +812,7 @@ impl FunctionInfo {
                     requirements: UniformityRequirements::empty(),
                 }
             }
-            E::As { expr, .. } => Uniformity {
+            E::As { expr, .. } | E::Bitcast { expr, .. } => Uniformity {
                 non_uniform_result: self.add_ref(expr),
                 requirements: UniformityRequirements::empty(),
             },
@@ -863,6 +852,13 @@ impl FunctionInfo {
                 committed: _,
             } => Uniformity {
                 non_uniform_result: self.add_ref(query),
+                requirements: UniformityRequirements::empty(),
+            },
+            E::HitObjectQuery {
+                hit_object,
+                query: _,
+            } => Uniformity {
+                non_uniform_result: self.add_ref(hit_object),
                 requirements: UniformityRequirements::empty(),
             },
             E::CooperativeLoad { ref data, .. } => Uniformity {
@@ -1161,6 +1157,7 @@ impl FunctionInfo {
                         }
                         crate::RayQueryFunction::ConfirmIntersection => {}
                         crate::RayQueryFunction::Terminate => {}
+                        crate::RayQueryFunction::Begin => {}
                     }
                     FunctionUniformity::new()
                 }
@@ -1202,6 +1199,14 @@ impl FunctionInfo {
                     }
                     FunctionUniformity::new()
                 }
+                S::SubgroupBallotFindBit {
+                    order: _,
+                    argument,
+                    result: _,
+                } => {
+                    let _ = self.add_ref(argument);
+                    FunctionUniformity::new()
+                }
                 S::CooperativeStore { target, ref data } => FunctionUniformity {
                     result: Uniformity {
                         non_uniform_result: self
@@ -1223,8 +1228,60 @@ impl FunctionInfo {
                             let _ = self.add_ref(descriptor);
                             let _ = self.add_ref(payload);
                         }
+                        crate::RayPipelineFunction::ReorderThread { hint, bits } => {
+                            let _ = self.add_ref(hint);
+                            let _ = self.add_ref(bits);
+                        }
                     }
                     FunctionUniformity::new()
+                }
+                S::HitObject {
+                    hit_object,
+                    ref fun,
+                } => {
+                    let _ = self.add_ref(hit_object);
+                    match *fun {
+                        crate::HitObjectFunction::TraceRay {
+                            acceleration_structure,
+                            descriptor,
+                            payload,
+                        } => {
+                            let _ = self.add_ref(acceleration_structure);
+                            let _ = self.add_ref(descriptor);
+                            let _ = self.add_ref(payload);
+                        }
+                        crate::HitObjectFunction::RecordMiss { descriptor } => {
+                            let _ = self.add_ref(descriptor);
+                        }
+                        crate::HitObjectFunction::RecordFromQuery { query } => {
+                            let _ = self.add_ref(query);
+                        }
+                        crate::HitObjectFunction::RecordEmpty => {}
+                        crate::HitObjectFunction::ExecuteShader { payload } => {
+                            let _ = self.add_ref(payload);
+                        }
+                        crate::HitObjectFunction::Reorder { hint } => {
+                            self.add_reorder_hint_refs(hint);
+                        }
+                    }
+                    FunctionUniformity::new()
+                }
+                S::DebugPrintf {
+                    format: _,
+                    ref arguments,
+                } => {
+                    let mut requirements = UniformityRequirements::empty();
+                    for &expr in arguments {
+                        let _ = self.add_ref(expr);
+                        requirements |= self.expressions[expr.index()].uniformity.requirements;
+                    }
+                    FunctionUniformity {
+                        result: Uniformity {
+                            non_uniform_result: None,
+                            requirements,
+                        },
+                        exit: ExitFlags::empty(),
+                    }
                 }
             };
 
@@ -1268,7 +1325,6 @@ impl ModuleInfo {
             sampling: crate::FastHashSet::default(),
             dual_source_blending: false,
             diagnostic_filter_leaf: fun.diagnostic_filter_leaf,
-            immediate_slots_used: ImmediateSlots::default(),
         };
         let resolve_context =
             ResolveContext::with_locals(module, &fun.local_variables, &fun.arguments);
@@ -1404,7 +1460,6 @@ fn uniform_control_flow() {
         sampling: crate::FastHashSet::default(),
         dual_source_blending: false,
         diagnostic_filter_leaf: None,
-        immediate_slots_used: ImmediateSlots::default(),
     };
     let resolve_context = ResolveContext {
         constants: &Arena::new(),

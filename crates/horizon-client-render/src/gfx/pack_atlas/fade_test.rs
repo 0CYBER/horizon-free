@@ -39,6 +39,7 @@ fn terrain_fade_reaches_pack_pixels_through_real_instances() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
     let mut atlas = PackAtlas::new(&device, &mut encoder, &[array], 1, 1, 2).unwrap();
@@ -208,6 +209,7 @@ fn terrain_tier_reaches_pack_pixels() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let mut encoder = device.create_command_encoder(&Default::default());
     let atlas = PackAtlas::new(&device, &mut encoder, &[array], 1, 1, 2).unwrap();
@@ -416,6 +418,7 @@ fn sample(
             format: wgpu::TextureFormat::R32Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default());
     let nearest = device.create_sampler(&Default::default());
@@ -514,6 +517,7 @@ fn sample(
         format: wgpu::TextureFormat::Rgba32Uint,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let read = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

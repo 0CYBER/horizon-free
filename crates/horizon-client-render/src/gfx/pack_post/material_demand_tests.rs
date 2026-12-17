@@ -31,6 +31,7 @@ fn material_demand_follows_usable_bindings_and_custom_overrides() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let view = texture.create_view(&Default::default());
     let root = std::env::temp_dir().join(format!(

@@ -171,6 +171,7 @@ struct Color {
                     | wgpu::TextureUsages::COPY_SRC
                     | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = texture(format);
@@ -396,6 +397,7 @@ fn the_seed_keeps_the_depth_drawn_before_it() {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let (color, depth) = (texture(format), texture(wgpu::TextureFormat::Depth32Float));

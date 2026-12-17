@@ -102,22 +102,14 @@ type_complexity = "allow"
 needless_range_loop = "allow"
 large_enum_variant = "allow"
 
-# wgpu-hal 30.0.1 with gfx-rs/wgpu#10124: wgpu 30 creates a Vulkan descriptor
-# pool with no pool sizes while it creates the device, which Vulkan allows only
-# since 1.3.215, and Intel's Windows driver for 6th-10th gen iGPUs (HD 520/530,
-# UHD 620/630) crashes on it with an access violation (#746). It also fixes the
-# Metal backend's lookup of the CoreGraphics HDR colour space names, which handed
-# CoreGraphics a symbol's address as the string and crashed HDR output on macOS.
-# And gfx-rs/wgpu#10714: on Windows, Vulkan waits for the acquire fence only in
-# FIFO (VSync), where it was meant to pace frames; with VSync off it made every
-# frame wait for the GPU to finish the one before (#4604).
-# Horizon's own change: on NVIDIA with a Wayland surface it waits for swapchain
-# images on the CPU (swapchain/native.rs, `acquire_on_cpu`): a frame that waited for
-# one on the GPU while the compositor held it (screen capture running, KDE Wayland)
-# hung the GPU until the kernel's Xid 109 timeout lost the device. Not in Immediate,
-# where the wait cost frames and stuttered with VSync off (#20616). Its DirectX 12
-# backend also gives an intermediate texture-copy buffer's allocation back when the
-# encoder is reset, where only the resource was dropped (#20012).
+# wgpu-hal 31.0.1 with Horizon's patches: on NVIDIA with a Wayland surface it waits
+# for swapchain images on the CPU (swapchain/native.rs, `acquire_on_cpu`): a frame
+# that waited for one on the GPU while the compositor held it (screen capture running,
+# KDE Wayland) hung the GPU until the kernel's Xid 109 timeout lost the device. Not in
+# Immediate, where the wait cost frames and stuttered with VSync off (#20616). It also
+# skips DXGI adapters without IDXGIAdapter4/IDXGIAdapter3, reports desktop GL's
+# max_texture_units, blits depth/stencil copies on GLES, skips legacy Intel checks on
+# Metal, and guards Metal hosting_window off the main thread.
 # Drop this and the folder once a wgpu release has these fixes.
 [patch.crates-io]
 wgpu-hal = { path = "third_party/wgpu-hal" }

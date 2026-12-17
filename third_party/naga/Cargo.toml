@@ -13,8 +13,7 @@
 edition = "2021"
 rust-version = "1.87"
 name = "naga"
-version = "30.0.1"
-authors = ["gfx-rs developers"]
+version = "31.0.1"
 build = "build.rs"
 exclude = [
     "bin/**/*",
@@ -37,6 +36,7 @@ keywords = [
 ]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/gfx-rs/wgpu"
+resolver = "3"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -97,7 +97,7 @@ version = "0.7.1"
 default-features = false
 
 [dependencies.bit-set]
-version = "0.10"
+version = "0.11"
 default-features = false
 
 [dependencies.bitflags]
@@ -135,7 +135,7 @@ default-features = false
 version = "0.4.29"
 
 [dependencies.naga-types]
-version = "30.0.0"
+version = "31.0.0"
 
 [dependencies.num-traits]
 version = "0.2.16"
@@ -195,6 +195,7 @@ version = "0.1"
 
 [dev-dependencies.env_logger]
 version = "0.11"
+features = ["humantime"]
 default-features = false
 
 [dev-dependencies.hashbrown]
@@ -207,7 +208,7 @@ features = [
 default-features = false
 
 [dev-dependencies.itertools]
-version = "0.14"
+version = "0.15"
 
 [dev-dependencies.ron]
 version = "0.12"

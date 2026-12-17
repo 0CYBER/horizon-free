@@ -396,6 +396,7 @@ fn backends(post: &horizon_shaders::Post) {
                 };
                 let pipeline = hlsl::PipelineOptions {
                     entry_point: Some((stage, point.clone())),
+                    multisampled: false,
                 };
                 let mut out = String::new();
                 hlsl::Writer::new(&mut out, &options, &pipeline)

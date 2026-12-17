@@ -269,12 +269,16 @@ fn trace(
             identity,
             0,
             RAY_SOLID as u8,
+            0,
+            wgpu::AccelerationStructureInstanceFlags::empty(),
         ));
         tlas[1] = Some(wgpu::TlasInstance::new(
             &glass_blas,
             identity,
             solid,
             RAY_TRANSLUCENT as u8,
+            0,
+            wgpu::AccelerationStructureInstanceFlags::empty(),
         ));
         encoder.build_acceleration_structures(builds.iter(), std::iter::once(&tlas));
         let traced = Traced {

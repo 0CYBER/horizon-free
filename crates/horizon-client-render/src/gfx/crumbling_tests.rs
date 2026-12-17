@@ -107,6 +107,7 @@ struct Case { uv: vec2<f32>, stage: u32, extent: u32 }
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         },
         wgpu::util::TextureDataOrder::LayerMajor,
         &pixels,

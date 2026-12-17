@@ -6,6 +6,9 @@ use crate::{
     proc::{IndexableLengthError, ResolveError},
 };
 
+#[cfg(test)]
+use alloc::boxed::Box;
+
 #[derive(Clone, Debug, thiserror::Error)]
 #[cfg_attr(test, derive(PartialEq))]
 pub enum ExpressionError {
@@ -27,6 +30,8 @@ pub enum ExpressionError {
     InvalidArrayType(Handle<crate::Expression>),
     #[error("Get intersection of {0:?} can't be done")]
     InvalidRayQueryType(Handle<crate::Expression>),
+    #[error("Hit object {0:?} is not a pointer to a hit object in the function address space")]
+    InvalidHitObjectType(Handle<crate::Expression>),
     #[error("Splatting {0:?} can't be done")]
     InvalidSplatType(Handle<crate::Expression>),
     #[error("Swizzling {0:?} can't be done")]
@@ -135,6 +140,8 @@ pub enum ExpressionError {
     InvalidSampleClampCoordinateToEdge(alloc::string::String),
     #[error("Unable to cast")]
     InvalidCastArgument,
+    #[error("Unable to bitcast the argument to {0:?}")]
+    InvalidBitcast(Handle<crate::Type>),
     #[error("Invalid argument count for {0:?}")]
     WrongArgumentCount(crate::MathFunction),
     #[error("Argument [{1}] to {0:?} as expression {2:?} has an invalid type.")]
@@ -522,6 +529,14 @@ impl super::Validator {
                 if !mod_info[ty].contains(TypeFlags::CONSTRUCTIBLE) {
                     return Err(ExpressionError::InvalidZeroValue(ty));
                 }
+                // Opaque handle types cannot be constructed, even though their
+                // `CONSTRUCTIBLE` flag lets them be declared as locals.
+                if matches!(
+                    module.types[ty].inner,
+                    crate::TypeInner::RayQuery { .. } | crate::TypeInner::HitObject
+                ) {
+                    return Err(ExpressionError::InvalidZeroValue(ty));
+                }
                 ShaderStages::all()
             }
             E::Compose { ref components, ty } => {
@@ -545,7 +560,8 @@ impl super::Validator {
                     Ti::Pointer { base, .. }
                         if self.types[base.index()]
                             .flags
-                            .contains(TypeFlags::SIZED | TypeFlags::DATA) => {}
+                            .contains(TypeFlags::SIZED | TypeFlags::DATA)
+                            && !matches!(module.types[base].inner, Ti::HitObject) => {}
                     Ti::ValuePointer { .. } => {}
                     ref other => {
                         log::debug!("Loading {other:?}");
@@ -1224,20 +1240,6 @@ impl super::Validator {
                 arg2,
                 arg3,
             } => {
-                if matches!(
-                    fun,
-                    crate::MathFunction::QuantizeToF16
-                        | crate::MathFunction::Pack2x16float
-                        | crate::MathFunction::Unpack2x16float
-                ) && !self
-                    .capabilities
-                    .contains(crate::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32)
-                {
-                    return Err(ExpressionError::MissingCapabilities(
-                        crate::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
-                    ));
-                }
-
                 let actuals: &[_] = match (arg1, arg2, arg3) {
                     (None, None, None) => &[arg],
                     (Some(arg1), None, None) => &[arg, arg1],
@@ -1293,24 +1295,35 @@ impl super::Validator {
 
                 ShaderStages::all()
             }
-            E::As {
-                expr,
-                kind,
-                convert,
-            } => {
-                let mut base_scalar = match resolver[expr] {
-                    crate::TypeInner::Scalar(scalar) | crate::TypeInner::Vector { scalar, .. } => {
-                        scalar
-                    }
-                    crate::TypeInner::Matrix { scalar, .. } => scalar,
+            E::As { expr, target } => {
+                match resolver[expr] {
+                    Ti::Scalar(_) | Ti::Vector { .. } => {}
+                    Ti::Matrix { .. } if target.kind == Sk::Float => {}
                     _ => return Err(ExpressionError::InvalidCastArgument),
-                };
-                base_scalar.kind = kind;
-                if let Some(width) = convert {
-                    base_scalar.width = width;
                 }
-                if self.check_width(base_scalar).is_err() {
+                if self.check_width(target).is_err() {
                     return Err(ExpressionError::InvalidCastArgument);
+                }
+                ShaderStages::all()
+            }
+            E::Bitcast { expr, ty } => {
+                let is_bit_pattern = |scalar: Sc| {
+                    matches!(scalar.kind, Sk::Sint | Sk::Uint | Sk::Float)
+                        && self.check_width(scalar).is_ok()
+                };
+                let byte_size = |inner: &Ti| match *inner {
+                    Ti::Scalar(scalar) if is_bit_pattern(scalar) => Some(scalar.width as u32),
+                    Ti::Vector { size, scalar } if is_bit_pattern(scalar) => {
+                        Some(size as u32 * scalar.width as u32)
+                    }
+                    _ => None,
+                };
+                match (
+                    byte_size(&resolver[expr]),
+                    byte_size(&module.types[ty].inner),
+                ) {
+                    (Some(source), Some(target)) if source == target => {}
+                    _ => return Err(ExpressionError::InvalidBitcast(ty)),
                 }
                 ShaderStages::all()
             }
@@ -1370,6 +1383,29 @@ impl super::Validator {
                 ref other => {
                     log::debug!("Intersection result of {other:?}");
                     return Err(ExpressionError::InvalidRayQueryType(query));
+                }
+            },
+            E::HitObjectQuery {
+                hit_object,
+                query: _,
+            } => match resolver[hit_object] {
+                Ti::Pointer {
+                    base,
+                    space: crate::AddressSpace::Function,
+                } => match resolver.types[base].inner {
+                    Ti::HitObject => {
+                        ShaderStages::RAY_GENERATION
+                            | ShaderStages::CLOSEST_HIT
+                            | ShaderStages::MISS
+                    }
+                    ref other => {
+                        log::debug!("Hit object query of a pointer to {other:?}");
+                        return Err(ExpressionError::InvalidHitObjectType(hit_object));
+                    }
+                },
+                ref other => {
+                    log::debug!("Hit object query of {other:?}");
+                    return Err(ExpressionError::InvalidHitObjectType(hit_object));
                 }
             },
             E::RayQueryVertexPositions {
@@ -1487,7 +1523,7 @@ pub const fn check_literal_value(literal: crate::Literal) -> Result<(), LiteralE
 fn validate_with_expression(
     expr: crate::Expression,
     caps: super::Capabilities,
-) -> Result<ModuleInfo, crate::span::WithSpan<super::ValidationError>> {
+) -> Result<ModuleInfo, Box<crate::span::WithSpan<super::ValidationError>>> {
     use crate::span::Span;
 
     let mut function = crate::Function::default();
@@ -1510,7 +1546,7 @@ fn validate_with_expression(
 fn validate_with_const_expression(
     expr: crate::Expression,
     caps: super::Capabilities,
-) -> Result<ModuleInfo, crate::span::WithSpan<super::ValidationError>> {
+) -> Result<ModuleInfo, Box<crate::span::WithSpan<super::ValidationError>>> {
     use crate::span::Span;
 
     let mut module = crate::Module::default();

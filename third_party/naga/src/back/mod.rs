@@ -24,7 +24,6 @@ pub mod spv;
 #[cfg(wgsl_out)]
 pub mod wgsl;
 
-#[cfg(any(hlsl_out, msl_out, spv_out, glsl_out))]
 pub mod pipeline_constants;
 
 /// Horizon: the loops a backend need not bound (THIRD_PARTY_NOTICES.md).

@@ -249,6 +249,7 @@ pub(super) fn white(
             format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         },
         wgpu::util::TextureDataOrder::LayerMajor,
         &[255; 4],
@@ -428,6 +429,8 @@ fn rays_reach_the_entity_layer_through_its_three_bases() {
         identity,
         0,
         RAY_ENTITY as u8,
+        0,
+        wgpu::AccelerationStructureInstanceFlags::empty(),
     ));
     let mut encoder = device.create_command_encoder(&Default::default());
     let sizes = entities.built_sizes();
@@ -573,6 +576,8 @@ fn rays_reach_retained_block_entities_through_their_sections() {
             identity,
             0,
             RAY_ENTITY as u8,
+            0,
+            wgpu::AccelerationStructureInstanceFlags::empty(),
         ));
         let mut n = 1;
         for instance in entities.retained.instances((0, 0), 8) {
@@ -706,6 +711,8 @@ fn an_entity_hit_has_vanilla_s_shade_and_says_when_the_ray_met_its_back() {
         identity,
         0,
         RAY_ENTITY as u8,
+        0,
+        wgpu::AccelerationStructureInstanceFlags::empty(),
     ));
     let mut encoder = Some(device.create_command_encoder(&Default::default()));
     let sizes = entities.built_sizes();

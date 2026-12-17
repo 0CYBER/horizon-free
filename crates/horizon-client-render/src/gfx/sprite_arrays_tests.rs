@@ -31,6 +31,7 @@ fn a_pass_samples_a_sprite_layer_sharp() {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let mut texels = vec![0u8; 16 * layers as usize];
             if array == 1 {
@@ -128,6 +129,7 @@ fn a_pass_samples_a_sprite_layer_sharp() {
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let out = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

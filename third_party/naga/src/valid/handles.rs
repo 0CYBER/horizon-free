@@ -1,5 +1,6 @@
 //! Implementation of `Validator::validate_module_handles`.
 
+use alloc::boxed::Box;
 use core::{convert::TryInto, hash::Hash};
 
 use super::{TypeError, ValidationError};
@@ -30,7 +31,9 @@ impl super::Validator {
     /// Errors returned by this method are intentionally sparse, for simplicity of implementation.
     /// It is expected that only buggy frontends or fuzzers should ever emit IR that fails this
     /// validation pass.
-    pub(super) fn validate_module_handles(module: &crate::Module) -> Result<(), ValidationError> {
+    pub(super) fn validate_module_handles(
+        module: &crate::Module,
+    ) -> Result<(), Box<ValidationError>> {
         let &crate::Module {
             ref constants,
             ref overrides,
@@ -312,14 +315,14 @@ impl super::Validator {
                     _ => {
                         // TODO: internal error ? We should never get here.
                         // If entering there, it's probably that we forgot to adjust a handle in the compact phase.
-                        return Err(ValidationError::Type {
+                        return Err(Box::new(ValidationError::Type {
                             handle: ty,
                             name: struct_type
                                 .name
                                 .as_ref()
                                 .map_or_else(|| "Unknown".to_string(), |name| name.to_string()),
                             source: TypeError::InvalidData(ty),
-                        });
+                        }));
                     }
                 }
                 for (&function, _) in doc_comments_for_functions.iter() {
@@ -401,7 +404,8 @@ impl super::Validator {
             | crate::TypeInner::Image { .. }
             | crate::TypeInner::Sampler { .. }
             | crate::TypeInner::AccelerationStructure { .. }
-            | crate::TypeInner::RayQuery { .. } => None,
+            | crate::TypeInner::RayQuery { .. }
+            | crate::TypeInner::HitObject => None,
             crate::TypeInner::Pointer { base, space: _ } => {
                 handle.check_dep(base)?;
                 None
@@ -477,6 +481,10 @@ impl super::Validator {
             crate::Expression::ZeroValue(ty) => Some(ty),
             crate::Expression::Compose { ty, ref components } => {
                 handle.check_dep_iter(components.iter().copied())?;
+                Some(ty)
+            }
+            crate::Expression::Bitcast { expr, ty } => {
+                handle.check_dep(expr)?;
                 Some(ty)
             }
             _ => None,
@@ -635,9 +643,12 @@ impl super::Validator {
             }
             crate::Expression::As {
                 expr: input,
-                kind: _,
-                convert: _,
+                target: _,
             } => {
+                handle.check_dep(input)?;
+            }
+            crate::Expression::Bitcast { expr: input, ty } => {
+                validate_type(ty)?;
                 handle.check_dep(input)?;
             }
             crate::Expression::CallResult(function) => {
@@ -664,6 +675,12 @@ impl super::Validator {
             } => {
                 handle.check_dep(query)?;
             }
+            crate::Expression::HitObjectQuery {
+                hit_object,
+                query: _,
+            } => {
+                handle.check_dep(hit_object)?;
+            }
             crate::Expression::CooperativeLoad { ref data, .. } => {
                 handle.check_dep(data.pointer)?.check_dep(data.stride)?;
             }
@@ -687,6 +704,14 @@ impl super::Validator {
             }
             Ok(())
         };
+        let validate_reorder_hint =
+            |hint: Option<crate::ReorderHint>| -> Result<(), InvalidHandleError> {
+                if let Some(crate::ReorderHint { hint, bits }) = hint {
+                    validate_expr(hint)?;
+                    validate_expr(bits)?;
+                }
+                Ok(())
+            };
 
         block.iter().try_for_each(|stmt| match *stmt {
             crate::Statement::Emit(ref expr_range) => {
@@ -821,6 +846,7 @@ impl super::Validator {
                     }
                     crate::RayQueryFunction::ConfirmIntersection => {}
                     crate::RayQueryFunction::Terminate => {}
+                    crate::RayQueryFunction::Begin => {}
                 }
                 Ok(())
             }
@@ -858,6 +884,15 @@ impl super::Validator {
                 validate_expr(result)?;
                 Ok(())
             }
+            crate::Statement::SubgroupBallotFindBit {
+                order: _,
+                argument,
+                result,
+            } => {
+                validate_expr(argument)?;
+                validate_expr(result)?;
+                Ok(())
+            }
             crate::Statement::CooperativeStore { target, ref data } => {
                 validate_expr(target)?;
                 validate_expr(data.pointer)?;
@@ -875,7 +910,49 @@ impl super::Validator {
                     validate_expr(payload)?;
                     Ok(())
                 }
+                crate::RayPipelineFunction::ReorderThread { hint, bits } => {
+                    validate_expr(hint)?;
+                    validate_expr(bits)?;
+                    Ok(())
+                }
             },
+            crate::Statement::HitObject { hit_object, fun } => {
+                validate_expr(hit_object)?;
+                match fun {
+                    crate::HitObjectFunction::TraceRay {
+                        acceleration_structure,
+                        descriptor,
+                        payload,
+                    } => {
+                        validate_expr(acceleration_structure)?;
+                        validate_expr(descriptor)?;
+                        validate_expr(payload)?;
+                    }
+                    crate::HitObjectFunction::RecordMiss { descriptor } => {
+                        validate_expr(descriptor)?;
+                    }
+                    crate::HitObjectFunction::RecordFromQuery { query } => {
+                        validate_expr(query)?;
+                    }
+                    crate::HitObjectFunction::RecordEmpty => {}
+                    crate::HitObjectFunction::ExecuteShader { payload } => {
+                        validate_expr(payload)?;
+                    }
+                    crate::HitObjectFunction::Reorder { hint } => {
+                        validate_reorder_hint(hint)?;
+                    }
+                }
+                Ok(())
+            }
+            crate::Statement::DebugPrintf {
+                format: _,
+                ref arguments,
+            } => {
+                for &arg in arguments {
+                    validate_expr(arg)?;
+                }
+                Ok(())
+            }
             crate::Statement::Break
             | crate::Statement::Continue
             | crate::Statement::Kill
@@ -885,21 +962,27 @@ impl super::Validator {
     }
 }
 
-impl From<BadHandle> for ValidationError {
+impl From<BadHandle> for Box<ValidationError> {
     fn from(source: BadHandle) -> Self {
-        Self::InvalidHandle(source.into())
+        Box::new(ValidationError::InvalidHandle(source.into()))
     }
 }
 
-impl From<FwdDepError> for ValidationError {
+impl From<FwdDepError> for Box<ValidationError> {
     fn from(source: FwdDepError) -> Self {
-        Self::InvalidHandle(source.into())
+        Box::new(ValidationError::InvalidHandle(source.into()))
     }
 }
 
-impl From<BadRangeError> for ValidationError {
+impl From<BadRangeError> for Box<ValidationError> {
     fn from(source: BadRangeError) -> Self {
-        Self::InvalidHandle(source.into())
+        Box::new(ValidationError::InvalidHandle(source.into()))
+    }
+}
+
+impl From<InvalidHandleError> for Box<ValidationError> {
+    fn from(source: InvalidHandleError) -> Self {
+        Box::new(ValidationError::InvalidHandle(source))
     }
 }
 

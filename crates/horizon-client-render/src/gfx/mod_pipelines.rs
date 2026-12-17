@@ -1153,6 +1153,7 @@ fn depth_texture(
         format: wgpu::TextureFormat::Depth32Float,
         usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
@@ -1326,6 +1327,7 @@ mod tests {
                 format,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let color = texture(
@@ -1791,6 +1793,7 @@ mod tests {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &red_green,
@@ -2097,6 +2100,7 @@ mod tests {
                 format: wgpu::TextureFormat::Rgba8Unorm,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &[255; 4],
@@ -2594,6 +2598,8 @@ mod tests {
         let descriptor = wgpu::DeviceDescriptor {
             required_limits: wgpu::Limits {
                 max_storage_buffers_per_shader_stage: 1,
+                max_storage_buffers_in_vertex_stage: 1,
+                max_storage_buffers_in_fragment_stage: 1,
                 ..Default::default()
             },
             ..Default::default()

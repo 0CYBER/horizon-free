@@ -1542,8 +1542,31 @@ mod tests {
         );
 
         let info = adapter.get_info();
-        let g0 = super::super::mesh_shader::group0_layout(&device);
-        let g1 = super::super::mesh_shader::group1_layout(&device);
+        let g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Non-mesh autotune group 0"),
+            entries: &crate::gfx::native_material::terrain_entries(),
+        });
+        let g1 = {
+            let entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            };
+            let vc = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE;
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Non-mesh autotune group 1"),
+                entries: &[
+                    entry(0, vc),
+                    entry(1, vc),
+                    entry(crate::gfx::flat::ARENA_BINDING, wgpu::ShaderStages::VERTEX),
+                ],
+            })
+        };
         let dir = tempfile::tempdir().expect("tempdir");
         let cache_path = dir.path().join("mesh-shader-tune.json");
         let sprite_consts = &[("SPRITE_ARRAYS", 1.0), ("SPRITE_SPLIT", 2048.0)];

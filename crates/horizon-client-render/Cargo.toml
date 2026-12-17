@@ -47,7 +47,7 @@ flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs", 
 glam = "0.30"
 log = "0.4"
 miniz_oxide = "0.8"
-naga = { version = "30.0.1", features = ["wgsl-in", "glsl-in", "hlsl-out"] }
+naga = { version = "31.0.1", features = ["wgsl-in", "glsl-in", "hlsl-out"] }
 half = "2"
 png = "0.18"
 # Project icons served by Modrinth are often WebP or JPEG rather than PNG, and
@@ -63,7 +63,7 @@ smallvec = { version = "1", features = ["const_new"] }
 symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis"] }
 unicode-bidi = "0.3.18"
 ureq = { version = "2", default-features = false, features = ["tls"] }
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "vulkan", "metal", "wgsl", "naga-ir"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl", "naga-ir"] }
 winit = "0.30.13"
 zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 
@@ -71,10 +71,10 @@ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["dx12"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-wgpu = { version = "30.0.1", default-features = false, features = ["gles"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["gles"] }
 
 [features]
 # Sound output: horizon-client's `audio` feature.
@@ -119,7 +119,8 @@ horizon-perf = { path = "../horizon-perf" }
 # Tests: a TrueType font to load, and the design system the menus' motion curves match.
 horizon-theme = { path = "../horizon-theme" }
 horizon-items = { path = "../horizon-items", features = ["test-support"] }
-naga = { version = "30.0.1", features = ["wgsl-in", "hlsl-out", "glsl-out", "msl-out", "spv-out"] }
+naga = { version = "31.0.1", features = ["wgsl-in", "hlsl-out", "glsl-out", "msl-out", "spv-out"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["counters"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Independently calibrate CPU timer delivery for live sampling assertions.

@@ -84,6 +84,7 @@ fn authored_defaults_render_and_runtime_values_override_including_zero() {
         format: wgpu::TextureFormat::Rgba32Float,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

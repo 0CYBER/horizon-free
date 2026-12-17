@@ -24,6 +24,8 @@ mod adapter;
 mod command;
 mod conv;
 mod device;
+mod icb;
+mod icb_probe;
 mod library_from_metallib;
 mod surface;
 mod time;
@@ -33,8 +35,7 @@ use alloc::{
     sync::Arc,
     vec::Vec,
 };
-use core::{fmt, iter, ops, ptr::NonNull, sync::atomic};
-use std::sync::OnceLock;
+use core::{fmt, iter, ops, ptr::NonNull};
 
 use bitflags::bitflags;
 use hashbrown::HashMap;
@@ -44,19 +45,18 @@ use objc2::{
     rc::{autoreleasepool, Retained},
     runtime::ProtocolObject,
 };
-use objc2_foundation::ns_string;
+use objc2_foundation::{ns_string, NSString};
 use objc2_metal::{
     MTLAccelerationStructure, MTLAccelerationStructureCommandEncoder, MTLArgumentBuffersTier,
-    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue,
-    MTLComputeCommandEncoder, MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode,
-    MTLDepthClipMode, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType,
-    MTLLanguageVersion, MTLLibrary, MTLPrimitiveType, MTLReadWriteTextureTier,
-    MTLRenderCommandEncoder, MTLRenderPipelineState, MTLRenderStages, MTLResource,
-    MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize, MTLTexture, MTLTextureType,
-    MTLTriangleFillMode, MTLWinding,
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLComputeCommandEncoder,
+    MTLComputePipelineState, MTLCounterSampleBuffer, MTLCullMode, MTLDepthClipMode,
+    MTLDepthStencilState, MTLDevice, MTLDrawable, MTLIndexType, MTLLanguageVersion, MTLLibrary,
+    MTLPrimitiveType, MTLReadWriteTextureTier, MTLRenderCommandEncoder, MTLRenderPipelineState,
+    MTLRenderStages, MTLResource, MTLResourceUsage, MTLSamplerState, MTLSharedEvent, MTLSize,
+    MTLTexture, MTLTextureType, MTLTriangleFillMode, MTLWinding,
 };
 use objc2_quartz_core::CAMetalLayer;
-use parking_lot::{Condvar, Mutex, RwLock};
+use wgpu_sync::{atomic, Condvar, Mutex, OnceCell, RwLock};
 
 #[derive(Clone, Debug)]
 pub struct Api;
@@ -321,7 +321,6 @@ struct CapabilitiesQuery {
     supports_cooperative_matrix: bool,
     int64: bool,
     int64_atomics_min_max: bool,
-    int64_atomics: bool,
     float_atomics: bool,
     mesh_shaders: bool,
     max_task_workgroup_count: u32,
@@ -333,6 +332,14 @@ struct CapabilitiesQuery {
     supports_raytracing: bool,
     shader_per_vertex: bool,
     supports_multisample_array: bool,
+    /// Static preconditions for lowering multi-draws to render ICBs; see
+    /// `PrivateCapabilities::indirect_command_buffers_rendering`.
+    indirect_command_buffers_rendering: bool,
+    indirect_command_buffers_mesh: bool,
+    /// Whether `optimizeIndirectCommandBuffer` is worth a blit pass on this GPU.
+    indirect_command_buffers_optimize: bool,
+    supports_debug_printf: bool,
+    texture_component_swizzle: bool,
 }
 
 #[derive(Debug)]
@@ -346,13 +353,21 @@ struct PrivateCapabilities {
     timestamp_query_support: TimestampQuerySupport,
     supports_memoryless_storage: bool,
     mesh_shaders: bool,
+    /// Whether multi-draws may lower to render ICBs. False under
+    /// `InstanceFlags::STRICT_WEBGPU_COMPLIANCE`.
+    indirect_command_buffers_rendering: bool,
+    indirect_command_buffers_mesh: bool,
+    /// Whether `optimizeIndirectCommandBuffer` is worth a blit pass on this GPU.
+    indirect_command_buffers_optimize: bool,
+    supports_debug_printf: bool,
+    texture_component_swizzle: bool,
 }
 
 #[derive(Debug)]
 struct PrivateTextureFormatCapabilities {
     read_write_texture_tier: MTLReadWriteTextureTier,
     sample_count_mask: crate::TextureFormatCapabilities,
-    int64_atomics: bool,
+    int64_atomics_min_max: bool,
     msaa_desktop: bool,
     msaa_apple3: bool,
     msaa_apple7: bool,
@@ -403,6 +418,8 @@ struct AdapterShared {
     private_texture_format_caps: PrivateTextureFormatCapabilities,
     settings: Settings,
     presentation_timer: time::PresentationTimer,
+    instance_flags: wgt::InstanceFlags,
+    use_debug_printf: atomic::AtomicBool,
 }
 
 #[cfg(send_sync)]
@@ -412,8 +429,15 @@ impl AdapterShared {
     fn new(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         capabilities_query: &CapabilitiesQuery,
+        instance_flags: wgt::InstanceFlags,
     ) -> Self {
-        let private_caps = capabilities_query.private_capabilities();
+        let mut private_caps = capabilities_query.private_capabilities();
+        // Firefox and Deno set `STRICT_WEBGPU_COMPLIANCE`; for them the ICB
+        // lowering does no work at all, not even at device creation.
+        if instance_flags.contains(wgt::InstanceFlags::STRICT_WEBGPU_COMPLIANCE) {
+            private_caps.indirect_command_buffers_rendering = false;
+            private_caps.indirect_command_buffers_mesh = false;
+        }
         let private_texture_format_caps = capabilities_query.private_texture_format_capabilities();
         log::debug!("{private_caps:#?}");
         log::debug!("{private_texture_format_caps:#?}");
@@ -425,7 +449,20 @@ impl AdapterShared {
             device,
             settings: Settings::default(),
             presentation_timer: time::PresentationTimer::new(),
+            instance_flags,
+            use_debug_printf: atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Label for a Metal object this backend creates on its own behalf.
+    /// wgpu-core already drops the labels it hands down under
+    /// [`wgt::InstanceFlags::DISCARD_HAL_LABELS`]; this applies the same flag
+    /// to the backend's own.
+    fn hal_label(&self, label: &str) -> Option<Retained<NSString>> {
+        (!self
+            .instance_flags
+            .contains(wgt::InstanceFlags::DISCARD_HAL_LABELS))
+        .then(|| NSString::from_str(label))
     }
 
     fn expose(
@@ -435,9 +472,9 @@ impl AdapterShared {
         autoreleasepool(|_| {
             let name = device.name().to_string();
             let capabilities_query = CapabilitiesQuery::new(&device);
-            let shared = AdapterShared::new(device, &capabilities_query);
-            let features = capabilities_query.features();
+            let shared = AdapterShared::new(device, &capabilities_query, instance_flags);
             let capabilities = capabilities_query.capabilities(instance_flags);
+            let features = capabilities_query.features(&capabilities);
             crate::ExposedAdapter {
                 info: wgt::AdapterInfo {
                     name,
@@ -470,6 +507,10 @@ static_assertions::assert_impl_all!(Adapter: Send, Sync);
 pub struct Queue {
     shared: Arc<QueueShared>,
     timestamp_period: f32,
+    /// The device's ICB lowering state, whose pool every submission trims;
+    /// see [`icb::IcbContext::release_idle`]. `None` for a queue wrapped from
+    /// a raw handle, whose device then only trims when an ICB comes back.
+    icb: Option<Arc<icb::IcbContext>>,
 }
 
 #[cfg(send_sync)]
@@ -486,9 +527,10 @@ impl Queue {
                 command_buffer_created_not_submitted: atomic::AtomicUsize::new(0),
                 pending_waits: Mutex::new(Vec::new()),
                 pending_signals: Mutex::new(Vec::new()),
-                relay: OnceLock::new(),
+                relay: OnceCell::new(),
             }),
             timestamp_period,
+            icb: None,
         }
     }
 
@@ -631,7 +673,7 @@ pub struct QueueShared {
     command_buffer_created_not_submitted: atomic::AtomicUsize,
     pending_waits: PendingEvents,
     pending_signals: PendingEvents,
-    relay: OnceLock<Relay>,
+    relay: OnceCell<Relay>,
 }
 
 #[derive(Debug)]
@@ -640,6 +682,9 @@ pub struct Device {
     features: wgt::Features,
     counters: Arc<wgt::HalCounters>,
     limits: wgt::Limits,
+    /// Set up when the device is opened; `None` when multi-draws keep the
+    /// per-draw loop. See [`icb::IcbContext::new`].
+    icb: Option<Arc<icb::IcbContext>>,
 }
 
 #[derive(Debug)]
@@ -647,6 +692,9 @@ pub struct Surface {
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
+    /// Whether the hosting window has been visible at some point, see `acquire_texture`.
+    #[cfg(target_os = "macos")]
+    has_been_visible: atomic::AtomicBool,
 }
 
 unsafe impl Send for Surface {}
@@ -687,6 +735,9 @@ impl crate::Queue for Queue {
         _surface_textures: &[&SurfaceTexture],
         (signal_fence, signal_value): (&Fence, crate::FenceValue),
     ) -> Result<(), crate::DeviceError> {
+        if let Some(ref icb) = self.icb {
+            icb.release_idle();
+        }
         autoreleasepool(|_| {
             // Drain caller-staged waits onto a dedicated command buffer
             // committed before the user CBs.
@@ -740,7 +791,9 @@ impl crate::Queue for Queue {
             let extra_command_buffer = {
                 let fence_sync = Arc::clone(&signal_fence.sync);
                 let block = block2::RcBlock::new(move |_cmd_buf| {
-                    *fence_sync.0.lock() = signal_value;
+                    let mut value = fence_sync.0.lock();
+                    *value = (*value).max(signal_value);
+                    drop(value);
                     fence_sync.1.notify_all();
                 });
 
@@ -757,12 +810,6 @@ impl crate::Queue for Queue {
                 };
                 raw.setLabel(Some(ns_string!("(wgpu internal) Signal")));
                 unsafe { raw.addCompletedHandler(block2::RcBlock::as_ptr(&block)) };
-
-                signal_fence.maintain();
-                signal_fence
-                    .pending_command_buffers
-                    .write()
-                    .push((signal_value, raw.clone()));
 
                 if let Some(shared_event) = &signal_fence.shared_event {
                     raw.encodeSignalEvent_value(shared_event.as_ref(), signal_value);
@@ -806,6 +853,7 @@ impl crate::Queue for Queue {
         &self,
         _surface: &Surface,
         texture: SurfaceTexture,
+        _damage_rects: &[wgt::Rect<u32>],
     ) -> Result<(), crate::SurfaceError> {
         autoreleasepool(|_| {
             // We do not bother adjusting `command_buffer_created_not_submitted`
@@ -846,7 +894,6 @@ impl crate::Queue for Queue {
 #[derive(Debug)]
 pub struct Buffer {
     raw: Retained<ProtocolObject<dyn MTLBuffer>>,
-    size: wgt::BufferAddress,
 }
 
 unsafe impl Send for Buffer {}
@@ -858,20 +905,17 @@ impl Buffer {
     fn as_raw(&self) -> NonNull<ProtocolObject<dyn MTLBuffer>> {
         unsafe { NonNull::new_unchecked(Retained::as_ptr(&self.raw) as *mut _) }
     }
-}
 
-impl crate::BufferBinding<'_, Buffer> {
-    fn resolve_size(&self) -> wgt::BufferAddress {
-        match self.size {
-            Some(size) => size.get(),
-            None => self.buffer.size - self.offset,
-        }
+    pub fn raw_handle(&self) -> &ProtocolObject<dyn MTLBuffer> {
+        &self.raw
     }
 }
 
 #[derive(Debug)]
 pub struct Texture {
+    /// Should be accessed using [`Texture::raw_plane`]
     raw: Retained<ProtocolObject<dyn MTLTexture>>,
+    plane1: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     format: wgt::TextureFormat,
     raw_type: MTLTextureType,
     array_layers: u32,
@@ -884,8 +928,30 @@ pub struct Texture {
 }
 
 impl Texture {
+    /// Panics if called on a multi-plane texture
     pub fn raw_handle(&self) -> &ProtocolObject<dyn MTLTexture> {
+        if self.plane1.is_some() {
+            panic!("raw_handle called on a multi-plane texture");
+        }
+
         &self.raw
+    }
+
+    /// Panics if called on a single-plane texture and `aspect` is [`crate::FormatAspects::PLANE_1`].
+    pub fn raw_plane(
+        &self,
+        aspect: crate::FormatAspects,
+    ) -> &Retained<ProtocolObject<dyn MTLTexture>> {
+        match aspect {
+            crate::FormatAspects::PLANE_1 => self
+                .plane1
+                .as_ref()
+                .expect("plane_texture(PLANE_1) called on a single-plane texture"),
+            crate::FormatAspects::PLANE_2 => {
+                panic!("plane_texture(PLANE_2) called and 3-plane textures are unsupported")
+            }
+            _ => &self.raw,
+        }
     }
 }
 
@@ -895,7 +961,15 @@ unsafe impl Send for Texture {}
 unsafe impl Sync for Texture {}
 
 #[derive(Debug)]
+struct AttachmentInfo {
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    base_mip_level: u32,
+    base_array_layer: u32,
+}
+
+#[derive(Debug)]
 pub struct TextureView {
+    attachment: AttachmentInfo,
     raw: Retained<ProtocolObject<dyn MTLTexture>>,
     aspects: crate::FormatAspects,
 }
@@ -945,18 +1019,18 @@ struct ResourceData<T> {
 #[derive(Clone, Debug, Default)]
 struct MultiStageData<T> {
     vs: T,
-    fs: T,
-    cs: T,
     ts: T,
     ms: T,
+    fs: T,
+    cs: T,
 }
 
 const NAGA_STAGES: MultiStageData<naga::ShaderStage> = MultiStageData {
     vs: naga::ShaderStage::Vertex,
-    fs: naga::ShaderStage::Fragment,
-    cs: naga::ShaderStage::Compute,
     ts: naga::ShaderStage::Task,
     ms: naga::ShaderStage::Mesh,
+    fs: naga::ShaderStage::Fragment,
+    cs: naga::ShaderStage::Compute,
 };
 
 impl<T> ops::Index<naga::ShaderStage> for MultiStageData<T> {
@@ -980,34 +1054,42 @@ impl<T> MultiStageData<T> {
     fn map_ref<Y>(&self, fun: impl Fn(&T) -> Y) -> MultiStageData<Y> {
         MultiStageData {
             vs: fun(&self.vs),
-            fs: fun(&self.fs),
-            cs: fun(&self.cs),
             ts: fun(&self.ts),
             ms: fun(&self.ms),
+            fs: fun(&self.fs),
+            cs: fun(&self.cs),
         }
     }
+
     fn map<Y>(self, fun: impl Fn(T) -> Y) -> MultiStageData<Y> {
         MultiStageData {
             vs: fun(self.vs),
-            fs: fun(self.fs),
-            cs: fun(self.cs),
             ts: fun(self.ts),
             ms: fun(self.ms),
+            fs: fun(self.fs),
+            cs: fun(self.cs),
         }
     }
+
+    /// The iteration order here is load-bearing: `Device::create_bind_group`
+    /// uses it to lay out each bind group's flat per-kind resource arrays,
+    /// and `CommandEncoder::set_bind_group` uses the same order to compute
+    /// each stage's base offset into those arrays.
     fn iter<'a>(&'a self) -> impl Iterator<Item = &'a T> {
         iter::once(&self.vs)
-            .chain(iter::once(&self.fs))
-            .chain(iter::once(&self.cs))
             .chain(iter::once(&self.ts))
             .chain(iter::once(&self.ms))
+            .chain(iter::once(&self.fs))
+            .chain(iter::once(&self.cs))
     }
+
+    /// See [`Self::iter`].
     fn iter_mut<'a>(&'a mut self) -> impl Iterator<Item = &'a mut T> {
         iter::once(&mut self.vs)
-            .chain(iter::once(&mut self.fs))
-            .chain(iter::once(&mut self.cs))
             .chain(iter::once(&mut self.ts))
             .chain(iter::once(&mut self.ms))
+            .chain(iter::once(&mut self.fs))
+            .chain(iter::once(&mut self.cs))
     }
 }
 
@@ -1140,8 +1222,8 @@ struct PipelineStageInfo {
     /// See `device::CompiledShader::sized_bindings` for more details.
     sized_bindings: Vec<(naga::ResourceBinding, u32)>,
 
-    /// Info on all bound vertex buffers.
-    vertex_buffer_mappings: Vec<naga::back::msl::VertexBufferMapping>,
+    /// Info on all bound vertex buffers, shared with the pipeline.
+    vertex_buffer_mappings: Arc<[naga::back::msl::VertexBufferMapping]>,
 
     /// The workgroup size for compute, task or mesh stages
     raw_wg_size: MTLSize,
@@ -1175,7 +1257,7 @@ impl PipelineStageInfo {
         self.immediates = None;
         self.sizes_slot = None;
         self.sized_bindings.clear();
-        self.vertex_buffer_mappings.clear();
+        self.vertex_buffer_mappings = Default::default();
         self.library = None;
         self.work_group_memory_sizes.clear();
         self.raw_wg_size = MTLSize {
@@ -1190,9 +1272,7 @@ impl PipelineStageInfo {
         self.sizes_slot = other.sizes_slot;
         self.sized_bindings.clear();
         self.sized_bindings.extend_from_slice(&other.sized_bindings);
-        self.vertex_buffer_mappings.clear();
-        self.vertex_buffer_mappings
-            .extend_from_slice(&other.vertex_buffer_mappings);
+        self.vertex_buffer_mappings = Arc::clone(&other.vertex_buffer_mappings);
         self.library = Some(other.library.as_ref().unwrap().clone());
         self.raw_wg_size = other.raw_wg_size;
         self.work_group_memory_sizes.clear();
@@ -1204,6 +1284,10 @@ impl PipelineStageInfo {
 #[derive(Debug)]
 pub struct RenderPipeline {
     raw: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// ICB-capable variant of `raw`, used only to execute multi-draws lowered
+    /// to ICBs; `None` when the device doesn't lower multi-draws or Metal
+    /// rejects the variant.
+    icb_raw: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
     vs_info: Option<PipelineStageInfo>,
     fs_info: Option<PipelineStageInfo>,
     ts_info: Option<PipelineStageInfo>,
@@ -1233,7 +1317,11 @@ pub struct ComputePipeline {
 #[cfg(send_sync)]
 static_assertions::assert_impl_all!(ComputePipeline: Send, Sync);
 
-impl crate::DynComputePipeline for ComputePipeline {}
+impl crate::ComputePipeline for ComputePipeline {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        self.raw.threadExecutionWidth().try_into().ok()
+    }
+}
 
 #[derive(Debug)]
 pub struct RayTracingPipeline {}
@@ -1255,16 +1343,9 @@ unsafe impl Sync for QuerySet {}
 
 #[derive(Debug)]
 pub struct Fence {
-    sync: Arc<(Mutex<crate::FenceValue>, Condvar)>,
-    /// The pending fence values have to be ascending.
-    pending_command_buffers: RwLock<Vec<PendingCommandBuffer>>,
+    sync: Arc<(wgpu_sync::CondvarMutex<crate::FenceValue>, Condvar)>,
     shared_event: Option<Retained<ProtocolObject<dyn MTLSharedEvent>>>,
 }
-
-type PendingCommandBuffer = (
-    crate::FenceValue,
-    Retained<ProtocolObject<dyn MTLCommandBuffer>>,
-);
 
 impl crate::DynFence for Fence {}
 
@@ -1273,24 +1354,7 @@ unsafe impl Sync for Fence {}
 
 impl Fence {
     fn get_latest(&self) -> crate::FenceValue {
-        let mut max_value = *self.sync.0.lock();
-        let pending_command_buffers = self.pending_command_buffers.read();
-        for &(value, ref cmd_buf) in pending_command_buffers.iter() {
-            match cmd_buf.status() {
-                MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error => {
-                    max_value = value;
-                }
-                _ => {}
-            }
-        }
-        max_value
-    }
-
-    fn maintain(&self) {
-        let latest = self.get_latest();
-        self.pending_command_buffers
-            .write()
-            .retain(|&(value, _)| value > latest);
+        *self.sync.0.lock()
     }
 
     pub fn raw_shared_event(&self) -> Option<&ProtocolObject<dyn MTLSharedEvent>> {
@@ -1308,6 +1372,7 @@ struct IndexState {
 #[derive(Default)]
 struct Temp {
     binding_sizes: Vec<u32>,
+    icb_argument_encoders: icb::IcbArgumentEncoderCache,
 }
 
 // Any state in this struct that may be dirty after an abandoned encoding must
@@ -1318,6 +1383,8 @@ struct CommandState {
         Option<Retained<ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>>>,
     render: Option<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>>,
     compute: Option<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
+    render_pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    render_pipeline_icb: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
     raw_primitive_type: MTLPrimitiveType,
     index: Option<IndexState>,
     stage_infos: MultiStageData<PipelineStageInfo>,
@@ -1343,7 +1410,10 @@ struct CommandState {
     /// [`ResourceBinding`]: naga::ResourceBinding
     storage_buffer_length_map: FastHashMap<(naga::ResourceBinding, u32), wgt::BufferSize>,
 
-    vertex_buffer_size_map: FastHashMap<u32, wgt::BufferSize>,
+    /// Sizes of currently bound vertex buffers.
+    ///
+    /// Unlike storage buffer bindings, these may have size zero.
+    vertex_buffer_size_map: FastHashMap<u32, wgt::BufferAddress>,
 
     immediates: Vec<u32>,
 
@@ -1360,6 +1430,18 @@ pub struct CommandEncoder {
     state: CommandState,
     temp: Temp,
     counters: Arc<wgt::HalCounters>,
+    /// Indirect-command-buffer generation work queued by multi-draw calls
+    /// during render-pass recording, encoded (into the command buffer wgpu-core
+    /// schedules before the pass) by
+    /// [`encode_deferred_multi_draws`](crate::CommandEncoder::encode_deferred_multi_draws).
+    deferred_multi_draws: Vec<icb::IcbGenerationRequest>,
+    /// Objects that must stay alive until the command buffers recorded by this
+    /// encoder finish executing; drained into the next finished
+    /// [`CommandBuffer`] so submission keep-alive doesn't depend on
+    /// [`Settings::retain_command_buffer_references`].
+    deferred_multi_draw_resources: Vec<icb::IcbExecutionResources>,
+    /// The device's ICB lowering state; see [`Device::icb`].
+    icb: Option<Arc<icb::IcbContext>>,
 }
 
 impl fmt::Debug for CommandEncoder {
@@ -1377,6 +1459,9 @@ unsafe impl Sync for CommandEncoder {}
 pub struct CommandBuffer {
     raw: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
     queue_shared: Arc<QueueShared>,
+    /// Keeps ICBs and their argument buffers alive for the lifetime of this
+    /// command buffer even when Metal is not retaining encoded references.
+    _icb_resources: Vec<icb::IcbExecutionResources>,
 }
 
 impl crate::DynCommandBuffer for CommandBuffer {}

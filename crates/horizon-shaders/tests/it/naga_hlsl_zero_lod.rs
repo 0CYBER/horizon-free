@@ -42,6 +42,7 @@ fn hlsl(declaration: &str, sample: &str) -> String {
         &naga::back::hlsl::Options::default(),
         &naga::back::hlsl::PipelineOptions {
             entry_point: Some((naga::ShaderStage::Vertex, "main".into())),
+            multisampled: false,
         },
     )
     .write(&program.vertex, &info, None)

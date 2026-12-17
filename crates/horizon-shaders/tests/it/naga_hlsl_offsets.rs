@@ -42,6 +42,7 @@ fn sampling_offset_casts_preserve_their_dimension() {
             &naga::back::hlsl::Options::default(),
             &naga::back::hlsl::PipelineOptions {
                 entry_point: Some((naga::ShaderStage::Fragment, "main".into())),
+                multisampled: false,
             },
         )
         .write(&module, &info, None)

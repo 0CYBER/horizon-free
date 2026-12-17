@@ -530,6 +530,7 @@ impl Screen {
                 format,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         };
         let usage = T::RENDER_ATTACHMENT | T::TEXTURE_BINDING;
@@ -1610,17 +1611,18 @@ fn a_pixels_dispatch_covers_a_render_size_off_the_workgroup() {
 /// while it builds.
 #[test]
 fn a_pack_without_kept_resources_makes_the_layouts_and_groups_it_made_before() {
-    let Some((instance, device, queue)) = counted() else {
+    let Some((_instance, device, queue)) = counted() else {
         return;
     };
     let count = || {
-        let hub = instance.generate_report()?.hub;
+        device.as_core()?;
+        let hal = device.get_internal_counters().hal;
         let counts = [
-            hub.bind_group_layouts,
-            hub.bind_groups,
-            hub.compute_pipelines,
+            &hal.bind_group_layouts,
+            &hal.bind_groups,
+            &hal.compute_pipelines,
         ];
-        Some(counts.map(|c| c.num_allocated))
+        Some(counts.map(|c| c.read() as usize))
     };
     let pass = "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n";
     let plain =
@@ -1652,7 +1654,8 @@ fn a_pack_without_kept_resources_makes_the_layouts_and_groups_it_made_before() {
     };
     assert_eq!(plain, [[1, 0, 0], [0, 4, 0], [0, 0, 0]]);
     let kept = made(KEPT_CHAIN, &KEPT_FILES).unwrap();
-    assert_eq!(kept, [[4, 0, 0], [0, 8, 0], [0, 0, 0]]);
+    // `HalCounters::bind_group_layouts` deduplicates identical empty layouts (3 vs 4 in hub).
+    assert_eq!(kept, [[3, 0, 0], [0, 8, 0], [0, 0, 0]]);
     let compute = "[[post]]\nfile = \"c.wgsl\"\ncompute = true\ndispatch = [1, 1, 1]\n\
                    workgroup = [1, 1, 1]\n[[post]]\nfile = \"l.wgsl\"\n";
     let files = [
@@ -1679,7 +1682,7 @@ fn a_pack_without_kept_resources_makes_the_layouts_and_groups_it_made_before() {
 /// `Instance::generate_report`.
 #[test]
 fn a_reload_never_holds_two_stores() {
-    let Some((instance, adapter)) = crate::gfx::test_gpu::instance_and_adapter() else {
+    let Some((_instance, adapter)) = crate::gfx::test_gpu::instance_and_adapter() else {
         return;
     };
     let Some((device, _)) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())
@@ -1688,8 +1691,9 @@ fn a_reload_never_holds_two_stores() {
     };
     // Live buffers and textures.
     let count = || {
-        let hub = instance.generate_report()?.hub;
-        Some([hub.buffers.num_allocated, hub.textures.num_allocated])
+        device.as_core()?;
+        let hal = device.get_internal_counters().hal;
+        Some([hal.buffers.read() as usize, hal.textures.read() as usize])
     };
     if count().is_none() {
         crate::gfx::test_gpu::skip_or_fail("backend provides no instance report");

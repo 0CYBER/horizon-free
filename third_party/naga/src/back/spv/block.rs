@@ -443,6 +443,93 @@ impl BlockContext<'_> {
         block
     }
 
+    /// If `pointer` refers to a scalar reached by a dynamic (non-constant)
+    /// index into a vector in the [`Immediate`] (push-constant) address
+    /// space, write code to access the value, returning the ID of the
+    /// result. Else return `None`.
+    ///
+    /// `VUID-RuntimeSpirv-None-04745` requires:
+    ///
+    /// > All block members in a variable with a Storage Class of PushConstant
+    /// > declared as an array must only be accessed by dynamically uniform
+    /// > indices
+    ///
+    /// According to [upstream discussion], this requirement was intended to
+    /// allow drivers to always compile loads from push constants as scalar
+    /// loads; the omission of vectors seems to be an oversight.
+    ///
+    /// Naga IR, however, has no such restriction on indexing vectors in the
+    /// `Immediate` address space. So Naga must not emit `OpAccessChain` with
+    /// such an index directly into a `PushConstant` vector.
+    ///
+    /// Instead, this loads the whole vector -- a plain `OpLoad`, which isn't
+    /// subject to the restriction above -- and then extracts the desired
+    /// component from that loaded value with `OpVectorExtractDynamic`, exactly
+    /// as [`Self::write_vector_access()`] already does for by-value vectors.
+    ///
+    /// [`Immediate`]: crate::AddressSpace::Immediate
+    /// [upstream discussion]: https://gitlab.freedesktop.org/mesa/mesa/-/work_items/15891#note_3573369
+    fn maybe_write_immediate_vector_dynamic_access(
+        &mut self,
+        pointer: Handle<crate::Expression>,
+        block: &mut Block,
+    ) -> Result<Option<Word>, Error> {
+        // We're only interested in a scalar reached by indexing into a
+        // vector with a computed (not compile-time-constant) index.
+        let crate::Expression::Access {
+            base: vector_pointer,
+            index,
+        } = self.ir_function.expressions[pointer]
+        else {
+            return Ok(None);
+        };
+
+        // If the index is actually a compile-time constant, the plain
+        // access-chain path is fine: constants are as uniform as can be.
+        if let GuardedIndex::Known(_) =
+            GuardedIndex::from_expression(index, &self.ir_function.expressions, self.ir_module)
+        {
+            return Ok(None);
+        }
+
+        // Ensure `vector_pointer` is a pointer to a vector in the Immediate
+        // (push-constant) address space.
+        let vector_pointer_ty = self.fun_info[vector_pointer]
+            .ty
+            .inner_with(&self.ir_module.types);
+        if vector_pointer_ty.pointer_space() != Some(crate::AddressSpace::Immediate) {
+            return Ok(None);
+        }
+        let Some(vector_base_ty) = vector_pointer_ty.pointer_base_type() else {
+            return Ok(None);
+        };
+        let crate::TypeInner::Vector { size, scalar } =
+            *vector_base_ty.inner_with(&self.ir_module.types)
+        else {
+            return Ok(None);
+        };
+
+        let vector_type_id = self.get_numeric_type_id(NumericType::Vector { size, scalar });
+        let component_type_id = self.get_numeric_type_id(NumericType::Scalar(scalar));
+
+        let vector_load_id = self.write_checked_load(
+            vector_pointer,
+            block,
+            AccessTypeAdjustment::None,
+            vector_type_id,
+        )?;
+
+        let result_id = self.write_vector_access(
+            component_type_id,
+            vector_pointer,
+            Some(vector_load_id),
+            GuardedIndex::Expression(index),
+            block,
+        )?;
+
+        Ok(Some(result_id))
+    }
+
     /// If `pointer` refers to an access chain that contains a dynamic indexing
     /// of a two-row matrix in the [`Uniform`] address space, write code to
     /// access the value returning the ID of the result. Else return None.
@@ -1981,11 +2068,12 @@ impl BlockContext<'_> {
             | crate::Expression::RayQueryProceedResult
             | crate::Expression::SubgroupBallotResult
             | crate::Expression::SubgroupOperationResult { .. } => self.cached[expr_handle],
-            crate::Expression::As {
-                expr,
-                kind,
-                convert,
-            } => self.write_as_expression(expr, convert, kind, block, result_type_id)?,
+            crate::Expression::As { expr, target } => {
+                self.write_as_expression(expr, target, block, result_type_id)?
+            }
+            crate::Expression::Bitcast { expr, ty } => {
+                self.write_bitcast_expression(expr, ty, block, result_type_id)
+            }
             crate::Expression::ImageLoad {
                 image,
                 coordinate,
@@ -2139,6 +2227,9 @@ impl BlockContext<'_> {
                 ));
                 id
             }
+            crate::Expression::HitObjectQuery { hit_object, query } => {
+                self.write_hit_object_query(hit_object, query, block)?
+            }
             crate::Expression::RayQueryVertexPositions { query, committed } => {
                 self.writer.require_any(
                     "RayQueryVertexPositions",
@@ -2215,18 +2306,49 @@ impl BlockContext<'_> {
         Ok(())
     }
 
+    /// Helper which generates [`Bitcast`] expressions.
+    ///
+    /// [`Bitcast`]: crate::Expression::Bitcast
+    fn write_bitcast_expression(
+        &mut self,
+        expr: Handle<crate::Expression>,
+        ty: Handle<crate::Type>,
+        block: &mut Block,
+        result_type_id: u32,
+    ) -> Word {
+        let expr_id = self.cached[expr];
+
+        // Filter out identity casts. Some Adreno drivers are
+        // confused by no-op OpBitCast instructions.
+        let source_inner = self.fun_info[expr].ty.inner_with(&self.ir_module.types);
+        if *source_inner == self.ir_module.types[ty].inner {
+            return expr_id;
+        }
+
+        let id = self.gen_id();
+        block.body.push(Instruction::unary(
+            spirv::Op::Bitcast,
+            result_type_id,
+            id,
+            expr_id,
+        ));
+        id
+    }
+
     /// Helper which focuses on generating the `As` expressions and the various conversions
     /// that need to happen because of that.
     fn write_as_expression(
         &mut self,
         expr: Handle<crate::Expression>,
-        convert: Option<u8>,
-        kind: crate::ScalarKind,
-
+        target: crate::Scalar,
         block: &mut Block,
         result_type_id: u32,
     ) -> Result<u32, Error> {
         use crate::ScalarKind as Sk;
+        let crate::Scalar {
+            kind,
+            width: dst_width,
+        } = target;
         let expr_id = self.cached[expr];
         let ty = self.fun_info[expr].ty.inner_with(&self.ir_module.types);
 
@@ -2240,12 +2362,7 @@ impl BlockContext<'_> {
             scalar,
         } = *ty
         {
-            let Some(convert) = convert else {
-                // No conversion needs to be done, passes through.
-                return Ok(expr_id);
-            };
-
-            if convert == scalar.width {
+            if dst_width == scalar.width {
                 // No conversion needs to be done, passes through.
                 return Ok(expr_id);
             }
@@ -2268,7 +2385,7 @@ impl BlockContext<'_> {
                     size: rows,
                     scalar: crate::Scalar {
                         kind,
-                        width: convert,
+                        width: dst_width,
                     },
                 })));
 
@@ -2320,19 +2437,15 @@ impl BlockContext<'_> {
             Binary(spirv::Op, Word, Word),
             Ternary(spirv::Op, Word, Word, Word),
         }
-        let cast = match (src_scalar.kind, kind, convert) {
+        let cast = match (src_scalar.kind, kind, dst_width) {
             // Filter out identity casts. Some Adreno drivers are
             // confused by no-op OpBitCast instructions.
-            (src_kind, kind, convert)
-                if src_kind == kind
-                    && convert.filter(|&width| width != src_scalar.width).is_none() =>
-            {
+            (src_kind, kind, dst_width) if src_kind == kind && dst_width == src_scalar.width => {
                 Cast::Identity(expr_id)
             }
             (Sk::Bool, Sk::Bool, _) => Cast::Unary(spirv::Op::CopyObject, expr_id),
-            (_, _, None) => Cast::Unary(spirv::Op::Bitcast, expr_id),
             // casting to a bool - generate `OpXxxNotEqual`
-            (_, Sk::Bool, Some(_)) => {
+            (_, Sk::Bool, _) => {
                 let op = match src_scalar.kind {
                     Sk::Sint | Sk::Uint => spirv::Op::INotEqual,
                     Sk::Float => spirv::Op::FUnordNotEqual,
@@ -2358,7 +2471,7 @@ impl BlockContext<'_> {
                 Cast::Binary(op, expr_id, zero_id)
             }
             // casting from a bool - generate `OpSelect`
-            (Sk::Bool, _, Some(dst_width)) => {
+            (Sk::Bool, _, dst_width) => {
                 let dst_scalar = crate::Scalar {
                     kind,
                     width: dst_width,
@@ -2399,7 +2512,7 @@ impl BlockContext<'_> {
             // * Otherwise, the result is the value in T closest to
             //   truncate(X) and also exactly representable in the original
             //   floating point type.
-            (Sk::Float, Sk::Sint | Sk::Uint, Some(width)) => {
+            (Sk::Float, Sk::Sint | Sk::Uint, width) => {
                 let dst_scalar = crate::Scalar { kind, width };
                 let (min, max) =
                     crate::proc::min_max_float_representable_by(src_scalar, dst_scalar);
@@ -2439,24 +2552,25 @@ impl BlockContext<'_> {
                 };
                 Cast::Unary(op, clamp_id)
             }
-            (Sk::Float, Sk::Float, Some(dst_width)) if src_scalar.width != dst_width => {
+            (Sk::Float, Sk::Float, dst_width) if src_scalar.width != dst_width => {
                 Cast::Unary(spirv::Op::FConvert, expr_id)
             }
-            (Sk::Sint, Sk::Float, Some(_)) => Cast::Unary(spirv::Op::ConvertSToF, expr_id),
-            (Sk::Sint, Sk::Sint, Some(dst_width)) if src_scalar.width != dst_width => {
+            (Sk::Sint, Sk::Float, _) => Cast::Unary(spirv::Op::ConvertSToF, expr_id),
+            (Sk::Sint, Sk::Sint, dst_width) if src_scalar.width != dst_width => {
                 Cast::Unary(spirv::Op::SConvert, expr_id)
             }
-            (Sk::Uint, Sk::Float, Some(_)) => Cast::Unary(spirv::Op::ConvertUToF, expr_id),
-            (Sk::Uint, Sk::Uint, Some(dst_width)) if src_scalar.width != dst_width => {
+            (Sk::Uint, Sk::Float, _) => Cast::Unary(spirv::Op::ConvertUToF, expr_id),
+            (Sk::Uint, Sk::Uint, dst_width) if src_scalar.width != dst_width => {
                 Cast::Unary(spirv::Op::UConvert, expr_id)
             }
-            (Sk::Uint, Sk::Sint, Some(dst_width)) if src_scalar.width != dst_width => {
+            (Sk::Uint, Sk::Sint, dst_width) if src_scalar.width != dst_width => {
                 Cast::Unary(spirv::Op::SConvert, expr_id)
             }
-            (Sk::Sint, Sk::Uint, Some(dst_width)) if src_scalar.width != dst_width => {
+            (Sk::Sint, Sk::Uint, dst_width) if src_scalar.width != dst_width => {
                 Cast::Unary(spirv::Op::UConvert, expr_id)
             }
-            // We assume it's either an identity cast, or int-uint.
+            // Converting between signed and unsigned integers of the same
+            // width preserves the bits.
             _ => Cast::Unary(spirv::Op::Bitcast, expr_id),
         };
         Ok(match cast {
@@ -2787,7 +2901,11 @@ impl BlockContext<'_> {
         access_type_adjustment: AccessTypeAdjustment,
         result_type_id: Word,
     ) -> Result<Word, Error> {
-        if let Some(result_id) = self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)? {
+        if let Some(result_id) = self.maybe_write_immediate_vector_dynamic_access(pointer, block)? {
+            Ok(result_id)
+        } else if let Some(result_id) =
+            self.maybe_write_uniform_matcx2_dynamic_access(pointer, block)?
+        {
             Ok(result_id)
         } else if let Some(result_id) =
             self.maybe_write_load_uniform_matcx2_struct_member(pointer, block)?
@@ -4173,6 +4291,13 @@ impl BlockContext<'_> {
                 } => {
                     self.write_subgroup_gather(mode, argument, result, &mut block)?;
                 }
+                Statement::SubgroupBallotFindBit {
+                    order,
+                    argument,
+                    result,
+                } => {
+                    self.write_subgroup_ballot_find_bit(order, argument, result, &mut block)?;
+                }
                 Statement::CooperativeStore { target, ref data } => {
                     let target_id = self.cached[target];
                     let layout = if data.row_major {
@@ -4210,7 +4335,26 @@ impl BlockContext<'_> {
                     };
                 }
                 Statement::RayPipelineFunction(ref fun) => {
-                    self.write_ray_tracing_pipeline_function(fun, &mut block);
+                    self.write_ray_tracing_pipeline_function(fun, &mut block)?;
+                }
+                Statement::HitObject {
+                    hit_object,
+                    ref fun,
+                } => {
+                    self.write_hit_object_function(hit_object, fun, &mut block)?;
+                }
+                Statement::DebugPrintf {
+                    ref format,
+                    ref arguments,
+                } => {
+                    let mut format_params = Vec::with_capacity(arguments.len());
+                    for &arg in arguments {
+                        let word = self.cached[arg];
+                        format_params.push(word);
+                    }
+
+                    self.writer
+                        .write_debug_printf(&mut block, format, &format_params);
                 }
             }
         }

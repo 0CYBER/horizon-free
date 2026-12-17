@@ -1,14 +1,17 @@
-use alloc::{string::String, vec::Vec};
+use alloc::string::String;
+#[cfg(dx12)]
+use alloc::vec::Vec;
 use core::ops::Deref;
 
 use windows::{core::Interface as _, Win32::Graphics::Dxgi};
 
-use crate::dx12::DxgiLib;
-
+use super::dxgi_lib::DxgiLib;
+#[cfg(dx12)]
 use super::result::HResult as _;
 
 // We can rely on the presence of DXGI 1.4 since D3D12 requires WDDM 2.0, Windows 10 (1507), and so does DXGI 1.4.
 
+#[cfg(dx12)]
 fn should_keep_adapter(adapter: &Dxgi::IDXGIAdapter1) -> bool {
     let desc = unsafe { adapter.GetDesc1() }.unwrap();
 
@@ -58,6 +61,31 @@ pub enum DxgiAdapter {
 }
 
 impl DxgiAdapter {
+    /// Wraps `adapter1` in the newest adapter interface it supports.
+    pub fn new(adapter1: Dxgi::IDXGIAdapter1) -> Self {
+        Self::try_new(adapter1).expect("DXGI adapter does not implement IDXGIAdapter3")
+    }
+
+    /// Wraps `adapter1` in `IDXGIAdapter4` or `IDXGIAdapter3`, returning `None` if neither is supported.
+    pub fn try_new(adapter1: Dxgi::IDXGIAdapter1) -> Option<Self> {
+        if let Ok(adapter4) = adapter1.cast::<Dxgi::IDXGIAdapter4>() {
+            Some(DxgiAdapter::Adapter4(adapter4))
+        } else {
+            // Horizon: an adapter can offer neither interface (#18056), and upstream's `unwrap`
+            // ended the game there. This backend keeps its adapters as `IDXGIAdapter3` or newer,
+            // so that one is left out and the next graphics API is tried.
+            match adapter1.cast::<Dxgi::IDXGIAdapter3>() {
+                Ok(adapter3) => Some(DxgiAdapter::Adapter3(adapter3)),
+                Err(e) => {
+                    log::warn!("Skipping a DXGI adapter without IDXGIAdapter3: {e}");
+                    None
+                }
+            }
+        }
+    }
+
+    // Only the DX12 backend queries video memory.
+    #[cfg(dx12)]
     pub fn query_video_memory_info(
         &self,
         group: Dxgi::DXGI_MEMORY_SEGMENT_GROUP,
@@ -80,6 +108,7 @@ impl Deref for DxgiAdapter {
     }
 }
 
+#[cfg(dx12)]
 pub fn enumerate_adapters(factory: DxgiFactory) -> Vec<DxgiAdapter> {
     let mut adapters = Vec::with_capacity(8);
 
@@ -98,16 +127,8 @@ pub fn enumerate_adapters(factory: DxgiFactory) -> Vec<DxgiAdapter> {
             continue;
         }
 
-        if let Ok(adapter4) = adapter1.cast::<Dxgi::IDXGIAdapter4>() {
-            adapters.push(DxgiAdapter::Adapter4(adapter4));
-        } else {
-            // Horizon: an adapter can offer neither interface (#18056), and upstream's `unwrap`
-            // ended the game there. This backend keeps its adapters as `IDXGIAdapter3` or newer,
-            // so that one is left out and the next graphics API is tried.
-            match adapter1.cast::<Dxgi::IDXGIAdapter3>() {
-                Ok(adapter3) => adapters.push(DxgiAdapter::Adapter3(adapter3)),
-                Err(e) => log::warn!("Skipping a DXGI adapter without IDXGIAdapter3: {e}"),
-            }
+        if let Some(adapter) = DxgiAdapter::try_new(adapter1) {
+            adapters.push(adapter);
         }
     }
 

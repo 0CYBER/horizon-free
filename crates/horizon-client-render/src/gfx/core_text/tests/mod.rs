@@ -36,6 +36,7 @@ fn a_pack_text_shader_reads_the_light_as_vanilla_does() {
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let binding = wgpu::TextureUsages::TEXTURE_BINDING;
@@ -242,6 +243,7 @@ fn translated_world_text_binds_real_pages_in_normal_offset_and_see_through_runs(
             format,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
     };
     let light = texture(

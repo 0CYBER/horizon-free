@@ -755,11 +755,11 @@ fn a_pack_constructs_no_struct_horizon_hands_it() {
         [("tonemap.wgsl".into(), 2)],
         "{p:#?}"
     );
-    let fields: Vec<String> = horizon_shader_api::Frame::WGSL
-        .fields
-        .iter()
-        .map(|f| format!("{}()", f.ty))
-        .collect();
+    let fields: Vec<String> =
+        horizon_shader_api::Frame::declared(false, false, false, false, false, false)
+            .into_iter()
+            .map(|f| format!("{}()", f.ty))
+            .collect();
     let tonemap = format!(
         "const still = Frame({});\n\
          fn tonemap(input: TonemapInput) -> vec3<f32> {{ return input.color * still.headroom; }}\n",
@@ -769,7 +769,7 @@ fn a_pack_constructs_no_struct_horizon_hands_it() {
     assert_eq!(refused(&p, "Frame"), [("tonemap.wgsl".into(), 1)], "{p:#?}");
 
     let material = "fn material(input: MaterialInput) -> Surface {\n    \
-                    let again = MaterialInput(input.albedo, input.tint, input.light, input.lightmap, \
+                    let again = MaterialInput(input.albedo, input.tint, input.shade, input.ao, input.light, input.lightmap, \
                     input.position, input.uv, input.translucent, input.tags, input.material, input.screen, \
                     input.face, input.fluid, input.emission, input.normal, input.tangent, input.colored_light, \
                     input.displaced);\n    \

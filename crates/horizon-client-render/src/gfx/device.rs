@@ -229,7 +229,7 @@ pub(crate) fn surface_format(
     ]
     .into_iter()
     .find(|f| formats.contains(f))
-    .or_else(|| formats.iter().copied().find(|f| !f.is_srgb()))
+    .or_else(|| formats.iter().copied().find(|f| !f.has_srgb_suffix()))
     .unwrap_or(default)
 }
 /// Whether a format with the adapter's `format` features takes every usage and flag the
