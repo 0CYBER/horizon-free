@@ -85,7 +85,10 @@ pub(super) const IMPORTS: &[&str] = &[
 
 /// Imported traits some calls hand over (a loot event lends its tags) and every other call
 /// reaches through another's method: the lent one first, else `(accessor, expression on h)`.
-pub(super) const LENT_OR_REACHED: &[(&str, &str, &str)] = &[("Tags", "host", "h.tags()")];
+pub(super) const LENT_OR_REACHED: &[(&str, &str, &str)] = &[
+    ("Tags", "level_host", "h.tags()"),
+    ("Tags", "host", "h.tags()"),
+];
 
 /// Imported traits a call never hands over, each reached through another's method instead.
 pub(super) const REACHED: &[(&str, &str, &str)] = &[
@@ -454,7 +457,7 @@ pub(super) fn surface_with_index<'a>(
         for (module, via, function) in &members {
             let name = function.sig.ident.to_string();
             let subscription = SUBSCRIBED.iter().any(|(o, n)| o == owner && *n == name);
-            if hidden(&function.attrs) && !subscription {
+            if (hidden(&function.attrs) && !subscription) || computed_in_mod(owner, &name) {
                 continue;
             }
             let native_only = not_on_wasm(&function.attrs);
@@ -484,12 +487,14 @@ pub(super) fn surface_with_index<'a>(
     }
     // A method the API keeps off wasm (`Not on wasm:`) is gated out of the trait on that target:
     // no table holds it, and a native build of the guest answers that it is unavailable.
-    let (excused_methods, methods): (Vec<Method>, Vec<Method>) = methods
-        .into_iter()
-        .partition(|m| excused.iter().any(|(o, n)| *o == m.owner && *n == m.name));
+    // Keep LevelHost::tags with the local frame proxies even though wasm can now
+    // use it. It has no import and must not shift the IDs of later imports.
+    let (dropped, methods): (Vec<Method>, Vec<Method>) = methods.into_iter().partition(|m| {
+        excused.iter().any(|(o, n)| *o == m.owner && *n == m.name)
+            || (m.owner == "LevelHost" && m.name == "tags" && frame_accessor(m))
+    });
     let target = root.join("target");
     std::fs::create_dir_all(&target).map_err(|e| format!("creating wire report directory: {e}"))?;
-    let dropped = excused_methods;
     // Track the source of checked codecs as a build-script dependency. Module
     // lookup loads it into Index even though call generation never parses its fields.
     types
@@ -657,6 +662,12 @@ fn method(
         params,
         ret,
     })
+}
+
+/// Methods the guest proxy computes locally from its own trait impls (no wire call of their own;
+/// their returned handle's methods cross through the backend imports).
+fn computed_in_mod(owner: &str, name: &str) -> bool {
+    matches!((owner, name), ("LevelHost", "block_states"))
 }
 
 fn hidden(attrs: &[syn::Attribute]) -> bool {

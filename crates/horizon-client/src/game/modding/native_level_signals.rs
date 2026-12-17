@@ -220,6 +220,9 @@ impl LevelHost for ReadLevel<'_, '_> {
     fn tags(&self) -> &dyn mod_api::Tags {
         self
     }
+    fn block_states(&self) -> mod_api::BlockStates<'_> {
+        mod_api::BlockStates::of(self.game)
+    }
     fn fluid_state(&self, [x, y, z]: [i32; 3]) -> Option<mod_api::FluidState> {
         self.game
             .world

@@ -144,6 +144,49 @@ pub trait Tags {
     }
 }
 
+/// Unavailable tag service used by default on level views without tag tables:
+/// every read answers `None` without panicking.
+pub(crate) struct NoTags;
+
+impl Tags for NoTags {
+    fn key(&self, _id: &Identifier) -> Option<TagKey> {
+        None
+    }
+    fn name(&self, _tag: TagKey) -> Option<Identifier> {
+        None
+    }
+    fn is_in_tag(&self, _item: ItemKey, _tag: TagKey) -> Option<bool> {
+        None
+    }
+    fn items(&self, _tag: TagKey) -> Option<Vec<ItemKey>> {
+        None
+    }
+    fn fluids(&self, _tag: TagKey) -> Option<Vec<FluidKey>> {
+        None
+    }
+    fn blocks(&self, _tag: TagKey) -> Option<Vec<BlockKey>> {
+        None
+    }
+    fn item_tags(&self, _item: ItemKey) -> Option<Vec<TagKey>> {
+        None
+    }
+    fn block_tags(&self, _block: BlockKey) -> Option<Vec<TagKey>> {
+        None
+    }
+    fn fluid_tags(&self, _fluid: FluidKey) -> Option<Vec<TagKey>> {
+        None
+    }
+    fn item_tag_names(&self) -> Option<Vec<Identifier>> {
+        None
+    }
+    fn block_tag_names(&self) -> Option<Vec<Identifier>> {
+        None
+    }
+    fn fluid_tag_names(&self) -> Option<Vec<Identifier>> {
+        None
+    }
+}
+
 /// Resolve a tag name at the game boundary.
 pub fn tag_key(id: &Identifier) -> Option<TagKey> {
     horizon_mod_runtime::registry_keys::tag_slot(id).map(TagKey)

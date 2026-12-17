@@ -237,6 +237,7 @@ pub(super) fn guest(
             "Host" => "fn backend(&self) -> Option<crate::BackendRef<'_>> { Some(crate::BackendRef::of(self)) }\nfn capability_providers(&self) -> &'static dyn crate::CapabilityProviders { &Guest }\n",
             "ServerHost" => "fn backend_mut(&mut self) -> Option<crate::BackendMutRef<'_>> { Some(crate::BackendMutRef::of(self)) }\n",
             "ClientHost" => "fn client_backend_mut(&mut self) -> Option<crate::ClientBackendMutRef<'_>> { Some(crate::ClientBackendMutRef::of(self)) }\n",
+            "LevelHost" => "fn block_states(&self) -> crate::BlockStates<'_> { crate::BlockStates::of(self) }\n",
             _ => "",
         });
         for (id, m) in all

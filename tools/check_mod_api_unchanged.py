@@ -110,6 +110,7 @@ NATIVE_ONLY_CFG = '#[cfg(not(target_arch = "wasm32"))]'
 
 # The guest implementation of an area trait begins on its own line and each forwarder occupies one line.
 GUEST_HOST_IMPL = re.compile(r"^impl (?:\w+\s*::\s*)*\w+ for Guest \{\n", re.MULTILINE)
+GUEST_VIEW = re.compile(r"fn (\w+)\(&self\) -> crate::(\w+)<'_> \{ crate::\2::of\(self\) \}\n")
 # A handler trait's generated places: the line that turns the guest's `Arc<dyn Trait>` into a handler,
 # its held-object forwarding impl and one dispatch arm per method, beside the hooks' arms.
 GUEST_HANDLER_VIEW = re.compile(r"^if value\.is::<std::sync::Arc<dyn crate :: (\w+)>>\(\) \{.*\n", re.MULTILINE)
@@ -465,8 +466,20 @@ def guest_wire_without_calls(guest, base):
     A wasm guest links a host call by its name, which carries the call's signature hash (`Area::method#hash`); the
     number beside it is the generator's position of the call among all imports, used only by a native guest built
     with the game. An added call takes a position, so every later import's number moves by one. A changed or removed
-    call loses its base name, and the base's forwarder for it is then missing from the head."""
+    call loses its base name, and the base's forwarder for it is then missing from the head.
+
+    A guest view constructor has no import. Accept only the generator's exact `View::of(self)`
+    form in a guest impl, and never strip a view the base already exposed."""
     known = set(HOST_IMPORT.findall(base))
+    known_views = set()
+    impl = None
+    for line in base.splitlines(keepends=True):
+        if GUEST_HOST_IMPL.fullmatch(line):
+            impl = line
+        elif line == "}\n":
+            impl = None
+        elif impl and (view := GUEST_VIEW.fullmatch(line)):
+            known_views.add((impl, view[1]))
     known_unsupported = {
         match.group(1)
         for line in base.splitlines(keepends=True)
@@ -475,8 +488,10 @@ def guest_wire_without_calls(guest, base):
     known_impls = set(GUEST_HOST_IMPL.findall(base))
     kept, added = [], set()
     new_impl, removed_forwarder = None, False
+    current_impl = None
     for line in guest.splitlines(keepends=True):
         if GUEST_HOST_IMPL.fullmatch(line):
+            current_impl = line
             new_impl = len(kept) if line not in known_impls else None
             removed_forwarder = False
         names = HOST_IMPORT.findall(line)
@@ -499,6 +514,14 @@ def guest_wire_without_calls(guest, base):
             if new_impl is not None:
                 removed_forwarder = True
             continue
+        if current_impl and (view := GUEST_VIEW.fullmatch(line)) and (current_impl, view[1]) not in known_views:
+            trait = current_impl.split(" for Guest")[0].split("::")[-1].strip().removeprefix("impl ")
+            added.add(f"{trait}::{view[1]}")
+            if new_impl is not None:
+                removed_forwarder = True
+            continue
+        if line == "}\n":
+            current_impl = None
         if line == "}\n" and new_impl is not None:
             # A new area with only added forwarders leaves its empty impl after stripping.
             omit = removed_forwarder and len(kept) == new_impl + 1

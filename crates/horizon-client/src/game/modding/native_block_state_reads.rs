@@ -24,107 +24,65 @@ pub(in crate::game) fn voxel_shape_boxes(shape: &VoxelShape) -> Vec<[f64; 6]> {
 impl Game<'_> {
     /// `BlockState.getLightEmission()`. None for an unknown state.
     pub(super) fn block_state_light_emission(&self, state: BlockStateId) -> Option<u8> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).emission)
+        self.block_tables().block_state_light_emission(state)
     }
     /// `Block.getFriction()`. None for an unknown state.
     pub(super) fn block_state_friction(&self, state: BlockStateId) -> Option<f32> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).friction)
+        self.block_tables().block_state_friction(state)
     }
     /// `BlockState.getCollisionShape(level, pos, CollisionContext.empty())` classified as fixed,
     /// contextual, or positional. None for an unknown state.
     pub(super) fn block_state_collision(&self, state: BlockStateId) -> Option<StateCollision> {
-        self.pack.assets.registry.state(state)?;
-        let Some(shape) = self.collision.empty_context_shape(state).ok()? else {
-            return Some(StateCollision::Positional);
-        };
-        let boxes = voxel_shape_boxes(&shape);
-        Some(if self.collision.has_context_rule(state) {
-            StateCollision::Contextual(boxes)
-        } else {
-            StateCollision::Fixed(boxes)
-        })
+        self.block_tables().block_state_collision(state)
     }
     /// Static landing properties from `BlockBehaviour.Properties` (`bounceRestitution` and
     /// `fallDistanceReduction`). None for an unknown state.
     pub(super) fn block_state_landing(&self, state: BlockStateId) -> Option<BlockLanding> {
-        self.pack.assets.registry.state(state)?;
-        let coefficients = self.motion.blocks.get(state).ok()?.coefficients;
-        Some(BlockLanding::new(
-            coefficients.bounce_restitution,
-            coefficients.fall_distance_reduction,
-        ))
+        self.block_tables().block_state_landing(state)
     }
     /// `WalkNodeEvaluator.getPathTypeFromState` (state-only, after state-only `isPathfindable`
     /// parts). None until world resources finish loading or for an unknown state.
     pub(super) fn block_state_path_type(&self, state: BlockStateId) -> Option<PathType> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.rest.get()?.mob_data.path_type(state))
+        self.block_tables().block_state_path_type(state)
     }
     /// `Block.getSpeedFactor()`. None for an unknown state.
     pub(super) fn block_state_speed_factor(&self, state: BlockStateId) -> Option<f32> {
-        self.pack.assets.registry.state(state)?;
-        Some(
-            self.motion
-                .blocks
-                .get(state)
-                .ok()?
-                .coefficients
-                .speed_factor,
-        )
+        self.block_tables().block_state_speed_factor(state)
     }
     /// `Block.getJumpFactor()`. None for an unknown state.
     pub(super) fn block_state_jump_factor(&self, state: BlockStateId) -> Option<f32> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.motion.blocks.get(state).ok()?.coefficients.jump_factor)
+        self.block_tables().block_state_jump_factor(state)
     }
     /// `BlockState.isSolidRender()`. None for an unknown state.
     pub(super) fn block_state_solid_render(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).solid_render)
+        self.block_tables().block_state_solid_render(state)
     }
     /// `BlockState.propagatesSkylightDown()`. None for an unknown state.
     pub(super) fn block_state_propagates_skylight_down(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).skylight_down)
+        self.block_tables()
+            .block_state_propagates_skylight_down(state)
     }
     /// `BlockState.isAir()`. None for an unknown state.
     pub(super) fn block_state_is_air(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.behaviours().is_air(state))
+        self.block_tables().block_state_is_air(state)
     }
     /// `instanceof BonemealableBlock`. None for an unknown state.
     pub(super) fn block_state_is_bonemealable(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(
-            self.res
-                .behaviours()
-                .data(state)
-                .implements(horizon_world::level::classes::Interface::Bonemealable),
-        )
+        self.block_tables().block_state_is_bonemealable(state)
     }
     /// `BlockTags.FIRE` (`minecraft:fire`, `minecraft:soul_fire`): the state's block is in the tag.
     /// None for an unknown state.
     pub(super) fn block_state_is_fire(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        let name = &self.res.facts().get(state).name;
-        Some(self.items().block_in_tag("minecraft:fire", name))
+        self.block_tables().block_state_is_fire(state)
     }
     /// `BlockState.isRedstoneConductor` for the state alone (without a level). None for an unknown
     /// state.
     pub(super) fn block_state_is_redstone_conductor(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(
-            self.res.behaviours().facts(state).flags
-                & horizon_world::level::data::state_flags::CONDUCTOR
-                != 0,
-        )
+        self.block_tables().block_state_is_redstone_conductor(state)
     }
     /// `BlockState.requiresCorrectToolForDrops()`. None for an unknown state.
     pub(super) fn block_state_requires_correct_tool(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).requires_tool)
+        self.block_tables().block_state_requires_correct_tool(state)
     }
     /// `ItemStack.isCorrectToolForDrops(state)`. None for an unknown state.
     pub(super) fn block_state_correct_tool_for_drops(
@@ -132,20 +90,17 @@ impl Game<'_> {
         state: BlockStateId,
         stack: &ItemStack,
     ) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        let name = &self.res.facts().get(state).name;
-        Some(self.items().correct_for_drops(Some(stack), name))
+        self.block_tables()
+            .block_state_correct_tool_for_drops(state, stack)
     }
     /// `BlockState.getLightDampening()`. None for an unknown state.
     pub(super) fn block_state_light_dampening(&self, state: BlockStateId) -> Option<u8> {
-        self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).dampening)
+        self.block_tables().block_state_light_dampening(state)
     }
     /// `BlockState.isSuffocating` for the state alone (without a level position). None for an
     /// unknown state or when the answer depends on a position or block entity.
     pub(super) fn block_state_is_suffocating(&self, state: BlockStateId) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        self.mob_suffocation().constant(state)
+        self.block_tables().block_state_is_suffocating(state)
     }
     /// `BlockState.isValidSpawn` for `state` and `entity_type`. None for an unknown state or an
     /// entity type with no spawn species.
@@ -154,15 +109,8 @@ impl Game<'_> {
         state: BlockStateId,
         entity_type: &str,
     ) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        let species = horizon_client::mobs::spawn_rules::species_of_vanilla_id(entity_type)
-            .or_else(|| self.res.mob_types().get(entity_type).map(|t| t.species))?;
-        Some(horizon_client::mobs::spawn_rules::is_valid_spawn_on(
-            species,
-            self.res.facts(),
-            self.res.mob_data(),
-            state,
-        ))
+        self.block_tables()
+            .block_state_is_valid_spawn(state, entity_type)
     }
     /// `BlockState.isSuffocating(level, pos)` for a supplied `state` at `pos` (which need not
     /// be the block stored there). Reads active and parked server levels and the client's
@@ -205,42 +153,13 @@ impl Game<'_> {
         state: BlockStateId,
         class: mod_api::BlockClass,
     ) -> Option<bool> {
-        self.pack.assets.registry.state(state)?;
-        Some(block_matches_class(
-            self.res.behaviours().data(state),
-            class,
-        ))
+        self.block_tables().block_state_block_class(state, class)
     }
     /// `PoiTypes.forState(state)`: the POI type identifier `state` belongs to,
     /// including states mods added via `extend_poi_types` and custom profession
     /// workstations. None for an unclassified or unknown state.
     pub(super) fn block_state_poi_type(&self, state: BlockStateId) -> Option<Identifier> {
-        if let Some(id) = self.poi_type(state) {
-            return Identifier::parse(id).ok();
-        }
-        // A remote join never stages `world_tables`, so `stations()` is the
-        // vanilla startup snapshot and its POI snapshot holds no custom
-        // profession workstations (those are compiled in by
-        // `prepare_professions` for a local world). The declarations the
-        // remote join already collected (`client_professions`) name the same
-        // workstations, so read them directly when they are initialized;
-        // never initialize them here, or an early read would cache an empty
-        // collection ahead of mod registration. Vanilla and
-        // `extend_poi_types` states already answered above, so this only
-        // fills the custom-workstation gap.
-        let state = self.pack.assets.registry.state(state)?;
-        let declarations = self.mods.profession_declarations.get()?;
-        declarations
-            .iter()
-            .flat_map(|(_, definition)| &definition.workstations)
-            .find_map(|workstation| {
-                (workstation.block.to_string() == state.name
-                    && workstation
-                        .properties
-                        .iter()
-                        .all(|(key, value)| state.properties.get(key) == Some(value)))
-                .then(|| workstation.poi.0.clone())
-            })
+        self.block_tables().block_state_poi_type(state)
     }
     /// `BlockState.getPistonPushReaction()`, read from the already-resolved per-state reaction
     /// cache with no chunk load and no provider dispatch. None for an unknown state or while a
@@ -249,17 +168,7 @@ impl Game<'_> {
         &self,
         state: BlockStateId,
     ) -> Option<mod_api::PushReaction> {
-        if Self::piston_push_reaction_active() {
-            return None;
-        }
-        self.pack.assets.registry.state(state)?;
-        Some(match self.res.behaviours().piston_reaction(state) {
-            horizon_world::level::PushReaction::PushPull => mod_api::PushReaction::PushPull,
-            horizon_world::level::PushReaction::Push => mod_api::PushReaction::Push,
-            horizon_world::level::PushReaction::Popped => mod_api::PushReaction::Popped,
-            horizon_world::level::PushReaction::Immoveable => mod_api::PushReaction::Immoveable,
-            horizon_world::level::PushReaction::IgnoreEntity => mod_api::PushReaction::IgnoreEntity,
-        })
+        self.block_tables().block_state_push_reaction(state)
     }
     /// `IBlockExtension.getEnchantPowerBonus` for the supplied state alone (fixed origin
     /// position), preserving non-finite provider answers. None for an unknown state or while an
@@ -344,7 +253,7 @@ impl Game<'_> {
     }
 }
 
-fn block_matches_class(
+pub(super) fn block_matches_class(
     block: &horizon_world::level::data::BlockData,
     class: mod_api::BlockClass,
 ) -> bool {
@@ -692,6 +601,73 @@ mod tests {
             // Unloaded chunk and out-of-height positions return None.
             assert_eq!(level.state_is_suffocating(game, stone, [500, 64, 5]), None);
             assert_eq!(level.state_is_suffocating(game, stone, [7, 1000, 5]), None);
+        });
+    }
+
+    /// `LevelHost::block_states()` and `LevelHost::tags()` on `GameLevel` and `ReadLevel` agree
+    /// with `Host::block_states()` and `Host::tags()` on `Game`.
+    #[test]
+    #[ignore = "daily"]
+    fn level_host_block_states_and_tags_agree_with_game_host() {
+        use mod_api::prelude::TagsHost;
+        use mod_api::{BlockMetadata, LevelHost};
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let registry = game.pack.assets.registry;
+            let state = |name: &str| -> BlockState {
+                registry
+                    .default_state(name)
+                    .unwrap()
+                    .try_into_api()
+                    .unwrap()
+            };
+            let stone = state("minecraft:stone");
+            let glowstone = state("minecraft:glowstone");
+            let fire = state("minecraft:fire");
+            let stone_key = mod_api::__private::block_key("minecraft:stone").unwrap();
+            let fire_tag_id = mod_api::Identifier::parse("minecraft:fire").unwrap();
+
+            let host_speed = game.block_states().destroy_speed(stone);
+            let host_light = game.block_states().light_emission(glowstone);
+            let host_fire = game.block_states().is_fire(fire);
+            let host_name = game.block_states().name(stone_key).map(str::to_owned);
+            let host_tag_key = game.tags().key(&fire_tag_id);
+            let host_tag_blocks = host_tag_key.and_then(|key| game.tags().blocks(key));
+
+            let read_level = crate::game::native_level_signals::ReadLevel {
+                game,
+                level: game.level(game.dim.id()).unwrap(),
+            };
+            assert_eq!(read_level.block_states().destroy_speed(stone), host_speed);
+            assert_eq!(
+                read_level.block_states().light_emission(glowstone),
+                host_light
+            );
+            assert_eq!(read_level.block_states().is_fire(fire), host_fire);
+            assert_eq!(
+                read_level.block_states().name(stone_key).map(str::to_owned),
+                host_name
+            );
+            assert_eq!(read_level.tags().key(&fire_tag_id), host_tag_key);
+            assert_eq!(
+                host_tag_key.and_then(|key| read_level.tags().blocks(key)),
+                host_tag_blocks
+            );
+
+            game.with_level(|_b, level, _ticks| {
+                assert_eq!(level.block_states().destroy_speed(stone), host_speed);
+                assert_eq!(level.block_states().light_emission(glowstone), host_light);
+                assert_eq!(level.block_states().is_fire(fire), host_fire);
+                assert_eq!(
+                    level.block_states().name(stone_key).map(str::to_owned),
+                    host_name
+                );
+                assert_eq!(level.tags().key(&fire_tag_id), host_tag_key);
+                assert_eq!(
+                    host_tag_key.and_then(|key| level.tags().blocks(key)),
+                    host_tag_blocks
+                );
+            });
         });
     }
 
@@ -1375,6 +1351,17 @@ mod tests {
                 assert!(ENCHANT_SAW_ORIGIN.load(Ordering::Relaxed));
                 assert!(ENCHANT_NESTED_REFUSED.load(Ordering::Relaxed));
                 assert!(ENCHANT_CROSS_KIND_OK.load(Ordering::Relaxed));
+
+                // Borrowed BlockTables (used by GameLevel) must dispatch the same provider answer.
+                let tables = game.block_tables();
+                let level_facts = mod_api::BlockStates::of(&tables);
+                let level_emerald = level_facts
+                    .enchant_power_bonus(emerald)
+                    .expect("BlockTables should also dispatch enchant_power_bonus provider");
+                assert!(
+                    level_emerald.is_infinite() && level_emerald.is_sign_positive(),
+                    "expected +inf from BlockTables, got {level_emerald}"
+                );
 
                 // Table/particle path still sanitizes non-finite provider answers to own default.
                 let emerald_id = registry.default_state("minecraft:emerald_block").unwrap();

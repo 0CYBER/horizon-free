@@ -43,4 +43,23 @@ impl Game<'_> {
         };
         self.fire_enchant_power_bonus(state, pos, table_pos, power);
     }
+
+    /// Dispatch `enchant_power_bonus` against a lightweight read-only host (such as `BlockTables`
+    /// when a level view answers `BlockStates::enchant_power_bonus` without `&Game`).
+    pub(in crate::game) fn dispatch_enchant_power_bonus_with_host(
+        host: &dyn mod_api::Host,
+        state: BlockStateId,
+        pos: BlockPos,
+        table_pos: BlockPos,
+        power: &mut f32,
+    ) {
+        let Some(_guard) = EnchantPowerBonusGuard::enter() else {
+            return;
+        };
+        use crate::game::api_values::TryIntoApi;
+        let Ok(state) = state.try_into_api() else {
+            return;
+        };
+        mod_api::dispatch_enchant_power_bonus(host, state, pos, table_pos, power);
+    }
 }

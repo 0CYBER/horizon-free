@@ -609,6 +609,9 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
     fn tags(&self) -> &dyn mod_api::Tags {
         self
     }
+    fn block_states(&self) -> mod_api::BlockStates<'_> {
+        mod_api::BlockStates::of(&self.block_tables)
+    }
     fn fluid_state(&self, pos: [i32; 3]) -> Option<mod_api::FluidState> {
         let [x, y, z] = pos;
         if !(self.world.shape.contains_y(y) && self.world.loaded(x, z)) {
@@ -987,6 +990,9 @@ where
     }
     fn tags(&self) -> &dyn mod_api::Tags {
         mod_api::LevelHost::tags(&*self.level)
+    }
+    fn block_states(&self) -> mod_api::BlockStates<'_> {
+        mod_api::LevelHost::block_states(&*self.level)
     }
     fn fluid_state(&self, pos: [i32; 3]) -> Option<mod_api::FluidState> {
         mod_api::LevelHost::fluid_state(&*self.level, pos)

@@ -90,7 +90,7 @@ impl Game<'_> {
     }
 }
 
-fn engine_rotation(rotation: StructureRotation) -> Option<Rotation> {
+pub(super) fn engine_rotation(rotation: StructureRotation) -> Option<Rotation> {
     Some(match rotation {
         StructureRotation::None => Rotation::None,
         StructureRotation::Clockwise90 => Rotation::Clockwise90,
@@ -100,7 +100,7 @@ fn engine_rotation(rotation: StructureRotation) -> Option<Rotation> {
     })
 }
 
-fn engine_mirror(mirror: StructureMirror) -> Option<Mirror> {
+pub(super) fn engine_mirror(mirror: StructureMirror) -> Option<Mirror> {
     Some(match mirror {
         StructureMirror::None => Mirror::None,
         StructureMirror::LeftRight => Mirror::LeftRight,

@@ -86,9 +86,14 @@ pub trait LevelHost {
         unimplemented!("LevelHost::block_in_tag")
     }
     /// The merged-tag service for this level's owning-thread context.
-    /// Not on wasm: a frame resource; its methods are the imports.
+    /// Views without tag tables answer `None` on every read.
     fn tags(&self) -> &dyn Tags {
-        unimplemented!("LevelHost::tags")
+        &crate::world::tags::NoTags
+    }
+    /// Facts about block states, as the game's tables hold them (`host.block_states()`).
+    /// Views without game tables answer `None` or [`BlockStateError::Unavailable`].
+    fn block_states(&self) -> BlockStates<'_> {
+        BlockStates::unavailable()
     }
     /// `BlockGetter.getFluidState`: the fluid at `pos`, the empty fluid where there is none.
     /// None where the position is not loaded or outside the build height; it never loads a chunk.

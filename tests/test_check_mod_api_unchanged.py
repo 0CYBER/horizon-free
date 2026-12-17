@@ -871,6 +871,20 @@ class CompareTests(unittest.TestCase):
                 )
                 self.assertEqual(status, allowed, text)
 
+    def test_a_guest_view_constructor_cannot_mask_changed_forwarders(self):
+        wire = self.forwarders(self.BASE_CALLS)
+        view = "fn states(&self) -> crate::States<'_> { crate::States::of(self) }\n"
+        added = wire.replace("\n}\n", "\n" + view + "}\n", 1)
+        for before, after, expected in [
+            (wire, added, 0),
+            (wire, added.replace("States::of(self)", "States::empty()"), 1),
+            (added, added.replace("States", "Other"), 1),
+        ]:
+            with self.subTest(after=after):
+                status, text = self.run_compare({"wire_guest_generated.rs": before},
+                                                {"wire_guest_generated.rs": after}, allow_added=True)
+                self.assertEqual(status, expected, text)
+
     def test_an_added_native_only_unsupported_stub_passes_with_the_flag(self):
         stub = ('#[cfg(not(target_arch = "wasm32"))]\n'
                 'fn tool_break_block(&mut self, p0: u32) -> bool '

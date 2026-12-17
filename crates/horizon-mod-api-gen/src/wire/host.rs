@@ -149,18 +149,22 @@ fn frame(surface: &mut super::Surface<'_>) -> Result<String, String> {
                     choices.push(format!("self.{source}{filter}.map(|(p,_)| unsafe {{ (&{s}*p).{}() as &{m}dyn {path} }})", method.name));
                 }
             }
-            // Lent by some calls only: any other call reaches it through its host.
-            if !mutable
-                && let Some((_, from, expr)) =
-                    super::LENT_OR_REACHED.iter().find(|(o, ..)| o == owner)
-            {
-                choices.push(format!("unsafe {{ self.{from}() }}.ok().map(|h| {expr})"));
+            // Prefer a directly lent service, then the level view, then the full host.
+            if !mutable {
+                for (_, from, expr) in super::LENT_OR_REACHED.iter().filter(|(o, ..)| o == owner) {
+                    choices.push(format!("unsafe {{ self.{from}() }}.ok().map(|h| {expr})"));
+                }
             }
             let expr = choices.join(".or_else(|| ");
             let expr = format!("{expr}{}", ")".repeat(choices.len().saturating_sub(1)));
             writeln!(methods, "pub unsafe fn {name}{suffix}(&self) -> Result<&'static {m}dyn {path}, ServeError> {{ {expr}.ok_or(ServeError::Missing(\"{name}\")) }}", suffix=if mutable {"_mut"} else {""}, m=if mutable {"mut "} else {""}).unwrap();
         }
     }
+    writeln!(
+        methods,
+        "pub unsafe fn block_states_backend(&self) -> Result<&'static dyn mod_api::prelude::BlockStatesBackend, ServeError> {{ unsafe {{ self.backend() }}.map(|b| b as &'static dyn mod_api::prelude::BlockStatesBackend).or_else(|_| unsafe {{ self.level_host() }}.map(|l| l.block_states().backend())) }}"
+    )
+    .unwrap();
     Ok(format!(
         "#[derive(Default)] pub struct Frame {{ {fields} }}\n// SAFETY: pointers are used only by unsafe serve during the synchronous call that lent them.\nunsafe impl Send for Frame {{}}\nimpl Frame {{ {methods} }}"
     ))
@@ -705,6 +709,8 @@ impl Cx {
             )
         } else if m.owner == "ConfigFiles" {
             "unsafe { (&*cx).frame()?.config_files(file_root)? }".to_string()
+        } else if m.via.as_deref() == Some("host::block_states::BlockStatesBackend") {
+            "unsafe { (&*cx).frame()?.block_states_backend()? }".to_string()
         } else {
             format!(
                 "unsafe {{ (&*cx).frame()?.{}{}()? }}",

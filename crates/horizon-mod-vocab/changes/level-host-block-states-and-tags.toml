@@ -1,0 +1,5 @@
+ids = [
+    "method:LevelHost::block_states",
+    "method:LevelHost::tags",
+]
+why = "Exposes BlockStates on LevelHost (with a non-panicking unavailable default) and wires both LevelHost::tags and LevelHost::block_states to wasm level callbacks through frame-lent backends."
