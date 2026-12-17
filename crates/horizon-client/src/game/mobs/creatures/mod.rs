@@ -5786,7 +5786,7 @@ impl Game<'_> {
                         }
                     ) =>
                 {
-                    self.guest_projectile_hit(conn, &p, hit)?;
+                    self.guest_projectile_hit(conn, &mut p, hit)?;
                 }
                 _ => self.projectile_hit(&p, hit)?,
             }
@@ -5834,11 +5834,11 @@ impl Game<'_> {
         Ok(())
     }
     /// `projectile_hit` for a projectile the guest `conn` shot, run as them;
-    /// as the host's when they have left.
+    /// without a live owner when they have left.
     pub(super) fn guest_projectile_hit(
         &mut self,
         conn: u32,
-        p: &Projectile,
+        p: &mut Projectile,
         hit: Hit,
     ) -> Result<()> {
         // A pearl whose thrower another region holds now: it lands here, and takes them there
@@ -5876,7 +5876,13 @@ impl Game<'_> {
         }
         match result {
             Some(r) => r,
-            None => self.projectile_hit(p, hit),
+            None => {
+                // Keep the saved UUID, but do not transfer the hit (or a
+                // reflected fireball's blast) to the host.
+                p.owner = None;
+                p.guest = None;
+                self.projectile_hit(p, hit)
+            }
         }
     }
     /// `EnchantmentHelper.doPostAttackEffects` after the player's shot `p`
@@ -6640,9 +6646,8 @@ impl Game<'_> {
         // Projectile.onHit: the landing is heard, as the shooter's, even in
         // the turn of the player it hit.
         self.projectile_landed_by(p.id, p.owner, p.guest, atp);
-        // Both fireballs keep the `fireball` damage kind (a small one is
-        // refused by a ghast's fire immunity, a large one's direct hit from
-        // a player reflects: the arms below mark it via `damage_projectile`).
+        // Both fireballs keep the `fireball` damage kind. The scoped
+        // projectile attack carries their actual class.
         let source_kind = self.projectile_damage_kind(p);
         let attacker_species = match p.owner {
             Some(Who::Mob(id)) => self.mobs.iter().find(|m| m.id == id).map(|m| m.species()),
@@ -6658,7 +6663,9 @@ impl Game<'_> {
         ) && (p.on_fire() || p.arrow.as_ref().is_some_and(|a| a.on_fire()));
         let source = Damage {
             kind: source_kind,
-            attacker: p.owner,
+            attacker: p
+                .owner
+                .filter(|who| *who == Who::Player || attacker_species.is_some()),
             from: Some([p.previous.x, p.previous.y, p.previous.z]),
             attacker_species,
             direct: true,
@@ -6976,7 +6983,6 @@ impl Game<'_> {
                         source,
                         aim,
                         [p.velocity.x, p.velocity.z],
-                        false,
                     );
                     self.settle_creaking_hurt(id);
                     if hurt {
@@ -7007,7 +7013,6 @@ impl Game<'_> {
                                 source,
                                 aim,
                                 push,
-                                false,
                             )
                         });
                         self.settle_creaking_hurt(id);
@@ -7061,7 +7066,6 @@ impl Game<'_> {
                         source,
                         aim,
                         [p.velocity.x, p.velocity.z],
-                        false,
                     );
                     self.settle_creaking_hurt(id);
                     if hurt {
@@ -7142,7 +7146,6 @@ impl Game<'_> {
                         source,
                         aim,
                         [p.velocity.x, p.velocity.z],
-                        false,
                     );
                     self.settle_creaking_hurt(id);
                     if hurt {
@@ -7239,7 +7242,6 @@ impl Game<'_> {
                                 source,
                                 aim,
                                 [p.velocity.x, p.velocity.z],
-                                matches!(p.kind, ProjectileKind::LargeFireball { .. }),
                             );
                             if !hurt {
                                 m.fire_ticks = remaining;
@@ -7311,7 +7313,6 @@ impl Game<'_> {
                                     source,
                                     aim,
                                     [p.velocity.x, p.velocity.z],
-                                    matches!(p.kind, ProjectileKind::LargeFireball { .. }),
                                 )
                             });
                             self.settle_creaking_hurt(id);
@@ -7424,7 +7425,6 @@ impl Game<'_> {
                             source,
                             aim,
                             [p.velocity.x, p.velocity.z],
-                            false,
                         );
                         self.settle_creaking_hurt(id);
                         if hurt {
@@ -7453,7 +7453,6 @@ impl Game<'_> {
                             source,
                             aim,
                             [p.velocity.x, p.velocity.z],
-                            false,
                         );
                         if hurt {
                             // Shulker.hurtServer: a shulker hit by a bullet.

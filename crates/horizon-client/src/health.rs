@@ -677,10 +677,17 @@ pub type Held = [Option<crate::items::ItemStack>; 2];
 pub struct Attack {
     /// The attacking entity's id, 0 for none.
     pub attacker: i32,
+    /// The living cause resolved by the level for an explicit source.
+    /// Unlike `player_uuid`, this also identifies guests and non-player mobs.
+    pub living_cause: Option<crate::mobs::Who>,
     /// The projectile delivering this hit, if any (`DamageSource.getDirectEntity`).
     pub projectile: Option<i32>,
     /// Whether that actual projectile extends `AbstractArrow` (including thrown tridents).
     pub projectile_is_arrow: bool,
+    /// `LargeFireball`, not the small fireball that shares its damage type.
+    pub projectile_is_large_fireball: bool,
+    /// An explicit direct entity can be living without being the causing one.
+    pub direct_is_living: bool,
     /// An explicitly supplied direct entity, including 0 for no direct entity.
     /// None uses the normal melee/projectile factory rules.
     pub direct: Option<i32>,
@@ -697,8 +704,11 @@ pub struct Attack {
 /// The attack of a hit nobody started: environment damage, falls, a level built outside a hit.
 pub static NO_ATTACK: Attack = Attack {
     attacker: 0,
+    living_cause: None,
     projectile: None,
     projectile_is_arrow: false,
+    projectile_is_large_fireball: false,
+    direct_is_living: false,
     direct: None,
     position: None,
     projectile_weapon: None,

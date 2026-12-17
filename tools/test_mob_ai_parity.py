@@ -594,6 +594,11 @@ def scenarios():
                                                'block 5 -59 0 minecraft:snow',
                                                'mob minecraft:polar_bear 0.5 -60 0.5 270 321 persistent'] + BEAR)
 
+    # Warden.hurtServer: a direct player hit beyond five blocks bypasses the
+    # roar. A second hit during the damage cooldown still increases anger.
+    add('warden_hurt_far', 15, ['player 14.5 -60 3.5', 'mob minecraft:warden 0.5 -60 0.5 90 63 digcooldown',
+                                'hurt 3 0', 'hurt 4 0'])
+
     return s
 
 

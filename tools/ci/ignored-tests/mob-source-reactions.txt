@@ -1,0 +1,5 @@
+horizon-client game::lan_mobs::tests::refused_command_and_blast_keep_the_guest_who_hurt_the_warden lib daily resources
+horizon-client game::native_hit_attempt_tests::ghast_reflection_requires_a_live_player_cause_and_checks_immunity_once lib daily resources
+horizon-client-lib mobs::creaking::tests::heart_hurt_requires_a_living_direct_projectile_or_responsible_player lib daily resources
+horizon-client-lib mobs::warden::tests::a_departed_player_does_not_pass_queued_anger_to_a_bystander lib daily resources
+horizon-client-lib mobs::warden::tests::hurt_angers_the_cause_but_only_direct_or_close_hits_skip_the_roar lib daily resources

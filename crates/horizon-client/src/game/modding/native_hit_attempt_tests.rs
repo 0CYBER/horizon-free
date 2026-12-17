@@ -27,6 +27,62 @@ impl Hooks for Probe {
     }
 }
 
+#[test]
+#[ignore = "daily"]
+fn ghast_reflection_requires_a_live_player_cause_and_checks_immunity_once() {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "ghast-source",
+        Box::new(Probe(heard.clone(), Arc::new(Mutex::new(None)))),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            fresh_player(game, GameMode::Survival);
+            let at = Vec3::new(10.0, 64.0, 10.0);
+            let kind = game.res.mob_types().get("minecraft:ghast").unwrap().clone();
+            let mut ghast = Mob::new(43, kind, at, 0.0);
+            ghast.invulnerable_flag = true;
+            assert!(!ghast.damage(damage_level_of!(game), 2.0, Damage::of(DamageKind::Generic)));
+            assert_eq!(heard.lock().unwrap().as_slice(), [true], "flagged ghast");
+            heard.lock().unwrap().clear();
+            ghast.invulnerable_flag = false;
+            game.mobs.push(ghast);
+
+            let mut shot = Projectile::fireball(
+                ProjectileKind::LargeFireball { power: 0 },
+                at,
+                Some(Who::Player),
+                [1.0, 0.0, 0.0],
+            );
+            shot.id = 48;
+            shot.guest = Some(9);
+            shot.owner_uuid = Some([9; 4]);
+            let hit = Hit::Entity {
+                who: Who::Mob(43),
+                at,
+            };
+            game.guest_projectile_hit(9, &mut shot, hit).unwrap();
+            assert_eq!(
+                game.mobs[0].health, 10.0,
+                "a departed guest is not the host"
+            );
+            assert_eq!(shot.owner_uuid, Some([9; 4]));
+            heard.lock().unwrap().clear();
+
+            shot.owner = Some(Who::Player);
+            shot.owner_uuid = None;
+            game.projectile_hit(&shot, hit).unwrap();
+            assert!(!game.mobs[0].alive());
+            assert_eq!(
+                heard.lock().unwrap().as_slice(),
+                [false],
+                "reflected ghast fireball"
+            );
+        });
+    });
+}
+
 fn fresh_player(game: &mut super::Game<'_>, mode: GameMode) {
     game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
     bind_local_player(game, 7, 7);
@@ -332,18 +388,6 @@ fn hit_attempts_reach_the_listener_once_including_refusals() {
             pig.health = 0.0;
             assert!(!pig.damage(damage_level_of!(game), 2.0, Damage::of(DamageKind::Generic)));
             check(&[false], "dead mob");
-
-            let kind = game.res.mob_types().get("minecraft:ghast").unwrap().clone();
-            let mut ghast = Mob::new(43, kind, Vec3::ZERO, 0.0);
-            ghast.invulnerable_flag = true;
-            assert!(!ghast.damage(damage_level_of!(game), 2.0, Damage::of(DamageKind::Generic)));
-            check(&[true], "flagged ghast override");
-            ghast.invulnerable_flag = false;
-            let mut fireball = Damage::of(DamageKind::Fireball);
-            fireball.attacker = Some(Who::Player);
-            ghast.direct_large_fireball = true;
-            assert!(ghast.damage(damage_level_of!(game), 2.0, fireball));
-            check(&[false], "reflected ghast fireball");
 
             let kind = game
                 .res

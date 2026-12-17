@@ -1821,7 +1821,7 @@ impl Game<'_> {
             .as_ref()
             .is_some_and(|p| p.entity_id == attacker)
         {
-            self.owner_damage_uuid()
+            self.acting_damage_uuid()
         } else {
             self.lan
                 .as_ref()
@@ -1831,12 +1831,8 @@ impl Game<'_> {
         Attack {
             attacker,
             held,
-            projectile: None,
-            projectile_is_arrow: false,
-            direct: None,
-            position: None,
-            projectile_weapon: None,
             player_uuid,
+            ..Default::default()
         }
     }
     /// [`Self::attack_of`] for the attacker a damage source names: the player, a mob, or (none)
@@ -1845,7 +1841,7 @@ impl Game<'_> {
         match attacker {
             Some(Who::Player) => {
                 let mut attack = self.attack_of(self.player.as_ref().map_or(0, |p| p.entity_id));
-                attack.player_uuid = self.owner_damage_uuid();
+                attack.player_uuid = self.acting_damage_uuid();
                 attack
             }
             Some(Who::Mob(id)) => self.attack_of(id as i32),

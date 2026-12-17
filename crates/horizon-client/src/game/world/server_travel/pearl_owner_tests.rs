@@ -128,7 +128,7 @@ fn a_pearl_in_the_overworld_takes_its_owner_out_of_the_nether() {
         game.lan = Some(host);
         game.guest_projectile_hit(
             CONN,
-            &pearl,
+            &mut pearl,
             Hit::Block {
                 pos: [8, 63, 8],
                 at: Vec3::new(8.5, 64.0, 8.5),

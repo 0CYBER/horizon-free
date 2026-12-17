@@ -986,7 +986,6 @@ impl Game<'_> {
                                 },
                                 aim,
                                 [t.velocity.x, t.velocity.z],
-                                false,
                             );
                             if hurt {
                                 hurt_at = Some([m.position.x, m.position.y, m.position.z]);

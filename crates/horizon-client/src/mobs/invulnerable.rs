@@ -1,18 +1,19 @@
 //! Who may hurt a mob: `LivingEntity.isInvulnerableTo`'s `Entity.isInvulnerableToBase` term,
 //! and the dead-or-removed guard every damage hook runs after (`LivingIncomingDamageEvent`).
-use super::{Damage, DamageKind, Mob, Who, gear};
+use super::{Damage, Mob, Species, Who, gear};
+use crate::health::Attack;
 use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_items::equipment::SLOT_NAMES;
 
 impl Mob {
-    /// A player returning a ghast's fireball gets past its fire immunity:
-    /// `Ghast.hurtServer` reflects only a direct `LargeFireball` hit from a
-    /// player, its small sibling keeping the same `fireball` damage kind.
-    pub(super) fn reflected_fireball(&self, source: &Damage) -> bool {
-        &*self.kind.id == "minecraft:ghast"
-            && source.kind == DamageKind::Fireball
-            && self.direct_large_fireball
-            && source.attacker == Some(Who::Player)
+    /// `Ghast.isReflectedFireball`: the player must be the source's cause.
+    /// Ordinarily that is the owner, but `/damage ... from` can name another.
+    pub(super) fn reflected_fireball(&self, source: &Damage, attack: &Attack) -> bool {
+        if self.species() != Species::Ghast || !attack.projectile_is_large_fireball {
+            return false;
+        }
+        let entities = attack.mob_entities(source);
+        entities.projectile && entities.causing == Some(Who::Player)
     }
 
     /// `Entity.isInvulnerableToBase`'s invulnerability term: `Invulnerable` or
@@ -29,7 +30,7 @@ impl Mob {
             || !self.alive()
             || self.removed
             || self.is_invulnerable_to(source)
-            || (source.is_fire() && self.kind.flags.fire_immune && !self.reflected_fireball(source))
+            || (source.is_fire() && self.kind.flags.fire_immune)
     }
 }
 
@@ -131,6 +132,7 @@ impl Mob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mobs::DamageKind;
     use std::sync::Arc;
 
     /// Vanilla's `frost_walker.json`, its `damage_immunity` effect and slots (the frosted-ice

@@ -27,6 +27,8 @@ impl Game<'_> {
     /// The actual direct projectile's family and saved weapon, also for explicit damage sources.
     pub(in crate::game) fn set_projectile_attack(attack: &mut Attack, shot: &Projectile) {
         attack.projectile = Some(shot.id as i32);
+        attack.projectile_is_large_fireball =
+            matches!(shot.kind, ProjectileKind::LargeFireball { .. });
         attack.projectile_is_arrow = matches!(
             shot.kind,
             ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }
@@ -75,7 +77,6 @@ impl Game<'_> {
                     source,
                     aim,
                     [projectile.velocity.x, projectile.velocity.z],
-                    matches!(projectile.kind, ProjectileKind::LargeFireball { .. }),
                 )
             });
         // The hurt's own sounds and events (a primed sulfur cube's

@@ -356,11 +356,39 @@ impl Game<'_> {
         if self.health_resources.damage.id(ty).is_none() {
             return false;
         }
-        let attacker = cause.or(by).and_then(|t| self.network_entity_id(t));
-        let attack = self.command_attack(attacker.unwrap_or(0), by);
+        let mut attack = self.entity_attack(cause.or(by), by);
+        // A guest acting as @s occupies the local player slot. `attack_of`
+        // only supplies the world's owner UUID for that slot.
+        if attack.living_cause == Some(Who::Player) && attack.player_uuid.is_none() {
+            let guest = match cause.or(by) {
+                Some(Target::Guest(conn)) => Some(conn),
+                _ => self.lan_acting,
+            };
+            attack.player_uuid = self.player_uuid_of(guest);
+        }
         self.with_attack(attack, |g| {
             g.hurt_target_from_source(target, amount, ty, by, cause, from)
         })
+    }
+
+    /// `DamageCommand.damage` and `DamageSources.explosion`: preserve the
+    /// actual classes of the two entities independently of the damage type.
+    pub(in crate::game) fn entity_attack(
+        &self,
+        causing: Option<Target>,
+        direct: Option<Target>,
+    ) -> horizon_client::health::Attack {
+        let attacker = causing.and_then(|t| self.network_entity_id(t));
+        let mut attack = self.command_attack(attacker.unwrap_or(0), direct);
+        attack.living_cause = match causing {
+            Some(Target::Player | Target::Guest(_)) if attacker.is_some() => Some(Who::Player),
+            // An armor stand is a LivingEntity attacker: it is recorded like a
+            // mob (shared entity id namespace), so the victim saves its UUID
+            // as last_hurt_by_mob.
+            Some(Target::Mob(id) | Target::Stand(id)) => Some(Who::Mob(id)),
+            _ => None,
+        };
+        attack
     }
 
     /// `DamageCommand.damage`: an explicit direct entity keeps its actual class and weapon.
@@ -376,6 +404,16 @@ impl Game<'_> {
                 .unwrap_or(0),
         );
         match direct {
+            Some(
+                Target::Player
+                | Target::Guest(_)
+                | Target::Mob(_)
+                | Target::Stand(_)
+                | Target::Dragon(_),
+            ) => {
+                attack.direct_is_living = true;
+            }
+            Some(Target::Rocket(id) | Target::Hook(id)) => attack.projectile = Some(id as i32),
             Some(Target::Projectile(id)) => {
                 if let Some(shot) = self.creatures.projectiles.iter().find(|shot| shot.id == id) {
                     Self::set_projectile_attack(&mut attack, shot);
@@ -451,14 +489,7 @@ impl Game<'_> {
                 .unwrap_or(false)
             }
             Target::Mob(id) => {
-                let attacker = cause.or(by).and_then(|t| match t {
-                    Target::Player | Target::Guest(_) => Some(Who::Player),
-                    // An armor stand is a LivingEntity attacker: it is
-                    // recorded like a mob (shared entity id namespace), so
-                    // the victim saves its UUID as last_hurt_by_mob.
-                    Target::Mob(i) | Target::Stand(i) => Some(Who::Mob(i)),
-                    _ => None,
-                });
+                let attacker = self.combat.attack().living_cause;
                 let attacker_species = match attacker {
                     Some(Who::Mob(i)) => self.mobs.iter().find(|m| m.id == i).map(|m| m.species()),
                     _ => None,

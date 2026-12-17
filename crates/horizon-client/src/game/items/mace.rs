@@ -292,6 +292,17 @@ impl Game<'_> {
             .or(self.level.player_uuid)?;
         (actual == owner).then_some(actual)
     }
+    /// Verified UUID of whichever player currently occupies `self.player`:
+    /// an acting LAN guest's UUID when `lan_acting` is set, otherwise the
+    /// owner's verified UUID.
+    pub(super) fn acting_damage_uuid(&self) -> Option<[i32; 4]> {
+        if self.lan_acting.is_some() {
+            self.lan_acting_uuid
+                .map(horizon_client::lan::playerdata::uuid_ints)
+        } else {
+            self.owner_damage_uuid()
+        }
+    }
     /// `DamageSource.getWeaponItem` for a hit on the player, when its
     /// `armor_effectiveness` enchantments (Breach) can thin the armour: the
     /// stack the mob that swung holds, and the registry its effects are read

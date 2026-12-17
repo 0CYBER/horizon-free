@@ -1815,16 +1815,6 @@ pub struct Mob {
     /// being dealt (`Projectile.calculateHorizontalHurtKnockbackDirection`): the knock goes the
     /// way it was travelling. None for any other direct entity.
     pub projectile_motion: Option<[f64; 2]>,
-    /// Whether the projectile dealing the current blow is a large fireball
-    /// (`Ghast.hurtServer` reflects only a direct `LargeFireball` hit, its
-    /// damage kind being `fireball` for small ones too): set by
-    /// [`Mob::damage_projectile`] for the blow and cleared once it is dealt.
-    pub direct_large_fireball: bool,
-    /// `!DamageSource.isDirect()` of the blast being dealt, which its damage kind does not
-    /// tell: the entity that exploded (a primed TNT, a fireball, a wither skull, an end
-    /// crystal) is not the blast's causing entity, as it is for a creeper's own blast. Set by
-    /// the explosion that deals the blow and cleared once it is dealt.
-    pub indirect_blast: bool,
     pub climbing: bool,
     /// `LivingEntity.onClimbable` as of the last mob tick, for `isPushable`
     /// checks made outside the mob world (minecarts, boats).
@@ -4290,8 +4280,6 @@ impl Mob {
             attacker_aim: None,
             creative_attacker: false,
             projectile_motion: None,
-            direct_large_fireball: false,
-            indirect_blast: false,
             climbing: false,
             on_climbable: false,
             fire_ticks: 0,
@@ -4550,6 +4538,10 @@ impl Mob {
         );
         if enderman && passed_invulnerability {
             enderman::after_hurt(self, &source);
+        } else if self.species() == Species::Warden && !self.extra.client_side {
+            // Warden.hurtServer reacts to the source even if the base
+            // living hurt was rejected (for example during hurt cooldown).
+            warden::hurt(self, &source, level.attack());
         }
         hurt
     }
@@ -4579,8 +4571,8 @@ impl Mob {
         if self.extra.client_side {
             return false;
         }
-        let reflected = self.reflected_fireball(&source);
-        if self.invulnerable_to_attempt(level, &source) {
+        let reflected = self.reflected_fireball(&source, level.attack());
+        if self.invulnerable_to_attempt(level, &source, reflected) {
             return reflected;
         }
         *passed_invulnerability = true;
@@ -4864,7 +4856,7 @@ impl Mob {
             };
             self.knockback(level, f64::from(0.4f32), dx, dz, &source, amount);
         }
-        ai::after_hurt(self, &source, level.attack());
+        ai::after_hurt(self, &source);
         if self.health <= 0.0 {
             self.health = 0.0;
             // `LivingEntity.hurtServer`: a killing blow is taken by a
@@ -5442,8 +5434,12 @@ impl Mob {
                             "instant_damage" | "instant_health" => {
                                 let amp = spec.amplifier.clamp(0, 30);
                                 if (def.id == "instant_damage") != self.kind.flags.undead {
+                                    // `DamageSources.magic()` has no entities, even
+                                    // inside the hit that triggered death protection.
                                     self.damage(
-                                        level,
+                                        &mut level
+                                            .reborrow()
+                                            .attacked_by(&crate::health::NO_ATTACK),
                                         (6i32 << amp) as f32,
                                         Damage::of(DamageKind::Magic),
                                     );
@@ -6607,9 +6603,54 @@ mod fire_resistance_damage_tests {
             direct: false,
             direct_on_fire: false,
         };
-        assert!(mob.damage_projectile(level, 1.0, source, None, [0.0, 0.0], true));
+        let attack = crate::health::Attack {
+            attacker: 7,
+            projectile: Some(12),
+            projectile_is_large_fireball: true,
+            ..Default::default()
+        };
+        assert!(mob.damage_projectile(
+            &mut level.reborrow().attacked_by(&attack),
+            1.0,
+            source,
+            None,
+            [0.0, 0.0]
+        ));
         assert_eq!(mob.health, 10.0);
         assert_eq!(mob.invulnerable, 0);
+    }
+
+    #[test]
+    fn only_a_large_fireball_direct_and_player_cause_reflect_regardless_of_damage_type() {
+        let mut fixture = crate::health::TestLevel::new(0);
+        let named = DamageKind::Named(NamedDamage::new("test:impact", 0));
+        for (kind, direct, cause, expected_health) in [
+            (DamageKind::PlayerAttack, 7, Who::Player, 9.0),
+            (DamageKind::Explosion, 13, Who::Player, 9.0),
+            (DamageKind::Explosion, 12, Who::Player, 0.0),
+            (named, 12, Who::Mob(8), 9.0),
+            (named, 12, Who::Player, 0.0),
+        ] {
+            let mut mob = pig();
+            let ty = Arc::make_mut(&mut mob.kind);
+            ty.id = "minecraft:ghast".into();
+            ty.species = Species::Ghast;
+            ty.flags.fire_immune = true;
+            let attack = crate::health::Attack {
+                attacker: if cause == Who::Player { 7 } else { 8 },
+                living_cause: Some(cause),
+                projectile: Some(12),
+                projectile_is_large_fireball: true,
+                direct: Some(direct),
+                ..Default::default()
+            };
+            assert!(mob.damage(
+                &mut fixture.level().attacked_by(&attack),
+                1.0,
+                Damage::of(kind)
+            ));
+            assert_eq!(mob.health, expected_health, "{kind:?} from {cause:?}");
+        }
     }
 
     /// `Ghast.hurtServer` reflects only a direct `LargeFireball` hit: the
@@ -6633,10 +6674,28 @@ mod fire_resistance_damage_tests {
             direct: false,
             direct_on_fire: false,
         };
-        assert!(!mob.damage_projectile(level, 5.0, source, None, [0.0, 0.0], false));
+        let mut attack = crate::health::Attack {
+            attacker: 7,
+            projectile: Some(12),
+            ..Default::default()
+        };
+        assert!(!mob.damage_projectile(
+            &mut level.reborrow().attacked_by(&attack),
+            5.0,
+            source,
+            None,
+            [0.0, 0.0]
+        ));
         assert!(mob.alive());
         assert_eq!(mob.health, 10.0);
-        assert!(mob.damage_projectile(level, 5.0, source, None, [0.0, 0.0], true));
+        attack.projectile_is_large_fireball = true;
+        assert!(mob.damage_projectile(
+            &mut level.reborrow().attacked_by(&attack),
+            5.0,
+            source,
+            None,
+            [0.0, 0.0]
+        ));
         assert!(!mob.alive(), "the reflected large fireball deals 1000");
     }
 }
@@ -7082,7 +7141,7 @@ mod allay_damage_identity_tests {
                 kind: DamageKind::Arrow,
                 ..Damage::player([0.0; 3])
             };
-            assert!(m.damage_projectile(&mut level, 2.0, arrow, None, [1.0, 0.0], false));
+            assert!(m.damage_projectile(&mut level, 2.0, arrow, None, [1.0, 0.0]));
             assert_eq!(m.health, 18.0);
             assert!(m.projectile_motion.is_none());
         }
@@ -7100,6 +7159,49 @@ mod totem_tests {
         t.species = Species::Fox;
         t.max_health = 10.0;
         Mob::new(1, Arc::new(t), Vec3::ZERO, 0.0)
+    }
+
+    #[test]
+    fn instant_damage_from_death_protection_does_not_reflect_the_killing_blast_again() {
+        let mut level = crate::health::TestLevel::new(0);
+        let mut ghast = fox();
+        let kind = Arc::make_mut(&mut ghast.kind);
+        kind.species = Species::Ghast;
+        kind.id = "minecraft:ghast".into();
+        ghast.extra.set_main_hand(Some("minecraft:stick".into()));
+        ghast.extra.hand_protection = Some(HandProtection {
+            main: Some(vec![crate::items::ConsumeEffect::ApplyEffects {
+                probability: 1.0,
+                effects: vec![crate::items::ConsumeEffectSpec {
+                    id: "minecraft:instant_damage".into(),
+                    duration: 1,
+                    amplifier: 8,
+                    ambient: false,
+                    show_particles: true,
+                    show_icon: true,
+                }],
+            }]),
+            off: None,
+        });
+        let attack = crate::health::Attack {
+            attacker: 7,
+            living_cause: Some(Who::Player),
+            direct: Some(12),
+            projectile: Some(12),
+            projectile_is_large_fireball: true,
+            ..Default::default()
+        };
+        let blast = Damage {
+            attacker: Some(Who::Player),
+            ..Damage::of(DamageKind::Explosion)
+        };
+        assert!(ghast.damage(&mut level.level().attacked_by(&attack), 1.0, blast));
+        assert!(ghast.extra.main_hand_id().is_none());
+        assert_eq!(
+            ghast.health, 0.0,
+            "1536 magic exceeds the 1000 blast cooldown"
+        );
+        assert_eq!(ghast.last_damage.unwrap().0.kind, DamageKind::Magic);
     }
 
     #[test]

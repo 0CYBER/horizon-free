@@ -2,13 +2,13 @@
 """A player small fireball does not insta-kill a ghast; a player large one reflects.
 
 Vanilla 26.3 Ghast.hurtServer: a reflected fireball (direct entity a
-LargeFireball whose owner is a player, isReflectedFireball) takes 1000
+LargeFireball, causing entity a player, isReflectedFireball) takes 1000
 damage; every other hit goes through isInvulnerableTo, and a ghast is fire
 immune, so ownerless fireballs and player small fireballs alike are refused.
 The corpus runs on both integrated servers (the command-exec oracle and
-Horizon's command-script fixture, player named Player on both): each lane
-summons a NoAI ghast and a fireball flown into it, then reads the ghast's
-Health (or, for the reflected kill, that no ghast remains).
+Horizon's command-script fixture, player named Player on both). Check the
+ghast's health or death after direct impacts, splash damage and explicit
+sources whose `from` entity need not be the projectile's saved owner.
 
   test_ghast_fireball_parity.py [--binary BIN] [--prepare | --reference-only] [--work-dir DIR]
 """
@@ -37,8 +37,8 @@ OWNER = f"Owner:[I;{player_uuid_ints()}],"
 # whole isReflectedFireball test, so all four combinations appear.
 CASES = [
     ("small_owned", "small_fireball", True),
-    ("large_owned", "large_fireball", True),
-    ("large_unowned", "large_fireball", False),
+    ("large_owned", "fireball", True),
+    ("large_unowned", "fireball", False),
     ("small_unowned", "small_fireball", False),
 ]
 
@@ -46,21 +46,26 @@ CASES = [
 def lanes():
     ops = []
     for index, (tag, kind, owned) in enumerate(CASES):
-        x = 100 + index * 40
-        z = 210
+        # Stay in the loaded setup chunk. Isolate the direct impact from
+        # explosion damage, and verify both actors before the tick.
+        y = 204 + index * 6
         ops.extend(setup(
-            f"/summon minecraft:ghast {x}.5 208 {z} {{NoAI:1b,Silent:1b,Tags:[\"ghast_{tag}\"]}}",
-            f"/summon minecraft:{kind} {x - 6}.5 210 {z} "
-            f"{{Motion:[1.0d,0.0d,0.0d],acceleration_power:0.0d,"
+            f"/summon minecraft:ghast 11.5 {y} 5 {{NoAI:1b,Silent:1b,Tags:[\"ghast_{tag}\"]}}",
+            f"/summon minecraft:{kind} 5.5 {y + 2} 5 "
+            f"{{Motion:[1.0d,0.0d,0.0d],acceleration_power:0.0d,ExplosionPower:0b,"
             f"{OWNER if owned else ''}Tags:[\"fb_{tag}\"]}}",
         ))
+        ops.append(cmd(f"/execute if entity @e[tag=ghast_{tag}]", expect_result=1))
+        ops.append(cmd(f"/execute if entity @e[tag=fb_{tag}]", expect_result=1))
         ops.append({"op": "tick", "n": 12})
-        if owned and kind == "large_fireball":
+        ops.append(cmd(f"/execute unless entity @e[tag=fb_{tag}]", expect_result=1))
+        if owned and kind == "fireball":
             # Reflected: 1000 damage, the ghast is gone.
             ops.append(cmd(f"/execute unless entity @e[type=minecraft:ghast,tag=ghast_{tag}]", expect_result=1))
         else:
             # Refused by fire immunity: the ghast's health is untouched.
-            ops.append(cmd(f"/data get entity @e[type=minecraft:ghast,tag=ghast_{tag}] Health"))
+            ops.append(cmd(f"/data get entity @e[type=minecraft:ghast,tag=ghast_{tag},limit=1] Health",
+                           expect_result=10))
     ops.extend(setup(
         "/kill @e[type=minecraft:ghast,tag=ghast_small_owned]",
         "/kill @e[type=minecraft:ghast,tag=ghast_large_unowned]",
@@ -69,8 +74,64 @@ def lanes():
     return ops
 
 
+def blast_lanes():
+    """LargeFireball.onHit: the blast still names the projectile as direct."""
+    ops = []
+    for tag, y, owned in [("returned", 206, True), ("stray", 218, False)]:
+        # The ball strikes the wall beside the ghast, not its hitbox. The
+        # ghast is just inside the four-block reach of the power-2 blast.
+        victim = f"@e[type=minecraft:ghast,tag={tag},limit=1]"
+        ops.extend(setup(
+            f"/setblock 10 {y} 5 minecraft:obsidian",
+            f'/summon minecraft:ghast 9.5 {y} 9.25 {{NoAI:1b,Tags:["{tag}"]}}',
+            f"/summon minecraft:fireball 4.5 {y}.5 5.5 "
+            f'{{Motion:[1.0d,0.0d,0.0d],acceleration_power:0.0d,ExplosionPower:2b,'
+            f'{OWNER if owned else ""}Tags:["blast_{tag}"]}}',
+        ))
+        ops.append(cmd(f"/execute if entity {victim}", expect_result=1))
+        ops.append(cmd(f"/execute if entity @e[tag=blast_{tag}]", expect_result=1))
+        ops.append({"op": "tick", "n": 12})
+        ops.append(cmd(f"/execute unless entity @e[tag=blast_{tag}]", expect_result=1))
+        if owned:
+            ops.append(cmd(f"/execute unless entity {victim}", expect_result=1))
+        else:
+            ops.append(cmd(f"/execute if entity {victim}", expect_result=1))
+            ops.append(cmd(f"/data get entity {victim} Health", expect_result=8))
+    return ops
+
+
+def command_lanes():
+    """DamageCommand: `by` and `from` determine the source, not the projectile's saved owner."""
+    ops = setup(
+        '/summon minecraft:fireball 2 210 2 {Tags:["unowned"]}',
+        f'/summon minecraft:fireball 4 210 2 {{{OWNER}Tags:["owned"]}}',
+        f'/summon minecraft:small_fireball 6 210 2 {{{OWNER}Tags:["small"]}}',
+        '/summon minecraft:cow 8 210 2 {NoAI:1b,Tags:["cow_cause"]}',
+    )
+    for index, (tag, cause, health) in enumerate([
+        ("unowned", "from @s", 0),
+        ("owned", "from @e[tag=cow_cause,limit=1]", 9),
+        ("owned", "", 9),
+        ("small", "from @s", 9),
+    ]):
+        victim = f"@e[type=minecraft:ghast,tag=command_{index},limit=1]"
+        ops.extend(setup(
+            f'/summon minecraft:ghast 10 {204 + index * 6} 11 {{NoAI:1b,Tags:["command_{index}"]}}',
+        ))
+        ops.append(cmd(f"/execute if entity {victim}", expect_result=1))
+        ops.append(cmd(f"/damage {victim} 1 minecraft:generic by @e[tag={tag},limit=1] {cause}".rstrip(),
+                       expect_result=1))
+        if health:
+            ops.append(cmd(f"/data get entity {victim} Health", expect_result=health))
+        else:
+            ops.append(cmd(f"/execute unless entity {victim}", expect_result=1))
+    return ops
+
+
 def groups():
-    return [("ghast fireball refusal and reflection", lanes())]
+    return [("ghast fireball refusal and reflection", lanes()),
+            ("ghast fireball blast sources", blast_lanes()),
+            ("ghast explicit damage sources", command_lanes())]
 
 
 def main():

@@ -595,7 +595,7 @@ impl Game<'_> {
             let owner = r.owner;
             if let Some(conn) = r.guest.filter(|_| owner.is_some()) {
                 let ran = self
-                    .as_guest(conn, |g| g.rocket_hurt_mobs(&hits, owner, at))
+                    .as_guest(conn, |g| g.rocket_hurt_mobs(r.id, &hits, owner, at))
                     .is_some();
                 if ran
                     && let Some(host) = self.lan.as_mut()
@@ -611,10 +611,10 @@ impl Game<'_> {
                     }
                 }
                 if !ran {
-                    self.rocket_hurt_mobs(&hits, owner, at);
+                    self.rocket_hurt_mobs(r.id, &hits, None, at);
                 }
             } else {
-                self.rocket_hurt_mobs(&hits, owner, at);
+                self.rocket_hurt_mobs(r.id, &hits, owner, at);
             }
             // The dragon is a living entity of its own, not one of `mobs`.
             let reach = r.bounds().inflate(Vec3::new(5.0, 5.0, 5.0));
@@ -649,12 +649,16 @@ impl Game<'_> {
         let ctx = self.who_context(owner, None);
         self.post_game_event("minecraft:explode", at, ctx);
     }
-    fn rocket_hurt_mobs(&mut self, hits: &[(u32, f32)], attacker: Option<Who>, at: [f64; 3]) {
-        let attack = self.attack_of(if attacker == Some(Who::Player) {
-            self.player.as_ref().map_or(0, |p| p.entity_id)
-        } else {
-            0
-        });
+    fn rocket_hurt_mobs(
+        &mut self,
+        rocket: u32,
+        hits: &[(u32, f32)],
+        attacker: Option<Who>,
+        at: [f64; 3],
+    ) {
+        let mut attack =
+            attacker.map_or_else(Default::default, |who| self.attack_of_who(Some(who)));
+        attack.projectile = Some(rocket as i32);
         for &(id, amount) in hits {
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
                 let hurt = m.damage(
