@@ -6227,6 +6227,7 @@ pub(super) mod particle_count_tests {
             value: 1,
             age: 0,
             on_ground: false,
+            support: Default::default(),
             count: 1,
             fire_ticks: 0,
             ticks: 0,

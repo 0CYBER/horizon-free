@@ -341,6 +341,7 @@ impl Game<'_> {
             owner_uuid: Some(owner_uuid),
             no_gravity: false,
             on_ground: false,
+            support: Default::default(),
             fire_ticks: 0,
             fall_distance: 0.0,
             sound_event: horizon_client::entity_nbt::TRIDENT_HIT_GROUND.to_owned(),

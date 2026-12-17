@@ -121,10 +121,23 @@ impl ItemTables<'_> {
         // The surface columns this push passes are the ones the item tick
         // reports after the move, at the same box: handed back instead of
         // scanning the same blocks again there.
-        item.push_by_bubble_column_over(self.world, self.registry, self.facts, self.collision, |pos| {
-            bubble_surfaces.push(pos);
-        });
-        let alive = item.tick_settle(self.world, self.facts, no_physics, step, self.context);
+        item.push_by_bubble_column_over(
+            self.world,
+            self.registry,
+            self.facts,
+            self.collision,
+            |pos| {
+                bubble_surfaces.push(pos);
+            },
+        );
+        let alive = item.tick_settle(
+            self.world,
+            self.facts,
+            no_physics,
+            step,
+            Some(self.blocks),
+            self.context,
+        );
         // ItemEntity.tick refreshes immersion and splashes on water entry.
         let before = item.velocity;
         let (water, _) = item.push_by_fluid(self.world, &self.motion.fluids, self.context);

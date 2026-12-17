@@ -107,6 +107,102 @@ fn cancel_skips_the_invocation() {
     assert!(gate.skipped());
 }
 
+/// `MoveDecision::Skip` is not a zero-distance landing. A saved fall can
+/// coexist with OnGround; a canceled physical move must not consume it.
+#[test]
+#[ignore = "daily"]
+fn canceled_grounded_moves_leave_the_fall_pending() {
+    use super::native_entity_refs::tests::with_game;
+    use horizon_core::position::BlockPos;
+    use horizon_gameplay::{
+        boats::Boat,
+        minecarts::{CartKind, Minecart},
+    };
+    let (heard, mods) = install(Answer::Cancel);
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.native_level_opened(crate::game::Dim::Overworld);
+            game.build_registries();
+            game.reset_entity_residency();
+            let _world = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(9, 8, 5, stone).unwrap();
+            let at = Vec3::new(8.96, 9.0, 5.5);
+            let support = Some(BlockPos::new(9, 8, 5));
+            game.summon_with_nbt(
+                "minecraft:item",
+                [at.x, at.y, at.z],
+                r#"{Item:{id:"minecraft:stone",count:1}}"#,
+            )
+            .unwrap();
+            let mut item = game.dropped[0].clone();
+            item.velocity = Vec3::new(0.1, 0.0, 0.0);
+            item.on_ground = true;
+            item.support.supporting_block = support;
+            item.fall_distance = 4.0;
+            let mut step = item.tick_move(
+                &game.world,
+                game.res.facts(),
+                game.collision,
+                false,
+                (0.0, 0.0),
+                &[],
+                None,
+                Some(game.world_movement()),
+                &game.loop_context,
+            );
+            assert_eq!(item.check_fall(&mut step, |fall, _, _| fall), None);
+            assert_eq!(
+                (
+                    item.on_ground,
+                    item.support.supporting_block,
+                    item.fall_distance
+                ),
+                (true, support, 4.0)
+            );
+
+            let mut boat = Boat::new(30, Arc::from("oak"), at, 0.0);
+            boat.on_ground = true;
+            boat.support.supporting_block = support;
+            boat.fall_distance = 4.0;
+            let boat = game.tick_boat(boat, false);
+            assert_eq!(
+                (
+                    boat.on_ground,
+                    boat.support.supporting_block,
+                    boat.fall_distance
+                ),
+                (true, support, 4.0)
+            );
+
+            let mut cart = Minecart::new(31, CartKind::Tnt, at);
+            cart.on_ground = true;
+            cart.support.supporting_block = support;
+            cart.fall_distance = 4.0;
+            game.move_cart(&mut cart, Vec3::new(0.0, -0.1, 0.0));
+            assert_eq!(
+                (
+                    cart.on_ground,
+                    cart.support.supporting_block,
+                    cart.fall_distance
+                ),
+                (true, support, 4.0)
+            );
+            assert_eq!(cart.fall_blast, None);
+            assert_eq!(heard.lock().unwrap().len(), 3);
+        });
+    });
+}
+
 /// A replacement delta is armed instead of the requested one, still through
 /// every ordinary restriction the kind's physics applies.
 #[test]

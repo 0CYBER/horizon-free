@@ -777,10 +777,10 @@ impl Game<'_> {
         ) else {
             return;
         };
-        self.set_pushed_on_ground(target, movement, moved);
         if moved.length_squared() > 0.0 {
             self.apply_push(&mut gate, target, moved);
         }
+        self.set_pushed_on_ground(target, movement, moved);
     }
 
     /// `Entity.move(mover, …)` for the local player pushed by a lid: ordinary move with
@@ -1217,7 +1217,6 @@ impl Game<'_> {
             )
             .unwrap_or(Vec3::ZERO)
         });
-        self.set_pushed_on_ground(target, limited, resolved);
 
         // shortcut: unoccupied server mobs only, expand when controller/passenger authority is bound.
         let mob = if let MoveWho::Entity(EntityHandle::Mob(i)) = target {
@@ -1246,9 +1245,11 @@ impl Game<'_> {
         {
             self.mobs[i].on_ground = limited.y < 0.0 && limited.y != resolved.y;
         }
-        let tnt_after_move =
-            tnt.is_some() && !self.options.execution_role.is_client() && self.remote.is_none();
-        if mob.is_none() && !tnt_after_move {
+        // Only a locally simulated body uses its new landing surface for
+        // restitution. Leave the client copy and occupied mob paths alone.
+        let after_move =
+            matches!(target, MoveWho::Entity(handle) if self.body_authority(handle) == Some(true));
+        if mob.is_none() && !after_move {
             self.restitute_piston(target, limited, resolved);
         }
         let moved = resolved.length_squared() > 1.0e-7
@@ -1259,10 +1260,13 @@ impl Game<'_> {
             // A move the collisions cut to nothing still ends in the check.
             self.release_after_block_move(target);
         }
+        with_piston_noclip(piston_direction, || {
+            self.set_pushed_on_ground(target, limited, resolved);
+        });
         // Restitution reads the new landing block even when the push was blocked.
         if let Some(i) = mob {
             self.restitute_mob_move(i, limited, resolved);
-        } else if tnt_after_move {
+        } else if after_move {
             self.restitute_piston(target, limited, resolved);
         }
         if let Some((i, from, ..)) = tnt {
@@ -1328,15 +1332,14 @@ impl Game<'_> {
             return;
         }
         let below = vertical && limited.y < 0.0;
+        let blocks = world_movement!(self);
         with_entity_mut!(self, handle, entity => {
-            let pos = entity.position();
-            // `getOnPosLegacy`: the block 0.2 under the feet.
-            let on = self.world.block(
-                pos.x.floor() as i32,
-                (pos.y - 0.2).floor() as i32,
-                pos.z.floor() as i32,
-            );
-            let slime = &*self.res.facts().get(on).name == "minecraft:slime_block";
+            let slime = below && {
+                let p = crate::motion::legacy_block_support_at(
+                    &self.world, blocks, entity.position(), entity.move_support(),
+                );
+                &*self.res.facts().get(self.world.block(p.x, p.y, p.z)).name == "minecraft:slime_block"
+            };
             let velocity = entity.velocity_mut();
             if collided_x {
                 velocity.x = 0.0;
@@ -1352,13 +1355,48 @@ impl Game<'_> {
         });
     }
 
+    /// `Entity.move`: which copy updates support on a horizontal push.
+    /// Boats follow their driver; living entities have separate simulation rules.
+    fn body_authority(&self, handle: EntityHandle) -> Option<bool> {
+        match handle {
+            EntityHandle::Boat(i) => Some(self.boat_can_simulate_movement(self.boats[i].id)),
+            EntityHandle::Item(_)
+            | EntityHandle::Orb(_)
+            | EntityHandle::Cart(_)
+            | EntityHandle::Projectile(_)
+            | EntityHandle::Rocket(_)
+            | EntityHandle::Tnt(_)
+            | EntityHandle::Falling(_)
+            | EntityHandle::Trident(_) => {
+                Some(!self.options.execution_role.is_client() && self.remote.is_none())
+            }
+            _ => None,
+        }
+    }
+
     /// The end of a block's `Entity.move` push: a server entity's ground flag
     /// is set after every push, a sideways one and one the collision turns
     /// away included, on ground only when the push's downward part was blocked.
     fn set_pushed_on_ground(&mut self, target: MoveWho, wanted: Vec3, moved: Vec3) {
         if let MoveWho::Entity(handle) = target {
+            // Entity.move: a non-authoritative copy updates the flag only
+            // on a vertical request, not on a horizontal or zero move.
+            if wanted.y == 0.0 && self.body_authority(handle) == Some(false) {
+                return;
+            }
             let on_ground = wanted.y < 0.0 && wanted.y != moved.y;
-            with_entity_mut!(self, handle, entity => entity.set_piston_on_ground(on_ground));
+            let mut scene = SceneCollisions {
+                world: &self.world,
+                binding: self.collision,
+                subject: match handle {
+                    EntityHandle::Tnt(i) => Some(self.tnts[i].powder_snow_subject()),
+                    _ => None,
+                },
+            };
+            with_entity_mut!(self, handle, entity => {
+                entity.set_piston_on_ground(on_ground);
+                entity.refresh_move_support(&mut scene, Some(moved));
+            });
         }
     }
 
@@ -2580,6 +2618,24 @@ mod h255_mob_piston_ground_tests {
     }
     #[test]
     #[ignore = "daily"]
+    fn a_client_zero_move_keeps_the_last_vertical_contact() {
+        with_role_game(crate::game::execution_role::ExecutionRole::Client, |game| {
+            assert!(game.run_command("setblock 10 199 4 air"));
+            assert!(game.run_command("setblock 11 199 4 blue_ice"));
+            assert!(game.run_command("summon tnt 10.96 200 4.5 {fuse:80}"));
+            let area = game.tnts[0].bounds();
+            game.lid_push(Lid::Box, area, Vec3::new(0.0, -0.1, 0.0));
+            assert!(game.run_command("setblock 10 199 4 gold_block"));
+            game.lid_push(Lid::Box, area, Vec3::ZERO);
+            let tnt = &game.tnts[0];
+            assert!(tnt.on_ground);
+            let on = game.legacy_on_pos(tnt.position, tnt.support.supporting_block);
+            assert_eq!([on.x, on.y, on.z], [11, 199, 4]);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn h255_added_tnt_authority_and_exhausted_budget() {
         use crate::game::execution_role::ExecutionRole;
         for role in [
@@ -2743,6 +2799,158 @@ mod lid_push_tests {
     use crate::game::Game;
     use horizon_client::mobs::{MobEvent, Species};
     use horizon_core::geometry::{Aabb, Vec3};
+
+    /// The fall is clipped against the blue ice before the horizontal step
+    /// puts the entire box over air. The landing surface still supplies drag.
+    #[test]
+    #[ignore = "daily"]
+    fn item_and_orb_keep_the_landing_surface_for_friction() {
+        with_game(|game| {
+            assert!(game.run_command("fill 9 199 4 10 199 4 air"));
+            assert!(game.run_command("setblock 11 199 4 blue_ice"));
+            assert!(
+                game.run_command(
+                    r#"summon item 10.96 200 4.5 {Item:{id:"minecraft:stone",count:1}}"#
+                )
+            );
+            let motion = Vec3::new(-0.75, 0.0, 0.0);
+            let mut item = game.dropped[0].clone();
+            let mut orb = horizon_client::entities::ExperienceOrb::new(1, item.position, motion, 1);
+            item.velocity = motion;
+            let step = item.tick_move(
+                &game.world,
+                game.res.facts(),
+                game.collision,
+                false,
+                (0.0, 0.0),
+                &[],
+                None,
+                None,
+                &game.loop_context,
+            );
+            item.tick_settle(
+                &game.world,
+                game.res.facts(),
+                false,
+                step,
+                Some(game.world_movement()),
+                &game.loop_context,
+            );
+            orb.tick_among(
+                &game.world,
+                game.res.facts(),
+                game.collision,
+                None,
+                false,
+                &mut || 0.0,
+                None,
+                &game.motion.fluids,
+                &game.loop_context,
+                &mut |_, _| {},
+                &[],
+            );
+            let expected = motion.x * f64::from(0.98_f32 * 0.989_f32);
+            assert_eq!(item.velocity.x, expected);
+            assert_eq!(orb.velocity.x, expected);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn pushed_bodies_keep_the_landing_block_until_the_next_move() {
+        use crate::game::entity::{Entity as _, with_entity};
+        with_game(|game| {
+            assert!(game.run_command("fill 9 199 4 10 199 22 air"));
+            assert!(game.run_command("fill 11 199 4 11 199 22 blue_ice"));
+            let kinds = [
+                "item",
+                "experience_orb",
+                "oak_boat",
+                "minecart",
+                "arrow",
+                "firework_rocket",
+                "tnt",
+                "falling_block",
+                "trident",
+            ];
+            for (i, kind) in kinds.iter().enumerate() {
+                let z = 4.5 + 2.0 * i as f64;
+                let at = [10.96, 200.0, z];
+                match *kind {
+                    "trident" => {
+                        let id = game.take_entity_id();
+                        game.tridents.push(crate::game::trident::ThrownTrident::remote(
+                            id, Vec3::new(at[0], at[1], z), 10.0, 0.0,
+                        ));
+                    }
+                    "falling_block" => assert!(game.run_command(&format!(
+                        r#"summon falling_block 10.96 200 {z} {{BlockState:"minecraft:gravel",Time:1}}"#
+                    ))),
+                    "experience_orb" => assert!(game.run_command(&format!("summon experience_orb 10.96 200 {z}"))),
+                    _ => {
+                        let data = if *kind == "item" {
+                            r#"{Item:{id:"minecraft:stone",count:1}}"#
+                        } else {
+                            "{}"
+                        };
+                        game.summon_with_nbt(&format!("minecraft:{kind}"), at, data).unwrap();
+                    }
+                }
+            }
+            // The body centres are in column 10, but only the edge of the
+            // box in column 11 is supported. Exercise the public ground reads.
+            let mut output = std::env::var_os("HORIZON_BODY_SUPPORT_OUTPUT")
+                .map(|path| std::fs::File::create(path).unwrap());
+            let mut check = |game: &Game<'_>, stage: &str, grounded, x, y| {
+                let mut samples = [None; 9];
+                for handle in game.entity_handles() {
+                    let (id, p) = with_entity!(game, handle, e => (e.id(), e.position()));
+                    let i = ((p.z - 4.5) / 2.0) as usize;
+                    let name = kinds[i];
+                    let e = game.entity(id).unwrap();
+                    let on = [x, y, p.z.floor() as i32];
+                    let ground = game.entity_on_ground(e).unwrap();
+                    let block = game.entity_on_block(e).unwrap();
+                    assert_eq!(ground, grounded, "{stage}: {name}");
+                    assert_eq!(block, on, "{stage}: {name}");
+                    samples[i] = Some((ground, block));
+                }
+                for sample in samples {
+                    let (ground, [x, y, z]) = sample.expect("body present");
+                    if let Some(file) = output.as_mut() {
+                        use std::io::Write;
+                        writeln!(file, "{stage} {ground} {x} {y} {z}").unwrap();
+                    }
+                }
+            };
+            let swept = area(9.0, 4.0, 12.0, 22.0);
+            game.lid_push(Lid::Box, swept, Vec3::new(0.0, -0.1, 0.0));
+            check(game, "land", true, 11, 199);
+            // Three ItemEntity.tick rounds skip move. A fresh lookup would
+            // prefer the new gold immediately; the other bodies stay idle.
+            assert!(game.run_command("fill 10 199 4 10 199 22 gold_block"));
+            game.ticked_entities_through = game.next_entity;
+            let item = game.dropped.iter_mut().next().unwrap();
+            item.ticks = 4 - item.id % 4;
+            item.velocity = Vec3::ZERO;
+            for _ in 0..3 {
+                game.tick_items();
+                check(game, "idle", true, 11, 199);
+            }
+            game.tick_items();
+            let item = game.entity(game.dropped[0].id).unwrap();
+            assert_eq!(game.entity_on_block(item), Some([10, 199, 4]));
+            // An actual zero move on the authoritative side clears support.
+            game.lid_push(Lid::Box, swept, Vec3::ZERO);
+            check(game, "zero", false, 10, 199);
+            assert!(game.run_command("fill 10 199 4 10 199 22 air"));
+            // The end footprint is over air. The fall was still stopped by ice.
+            game.lid_push(Lid::Box, swept, Vec3::new(-0.75, -0.1, 0.0));
+            check(game, "edge", true, 11, 199);
+            game.lid_push(Lid::Box, swept, Vec3::new(0.0, 0.25, 0.0));
+            check(game, "up", false, 10, 200);
+        });
+    }
 
     /// A shulker standing out of the way, whose lid pushes in the tests.
     fn shulker(game: &mut Game<'_>) -> u32 {

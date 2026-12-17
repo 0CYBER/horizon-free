@@ -404,9 +404,9 @@ impl Game<'_> {
         let [yaw, pitch] = self.entity_rotation(entity)?;
         Some(turned_view_vector(yaw, pitch, -90.0))
     }
-    /// `Entity.mainSupportingBlockPos` of an entity on the ground: a player's own retained
-    /// support (never rescanning collisions), or the one `Entity.checkSupportingBlock` finds
-    /// under the box of any other standing entity.
+    /// `Entity.mainSupportingBlockPos` of an entity on the ground: a player's, guest's, or
+    /// nonliving body's retained support (never rescanning collisions), or the one
+    /// `Entity.checkSupportingBlock` finds under the box of a standing mob or armor stand.
     fn native_supporting_block(&self, entity: EntityRef, t: Target) -> Option<BlockPos> {
         if t == Target::Player
             && let Some(player) = &self.player
@@ -419,11 +419,11 @@ impl Game<'_> {
         if !self.entity_on_ground(entity)? {
             return None;
         }
-        let (position, bounds) = with_entity!(
-            self,
-            self.native_walk_entity(entity.id())?,
-            e => (e.position(), e.bounds())
-        );
+        let handle = self.native_walk_entity(entity.id())?;
+        if !matches!(handle, EntityHandle::Mob(_) | EntityHandle::ArmorStand(_)) {
+            return with_entity!(self, handle, e => e.move_support());
+        }
+        let (position, bounds) = with_entity!(self, handle, e => (e.position(), e.bounds()));
         self.supporting_block(position, bounds)
     }
     /// The block the entity stands on (`Entity.getOnPos`). API 379.

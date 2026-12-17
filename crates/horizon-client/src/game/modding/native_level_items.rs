@@ -355,6 +355,7 @@ mod tests {
                         value,
                         age: 0,
                         on_ground: true,
+                        support: Default::default(),
                         count: 1,
                         fire_ticks: 0,
                         ticks,

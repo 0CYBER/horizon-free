@@ -52,6 +52,7 @@ fn make_item(id: u32, kind: &str, count: u32, at: Vec3, age: i32, pickup_delay: 
         previous: at,
         velocity: Vec3::ZERO,
         on_ground: true,
+        support: Default::default(),
         vertical_collision: false,
         horizontal_collision: false,
         age,

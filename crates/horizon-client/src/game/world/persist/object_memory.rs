@@ -299,6 +299,7 @@ impl Game<'_> {
                 drop_item,
                 fall_distance,
                 on_ground: entity_nbt::flag(&tag, "OnGround"),
+                support: Default::default(),
                 stuck: Vec3::ZERO,
                 damage: horizon_client::falling_block::Damage::from_nbt(
                     &tag,
@@ -408,6 +409,7 @@ impl Game<'_> {
                 velocity: entity_nbt::motion(&tag),
                 fuse,
                 on_ground: entity_nbt::flag(&tag, "OnGround"),
+                support: Default::default(),
                 fall_distance: horizon_client::save::float(tag.get("fall_distance")).unwrap_or(0.0),
                 stuck: Vec3::ZERO,
                 in_water: false,

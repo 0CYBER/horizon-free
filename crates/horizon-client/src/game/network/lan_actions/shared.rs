@@ -2942,6 +2942,7 @@ mod pickup_xp_tests {
                 value: 7,
                 age: 0,
                 on_ground: true,
+                support: Default::default(),
                 count: 1,
                 fire_ticks: 0,
                 ticks: 0,

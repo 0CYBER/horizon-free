@@ -515,14 +515,16 @@ impl Game<'_> {
             movement,
         );
         let movement = gate.delta();
-        if let Ok(moved) = horizon_client::move_gate::entities_resolve(
-            &mut gate,
-            &mut scene,
-            b.bounds(),
-            movement,
-            0.0,
-            b.on_ground,
-        ) {
+        if !gate.skipped()
+            && let Ok(moved) = horizon_client::move_gate::entities_resolve(
+                &mut gate,
+                &mut scene,
+                b.bounds(),
+                movement,
+                0.0,
+                b.on_ground,
+            )
+        {
             // A step the collisions cut to under sqrt(1e-7) is dropped; the rest of the
             // move's effects still run.
             if horizon_client::entities::move_applies(movement, moved) {
@@ -531,6 +533,15 @@ impl Game<'_> {
             }
             let vertical_collision = moved.y != movement.y;
             b.on_ground = movement.y < 0.0 && vertical_collision;
+            horizon_client::entities::check_body_support(
+                &mut scene.blocks,
+                b.position,
+                b.bounds(),
+                b.on_ground,
+                Some(moved),
+                None,
+                &mut b.support,
+            );
             // checkFallDamage saves lastYd before the collisions below zero it.
             b.last_yd = b.velocity.y;
             b.fall_distance = self.boat_fall(&b, moved.y);
@@ -553,7 +564,7 @@ impl Game<'_> {
             self.world_movement(),
             &self.loop_context,
             b.position,
-            None,
+            b.support.supporting_block,
         );
         b.velocity = horizon_world::entity_move::scale_by_block_speed(b.velocity, factor);
         Self::tick_boat_paddles(&mut b, &mut self.audio, self.remote.is_none());
@@ -779,11 +790,11 @@ impl Game<'_> {
     /// `Entity.canSimulateMovement`: for a boat (`AUTHORITATIVE_SIDE`) a
     /// server leaves the boat its player drives to that player's client, and a
     /// client moves only the boat its player drives.
-    fn boat_can_simulate_movement(&self, id: u32) -> bool {
+    pub(super) fn boat_can_simulate_movement(&self, id: u32) -> bool {
         if self.remote.is_some() {
             self.controls_boat(id)
         } else {
-            !self.guest_vehicles().contains(&id)
+            !self.guest_rides(id)
         }
     }
     /// `AbstractBoat.tick`: `status = getStatus()` for a boat this window

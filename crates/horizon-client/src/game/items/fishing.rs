@@ -2792,6 +2792,7 @@ mod tests {
             previous: Vec3::ZERO,
             velocity: Vec3::new(0.2, 0.0, -0.1),
             on_ground: true,
+            support: Default::default(),
             vertical_collision: false,
             horizontal_collision: false,
             age: 0,

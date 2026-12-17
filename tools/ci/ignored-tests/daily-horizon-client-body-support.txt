@@ -1,0 +1,6 @@
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_client_zero_move_keeps_the_last_vertical_contact lib daily resources
+horizon-client game::piston_push::lid_push_tests::item_and_orb_keep_the_landing_surface_for_friction lib daily resources
+horizon-client game::piston_push::lid_push_tests::pushed_bodies_keep_the_landing_block_until_the_next_move lib daily resources
+horizon-client game::native_entity_move_tests::canceled_grounded_moves_leave_the_fall_pending lib daily resources
+horizon-client-lib entities::slime_bounce_tests::a_wall_removed_from_the_tag_no_longer_pins_the_step_height lib daily resources
+horizon-client game::lan_vehicles::controller_tests::a_guest_boat_stepping_off_a_ledge_retains_the_ledge_as_support lib daily resources

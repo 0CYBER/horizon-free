@@ -48,6 +48,7 @@ pub struct Rocket {
     /// `Entity.onGround`: whether its last move was stopped going down (or
     /// the one it was loaded with, until it moves).
     pub on_ground: bool,
+    pub support: horizon_world::ground_support::GroundState,
     /// `Entity.horizontalCollision`: whether the last move was stopped on X
     /// or Z. `FireworkRocketEntity.tick` uses it to drop horizontal thrust.
     pub horizontal_collision: bool,
@@ -99,6 +100,7 @@ impl Rocket {
             item,
             random: horizon_client::projectiles::unique_random(position),
             on_ground: false,
+            support: Default::default(),
             horizontal_collision: false,
             // The server posts the shot.
             has_been_shot: true,
@@ -177,6 +179,7 @@ impl Rocket {
             item,
             random: horizon_client::projectiles::unique_random(r.position),
             on_ground: r.on_ground,
+            support: Default::default(),
             horizontal_collision: false,
             has_been_shot: r.has_been_shot,
             can_break: r.can_break,
@@ -209,6 +212,9 @@ impl Rocket {
         self.angled = loaded.angled;
         self.left_owner = loaded.left_owner;
         self.on_ground = loaded.on_ground;
+        if !self.on_ground {
+            self.support = Default::default();
+        }
         self.fall_distance = loaded.fall_distance;
     }
     /// One tick of a server's client: the rocket flies on by itself between
@@ -329,6 +335,9 @@ impl Rocket {
             horizon_world::entity_move::MoverType::SelfMovement,
             wanted,
         );
+        if gate.skipped() {
+            return None;
+        }
         let wanted = gate.delta();
         let Ok(moved) =
             horizon_client::move_gate::scene_resolve(&mut gate, scene, bounds, wanted, 0.0, false)
@@ -336,14 +345,25 @@ impl Rocket {
             return None;
         };
         let horizontal = (moved.x - wanted.x).abs() > 1e-7 || (moved.z - wanted.z).abs() > 1e-7;
-        // Entity.move: on the ground when a move down was stopped.
-        self.on_ground = wanted.y < 0.0 && moved.y != wanted.y;
         self.horizontal_collision = horizontal;
         self.position = Vec3::new(
             self.position.x + moved.x,
             self.position.y + moved.y,
             self.position.z + moved.z,
         );
+        if wanted.y != 0.0 || context.side() == horizon_world::native_load_context::LoopSide::Server
+        {
+            self.on_ground = wanted.y < 0.0 && moved.y != wanted.y;
+            horizon_client::entities::check_body_support(
+                scene,
+                self.position,
+                self.bounds(),
+                self.on_ground,
+                Some(moved),
+                None,
+                &mut self.support,
+            );
+        }
         // setDeltaMovement(movement2): the motion before the move's scaling.
         self.velocity = if horizontal {
             Vec3::new(self.velocity.x, motion.y, self.velocity.z)

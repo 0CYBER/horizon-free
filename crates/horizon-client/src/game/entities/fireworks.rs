@@ -96,9 +96,15 @@ impl Game<'_> {
         if r.on_ground {
             if r.fall_distance > 0.0 {
                 // Block.fallOn, then HIT_GROUND.
-                self.non_living_fall_on(r.id, r.position, r.bounds(), r.fall_distance);
+                self.non_living_fall_on(
+                    r.id,
+                    r.position,
+                    r.bounds(),
+                    r.support.supporting_block,
+                    r.fall_distance,
+                );
                 let p = r.position;
-                let state = self.landing_state(p, r.bounds());
+                let state = self.landing_state(p, r.support.supporting_block);
                 let at = [p.x, p.y, p.z];
                 self.projectile_own_event(
                     "minecraft:hit_ground",
@@ -186,6 +192,7 @@ impl Game<'_> {
             item: stack.clone(),
             random: horizon_core::random::EntityRandom::own(own.clone()),
             on_ground: false,
+            support: Default::default(),
             horizontal_collision: false,
             has_been_shot: false,
             can_break: None,

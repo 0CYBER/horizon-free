@@ -48,6 +48,7 @@ pub struct ThrownTrident {
     pub no_gravity: bool,
     /// `Entity.onGround`: moved by `setPos`, it keeps the one it was loaded with.
     pub on_ground: bool,
+    pub support: horizon_world::ground_support::GroundState,
     /// `Entity.remainingFireTicks`; on clients, the synchronized on-fire flag.
     pub fire_ticks: i32,
     pub random: EntityRandom,
@@ -124,6 +125,9 @@ impl ThrownTrident {
         self.guest = None;
         self.no_gravity = n.no_gravity;
         self.on_ground = n.on_ground;
+        if !self.on_ground {
+            self.support = Default::default();
+        }
         self.fire_ticks = n.fire_ticks;
         self.fall_distance = n.fall_distance;
         self.sound_event = n.sound_event;
@@ -203,6 +207,7 @@ impl ThrownTrident {
             owner_uuid: None,
             no_gravity: false,
             on_ground: false,
+            support: Default::default(),
             fire_ticks: 0,
             fall_distance: 0.0,
             sound_event: horizon_client::entity_nbt::TRIDENT_HIT_GROUND.to_owned(),

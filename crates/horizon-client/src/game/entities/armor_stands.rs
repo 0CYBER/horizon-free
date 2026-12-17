@@ -1676,7 +1676,7 @@ impl Game<'_> {
         if landed {
             let stand = &self.armor_stands[i];
             let (position, bounds) = (stand.position, stand.bounds());
-            self.post_landing_event(position, bounds, true);
+            self.post_landing_event(position, Some(self.landing_pos(position, bounds)), true);
         }
         self.armor_stands[i].apply_honey_slide(&self.world, self.res.facts());
         self.armor_stands[i].stick_in_blocks(&self.world, self.res.facts());

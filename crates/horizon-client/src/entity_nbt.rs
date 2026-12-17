@@ -3202,6 +3202,7 @@ pub fn item_entity_from_nbt(tag: &Tag, id: u32, bob_offset: f32) -> Option<ItemE
         previous: position,
         velocity: motion(tag),
         on_ground: flag(tag, "OnGround"),
+        support: Default::default(),
         vertical_collision: false,
         horizontal_collision: false,
         // Entity.load: getDoubleOr, any number widened.
@@ -3318,6 +3319,7 @@ pub fn orbs_from_nbt(tag: &Tag) -> Vec<ExperienceOrb> {
         value: tag.get("Value").and_then(int_value).unwrap_or(0) as i16 as i32,
         age: tag.get("Age").and_then(int_value).unwrap_or(0) as i16 as i32,
         on_ground: flag(tag, "OnGround"),
+        support: Default::default(),
         count,
         ticks: 0,
         health: number(tag.get("Health")).unwrap_or(5) as i32,

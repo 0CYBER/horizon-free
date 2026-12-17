@@ -22,6 +22,7 @@ fn orb(id: u32, x: f64, value: i32, count: u32) -> ExperienceOrb {
         value,
         age: 0,
         on_ground: true,
+        support: Default::default(),
         count,
         fire_ticks: 0,
         ticks: 0,

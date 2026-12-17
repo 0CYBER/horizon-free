@@ -1271,6 +1271,7 @@ mod tests {
                 value: 7,
                 age: 600,
                 on_ground: true,
+                support: Default::default(),
                 count: 1,
                 fire_ticks: 0,
                 ticks: 21,
@@ -1370,6 +1371,7 @@ mod tests {
                 value: 1,
                 age: 0,
                 on_ground: false,
+                support: Default::default(),
                 count: 1,
                 fire_ticks: 0,
                 ticks: 0,
@@ -1431,6 +1433,7 @@ mod tests {
             let falling = game.next_entity;
             game.falling.push(FallingBlock {
                 on_ground: false,
+                support: Default::default(),
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),
@@ -1611,6 +1614,7 @@ mod tests {
             let id = game.next_entity;
             game.falling.push(FallingBlock {
                 on_ground: false,
+                support: Default::default(),
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),
@@ -2071,6 +2075,7 @@ mod detonate_tests {
                 velocity: Vec3::ZERO,
                 fuse: 80,
                 on_ground: false,
+                support: Default::default(),
                 in_water: false,
                 stuck: Vec3::ZERO,
                 fall_distance: 0.0,
@@ -2123,6 +2128,7 @@ mod fuse_tests {
                 velocity: Vec3::ZERO,
                 fuse: 80,
                 on_ground: false,
+                support: Default::default(),
                 in_water: false,
                 stuck: Vec3::ZERO,
                 fall_distance: 0.0,

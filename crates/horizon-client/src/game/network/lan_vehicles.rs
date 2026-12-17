@@ -834,6 +834,19 @@ impl Game<'_> {
             b.previous_pitch = b.pitch;
             b.yaw = p.yaw;
             b.on_ground = p.on_ground;
+            horizon_client::entities::check_body_support(
+                &mut SceneCollisions {
+                    world: &self.world,
+                    binding: self.collision,
+                    subject: None,
+                },
+                b.position,
+                b.bounds(),
+                b.on_ground,
+                Some(target.subtract(old)),
+                None,
+                &mut b.support,
+            );
         });
         self.record_boat_end_portal_contact(id, old, reached, target, moved_box);
         // handleMoveVehicle's `vehicle.move` counts the fall
@@ -2742,6 +2755,126 @@ mod controller_tests {
         assert_eq!(
             game.mobs[gi].ai.home, None,
             "the home is cleared when the last rider leaves"
+        );
+    }
+
+    /// `ServerGamePacketListenerImpl.handleMoveVehicle` passes
+    /// `clientDeltaMovement` (`target - old`) to `setOnGroundWithMovement`:
+    /// a guest-driven boat stepping off a blue-ice ledge onto air with
+    /// `on_ground = true` retries its pre-move horizontal footprint and
+    /// retains the ledge as its supporting block even though the server
+    /// zeroes `b.velocity`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_guest_boat_stepping_off_a_ledge_retains_the_ledge_as_support() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let settings = Settings::default();
+        let loaded = load_resources(
+            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+            Vec::new(),
+            None,
+            &root,
+            &settings,
+            std::time::Instant::now(),
+            false,
+            crate::game::execution_role::ExecutionRole::IntegratedServer,
+            &Progress::new(),
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.clone();
+        options.game_dir = Some(
+            std::env::temp_dir().join(format!("horizon-boat-ledge-unit-{}", std::process::id())),
+        );
+        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+        let mut game = Game::new(
+            &loaded.resources,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                root.clone(),
+            )),
+            None,
+        )
+        .unwrap();
+        game.build_registries();
+        let blue_ice = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:blue_ice")
+            .unwrap();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+        game.world.set(4, 199, 4, blue_ice).unwrap();
+        let start = Vec3::new(4.5, 200.0, 4.5);
+        let boat_id = 7;
+        game.boats.push(crate::game::boats::Boat::new(
+            boat_id,
+            "oak".into(),
+            start,
+            0.0,
+        ));
+        game.lan_host(
+            super::super::lan::LanSettings {
+                port: 0,
+                guest_commands: true,
+                force_game_mode: false,
+            },
+            NetConfig {
+                announce: false,
+                ..NetConfig::loopback(0, "boat-ledge-test".into(), 2)
+            },
+            HubConfig {
+                default_game_mode: 0,
+                guest_commands: true,
+                force_game_mode: false,
+                hardcore: false,
+                view_distance: 2,
+                simulation_distance: 2,
+                dimension: "minecraft:overworld".into(),
+                allow_flight: false,
+                seed: 0,
+                max_players: 2,
+                integrated: false,
+                levels: Default::default(),
+                level_seeds: Default::default(),
+            },
+        )
+        .unwrap();
+        let mut host = game.lan.take().unwrap();
+        let mut driver = guest(2, 21);
+        driver.vehicle = Some(boat_id);
+        driver.vehicle_order = 1;
+        driver.vehicle_good = Some([start.x, start.y, start.z]);
+        host.hub.guests.push(driver);
+        game.lan = Some(host);
+
+        // Boat width is 1.375 (half-width 0.6875): at x = 5.8 its final
+        // footprint [5.1125, 6.4875] is entirely over air, while the pre-move
+        // footprint [3.8125, 5.1875] covers (4, 199, 4).
+        game.guest_move_vehicle(
+            2,
+            &play::MoveVehicleRequest {
+                position: [5.8, start.y, start.z],
+                yaw: 0.0,
+                pitch: 0.0,
+                on_ground: true,
+            },
+        );
+        assert!(
+            (game.boats[0].position.x - 5.8).abs() < 1.0e-9,
+            "the driver's step off the ledge is accepted: {:?}",
+            game.boats[0].position
+        );
+        assert_eq!(
+            game.boats[0].support.supporting_block,
+            Some(horizon_core::position::BlockPos::new(4, 199, 4)),
+            "the pre-move horizontal retry must retain the blue-ice ledge"
         );
     }
 }

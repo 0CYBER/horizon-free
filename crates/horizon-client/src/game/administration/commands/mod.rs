@@ -1587,7 +1587,11 @@ impl Game<'_> {
             }
             target_entity_mut!(g, t, e => {
                 e.velocity_mut().y = 0.0;
-                e.set_on_ground(true);
+                e.set_ground_with_support(&mut horizon_client::collisions::SceneCollisions {
+                    world: &g.world,
+                    binding: g.collision,
+                    subject: None,
+                }, true);
             });
             // `Entity.setOnGround` runs `checkSupportingBlock(onGround, null)`
             // before it returns, so a mob's supporting block is settled at its

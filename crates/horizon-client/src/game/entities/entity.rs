@@ -239,8 +239,18 @@ pub(super) trait Entity: EntityRules {
         }
     }
     /// `Entity.isSupportedBy`.
-    fn is_supported_by(&self, _pos: BlockPos) -> bool {
-        false
+    fn is_supported_by(&self, pos: BlockPos) -> bool {
+        self.move_support() == Some(pos)
+    }
+    /// `Entity.mainSupportingBlockPos` for bodies with nonliving movement.
+    fn move_support(&self) -> Option<BlockPos> {
+        None
+    }
+    fn refresh_move_support(
+        &mut self,
+        _scene: &mut horizon_client::collisions::SceneCollisions,
+        _movement: Option<Vec3>,
+    ) {
     }
     /// `Entity.getEyeY`, where `updateFluidHeightAndDoFluidPushing` reads the
     /// eye's fluid; the top of the box unless a kind sets it.
@@ -381,6 +391,15 @@ pub(super) trait Entity: EntityRules {
     /// `Entity.setOnGround` from outside the entity's own move (`/tp`'s
     /// `TeleportCommand.performTeleport`); kinds that keep no ground flag ignore it.
     fn set_on_ground(&mut self, _on_ground: bool) {}
+    /// `Entity.setOnGround` does not supply a movement for a horizontal retry.
+    fn set_ground_with_support(
+        &mut self,
+        scene: &mut horizon_client::collisions::SceneCollisions,
+        on_ground: bool,
+    ) {
+        self.set_on_ground(on_ground);
+        self.refresh_move_support(scene, None);
+    }
     /// `PistonMovingBlockEntity.causeBounce`: a slime block sets the velocity
     /// along the movement axis.
     fn piston_slime_bounce(&mut self, movement: Direction) {
@@ -2179,7 +2198,42 @@ impl Entity for Mob {
     }
 }
 
+/// `Entity.setOnGroundWithMovement` also applies to an external shove, even
+/// for flyers whose own tick uses setPos. This is independent of arrow embedding.
+macro_rules! nonliving_ground {
+    () => {
+        fn on_ground(&self) -> bool {
+            self.on_ground
+        }
+        fn set_on_ground(&mut self, on_ground: bool) {
+            self.on_ground = on_ground;
+        }
+        fn set_piston_on_ground(&mut self, on_ground: bool) {
+            self.on_ground = on_ground;
+        }
+        fn move_support(&self) -> Option<BlockPos> {
+            self.support.supporting_block
+        }
+        fn refresh_move_support(
+            &mut self,
+            scene: &mut horizon_client::collisions::SceneCollisions,
+            movement: Option<Vec3>,
+        ) {
+            horizon_client::entities::check_body_support(
+                scene,
+                self.position,
+                Entity::bounds(self),
+                self.on_ground,
+                movement,
+                None,
+                &mut self.support,
+            );
+        }
+    };
+}
+
 impl Entity for ItemEntity {
+    nonliving_ground!();
     fn set_position(&mut self, position: Vec3) {
         ItemEntity::set_position(self, position);
     }
@@ -2194,9 +2248,6 @@ impl Entity for ItemEntity {
         ItemEntity::set_position(self, self.position.add_vector(movement));
     }
 
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn rotation(&self) -> [f32; 2] {
         self.rotation
     }
@@ -2260,18 +2311,13 @@ impl Entity for ItemEntity {
     fn bounds(&self) -> Aabb {
         ItemEntity::bounds(self)
     }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn piston_slime_bounce(&mut self, movement: Direction) {
         ItemEntity::piston_slime_bounce(self, movement);
     }
 }
 
 impl Entity for ExperienceOrb {
+    nonliving_ground!();
     fn set_position(&mut self, position: Vec3) {
         ExperienceOrb::set_position(self, position);
     }
@@ -2286,9 +2332,6 @@ impl Entity for ExperienceOrb {
         self.set_position(self.position.add_vector(movement));
     }
 
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn rotation(&self) -> [f32; 2] {
         self.rotation
     }
@@ -2342,19 +2385,15 @@ impl Entity for ExperienceOrb {
     fn bounds(&self) -> Aabb {
         ExperienceOrb::bounds(self)
     }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn piston_slime_bounce(&mut self, movement: Direction) {
         self.velocity = piston_push::bounce_velocity(movement, self.velocity);
         self.on_ground = false;
+        self.support = Default::default();
     }
 }
 
 impl Entity for Boat {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -2366,12 +2405,6 @@ impl Entity for Boat {
         *position = position.add_vector(movement);
     }
 
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn rotation(&self) -> [f32; 2] {
         [self.yaw, self.pitch]
     }
@@ -2447,12 +2480,10 @@ impl Entity for Boat {
     fn bounds(&self) -> Aabb {
         Boat::bounds(self)
     }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
 }
 
 impl Entity for Minecart {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -2464,12 +2495,6 @@ impl Entity for Minecart {
         *position = position.add_vector(movement);
     }
 
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn rotation(&self) -> [f32; 2] {
         [self.yaw, self.pitch]
     }
@@ -2534,9 +2559,6 @@ impl Entity for Minecart {
     }
     fn bounds(&self) -> Aabb {
         Minecart::bounds(self)
-    }
-    fn on_ground(&self) -> bool {
-        self.on_ground
     }
     /// `tick_blocks` sweeps minecarts along with the players.
     fn sweeps_blocks_inside(&self) -> bool {
@@ -2706,6 +2728,7 @@ impl Entity for ArmorStand {
 }
 
 impl Entity for PrimedTnt {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -2717,9 +2740,6 @@ impl Entity for PrimedTnt {
         *position = position.add_vector(movement);
     }
 
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn rotation(&self) -> [f32; 2] {
         self.rotation
     }
@@ -2783,21 +2803,17 @@ impl Entity for PrimedTnt {
     fn bounds(&self) -> Aabb {
         PrimedTnt::bounds(self)
     }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
     fn piston_slime_bounce(&mut self, movement: Direction) {
         self.velocity = piston_push::bounce_velocity(movement, self.velocity);
         // Leave the ground so the next tick does not apply the on-ground
         // Y * -0.5 friction that cancels the launch.
         self.on_ground = false;
+        self.support = Default::default();
     }
 }
 
 impl Entity for FallingBlock {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -2816,16 +2832,6 @@ impl Entity for FallingBlock {
         let yaw = if yaw.is_finite() { yaw } else { previous[0] };
         let pitch = if pitch.is_nan() { previous[1] } else { pitch };
         self.rotation = [yaw, pitch.clamp(-90.0, 90.0)];
-    }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    /// `Entity.move(MoverType.PISTON)` ends in `setOnGroundWithMovement`.
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
     }
     fn ticks_after_projectiles(&self) -> bool {
         true
@@ -2874,6 +2880,7 @@ impl Entity for FallingBlock {
 }
 
 impl Entity for Projectile {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
         if let Some(arrow) = self.arrow.as_deref_mut() {
@@ -2898,16 +2905,6 @@ impl Entity for Projectile {
         self.pitch = pitch.clamp(-90.0, 90.0);
         self.previous_yaw = self.yaw;
         self.previous_pitch = self.pitch;
-    }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    /// `Entity.move(MoverType.PISTON)` ends in `setOnGroundWithMovement`.
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
     }
     fn native_type(&self) -> Cow<'static, str> {
         self.entity_type().into()
@@ -3053,6 +3050,7 @@ impl Entity for Projectile {
 }
 
 impl Entity for Rocket {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -3071,16 +3069,6 @@ impl Entity for Rocket {
         let yaw = if yaw.is_finite() { yaw } else { previous[0] };
         let pitch = if pitch.is_nan() { previous[1] } else { pitch };
         self.rotation = [yaw, pitch.clamp(-90.0, 90.0)];
-    }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    /// `Entity.move(MoverType.PISTON)` ends in `setOnGroundWithMovement`.
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
     }
     fn native_type(&self) -> Cow<'static, str> {
         "minecraft:firework_rocket".into()
@@ -3143,6 +3131,7 @@ impl Entity for Rocket {
 }
 
 impl Entity for ThrownTrident {
+    nonliving_ground!();
     fn reset_fall_distance(&mut self) {
         self.fall_distance = 0.0;
     }
@@ -3158,16 +3147,6 @@ impl Entity for ThrownTrident {
         let pitch = if pitch.is_nan() { previous[1] } else { pitch };
         self.yaw = yaw;
         self.pitch = pitch.clamp(-90.0, 90.0);
-    }
-    fn on_ground(&self) -> bool {
-        self.on_ground
-    }
-    /// `Entity.move(MoverType.PISTON)` ends in `setOnGroundWithMovement`.
-    fn set_piston_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
-    }
-    fn set_on_ground(&mut self, on_ground: bool) {
-        self.on_ground = on_ground;
     }
     fn native_type(&self) -> Cow<'static, str> {
         "minecraft:trident".into()
@@ -3611,6 +3590,7 @@ mod set_rotation_tests {
             value: 1,
             age: 0,
             on_ground: false,
+            support: Default::default(),
             count: 1,
             ticks: 0,
             health: 5,

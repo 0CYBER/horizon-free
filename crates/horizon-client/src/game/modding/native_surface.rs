@@ -93,6 +93,7 @@ mod tests {
             previous: at,
             velocity: Vec3::new(0.2, -0.04, 0.0),
             on_ground: true,
+            support: Default::default(),
             fall_distance: 0.0,
             age: 0,
             pickup_delay: 0,
@@ -126,6 +127,7 @@ mod tests {
             game.res.facts(),
             false,
             step,
+            Some(game.world_movement()),
             &game.loop_context
         ));
         let mut orb = ExperienceOrb::new(9, at, Vec3::new(0.2, 0.0, 0.0), 1);

@@ -3766,11 +3766,28 @@ pub fn block_jump_factor_at(
     )
 }
 /// `Entity.getOnPosLegacy` with the world's bound fence and wall tags.
-pub(crate) fn legacy_block_support_at(
+pub fn legacy_block_support_at(
     world: &World,
     properties: &BoundMovementProperties,
     position: Vec3,
     supporting_block: Option<BlockPos>,
+) -> BlockPos {
+    block_support_at(
+        world,
+        properties,
+        position,
+        supporting_block,
+        movement_support::LEGACY_SUPPORT_OFFSET,
+    )
+}
+
+/// `Entity.getOnPos(float)` with the movement table bound to this level.
+pub fn block_support_at(
+    world: &World,
+    properties: &BoundMovementProperties,
+    position: Vec3,
+    supporting_block: Option<BlockPos>,
+    offset: f32,
 ) -> BlockPos {
     movement_support::support_position(
         &mut RegistryMovementWorld {
@@ -3780,12 +3797,12 @@ pub(crate) fn legacy_block_support_at(
         },
         position,
         supporting_block,
-        movement_support::LEGACY_SUPPORT_OFFSET,
+        offset,
     )
     .unwrap_or_else(|_| {
         BlockPos::new(
             position.x.floor() as i32,
-            (position.y - f64::from(movement_support::LEGACY_SUPPORT_OFFSET)).floor() as i32,
+            (position.y - f64::from(offset)).floor() as i32,
             position.z.floor() as i32,
         )
     })

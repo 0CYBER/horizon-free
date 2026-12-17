@@ -23,6 +23,7 @@ impl ItemEntity {
             previous: position,
             velocity,
             on_ground: false,
+            support: Default::default(),
             vertical_collision: false,
             horizontal_collision: false,
             fall_distance: 0.0,

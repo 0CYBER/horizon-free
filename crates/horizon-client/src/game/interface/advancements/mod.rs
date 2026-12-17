@@ -1107,6 +1107,7 @@ impl Game<'_> {
             kind: b.entity_type(),
             position: [b.position.x, b.position.y, b.position.z],
             on_ground: b.on_ground,
+            supporting_block: b.support.supporting_block.map(|p| [p.x, p.y, p.z]),
             passengers: self
                 .mobs
                 .iter()
@@ -1129,6 +1130,7 @@ impl Game<'_> {
             kind: "minecraft:item".into(),
             position: [e.position.x, e.position.y, e.position.z],
             on_ground: e.on_ground,
+            supporting_block: e.support.supporting_block.map(|p| [p.x, p.y, p.z]),
             on_fire: e.fire_ticks > 0,
             in_water: e.was_touching_water,
             tick_count: Some(e.ticks as i32),

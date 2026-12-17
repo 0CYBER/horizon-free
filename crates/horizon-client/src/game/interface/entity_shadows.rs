@@ -103,6 +103,7 @@ mod tests {
                 velocity: Vec3::ZERO,
                 fuse: 400,
                 on_ground: true,
+                support: Default::default(),
                 fall_distance: 0.0,
                 stuck: Vec3::ZERO,
                 in_water: false,
@@ -123,6 +124,7 @@ mod tests {
                 .unwrap();
             game.falling.push(crate::game::FallingBlock {
                 on_ground: false,
+                support: Default::default(),
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
                 join: Default::default(),

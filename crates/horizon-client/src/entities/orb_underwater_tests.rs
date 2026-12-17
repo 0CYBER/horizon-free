@@ -48,6 +48,7 @@ fn matches_the_executed_java_private_method() {
                 value: 1,
                 age: 0,
                 on_ground: false,
+                support: Default::default(),
                 count: 1,
                 ticks: 0,
                 health: 5,

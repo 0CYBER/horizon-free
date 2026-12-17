@@ -76,6 +76,7 @@ pub fn main() -> horizon_client::Result<()> {
             previous: position,
             velocity: Vec3::ZERO,
             on_ground: false,
+            support: Default::default(),
             age: 0,
             pickup_delay: 0,
             bob_offset: 0.0,

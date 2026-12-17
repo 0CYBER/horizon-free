@@ -88,6 +88,7 @@ impl Game<'_> {
             age: 0,
             no_gravity: false,
             on_ground: false,
+            support: Default::default(),
             drop_item: falling.drop_item,
             fall_distance: 0.0,
             stuck: Vec3::ZERO,
@@ -291,6 +292,7 @@ mod tests {
             let at = Vec3::new(0.5, 70.0, 0.5);
             game.falling.push(FallingBlock {
                 on_ground: false,
+                support: Default::default(),
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
                 join: Default::default(),

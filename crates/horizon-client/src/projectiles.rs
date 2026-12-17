@@ -428,6 +428,7 @@ pub struct Projectile {
     /// `Entity.onGround` (`OnGround` in its save). A projectile moves by
     /// `setPos`, never `Entity.move`, so it keeps what it was loaded with.
     pub on_ground: bool,
+    pub support: horizon_world::ground_support::GroundState,
     /// `Entity.remainingFireTicks`: a thrown projectile that flew through a
     /// fire block burns for 160 ticks, with the flame drawn over it.
     pub fire_ticks: i32,
@@ -922,6 +923,7 @@ impl Projectile {
             touching_water: false,
             no_gravity: false,
             on_ground: false,
+            support: Default::default(),
             fire_ticks: 0,
             // Entity.random: seeded unpredictably, the position stands in.
             random: OwnRandom(random),

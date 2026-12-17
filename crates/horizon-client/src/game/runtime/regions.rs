@@ -5931,6 +5931,7 @@ pub(super) mod tests {
                 needs_sync: false,
                 stuck: Vec3::ZERO,
                 was_touching_water: false,
+                support: Default::default(),
                 size_answer: None,
             };
             game.dropped.push(item);
@@ -6837,6 +6838,7 @@ pub(super) mod tests {
                 needs_sync: false,
                 stuck: Vec3::ZERO,
                 was_touching_water: false,
+                support: Default::default(),
                 size_answer: None,
             }
         }
@@ -7043,6 +7045,7 @@ pub(super) mod tests {
                     needs_sync: false,
                     stuck: Vec3::ZERO,
                     was_touching_water: false,
+                    support: Default::default(),
                     size_answer: None,
                 };
                 a.dropped.push(make_item(higher_item_id, 4.5));
@@ -7324,6 +7327,7 @@ pub(super) mod tests {
                     needs_sync: false,
                     stuck: Vec3::ZERO,
                     was_touching_water: false,
+                    support: Default::default(),
                     size_answer: None,
                 };
 
@@ -7503,6 +7507,7 @@ pub(super) mod tests {
                     needs_sync: false,
                     stuck: Vec3::ZERO,
                     was_touching_water: false,
+                    support: Default::default(),
                     size_answer: None,
                 });
 

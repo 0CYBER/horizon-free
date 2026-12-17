@@ -163,8 +163,8 @@ impl BlockLandingWorld for NonLivingLanding<'_, '_> {
 
 impl Game<'_> {
     /// `Block.fallOn` for entity `id`, which isn't living, landing at `at`
-    /// (its box `bounds`) after falling `fall`, on its supporting block (else
-    /// `getOnPosLegacy`). Returns the distance it called `causeFallDamage`
+    /// (its box `bounds`) after falling `fall`, at `getOnPosLegacy` in its
+    /// supporting column. Returns the distance it called `causeFallDamage`
     /// with: none on powder snow, the fall plus 2.5 on a stalagmite's tip,
     /// half on a bed. A client runs none of it.
     pub(super) fn non_living_fall_on(
@@ -172,12 +172,13 @@ impl Game<'_> {
         id: u32,
         at: Vec3,
         bounds: Aabb,
+        support: Option<BlockPos>,
         fall: f64,
     ) -> Option<f64> {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return None;
         }
-        let pos = self.landing_pos(at, bounds);
+        let pos = self.legacy_on_pos(at, support);
         let state = self.world.block(pos.x, pos.y, pos.z);
         let motion = self.motion;
         let mut landing = NonLivingLanding {
@@ -539,6 +540,7 @@ mod tests {
                 };
                 FallingBlock {
                     on_ground: true,
+                    support: Default::default(),
                     attachment_lifetime: Default::default(),
                     rotation: [0.0; 2],
                     join: Default::default(),
@@ -613,6 +615,7 @@ mod tests {
             let at = Vec3::new(0.5, 70.0, 0.5);
             game.falling.push(FallingBlock {
                 on_ground: false,
+                support: Default::default(),
                 attachment_lifetime: Default::default(),
                 rotation: [0.0; 2],
                 join: Default::default(),
@@ -683,6 +686,7 @@ mod tests {
                 let at = Vec3::new(0.5, 64.0, 0.5);
                 game.falling.push(FallingBlock {
                     on_ground: false,
+                    support: Default::default(),
                     attachment_lifetime: Default::default(),
                     rotation: [0.0; 2],
                     join: Default::default(),

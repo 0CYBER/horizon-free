@@ -35,6 +35,7 @@ struct Standing {
     source: EventSource,
     thrower: Option<[i32; 4]>,
     at: [f64; 3],
+    step: BlockPos,
 }
 impl Standing {
     fn of(source: EventSource, p: Vec3) -> Self {
@@ -42,6 +43,7 @@ impl Standing {
             source,
             thrower: None,
             at: [p.x, p.y, p.z],
+            step: BlockPos::containing(p.subtract(Vec3::new(0.0, 0.2, 0.0))),
         }
     }
 }
@@ -94,6 +96,7 @@ struct VehicleMotion {
     id: u32,
     at: Vec3,
     bounds: Aabb,
+    support: Option<BlockPos>,
     on_ground: bool,
     /// `Entity.isOnRails`: only a minecart's `onRails`.
     on_rails: bool,
@@ -1424,18 +1427,7 @@ impl Game<'_> {
                 self.step_on_redstone_ore(at, false, false);
             }
         }
-        for i in 0..self.dropped.len() {
-            let (at, on_ground) = {
-                let d = &self.dropped[i];
-                (
-                    [d.position.x, d.position.y, d.position.z],
-                    d.on_ground,
-                )
-            };
-            if on_ground && ticking(at[0].floor() as i32, at[2].floor() as i32) {
-                self.step_on_redstone_ore(at, false, false);
-            }
-        }
+        self.item_redstone_steps();
     }
     /// Prime the trackers for the first tick with a listener, from the
     /// counters the entities keep themselves: a mob's and the player's
@@ -1856,6 +1848,7 @@ impl Game<'_> {
         {
             standing.push(Standing {
                 thrower: i.thrower,
+                step: self.legacy_on_pos(i.position, i.support.supporting_block),
                 ..Standing::of(EventSource::Entity(i.id), i.position)
             });
         }
@@ -1864,14 +1857,20 @@ impl Game<'_> {
             .iter()
             .filter(|o| o.on_ground && ticks_at(o.position))
         {
-            standing.push(Standing::of(EventSource::Entity(o.id), o.position));
+            standing.push(Standing {
+                step: self.legacy_on_pos(o.position, o.support.supporting_block),
+                ..Standing::of(EventSource::Entity(o.id), o.position)
+            });
         }
         for t in self
             .tnts
             .iter()
             .filter(|t| t.on_ground && ticks_at(t.position))
         {
-            standing.push(Standing::of(EventSource::Entity(t.id), t.position));
+            standing.push(Standing {
+                step: self.legacy_on_pos(t.position, t.support.supporting_block),
+                ..Standing::of(EventSource::Entity(t.id), t.position)
+            });
         }
         for a in self
             .armor_stands
@@ -1899,14 +1898,10 @@ impl Game<'_> {
             source,
             thrower,
             at,
+            step,
         } in standing
         {
-            // getOnPosLegacy: 0.2 below the feet.
-            let key = (
-                at[0].floor() as i32,
-                (at[1] - 0.2).floor() as i32,
-                at[2].floor() as i32,
-            );
+            let key = (step.x, step.y, step.z);
             if !self.sculk.index.contains(&key) {
                 continue;
             }
@@ -2761,23 +2756,27 @@ impl Game<'_> {
         ctx.player = owner == Some(Who::Player);
         self.post_game_event(event, at, ctx);
     }
-    /// The state HIT_GROUND names for an entity of `bounds` landing at
-    /// `position` (`Entity.checkFallDamage`): its supporting block's
-    /// (`mainSupportingBlockPos`), else the block at `getOnPosLegacy`.
-    pub(super) fn landing_state(&self, position: Vec3, bounds: Aabb) -> BlockStateId {
-        let p = self.landing_pos(position, bounds);
+    /// `Entity.checkFallDamage` for a landing reported by its footprint
+    /// (armor stands). Movers that recorded a support use it directly.
+    pub(super) fn landing_pos(&self, position: Vec3, bounds: Aabb) -> BlockPos {
+        self.supporting_block(position, bounds)
+            .unwrap_or_else(|| self.legacy_on_pos(position, None))
+    }
+    /// `Entity.checkFallDamage` uses the actual support for HIT_GROUND,
+    /// which can be different from the legacy cell used by `Block.fallOn`.
+    pub(super) fn landing_state(&self, position: Vec3, support: Option<BlockPos>) -> BlockStateId {
+        let p = support.unwrap_or_else(|| self.legacy_on_pos(position, None));
         self.world.block(p.x, p.y, p.z)
     }
-    /// Where [`Self::landing_state`] reads its block: the supporting block,
-    /// else `getOnPosLegacy`.
-    pub(super) fn landing_pos(&self, position: Vec3, bounds: Aabb) -> BlockPos {
-        self.supporting_block(position, bounds).unwrap_or_else(|| {
-            BlockPos::new(
-                position.x.floor() as i32,
-                (position.y - 0.2).floor() as i32,
-                position.z.floor() as i32,
-            )
-        })
+    /// `Entity.getOnPosLegacy`: keep the supporting column, including the
+    /// special heights of fences, walls and gates.
+    pub(super) fn legacy_on_pos(&self, position: Vec3, support: Option<BlockPos>) -> BlockPos {
+        crate::motion::legacy_block_support_at(
+            &self.world,
+            self.world_movement(),
+            position,
+            support,
+        )
     }
     /// The player shot or threw something.
     pub(super) fn player_projectile_shot(&mut self) {
@@ -2801,31 +2800,25 @@ impl Game<'_> {
             let present: HashSet<u32> = self.dropped.iter().map(|item| item.id).collect();
             self.sculk.falling_items.retain(|id| present.contains(id));
         }
-        // Dropped items are entities too: Entity.applyEffectsFromBlocks, from
-        // ItemEntity.tick, so only for the items in entity-ticking chunks.
+        self.item_redstone_steps();
+    }
+    /// `ItemEntity.tick` steps on redstone ore even on a tick with no move.
+    fn item_redstone_steps(&mut self) {
         let ticking = self.entity_ticking_area();
-        let items: Vec<[f64; 3]> = self
-            .dropped
-            .iter()
-            .filter(|i| {
-                i.on_ground && ticking(i.position.x.floor() as i32, i.position.z.floor() as i32)
-            })
-            .map(|i| [i.position.x, i.position.y, i.position.z])
-            .collect();
-        for at in items {
-            self.step_on_redstone_ore(at, false, false);
+        for i in 0..self.dropped.len() {
+            let item = &self.dropped[i];
+            let p = item.position;
+            if item.on_ground && ticking(p.x.floor() as i32, p.z.floor() as i32) {
+                let on = self.legacy_on_pos(p, item.support.supporting_block);
+                self.redstone_ore_at([on.x, on.y, on.z], false);
+            }
         }
     }
 
     /// `Entity.checkFallDamage` for item movement: retain a fall across an
     /// exact-height contact, without changing the saved fall-distance getter.
-    pub(super) fn item_landing_event(
-        &mut self,
-        id: u32,
-        previous: Vec3,
-        position: Vec3,
-        on_ground: bool,
-    ) {
+    pub(super) fn item_landing_event(&mut self, item: &horizon_client::entities::ItemEntity) {
+        let (id, previous, position) = (item.id, item.previous, item.position);
         let at = [position.x, position.y, position.z];
         if self.in_water_at(at) {
             self.sculk.falling_items.remove(&id);
@@ -2834,13 +2827,8 @@ impl Game<'_> {
         if position.y < previous.y {
             self.sculk.falling_items.insert(id);
         }
-        if on_ground && self.sculk.falling_items.remove(&id) {
-            // EntityType.ITEM: 0.25 by 0.25.
-            let bounds = Aabb::new(
-                Vec3::new(position.x - 0.125, position.y, position.z - 0.125),
-                Vec3::new(position.x + 0.125, position.y + 0.25, position.z + 0.125),
-            );
-            self.post_landing_event(position, bounds, false);
+        if item.on_ground && self.sculk.falling_items.remove(&id) {
+            self.post_landing_event(position, item.support.supporting_block, false);
         }
     }
 
@@ -2848,14 +2836,14 @@ impl Game<'_> {
     pub(in crate::game) fn post_landing_event(
         &mut self,
         position: Vec3,
-        bounds: Aabb,
+        support: Option<BlockPos>,
         living: bool,
     ) {
         if self.remote.is_some() || self.options.execution_role.is_client() {
             return;
         }
         self.sculk_prepare();
-        let state = self.landing_state(position, bounds);
+        let state = self.landing_state(position, support);
         let mut context = self.who_context(None, Some(state));
         context.living = living;
         self.post_game_event(
@@ -2966,6 +2954,9 @@ impl Game<'_> {
             (at[1] - 0.2).floor() as i32,
             at[2].floor() as i32,
         ];
+        self.redstone_ore_at(pos, burst);
+    }
+    fn redstone_ore_at(&mut self, pos: [i32; 3], burst: bool) {
         self.sculk_prepare();
         let state = self.world.block(pos[0], pos[1], pos[2]);
         if self.state_is(&self.sculk.tables.redstone_ore, state) {
@@ -3244,7 +3235,7 @@ impl Game<'_> {
             == horizon_client::blocks::Fluid::Water
     }
     /// `Entity.checkSupportingBlock`: the block under this box closest to the
-    /// entity. Everything but the player works it out when it asks (Breeze ground dust too).
+    /// entity, for living callers that still query their current footprint.
     pub(in crate::game) fn supporting_block(
         &self,
         position: Vec3,
@@ -3407,6 +3398,7 @@ impl Game<'_> {
             id: c.id,
             at: c.position,
             bounds: c.bounds(),
+            support: c.support.supporting_block,
             on_ground: c.on_ground,
             on_rails: c.on_rails,
             in_water: c.in_water,
@@ -3415,6 +3407,7 @@ impl Game<'_> {
             id: b.id,
             at: b.position,
             bounds: b.bounds(),
+            support: b.support.supporting_block,
             on_ground: b.on_ground,
             on_rails: false,
             in_water: b.in_liquid(),
@@ -3456,16 +3449,13 @@ impl Game<'_> {
         self.sculk_prepare();
         // Entity.getOnPos: mainSupportingBlockPos on the ground, else the
         // block 1.0E-5 below the feet.
-        let on_pos = v
-            .on_ground
-            .then(|| self.supporting_block(v.at, v.bounds))
-            .flatten()
-            .map(|p| [p.x, p.y, p.z])
-            .unwrap_or([
+        let on_pos = v.support.map(|p| [p.x, p.y, p.z]).unwrap_or_else(|| {
+            [
                 at[0].floor() as i32,
-                (at[1] - 1.0e-5).floor() as i32,
+                (v.bounds.min_position().y - f64::from(1.0e-5_f32)).floor() as i32,
                 at[2].floor() as i32,
-            ]);
+            ]
+        });
         let state = self.world.block(on_pos[0], on_pos[1], on_pos[2]);
         let climbable = self.state_is(&self.sculk.tables.climbable, state);
         let travelled = if climbable {

@@ -88,7 +88,7 @@ impl ItemEntity {
         {
             // `PowderSnowBlock.getCollisionShape`: a fall over 2.5 blocks lands on the falling
             // shape; an item never walks on powder snow.
-            let scene = SceneCollisions {
+            let scene = || SceneCollisions {
                 world,
                 binding: collision,
                 subject: Some(crate::collisions::PowderSnowSubject {
@@ -108,6 +108,16 @@ impl ItemEntity {
                 horizon_world::entity_move::MoverType::SelfMovement,
                 wanted,
             );
+            if gate.skipped() {
+                return ItemStep {
+                    old_velocity,
+                    prior_fall,
+                    vertical_contact: None,
+                    movement: None,
+                    landed: None,
+                    fall_move: None,
+                };
+            }
             let mut wanted = gate.delta();
             // Entity.move with noPhysics: straight through, the ground as it
             // was — and vanilla returns before the stuck multiplier, which
@@ -126,7 +136,7 @@ impl ItemEntity {
                 // too (a boat, a shulker, a happy ghast held still; not a minecart), and
                 // so does the world border (`Entity.collectAllColliders`).
                 let mut collisions = crate::collisions::EntityCollisions {
-                    blocks: scene,
+                    blocks: scene(),
                     entities: entity_boxes,
                     border: border.map(|b| (b, [self.position.x, self.position.z])),
                 };
@@ -150,8 +160,25 @@ impl ItemEntity {
                 );
             }
             let mut landed = None;
+            let mut vertical_contact = None;
             if !no_physics {
-                self.on_ground = wanted.y < 0.0 && moved.y != wanted.y;
+                if wanted.y != 0.0
+                    || context.side() == horizon_world::native_load_context::LoopSide::Server
+                {
+                    self.on_ground = wanted.y < 0.0 && moved.y != wanted.y;
+                    check_body_support(
+                        &mut scene(),
+                        self.position,
+                        self.bounds(),
+                        self.on_ground,
+                        Some(moved),
+                        Some(self.collision_context()),
+                        &mut self.support,
+                    );
+                }
+                if moved.y != wanted.y {
+                    vertical_contact = Some(self.vertical_contact(world, facts, blocks));
+                }
                 // Entity.checkFallDamage: the move's drop counts out of water, and a landing
                 // hands the whole fall to the block below (`getOnPosLegacy`).
                 if water_height <= 0.0 && moved.y < 0.0 {
@@ -159,9 +186,7 @@ impl ItemEntity {
                 }
                 if self.on_ground {
                     if self.fall_distance > 0.0 {
-                        let below = Vec3::new(0.0, -f64::from(0.2_f32), 0.0);
-                        let on = BlockPos::containing(self.position.add_vector(below));
-                        landed = Some((on, self.fall_distance));
+                        landed = vertical_contact.map(|on| (on, self.fall_distance));
                     }
                     self.fall_distance = 0.0;
                 }
@@ -179,23 +204,21 @@ impl ItemEntity {
             if moved.z != wanted.z {
                 self.velocity.z = 0.0;
             }
-            let vertical_contact = if self.vertical_collision && !no_physics {
-                let contact = self.vertical_contact(world, collision, blocks, moved);
+            if let Some(pos) = vertical_contact {
                 // Entity.getBlockBounciness: the restitution of the block landed on (slime's,
                 // a bed's), none where the block suppresses bounces.
-                let restitution = match contact.filter(|_| self.on_ground) {
-                    Some(pos) => {
-                        let block = blocks
-                            .and_then(|blocks| blocks.get(world.block(pos.x, pos.y, pos.z)).ok());
-                        if block.is_some_and(|block| block.suppresses_bounce) {
-                            0.0
-                        } else if slime_at(world, facts, pos) {
-                            1.0
-                        } else {
-                            block.map_or(0.0, |block| block.coefficients.bounce_restitution)
-                        }
+                let restitution = if self.on_ground {
+                    let block =
+                        blocks.and_then(|blocks| blocks.get(world.block(pos.x, pos.y, pos.z)).ok());
+                    if block.is_some_and(|block| block.suppresses_bounce) {
+                        0.0
+                    } else if slime_at(world, facts, pos) {
+                        1.0
+                    } else {
+                        block.map_or(0.0, |block| block.coefficients.bounce_restitution)
                     }
-                    None => 0.0,
+                } else {
+                    0.0
                 };
                 self.velocity.y = vertical_bounce_velocity(
                     wanted.y,
@@ -204,10 +227,7 @@ impl ItemEntity {
                     self.on_ground,
                     restitution,
                 );
-                contact
-            } else {
-                None
-            };
+            }
             return ItemStep {
                 old_velocity,
                 vertical_contact,
@@ -219,7 +239,7 @@ impl ItemEntity {
         }
         // applyEffectsFromBlocksForLastMovements: still lift/drag while idle.
         if !no_physics {
-            self.slime_step_on(world, facts);
+            self.slime_step_on(world, facts, blocks);
         }
         ItemStep {
             old_velocity,
@@ -231,46 +251,21 @@ impl ItemEntity {
         }
     }
 
-    /// `Entity.getOnPosLegacy` for a clipped move. Resolve the support under
-    /// the full item box: at a honey wall, its center can be outside the slime
-    /// block even though its box landed on it.
+    /// `Entity.getOnPosLegacy` for the landing and its collision response.
     fn vertical_contact(
         &self,
         world: &World,
-        collision: &BlockCollisionRegistry<'_>,
+        facts: &BlockFacts,
         blocks: Option<&BoundMovementProperties>,
-        movement: Vec3,
-    ) -> Option<BlockPos> {
-        let mut scene = SceneCollisions {
+    ) -> BlockPos {
+        body_on_pos(
             world,
-            binding: collision,
-            subject: None,
-        };
-        let mut ground = horizon_world::ground_support::GroundState::default();
-        ground
-            .check_support(self.on_ground, self.bounds(), Some(movement), |bounds| {
-                horizon_world::ground_support::find_supporting_block(
-                    &mut scene,
-                    horizon_world::collision_context::CollisionContext::empty(false),
-                    self.position,
-                    bounds,
-                    1_000_000,
-                )
-            })
-            .ok()?;
-        if let Some(blocks) = blocks {
-            return Some(crate::motion::legacy_block_support_at(
-                world,
-                blocks,
-                self.position,
-                ground.supporting_block,
-            ));
-        }
-        // Standalone tests can omit the movement table and its fence/wall tags.
-        Some(ground.supporting_block.unwrap_or_else(|| {
-            let offset = f64::from(horizon_world::movement_support::LEGACY_SUPPORT_OFFSET);
-            BlockPos::containing(self.position.subtract(Vec3::new(0.0, offset, 0.0)))
-        }))
+            facts,
+            blocks,
+            self.position,
+            self.support.supporting_block,
+            0.2,
+        )
     }
 
     /// Resume the normal block effects after the collision response.
@@ -291,7 +286,7 @@ impl ItemEntity {
                     blocks,
                     context,
                     self.position,
-                    None,
+                    self.support.supporting_block,
                 );
                 self.velocity =
                     horizon_world::entity_move::scale_by_block_speed(self.velocity, factor);

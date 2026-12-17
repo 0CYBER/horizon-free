@@ -848,7 +848,7 @@ impl Game<'_> {
             self.world_movement(),
             &self.loop_context,
             c.position,
-            None,
+            c.support.supporting_block,
         );
         c.velocity = horizon_world::entity_move::scale_by_block_speed(c.velocity, factor);
         if !c.on_ground {

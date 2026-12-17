@@ -222,6 +222,7 @@ mod tests {
             previous: p,
             velocity: Vec3::ZERO,
             on_ground: true,
+            support: Default::default(),
             age: 0,
             pickup_delay: 0,
             bob_offset: 0.0,
