@@ -83,7 +83,8 @@ impl Game<'_> {
         let Some(item) = mod_api::__private::item_key_id(item) else {
             return false;
         };
-        self.item_enchantments().can_enchant(self.items(), id, item)
+        self.item_enchantments()
+            .is_supported_item(self.items(), id, item)
     }
 }
 

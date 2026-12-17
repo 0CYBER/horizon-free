@@ -1,0 +1,7 @@
+ids = [
+    "hook:supports_enchantment",
+    "hook:is_primary_item_for",
+    "method:ItemPart::supports_enchantment",
+    "type:SupportsEnchantmentEvent",
+]
+why = "Adds ItemPart::supports_enchantment (IItemExtension.supportsEnchantment), a both-sides replace hook whose first Some(bool) answer wins and None falls through to supported_items, resolved at part install over default stacks and read by anvils, /enchant, and compatibility-filtered enchant_randomly. Bumps is_primary_item_for to version 2 so its default checks support before primary_items and a plain book defaults to eligible while still allowing listener refusal."

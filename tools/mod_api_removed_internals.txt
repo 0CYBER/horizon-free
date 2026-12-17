@@ -259,6 +259,9 @@ horizon_client::game::prediction::excused  #21543
 horizon_client::game::prediction::player_near  #21543
 horizon_client::game::Game<'_>::location_armor  kind=field  #21822
 horizon_client::game::enchant_effects::armor_changes  kind=fn  #21822
+horizon_items::primary_items::PrimaryAnswerTable  #22848
+horizon_items::primary_items::PrimaryAnswers  #22848
+horizon_client::game::world_entry::Game<'_>::resolve_parts  kind=method  #22848
 horizon_client_render::gfx::Frame<'_>::pvp  kind=field  #15379
 horizon_client_render::pvp::Frame  kind=struct  #15379
 horizon_client::game::load_conditions::Game<'_>::condition_root_needs_reload  #19801

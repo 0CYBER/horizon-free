@@ -6243,11 +6243,11 @@ impl Game<'_> {
         let root = self.options.resources.clone();
         self.invalidate_tagged_shader_ids();
         self.damage_tag_generation = self.damage_tag_generation.wrapping_add(1);
-        self.resolve_parts()?;
         // A code-mod switch can have rebuilt the root since `Game::new`.
         self.structure_spawns = horizon_client::mobs::spawn_selection::StructureSpawns::load(&root);
         // Native tag reads use the lock to tell that the tag tables are ready; refresh loop tags.
         self.session_lock = Some(session_lock);
+        self.bind_parts()?;
         self.refresh_recipe_property_context();
         // Keep the no-pack preload; a world's packs replace it atomically (reloads keep sync).
         lan::sync::open_world_sync_data(
@@ -6271,6 +6271,8 @@ impl Game<'_> {
             self.read_raids();
         }
         self.announce_data_bound(mod_api::TagsUpdateCause::ServerDataLoad { reload: false });
+        self.resolve_enchantment_answers();
+        self.resolve_enchant_particles();
         self.announce_data_maps_updated(mod_api::DataMapsUpdateCause::ServerReload);
         self.sync_recipe_content();
         reset_world_progress(&mut self.adv, &mut self.stats);

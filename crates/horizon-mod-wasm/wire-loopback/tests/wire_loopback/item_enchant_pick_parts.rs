@@ -9,10 +9,22 @@ struct Part;
 impl mod_api::ItemPart for Part {
     fn item_subscribed(&self) -> &'static [Option<mod_api::HookId>] {
         &[
+            Some(mod_api::HookId::SupportsEnchantment),
             Some(mod_api::HookId::IsPrimaryItemFor),
             Some(mod_api::HookId::ApplyEnchantments),
             Some(mod_api::HookId::IsNotReplaceableByPickAction),
         ]
+    }
+    fn supports_enchantment(
+        &self,
+        _: &dyn mod_api::Host,
+        event: &mut mod_api::SupportsEnchantmentEvent<'_>,
+    ) -> Option<bool> {
+        match event.enchantment {
+            "minecraft:sharpness" => Some(true),
+            "minecraft:smite" => Some(false),
+            _ => None,
+        }
     }
     fn is_primary_item_for(
         &self,
@@ -51,6 +63,15 @@ fn generated_guest_item_dispatch_writes_back_the_enchant_and_pick_answers() {
     mod_api::impl_host_areas!(World);
     install_counter();
     let shard = mod_api::ItemStack::new(SHARD.get().unwrap(), 1).unwrap();
+    for (enchantment, want) in [
+        ("minecraft:sharpness", Some(true)),
+        ("minecraft:smite", Some(false)),
+        ("minecraft:unbreaking", None),
+    ] {
+        let mut supported = None;
+        mod_api::dispatch_supports_enchantment(&World, &shard, enchantment, &mut supported);
+        assert_eq!(supported, want);
+    }
     for vanilla in [false, true] {
         let mut primary = vanilla;
         mod_api::dispatch_is_primary_item_for(&World, &shard, "minecraft:sharpness", &mut primary);

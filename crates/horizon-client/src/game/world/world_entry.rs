@@ -955,6 +955,7 @@ impl Game<'_> {
         self.adv.tree = advancements;
         self.adv.reset_tree();
         self.announce_data_bound(mod_api::TagsUpdateCause::ServerDataLoad { reload: true });
+        self.resolve_enchantment_answers();
         self.resolve_enchant_particles();
         self.announce_data_maps_updated(mod_api::DataMapsUpdateCause::ServerReload);
         self.build_screen();
@@ -1038,6 +1039,9 @@ impl Game<'_> {
                 }
             }
         };
+        if let Some(loot) = &loot {
+            self.sync_loot_enchantment_answers(loot);
+        }
         if !mod_api::__private::mods().is_empty()
             && let Some(loot) = &loot
         {
@@ -1140,18 +1144,25 @@ impl Game<'_> {
         })
     }
 
-    /// Resolve the mods' parts against the tags this game plays with (`/reload` again): mods
-    /// that attach parts to a block or item it doesn't have are an error.
-    pub(super) fn resolve_parts(&self) -> Result<()> {
+    /// Prepare and install scoped parts without snapshotting enchantment answers or particles
+    /// yet (for paths that publish received tags and fire `tags_updated` first).
+    pub(super) fn bind_parts(&self) -> Result<()> {
         let prepared = self.prepare_parts(self.items())?;
         self.install_parts(prepared);
+        Ok(())
+    }
+
+    /// Resolve the mods' parts against the tags this game plays with (`/reload` again): mods
+    /// that attach parts to a block or item it doesn't have are an error.
+    #[cfg(test)]
+    pub(super) fn resolve_parts(&self) -> Result<()> {
+        self.bind_parts()?;
+        self.resolve_enchantment_answers();
         self.resolve_enchant_particles();
         Ok(())
     }
-    /// Ask the parts of each block `isPathfindable` once per state and type, and of each item
-    /// `isPrimaryItemFor` once per enchantment: the answers depend on nothing else, so path
-    /// finding, spawning and enchantment selection read them with no dispatch. A server also
-    /// publishes its parts for its world generation.
+    /// Ask the parts of each block `isPathfindable` once per state and type, and install
+    /// resolved parts. A server also publishes its parts for its world generation.
     pub(super) fn install_parts(&self, prepared: PreparedParts) {
         cauldron_interactions::install(prepared.cauldrons);
         if self.is_logical_server() {
@@ -1168,7 +1179,6 @@ impl Game<'_> {
         mod_api::__private::install_resolved_parts(prepared.parts);
         self.resolve_block_paths();
         self.resolve_piston_reactions();
-        self.resolve_primary_items();
     }
     pub(super) fn resolve_block_paths(&self) {
         use horizon_client::mobs::data::PartAnswers;

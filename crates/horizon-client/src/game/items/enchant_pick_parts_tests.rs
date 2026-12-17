@@ -286,3 +286,224 @@ fn pick_asks_each_hotbar_stack_until_one_may_be_replaced() {
         assert!(answers.keeps_asked.lock().unwrap().is_empty());
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn supports_enchantment_first_answer_wins_and_governs_anvil_command_and_primary_v2() {
+    use mod_api::SupportsEnchantmentEvent;
+
+    #[derive(Clone, Default)]
+    struct State {
+        first_support: Arc<Mutex<Vec<(String, String, Option<bool>)>>>,
+        second_support: Arc<Mutex<Vec<(String, String, Option<bool>)>>>,
+        second_calls: Arc<Mutex<usize>>,
+        primary_seen: Arc<Mutex<Vec<(String, String, bool)>>>,
+        primary_override: Arc<Mutex<Vec<(String, String, bool)>>>,
+        keys: Arc<Mutex<Vec<(String, mod_api::ItemKey)>>>,
+    }
+
+    #[derive(Clone)]
+    struct FirstPart {
+        item: &'static str,
+        state: State,
+    }
+    #[derive(Clone)]
+    struct SecondPart {
+        item: &'static str,
+        state: State,
+    }
+
+    #[mod_api::horizon_part]
+    impl ItemPart for FirstPart {
+        fn supports_enchantment(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut SupportsEnchantmentEvent<'_>,
+        ) -> Option<bool> {
+            let answers = self.state.first_support.lock().unwrap();
+            answers
+                .iter()
+                .find(|(item, ench, _)| item == self.item && ench == event.enchantment)
+                .and_then(|(_, _, ans)| *ans)
+        }
+        fn is_primary_item_for(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut IsPrimaryItemForEvent<'_>,
+        ) {
+            if event.enchantment == SHARPNESS {
+                self.state.primary_seen.lock().unwrap().push((
+                    self.item.into(),
+                    event.enchantment.into(),
+                    event.primary,
+                ));
+            }
+            let overrides = self.state.primary_override.lock().unwrap();
+            if let Some((_, _, ans)) = overrides
+                .iter()
+                .find(|(item, ench, _)| item == self.item && ench == event.enchantment)
+            {
+                event.primary = *ans;
+            }
+        }
+    }
+
+    #[mod_api::horizon_part]
+    impl ItemPart for SecondPart {
+        fn supports_enchantment(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut SupportsEnchantmentEvent<'_>,
+        ) -> Option<bool> {
+            if event.enchantment == SHARPNESS {
+                *self.state.second_calls.lock().unwrap() += 1;
+            }
+            let answers = self.state.second_support.lock().unwrap();
+            answers
+                .iter()
+                .find(|(item, ench, _)| item == self.item && ench == event.enchantment)
+                .and_then(|(_, _, ans)| *ans)
+        }
+    }
+
+    struct SupportMod(State);
+    #[mod_api::__subscriptions]
+    impl Hooks for SupportMod {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            for item in [
+                "minecraft:stick",
+                "minecraft:diamond_sword",
+                "minecraft:book",
+            ] {
+                let key = r.item_key(item);
+                self.0.keys.lock().unwrap().push((item.into(), key));
+                r.item_part(
+                    key,
+                    FirstPart {
+                        item,
+                        state: self.0.clone(),
+                    },
+                );
+                r.item_part(
+                    key,
+                    SecondPart {
+                        item,
+                        state: self.0.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    let state = State::default();
+    // Stick: First returns None (falls through) -> Second returns Some(true).
+    // Sword: First returns Some(false) (wins) -> Second's Some(true) is never called.
+    // Book: both return None (default holds), while is_primary_item_for refuses sharpness.
+    *state.first_support.lock().unwrap() = vec![
+        ("minecraft:stick".into(), SHARPNESS.into(), None),
+        (
+            "minecraft:diamond_sword".into(),
+            SHARPNESS.into(),
+            Some(false),
+        ),
+    ];
+    *state.second_support.lock().unwrap() = vec![
+        ("minecraft:stick".into(), SHARPNESS.into(), Some(true)),
+        (
+            "minecraft:diamond_sword".into(),
+            SHARPNESS.into(),
+            Some(true),
+        ),
+    ];
+    *state.primary_override.lock().unwrap() =
+        vec![("minecraft:book".into(), SHARPNESS.into(), false)];
+
+    let mods: mod_api::Mods = vec![ModEntry::new(
+        "supports_enchant",
+        Box::new(SupportMod(state.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods.clone(), || {
+        crate::game::api_values::install_parts(&mods).unwrap();
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            *state.second_calls.lock().unwrap() = 0;
+            state.primary_seen.lock().unwrap().clear();
+            game.resolve_parts().unwrap();
+
+            // SecondPart was called for stick and book (First returned None), NOT for sword (First returned Some(false)).
+            assert_eq!(*state.second_calls.lock().unwrap(), 2);
+
+            // Anvil: survival reads supports_enchantment; creative still bypasses support.
+            let mut book = ItemStack::new("minecraft:enchanted_book", 1);
+            book.enchant(SHARPNESS, 1);
+            let stick = ItemStack::new("minecraft:stick", 1);
+            let sword = ItemStack::new("minecraft:diamond_sword", 1);
+            let anvil_stick = horizon_client::stations::anvil_result(
+                &game.stations().enchantments,
+                game.items(),
+                Some(&stick),
+                Some(&book),
+                None,
+                "",
+                false,
+            );
+            assert!(anvil_stick.result.is_some());
+            let anvil_sword_survival = horizon_client::stations::anvil_result(
+                &game.stations().enchantments,
+                game.items(),
+                Some(&sword),
+                Some(&book),
+                None,
+                "",
+                false,
+            );
+            assert!(anvil_sword_survival.result.is_none());
+            let anvil_sword_creative = horizon_client::stations::anvil_result(
+                &game.stations().enchantments,
+                game.items(),
+                Some(&sword),
+                Some(&book),
+                None,
+                "",
+                true,
+            );
+            assert!(anvil_sword_creative.result.is_some());
+
+            // is_primary_item_for v2: sword arrived with primary=false (support checked first),
+            // book arrived with primary=true and was refused by the listener.
+            let seen = state.primary_seen.lock().unwrap();
+            assert!(seen.contains(&("minecraft:diamond_sword".into(), SHARPNESS.into(), false)));
+            assert!(seen.contains(&("minecraft:book".into(), SHARPNESS.into(), true)));
+            assert!(sharpness_at_30(game, "minecraft:diamond_sword").is_empty());
+            assert!(sharpness_at_30(game, "minecraft:book").is_empty());
+            // Unchanged listener answers are still stored so they override any differing
+            // loot fallback.
+            assert_eq!(
+                game.stations()
+                    .enchantments
+                    .primary_answers()
+                    .answer("minecraft:diamond_sword", SHARPNESS),
+                Some(false)
+            );
+
+            // Client Host::enchantment_supports keeps its stock supported_items contract.
+            let key_of = |name: &str| {
+                state
+                    .keys
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(id, _)| id == name)
+                    .unwrap()
+                    .1
+            };
+            assert!(game.enchantment_supports(SHARPNESS, key_of("minecraft:diamond_sword")));
+            assert!(!game.enchantment_supports(SHARPNESS, key_of("minecraft:stick")));
+
+            game.clear_world_parts();
+            assert!(game.stations().enchantments.support_answers().is_empty());
+            assert!(game.stations().enchantments.primary_answers().is_empty());
+        });
+    });
+}

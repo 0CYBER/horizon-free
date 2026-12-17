@@ -112,7 +112,7 @@ impl Game<'_> {
             }
             C::Login(p) => {
                 // A client's parts, from the tags it plays with.
-                if let Err(e) = self.resolve_parts() {
+                if let Err(e) = self.bind_parts() {
                     log::warn!("Horizon: {e}");
                 }
                 // Configuration's tags, over the block ids the parts just bound.

@@ -1,68 +1,78 @@
-//! The mods' `isPrimaryItemFor` answers (`ItemPart::is_primary_item_for`), held by the
-//! enchantment registry snapshot they were resolved for and read by enchantment selection
-//! ([`Enchantments::available_results`](crate::enchant::Enchantments::available_results)).
+//! The mods' `supportsEnchantment` and `isPrimaryItemFor` answers
+//! (`ItemPart::supports_enchantment`, `ItemPart::is_primary_item_for`), held by the
+//! enchantment registry snapshot they were resolved for and read by enchantment support and
+//! selection ([`Enchantments::can_enchant`](crate::enchant::Enchantments::can_enchant),
+//! [`Enchantments::available_results`](crate::enchant::Enchantments::available_results)).
 //!
 //! Selection runs inside the loot, trade and spawn-gear rolls, which hold the level's random,
-//! so it can't ask a part there. The logical server asks each item's parts once per
-//! registered enchantment when its parts install (world open and `/reload`) and stores the
-//! answers that differ from vanilla's on the [`Enchantments`](crate::enchant::Enchantments)
-//! its stations, items and loot share, as `MobData` holds the resolved `isPathfindable`
-//! answers. Each snapshot keeps its own answers; the server retires them when its world
-//! closes. Selection reads them with one check when there are none.
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+//! so it can't ask a part there. The game asks each item's parts once per registered
+//! enchantment when parts install and stores explicit support answers and primary overrides on the
+//! [`Enchantments`](crate::enchant::Enchantments) and [`LootData`](horizon_world::loot::LootData)
+//! snapshots. Each snapshot keeps its own answers; closing the world retires them. Hot paths
+//! read them with one atomic check when there are none.
+pub use horizon_world::enchantment_answers::{
+    EnchantmentAnswerTable, EnchantmentAnswerTable as PrimaryAnswerTable, EnchantmentAnswers,
+    EnchantmentAnswers as PrimaryAnswers,
+};
 
-/// Per item id, the enchantments whose `isPrimaryItem` answer a part changed, and the answer.
-pub type PrimaryAnswers = HashMap<Arc<str>, HashMap<Arc<str>, bool>>;
-
-/// One registry snapshot's resolved answers: written when the server installs its parts,
-/// read by every selection over that snapshot.
-#[derive(Default)]
-pub struct PrimaryAnswerTable {
-    answers: RwLock<PrimaryAnswers>,
-    /// Whether `answers` holds any answer: selection's one check when none does.
-    any: AtomicBool,
+pub(crate) fn holder_spec_list(v: &serde_json::Value) -> Vec<String> {
+    let raw: Vec<&str> = match v {
+        serde_json::Value::String(s) => vec![s.as_str()],
+        serde_json::Value::Array(a) => a.iter().filter_map(serde_json::Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    raw.into_iter()
+        .map(|spec| match spec.strip_prefix('#') {
+            Some(tag) => format!("#{}", crate::recipe_sources::qualified(tag)),
+            None => crate::recipe_sources::qualified(spec),
+        })
+        .collect()
 }
 
-impl Clone for PrimaryAnswerTable {
-    fn clone(&self) -> Self {
-        let answers = self.read().clone();
-        let any = AtomicBool::new(self.any.load(Ordering::Acquire));
-        Self {
-            answers: RwLock::new(answers),
-            any,
-        }
+impl crate::enchant::Enchantments {
+    /// The `supportsEnchantment` answers resolved for this snapshot when its parts installed
+    /// (`ItemPart::supports_enchantment`).
+    pub fn support_answers(&self) -> &EnchantmentAnswerTable {
+        &self.support_answers
     }
-}
-
-impl PrimaryAnswerTable {
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, PrimaryAnswers> {
-        self.answers.read().unwrap_or_else(PoisonError::into_inner)
+    /// The `isPrimaryItemFor` answers the server resolved for this snapshot when its parts
+    /// installed (`ItemPart::is_primary_item_for`).
+    pub fn primary_answers(&self) -> &PrimaryAnswerTable {
+        &self.primary_answers
     }
-    /// Replace the stored answers with `answers`: only those that differ from vanilla's. An
-    /// empty table retires them.
-    pub fn install(&self, mut answers: PrimaryAnswers) {
-        answers.retain(|_, by_enchantment| !by_enchantment.is_empty());
-        let any = !answers.is_empty();
-        let mut stored = self.answers.write().unwrap_or_else(PoisonError::into_inner);
-        *stored = answers;
-        self.any.store(any, Ordering::Release);
+    /// Whether `e` can go on `item`: the resolved `ItemPart::supports_enchantment` answer
+    /// when a part gave one, otherwise `supported_items`.
+    fn supports_item(
+        &self,
+        items: &crate::items::Items,
+        e: &crate::enchant::Enchantment,
+        item: &str,
+    ) -> bool {
+        self.support_answers
+            .answer(item, &e.id)
+            .unwrap_or_else(|| Self::item_in(items, &e.supported, item))
     }
-    /// Retire every stored answer: selection is vanilla's again.
-    pub fn clear(&self) {
-        self.install(PrimaryAnswers::new());
+    /// Stock `Enchantment.isSupportedItem`: `supported_items` membership without part answers.
+    pub fn is_supported_item(&self, items: &crate::items::Items, id: &str, item: &str) -> bool {
+        self.get(id)
+            .is_some_and(|e| Self::item_in(items, &e.supported, item))
     }
-    /// Whether any answer is stored.
-    pub fn is_empty(&self) -> bool {
-        !self.any.load(Ordering::Acquire)
+    /// `Enchantment.canEnchant` / `IItemExtension.supportsEnchantment`.
+    pub fn can_enchant(&self, items: &crate::items::Items, id: &str, item: &str) -> bool {
+        self.get(id)
+            .is_some_and(|e| self.supports_item(items, e, item))
     }
-    /// The part's answer for `item` and `enchantment`, when it differs from vanilla's.
-    pub fn answer(&self, item: &str, enchantment: &str) -> Option<bool> {
-        if self.is_empty() {
-            return None;
-        }
-        self.read().get(item)?.get(enchantment).copied()
+    /// `Enchantment.isPrimaryItem`: support checked before `primary_items`.
+    pub fn is_primary(
+        &self,
+        items: &crate::items::Items,
+        e: &crate::enchant::Enchantment,
+        item: &str,
+    ) -> bool {
+        self.supports_item(items, e, item)
+            && e.primary
+                .as_ref()
+                .is_none_or(|p| Self::item_in(items, p, item))
     }
 }
 
@@ -70,6 +80,8 @@ impl PrimaryAnswerTable {
 mod tests {
     use super::*;
     use crate::enchant::tests::{sample, sample_items};
+    use std::collections::HashMap;
+    use std::sync::Arc;
 
     fn answers(sharpness: &Arc<str>, item: &str, primary: bool) -> PrimaryAnswers {
         HashMap::from([(item.into(), HashMap::from([(sharpness.clone(), primary)]))])
@@ -129,5 +141,48 @@ mod tests {
         a.primary_answers().clear();
         assert!(at_30(&copy).is_empty());
         assert_eq!(at_30(&a), [(sharpness.clone(), 3)]);
+    }
+
+    #[test]
+    fn support_answers_govern_can_enchant_and_is_primary_and_books_can_be_refused() {
+        const PROBE: &str = "test:support_probe";
+        const SWORD: &str = "minecraft:iron_sword";
+        const BOOK: &str = "minecraft:book";
+        let (e, items) = (sample(), sample_items());
+        let sharpness: Arc<str> = "minecraft:sharpness".into();
+        let unbreaking: Arc<str> = "minecraft:unbreaking".into();
+        let at_30 = |item: &str, ench: &Arc<str>| {
+            e.available_results(&items, 30, item, std::slice::from_ref(ench))
+        };
+        // Baseline: stock support and primary rules.
+        assert!(e.can_enchant(&items, &sharpness, SWORD));
+        assert!(!e.can_enchant(&items, &sharpness, PROBE));
+        assert!(!e.can_enchant(&items, &unbreaking, PROBE));
+        assert!(!at_30(BOOK, &sharpness).is_empty());
+        // Admit (PROBE, sharpness) & (PROBE, unbreaking), refuse (SWORD, sharpness).
+        e.support_answers().install(HashMap::from([
+            (
+                PROBE.into(),
+                HashMap::from([(sharpness.clone(), true), (unbreaking.clone(), true)]),
+            ),
+            (SWORD.into(), HashMap::from([(sharpness.clone(), false)])),
+        ]));
+        // can_enchant reads support_answers; is_supported_item keeps stock membership.
+        assert!(e.can_enchant(&items, &sharpness, PROBE));
+        assert!(!e.is_supported_item(&items, &sharpness, PROBE));
+        assert!(!e.can_enchant(&items, &sharpness, SWORD));
+        assert!(e.is_supported_item(&items, &sharpness, SWORD));
+        // is_primary checks support before primary_items:
+        // - SWORD lost support -> no longer primary even though in primary_items.
+        assert!(at_30(SWORD, &sharpness).is_empty());
+        // - PROBE gained support for unbreaking (no primary_items) -> primary.
+        assert!(!at_30(PROBE, &unbreaking).is_empty());
+        // - PROBE gained support for sharpness (has primary_items) -> still not primary.
+        assert!(at_30(PROBE, &sharpness).is_empty());
+        // A plain book defaults to eligible, but primary_answers can refuse it.
+        e.primary_answers()
+            .install(answers(&sharpness, BOOK, false));
+        assert!(at_30(BOOK, &sharpness).is_empty());
+        assert!(!at_30(BOOK, &unbreaking).is_empty());
     }
 }

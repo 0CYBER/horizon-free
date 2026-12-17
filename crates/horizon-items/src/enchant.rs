@@ -264,9 +264,9 @@ pub struct Enchantments {
     pub damage_tags: HashMap<String, HashSet<String>>,
     pub props: HashMap<Arc<str>, ItemProps>,
     lang: HashMap<String, String>,
-    /// The mods' `isPrimaryItemFor` answers resolved for this snapshot
-    /// (`ItemPart::is_primary_item_for`).
-    primary_answers: crate::primary_items::PrimaryAnswerTable,
+    /// The mods' `supportsEnchantment` and `isPrimaryItemFor` answers resolved for this snapshot.
+    pub(crate) support_answers: crate::primary_items::EnchantmentAnswerTable,
+    pub(crate) primary_answers: crate::primary_items::PrimaryAnswerTable,
     /// `EnchantmentProvider`s by id: vanilla's code registrations, replaced
     /// file by file by the loaded `enchantment_provider` data.
     pub providers: HashMap<String, EnchantmentProvider>,
@@ -282,6 +282,7 @@ impl Default for Enchantments {
             damage_tags: HashMap::new(),
             props: HashMap::new(),
             lang: HashMap::new(),
+            support_answers: Default::default(),
             primary_answers: Default::default(),
             providers: vanilla_providers(),
         }
@@ -464,8 +465,10 @@ fn parse_entry(
         anvil_cost: v["anvil_cost"].as_u64().unwrap_or(0) as u32,
         min_cost: Cost::parse(&v["min_cost"]),
         max_cost: Cost::parse(&v["max_cost"]),
-        supported: string_list(&v["supported_items"]),
-        primary: v.get("primary_items").map(string_list),
+        supported: crate::primary_items::holder_spec_list(&v["supported_items"]),
+        primary: v
+            .get("primary_items")
+            .map(crate::primary_items::holder_spec_list),
         exclusive: exclusive.into_iter().collect(),
         slots: string_list(&v["slots"]),
         effects: v["effects"].clone(),
@@ -641,14 +644,10 @@ impl Enchantments {
             damage_tags,
             props,
             lang,
+            support_answers: Default::default(),
             primary_answers: Default::default(),
             providers,
         })
-    }
-    /// The `isPrimaryItemFor` answers the server resolved for this snapshot when its parts
-    /// installed ([`crate::primary_items`]); selection reads them.
-    pub fn primary_answers(&self) -> &crate::primary_items::PrimaryAnswerTable {
-        &self.primary_answers
     }
     pub fn get(&self, id: &str) -> Option<&Enchantment> {
         self.index.get(id).map(|&i| &self.list[i])
@@ -775,18 +774,6 @@ impl Enchantments {
         specs.iter().any(|spec| {
             crate::properties::item_matches(spec, item, |tag| items.item_in_tag(tag, item))
         })
-    }
-    /// `Enchantment.canEnchant` / `isSupportedItem`.
-    pub fn can_enchant(&self, items: &Items, id: &str, item: &str) -> bool {
-        self.get(id)
-            .is_some_and(|e| Self::item_in(items, &e.supported, item))
-    }
-    /// `Enchantment.isPrimaryItem`.
-    pub fn is_primary(&self, items: &Items, e: &Enchantment, item: &str) -> bool {
-        Self::item_in(items, &e.supported, item)
-            && e.primary
-                .as_ref()
-                .is_none_or(|p| Self::item_in(items, p, item))
     }
     /// `Enchantment.areCompatible`.
     pub fn compatible(&self, a: &str, b: &str) -> bool {
@@ -949,10 +936,10 @@ impl Enchantments {
             _ => selected.max(bookcases * 2),
         }
     }
-    /// `EnchantmentHelper.getAvailableEnchantmentResults`. A non-book is offered an
-    /// enchantment that is primary for it: vanilla's `isPrimaryItem`, or the answer a part
-    /// gave when this snapshot's parts installed (`ItemPart::is_primary_item_for`,
-    /// [`Self::primary_answers`]).
+    /// `EnchantmentHelper.getAvailableEnchantmentResults`. A plain book defaults to eligible
+    /// and a non-book defaults to `is_primary` (support checked before `primary_items`), both
+    /// overridden by any `ItemPart::is_primary_item_for` answer stored on this snapshot
+    /// ([`Self::primary_answers`]).
     pub fn available_results(
         &self,
         items: &Items,
@@ -964,11 +951,10 @@ impl Enchantments {
         let mut out = Vec::new();
         for id in pool {
             let Some(e) = self.get(id) else { continue };
-            if !(book
-                || self
-                    .primary_answers
-                    .answer(item, &e.id)
-                    .unwrap_or_else(|| self.is_primary(items, e, item)))
+            if !self
+                .primary_answers
+                .answer(item, &e.id)
+                .unwrap_or_else(|| book || self.is_primary(items, e, item))
             {
                 continue;
             }
@@ -2429,6 +2415,7 @@ pub mod tests {
             damage_tags,
             props,
             lang: HashMap::new(),
+            support_answers: Default::default(),
             primary_answers: Default::default(),
             providers: vanilla_providers(),
         }

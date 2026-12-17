@@ -437,6 +437,8 @@ pub struct LootData {
     items: HashMap<String, ItemFacts>,
     /// Enchantments in registry (identifier) order.
     enchantments: Vec<Enchantment>,
+    support_answers: crate::enchantment_answers::EnchantmentAnswerTable,
+    primary_answers: crate::enchantment_answers::EnchantmentAnswerTable,
     /// Tag files' layers by (registry, tag id).
     tags: HashMap<(String, String), crate::tag_layers::TagLayers>,
     /// Frozen registry and resolved tag membership for this load.
@@ -952,6 +954,8 @@ pub fn native_loot_table_load(context: &LoadContext, id: &str, table: &mut Value
     crate::native_load_hooks::loot_table_load(context, id, table);
 }
 
+#[path = "loot/enchantment_answers.rs"]
+mod enchantment_answers;
 #[path = "loot/load_resources.rs"]
 mod load_resources;
 use load_resources::{hash_files, load_kind};
@@ -1099,11 +1103,14 @@ impl LootData {
             predicates,
             items,
             enchantments,
+            support_answers: Default::default(),
+            primary_answers: Default::default(),
             tags,
             damage_types,
             smelting,
         };
         binding.snapshot(&mut loaded)?;
+        loaded.qualify_enchantments();
         loaded.holder_sets = binding;
         Ok(loaded)
     }
@@ -1267,7 +1274,11 @@ impl LootData {
         }
     }
     fn item_in(&self, item: &str, set: &Value) -> bool {
-        self.holder_set("item", set).iter().any(|i| i == item)
+        match set {
+            Value::Array(entries) => entries.iter().any(|entry| self.item_in(item, entry)),
+            Value::String(s) if !s.starts_with('#') => s == item,
+            _ => self.holder_set("item", set).iter().any(|i| i == item),
+        }
     }
     fn facts(&self, item: &str) -> ItemFacts {
         self.items.get(item).copied().unwrap_or(ItemFacts {
@@ -2123,7 +2134,7 @@ impl<R: RandomSource> Context<'_, R> {
                 let options: Vec<usize> = options
                     .into_iter()
                     .filter(|&i| {
-                        !check || data.item_in(&stack.item, &data.enchantments[i].supported)
+                        !check || data.supports_enchantment(&stack.item, &data.enchantments[i])
                     })
                     .collect();
                 if !options.is_empty() {
@@ -2617,9 +2628,7 @@ impl<R: RandomSource> Context<'_, R> {
         let mut available: Vec<(usize, i32)> = Vec::new();
         for &i in source {
             let e = &data.enchantments[i];
-            let primary = data.item_in(item, &e.supported)
-                && e.primary.as_ref().is_none_or(|p| data.item_in(item, p));
-            if !primary && !book {
+            if !data.is_primary_enchantment(item, e, book) {
                 continue;
             }
             for level in (1..=e.max_level).rev() {
@@ -2636,7 +2645,7 @@ impl<R: RandomSource> Context<'_, R> {
         results.extend(pick(&mut self.random, &available));
         while self.random.next_int_bound(50).unwrap_or(0) <= cost {
             if let Some(&(last, _)) = results.last() {
-                available.retain(|&(i, _)| self.compatible(last, i));
+                available.retain(|&(i, _)| data.compatible_enchantments(last, i));
             }
             if available.is_empty() {
                 break;
@@ -2645,18 +2654,6 @@ impl<R: RandomSource> Context<'_, R> {
             cost /= 2;
         }
         results
-    }
-    /// Enchantment.areCompatible.
-    fn compatible(&self, a: usize, b: usize) -> bool {
-        let data = self.data;
-        let (ea, eb) = (&data.enchantments[a], &data.enchantments[b]);
-        a != b
-            && !data
-                .holder_set("enchantment", &ea.exclusive)
-                .contains(&eb.name)
-            && !data
-                .holder_set("enchantment", &eb.exclusive)
-                .contains(&ea.name)
     }
     /// LootTable.getRandomItemsRaw.
     fn table_raw(&mut self, name: &str, table: &Value, sink: &mut Sink<'_, R>) {

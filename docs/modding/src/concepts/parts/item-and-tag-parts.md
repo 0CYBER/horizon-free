@@ -138,22 +138,31 @@ change it for particular items, vanilla's or another mod's included, attach a pa
 
 ## Enchanting and pick block
 
-Three server-side methods, each with a read-only `Host`, whose `event` field arrives holding vanilla's answer:
+Four methods, each with a read-only `Host`:
 
-- `ItemPart::is_primary_item_for` is `IItemExtension.isPrimaryItemFor`: whether enchantment selection may offer
-  `event.enchantment` to the part's item. `event.primary` arrives as `Enchantment.isPrimaryItem` (in the
-  enchantment's `supported_items`, and in its `primary_items` when that is set). Selection chooses the enchanting
-  table's offers and clues, loot `enchant_with_levels`, trades and spawn gear, all inside a roll. So the part is
-  asked once per registered enchantment when parts install (world open and `/reload`), with the item's default
-  stack, and selection reads the answers stored on that server's enchantment registry until the next install
-  or the world closing: answer from the item and the enchantment alone. A book is
-  offered every enchantment and never asks.
-- `ItemPart::apply_enchantments` is `IItemExtension.applyEnchantments`: the enchanting table's result for the
+- `ItemPart::supports_enchantment` is `IItemExtension.supportsEnchantment` (both sides, `replace` contract): whether
+  `event.enchantment` can be applied to the part's item (anvils, `/enchant`, compatibility-filtered `enchant_randomly`
+  in loot and merchant offers, and the support check of `is_primary_item_for`). Each part returns `Option<bool>`: the
+  first `Some(answer)` wins, and `None` falls through to the next part and then the enchantment's `supported_items`.
+  Asked once per registered enchantment when parts install (world open, `/reload`, and client tag sync after
+  `tags_updated`), with the item's default stack, and stored on the active enchantment and loot snapshots until the
+  next install or the world closing: answer from the item and the enchantment alone. Creative anvil bypass,
+  enchanted-book combining, enchantment conflicts, and `Host::enchantment_supports` (stock `supported_items`
+  membership) keep their existing behaviour.
+- `ItemPart::is_primary_item_for` is `IItemExtension.isPrimaryItemFor` (server-side, version 2): whether enchantment
+  selection may offer `event.enchantment` to the part's item. `event.primary` arrives with enchantment support
+  (`supports_enchantment` / `supported_items`) checked before `primary_items`; a plain `minecraft:book` arrives with
+  `event.primary == true` and is asked so a listener may refuse it. Selection chooses the enchanting table's offers
+  and clues, loot `enchant_with_levels`, trades and spawn gear, all inside a roll. So the part is asked once per
+  registered enchantment on the server after `supports_enchantment` when parts install (world open and `/reload`),
+  with the item's default stack, and selection reads the answers stored on that server's enchantment and loot
+  snapshots until the next install or the world closing: answer from the item and the enchantment alone.
+- `ItemPart::apply_enchantments` is `IItemExtension.applyEnchantments` (server-side): the enchanting table's result for the
   input stack and the list it chose (`event.enchantments`). `event.result` arrives as vanilla's (a book becomes
   an enchanted book, then each level is added). The input slot holds what the part leaves, and
   `player_enchant_item`, the `enchanted_item` trigger and `enchant_item` see it; the levels and lapis paid don't
   change. An invalid stack, or a count other than the input's, is refused, and vanilla's result is kept.
-- `ItemPart::is_not_replaceable_by_pick_action` is `IItemExtension.isNotReplaceableByPickAction`: when a pick
+- `ItemPart::is_not_replaceable_by_pick_action` is `IItemExtension.isNotReplaceableByPickAction` (server-side): when a pick
   moves an item into a full hotbar, whether the stack in `event.slot` must stay. `event.not_replaceable` arrives
   as vanilla's (the stack is enchanted). The hotbar is asked from the selected slot on until a stack answers
   `false`, and the pick uses that slot; with every stack kept, it uses the selected one.

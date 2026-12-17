@@ -5,20 +5,23 @@ pub trait Hooks {
     /// `enchantment` (an id such as `minecraft:sharpness`), so that enchantment selection may
     /// offer it? Selection (`EnchantmentHelper.getAvailableEnchantmentResults`) chooses the
     /// enchanting table's offers and clues, loot `enchant_with_levels`, trades and spawn gear.
-    /// A book skips the question and is offered every enchantment. `primary` arrives with
-    /// vanilla's `Enchantment.isPrimaryItem`: the item is in the enchantment's
-    /// `supported_items`, and in its `primary_items` when that is set; set it `true` to offer
-    /// the enchantment to the item or `false` to withhold it. The answer is per item and
-    /// enchantment: selection runs inside rolls that can't ask a part, so each item's parts
-    /// are asked once per registered enchantment when parts install (world open and
-    /// `/reload`), with `stack` the item's default stack, and selection reads the answers
-    /// stored on that server's enchantment registry until its next install or its world
-    /// closes. Answer from the item and `enchantment` alone. Only the `ItemPart`s attached to
-    /// `stack`'s item are asked, on the logical server, with a read-only `Host`. The contract
-    /// beyond the method's name and parameters is Horizon's reading, not checked against
-    /// NeoForge's.
+    ///
+    /// Version 2: `primary` arrives with enchantment support (`supports_enchantment` /
+    /// `supported_items`) checked before `primary_items`, and a plain `minecraft:book`
+    /// defaults to `true` and is asked so a listener may refuse it. Set `primary` to `true`
+    /// to offer the enchantment to the item or `false` to withhold it.
+    ///
+    /// The answer is per item and enchantment: selection runs inside rolls that can't ask a
+    /// part, so each item's parts are asked once per registered enchantment when parts
+    /// install (world open and `/reload`), with `stack` the item's default stack, after
+    /// `supports_enchantment` resolves. Selection reads the answers stored on that server's
+    /// enchantment and loot snapshots until its next install or its world closes. Answer
+    /// from the item and `enchantment` alone. Only the `ItemPart`s attached to `stack`'s
+    /// item are asked, on the logical server, with a read-only `Host`. The contract beyond
+    /// the method's name and parameters is Horizon's reading, not checked against NeoForge's.
     #[hook(
         side = "server",
+        version = 2,
         contract = "listen",
         scope = "item",
         key = "stack",
