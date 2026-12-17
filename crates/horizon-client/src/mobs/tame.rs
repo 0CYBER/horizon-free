@@ -298,67 +298,115 @@ pub fn owned_by(owner: Option<[i32; 4]>, uuid: [i32; 4]) -> bool {
 /// (`isPassenger`), on a lead or holding one's data until it is found after
 /// loading (`mayBeLeashed`), or an owner who is a spectator.
 fn unable_to_move_to_owner(m: &Mob, w: &MobWorld) -> bool {
+    movement_blocked(m) || owner_view(m, w).is_some_and(|p| p.spectator)
+}
+fn movement_blocked(m: &Mob) -> bool {
     m.extra.sitting
         || m.extra.passenger
         || m.extra.leash.is_some()
         || m.extra.leash_pending.is_some()
-        || owner_view(m, w).is_some_and(|p| p.spectator)
 }
 /// `TamableAnimal.tryToTeleportToOwner`: ten tries around the owner.
 fn teleport_to_owner(m: &mut Mob, w: &MobWorld) {
     let Some((at, _, _)) = owner(m, w) else {
         return;
     };
-    let base = [
-        at.x.floor() as i32,
-        at.y.floor() as i32,
-        at.z.floor() as i32,
-    ];
-    for _ in 0..10 {
+    let pet = PetTeleport::new(m);
+    if let Some(to) = pet.landing(w, at, teleport_offsets(m)) {
+        super::living::teleports::snap_to_with(m, to, w.section_writer.clone());
+        m.nav_stop();
+    }
+}
+
+/// Pets with a FollowOwnerGoal that can follow a player outside their local view.
+pub fn mobile_pet_owner(m: &Mob) -> Option<[i32; 4]> {
+    if !m.extra.tame
+        || m.removed
+        || !m.alive()
+        || m.no_ai
+        || movement_blocked(m)
+        || m.extra.mount.is_some()
+        || !matches!(m.species(), Species::Wolf | Species::Cat | Species::Parrot)
+    {
+        return None;
+    }
+    m.extra.owner
+}
+
+/// Draw lazily for a local owner. Across regions the pet sends the ten attempts
+/// together so only the owner's thread needs to read the destination blocks.
+pub fn teleport_offsets(m: &mut Mob) -> impl Iterator<Item = [i32; 3]> + '_ {
+    (0..10).filter_map(move |_| {
         let xd = m.random.next_int_bound(7).unwrap_or(0) - 3;
         let zd = m.random.next_int_bound(7).unwrap_or(0) - 3;
         if xd.abs() < 2 && zd.abs() < 2 {
-            continue;
+            return None;
         }
         let yd = m.random.next_int_bound(3).unwrap_or(0) - 1;
-        let p = [base[0] + xd, base[1] + yd, base[2] + zd];
-        if can_teleport_to(m, w, p) {
-            super::living::teleports::snap_to_with(
-                m,
+        Some([xd, yd, zd])
+    })
+}
+
+/// The part of a pet needed to check a landing in the owner's world.
+pub struct PetTeleport {
+    half: f64,
+    height: f64,
+    flies: bool,
+}
+
+impl PetTeleport {
+    pub fn new(m: &Mob) -> Self {
+        Self {
+            half: f64::from(m.width()) / 2.0,
+            height: f64::from(m.height()),
+            flies: m.species() == Species::Parrot,
+        }
+    }
+
+    pub fn landing(
+        &self,
+        w: &MobWorld,
+        at: Vec3,
+        offsets: impl IntoIterator<Item = [i32; 3]>,
+    ) -> Option<Vec3> {
+        let base = [
+            at.x.floor() as i32,
+            at.y.floor() as i32,
+            at.z.floor() as i32,
+        ];
+        offsets.into_iter().find_map(|[xd, yd, zd]| {
+            let p = [base[0] + xd, base[1] + yd, base[2] + zd];
+            self.can_teleport_to(w, p).then(|| {
                 Vec3::new(
                     f64::from(p[0]) + 0.5,
                     f64::from(p[1]),
                     f64::from(p[2]) + 0.5,
-                ),
-                w.section_writer.clone(),
-            );
-            m.nav_stop();
-            return;
+                )
+            })
+        })
+    }
+
+    /// `TamableAnimal.canTeleportTo`: walkable, not on leaves unless flying, no collision.
+    fn can_teleport_to(&self, w: &MobWorld, p: [i32; 3]) -> bool {
+        let below = w.facts.get(w.world.block(p[0], p[1] - 1, p[2]));
+        if !below.full_collision || (!self.flies && below.name.ends_with("_leaves")) {
+            return false;
         }
+        let here = w.facts.get(w.world.block(p[0], p[1], p[2]));
+        if here.fluid != crate::blocks::Fluid::None {
+            return false;
+        }
+        let half = self.half;
+        let (x, y, z) = (
+            f64::from(p[0]) + 0.5,
+            f64::from(p[1]),
+            f64::from(p[2]) + 0.5,
+        );
+        w.no_collision(Aabb::new(
+            Vec3::new(x - half, y, z - half),
+            Vec3::new(x + half, y + self.height, z + half),
+        ))
     }
-}
-/// `TamableAnimal.canTeleportTo`: walkable, not on leaves (unless it can
-/// fly, `Parrot.canFlyToOwner`), no collision.
-fn can_teleport_to(m: &Mob, w: &MobWorld, p: [i32; 3]) -> bool {
-    let below = w.facts.get(w.world.block(p[0], p[1] - 1, p[2]));
-    let flies = m.species() == Species::Parrot;
-    if !below.full_collision || (!flies && below.name.ends_with("_leaves")) {
-        return false;
-    }
-    let here = w.facts.get(w.world.block(p[0], p[1], p[2]));
-    if here.fluid != crate::blocks::Fluid::None {
-        return false;
-    }
-    let half = f64::from(m.width()) / 2.0;
-    let (x, y, z) = (
-        f64::from(p[0]) + 0.5,
-        f64::from(p[1]),
-        f64::from(p[2]) + 0.5,
-    );
-    w.no_collision(Aabb::new(
-        Vec3::new(x - half, y, z - half),
-        Vec3::new(x + half, y + f64::from(m.height()), z + half),
-    ))
 }
 fn owner_distance_sqr(m: &Mob, w: &MobWorld) -> Option<f64> {
     owner(m, w).map(|(at, _, _)| m.distance_sqr(at))

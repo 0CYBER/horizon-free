@@ -62,6 +62,67 @@ fn cross(from: &mut Game<'_>, to: &mut Game<'_>, dx: f64, ids: &[u32]) {
 
 #[test]
 #[ignore = "daily"]
+fn standing_pets_follow_a_remote_owner_only_to_safe_ground() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            let mut b = a.region_topology().born.into_iter().next().unwrap().game;
+            b.lan.as_ref().unwrap().hub.publish_roster();
+            let start = Vec3::new(4.5, 64.0, 5.5);
+            for (id, kind) in [
+                (611, "minecraft:wolf"),
+                (612, "minecraft:cat"),
+                (613, "minecraft:cat"),
+            ] {
+                let mut pet =
+                    Mob::new(id, a.res.mob_types().get(kind).unwrap().clone(), start, 0.0);
+                pet.extra.tame = true;
+                pet.extra.owner = Some([0, 0, 0, 13]);
+                a.mobs.push(pet);
+            }
+            // The owner's region has only air. No pet should be sent into the void.
+            a.hand_off_strays(None);
+            b.run_region_tasks();
+            a.hand_off_strays(None);
+            b.run_region_tasks();
+            assert_eq!(mob_ids(a), [101, 611, 612, 613]);
+
+            let stone = b
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            for x in 4797..=4803 {
+                for z in 2..=8 {
+                    b.world.set(x, 63, z, stone).unwrap();
+                }
+            }
+            a.hand_off_strays(None);
+            b.run_region_tasks();
+            // A sit order while a landing check is in flight cancels the move.
+            a.mobs
+                .iter_mut()
+                .find(|m| m.id == 613)
+                .unwrap()
+                .extra
+                .sitting = true;
+            a.hand_off_strays(None);
+            b.run_region_tasks();
+            assert_eq!(mob_ids(a), [101, 613]);
+            assert_eq!(mob_ids(&b), [202, 611, 612]);
+            for pet in b.mobs.iter().filter(|m| m.id != 202) {
+                assert_eq!(pet.extra.owner, Some([0, 0, 0, 13]));
+                assert_eq!(pet.position.y, 64.0);
+                assert!((pet.position.x - FAR).abs() <= 3.5);
+                assert!((pet.position.z - 5.0).abs() <= 3.5);
+            }
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn entities_crossing_between_regions_a_thousand_times_are_neither_lost_nor_doubled() {
     crate::game::region_teleport_tests::on_server_stack(|| {
         region_of_two_far_players(|a, spare, _shared, spares| {
