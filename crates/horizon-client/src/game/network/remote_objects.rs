@@ -201,7 +201,7 @@ impl Game<'_> {
     fn remote_painting_variant(&self, id: i32) -> Option<super::paintings::Variant> {
         let r = self.remote.as_ref()?;
         let name = r.registries.name("minecraft:painting_variant", id)?;
-        self.painting_variants.get(name).cloned()
+        self.painting_variants().get(name).cloned()
     }
 
     /// `handleSetEntityData` for an object: what changes how it looks.

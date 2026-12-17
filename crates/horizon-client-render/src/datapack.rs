@@ -810,10 +810,11 @@ pub const MOB_VARIANT_KINDS: [&str; 12] = [
 ];
 /// `<kind-dir>/<ns>:<path>` for a pack file the content tables read:
 /// `recipe/`, `recipe_filter/`, `loot_table/`, `advancement/`, `trade_set/`,
-/// `villager_trade/`, `dialog/`, `damage_type/`, `dimension_type/`, `data_maps/`, enchantments, songs,
-/// instruments, predicates, item modifiers, trim materials and patterns, the mob
-/// variant registries (`wolf_variant/`, `pig_sound_variant/`...), or
-/// `tags/<sub>/`, where the id keeps the sub path so a nested tag kind stays addressable.
+/// `villager_trade/`, `dialog/`, `damage_type/`, `dimension_type/`, `data_maps/`,
+/// `painting_variant/`, `banner_pattern/`, enchantments, songs, instruments,
+/// predicates, item modifiers, trim materials and patterns, the mob variant
+/// registries (`wolf_variant/`, `pig_sound_variant/`...), or `tags/<sub>/`,
+/// where the id keeps the sub path so a nested tag kind stays addressable.
 fn content_id(file: &str) -> Option<String> {
     let rest = file.strip_prefix("data/")?;
     let (ns, rest) = rest.split_once('/')?;

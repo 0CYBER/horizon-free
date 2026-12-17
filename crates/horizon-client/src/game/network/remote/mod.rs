@@ -609,6 +609,8 @@ pub(super) struct Remote {
     pub(super) enchantments: Option<Arc<horizon_client::enchant::Enchantments>>,
     /// The host's banner patterns and ordered loom tags, when synchronized.
     pub(super) banners: Option<Arc<horizon_client::banner::Banners>>,
+    /// The host's painting variants and `#minecraft:placeable` tag, when synchronized.
+    pub(super) painting_variants: Option<crate::game::paintings::PaintingVariants>,
     pub(super) joined: bool,
     /// The connection follows a `/transfer` (`ConnectScreen.startConnecting` with a
     /// `TransferState`): a failed join is titled `connect.failed.transfer`.

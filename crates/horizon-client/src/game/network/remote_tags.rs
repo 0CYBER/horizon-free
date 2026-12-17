@@ -31,6 +31,20 @@ impl Game<'_> {
                     r.banners = banners;
                 }
             }
+            if tags
+                .registries
+                .iter()
+                .any(|r| r.registry == "minecraft:painting_variant")
+                && let Some(r) = self.remote.as_ref()
+            {
+                let painting_variants = super::paintings::PaintingVariants::from_synced(
+                    &r.registries,
+                    &self.painting_variants,
+                );
+                if let Some(r) = self.remote.as_mut() {
+                    r.painting_variants = painting_variants;
+                }
+            }
             self.set_server_items(items);
         }
         self.refresh_server_stonecutting();

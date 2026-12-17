@@ -794,10 +794,9 @@ struct WorldTables {
     reload_sources: Option<Arc<horizon_client::crafting::ResolvedSources>>,
     /// The values of the data map types native mods registered (`native_data_map_types`).
     data_maps: native_data_maps::DataMaps,
-    /// The entity type, biome, structure and damage type tags with the packs'
-    /// over the game's own, by registry (`TagLoader.loadTagsForExistingRegistries`):
-    /// what the predicates' `#tag`s of those registries read.
+    /// The entity type, biome, structure and damage type tags (`TagLoader.loadTagsForExistingRegistries`).
     pack_tags: HashMap<&'static str, HashMap<String, HashSet<String>>>,
+    painting_variants: paintings::PaintingVariants,
     /// The mob variant registries with the packs' entries over the game's own
     /// (`RegistryDataLoader.WORLDGEN_REGISTRIES`): read when the world opens and
     /// kept through `/reload`, as vanilla freezes them with the server.

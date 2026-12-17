@@ -1493,9 +1493,10 @@ impl HudAtlas {
             .into_iter()
             .filter(|namespace| namespace != "minecraft")
         {
-            for folder in ["entity", "mob_effect", "particle", "gui"] {
+            for folder in ["entity", "mob_effect", "particle", "gui", "painting"] {
                 if ((folder == "entity" || folder == "mob_effect") && folders.contains(&folder))
                     || (folder == "particle" && folders.contains(&"particle"))
+                    || (folder == "painting" && folders.contains(&"painting"))
                     || (folder == "gui" && full)
                 {
                     walk(
