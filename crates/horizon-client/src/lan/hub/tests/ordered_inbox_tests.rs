@@ -966,9 +966,13 @@ fn unsigned_command_and_source_chat_reach_remote_regions_and_honor_hidden() {
     assert!(disguised_texts(&server_out).is_empty());
 
     // Source chat (console `/say`) reaches remote players.
-    region.broadcast_source_chat(
+    let bound = region.bind_chat_type(
         "say_command",
         horizon_protocol::text::literal("Server"),
+        None,
+    );
+    region.broadcast_source_chat(
+        &bound,
         horizon_protocol::text::literal("console hi"),
         None,
         &[],

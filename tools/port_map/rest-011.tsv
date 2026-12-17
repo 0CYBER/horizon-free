@@ -8,11 +8,11 @@ VarInt.getByteSize	port	crates/horizon-protocol/src/buf.rs::varint_size
 VarLong.getByteSize	skip:java		byte-size helper with no caller here; Horizon writes varlongs and measures the buffer
 Varint21FrameDecoder.copyVarint	inline	crates/horizon-protocol/src/frame.rs::split	the 3-byte length read and the 'length wider than 21 bits' error
 Varint21FrameDecoder.decode	port	crates/horizon-protocol/src/frame.rs::split	the length prefix is read by frame::header, which refuses a zero frame as corrupted, and split cuts the frame at it
-ChatType.bind	port	crates/horizon-client/src/lan/hub/chat.rs::Hub::handle_chat	the bound takes the chat type and the sender's display name
+ChatType.bind	port	crates/horizon-client/src/lan/hub/chat.rs::Hub::bind_chat_type	the world registry's id, the source display name and optional target
 ChatTypeDecoration.incomingDirectMessage	skip:data		chat_type registry bootstrap; the msg decorations come from the chat_type data
 ChatTypeDecoration.outgoingDirectMessage	skip:data		chat_type registry bootstrap; the msg decorations come from the chat_type data
-ChatTypeDecoration.decorate	port	crates/horizon-client/src/game/network/remote/mod.rs::chat_type_decorate	the chat type's translation with its style, on the client when a PlayerChat or DisguisedChat arrives
-ChatTypeDecoration.resolveParameters	port	crates/horizon-client/src/game/network/remote/mod.rs::chat_type_decorate	the parameter list (sender, target, content) built in format_chat
+ChatTypeDecoration.decorate	port	crates/horizon-client/src/game/network/remote/mod.rs::chat_type_decorate	select the received type's chat or narration decoration
+ChatTypeDecoration.resolveParameters	port	crates/horizon-client/src/lan/data.rs::decorate_chat_component	the ordered sender, target and content parameters shared by server and client
 ClickEvent.Action.filterForSerialization	port	crates/horizon-client-core/src/component.rs::object_style	gap: minor: a disallowed action (open_file) is dropped; vanilla refuses the whole component
 CommonComponents.optionStatus	port	crates/horizon-client-render/src/options_ui_values.rs::on_off	options.on / options.off text for the boolean (the composed Component overload stays at its own call sites)
 CommonComponents.joinForNarration	port	crates/horizon-client-render/src/widgets.rs::join_for_narration	the parts joined with ". " (NARRATION_SEPARATOR), as vanilla; every narrated title-and-message screen goes through it

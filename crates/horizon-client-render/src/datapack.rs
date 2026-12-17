@@ -811,6 +811,7 @@ pub const MOB_VARIANT_KINDS: [&str; 12] = [
 const CONTENT_KINDS: &[&str] = &[
     "advancement",
     "banner_pattern",
+    "chat_type",
     "context_float_provider",
     "context_int_provider",
     "damage_type",

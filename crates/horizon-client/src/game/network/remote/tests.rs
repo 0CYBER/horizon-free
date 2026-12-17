@@ -5342,12 +5342,14 @@ fn chat_is_narrated_with_its_chat_types_narration_decoration() {
     };
     let content = json!("hi");
     let (incoming, _) = parse_snbt(
-        r#"{chat:{translation_key:"commands.message.display.incoming",parameters:["sender","content"],style:{color:"gray",italic:1b}},narration:{translation_key:"chat.type.text.narrate",parameters:["sender","content"]}}"#,
+        r#"{chat:{translation_key:"commands.message.display.incoming",parameters:["sender","content"],style:{color:"gray",italic:1b,text:"PREFIX",extra:["suffix"]}},narration:{translation_key:"chat.type.text.narrate",parameters:["sender","content"],style:{text:"ignored",extra:["ignored"]}}}"#,
     )
     .unwrap();
     let chat = chat_type_decorate(Some(&incoming), Decoration::Chat, &bound, &content);
     assert_eq!(chat["translate"], "commands.message.display.incoming");
     assert_eq!(chat["color"], "gray");
+    assert_eq!(chat["italic"], true);
+    assert!(chat.get("text").is_none() && chat.get("extra").is_none());
     assert_eq!(chat["with"], json!(["Steve", "hi"]));
     assert_eq!(
         chat_type_decorate(Some(&incoming), Decoration::Narration, &bound, &content),

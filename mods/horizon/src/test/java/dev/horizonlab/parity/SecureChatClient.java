@@ -46,8 +46,11 @@ import javax.crypto.SecretKey;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.arguments.ArgumentSignatures;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.ProtocolInfo;
+import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
 import net.minecraft.network.chat.LastSeenMessages;
@@ -69,6 +72,7 @@ import net.minecraft.network.protocol.common.ServerboundClientInformationPacket;
 import net.minecraft.network.protocol.common.ServerboundKeepAlivePacket;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
 import net.minecraft.network.protocol.configuration.ClientboundFinishConfigurationPacket;
+import net.minecraft.network.protocol.configuration.ClientboundRegistryDataPacket;
 import net.minecraft.network.protocol.configuration.ClientboundSelectKnownPacks;
 import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
 import net.minecraft.network.protocol.configuration.ServerboundFinishConfigurationPacket;
@@ -196,6 +200,10 @@ public final class SecureChatClient {
         settle(all, "carol emotes, unsigned arguments");
         carol.command("say plain announcement");
         settle(all, "carol says through the unsigned packet");
+        alice.signedCommand("teammsg signed team", "message", "signed team");
+        settle(all, "alice signs a team message");
+        bob.command("tm unsigned team");
+        settle(all, "bob answers with the unsigned alias");
         bob.signedCommand("say mismatch", "nothing", "mismatch");
         settle(all, "bob signs the wrong argument");
         bob.chat("after the mismatch");
@@ -347,6 +355,12 @@ public final class SecureChatClient {
                 Packet<?> p = read();
                 if (p instanceof ClientboundSelectKnownPacks packs) {
                     send(new ServerboundSelectKnownPacks(packs.knownPacks()));
+                } else if (p instanceof ClientboundRegistryDataPacket registry && registry.registry().equals(Registries.CHAT_TYPE)) {
+                    for (var entry : registry.entries()) {
+                        var type = entry.data().map(tag -> ChatType.DIRECT_CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow());
+                        record("chat type " + entry.id() + " " + type.map(t ->
+                            ChatType.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, t).getOrThrow().toString()).orElse("known"));
+                    }
                 } else if (p instanceof ClientboundKeepAlivePacket k) {
                     send(new ServerboundKeepAlivePacket(k.getId()));
                 } else if (p instanceof ClientboundPingPacket ping) {

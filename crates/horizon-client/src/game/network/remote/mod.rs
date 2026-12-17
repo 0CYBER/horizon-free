@@ -38,7 +38,7 @@ use horizon_client::{
     entities::{Experience, ExperienceOrb, ItemEntity},
     hud::HudBatch,
     items::ItemStack,
-    lan::data::{BIOME_REGISTRY, client_biomes},
+    lan::data::{BIOME_REGISTRY, client_biomes, decorate_chat_component},
     menu::Input,
     mobs::{Mob, MobType, Who},
     motion::{MotionWorld, PlayerMotion},
@@ -117,41 +117,12 @@ fn chat_type_decorate(
     bound: &play::ChatTypeBound,
     content: &serde_json::Value,
 ) -> serde_json::Value {
-    use horizon_client::scoreboard::tag_to_json;
     let (field, default_key) = match decoration {
         Decoration::Chat => ("chat", "chat.type.text"),
         Decoration::Narration => ("narration", "chat.type.text.narrate"),
     };
     let decoration = chat_type.and_then(|t| t.get(field));
-    let key = match decoration.and_then(|d| d.get("translation_key")) {
-        Some(Tag::String(s)) => s.to_string_lossy(),
-        _ => default_key.into(),
-    };
-    let parameter = |name: &str| match name {
-        "sender" => tag_to_json(&bound.name),
-        "target" => bound
-            .target
-            .as_ref()
-            .map_or_else(|| serde_json::Value::from(""), tag_to_json),
-        _ => content.clone(),
-    };
-    let with: Vec<serde_json::Value> = match decoration.and_then(|d| d.get("parameters")) {
-        Some(Tag::List(list)) => list
-            .iter()
-            .map(|p| match p {
-                Tag::String(s) => parameter(&s.to_string_lossy()),
-                _ => serde_json::Value::from(""),
-            })
-            .collect(),
-        _ => vec![parameter("sender"), parameter("content")],
-    };
-    let mut component = match decoration.and_then(|d| d.get("style")) {
-        Some(style @ Tag::Compound(_)) => tag_to_json(style),
-        _ => serde_json::json!({}),
-    };
-    component["translate"] = key.into();
-    component["with"] = with.into();
-    component
+    decorate_chat_component(decoration, default_key, bound, content)
 }
 
 /// A text component the server sent, for the HUD.

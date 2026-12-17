@@ -2702,15 +2702,20 @@ impl Game<'_> {
                     if cancel {
                         continue;
                     }
-                    let mut line = format!("<{name}> {raw}");
                     if text != original {
                         // `withUnsignedContent`: clients show the mod's text,
                         // the signature still covers what was typed.
                         message.unsigned_content =
                             Some(horizon_client::lan::data::component_nbt(&text.component()));
-                        line = format!("<{name}> {}", text.plain());
                     }
                     let said = text.plain();
+                    let line = self
+                        .lan
+                        .as_ref()?
+                        .hub
+                        .sync_data()
+                        .pack_chat(&bound, || text.component())
+                        .map_or_else(|| format!("<{name}> {said}"), |line| line.plain());
                     self.lan_broadcast_chat(&message, &bound, line, &name, &said)?;
                     // The event stream and its bridges record what players saw, a mod's
                     // rewrite included.

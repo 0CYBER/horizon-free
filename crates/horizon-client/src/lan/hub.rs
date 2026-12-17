@@ -2160,7 +2160,8 @@ impl Hub {
     /// say_command named after the source, reaching both local guests and
     /// players held by other regions via the shared roster.
     pub fn say(&self, source: &str, text: &str) {
-        self.broadcast_source_chat("say_command", literal(source), literal(text), None, &[]);
+        let bound = self.bind_chat_type("say_command", literal(source), None);
+        self.broadcast_source_chat(&bound, literal(text), None, &[]);
     }
     /// Disconnect a guest with a reason (ServerGamePacketListenerImpl.disconnect), once
     /// ([`Guest::begin_disconnect`]): a guest already on the way out keeps its first reason.

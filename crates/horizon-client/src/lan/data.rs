@@ -7,6 +7,7 @@ use horizon_core::nbt::{JavaString, Tag};
 use horizon_protocol::{
     entity_data,
     packets::configuration::{RegistryData, RegistryEntry, RegistryTags, TagEntry, UpdateTags},
+    packets::play::ChatTypeBound,
     registry::{Builtin, Dynamic},
 };
 use serde_json::Value;
@@ -109,6 +110,7 @@ pub const CORE_PACK: (&str, &str, &str) = ("minecraft", "core", horizon_protocol
 /// by the ids in these registries, and mobs their variants (`pack_variants`).
 const PACK_REGISTRIES: &[&str] = &[
     "minecraft:banner_pattern",
+    "minecraft:chat_type",
     "minecraft:dialog",
     "minecraft:dimension_type",
     "minecraft:enchantment",
@@ -159,6 +161,70 @@ struct Entries {
     /// The entry comes from a world's data pack, which no client knows, so
     /// its data is always sent.
     from_pack: Vec<bool>,
+}
+
+/// `Style.Serializer.MAP_CODEC` ignores unknown keys. In particular, component
+/// content like `text` or `extra` cannot replace or extend the translation.
+fn chat_style_field(key: &str) -> bool {
+    matches!(
+        key,
+        "color"
+            | "shadow_color"
+            | "bold"
+            | "italic"
+            | "underlined"
+            | "strikethrough"
+            | "obfuscated"
+            | "click_event"
+            | "hover_event"
+            | "insertion"
+            | "font"
+    )
+}
+
+/// `ChatTypeDecoration.resolveParameters`: apply one decoration's style and
+/// ordered parameters identically on the server and receiving clients.
+pub fn decorate_chat_component(
+    decoration: Option<&Tag>,
+    default_key: &str,
+    bound: &ChatTypeBound,
+    content: &Value,
+) -> Value {
+    use crate::scoreboard::tag_to_json;
+    let key = match decoration.and_then(|d| d.get("translation_key")) {
+        Some(Tag::String(s)) => s.to_string_lossy(),
+        _ => default_key.into(),
+    };
+    let parameter = |name: &str| match name {
+        "sender" => tag_to_json(&bound.name),
+        "target" => bound
+            .target
+            .as_ref()
+            .map_or_else(|| Value::from(""), tag_to_json),
+        _ => content.clone(),
+    };
+    let with: Vec<Value> = match decoration.and_then(|d| d.get("parameters")) {
+        Some(Tag::List(list)) => list
+            .iter()
+            .map(|p| match p {
+                Tag::String(s) => parameter(&s.to_string_lossy()),
+                _ => Value::from(""),
+            })
+            .collect(),
+        _ => vec![parameter("sender"), parameter("content")],
+    };
+    let mut component = serde_json::Map::new();
+    if let Some(Tag::Compound(style)) = decoration.and_then(|d| d.get("style")) {
+        for (name, value) in style {
+            let name = name.to_string_lossy();
+            if chat_style_field(&name) {
+                component.insert(name, tag_to_json(value));
+            }
+        }
+    }
+    component.insert("translate".into(), key.into());
+    component.insert("with".into(), with.into());
+    Value::Object(component)
 }
 
 /// The damage registry already bound for gameplay at world entry. Keeping
@@ -393,11 +459,167 @@ fn validate_banner_pattern(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_pack_entry(dir: &str, value: &Value) -> Result<(), String> {
+fn valid_argb_color(value: &Value) -> bool {
+    json_int(Some(value)).is_some_and(|n| i32::try_from(n).is_ok())
+        || value.as_array().is_some_and(|a| {
+            a.len() == 4 && a.iter().all(|v| v.as_f64().is_some_and(f64::is_finite))
+        })
+}
+
+fn valid_chat_string(s: &str) -> bool {
+    s.chars().all(|c| c != '§' && c >= ' ' && c != '\x7f')
+}
+
+/// Vanilla `Util.parseAndValidateUntrustedUri`: `http` or `https` URI with no
+/// whitespace or control characters.
+fn valid_untrusted_uri(s: &str) -> bool {
+    let Some((scheme, rest)) = s.split_once(':') else {
+        return false;
+    };
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !rest.is_empty()
+        && !s.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// Vanilla `UUIDUtil.LENIENT_CODEC`: 4-int array or hyphenated UUID string.
+fn valid_lenient_uuid(value: &Value) -> bool {
+    if let Some(arr) = value.as_array() {
+        return arr.len() == 4
+            && arr
+                .iter()
+                .all(|v| json_int(Some(v)).is_some_and(|n| i32::try_from(n).is_ok()));
+    }
+    let Some(s) = value.as_str() else {
+        return false;
+    };
+    let mut parts = s.split('-');
+    let lens = [8, 4, 4, 4, 12];
+    lens.into_iter().all(|len| {
+        parts
+            .next()
+            .is_some_and(|p| p.len() == len && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    }) && parts.next().is_none()
+}
+
+/// Vanilla `ClickEvent.CODEC`: `open_file` is rejected from server data.
+fn valid_click_event(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    match obj.get("action").and_then(Value::as_str) {
+        Some("open_url") => obj
+            .get("url")
+            .and_then(Value::as_str)
+            .is_some_and(valid_untrusted_uri),
+        Some("run_command" | "suggest_command") => obj
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(valid_chat_string),
+        Some("change_page") => {
+            json_int(obj.get("page")).is_some_and(|n| (1..=i32::MAX as i64).contains(&n))
+        }
+        Some("copy_to_clipboard") => obj.get("value").is_some_and(Value::is_string),
+        Some("show_dialog") => obj
+            .get("dialog")
+            .is_some_and(|d| d.as_str().is_some_and(valid_resource_id) || d.is_object()),
+        Some("custom") => {
+            obj.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(valid_resource_id)
+                && obj.get("payload").is_none_or(|p| !p.is_null())
+        }
+        _ => false,
+    }
+}
+
+/// Vanilla `HoverEvent.CODEC`.
+fn valid_hover_event(value: &Value) -> bool {
+    let Some(obj) = value.as_object() else {
+        return false;
+    };
+    match obj.get("action").and_then(Value::as_str) {
+        Some("show_text") => obj.get("value").is_some_and(valid_text_component),
+        Some("show_item") => {
+            obj.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| valid_resource_id(id) && id != "air" && id != "minecraft:air")
+                && obj
+                    .get("count")
+                    .is_none_or(|c| json_int(Some(c)).is_some_and(|n| (1..=99).contains(&n)))
+                && obj.get("components").is_none_or(Value::is_object)
+        }
+        Some("show_entity") => {
+            obj.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(valid_resource_id)
+                && obj.get("uuid").is_some_and(valid_lenient_uuid)
+                && obj.get("name").is_none_or(valid_text_component)
+        }
+        _ => false,
+    }
+}
+
+/// Validate every field retained by `Style.Serializer.MAP_CODEC` so a pack
+/// cannot publish a style that vanilla clients fail to decode during
+/// configuration.
+fn validate_chat_style(
+    field: &str,
+    style: &mut serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    style.retain(|name, _| chat_style_field(name));
+    for (name, value) in style.iter() {
+        let ok = match name.as_str() {
+            "color" => value.as_str().is_some_and(crate::component::is_color),
+            "shadow_color" => valid_argb_color(value),
+            "bold" | "italic" | "underlined" | "strikethrough" | "obfuscated" => value.is_boolean(),
+            "click_event" => valid_click_event(value),
+            "hover_event" => valid_hover_event(value),
+            "insertion" => value.is_string(),
+            "font" => value.as_str().is_some_and(valid_resource_id),
+            _ => false,
+        };
+        if !ok {
+            return Err(format!("invalid {field} style {name}"));
+        }
+    }
+    Ok(())
+}
+
+/// `ChatType.DIRECT_CODEC` and `ChatTypeDecoration.CODEC`: both decorations
+/// are required, and their parameter lists are ordered (possibly empty).
+fn validate_chat_type(value: &mut Value) -> Result<(), String> {
+    for field in ["chat", "narration"] {
+        let decoration = value
+            .get_mut(field)
+            .ok_or_else(|| format!("missing {field} decoration"))?;
+        if !decoration["translation_key"].is_string() {
+            return Err(format!("{field} requires a translation_key"));
+        }
+        let parameters = decoration["parameters"]
+            .as_array()
+            .ok_or_else(|| format!("{field} requires a parameter list"))?;
+        if !parameters
+            .iter()
+            .all(|p| matches!(p.as_str(), Some("sender" | "target" | "content")))
+        {
+            return Err(format!("invalid {field} parameter"));
+        }
+        if let Some(style) = decoration.get_mut("style") {
+            let style = style
+                .as_object_mut()
+                .ok_or_else(|| format!("{field} style must be an object"))?;
+            validate_chat_style(field, style)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_pack_entry(dir: &str, value: &mut Value) -> Result<(), String> {
     match dir {
         "painting_variant" => validate_painting_variant(value),
         "instrument" => validate_instrument(value),
         "banner_pattern" => validate_banner_pattern(value),
+        "chat_type" => validate_chat_type(value),
         _ => {
             if !value.is_object() {
                 return Err(format!("{dir} must be a JSON object"));
@@ -423,7 +645,7 @@ fn pack_entries(
             continue;
         };
         let top = horizon_world::loot::PackOverlay::top(files);
-        let value = match serde_json::from_slice::<Value>(top) {
+        let mut value = match serde_json::from_slice::<Value>(top) {
             Ok(value) => value,
             Err(e) => {
                 refusals.push(format!("{dir} {id}: {e}"));
@@ -437,7 +659,7 @@ fn pack_entries(
             entries.retain(|(k, ..)| *k != key);
             continue;
         }
-        if let Err(e) = validate_pack_entry(dir, &value) {
+        if let Err(e) = validate_pack_entry(dir, &mut value) {
             refusals.push(format!("{dir} {id}: {e}"));
             continue;
         }
@@ -1058,6 +1280,32 @@ impl SyncData {
             ));
         }
         meta
+    }
+
+    /// `ChatType.Bound.decorate` for a server-side copy of a line. Keep the
+    /// ordinary formatting fast path unless a pack replaced this exact type.
+    pub fn pack_chat(
+        &self,
+        bound: &ChatTypeBound,
+        content: impl FnOnce() -> Value,
+    ) -> Option<crate::text::Text> {
+        let horizon_protocol::packets::play::ChatTypeHolder::Registry(id) = bound.chat_type else {
+            return None;
+        };
+        let id = id as usize;
+        let (_, types) = self
+            .registries
+            .iter()
+            .find(|(k, _)| k == "minecraft:chat_type")?;
+        if !*types.from_pack.get(id)? {
+            return None;
+        }
+        Some(crate::scoreboard::comp_text(&decorate_chat_component(
+            types.data[id].get("chat"),
+            "chat.type.text",
+            bound,
+            &content(),
+        )))
     }
 
     /// The id of a name in a built-in or synchronized registry.
@@ -2268,6 +2516,89 @@ mod tests {
     }
 
     #[test]
+    fn pack_chat_types_bind_in_file_order_and_override_known_entries() {
+        use crate::datapack::{DataPack, DataStore};
+        use crate::resource_source::ResourceSource;
+        use horizon_protocol::packets::play::ChatTypeHolder;
+        use horizon_world::loot::PackOverlay;
+
+        let root = tempfile::tempdir().unwrap();
+        let pack = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("registries.json"), "{}").unwrap();
+        std::fs::write(root.path().join("items.json"), "{}").unwrap();
+        for (dir, id, key) in [
+            (root.path(), "minecraft/chat_type/chat", "chat.type.text"),
+            (
+                root.path(),
+                "minecraft/chat_type/say_command",
+                "chat.type.announcement",
+            ),
+            (pack.path(), "test/chat_type/nested/custom", "pack.custom"),
+            (pack.path(), "minecraft/chat_type/say_command", "pack.say"),
+        ] {
+            let path = dir.join(format!("data/{id}.json"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let definition = serde_json::json!({
+                "chat": {"translation_key": key, "parameters": ["content", "target", "sender"],
+                    "style": {"text": "PREFIX", "extra": ["suffix"], "color": "gold"}},
+                "narration": {"translation_key": "pack.narrate", "parameters": [],
+                    "style": {"text": "not spoken", "color": "#ffffff"}}
+            });
+            std::fs::write(path, definition.to_string()).unwrap();
+        }
+        let pack = DataPack::from_source(
+            "file/chat".into(),
+            ResourceSource::directory(pack.path().to_owned()),
+        );
+        let files: Vec<_> = DataStore::load(&[&pack]).files.into_iter().collect();
+        let sync = SyncData::load(
+            root.path(),
+            &PackOverlay::new(&files),
+            &horizon_world::item_defaults::read(root.path()).unwrap(),
+            &crate::crafting::ResolvedSources::default(),
+        )
+        .unwrap();
+        let packets = sync.registry_packets(true, &LevelShapes::VANILLA);
+        let entries = &packets
+            .iter()
+            .find(|p| p.registry == "minecraft:chat_type")
+            .unwrap()
+            .entries;
+        assert_eq!(entries[0].id, "minecraft:chat");
+        assert!(entries[0].data.is_none());
+        for (index, id, key) in [
+            (1, "test:nested/custom", "pack.custom"),
+            (2, "minecraft:say_command", "pack.say"),
+        ] {
+            assert_eq!(entries[index].id, id);
+            let wire = entries[index].data.as_ref().unwrap();
+            assert_eq!(
+                wire.get("chat").unwrap().get("translation_key"),
+                Some(&Tag::String(key.into()))
+            );
+            for field in ["chat", "narration"] {
+                let style = wire.get(field).unwrap().get("style").unwrap();
+                assert!(style.get("text").is_none() && style.get("extra").is_none());
+                assert!(style.get("color").is_some());
+            }
+            let bound = ChatTypeBound {
+                chat_type: ChatTypeHolder::Registry(sync.id("minecraft:chat_type", id).unwrap()),
+                name: Tag::String("Alice".into()),
+                target: Some(Tag::String("Red".into())),
+            };
+            let line = sync.pack_chat(&bound, || "hi".into()).unwrap();
+            let component = line.component_view();
+            assert_eq!(component["translate"], key);
+            assert_eq!(component["color"], "gold");
+            assert!(component.get("text").is_none() && component.get("extra").is_none());
+            assert_eq!(
+                component["with"],
+                serde_json::json!([{"text":"hi"}, {"text":"Red"}, {"text":"Alice"}])
+            );
+        }
+    }
+
+    #[test]
     fn broken_pack_registry_files_return_grouped_refusals() {
         use horizon_world::loot::PackOverlay;
         let root = tempfile::tempdir().unwrap();
@@ -2306,6 +2637,22 @@ mod tests {
                 "banner_pattern/test:no_key".to_owned(),
                 vec![br#"{"asset_id":"test:no_key"}"#.to_vec()],
             ),
+            (
+                "chat_type/test:bad_parameter".to_owned(),
+                vec![br#"{"chat":{"translation_key":"t","parameters":["sender"]},"narration":{"translation_key":"n","parameters":["unknown"]}}"#.to_vec()],
+            ),
+            (
+                "chat_type/test:no_narration".to_owned(),
+                vec![br#"{"chat":{"translation_key":"t","parameters":[]}}"#.to_vec()],
+            ),
+            (
+                "chat_type/test:bad_color".to_owned(),
+                vec![br#"{"chat":{"translation_key":"t","parameters":[],"style":{"color":"not_a_color"}},"narration":{"translation_key":"n","parameters":[]}}"#.to_vec()],
+            ),
+            (
+                "chat_type/test:overflow".to_owned(),
+                vec![br##"{"chat":{"translation_key":"t","parameters":[]},"narration":{"translation_key":"n","parameters":[],"style":{"color":"#1000000"}}}"##.to_vec()],
+            ),
         ];
         let overlay = PackOverlay::new(&files);
         let sources = crate::crafting::ResolvedSources::load(
@@ -2332,6 +2679,10 @@ mod tests {
             "damage type test:bad_damage",
             "instrument test:no_desc",
             "banner_pattern test:no_key",
+            "chat_type test:bad_parameter",
+            "chat_type test:no_narration",
+            "chat_type test:bad_color: invalid chat style color",
+            "chat_type test:overflow: invalid narration style color",
         ] {
             assert!(
                 err.contains(expected),
@@ -2361,10 +2712,14 @@ mod tests {
                 "banner_pattern",
                 r#"{"asset_id":"test:b","translation_key":""}"#,
             ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":["sender","content"],"style":{"color":"gold","shadow_color":-16777216,"bold":true,"italic":false,"underlined":true,"strikethrough":false,"obfuscated":false,"insertion":"hi","font":"minecraft:default","click_event":{"action":"suggest_command","command":"/say hi"},"hover_event":{"action":"show_text","value":"tip"}}},"narration":{"translation_key":"n","parameters":[],"style":{"shadow_color":[1.0,0.5,0.25,1.0],"click_event":{"action":"open_url","url":"https://example.com"},"hover_event":{"action":"show_entity","id":"minecraft:pig","uuid":[1,2,3,4]}}}}"#,
+            ),
         ] {
-            let value: Value = serde_json::from_str(body).unwrap();
+            let mut value: Value = serde_json::from_str(body).unwrap();
             assert!(
-                validate_pack_entry(dir, &value).is_ok(),
+                validate_pack_entry(dir, &mut value).is_ok(),
                 "{dir} should accept vanilla-valid {body}"
             );
         }
@@ -2394,10 +2749,54 @@ mod tests {
                 "instrument",
                 r#"{"sound_event":"test:horn","use_duration":1.0,"range":1.0,"description":{}}"#,
             ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"bold":"yes"}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"shadow_color":"red"}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"shadow_color":[1.0,0.0,0.0]}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"insertion":123}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"font":"NOT A VALID ID"}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"click_event":{"action":"open_file","path":"/etc/passwd"}}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"click_event":{"action":"open_url","url":"javascript:alert(1)"}}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"click_event":{"action":"change_page","page":0}}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"hover_event":{"action":"show_text","value":123}}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"hover_event":{"action":"show_entity","id":"minecraft:pig","uuid":"not-a-uuid"}}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
+            (
+                "chat_type",
+                r#"{"chat":{"translation_key":"t","parameters":[],"style":{"hover_event":{"action":"show_item","id":"minecraft:air"}}},"narration":{"translation_key":"n","parameters":[]}}"#,
+            ),
         ] {
-            let value: Value = serde_json::from_str(body).unwrap();
+            let mut value: Value = serde_json::from_str(body).unwrap();
             assert!(
-                validate_pack_entry(dir, &value).is_err(),
+                validate_pack_entry(dir, &mut value).is_err(),
                 "{dir} should refuse vanilla-invalid {body}"
             );
         }

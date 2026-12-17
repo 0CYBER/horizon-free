@@ -38,7 +38,7 @@ TeamCommand.setPrefix	port	crates/horizon-client/src/scoreboard_cmd.rs::team_mod
 TeamCommand.setSuffix	port	crates/horizon-client/src/scoreboard_cmd.rs::team_modify	team.modify arm
 TeamCommand.emptyTeam	port	crates/horizon-client/src/scoreboard_cmd.rs::team	team.empty arm
 TeamCommand.deleteTeam	port	crates/horizon-client/src/scoreboard_cmd.rs::team	team.remove arm
-TeamMsgCommand.sendMessage	port	crates/horizon-client/src/game/administration/commands/misc.rs::Game::cmd_teammsg	gap: minor: only the local player can receive; no per-receiver chat filtering
+TeamMsgCommand.sendMessage	port	crates/horizon-client/src/game/administration/commands/misc.rs::Game::send_team_message	sender and teammates get outgoing and incoming bound chat respectively; gap: minor: no per-receiver text filter
 TeleportCommand.register	port	crates/horizon-command/src/vanilla.rs::registered	teleport and tp nodes
 TeleportCommand.teleportToPos	port	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_teleport	location arm
 TeleportCommand.getRelatives	inline	crates/horizon-client/src/game/administration/commands/mod.rs::Game::cmd_teleport	relative coords resolved from the source up front; same end position

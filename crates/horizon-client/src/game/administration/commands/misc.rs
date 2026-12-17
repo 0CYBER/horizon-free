@@ -149,6 +149,8 @@ impl Game<'_> {
     }
     /// `/teammsg`: the sender and every player on its team hear the message.
     pub(super) fn cmd_teammsg(&mut self, ctx: &Context) -> R<i32> {
+        // TeamMsgCommand.register: unlike a direct signed player command, the
+        // dispatcher can have an entity source from `execute as`, or none at all.
         let entity = match self.command_source {
             Some(s) => s.entity,
             None => Some(Target::Player),
@@ -156,17 +158,39 @@ impl Game<'_> {
         let Some(entity) = entity else {
             return Err(err("permissions.requires.entity", &[]));
         };
+        self.send_team_message(entity, ctx, None)
+    }
+
+    /// `TeamMsgCommand.sendMessage`: the sender and every player on its
+    /// team hear the same message with different bound types.
+    pub(in crate::game) fn send_team_message(
+        &mut self,
+        entity: Target,
+        ctx: &Context,
+        mut signed: Option<horizon_client::lan::hub::chat::ChatMessage>,
+    ) -> R<i32> {
+        use horizon_client::lan::data::component_nbt;
         let Some(holder) = self.holder_name(entity) else {
             return Err(err("permissions.requires.entity", &[]));
         };
-        let Some(team) = self.score.board.players_team(&holder).cloned() else {
+        let Some(team) = self.score.board.players_team(&holder) else {
             return Err(err("commands.teammsg.failed.noteam", &[]));
         };
-        let raw = match ctx.get("message") {
-            Some(Arg::Str(m)) => m.clone(),
-            _ => String::new(),
+        let team_id = team.name.clone();
+        let display = team.formatted_display_name();
+        let Some(Arg::Str(raw)) = ctx.get("message") else {
+            unreachable!("teammsg requires a message");
         };
-        let message = self.expand_selectors(&raw);
+        let message = if self.ui.registries.permission >= 2 && raw.contains('@') {
+            self.expand_selectors(raw)
+        } else {
+            Text::untrusted(raw.as_str())
+        };
+        if let Some(chat) = &mut signed
+            && !message.eq_plain(&chat.content)
+        {
+            chat.unsigned_content = Some(component_nbt(&message.component_view()));
+        }
         let hover = text::Style {
             hover: Some(std::sync::Arc::new(Text::translate(
                 "chat.type.team.hover",
@@ -175,65 +199,83 @@ impl Game<'_> {
             click: Some(text::ClickEvent::SuggestCommand("/teammsg ".into())),
             ..text::Style::default()
         };
-        let team_name = team.formatted_display_name().with_style(&hover);
-        let sender = self.target_name(entity);
-        let line = |sent: bool| {
-            Text::translate(
-                if sent {
+        let team_name = display.with_style(&hover);
+        let sender = self.source_display_name();
+        let same_team = |name: &str| {
+            self.score
+                .board
+                .players_team(name)
+                .is_some_and(|t| t.name == team_id)
+        };
+        // A server swaps the acting guest into Target::Player. It is still
+        // a connection, not a local copy to send back as system feedback.
+        let local = self.lan_acting.is_none()
+            && self.player.is_some()
+            && (entity == Target::Player || same_team(self.acting_player_name()));
+        let mut receivers = i32::from(local);
+        let mut local_line = None;
+        if let Some(host) = &mut self.lan {
+            let team = component_nbt(&team_name.component_view());
+            let name = component_nbt(&sender.component_view());
+            let outgoing = host.hub.bind_chat_type(
+                "team_msg_command_outgoing",
+                name.clone(),
+                Some(team.clone()),
+            );
+            let incoming = host
+                .hub
+                .bind_chat_type("team_msg_command_incoming", name, Some(team));
+            if local {
+                let bound = if entity == Target::Player {
+                    &outgoing
+                } else {
+                    &incoming
+                };
+                local_line = host
+                    .hub
+                    .sync_data()
+                    .pack_chat(bound, || message.component());
+            }
+            let text = || component_nbt(&message.component_view());
+            for k in 0..host.hub.guests.len() {
+                let guest = &host.hub.guests[k];
+                let sent = entity == Target::Guest(guest.conn)
+                    || (entity == Target::Player && self.lan_acting == Some(guest.conn));
+                if !guest.placed
+                    || !guest.participates_online()
+                    || (!sent && !same_team(&guest.name))
+                {
+                    continue;
+                }
+                receivers += 1;
+                let bound = if sent { &outgoing } else { &incoming };
+                host.hub.send_command_chat(k, signed.as_ref(), bound, text);
+            }
+            // Other hubs own their players' signature chains. As for a
+            // cross-region whisper, forward the decorated content as disguised chat.
+            for other in host.hub.roster_others_list() {
+                if other.info.name.as_deref().is_some_and(same_team) {
+                    use horizon_protocol::packets::play::{Clientbound, DisguisedChat};
+                    receivers += 1;
+                    other.sender.send(
+                        Clientbound::DisguisedChat(DisguisedChat {
+                            message: text(),
+                            chat_type: incoming.clone(),
+                        })
+                        .encode(),
+                    );
+                }
+            }
+        }
+        if local {
+            self.player_message(local_line.unwrap_or_else(|| {
+                let key = if entity == Target::Player {
                     "chat.type.team.sent"
                 } else {
                     "chat.type.team.text"
-                },
-                &[team_name.clone(), sender.clone(), message.clone()],
-            )
-        };
-        // TeamMsgCommand.receivers: every player on the team, and the sender.
-        let board = &self.score.board;
-        let same_team = |name: &str| {
-            board
-                .players_team(name)
-                .is_some_and(|t| t.name == team.name)
-        };
-        // The player in place (`Target::Player`), unless a server has none.
-        let local = self.player.is_some()
-            && (entity == Target::Player || same_team(self.acting_player_name()));
-        // The guests who hear it, and whether the line is theirs to send. The
-        // guest whose turn it is is `Target::Player`, not a guest here.
-        let guests: Vec<(usize, bool)> = self
-            .lan
-            .iter()
-            .flat_map(|host| host.hub.guests.iter().enumerate())
-            .filter(|(_, g)| g.placed && Some(g.conn) != self.lan_acting)
-            .filter(|(_, g)| entity == Target::Guest(g.conn) || same_team(&g.name))
-            .map(|(k, g)| (k, entity == Target::Guest(g.conn)))
-            .collect();
-        let receivers = guests.len() as i32 + i32::from(local);
-        // A chat line: the player in place hears it with its command's output
-        // (`player_message` keeps a guest's own line for its turn's capture).
-        if local {
-            self.player_message(line(entity == Target::Player));
-        }
-        if let Some(host) = &self.lan {
-            use horizon_client::lan::data::component_nbt;
-            let team = component_nbt(&team_name.component());
-            let name = component_nbt(&sender.component());
-            let text = component_nbt(&message.component());
-            let send = |k: usize, sent: bool| {
-                host.hub.send_source_chat(
-                    k,
-                    if sent {
-                        "team_msg_command_outgoing"
-                    } else {
-                        "team_msg_command_incoming"
-                    },
-                    name.clone(),
-                    Some(team.clone()),
-                    text.clone(),
-                );
-            };
-            for (k, sent) in guests {
-                send(k, sent);
-            }
+                };
+                Text::translate(key, &[team_name, sender, message])
+            }));
         }
         Ok(receivers)
     }

@@ -112,8 +112,9 @@ fn a_team_message_from_a_guest_reaches_the_guest_and_the_team() {
     assert!(game.run_command("team join red Second"));
     let _ = chats(&rx);
     let _ = chats(&rx2);
-    // The sender's own line is its turn's output, the team's is its chat, and
-    // vanilla's result is the receiver count.
+    // Both lines are bound chat, not command feedback. The command result
+    // still counts the sender, even when it is the guest in place.
+    let outgoing = chat_type(&game, "team_msg_command_outgoing");
     let (ok, lines) = game
         .run_guest_command_told(GuestCommand {
             conn: 2,
@@ -124,12 +125,18 @@ fn a_team_message_from_a_guest_reaches_the_guest_and_the_team() {
         })
         .unwrap();
     assert!(ok);
+    assert!(
+        lines.is_empty(),
+        "the sender must not get a second system line"
+    );
     assert_eq!(
-        lines
-            .iter()
-            .map(horizon_client::text::Text::plain)
-            .collect::<Vec<_>>(),
-        [format!("-> [red] <{GUEST}> hello team")]
+        chats(&rx),
+        [(
+            outgoing,
+            GUEST.to_owned(),
+            Some("[red]".into()),
+            "hello team".into()
+        )]
     );
     assert_eq!(
         chats(&rx2),
