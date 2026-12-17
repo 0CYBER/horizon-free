@@ -1,6 +1,6 @@
 //! Read-only client session and local-player status.
 
-use crate::{BlockPos, GameMode, Identifier, Text, Vec3};
+use crate::{BlockPos, GameMode, Identifier, ItemStack, Text, Vec3};
 
 /// The connected server, not the reconnect target of an earlier session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,6 +294,28 @@ impl ClientFishingHook {
             biting,
             open_water,
         }
+    }
+}
+
+/// A lectern block entity this client tracks, read with
+/// `ClientSession::client_lectern`: the book on it and its current page,
+/// without opening the lectern screen.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ClientLectern {
+    /// The lectern's block position.
+    pub pos: BlockPos,
+    /// The book on the lectern, or none when it holds no book.
+    pub book: Option<ItemStack>,
+    /// Zero-based current page, as the client tracks it.
+    pub page: usize,
+}
+
+impl ClientLectern {
+    /// A lectern read from its parts.
+    pub fn new(pos: BlockPos, book: Option<ItemStack>, page: usize) -> Self {
+        Self { pos, book, page }
     }
 }
 

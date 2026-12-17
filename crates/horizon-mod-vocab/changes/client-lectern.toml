@@ -1,0 +1,3 @@
+ids = ["method:ClientSession::client_lectern", "type:ClientLectern"]
+why = "Adds a client read of a tracked lectern block entity at a position: its book and current page, so a mod can inspect a lectern without opening its screen."
+migrate = "Additive. Read it on the client; it is None outside a logged-in client world and when no lectern is tracked at the position."

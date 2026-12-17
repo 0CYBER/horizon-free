@@ -77,6 +77,13 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_fishing_hook()
     }
+    fn client_lectern(&self, pos: BlockPos) -> Option<ClientLectern> {
+        mod_api::__private::check_access(
+            "client_lectern",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_lectern(pos)
+    }
     fn client_dialog_view(&self) -> Option<ClientDialogView> {
         mod_api::__private::check_access(
             "client_dialog_view",

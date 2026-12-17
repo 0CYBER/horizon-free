@@ -194,6 +194,18 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// The lectern block entity this client tracks at `pos`: its book and
+    /// current page, read without opening the lectern screen. What this
+    /// client has been sent; None outside a logged-in client world or when
+    /// no lectern is tracked there. Sends nothing.
+    fn client_lectern(&self, pos: BlockPos) -> Option<ClientLectern> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_lectern",
+            "client_lectern",
+            crate::world::phase::LoadAccess::ClientSetup,
+        )
+    }
+    /// Side: client.
     /// The server dialog open now: title, body text, input keys, labels and
     /// kinds, and button labels. Read-only, sends nothing; None when no
     /// dialog is open. Dialogs can open during configuration, before a
