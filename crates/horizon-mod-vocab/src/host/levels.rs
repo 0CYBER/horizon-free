@@ -453,11 +453,11 @@ pub trait LevelsBackend {
     /// window's own player, with the same walk. A display's zero-size physical
     /// box intersects when its position is strictly inside the query.
     /// None there before login and for a level it does not show. The walk
-    /// is in entity-list order, with displays (by entity id on a client)
-    /// before the dragon and the final player entries. Every entity list is walked
+    /// is in entity-list order, with item frames and paintings, then displays (by entity id on a
+    /// client) before the dragon and the final player entries. Every entity list is walked
     /// once per call: O(entities) regardless of the box. Each overlapping mob
     /// resolves through a mob-list scan: O(K*N) for K overlapping mobs and N mobs. Tridents do not
-    /// resolve; frames, paintings and other special entities
+    /// resolve; other special entities (such as cushions and end crystals)
     /// are not on the entity-list walk. The dragon follows ordinary entities;
     /// its eight intersecting parts follow players in vanilla hash-table order (`Level.getEntities`).
     /// During `hears_projectile_impacts`, the projectile list is taken out of

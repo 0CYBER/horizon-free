@@ -388,7 +388,7 @@ impl Game<'_> {
         }
         out
     }
-    /// `getEntityCollisions` of boat `id` within `area`, with
+    /// `getEntityCollisions` of boat or cart `id` within `area`, with
     /// `AbstractBoat.canVehicleCollide`: the other boats, minecarts,
     /// shulkers and pushable mobs and players, but not its own passengers.
     pub(super) fn boat_obstacles(&self, id: u32, area: Aabb) -> Vec<Aabb> {
@@ -403,7 +403,7 @@ impl Game<'_> {
                 .iter()
                 .filter(|b| b.id != id)
                 .map(Boat::bounds)
-                .chain(self.carts.iter().map(|c| c.bounds()))
+                .chain(self.carts.iter().filter(|c| c.id != id).map(|c| c.bounds()))
                 .chain(self.players_outside(id).into_iter().map(|(bb, _)| bb))
                 .filter(|bb| bb.intersects(area)),
         );

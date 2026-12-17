@@ -3260,41 +3260,9 @@ impl Hub {
         self.teleport_relative(i, Some(position), DELTA_X | DELTA_Y | DELTA_Z);
     }
 
-    /// ServerGamePacketListenerImpl.teleport with `relatives`: the rotation
-    /// and motion they name are sent as zero changes.
+    /// Relative axes stay put on a teleport without an explicit offset.
     fn teleport_relative(&mut self, i: usize, position: Option<[f64; 3]>, relatives: i32) {
-        let ticks = self.ticks;
-        self.guests.update(i, |g| {
-            g.teleport_tick = ticks;
-            g.held_ticket_chunk = Some(g.ticket_chunk()); // teleport has no move
-            g.pending_move = None;
-            g.movement_boundary = None;
-            g.clear_player_displacements();
-            if let Some(p) = position {
-                g.position = p;
-                (g.previous_position, g.first_good) = (p, p); // connection.resetPosition
-            }
-            g.last_reported = (g.position, [g.yaw, g.pitch]);
-            // A launch's path starts where its release found the player: after a teleport the
-            // hub has none to follow (the replay judges what is left of the spin).
-            g.riptide_launch = None;
-            g.teleport_counter = (g.teleport_counter + 1) & 0x7FFF_FFFF;
-            let id = g.teleport_counter;
-            g.awaiting_teleport = Some((id, g.position));
-            use play::relative::{DELTA_X, DELTA_Y, DELTA_Z};
-            g.awaiting_keeps_motion = relatives & (DELTA_X | DELTA_Y | DELTA_Z) != 0;
-            let turn = relatives & (play::relative::Y_ROT | play::relative::X_ROT) != 0;
-            // A relative axis (X, Y, Z: bits 0 to 2) goes as no change (`follow_passage`).
-            let at = std::array::from_fn(|k| [g.position[k], 0.0][(relatives >> k & 1) as usize]);
-            g.send(&C::PlayerPosition(play::PlayerPosition {
-                teleport: id,
-                position: at,
-                delta: [0.0; 3],
-                yaw: if turn { 0.0 } else { g.yaw },
-                pitch: if turn { 0.0 } else { g.pitch },
-                relatives,
-            }));
-        });
+        self.teleport_offset(i, position, relatives, [0.0; 3]);
     }
 
     /// ClientboundSetDefaultSpawnPositionPacket for the level's respawn data:

@@ -1,0 +1,2 @@
+ids = ["handle:EntityRef::displace"]
+why = "Additive: EntityRef::displace(host, delta, cause) exposes collided Entity.move(MoverType, Vec3) displacement on the server (for simulated entities and connected players via relative teleport), alongside LevelRef::entities_in now listing item frames and paintings."

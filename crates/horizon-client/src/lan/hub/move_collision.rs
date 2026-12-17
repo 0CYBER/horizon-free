@@ -105,6 +105,63 @@ impl Hub {
         )
     }
 
+    /// A relative teleport by `delta` to `to`, keeping the player's rotation and motion
+    /// (`Relative.ALL`: X, Y, Z, Y_ROT, X_ROT, DELTA_X, DELTA_Y, DELTA_Z, ROTATE_DELTA).
+    /// Used by `EntityRef::displace` so the client adds `delta` to its own position without
+    /// snapping back over recent client-side movement or losing its look or velocity.
+    pub fn displace_guest(&mut self, i: usize, to: [f64; 3], delta: [f64; 3]) {
+        use horizon_protocol::packets::play::relative::{
+            DELTA_X, DELTA_Y, DELTA_Z, ROTATE_DELTA, X, X_ROT, Y, Y_ROT, Z,
+        };
+        self.reset_flying_ticks(i);
+        let relatives = X | Y | Z | Y_ROT | X_ROT | DELTA_X | DELTA_Y | DELTA_Z | ROTATE_DELTA;
+        self.teleport_offset(i, Some(to), relatives, delta);
+    }
+
+    /// `ServerGamePacketListenerImpl.teleport`: store the absolute destination
+    /// for confirmation, but send `offset` on relative position axes.
+    pub(super) fn teleport_offset(
+        &mut self,
+        i: usize,
+        position: Option<[f64; 3]>,
+        relatives: i32,
+        offset: [f64; 3],
+    ) {
+        use horizon_protocol::packets::play::{self, Clientbound as C};
+        let ticks = self.ticks;
+        self.guests.update(i, |g| {
+            g.teleport_tick = ticks;
+            g.held_ticket_chunk = Some(g.ticket_chunk()); // teleport has no move
+            g.pending_move = None;
+            g.movement_boundary = None;
+            g.clear_player_displacements();
+            if let Some(p) = position {
+                g.position = p;
+                (g.previous_position, g.first_good) = (p, p); // connection.resetPosition
+            }
+            g.last_reported = (g.position, [g.yaw, g.pitch]);
+            // A launch's path starts where its release found the player: after a teleport the
+            // hub has none to follow (the replay judges what is left of the spin).
+            g.riptide_launch = None;
+            g.teleport_counter = (g.teleport_counter + 1) & 0x7FFF_FFFF;
+            let id = g.teleport_counter;
+            g.awaiting_teleport = Some((id, g.position));
+            use play::relative::{DELTA_X, DELTA_Y, DELTA_Z};
+            g.awaiting_keeps_motion = relatives & (DELTA_X | DELTA_Y | DELTA_Z) != 0;
+            let turn = relatives & (play::relative::Y_ROT | play::relative::X_ROT) != 0;
+            let at =
+                std::array::from_fn(|k| [g.position[k], offset[k]][(relatives >> k & 1) as usize]);
+            g.send(&C::PlayerPosition(play::PlayerPosition {
+                teleport: id,
+                position: at,
+                delta: [0.0; 3],
+                yaw: if turn { 0.0 } else { g.yaw },
+                pitch: if turn { 0.0 } else { g.pitch },
+                relatives,
+            }));
+        });
+    }
+
     /// A mod displaced the player while their already-validated walking report
     /// was in the move hook. Validate its translated remainder in the new scene
     /// without firing that hook or the movement gate a second time.

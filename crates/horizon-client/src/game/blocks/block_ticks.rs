@@ -607,24 +607,20 @@ impl Game<'_> {
         // keeps the partition below by join order even for a list edited
         // from outside.
         pistons.sort_by_key(|&(_, id)| id);
-        let mut deltas = super::piston_push::PistonDeltas::default();
+        let mut pricked = Vec::new();
         let mut next = 0;
         for (slot, joined) in geysers {
             let end = next + pistons[next..].partition_point(|&(_, id)| id < joined);
-            self.tick_piston_run(&pistons[next..end], &mut deltas);
+            self.tick_piston_run(&pistons[next..end], &mut pricked);
             next = end;
             self.launch_geyser(slot);
         }
-        self.tick_piston_run(&pistons[next..], &mut deltas);
-        self.end_piston_pushes(deltas);
+        self.tick_piston_run(&pistons[next..], &mut pricked);
+        self.hurt_cactus_pricked_vehicles(pricked);
     }
 
     /// The moving pistons in `run`, in order, then the pushes they asked for.
-    fn tick_piston_run(
-        &mut self,
-        run: &[(BlockPos, u64)],
-        deltas: &mut super::piston_push::PistonDeltas,
-    ) {
+    fn tick_piston_run(&mut self, run: &[(BlockPos, u64)], pricked: &mut Vec<u32>) {
         if run.is_empty() {
             return;
         }
@@ -634,7 +630,7 @@ impl Game<'_> {
             }
         });
         let pushes = std::mem::take(&mut self.block_ticks.piston_pushes);
-        self.push_piston_entities_in(pushes, deltas);
+        self.push_piston_entities_in(pushes, pricked);
     }
 
     fn finish_moving_pistons(&mut self) -> Result<()> {

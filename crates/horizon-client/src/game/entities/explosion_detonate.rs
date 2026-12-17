@@ -52,10 +52,10 @@ impl Game<'_> {
         self.combat.blast_hit_list = Some(entities.iter().map(|entity| entity.id()).collect());
     }
 
-    /// The four entity kinds the entity-list walk misses: item frames,
-    /// paintings, cushions and end crystals. Appended after it, in their
-    /// storage order, those whose box meets the blast's box
-    /// (`Level.getEntities`), the exploding source excluded with the rest.
+    /// The two entity kinds `level_entities_in` still misses: cushions and
+    /// end crystals. Appended after it, in their storage order, those whose
+    /// box meets the blast's box (`Level.getEntities`), the exploding source
+    /// excluded with the rest.
     fn append_blast_specials(
         &self,
         entities: &mut Vec<EntityRef>,
@@ -72,14 +72,6 @@ impl Game<'_> {
                 entities.push(EntityRef::new(epoch, id));
             }
         };
-        for frame in self.item_frames.iter() {
-            let (lo, hi) = frame.bounds();
-            listed(frame.id, lo, hi, entities);
-        }
-        for painting in self.paintings.iter() {
-            let (lo, hi) = painting.bounds();
-            listed(painting.id, lo, hi, entities);
-        }
         for cushion in self.cushions.iter() {
             let (lo, hi) = cushion.bounds();
             listed(cushion.id, lo, hi, entities);

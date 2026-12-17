@@ -387,9 +387,8 @@ impl Game<'_> {
     /// `client_entities_in`. The walk
     /// is in entity-list order followed by players; each overlap requires a
     /// handle lookup, so cost grows with the box's contents. Tridents cannot
-    /// yet resolve; frames, paintings and other special entities
-    /// are not on the entity-list walk. The dragon follows ordinary entities;
-    /// its eight intersecting parts follow players (`Level.getEntities`).
+    /// yet resolve; item frames and paintings follow the listed entities, then
+    /// displays, the dragon, players, and the dragon's parts (`Level.getEntities`).
     /// During `hears_projectile_impacts`, the projectile list is taken out of
     /// the game and is not visible; it is restored for `projectile_impact`.
     pub(super) fn level_entities_in(
@@ -412,6 +411,7 @@ impl Game<'_> {
             return None;
         }
         let mut ids = self.listed_entities_in(bounds);
+        self.append_hanging_query_ids(bounds, &mut ids);
         ids.extend(self.others.iter().filter_map(|entity| {
             (entity.id != 0 && bounds.intersects(entity.display_bounds()?)).then_some(entity.id)
         }));
@@ -533,12 +533,9 @@ impl Game<'_> {
         scan!(tail, ids);
         ids
     }
-    /// `ClientLevel.getEntities` for `level_entities_in`: the entities the server
-    /// tracks to this client in entity-list order, other players among them (a
-    /// tracked player has a client copy, so its handle resolves), displays by id,
-    /// the dragon and then the window's own player unless it spectates, then the
-    /// dragon's parts.
-    /// None before login or for a level the client does not show.
+    /// `ClientLevel.getEntities` for `level_entities_in`: tracked entities,
+    /// item frames and paintings, displays by id, the dragon, local player
+    /// (unless spectating), and dragon parts. None before login or wrong level.
     fn client_entities_in(&self, level: LevelRef, bounds: Aabb) -> Option<Vec<EntityRef>> {
         let remote = self.remote.as_ref().filter(|r| r.logged_in)?;
         if level.dimension() != self.native_level_key() {
@@ -561,6 +558,7 @@ impl Game<'_> {
         } else {
             self.listed_entities_in(bounds)
         };
+        self.append_hanging_query_ids(bounds, &mut ids);
         let first_display = ids.len();
         ids.extend(self.text_displays.keys().filter_map(|&id| {
             if id == 0 {

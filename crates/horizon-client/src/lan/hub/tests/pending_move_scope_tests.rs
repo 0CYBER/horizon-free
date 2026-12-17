@@ -244,6 +244,16 @@ fn the_baseline_is_the_destination_of_every_server_side_teleport() {
     );
     hub.resend_teleport(0, Some([11.5, 71.0, 11.5]));
     assert_eq!(baseline(&hub), ([11.5, 71.0, 11.5], [0.0, 0.0]), "a resend");
+    hub.displace_guest(0, [11.75, 70.5, 11.5], [0.25, -0.5, 0.0]);
+    assert_eq!(
+        baseline(&hub),
+        ([11.75, 70.5, 11.5], [0.0, 0.0]),
+        "a displacement"
+    );
+    assert_eq!(
+        hub.guests[0].awaiting_teleport.unwrap().1,
+        [11.75, 70.5, 11.5]
+    );
     with_input_context(|ctx| hub.respawn(0, [0.5, 64.0, 0.5], Some([30.0, 5.0]), ctx));
     assert_eq!(baseline(&hub), ([0.5, 64.0, 0.5], [30.0, 5.0]), "a respawn");
     with_input_context(|ctx| hub.change_level(0, [100.5, 49.0, 0.5], 90.0, None, false, 0, ctx));

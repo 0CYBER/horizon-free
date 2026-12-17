@@ -1104,6 +1104,30 @@ pub trait EntitiesBackendMut {
     #[access(WorldOnly)]
     fn entity_move_by(&mut self, entity: EntityRef, offset: [i32; 3]) -> bool;
     /// Side: server.
+    /// Moves the entity by `delta` with collision (`Entity.move(cause, delta)`): runs the
+    /// `entity_move` gate once with `cause` (a cancelled move returns `Some([0.0; 3])`).
+    /// [`MoveCause::Piston`] moves only the first non-zero axis, up to 0.51 blocks
+    /// per axis across all pushes that tick, even for a `noPhysics` body. Such bodies
+    /// (markers, `NoGravity` armor stands, spectators or entities marked by a mod) pass
+    /// through walls. Other bodies collide with blocks, the world border and solid entities
+    /// (with step-up and ground flag update). Leaves velocity unchanged. For a connected player
+    /// (not riding or sleeping), applies the collided displacement on the server and sends a
+    /// relative teleport (`ClientboundPlayerPositionPacket` with all relative flags) so the
+    /// client keeps its rotation, velocity and concurrent input. Distinct from
+    /// `entity_move_by`, which relocates an entity by whole blocks with its passengers,
+    /// remembered blocks and leash knots. Returns how far the entity moved, or `None` for a
+    /// stale handle, on a client, for a passenger or ridden vehicle, a sleeping or fake player,
+    /// an entity outside the simulated walk (displays, paintings, item frames, end crystals, dragon
+    /// parts), for an unknown cause, for a destination outside the world's bounds, or for a
+    /// delta that is not finite or exceeds 64 blocks on any axis.
+    #[access(WorldOnly)]
+    fn entity_displace(
+        &mut self,
+        entity: EntityRef,
+        delta: [f64; 3],
+        cause: MoveCause,
+    ) -> Option<[f64; 3]>;
+    /// Side: server.
     /// Sends the entity to `pos` in the level `dimension` (`minecraft:the_nether`,
     /// or a level a mod registered), as `Entity.teleport` does with a portal's
     /// transition: `pos` is in that level's own coordinates (nothing scales it

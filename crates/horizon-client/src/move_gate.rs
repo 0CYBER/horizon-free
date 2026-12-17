@@ -82,6 +82,19 @@ fn cause_of(cause: MoverType) -> MoveCause {
     }
 }
 
+/// The `MoverType` a mod API [`MoveCause`] names: [`cause_of`]'s inverse,
+/// or `None` for a cause this build does not know.
+pub fn mover_of(cause: MoveCause) -> Option<MoverType> {
+    match cause {
+        MoveCause::SelfMovement => Some(MoverType::SelfMovement),
+        MoveCause::Player => Some(MoverType::Player),
+        MoveCause::Piston => Some(MoverType::Piston),
+        MoveCause::ShulkerBox => Some(MoverType::ShulkerBox),
+        MoveCause::Shulker => Some(MoverType::Shulker),
+        _ => None,
+    }
+}
+
 /// Arm one physical `Entity.move` invocation (arismoko/horizon#2414): the entity `entity` is
 /// about to move by `delta` for `cause`'s sake. The `entity_move` hook fires
 /// here — in this one function — on the authoritative side, and only when a
@@ -267,3 +280,21 @@ pub use collide::{
     scene as scene_resolve, scene_in_border_with as scene_resolve_in_border_with,
     scene_with_context as scene_resolve_with_context,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mover_of_inverts_cause_of() {
+        for mover in [
+            MoverType::SelfMovement,
+            MoverType::Player,
+            MoverType::Piston,
+            MoverType::ShulkerBox,
+            MoverType::Shulker,
+        ] {
+            assert_eq!(mover_of(cause_of(mover)), Some(mover));
+        }
+    }
+}

@@ -2195,7 +2195,7 @@ impl ItemFrame {
             "minecraft:item_frame"
         }
     }
-    /// ItemFrame.createBoundingBox (without a framed map): (min, max), or the
+    /// `ItemFrame.createBoundingBox`: a framed map spans the whole block, or the
     /// `entity_size` answer's box centered on the frame when a listener changed its size.
     pub fn bounds(&self) -> ([f64; 3], [f64; 3]) {
         let s = self.step().map(f64::from);
@@ -2209,7 +2209,9 @@ impl ItemFrame {
                 std::array::from_fn(|i| c[i] + size[i] / 2.0),
             );
         }
-        let size: [f64; 3] = std::array::from_fn(|i| if s[i] != 0.0 { 0.0625 } else { 0.75 });
+        let map = self.item.as_ref().and_then(|item| item.data()?.map_id);
+        let width = if map.is_some() { 1.0 } else { 0.75 };
+        let size: [f64; 3] = std::array::from_fn(|i| if s[i] != 0.0 { 0.0625 } else { width });
         (
             std::array::from_fn(|i| c[i] - size[i] / 2.0),
             std::array::from_fn(|i| c[i] + size[i] / 2.0),

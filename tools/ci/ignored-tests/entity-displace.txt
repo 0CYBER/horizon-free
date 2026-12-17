@@ -1,0 +1,5 @@
+# EntityRef::displace and hanging entities in LevelRef::entities_in; real Game fixtures need prepared resources.
+horizon-client game::native_hanging_tests::level_entities_in_lists_item_frames_and_paintings_by_box lib daily resources
+horizon-client game::native_hanging_tests::client_entities_in_resolves_tracked_hanging_entities lib daily resources
+horizon-client game::native_entity_moves::tests::entity_displace_moves_entities_with_collision_no_physics_and_piston_limit lib daily resources
+horizon-client game::native_entity_moves::tests::entity_displace_moves_a_connected_player_as_a_relative_teleport lib daily resources
