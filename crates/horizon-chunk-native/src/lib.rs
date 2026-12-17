@@ -206,40 +206,60 @@ impl NativeBackend {
         Ok(Some((base, delta)))
     }
 
-    fn stage(&self, records: &BTreeMap<Position, &BackendRecord<'_>>) -> io::Result<Vec<Staged>> {
+    fn stage(
+        &self,
+        kind: u8,
+        records: &BTreeMap<Position, &BackendRecord<'_>>,
+    ) -> Vec<io::Result<Staged>> {
         let plans = {
             let mut tracker = self.tracker.lock().unwrap();
             records
-                .values()
-                .map(|record| {
+                .iter()
+                .map(|(&position, record)| {
                     Ok(match record {
                         BackendRecord::Chunk(chunk, context, blending) => {
+                            self.check_shape(context.shape)?;
+                            if kind != KIND_CHUNK || position != (chunk.x, chunk.z) {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::InvalidInput,
+                                    "native chunk does not match its save folder or coordinates",
+                                ));
+                            }
                             Planned::Chunk(tracker.plan(chunk, *blending, context)?)
                         }
-                        BackendRecord::Tag(tag) => Planned::Tag(tag),
+                        BackendRecord::Tag(tag) => {
+                            if kind == KIND_CHUNK {
+                                check_tag_position(tag, position.0, position.1).map_err(|err| {
+                                    io::Error::new(io::ErrorKind::InvalidInput, err.to_string())
+                                })?;
+                            }
+                            Planned::Tag(tag)
+                        }
                         BackendRecord::Delete => Planned::Delete,
                     })
                 })
-                .collect::<io::Result<Vec<_>>>()?
+                .collect::<Vec<io::Result<_>>>()
+        };
+        let disk_codec = provenance::in_disk_codec();
+        let encode = |plan: io::Result<Planned<'_>>| {
+            let plan = plan?;
+            // A mod can panic during encoding. Keep its failure local even
+            // when rayon would otherwise unwind the entire batch.
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if disk_codec {
+                    provenance::with_disk_codec(|| plan.encode())
+                } else {
+                    plan.encode()
+                }
+            }))
+            .unwrap_or_else(|_| Err(io::Error::other("native record encoder panicked")))
         };
         if plans.len() >= MIN_PARALLEL_RECORDS
             && let Some(encoders) = encode_pool()
         {
-            let disk_codec = provenance::in_disk_codec();
-            encoders.install(|| {
-                plans
-                    .into_par_iter()
-                    .map(|plan| {
-                        if disk_codec {
-                            provenance::with_disk_codec(|| plan.encode())
-                        } else {
-                            plan.encode()
-                        }
-                    })
-                    .collect()
-            })
+            encoders.install(|| plans.into_par_iter().map(encode).collect())
         } else {
-            plans.into_iter().map(Planned::encode).collect()
+            plans.into_iter().map(encode).collect()
         }
     }
 
@@ -270,6 +290,10 @@ fn kind(folder: &str) -> io::Result<u8> {
 }
 
 impl Backend for NativeBackend {
+    fn write_status(&self) -> Result<()> {
+        self.check_failure().map_err(Into::into)
+    }
+
     fn storage_failure(&self) -> Option<&str> {
         self.health.failure.get().map(String::as_str)
     }
@@ -330,7 +354,12 @@ impl Backend for NativeBackend {
         )
     }
 
-    fn write(&self, folder: &str, records: &[RecordAt<'_>]) -> Result<()> {
+    fn write_batch(
+        &self,
+        folder: &str,
+        records: &[RecordAt<'_>],
+        reject: &mut dyn FnMut(Position, &io::Error),
+    ) -> Result<()> {
         let kind = kind(folder)?;
         let _writer = self.writer.lock().unwrap();
         self.check_failure()?;
@@ -341,57 +370,38 @@ impl Backend for NativeBackend {
             .iter()
             .map(|(position, record)| (*position, record))
             .collect();
-        for (&position, record) in &records {
-            match record {
-                BackendRecord::Chunk(chunk, context, _) => {
-                    self.check_shape(context.shape)?;
-                    if kind != KIND_CHUNK || position != (chunk.x, chunk.z) {
-                        return Err(
-                            "native chunk does not match its save folder or coordinates".into()
-                        );
-                    }
-                }
-                BackendRecord::Tag(tag) if kind == KIND_CHUNK => {
-                    check_tag_position(tag, position.0, position.1)?;
-                }
-                _ => {}
-            }
-        }
         let _write = self.positions.write(records.keys().copied());
-        let staged = match self.stage(&records) {
-            Ok(staged) => staged,
-            Err(err) => {
-                if kind == KIND_CHUNK {
-                    let mut tracker = self.tracker.lock().unwrap();
-                    for &position in records.keys() {
-                        tracker.forget(position);
-                    }
-                    tracker.writes_drained();
-                }
-                return Err(err.into());
-            }
-        };
+        let staged = self.stage(kind, &records);
         let writes: Vec<_> = records
             .keys()
             .zip(&staged)
-            .map(|(&(x, z), record)| record.write(Key::new(kind, x, z)))
+            .filter_map(|(&(x, z), record)| match record {
+                Ok(record) => Some(record.write(Key::new(kind, x, z))),
+                Err(error) => {
+                    reject((x, z), error);
+                    None
+                }
+            })
             .collect();
-        let _publishing = self.health.publishing.lock().unwrap();
-        self.check_failure()?;
-        if let Err(err) = self.publish(writes) {
-            self.latch_failure(&format!("write {folder}"), &err);
-            return Err(err.into());
-        }
-        if let Err(error) = self.store.maintain(MAINTENANCE_BYTES) {
-            self.latch_failure("post-commit maintenance", &error);
-            return Ok(());
+        let published = !writes.is_empty();
+        if published {
+            let _publishing = self.health.publishing.lock().unwrap();
+            self.check_failure()?;
+            if let Err(err) = self.publish(writes) {
+                self.latch_failure(&format!("write {folder}"), &err);
+                return Err(err.into());
+            }
+            if let Err(error) = self.store.maintain(MAINTENANCE_BYTES) {
+                self.latch_failure("post-commit maintenance", &error);
+                return Ok(());
+            }
         }
         if kind == KIND_CHUNK {
             let mut tracker = self.tracker.lock().unwrap();
             for (&position, record) in records.keys().zip(staged) {
                 match record {
-                    Staged::Chunk(prepared) => tracker.confirm_durable(prepared),
-                    Staged::Tag(_) | Staged::Delete => tracker.forget(position),
+                    Ok(Staged::Chunk(prepared)) => tracker.confirm_durable(prepared),
+                    Ok(Staged::Tag(_) | Staged::Delete) | Err(_) => tracker.forget(position),
                 }
             }
             tracker.writes_drained();

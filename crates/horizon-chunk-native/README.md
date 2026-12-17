@@ -34,8 +34,9 @@ index. If a payload in an uncommitted region is torn, recovery uses the previous
 index for the whole region, including its deltas. This does not make a batch atomic
 across different regions.
 
-Only a durable write can seed the tracker. An encode failure writes nothing, forgets the
-batch's reservations and allows a later write.
+Only a durable write can seed the tracker. An encode failure leaves that position's
+previous record in place, forgets its reservation, and allows a later write; other
+positions in the batch still reach disk.
 
 An I/O or decode failure while reading, or an I/O failure during publication, sync or
 maintenance, disables chunk, entity and point-of-interest

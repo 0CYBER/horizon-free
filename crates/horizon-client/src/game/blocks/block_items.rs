@@ -1828,10 +1828,11 @@ mod styled_name_model_tests {
             ) -> horizon_client::Result<Option<horizon_core::nbt::NamedTag>> {
                 Ok(None)
             }
-            fn write(
+            fn write_batch(
                 &self,
                 folder: &str,
                 records: &[((i32, i32), BackendRecord<'_>)],
+                _reject: &mut dyn FnMut((i32, i32), &std::io::Error),
             ) -> horizon_client::Result<()> {
                 if folder != "region" || records.is_empty() {
                     return Ok(());

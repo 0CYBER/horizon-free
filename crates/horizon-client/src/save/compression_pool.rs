@@ -199,16 +199,14 @@ pub fn compress_records_with_pool(
     }
     let compression = Compression::selected();
     let compress = move |record: &Record| {
-        if let Record::Chunk(_, encoding, _) | Record::Proto(_, encoding) = record {
-            encoding
-                .biomes
-                .ensure_saveable()
-                .map_err(io::Error::other)?;
-        }
-        record
-            .tag()
-            .map(|tag| ChunkRecord::from_nbt(&tag, compression, timestamp, Limits::saved()))
-            .transpose()
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            record.ensure_saveable()?;
+            record
+                .tag()
+                .map(|tag| ChunkRecord::from_nbt(&tag, compression, timestamp, Limits::saved()))
+                .transpose()
+        }))
+        .unwrap_or_else(|_| Err(io::Error::other("chunk compression worker panicked")))
     };
     if count < MIN_PARALLEL_CHUNKS || pool.workers() == 0 {
         return records.iter().map(|(_, r)| compress(r)).collect();
@@ -220,8 +218,7 @@ pub fn compress_records_with_pool(
     let recs = Arc::clone(&records_arc);
     let res_lock = Arc::clone(&results);
     pool.run(count, move |i| {
-        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compress(&recs[i])))
-            .unwrap_or_else(|_| Err(io::Error::other("chunk compression worker panicked")));
+        let res = compress(&recs[i]);
         res_lock.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(res);
     });
 

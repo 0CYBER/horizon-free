@@ -79,6 +79,10 @@ impl DisabledDimension {
 }
 
 impl Backend for DisabledDimension {
+    fn write_status(&self) -> Result<()> {
+        self.stopped()
+    }
+
     fn storage_failure(&self) -> Option<&str> {
         self.0.failure.get().map(String::as_str)
     }
@@ -91,7 +95,12 @@ impl Backend for DisabledDimension {
         self.stopped()
     }
 
-    fn write(&self, _: &str, _: &[RecordAt<'_>]) -> Result<()> {
+    fn write_batch(
+        &self,
+        _: &str,
+        _: &[RecordAt<'_>],
+        _: &mut dyn FnMut(Position, &std::io::Error),
+    ) -> Result<()> {
         self.stopped()
     }
 

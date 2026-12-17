@@ -5,7 +5,7 @@ SectionStorage.getOrCreate	skip:other		no POI record to create; PoiSections::get
 SectionStorage.prefetch	skip:java		async prefetch of POI files; nothing is loaded from disk, so there is nothing to prefetch
 SectionStorage.unpackChunk	missing		minor: POI region files are never read back; POI come from blocks (poi_sections.rs), so saved POI claims are not restored
 SectionStorage.tryRead	missing		minor: POI region files are never read back; POI come from blocks (poi_sections.rs), so saved POI claims are not restored
-SectionStorage.writeChunk	port	crates/horizon-client/src/save.rs::SaveDir::save_poi	queues the chunk's POI records to the region writer; claims kept by resolve_poi
+SectionStorage.writeChunk	port	crates/horizon-client/src/save/writes.rs::SaveDir::queue_with_poi	queues POI snapshots with their terrain; the writer resolves claims in resolve_poi and writes only the POI of chunks saved to disk
 SectionStorage.setDirty	port	crates/horizon-client-render/src/world.rs::World::mark_dirty	dirty-set insert plus eager-save queue order through mark_dirty: loaded columns are marked, a column with no data loaded is dropped with the no-data warning, as vanilla
 SectionStorage.PackedChunk.parse	missing		minor: POI region files are never read back, so POI ticket claims are not restored on load
 SerializableChunkData.parse	port	crates/horizon-client/src/save.rs::decode_column	gap: minor: entity tags are read by Persistent::load (load_entities), not here

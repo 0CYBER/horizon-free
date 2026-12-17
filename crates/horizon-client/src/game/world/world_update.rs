@@ -538,8 +538,12 @@ impl Game<'_> {
         if let Some(census) = census {
             use horizon_core::provenance::{Pass, Place};
             if saved.is_ok() {
-                let saved_chunks: std::collections::HashSet<_> =
-                    modified.iter().map(|chunk| (chunk.x, chunk.z)).collect();
+                let failed = self.save.failed_chunk_writes();
+                let saved_chunks: std::collections::HashSet<_> = modified
+                    .iter()
+                    .map(|chunk| (chunk.x, chunk.z))
+                    .filter(|key| !failed.contains(key))
+                    .collect();
                 for entry in &census {
                     if matches!(entry.0, Place::Chunk { cx, cz, .. } if saved_chunks.contains(&(cx, cz)))
                     {

@@ -2159,7 +2159,12 @@ impl Game<'_> {
     fn finish_closing_parked_level(&mut self, dim: Dim) -> Result<()> {
         let written = match self.levels.parked.get(&dim) {
             None => return Ok(()),
-            Some(p) => p.save.writes_finished(),
+            Some(p) => p.save.writes_finished().and_then(|finished| {
+                if finished {
+                    p.save.ensure_durable()?;
+                }
+                Ok(finished)
+            }),
         };
         match written {
             Ok(true) => {}
@@ -3049,6 +3054,56 @@ mod tests {
             gold,
             "the write that cancelled the close was not saved"
         );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn rejected_terrain_keeps_the_level_parked_until_repaired() {
+        use horizon_client::chunk::Chunk;
+        use horizon_core::nbt::Tag;
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let home = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
+            .join("rejected-close");
+        let world = home.join("saves/rejected-close");
+        let mut resources = None;
+        let mut game = open_game(&mut resources, &root, &home, &world);
+        game.enter_level(Dim::Nether).unwrap();
+        let registry = game.pack.assets.registry;
+        let gold = registry.default_state("minecraft:gold_block").unwrap();
+        for x in [0, 1] {
+            let mut chunk = Chunk::with_layout(x, 0, game.world.shape.column());
+            chunk.set(1, 70, 2, gold.0);
+            if x == 1 {
+                Arc::make_mut(chunk.saved.get_or_insert_with(Default::default))
+                    .root
+                    .insert("example:bad".into(), Tag::End);
+            }
+            game.world.chunks.insert((x, 0), Arc::new(chunk));
+            game.world.mark_dirty((x, 0));
+        }
+        game.enter_level(Dim::Overworld).unwrap();
+        game.begin_closing_parked_level(Dim::Nether).unwrap();
+        game.levels.parked[&Dim::Nether].save.flush().unwrap();
+        let error = game.finish_closing_parked_level(Dim::Nether).unwrap_err();
+        assert!(error.to_string().contains("region record 1,0"), "{error}");
+        assert!(!game.levels.parked[&Dim::Nether].closing);
+        let error = game.close_parked_level(Dim::Nether).unwrap_err();
+        assert!(error.to_string().contains("region record 1,0"), "{error}");
+        assert_eq!(game.dim, Dim::Overworld);
+        let parked = game.levels.parked_world_mut_of(Dim::Nether.id()).unwrap();
+        assert!(parked.modified.iter().any(|key| *key == (1, 0)));
+        assert!(!parked.modified.iter().any(|key| *key == (0, 0)));
+        Arc::make_mut(parked.chunks.get_mut(&(1, 0)).unwrap()).saved = None;
+        game.close_parked_level(Dim::Nether).unwrap();
+        assert!(!game.levels.parked.contains_key(&Dim::Nether));
+        let save = SaveDir::new(
+            horizon_client::save::dimension_dir(&world, Dim::Nether.id()),
+            horizon_client::save::LevelShape::NETHER,
+        );
+        for x in [0, 1] {
+            let chunk = save.load(x, 0, registry, world_biomes!(game)).unwrap();
+            assert_eq!(chunk.block(1, 70, 2), gold);
+        }
     }
 
     /// The same write can arrive inside the closing pass itself: the pass lists the levels to

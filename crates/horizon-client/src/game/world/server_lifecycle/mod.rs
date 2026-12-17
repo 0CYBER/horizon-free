@@ -305,7 +305,7 @@ impl Game<'_> {
         {
             result = Err(shutdown_panic(payload.as_ref()).into());
         }
-        match catch_unwind(AssertUnwindSafe(|| self.save.flush())) {
+        match catch_unwind(AssertUnwindSafe(|| self.save.flush_durable())) {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 if result.is_ok() {

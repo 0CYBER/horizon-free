@@ -1022,7 +1022,7 @@ impl Game<'_> {
             self.regions.abandoned.as_deref(),
             Some(poi_claims),
         )?;
-        self.save.flush()
+        self.save.flush_durable()
     }
 }
 

@@ -402,7 +402,11 @@ impl Game<'_> {
             if !self.region_write_allowed() {
                 return Err(RegionAbandoned.into());
             }
-            if flush { self.save.flush() } else { Ok(()) }
+            if flush {
+                self.save.flush_durable()
+            } else {
+                Ok(())
+            }
         });
         if let Err(e) = written {
             if is_region_abandoned_err(&*e) || !self.region_write_allowed() {

@@ -5678,37 +5678,22 @@ fn a_failed_record_leaves_the_written_chunks_with_their_poi() {
         deep = Tag::compound([("nested", deep)]);
     }
     let (good, bad, other) = ((3, 5), (4, 5), (5, 5));
-    let records = vec![
-        (good, Some(chunk_tag(good, None))),
-        (bad, Some(chunk_tag(bad, Some(deep)))),
-        (other, Some(chunk_tag(other, None))),
-    ];
-    let mut poi_for = Vec::new();
+    let records = [(good, None), (bad, Some(deep)), (other, None)]
+        .into_iter()
+        .map(|(key, extra)| (key, Record::Tag(Arc::new(chunk_tag(key, extra)))))
+        .collect();
+    let poi = Record::Tag(Arc::new(NamedTag {
+        name: "".into(),
+        tag: Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("Sections", Tag::Compound(Default::default())),
+        ]),
+    }));
     let error = save
-        .write_chunks_and_poi(records, |keys| {
-            poi_for = keys.to_vec();
-            let poi = keys
-                .iter()
-                .map(|&(x, z)| {
-                    let tag = Tag::compound([
-                        ("DataVersion", Tag::Int(DATA_VERSION)),
-                        ("Sections", Tag::Compound(Default::default())),
-                    ]);
-                    (
-                        (x, z),
-                        Some(NamedTag {
-                            name: "".into(),
-                            tag,
-                        }),
-                    )
-                })
-                .collect();
-            save.write_records("poi", poi, true)
-        })
+        .queue_with_poi(Folder::Region, records, vec![poi; 3], true)
         .unwrap_err()
         .to_string();
     assert!(error.contains("4,5"), "{error}");
-    assert_eq!(poi_for, [good, other]);
     // The writer keeps only the snapshot of the chunk it could not write.
     let pending: Vec<_> = save.pending.lock().unwrap().keys().copied().collect();
     assert_eq!(pending, [(Folder::Region, bad.0, bad.1)]);
@@ -6649,7 +6634,12 @@ fn failed_entity_erase_stays_eligible_for_retry_until_persisted() {
             }
             Ok(self.stored.lock().unwrap().get(&(x, z)).cloned())
         }
-        fn write(&self, folder: &str, records: &[((i32, i32), BackendRecord<'_>)]) -> Result<()> {
+        fn write_batch(
+            &self,
+            folder: &str,
+            records: &[((i32, i32), BackendRecord<'_>)],
+            _reject: &mut dyn FnMut((i32, i32), &std::io::Error),
+        ) -> Result<()> {
             if folder != "entities" {
                 return Ok(());
             }
