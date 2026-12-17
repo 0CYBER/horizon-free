@@ -16,37 +16,39 @@ use toml_edit::{DocumentMut, Item, Value};
 const USAGE: &str = "usage: cargo horizon-mod internals sync | add <path>… [--kind <kind>]";
 const CATALOG: &str = "internals.json";
 
+const SYNC_SPEC: crate::cli::Spec = crate::cli::Spec {
+    command: "internals sync",
+    usage: USAGE,
+    flags: &[],
+    positionals: crate::cli::Positionals::NONE,
+    passthrough: false,
+};
+
+const ADD_SPEC: crate::cli::Spec = crate::cli::Spec {
+    command: "internals add",
+    usage: USAGE,
+    flags: &[crate::cli::Flag::value("--kind")],
+    positionals: crate::cli::Positionals::at_least(1),
+    passthrough: false,
+};
+
 pub fn run(args: &[String]) -> Result<(), String> {
     let Some((command, args)) = args.split_first() else {
         return Err(USAGE.into());
     };
-    if command == "sync" {
-        if !args.is_empty() {
-            return Err(USAGE.into());
+    match command.as_str() {
+        "sync" => {
+            SYNC_SPEC.parse(args).map_err(|e| format!("{e}\n{USAGE}"))?;
+            sync(Path::new("."))
         }
-        return sync(Path::new("."));
-    }
-    let mut paths = Vec::new();
-    let mut kind = None;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        if arg == "--kind" && kind.is_none() {
-            kind = Some(
-                args.next()
-                    .filter(|k| !k.starts_with('-'))
-                    .ok_or(USAGE)?
-                    .as_str(),
-            );
-        } else if arg.starts_with('-') {
-            return Err(USAGE.into());
-        } else {
-            paths.push(arg.as_str());
+        "add" => {
+            let parsed = ADD_SPEC.parse(args).map_err(|e| format!("{e}\n{USAGE}"))?;
+            add(Path::new("."), parsed.positionals(), parsed.value("--kind"))
         }
+        other => Err(format!(
+            "unknown subcommand `{other}` for `cargo horizon-mod internals`\n{USAGE}"
+        )),
     }
-    if command != "add" || paths.is_empty() {
-        return Err(USAGE.into());
-    }
-    add(Path::new("."), &paths, kind)
 }
 
 fn add(dir: &Path, paths: &[&str], kind: Option<&str>) -> Result<(), String> {

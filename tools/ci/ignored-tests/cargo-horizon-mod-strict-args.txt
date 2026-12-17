@@ -1,0 +1,4 @@
+# Strict argument-validation child-process integration tests for cargo-horizon-mod.
+cargo-horizon-mod build_rejects_unrecognized_arguments_before_doing_work test:run daily child-process
+cargo-horizon-mod check_rejects_unrecognized_arguments_before_doing_work test:run daily child-process
+cargo-horizon-mod run_and_update_reject_unrecognized_arguments test:run daily child-process

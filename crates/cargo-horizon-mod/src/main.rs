@@ -27,6 +27,7 @@
 use horizon_mod_package::{Content, Manifest, Package, manifest::MANIFEST};
 mod bounded;
 mod check;
+mod cli;
 mod dev;
 mod internals;
 mod jar;
@@ -89,40 +90,23 @@ fn main() -> ExitCode {
             Some(dir) => fetched(&dir),
             None => Ok(()),
         }),
+        Some("build") => build_command(entry, &args[1..]),
         Some("wasm-std") => wasm::wasm_std(&args[1..]),
-        Some("build") => {
-            let root = Path::new(".");
-            let wasm = args.get(1).is_some_and(|a| a == "--wasm");
-            build(entry, root, &args[1..]).and_then(|()| {
-                if !wasm && dev::is_native_project(root)? {
-                    let built = dev::build_native(root)?;
-                    println!("Built native library {}", built.library_path.display());
-                    println!("Build log: {}", built.log_path.display());
-                }
-                Ok(())
-            })
-        }
         Some("run") => run(&args[1..]).map_err(|e| e.to_string()),
-        Some("check") if args.get(1).is_none_or(|a| a.starts_with("--")) => {
-            sdk_cmds::check_mod(entry, &args[1..])
-        }
-        Some("check") => check(&args[1..], &mut io::stdout().lock(), &mut io::stderr().lock()),
+        Some("check") => check_command(
+            entry,
+            &args[1..],
+            &mut io::stdout().lock(),
+            &mut io::stderr().lock(),
+        ),
         Some("hooks") => sdk_cmds::hooks(&args[1..]),
         Some("sdk") => sdk_cmds::sdk(&args[1..]),
         Some("fits") => return sdk_cmds::fits(entry, &args[1..]),
         Some("registry") => registry::main(&args[1..]),
         Some("use-jar") => jar::run(&args[1..]),
         Some("internals") => internals::run(&args[1..]),
-        Some("update") => {
-            flag(&args[1..], "--horizon")
-                .and_then(|horizon| {
-                    // The build reported is the one pinned, however the list moves meanwhile.
-                    sdk_cmds::update_report(entry, Path::new("."), horizon).and_then(|reported| {
-                        update(Path::new("."), reported.as_deref().or(horizon))
-                    })
-                })
-                .map(|()| println!("Run `cargo horizon-mod check`."))
-        }
+        Some("update") => update_command(entry, &args[1..]),
+        Some(command) => Err(format!("unknown cargo horizon-mod command `{command}`")),
         _ => Err("usage: cargo horizon-mod new <path> [--name \"Name\"] [--template content|native|wasm [--horizon <build>]] | update [--horizon <build>] | internals sync [--repo <path>] | internals add <path>… [--kind <kind>] | build [--wasm] | wasm-std <out.wasm> | run [--game <horizon-client>] [-- <game args>] | check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json] | hooks <text> [--all] | sdk diff <build> <build> | fits [<file.hmod>] [--build <name>]… | registry build|review|check|list | use-jar <path> [--take <prefix>]...".into()),
     };
     match result {
@@ -156,100 +140,87 @@ fn fetched(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `args` split at the first `--`: the tool's own options, then what goes to the game untouched.
-fn split_game_args(args: &[String]) -> (&[String], &[String]) {
-    match args.iter().position(|a| a == "--") {
-        Some(i) => (&args[..i], &args[i + 1..]),
-        None => (args, &[]),
+const NEW_SPEC: cli::Spec = cli::Spec {
+    command: "new",
+    usage: "cargo horizon-mod new <path>",
+    flags: &[
+        cli::Flag::value("--name"),
+        cli::Flag::value("--template"),
+        cli::Flag::value("--horizon"),
+    ],
+    positionals: cli::Positionals::exact(1),
+    passthrough: false,
+};
+
+const BUILD_SPEC: cli::Spec = cli::Spec {
+    command: "build",
+    usage: "cargo horizon-mod build [--wasm [--with <path>]...]",
+    flags: &[cli::Flag::bool("--wasm"), cli::Flag::multi("--with")],
+    positionals: cli::Positionals::NONE,
+    passthrough: false,
+};
+
+const UPDATE_SPEC: cli::Spec = cli::Spec {
+    command: "update",
+    usage: "cargo horizon-mod update [--horizon <build>]",
+    flags: &[cli::Flag::value("--horizon")],
+    positionals: cli::Positionals::NONE,
+    passthrough: false,
+};
+
+const CHECK_SPEC: cli::Spec = cli::Spec {
+    command: "check",
+    usage: "cargo horizon-mod check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json]",
+    flags: &[
+        cli::Flag::bool("--uses"),
+        cli::Flag::value("--kind"),
+        cli::Flag::value("--key"),
+        cli::Flag::value("--signature"),
+        cli::Flag::bool("--json"),
+    ],
+    positionals: cli::Positionals::at_most(1),
+    passthrough: false,
+};
+
+const RUN_SPEC: cli::Spec = cli::Spec {
+    command: "run",
+    usage: "cargo horizon-mod run [--game <horizon-client>] [-- <game args>]",
+    flags: &[cli::Flag::value("--game")],
+    positionals: cli::Positionals::NONE,
+    passthrough: true,
+};
+
+fn build_command(entry: mod_surface::child::ChildEntry, args: &[String]) -> Result<(), String> {
+    let root = Path::new(".");
+    let mode = build_options(args)?;
+    let is_wasm = matches!(mode, BuildMode::Wasm(_));
+    build(entry, root, mode)?;
+    if !is_wasm && dev::is_native_project(root)? {
+        let built = dev::build_native(root)?;
+        println!("Built native library {}", built.library_path.display());
+        println!("Build log: {}", built.log_path.display());
     }
+    Ok(())
 }
 
-/// The value after `flag` among the tool's own options (before any `--`); `None` when `flag` is not
-/// given, an error when its value is missing or is itself an option.
-fn flag<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, String> {
-    let (own, _) = split_game_args(args);
-    let Some(i) = own.iter().position(|a| a == flag) else {
-        return Ok(None);
-    };
-    match own.get(i + 1) {
-        Some(value) if !value.starts_with("--") => Ok(Some(value)),
-        _ => Err(format!("{flag} needs a value")),
-    }
-}
-
-#[derive(Clone, Copy)]
-enum NewTemplate {
-    Content,
-    Native,
-    Wasm,
-}
-
-struct NewOptions<'a> {
-    name: Option<&'a str>,
-    template: NewTemplate,
-    horizon: Option<&'a str>,
-}
-
-/// Parses and validates options passed to `cargo horizon-mod new`, rejecting unknown options,
-/// missing values, repeated single-value options, and `--horizon` for content templates.
-fn parse_new_args(args: &[String]) -> Result<NewOptions<'_>, String> {
-    let mut name = None;
-    let mut template = None;
-    let mut horizon = None;
-    let mut i = 1;
-    while i < args.len() {
-        let flag_name = args[i].as_str();
-        let slot = match flag_name {
-            "--name" => &mut name,
-            "--template" => &mut template,
-            "--horizon" => &mut horizon,
-            other => {
-                return Err(format!(
-                    "unknown option `{other}` for `cargo horizon-mod new` (expected --name, --template, or --horizon)"
-                ));
-            }
-        };
-        if slot.is_some() {
-            return Err(format!(
-                "`{flag_name}` may only be passed once to `cargo horizon-mod new`"
-            ));
-        }
-        match args.get(i + 1) {
-            Some(value) if !value.starts_with("--") => {
-                *slot = Some(value.as_str());
-                i += 2;
-            }
-            _ => return Err(format!("{flag_name} needs a value")),
-        }
-    }
-    let template = match template {
-        None | Some("content") => {
-            if horizon.is_some() {
-                return Err(
-                    "`--horizon` is only supported with `--template native` or `--template wasm`"
-                        .into(),
-                );
-            }
-            NewTemplate::Content
-        }
-        Some("native") => NewTemplate::Native,
-        Some("wasm") => NewTemplate::Wasm,
-        Some(_) => return Err("--template is content, native or wasm".into()),
-    };
-    Ok(NewOptions {
-        name,
-        template,
-        horizon,
-    })
+fn update_command(entry: mod_surface::child::ChildEntry, args: &[String]) -> Result<(), String> {
+    let parsed = UPDATE_SPEC.parse(args)?;
+    let horizon = parsed.value("--horizon");
+    // The build reported is the one pinned, however the list moves meanwhile.
+    let reported = sdk_cmds::update_report(entry, Path::new("."), horizon)?;
+    update(Path::new("."), reported.as_deref().or(horizon))?;
+    println!("Run `cargo horizon-mod check`.");
+    Ok(())
 }
 
 /// Makes the mod `args` asks for; a code mod's folder is returned, for its SDK to be fetched.
 fn new(args: &[String]) -> Result<Option<PathBuf>, String> {
-    let path = args
-        .first()
-        .filter(|a| !a.starts_with("--"))
-        .ok_or("cargo horizon-mod new <path>")?;
-    let options = parse_new_args(args)?;
+    let parsed = NEW_SPEC.parse(args)?;
+    let template = parsed.value("--template");
+    if matches!(template, None | Some("content")) && parsed.value("--horizon").is_some() {
+        return Err("--horizon requires --template native or --template wasm".into());
+    }
+    let path = parsed.positionals()[0];
     let dir = Path::new(path);
     if dir.exists() {
         return Err(format!("{} already exists", dir.display()));
@@ -268,23 +239,19 @@ fn new(args: &[String]) -> Result<Option<PathBuf>, String> {
             }
         })
         .collect();
-    let name = options
-        .name
+    let name = parsed
+        .value("--name")
         .map_or_else(|| base.replace(['-', '_'], " "), str::to_string);
     // The name lands inside a TOML basic string, so it is escaped there; the id is [a-z0-9_] already.
     let name = toml_escape(&name);
     let fill = |t: &str| t.replace("{id}", &id).replace("{name}", &name);
-    let (files, folders) = match options.template {
-        NewTemplate::Content => (content_files(&fill), Vec::new()),
-        NewTemplate::Native | NewTemplate::Wasm => (
-            new_code(
-                &id,
-                matches!(options.template, NewTemplate::Native),
-                options.horizon,
-                &fill,
-            )?,
+    let (files, folders) = match template {
+        None | Some("content") => (content_files(&fill), Vec::new()),
+        Some(template @ ("native" | "wasm")) => (
+            new_code(&id, template == "native", parsed.value("--horizon"), &fill)?,
             vec!["assets", "data"],
         ),
+        Some(_) => return Err("--template is content, native or wasm".into()),
     };
     let code = !folders.is_empty();
     let manifest = files
@@ -647,27 +614,17 @@ enum BuildMode {
 }
 
 fn build_options(args: &[String]) -> Result<BuildMode, String> {
-    if args.is_empty() {
-        return Ok(BuildMode::Standard);
+    let parsed = BUILD_SPEC.parse(args)?;
+    let is_wasm = parsed.has("--wasm");
+    let with: Vec<PathBuf> = parsed.values("--with").iter().map(PathBuf::from).collect();
+    if !is_wasm && !with.is_empty() {
+        return Err("`--with` requires `--wasm` in `cargo horizon-mod build`".into());
     }
-    if args[0] != "--wasm" {
-        return Err(format!("unknown option `{}`", args[0]));
+    if is_wasm {
+        Ok(BuildMode::Wasm(with))
+    } else {
+        Ok(BuildMode::Standard)
     }
-    let mut with = Vec::new();
-    let mut i = 1;
-    while i < args.len() {
-        if args[i] == "--with" {
-            let value = args
-                .get(i + 1)
-                .filter(|v| !v.starts_with("--"))
-                .ok_or("--with needs a value")?;
-            with.push(PathBuf::from(value));
-            i += 2;
-        } else {
-            return Err(format!("unknown option `{}`", args[i]));
-        }
-    }
-    Ok(BuildMode::Wasm(with))
 }
 
 struct PackageOutput {
@@ -787,9 +744,8 @@ fn read_manifest(root: &Path) -> Result<Manifest, String> {
 fn build(
     entry: mod_surface::child::ChildEntry,
     root: &Path,
-    args: &[String],
+    mode: BuildMode,
 ) -> Result<(), String> {
-    let mode = build_options(args)?;
     let manifest = read_manifest(root)?;
     let output = PackageOutput::prepare(root, &manifest)?;
     match mode {
@@ -876,28 +832,90 @@ fn pack_prepared(
     output.publish(&bytes)
 }
 
+fn check_command(
+    entry: mod_surface::child::ChildEntry,
+    args: &[String],
+    stdout: &mut dyn io::Write,
+    stderr: &mut dyn io::Write,
+) -> Result<(), String> {
+    let parsed = CHECK_SPEC.parse(args)?;
+    if let Some(&file) = parsed.positionals().first() {
+        if parsed.has("--uses") {
+            return Err(format!(
+                "`--uses` cannot be combined with file argument `{file}` in `cargo horizon-mod check`"
+            ));
+        }
+        return check_file(
+            file,
+            parsed.value("--kind"),
+            parsed.value("--key"),
+            parsed.value("--signature"),
+            parsed.has("--json"),
+            stdout,
+            stderr,
+        );
+    }
+    for option in ["--kind", "--key", "--signature", "--json"] {
+        if parsed.has(option) || parsed.value(option).is_some() {
+            return Err(format!(
+                "`{option}` requires a file argument for `cargo horizon-mod check <file>`"
+            ));
+        }
+    }
+    sdk_cmds::check_mod(entry, parsed.has("--uses"))
+}
+
 /// `check <file>`: the registry's checks of a submission, printed; fails
 /// when one does.
+#[cfg(test)]
 fn check(
     args: &[String],
     stdout: &mut dyn io::Write,
     stderr: &mut dyn io::Write,
 ) -> Result<(), String> {
-    let file = args
-        .first()
-        .filter(|a| !a.starts_with("--"))
-        .ok_or("cargo horizon-mod check <file>")?;
+    let parsed = CHECK_SPEC.parse(args)?;
+    let Some(&file) = parsed.positionals().first() else {
+        return Err("cargo horizon-mod check <file>".into());
+    };
+    if parsed.has("--uses") {
+        return Err(format!(
+            "`--uses` cannot be combined with file argument `{file}` in `cargo horizon-mod check`"
+        ));
+    }
+    check_file(
+        file,
+        parsed.value("--kind"),
+        parsed.value("--key"),
+        parsed.value("--signature"),
+        parsed.has("--json"),
+        stdout,
+        stderr,
+    )
+}
+
+fn check_file(
+    file: &str,
+    kind: Option<&str>,
+    key: Option<&str>,
+    signature_path: Option<&str>,
+    json: bool,
+    stdout: &mut dyn io::Write,
+    stderr: &mut dyn io::Write,
+) -> Result<(), String> {
+    if key.is_some() != signature_path.is_some() {
+        return Err("--key and --signature go together".into());
+    }
     let path = Path::new(file);
-    let kind = match flag(args, "--kind")? {
+    let kind = match kind {
         Some(k) => horizon_mod_package::index::Kind::from(k.to_string()),
         None => check::kind_of(path)
             .ok_or("pass --kind mod|modpack|resourcepack: the extension doesn't say")?,
     };
-    let signature = flag(args, "--signature")?
+    let signature = signature_path
         .map(|p| std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}")))
         .transpose()?;
-    let report = check::check(path, kind, flag(args, "--key")?, signature.as_deref());
-    if args.iter().any(|a| a == "--json") {
+    let report = check::check(path, kind, key, signature.as_deref());
+    if json {
         let json = match &report {
             Ok(r) => serde_json::json!({"ok": true, "report": r.json()}),
             Err(e) => serde_json::json!({"ok": false, "error": e}),
@@ -943,7 +961,8 @@ impl std::error::Error for RunError {}
 
 /// `run`'s own `--game` and the arguments after `--`, which are the game's and never read here.
 fn run_options(args: &[String]) -> Result<(Option<&str>, &[String]), String> {
-    Ok((flag(args, "--game")?, split_game_args(args).1))
+    let parsed = RUN_SPEC.parse(args)?;
+    Ok((parsed.value("--game"), parsed.passthrough()))
 }
 
 fn run(args: &[String]) -> Result<(), RunError> {
@@ -1092,10 +1111,22 @@ mod tests {
     }
 
     #[test]
+    fn content_rejects_a_build_pin_before_creating_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gems");
+        let mut args = vec![path.display().to_string(), "--horizon".into(), "abc".into()];
+        assert!(new(&args).unwrap_err().contains("--horizon"));
+        assert!(!path.exists());
+        args.extend(["--template".into(), "content".into()]);
+        assert!(new(&args).unwrap_err().contains("--horizon"));
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn a_quoted_name_reaches_the_manifest_unchanged_in_every_template() {
         let dir = tempfile::tempdir().unwrap();
         let commit = "0123456789abcdef0123456789abcdef01234567";
-        let name = "My \"Mod\" \\ back";
+        let name = "-My \"Mod\" \\ back";
         for template in ["content", "native", "wasm"] {
             let path = dir.path().join(format!("quoted-{template}"));
             let mut args = vec![
@@ -1268,16 +1299,21 @@ mod tests {
         // The same reading serves every command: a missing value never means the default.
         let given = args(&["gems", "--template"]);
         assert_eq!(
-            flag(&given, "--template").unwrap_err(),
+            NEW_SPEC.parse(&given).unwrap_err(),
             "--template needs a value"
         );
         let given = args(&["gems", "--template", "--horizon", "abc"]);
-        assert!(flag(&given, "--template").is_err());
-        assert_eq!(flag(&given, "--horizon").unwrap(), Some("abc"));
-        assert_eq!(flag(&given, "--name").unwrap(), None);
+        assert_eq!(
+            NEW_SPEC.parse(&given).unwrap_err(),
+            "--template needs a value"
+        );
+        let given = args(&["gems", "--horizon", "abc"]);
+        let parsed = NEW_SPEC.parse(&given).unwrap();
+        assert_eq!(parsed.value("--horizon"), Some("abc"));
+        assert_eq!(parsed.value("--name"), None);
         // A value after `--` is not this tool's.
-        let given = args(&["--", "--template", "x"]);
-        assert_eq!(flag(&given, "--template").unwrap(), None);
+        let given = args(&["--", "--game", "x"]);
+        assert_eq!(run_options(&given).unwrap().0, None);
     }
 
     #[test]

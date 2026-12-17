@@ -228,11 +228,18 @@ fn std_member(target_dir: &Path, toolchain: &Toolchain) -> Result<Vec<u8>, Strin
     .map_err(|e| e.to_string())
 }
 
+const WASM_STD_SPEC: crate::cli::Spec = crate::cli::Spec {
+    command: "wasm-std",
+    usage: "cargo horizon-mod wasm-std <out.wasm>",
+    flags: &[],
+    positionals: crate::cli::Positionals::exact(1),
+    passthrough: false,
+};
+
 /// `wasm-std <out>`: the std member the game ships beside its executable.
 pub fn wasm_std(args: &[String]) -> Result<(), String> {
-    let out = args
-        .first()
-        .ok_or("cargo horizon-mod wasm-std <out.wasm>")?;
+    let parsed = WASM_STD_SPEC.parse(args)?;
+    let out = parsed.positionals()[0];
     let toolchain = toolchain()?;
     let target = std::env::current_dir()
         .map_err(|e| e.to_string())?

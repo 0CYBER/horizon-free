@@ -17,51 +17,94 @@ const USAGE: &str = "usage: cargo horizon-mod registry build <checkout> --files 
        cargo horizon-mod registry release <checkout> <id> <file> --tag <tag> --published <YYYY-MM-DD> [--notes <file>] [--signature <file>] [--game <version>]
        cargo horizon-mod registry page <checkout> <id> <horizon-registry.toml>";
 
-fn flag<'a>(args: &'a [String], name: &str) -> Result<Option<&'a str>, String> {
-    super::flag(args, name)
-}
+use crate::cli::{Flag, Positionals, Spec};
 
-fn positional(args: &[String]) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut skip = false;
-    for a in args {
-        if skip {
-            skip = false;
-        } else if a == "--json" {
-        } else if a.starts_with("--") {
-            skip = true;
-        } else {
-            out.push(a.as_str());
-        }
-    }
-    out
-}
+const BUILD_SPEC: Spec = Spec {
+    command: "registry build",
+    usage: USAGE,
+    flags: &[
+        Flag::value("--files"),
+        Flag::value("--out"),
+        Flag::value("--release"),
+        Flag::value("--site"),
+        Flag::value("--generated"),
+    ],
+    positionals: Positionals::exact(1),
+    passthrough: false,
+};
+
+const REVIEW_SPEC: Spec = Spec {
+    command: "registry review",
+    usage: USAGE,
+    flags: &[Flag::value("--author"), Flag::bool("--json")],
+    positionals: Positionals::exact(2),
+    passthrough: false,
+};
+
+const CHECK_SPEC: Spec = Spec {
+    command: "registry check",
+    usage: USAGE,
+    flags: &[Flag::value("--files")],
+    positionals: Positionals::exact(2),
+    passthrough: false,
+};
+
+const LIST_SPEC: Spec = Spec {
+    command: "registry list",
+    usage: USAGE,
+    flags: &[],
+    positionals: Positionals::exact(1),
+    passthrough: false,
+};
+
+const RELEASE_SPEC: Spec = Spec {
+    command: "registry release",
+    usage: USAGE,
+    flags: &[
+        Flag::value("--tag"),
+        Flag::value("--published"),
+        Flag::value("--notes"),
+        Flag::value("--signature"),
+        Flag::value("--name"),
+        Flag::value("--game"),
+    ],
+    positionals: Positionals::exact(3),
+    passthrough: false,
+};
+
+const PAGE_SPEC: Spec = Spec {
+    command: "registry page",
+    usage: USAGE,
+    flags: &[],
+    positionals: Positionals::exact(3),
+    passthrough: false,
+};
 
 fn lines(errors: Vec<String>) -> String {
     format!("{} problem(s):\n  {}", errors.len(), errors.join("\n  "))
 }
 
 pub fn main(args: &[String]) -> Result<(), String> {
-    let rest = args.get(1..).unwrap_or_default();
-    let pos = positional(rest);
-    match args.first().map(String::as_str) {
-        Some("build") => {
-            let [checkout] = pos[..] else {
+    let Some((command, rest)) = args.split_first() else {
+        return Err(USAGE.into());
+    };
+    match command.as_str() {
+        "build" => {
+            let parsed = BUILD_SPEC.parse(rest)?;
+            let checkout = parsed.positionals()[0];
+            let (Some(files), Some(out)) = (parsed.value("--files"), parsed.value("--out")) else {
                 return Err(USAGE.into());
             };
-            let (files, out) = (flag(rest, "--files")?, flag(rest, "--out")?);
-            let (Some(files), Some(out)) = (files, out) else {
-                return Err(USAGE.into());
-            };
-            let generated = flag(rest, "--generated")?
+            let generated = parsed
+                .value("--generated")
                 .map(str::to_owned)
                 .or_else(|| std::env::var("REGISTRY_GENERATED").ok())
                 .unwrap_or_default();
             let index = registry::build(&Sources {
                 registry: Path::new(checkout),
                 files: Path::new(files),
-                release: flag(rest, "--release")?.unwrap_or(FILE_HOST),
-                site: flag(rest, "--site")?.unwrap_or(SITE),
+                release: parsed.value("--release").unwrap_or(FILE_HOST),
+                site: parsed.value("--site").unwrap_or(SITE),
                 generated,
             })
             .map_err(lines)?;
@@ -74,15 +117,16 @@ pub fn main(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        Some("review") => {
-            let [base, head] = pos[..] else {
-                return Err(USAGE.into());
+        "review" => {
+            let parsed = REVIEW_SPEC.parse(rest)?;
+            let [base, head] = parsed.positionals() else {
+                unreachable!("exact(2) positionals");
             };
-            let author = flag(rest, "--author")?.ok_or(USAGE)?;
+            let author = parsed.value("--author").ok_or(USAGE)?;
             let (base, _) = registry::load(Path::new(base)).map_err(lines)?;
             let (head, revoked) = registry::load(Path::new(head)).map_err(lines)?;
             let review = registry::review_with_revoked(&base, &head, &revoked, author);
-            if rest.iter().any(|a| a == "--json") {
+            if parsed.has("--json") {
                 let json = serde_json::json!({"errors": review.errors, "notes": review.notes});
                 println!("{json}");
             } else {
@@ -104,11 +148,12 @@ pub fn main(args: &[String]) -> Result<(), String> {
         }
         // `check` (and its trial run) on each file `head` lists and `base`
         // doesn't: a pull request's new files.
-        Some("check") => {
-            let [base, head] = pos[..] else {
-                return Err(USAGE.into());
+        "check" => {
+            let parsed = CHECK_SPEC.parse(rest)?;
+            let [base, head] = parsed.positionals() else {
+                unreachable!("exact(2) positionals");
             };
-            let files = Path::new(flag(rest, "--files")?.ok_or(USAGE)?);
+            let files = Path::new(parsed.value("--files").ok_or(USAGE)?);
             let old: Vec<String> = match registry::load(Path::new(base)) {
                 Ok((entries, _)) => entries
                     .iter()
@@ -147,10 +192,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
             }
         }
         // The files CI must download for `build`: `<sha256> <id> <version> <file>`.
-        Some("list") => {
-            let [checkout] = pos[..] else {
-                return Err(USAGE.into());
-            };
+        "list" => {
+            let parsed = LIST_SPEC.parse(rest)?;
+            let checkout = parsed.positionals()[0];
             let (entries, _) = registry::load(Path::new(checkout)).map_err(lines)?;
             for e in &entries {
                 for v in &e.versions {
@@ -161,16 +205,18 @@ pub fn main(args: &[String]) -> Result<(), String> {
         }
         // A release of a project's repository, downloaded: the checks of a submission, then the
         // version as the index lists it (JSON on stdout), for the registry's release sync.
-        Some("release") => {
-            let [checkout, id, file] = pos[..] else {
-                return Err(USAGE.into());
+        "release" => {
+            let parsed = RELEASE_SPEC.parse(rest)?;
+            let [checkout, id, file] = parsed.positionals() else {
+                unreachable!("exact(3) positionals");
             };
             let (tag, published) = (
-                flag(rest, "--tag")?.ok_or(USAGE)?,
-                flag(rest, "--published")?.ok_or(USAGE)?,
+                parsed.value("--tag").ok_or(USAGE)?,
+                parsed.value("--published").ok_or(USAGE)?,
             );
             let read = |name: &str| {
-                flag(rest, name)?
+                parsed
+                    .value(name)
                     .map(|p| std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}")))
                     .transpose()
             };
@@ -202,8 +248,8 @@ pub fn main(args: &[String]) -> Result<(), String> {
                     tag,
                     published,
                     notes: notes.as_deref().unwrap_or(""),
-                    asset: flag(rest, "--name")?.unwrap_or(name),
-                    game: flag(rest, "--game")?.unwrap_or("26.3"),
+                    asset: parsed.value("--name").unwrap_or(name),
+                    game: parsed.value("--game").unwrap_or("26.3"),
                     signature: signature.as_deref(),
                 },
                 path,
@@ -215,9 +261,10 @@ pub fn main(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         // The page file of a project's repository, checked against its entry: the page as JSON.
-        Some("page") => {
-            let [checkout, id, file] = pos[..] else {
-                return Err(USAGE.into());
+        "page" => {
+            let parsed = PAGE_SPEC.parse(rest)?;
+            let [checkout, id, file] = parsed.positionals() else {
+                unreachable!("exact(3) positionals");
             };
             let entry = entry_of(checkout, id)?;
             let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
@@ -228,7 +275,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        _ => Err(USAGE.into()),
+        other => Err(format!(
+            "unknown subcommand `{other}` for `cargo horizon-mod registry`\n{USAGE}"
+        )),
     }
 }
 
