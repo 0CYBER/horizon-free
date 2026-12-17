@@ -354,7 +354,15 @@ impl Game<'_> {
         scratch.verts.clear();
         self.gui_entity_geometry(mob, &mut scratch.verts);
         let height = mob.height();
-        emit_gui_geometry(batch, scratch, view, centre, height, turned.3)
+        emit_gui_geometry(
+            batch,
+            scratch,
+            view,
+            centre,
+            height,
+            turned.3,
+            Some(self.glint_frame),
+        )
     }
 
     /// The index in `made` of the entity of `kind` loaded from `data`, made
@@ -462,7 +470,11 @@ impl Game<'_> {
         camera: DVec3,
         out: &mut Vec<Vertex>,
     ) {
-        let added = self.mod_layers(mob);
+        let layer_plan = self.entity_layer_plan(mob);
+        let _stock_layers = (!layer_plan.hidden.is_empty()).then(|| {
+            horizon_client::mobs::stock_layer_mask::StockLayerScope::enter(layer_plan.hidden)
+        });
+        let added = layer_plan.layers;
         if super::native_entity_render_state_modifiers::enabled() {
             Self::clear_entity_render_state_cache();
         }
@@ -498,7 +510,35 @@ impl Game<'_> {
                 out,
             );
         });
-        self.mod_layer_geometry(mob, None, parts, added, partial, camera, FULL_BRIGHT, out);
+        let local_name = (&*mob.kind.id == "minecraft:player"
+            && mob.id as i32 == self.own_entity_id())
+        .then(|| self.own_profile_name());
+        let stock_context = crate::game::native_entity_layers::StockLayerContext {
+            hidden: layer_plan.hidden,
+            modded_renderer: modded,
+            in_world: false,
+            invisible: mob.is_invisible(),
+            hidden_parts: Default::default(),
+            first_person: None,
+            player_name: local_name
+                .as_deref()
+                .or_else(|| self.remote_player_name(mob.id)),
+            local_player: false,
+            in_gui: true,
+        };
+        horizon_client::mobs::cem_anim::in_gui(|| {
+            self.mod_layer_geometry(
+                mob,
+                None,
+                parts,
+                added,
+                stock_context,
+                partial,
+                camera,
+                FULL_BRIGHT,
+                out,
+            );
+        });
     }
 }
 
@@ -544,7 +584,7 @@ fn draw_player_model(
                 &mut scratch.verts,
             );
         });
-        emit_gui_geometry(batch, scratch, view, centre, mob.height(), turned.3)
+        emit_gui_geometry(batch, scratch, view, centre, mob.height(), turned.3, None)
     })
 }
 
@@ -562,6 +602,7 @@ fn emit_gui_geometry(
     centre: [f32; 2],
     height: f32,
     pitch: f32,
+    frame: Option<horizon_client::item_render::GlintFrame>,
 ) -> Result<(), GuiEntityError> {
     // PictureInPictureRenderer: the box centre, (size, size, -size); then
     // the translation and Rz(pi) * Rx(the look's pitch).
@@ -582,7 +623,15 @@ fn emit_gui_geometry(
     for &(_, p, uv, color, _) in &scratch.quads {
         batch.quad_3d(p, uv, color);
     }
-    batch.depth_glint_since(start, batch.vertices.len(), view.rect);
+    let glint = batch.vertices.len();
+    if let Some(frame) = frame {
+        for (p, uv, glint_uv, armor) in
+            super::perspective::preview_glint_quads(&scratch.verts, gui, &[], frame)
+        {
+            batch.quad_3d_glint(p, uv, glint_uv, armor);
+        }
+    }
+    batch.depth_glint_since(start, glint, view.rect);
     Ok(())
 }
 
@@ -594,6 +643,9 @@ fn emit_gui_geometry(
 fn seen_quads(verts: &[Vertex], gui: Mat4, quads: &mut Vec<SeenQuad>) {
     quads.clear();
     for (order, q) in verts.as_chunks::<4>().0.iter().enumerate() {
+        if q[0].layer & 0xffff == horizon_client::mobs::render::ARMOR_GLINT_ONLY {
+            continue;
+        }
         let p: [Vec3; 4] =
             std::array::from_fn(|i| gui.transform_point3(Vec3::from_array(q[i].pos)));
         let n = (p[1] - p[0]).cross(p[2] - p[0]);

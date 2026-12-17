@@ -1,0 +1,13 @@
+ids = [
+    "type:ArmorLayerSlot",
+    "type:ArmorLayerPass",
+    "type:StockLayer",
+    "trait:StockLayerDraw",
+    "method:StockLayerDraw::draw_stock_layer",
+    "method:EntityLayers::stock_layers",
+    "method:EntityLayers::hide",
+    "trait:StockEntityRenderLayer",
+    "method:StockEntityRenderLayer::submit",
+    "method:EntityLayers::add_with_stock",
+]
+why = "Exposes built-in living-entity layers by id (StockLayer), allows hiding stock layers per target for a resource load via EntityLayers::stock_layers and EntityLayers::hide, and adds StockLayerDraw to StockEntityRenderLayer::submit so a mod layer can conditionally redraw hidden stock layers for individual entities."

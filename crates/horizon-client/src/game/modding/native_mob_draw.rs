@@ -335,27 +335,30 @@ impl Game<'_> {
         self.mod_entity_renderer_geometry(&resolved, &entity, feet - camera, block, light, out)
     }
     /// The layers mods added to `mob`'s type or player model (`register_entity_layers`), drawn
-    /// after its vanilla model and layers: `layers`, looked up once for the mob by `mod_layers`,
-    /// whose answer also decided whether the draw kept its parts. `who` is set for a player, and
-    /// `parts` are the humanoid parts as the vanilla draw posed them this frame, kept by it.
+    /// after its vanilla model and layers: `layers`, looked up once for the mob by
+    /// `entity_layer_plan`, whose answer also decided whether the draw kept its parts. `who` is
+    /// set for a player, and `parts` are the humanoid parts as the vanilla draw posed them this
+    /// frame, kept by it. Returns the vertex ranges of any redrawn [`mod_api::StockLayer::Wings`].
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn mod_layer_geometry(
+    pub(in crate::game) fn mod_layer_geometry(
         &self,
         mob: &Mob,
         who: Option<PlayerRender<'_>>,
         parts: Option<PosedParts>,
         layers: Option<super::native_entity_layers::Layers>,
+        stock: super::native_entity_layers::StockLayerContext<'_>,
         partial: f32,
         camera: DVec3,
         light: u32,
         out: &mut Vec<Vertex>,
-    ) {
-        if let Some(layers) = layers {
-            let local = who.as_ref().is_some_and(|who| who.local);
-            let id = render_id(mob.id, local, self.own_entity_id());
-            let parts = parts.as_ref();
-            self.registered_layer_geometry(mob, id, &layers, parts, partial, camera, light, out);
-        }
+    ) -> Vec<std::ops::Range<usize>> {
+        let Some(layers) = layers else {
+            return Vec::new();
+        };
+        let local = who.as_ref().is_some_and(|who| who.local);
+        let id = render_id(mob.id, local, self.own_entity_id());
+        let parts = parts.as_ref();
+        self.registered_layer_geometry(mob, id, &layers, parts, stock, partial, camera, light, out)
     }
     /// The mods' post hooks for `mob`, whose pre hooks weren't canceled: `render_living_post`,
     /// then, for a player (`who`), `render_player_post`. Asked whether or not its layers drew (a

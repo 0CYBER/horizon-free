@@ -108,6 +108,8 @@ horizon_client::game::hand::Game<'_>::update_interaction_ranges  kind=method  #2
 horizon_client::game::lan_actions::GuestSwap::block_reach  kind=field  #23127
 horizon_client::game::lan_actions::GuestSwap::entity_reach  kind=field  #23127
 horizon_client_render::mesher::mod_geometry::Renderer  kind=struct  #19713
+horizon_client::game::native_entity_layers::Game<'_>::mod_layers  #22892
+horizon_client::game::native_entity_layers::LayerRegistration<'_>::routed  kind=field  #22892
 horizon_client::game::native_hooks::Game<'_>::screen_menu  kind=method  #20038
 horizon_client::game::native_hooks::viewer_changes  #22751
 horizon_client::game::Game<'_>::realm_session  #15378

@@ -809,6 +809,10 @@ impl Game<'_> {
             let light = self.world.light(key.0, key.1, key.2);
             let packed = (u32::from(light >> 4) * 16) | ((u32::from(light & 15) * 16) << 8);
             let start = out.len();
+            let layer_plan = self.entity_layer_plan(mob);
+            let _stock_layers = (!layer_plan.hidden.is_empty()).then(|| {
+                horizon_client::mobs::stock_layer_mask::StockLayerScope::enter(layer_plan.hidden)
+            });
             if mob.species() == horizon_client::mobs::Species::SulfurCube {
                 self.sulfur_cube_body_geometry(
                     mob,

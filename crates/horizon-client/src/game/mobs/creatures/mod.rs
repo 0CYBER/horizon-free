@@ -9490,6 +9490,10 @@ impl Game<'_> {
             // the next entity: its armour and body layers, wings, held and head items read it.
             let _equipment = self.mod_render_equipment(mob, false, alpha as f32);
             let _model_posed = self.mod_model_posed_scope(false);
+            let layer_plan = self.entity_layer_plan(mob);
+            let _stock_layers = (!layer_plan.hidden.is_empty()).then(|| {
+                horizon_client::mobs::stock_layer_mask::StockLayerScope::enter(layer_plan.hidden)
+            });
             // A mod's renderer for the type (`register_entity_renderers`) draws in place of its
             // model and vanilla layers; the mods' layers and post hooks still follow.
             let modded = self.mod_living_renderer_geometry(mob, alpha as f32, camera, packed, out);
@@ -9538,7 +9542,7 @@ impl Game<'_> {
                     mob.species(),
                     Species::Blaze | Species::MagmaCube | Species::GlowSquid | Species::SulfurCube
                 );
-            let (mut skinned, mut parts, added) = (None, None, self.mod_layers(mob));
+            let (mut skinned, mut parts, added) = (None, None, layer_plan.layers);
             let want_parts = hooks.any_post_for(is_player) || added.is_some();
             let mut hands = horizon_client::mobs::render::HeldTransforms::default();
             if posable {
@@ -9683,7 +9687,28 @@ impl Game<'_> {
                     let skin = (skinning && silhouette_on_gpu).then_some((&mut skinned, &hands));
                     self.mob_block_geometry(mob, camera, alpha, packed, skin, out);
                 }
-                self.mod_layer_geometry(mob, who, parts, added, alpha as f32, camera, packed, out);
+                let stock_context = crate::game::native_entity_layers::StockLayerContext {
+                    hidden: layer_plan.hidden,
+                    modded_renderer: modded,
+                    in_world: true,
+                    invisible,
+                    hidden_parts: hidden,
+                    first_person: None,
+                    player_name: who.as_ref().map(|w| w.name),
+                    local_player: false,
+                    in_gui: false,
+                };
+                self.mod_layer_geometry(
+                    mob,
+                    who,
+                    parts,
+                    added,
+                    stock_context,
+                    alpha as f32,
+                    camera,
+                    packed,
+                    out,
+                );
             }
             self.mod_render_post(mob, who, parts, alpha as f32, camera, packed, out);
             if let Some(rgb) = outline {

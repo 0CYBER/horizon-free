@@ -47,7 +47,8 @@
 }
 @fragment fn fs_oit_swirl_accumulate(in: Out) -> @location(0) vec4<f32> {
     let color = energy_swirl_base(in);
-    return oit_accumulate_additive(vec4(color.rgb, min(0.99, color.a)), energy_swirl_fog(in), in.clip);
+    let alpha = select(min(0.99, color.a), 1.0, in.overlay == 47u);
+    return oit_accumulate_additive(vec4(color.rgb, alpha), energy_swirl_fog(in), in.clip);
 }
 // `OIT_LIGHTNING` and `OIT_DRAGON_RAYS`: additive (`OIT_ADDITIVE`), the
 // classic fragment's colour (fs_celestial) with the alpha capped.

@@ -383,11 +383,11 @@ impl Game<'_> {
     }
     /// `HumanoidArmorLayer` for the player: (model, texture rect, colour,
     /// overlay) of each worn piece, head to feet.
-    pub(super) fn player_armor_layers(&self) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    pub(in crate::game) fn player_armor_layers(&self) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
         self.stack_armor_layers(&self.armor)
     }
     /// First-person armor with the helmet slot omitted before resolving its textures.
-    pub(super) fn player_armor_layers_without_helmet(
+    pub(in crate::game) fn player_armor_layers_without_helmet(
         &self,
     ) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
         let [_, chest, legs, feet] = self.armor.each_ref();
@@ -409,7 +409,10 @@ impl Game<'_> {
     }
     /// `HumanoidArmorLayer` for another player's model: the armour it wears
     /// (`extra.equipment`, head to feet).
-    pub(super) fn worn_armor_layers(&self, m: &Mob) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
+    pub(in crate::game) fn worn_armor_layers(
+        &self,
+        m: &Mob,
+    ) -> Vec<(&Part, [f32; 4], u32, u32, bool)> {
         let e = &m.extra;
         self.armor_layers(
             horizon_items::equipment::ARMOR
@@ -417,7 +420,10 @@ impl Game<'_> {
         )
     }
     /// [`worn_equipment_layers`] on the game's item table and equipment assets.
-    pub(super) fn mob_armor_layers(&self, m: &Mob) -> horizon_client::mobs::render::WornArmor<'_> {
+    pub(in crate::game) fn mob_armor_layers(
+        &self,
+        m: &Mob,
+    ) -> horizon_client::mobs::render::WornArmor<'_> {
         worn_equipment_layers(m, self.res.items(), &self.armor_stand_assets)
     }
     /// The layers of the armour items `worn` (with their stacks when known,
@@ -434,19 +440,25 @@ impl Game<'_> {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = Vec::new();
-        // The entity drawn now, as a mod's `render_worn_equipment` lets its armour be drawn.
+        // The entity drawn now, as a mod's `render_worn_equipment` and hidden stock layers let its
+        // armour be drawn.
         let shown = horizon_client::mobs::render::shown_equipment();
-        use mod_api::{EquipmentRenderPart as Drawn, EquipmentRenderSlot as Worn};
-        for (item, (layer, slot, worn_slot)) in worn.into_iter().zip([
-            ("helmet", "head", Worn::Head),
-            ("chestplate", "chest", Worn::Chest),
-            ("leggings", "legs", Worn::Legs),
-            ("boots", "feet", Worn::Feet),
+        let hidden_stock = horizon_client::mobs::stock_layer_mask::hidden_stock_layers();
+        use mod_api::{ArmorLayerSlot, EquipmentRenderPart as Drawn, EquipmentRenderSlot as Worn};
+        for (item, (layer, slot, worn_slot, armor_slot)) in worn.into_iter().zip([
+            ("helmet", "head", Worn::Head, ArmorLayerSlot::Head),
+            ("chestplate", "chest", Worn::Chest, ArmorLayerSlot::Chest),
+            ("leggings", "legs", Worn::Legs, ArmorLayerSlot::Legs),
+            ("boots", "feet", Worn::Feet, ArmorLayerSlot::Feet),
         ]) {
             let Some((item, stack)) = item else {
                 continue;
             };
             if shown.hides(worn_slot, Drawn::Base) {
+                continue;
+            }
+            let (show_base, show_trim, show_glint) = hidden_stock.armor_visibility(armor_slot);
+            if !show_base && !show_trim && !show_glint {
                 continue;
             }
             // HumanoidArmorLayer.renderArmorPiece: the stack's own
@@ -483,45 +495,52 @@ impl Game<'_> {
                 .get(item)
                 .and_then(|p| p.glint);
             let foil = stack.is_some_and(|s| s.has_foil(item_glint));
-            let has_trim = stack.is_some_and(|s| {
-                s.extra.as_ref().and_then(|e| e.trim.as_ref()).is_some()
-            });
+            let want_glint = foil && show_glint && !shown.hides(worn_slot, Drawn::Glint);
+            let has_trim =
+                stack.is_some_and(|s| s.extra.as_ref().and_then(|e| e.trim.as_ref()).is_some());
             let (overlay, trim_overlay) =
-                horizon_client::mobs::render::armor_glint_overlays(foil, has_trim);
+                horizon_client::mobs::render::armor_glint_overlays(want_glint, has_trim);
             // Every layer of the asset, the leather overlay too, then the
             // trim layer over the armour.
             let cit = stack.and_then(|s| self.cit_worn_rule(Kind::Armor, s));
-            for (i, (texture, undyed)) in layers.iter().enumerate() {
-                let Some(uv) = self.armor_layer_rect(cit, &asset, kind, texture) else {
-                    continue;
-                };
-                let first = if i == 0 { overlay } else { 0 };
-                let color = layer_color(*undyed, stack);
-                if color == 0 {
-                    continue;
-                }
-                let shown_layer = horizon_client::mobs::render::shown_draw(
-                    &shown,
-                    worn_slot,
-                    Drawn::Base,
-                    color,
-                    first,
-                );
-                let Some((color, first)) = shown_layer else {
-                    continue;
-                };
-                out.push((part, uv, color, first, false));
-                // The layer's OptiFine emissive overlay, full bright without the glint.
-                if let Some(g) = emissive
-                    .overlay(texture)
-                    .and_then(|e| self.gui.atlas.sprites.get(e))
-                {
-                    out.push((part, [g.u0, g.v0, g.u1, g.v1], color, 0, true));
+            let mut drew_glint = false;
+            if show_base {
+                for (i, (texture, undyed)) in layers.iter().enumerate() {
+                    let Some(uv) = self.armor_layer_rect(cit, &asset, kind, texture) else {
+                        continue;
+                    };
+                    let first = if i == 0 { overlay } else { 0 };
+                    let color = layer_color(*undyed, stack);
+                    if color == 0 {
+                        continue;
+                    }
+                    let shown_layer = horizon_client::mobs::render::shown_draw(
+                        &shown,
+                        worn_slot,
+                        Drawn::Base,
+                        color,
+                        first,
+                    );
+                    let Some((color, first)) = shown_layer else {
+                        continue;
+                    };
+                    if first == horizon_client::mobs::render::ARMOR_GLINT {
+                        drew_glint = true;
+                    }
+                    out.push((part, uv, color, first, false));
+                    // The layer's OptiFine emissive overlay, full bright without the glint.
+                    if let Some(g) = emissive
+                        .overlay(texture)
+                        .and_then(|e| self.gui.atlas.sprites.get(e))
+                    {
+                        out.push((part, [g.u0, g.v0, g.u1, g.v1], color, 0, true));
+                    }
                 }
             }
-            if let Some(r) = stack
-                .and_then(|s| assets.trim_texture(&asset, kind, s))
-                .and_then(|t| self.gui.atlas.sprites.get(&t.sprite()))
+            if show_trim
+                && let Some(r) = stack
+                    .and_then(|s| assets.trim_texture(&asset, kind, s))
+                    .and_then(|t| self.gui.atlas.sprites.get(&t.sprite()))
                 && let Some((color, trim_overlay)) = horizon_client::mobs::render::shown_draw(
                     &shown,
                     worn_slot,
@@ -530,7 +549,26 @@ impl Game<'_> {
                     trim_overlay,
                 )
             {
+                if trim_overlay == horizon_client::mobs::render::ARMOR_GLINT {
+                    drew_glint = true;
+                }
                 out.push((part, [r.u0, r.v0, r.u1, r.v1], color, trim_overlay, false));
+            }
+            if want_glint
+                && !drew_glint
+                && let Some((uv, color)) = layers.iter().find_map(|(texture, undyed)| {
+                    let uv = self.armor_layer_rect(cit, &asset, kind, texture)?;
+                    let color = layer_color(*undyed, stack);
+                    (color != 0).then_some((uv, color))
+                })
+            {
+                out.push((
+                    part,
+                    uv,
+                    color,
+                    horizon_client::mobs::render::ARMOR_GLINT_ONLY,
+                    false,
+                ));
             }
         }
         out
@@ -2693,7 +2731,7 @@ impl Game<'_> {
                 * glam::Mat4::from_translation(glam::Vec3::new(0.0, 1.0, 0.0))
                 * glam::Mat4::from_rotation_x(0.436_332_32)
                 * glam::Mat4::from_rotation_z(std::f32::consts::PI);
-        let glints = super::perspective::preview_glint_quads(&verts, gui, 0..0, self.glint_frame);
+        let glints = super::perspective::preview_glint_quads(&verts, gui, &[], self.glint_frame);
         let quads =
             super::perspective::player_preview_quads(verts, gui, None, &self.gui.atlas.sprites);
         super::perspective::emit_preview(batch, quads, glints, [x0, y0, x1, y1]);

@@ -629,6 +629,10 @@ impl Game<'_> {
         let mut verts = Vec::new();
         let worn = self.mob_armor_layers(&m);
         let _model_posed = self.mod_model_posed_scope(false);
+        let layer_plan = self.entity_layer_plan(&m);
+        let _stock_layers = (!layer_plan.hidden.is_empty()).then(|| {
+            horizon_client::mobs::stock_layer_mask::StockLayerScope::enter(layer_plan.hidden)
+        });
         // A screen preview: custom entity model animations see is_in_gui = 1.
         horizon_client::mobs::cem_anim::in_gui(|| {
             horizon_client::mobs::render::render_with(
