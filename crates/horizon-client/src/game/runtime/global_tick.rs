@@ -188,6 +188,9 @@ pub(super) struct LevelState {
 #[derive(Default)]
 pub(super) struct GlobalTick {
     levels: RwLock<FxHashMap<Dim, Arc<LevelState>>>,
+    /// All dimensions use the same structure templates. A reload publishes
+    /// them independently of the level clock and the next tick snapshot.
+    pub(super) template_sources: RwLock<super::functions::DataResources>,
     inbox: Mutex<Vec<Message>>,
     tickets: Mutex<FxHashMap<u64, Ticket>>,
     next_ticket: AtomicU64,

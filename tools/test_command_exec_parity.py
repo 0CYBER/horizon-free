@@ -33,6 +33,7 @@ try:
     from . import fast_bins, lab, test_rust_parity as base
     from .integration_env import run_game
     from . import command_exec_corpus as corpus_module
+    from .command_exec_groups import template_sources
     from . import seed_agent
 except ImportError:
     import fast_bins
@@ -41,6 +42,7 @@ except ImportError:
     from integration_env import run_game
     import test_rust_parity as base
     import command_exec_corpus as corpus_module
+    from command_exec_groups import template_sources
 
 SEED = 1
 
@@ -231,6 +233,10 @@ def main():
             sys.exit(f'{name} failed ({result.returncode}):\n{tail}')
 
     groups = corpus_module.groups()
+    # This group's filter hides built-in templates. Never install it in a
+    # shared corpus world, even for a substring such as --only template.
+    if args.only != template_sources.GROUP:
+        groups = [g for g in groups if g[0] != template_sources.GROUP]
     if not args.only:
         groups = [g for g in groups if g[0] not in corpus_module.ISOLATED_BOAT_TREE]
     if not args.only:
@@ -563,7 +569,9 @@ def main():
     except ImportError:
         from command_exec_groups.crossbow_effects import ENCHANTMENT, GROUP
 
-    def install_world_fixtures(world):
+    def install_world_fixtures(world, saved_folder):
+        if any(name == template_sources.GROUP for name, _ in groups):
+            template_sources.install(world, jars['server'], saved_folder)
         if any(name == GROUP for name, _ in groups):
             functions['crossbow_test:ready'] = 'return 1\n'
             path = world / 'datapacks/command-selector-fixture/data/crossbow_test/enchantment/volley.json'
@@ -575,7 +583,8 @@ def main():
     vanilla_dir = build / 'vanilla'
     shutil.rmtree(vanilla_dir, ignore_errors=True)
     vanilla_dir.mkdir()
-    install_world_fixtures(vanilla_dir / 'universe/harness')
+    # Use each engine's world-save directory, independent of the data pack path.
+    install_world_fixtures(vanilla_dir / 'universe/harness', 'structure')
     java_options = ['-DMC_DEBUG_ENABLED=true', '-DMC_DEBUG_DEV_COMMANDS=true'] if args.raid_village_fixture else []
     if args.merchant_gate_fixture:
         java_options.append('-Dhorizon.merchantFixture=true')
@@ -634,7 +643,7 @@ def main():
     rust_dir = build / 'rust'
     shutil.rmtree(rust_dir, ignore_errors=True)
     rust_dir.mkdir()
-    install_world_fixtures(rust_dir / 'saves/harness')
+    install_world_fixtures(rust_dir / 'saves/harness', 'structures')
     if any(op['op'] == 'crafter_max_map_fixture' for op in script):
         source = vanilla_dir / 'universe/harness/data/minecraft/maps/31.dat'
         target = rust_dir / 'saves/harness/data/minecraft/maps/31.dat'

@@ -4995,6 +4995,48 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn a_resident_region_refreshes_template_hits_and_misses_after_reload() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|region, mut home, _, _| {
+                let root = tempfile::tempdir().unwrap();
+                home.world_root = root.path().to_owned();
+                home.reload_datapacks(false, &[]).unwrap();
+                region.copy_world_settings_from(&home);
+                let house = "minecraft:village/plains/houses/plains_small_house_7";
+                assert!(region.template_entry(house).is_some());
+                assert!(region.template_entry("example:probe").is_none());
+
+                // Keep this same region out through both publications. A new
+                // file on disk alone must not undo the cached miss.
+                let pack = root.path().join("datapacks/templates");
+                let dir = pack.join("data/example/structure");
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(
+                    pack.join("pack.mcmeta"),
+                    r#"{"pack":{"description":"Templates"},
+                        "filter":{"block":[{"path":"^structure/.*[.]nbt$"}]}}"#,
+                )
+                .unwrap();
+                home.reload_datapacks(true, &[]).unwrap();
+                assert!(region.template_entry(house).is_none());
+                assert!(region.template_entry("example:probe").is_none());
+                std::fs::copy(
+                    home.options.resources.join(
+                        "data/minecraft/structure/village/plains/houses/plains_small_house_7.nbt",
+                    ),
+                    dir.join("probe.nbt"),
+                )
+                .unwrap();
+                assert!(region.template_entry("example:probe").is_none());
+                home.reload_datapacks(true, &[]).unwrap();
+                assert!(region.template_entry("example:probe").is_some());
+                assert!(region.template_entry(house).is_none());
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn a_regions_time_weather_and_rules_are_the_global_ticks_and_its_changes_reach_every_region() {
         crate::game::region_teleport_tests::on_server_stack(|| {
             use super::super::global_tick::Change;
