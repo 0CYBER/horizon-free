@@ -61,6 +61,38 @@ jobs:
         run: bash tools/ci/runner-env.sh
       - name: Vanilla data, and resources prepared by this preparer
         run: bash tools/ci/vanilla-data.sh
+      - name: Unit tests that need the vanilla data
+        # verify runs these on runners with no vanilla data, where the tests that need it return early and
+        # pass without checking anything, so they go stale unnoticed. This runner has the data prepared
+        # above: run them here, on main, before the harnesses, so a stale test fails fast and no release
+        # ships past it. The guard comes first: with HORIZON_TEST_RESOURCES unset or pointing at nothing,
+        # the early-return tests would pass silently again, so a missing preparation must fail this step,
+        # not skip it. Only the library tests of the two client packages, as proposed in the issue: the
+        # #[ignore]d prepared-resource tests stay out until they are known to pass with the data
+        # (--include-ignored).
+        timeout-minutes: 60
+        env:
+          HORIZON_NO_AUDIO: '1'
+          HORIZON_LAUNCHER_NO_SELF_UPDATE: '1'
+          HORIZON_TEST_LOOPBACK: '1'
+          RUST_MIN_STACK: '16777216'
+        run: |
+          version=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' research-lock.json | head -1)
+          resources="$PWD/.local/horizon-client/$version"
+          for stamp in horizon-prepare.json horizon-resources.json; do
+            if [ -z "$version" ] || [ ! -f "$resources/$stamp" ]; then
+              echo "::error::no prepared vanilla data at $resources ($stamp missing): the unit tests that need it would pass without running"
+              exit 1
+            fi
+          done
+          scratch="$RUNNER_TEMP/horizon-unit-tests"
+          mkdir -p "$scratch/home" "$scratch/launcher" "$scratch/xdg-data" "$scratch/xdg-config"
+          export HORIZON_TEST_RESOURCES="$resources"
+          export HORIZON_HOME="$scratch/home"
+          export HORIZON_LAUNCHER_HOME="$scratch/launcher"
+          export XDG_DATA_HOME="$scratch/xdg-data"
+          export XDG_CONFIG_HOME="$scratch/xdg-config"
+          cargo test --locked -p horizon-client -p horizon-client-lib --lib
       - name: Main's last green parity-main
         id: base
         env:
