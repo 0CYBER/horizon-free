@@ -21,6 +21,12 @@ from tests.symlinks import symlink_or_skip
 COMMIT = "c" * 40
 
 
+def sdk_environment(**overrides: str):
+    # Restoring os.environ with patch.dict drops inherited empty values from the Windows
+    # process environment. Later Git fixtures then see a key without its GIT_CONFIG_VALUE_n.
+    return patch.object(os, "environ", {**os.environ, **overrides})
+
+
 def tar_members(archive: bytes) -> list[tuple]:
     """An xz-compressed tar's members with everything but their mode: name, type, size, times, owners, contents."""
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(archive))) as tar:
@@ -496,7 +502,7 @@ class SdkAssetTests(unittest.TestCase):
             tools = (target / "prebuilt" / "tools").resolve()
             for platform, name in (("linux", "horizon-stage"), ("darwin", "horizon-stage"), ("win32", "horizon-stage.exe")):
                 with self.subTest(platform=platform), patch.object(sys, "platform", platform), \
-                        patch.dict(os.environ, {"CARGO_TARGET_DIR": str(target)}), \
+                        sdk_environment(CARGO_TARGET_DIR=str(target)), \
                         contextlib.redirect_stdout(io.StringIO()):
                     # No staged tool: Cargo builds it in staging's target folder.
                     command, env = prebuilt_game.surface_tool()
@@ -610,8 +616,8 @@ class AllocatorSelectionTests(unittest.TestCase):
                  patch.object(prebuilt_game, "rustc_host", return_value="fixture-host"), \
                  patch.object(prebuilt_game, "run", side_effect=capture), \
                  patch.object(prebuilt_game.sys, "platform", "win32"), \
-                 patch.dict(prebuilt_game.os.environ, {"CARGO_ENCODED_RUSTFLAGS": "-Cprefer-dynamic=no",
-                                                       "CARGO_PROFILE_RELEASE_LTO": "fat-sentinel"}):
+                 sdk_environment(CARGO_ENCODED_RUSTFLAGS="-Cprefer-dynamic=no",
+                                 CARGO_PROFILE_RELEASE_LTO="fat-sentinel"):
                 prebuilt_game.os.environ.pop("HORIZON_SDK_TIMINGS", None)
                 if timings:
                     prebuilt_game.os.environ["HORIZON_SDK_TIMINGS"] = timings
@@ -1024,10 +1030,6 @@ class PrebuiltContentsTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # `start` bundles the installation into a Horizon.app and probes it on macOS, which the stubbed `subprocess.run`
 # these tests give it cannot answer; every other platform takes the plain executable's path.
 @unittest.skipIf(sys.platform == "darwin", "start bundles and probes a Horizon.app on macOS")
@@ -1082,7 +1084,7 @@ class PublicationGateTests(unittest.TestCase):
                 patch.object(prebuilt_game, "run") as git, \
                 patch.object(train, "passed_on", return_value=True) as passed, \
                 patch.object(train, "open_blockers", return_value=[]), \
-                patch.dict(os.environ, {"RELEASES_PAUSED": ""}):
+                sdk_environment(RELEASES_PAUSED=""):
             prebuilt_game.authorize(COMMIT)
             self.assertEqual([call.args for call in passed.call_args_list],
                              [("checks", COMMIT), ("parity-main", COMMIT)])
@@ -1095,7 +1097,7 @@ class PublicationGateTests(unittest.TestCase):
                 with patch.object(train, "passed_on", side_effect=lambda workflow, _: workflow != denied), \
                         self.assertRaisesRegex(SystemExit, denied):
                     prebuilt_game.authorize(COMMIT)
-            with patch.dict(os.environ, {"RELEASES_PAUSED": "1"}), \
+            with sdk_environment(RELEASES_PAUSED="1"), \
                     self.assertRaisesRegex(SystemExit, "PAUSED"):
                 prebuilt_game.authorize(COMMIT)
             with patch.object(train, "open_blockers", return_value=[42]), \
@@ -1205,3 +1207,27 @@ class PublicationInventoryTests(unittest.TestCase):
                 reindex()
                 with self.assertRaisesRegex(SystemExit, "patch bytes"):
                     prebuilt_game.validate_release(dist, commit)
+
+
+class SdkModuleTests(unittest.TestCase):
+    def test_direct_run_includes_smoke_and_publication_with_an_empty_git_setting(self):
+        # The gate patches the environment before the inventory test starts Git. On
+        # Windows, restoring the process environment could drop an empty config value.
+        env = os.environ.copy()
+        index = int(env.get("GIT_CONFIG_COUNT", "0"))
+        env["GIT_CONFIG_COUNT"] = str(index + 1)
+        env[f"GIT_CONFIG_KEY_{index}"] = "sdk.fixture"
+        env[f"GIT_CONFIG_VALUE_{index}"] = ""
+
+        cases = (SmokeStartTests, PublicationGateTests, PublicationInventoryTests)
+        filters = [arg for case in cases for arg in ("-k", case.__name__)]
+        result = subprocess.run([sys.executable, "-m", "tests.test_prebuilt_game", "-v", *filters],
+                                cwd=prebuilt_game.ROOT, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for case in cases:
+            for name in unittest.defaultTestLoader.getTestCaseNames(case):
+                self.assertIn(name, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
