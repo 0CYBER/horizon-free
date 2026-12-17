@@ -2400,11 +2400,15 @@ pub(super) mod initial_history_tests {
     #[ignore = "requires a host GPU; run with --ignored --nocapture"]
     fn core_matrix_inputs_render_provider_values() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
         eprintln!("Core matrix GPU: {:?}", adapter.get_info());
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let Some((device, queue)) =
+            crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+        else {
+            return;
+        };
         let hud = HudBatch::scratch([800, 400]);
         let mut f = frame(&hud);
         f.camera = DVec3::new(1024.25, 100.5, -2048.75);
@@ -2478,11 +2482,15 @@ pub(super) mod initial_history_tests {
     #[ignore = "daily"]
     fn core_normal_matrix_renders_the_view_rotation() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
         eprintln!("Normal matrix GPU: {:?}", adapter.get_info());
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let Some((device, queue)) =
+            crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+        else {
+            return;
+        };
         let hud = HudBatch::scratch([800, 400]);
         let mut f = frame(&hud);
         // Facing west (-X), level: view space looks down -Z with +X to the right (north).

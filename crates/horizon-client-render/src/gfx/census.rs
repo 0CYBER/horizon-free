@@ -206,16 +206,16 @@ mod tests {
     /// small, and a larger buffer gets a block of its own size (#15723).
     #[test]
     fn larger_buffers_get_their_own_block_and_shared_blocks_stay_small() {
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
             return;
         };
-        let Ok((device, _queue)) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let Some((device, _queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
                 memory_hints: super::super::surface_setup::MEMORY_HINTS,
                 ..Default::default()
-            }))
-        else {
+            },
+        ) else {
             return;
         };
         let buffer = |mb: u64| {
@@ -229,7 +229,9 @@ mod tests {
         // Six-MiB buffers: enough of them to open the largest shared block size.
         let buffers: Vec<_> = (0..12).map(|_| buffer(6)).chain([buffer(40)]).collect();
         let Some(report) = device.generate_allocator_report() else {
-            return; // Metal and OpenGL have none.
+            // Metal and OpenGL have none.
+            crate::gfx::test_gpu::skip_or_fail("adapter provides no allocator report");
+            return;
         };
         for block in &report.blocks {
             let inside = &report.allocations[block.allocations.clone()];

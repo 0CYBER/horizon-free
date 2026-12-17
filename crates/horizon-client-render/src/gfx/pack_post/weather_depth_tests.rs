@@ -7,14 +7,19 @@ use wgpu::util::DeviceExt;
 #[ignore = "daily"]
 fn rain_and_snow_leave_depth_alone_whatever_rain_depth_says() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("Weather depth GPU: {:?}", adapter.get_info());
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let mut depth_failures = Vec::new();
     // Iris 1.11.7 left no rain or snow in `depthtex0` with `rain.depth` absent, true or false,
     // drawn by `gbuffers_weather` or its fallback (probe packs of ours, #10492).

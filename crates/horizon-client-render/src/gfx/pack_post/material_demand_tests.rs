@@ -5,15 +5,19 @@ use super::*;
 #[ignore = "requires a Vulkan/Metal/DX12 adapter"]
 fn material_demand_follows_usable_bindings_and_custom_overrides() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("an offscreen adapter is required");
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("Material demand adapter: {:?}", adapter.get_info());
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Original demand control atlas"),
         size: wgpu::Extent3d {

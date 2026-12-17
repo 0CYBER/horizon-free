@@ -16,13 +16,18 @@ fn texel(x: u32, y: u32) -> [u8; 4] {
 #[ignore = "daily"]
 fn a_pack_reads_paged_maps_at_the_colours_coordinates() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let root = std::env::temp_dir().join(format!("horizon-paged-pack-{}", std::process::id()));
     std::fs::create_dir_all(root.join("shaders")).unwrap();
     std::fs::write(

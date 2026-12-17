@@ -1939,12 +1939,7 @@ mod tests {
     #[test]
     fn an_identity_material_is_vanilla_s_within_an_8_bit_step() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         // The entries' call of `material`, with a 16×16 grid of colours.
@@ -2117,13 +2112,15 @@ mod tests {
                 eprintln!("{device_name}: no vertex storage writes");
                 continue;
             }
-            let (device, queue) =
+            let Ok((device, queue)) =
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                     required_features: features,
                     required_limits: adapter.limits(),
                     ..Default::default()
                 }))
-                .unwrap();
+            else {
+                continue;
+            };
             let (globals, empty) = super::super::native_pack::tests::terrain_layouts(&device);
             let outs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: None,
@@ -2281,6 +2278,10 @@ mod tests {
             }
             tested.push(device_name);
         }
+        crate::gfx::test_gpu::require_any_tested(
+            !tested.is_empty(),
+            "no device with VERTEX_WRITABLE_STORAGE",
+        );
         eprintln!("read back on {tested:?}");
     }
 
@@ -2295,17 +2296,17 @@ mod tests {
     fn a_pack_reads_the_light_sources_the_engine_s_look_reads() {
         use crate::mesher::{WHOLE, as_fluid, emitting, giving_off, hdr_tier};
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
             return;
         };
         // The terrain's fragments sample more textures than the default limit allows.
-        let Ok((device, queue)) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
                 required_limits: adapter.limits(),
                 ..Default::default()
-            }))
-        else {
+            },
+        ) else {
             return;
         };
         // (block, its light level, a fluid's surface, its sprite's layer): 4 layers an array
@@ -2721,12 +2722,14 @@ struct TestOut {{
                 eprintln!("{device_name}: no vertex storage writes");
                 continue;
             }
-            let (device, queue) =
+            let Ok((device, queue)) =
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                     required_features: features,
                     ..Default::default()
                 }))
-                .unwrap();
+            else {
+                continue;
+            };
             let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::VERTEX,
@@ -2911,6 +2914,10 @@ struct TestOut {{
             }
             tested.push(device_name);
         }
+        crate::gfx::test_gpu::require_any_tested(
+            !tested.is_empty(),
+            "no device with VERTEX_WRITABLE_STORAGE",
+        );
         eprintln!("compared on {tested:?}");
     }
 

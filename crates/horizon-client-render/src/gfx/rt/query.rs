@@ -374,9 +374,7 @@ mod tests {
     #[test]
     fn a_quad_index_buffer_the_device_will_not_take_is_reported_not_panicked_on() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Some(adapter) = pollster::block_on(instance.request_adapter(&Default::default())).ok()
-        else {
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
             eprintln!("no GPU adapter: skipped");
             return;
         };
@@ -391,8 +389,7 @@ mod tests {
             required_limits: limits,
             ..Default::default()
         };
-        let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&desc)) else {
-            eprintln!("no GPU device: skipped");
+        let Some((device, _queue)) = crate::gfx::test_gpu::request_device(&adapter, &desc) else {
             return;
         };
         // 65,536 quads at 6 indices of 4 bytes each: 1.5 MiB, past the device's 1 MiB.

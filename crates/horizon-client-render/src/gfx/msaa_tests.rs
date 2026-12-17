@@ -68,21 +68,27 @@ fn split_screen_offers_it_only_with_its_pipelines() {
 /// Without an adapter that multisamples these formats (CI's runners) it returns early.
 #[test]
 fn coverage_resolves_hdr_depth_and_native_surfaces() {
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         return;
     };
     let format = wgpu::TextureFormat::Rgba16Float;
     if !supported(&adapter, format) {
-        eprintln!("skipped: {:?} can't draw 4x MSAA", adapter.get_info());
+        crate::gfx::test_gpu::skip_or_fail(format_args!(
+            "{:?} can't draw 4x MSAA",
+            adapter.get_info()
+        ));
         return;
     }
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: adapter.features()
-            & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_features: adapter.features()
+                & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES,
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     // The function as the native materials copy it (`native_material.rs`).
     let coverage = wgsl_prefix::section(
         wgsl_prefix::TERRAIN,

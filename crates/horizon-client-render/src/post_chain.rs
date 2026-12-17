@@ -2087,31 +2087,34 @@ mod tests {
     }
 
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        device_where(|_| true)
+        device_where(|_| true, "")
     }
 
     /// A device for a chain that reads the frame's depth. On GL the depth is copied into an
     /// `R32Float` target first, which an adapter without `EXT_color_buffer_float` (Mesa's llvmpipe)
     /// cannot render to: skip there, as the other GPU tests skip a missing capability.
     fn depth_device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        device_where(|adapter| {
-            crate::gfx::test_gpu::supports_texture_usage(
-                adapter,
-                wgpu::TextureFormat::R32Float,
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            )
-        })
+        device_where(
+            |adapter| {
+                crate::gfx::test_gpu::supports_texture_usage(
+                    adapter,
+                    wgpu::TextureFormat::R32Float,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                )
+            },
+            "adapter lacks R32Float RENDER_ATTACHMENT | TEXTURE_BINDING",
+        )
     }
 
     fn device_where(
         supported: impl Fn(&wgpu::Adapter) -> bool,
+        missing_reason: &str,
     ) -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
-        if !supported(&adapter) {
+        let adapter = crate::gfx::test_gpu::adapter()?;
+        if !crate::gfx::test_gpu::require_support(supported(&adapter), missing_reason) {
             return None;
         }
-        let pair = pollster::block_on(adapter.request_device(&Default::default())).ok()?;
+        let pair = crate::gfx::test_gpu::request_device(&adapter, &Default::default())?;
         eprintln!("post-effect GPU: {:?}", adapter.get_info());
         Some(pair)
     }

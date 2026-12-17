@@ -73,9 +73,7 @@ fn clear_fixture_loads_the_requested_formats_without_a_gpu() {
 }
 
 fn hdr_clear_case(sized: bool, attachment_limit: u32, byte_budget: u32, format: &str) {
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-        eprintln!("HDR clear-budget test skipped: no GPU adapter");
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         return;
     };
     let mut limits = adapter.limits();
@@ -83,11 +81,15 @@ fn hdr_clear_case(sized: bool, attachment_limit: u32, byte_budget: u32, format: 
         .max_color_attachment_bytes_per_sample
         .min(byte_budget);
     limits.max_color_attachments = limits.max_color_attachments.min(attachment_limit);
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: limits,
-        ..Default::default()
-    }))
-    .expect("GPU device for HDR clear-budget contract");
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: limits,
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     eprintln!(
         "HDR clear-budget adapter {:?}, requested attachments {} / bytes {}",
         adapter.get_info(),

@@ -441,12 +441,7 @@ mod tests {
     #[test]
     fn blurs_the_same_after_its_targets_were_released() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         let mut blur = MenuBlur::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, false);
@@ -465,12 +460,9 @@ mod tests {
     #[ignore = "requires a Vulkan/Metal/DX12 adapter"]
     fn without_room_the_menu_is_not_blurred_and_the_next_screen_blurs() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
         let mut blur = MenuBlur::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, false);
         let size = [64, 8];
         crate::gfx::frame_targets::NO_ROOM.set(1);
@@ -492,12 +484,7 @@ mod tests {
     #[test]
     fn the_half_size_blur_blurs_like_the_full_size_one() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;

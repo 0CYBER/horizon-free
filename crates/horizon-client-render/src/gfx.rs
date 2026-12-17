@@ -19302,6 +19302,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
             }
             tested.push(backend);
         }
+        test_gpu::require_any_tested(!tested.is_empty(), "no adapter with INDIRECT_EXECUTION");
         eprintln!("the pack shadow's indirect draws ran on {tested:?}");
     }
 

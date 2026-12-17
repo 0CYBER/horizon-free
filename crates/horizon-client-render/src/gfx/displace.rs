@@ -877,7 +877,7 @@ mod tests {
             tested = true;
         }
         if !tested {
-            eprintln!("no GPU: skipped");
+            crate::gfx::test_gpu::skip_or_fail("no Vulkan or DirectX 12 device");
         }
     }
 
@@ -1044,7 +1044,7 @@ mod tests {
             tested = true;
         }
         if !tested {
-            eprintln!("no GPU: skipped");
+            crate::gfx::test_gpu::skip_or_fail("no Vulkan or DirectX 12 device");
         }
     }
 

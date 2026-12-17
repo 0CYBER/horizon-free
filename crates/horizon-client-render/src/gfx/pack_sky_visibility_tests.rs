@@ -7,15 +7,19 @@ use wgpu::TextureFormat as T;
 #[ignore = "requires a Vulkan/Metal/DX12 adapter"]
 fn pack_sun_and_moon_properties_control_independent_pixels() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("offscreen adapter");
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("Sky visibility adapter: {:?}", adapter.get_info());
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .expect("offscreen device");
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let dir = std::env::temp_dir().join(format!("hz-sky-visibility-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("shaders")).unwrap();
     std::fs::write(
@@ -199,15 +203,19 @@ fn render_pack_sky(
 #[ignore = "requires a Vulkan/Metal/DX12 adapter"]
 fn pack_sky_property_hides_disc_horizon_sunset_and_void_pixels() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("offscreen adapter");
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("Sky group adapter: {:?}", adapter.get_info());
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .expect("offscreen device");
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let dir = std::env::temp_dir().join(format!("hz-sky-group-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("shaders")).unwrap();
     // Project the actual sky geometry onto three disjoint strips. The independent
@@ -592,12 +600,14 @@ fn a_pack_switch_and_a_pack_sky_each_hide_their_own_body() {
 fn pack_sky_property_gates_native_fallback_submissions() {
     let _gpu = crate::gfx::test_gpu::lock();
     use wgpu::util::DeviceExt;
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("offscreen adapter");
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("Native sky gate adapter: {:?}", adapter.get_info());
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&Default::default())).expect("offscreen device");
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+    else {
+        return;
+    };
     // Original marker pipelines exercise the production helper used by the native
     // disc, sunrise vertex fan and void. This does not construct a full Renderer.
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -1278,12 +1278,7 @@ var<private> params: ReferenceParams;
     #[test]
     fn coverage_target_resizes_resets_and_shows_in_the_debug_view() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         for enabled in [false, true] {
@@ -1363,10 +1358,9 @@ var<private> params: ReferenceParams;
     }
 
     pub(super) fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+        let adapter = crate::gfx::test_gpu::adapter()?;
         eprintln!("HDR GPU {:?}", adapter.get_info());
-        pollster::block_on(adapter.request_device(&Default::default())).ok()
+        crate::gfx::test_gpu::request_device(&adapter, &Default::default())
     }
 
     /// Clears all of `texture` to `color`.
@@ -2084,12 +2078,9 @@ var<private> params: ReferenceParams;
     #[ignore = "requires a Vulkan/Metal/DX12 adapter"]
     fn a_frame_without_room_keeps_no_targets_and_the_next_makes_them() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-                .unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
         let mut hdr = Hdr::with_debug(&device, &queue, F::Rgba16Float, Output::Pq, true, None);
         assert!(hdr.ready(&device, [4, 2]));
         // The window grew while video memory was full.

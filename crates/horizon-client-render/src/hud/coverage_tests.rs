@@ -79,18 +79,18 @@ impl Gpu {
     }
 
     fn with_pixels(width: u32, height: u32, pixels: &[u8]) -> Option<Self> {
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+        let adapter = crate::gfx::test_gpu::adapter()?;
         if !hud_coverage::supported(
             adapter.limits().max_color_attachments,
             adapter.get_downlevel_capabilities().flags,
             adapter.get_texture_format_features(hud_coverage::FORMAT),
         ) {
-            eprintln!("skipping HUD coverage: adapter lacks independent blending or R8 rendering");
+            crate::gfx::test_gpu::skip_or_fail(format_args!(
+                "skipping HUD coverage: adapter lacks independent blending or R8 rendering"
+            ));
             return None;
         }
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).ok()?;
+        let (device, queue) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())?;
         let atlas = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {

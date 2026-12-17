@@ -315,19 +315,20 @@ mod tests {
     use super::*;
 
     fn mapped_timer() -> Option<(wgpu::Device, wgpu::Queue, GpuTimer)> {
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        // WGL can hang while creating a test instance on Windows (#5238).
-        descriptor.backends = wgpu::Backends::PRIMARY;
-        let instance = wgpu::Instance::new(descriptor);
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+        // `test_gpu::adapter` opens Windows instances with PRIMARY backends only,
+        // avoiding WGL hangs while creating test instances (#5238).
+        let adapter = crate::gfx::test_gpu::adapter()?;
         if !adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks TIMESTAMP_QUERY");
             return None;
         }
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: GpuTimer::features(&adapter),
-            ..Default::default()
-        }))
-        .unwrap();
+        let (device, queue) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                required_features: GpuTimer::features(&adapter),
+                ..Default::default()
+            },
+        )?;
         let mut timer = GpuTimer::new(&device, &queue).unwrap();
         queue.write_buffer(
             &timer.slots[0].buffer,

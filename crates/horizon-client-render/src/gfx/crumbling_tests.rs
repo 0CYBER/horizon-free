@@ -5,13 +5,15 @@ use wgpu::util::DeviceExt;
 #[ignore = "requires a Vulkan/Metal/DX12 adapter"]
 fn crack_samples_stay_aligned_between_stages() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .unwrap();
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("crack sampling adapter: {:?}", adapter.get_info());
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let Some((device, queue)) =
+        crate::gfx::test_gpu::request_device(&adapter, &wgpu::DeviceDescriptor::default())
+    else {
+        return;
+    };
     #[repr(C)]
     #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
     struct Case {

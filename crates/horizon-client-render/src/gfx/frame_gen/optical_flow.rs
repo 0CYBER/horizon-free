@@ -495,6 +495,7 @@ pub(super) mod tests {
             wgpu::TextureFormat::Rg32Sint,
             wgpu::TextureUsages::STORAGE_BINDING,
         ) {
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks Rg32Sint STORAGE_BINDING");
             return None;
         }
         if !adapter
@@ -503,13 +504,13 @@ pub(super) mod tests {
             .contains(wgpu::TextureFormatFeatureFlags::STORAGE_WRITE_ONLY)
         {
             let info = adapter.get_info();
-            eprintln!(
-                "skipped: {} / {:?} lacks Rg32Sint storage write access",
+            crate::gfx::test_gpu::skip_or_fail(format_args!(
+                "{} / {:?} lacks Rg32Sint storage write access",
                 info.name, info.backend
-            );
+            ));
             return None;
         }
-        Some(crate::gfx::test_gpu::device(&adapter))
+        crate::gfx::test_gpu::request_device(&adapter, &Default::default())
     }
 
     /// Noise in 4x4 pixel cells, moved by `shift` pixels: what was at `p` is at `p + shift`.

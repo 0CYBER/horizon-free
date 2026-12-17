@@ -934,10 +934,9 @@ fn float_plain_fragments_keep_rgb_and_write_only_coverage() {
 #[test]
 fn native_model_and_fluid_store_linear_light_and_keep_coverage() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+    let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
         return;
     };
-    let (device, queue) = crate::gfx::test_gpu::device(&adapter);
     let globals = super::super::Globals {
         fog_color: [0.2, 0.3, 0.4, 1.0],
         fog: [0.0, 100.0, 0.0, 100.0],
@@ -1069,19 +1068,21 @@ fn float_stars_keep_the_original_rgb_with_brightness_as_coverage() {
 /// A device for the real material layout, which binds the terrain arrays and the pack's frame
 /// together.
 fn material_gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = super::super::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+    let adapter = super::super::test_gpu::adapter()?;
     if adapter.limits().max_sampled_textures_per_shader_stage < 19 {
+        crate::gfx::test_gpu::skip_or_fail("requires max_sampled_textures_per_shader_stage >= 19");
         return None;
     }
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: wgpu::Limits {
-            max_sampled_textures_per_shader_stage: 19,
+    crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_sampled_textures_per_shader_stage: 19,
+                ..Default::default()
+            },
             ..Default::default()
         },
-        ..Default::default()
-    }))
-    .ok()
+    )
 }
 
 #[test]
@@ -1633,8 +1634,7 @@ fn additive_texels_below_the_mark_cutoff_keep_their_gain() {
 }
 
 fn check_oit_writer(terrain: bool, kind: &str, overlay: u32, tier: u32, alphas: &[u8]) {
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         eprintln!("OIT GPU unavailable");
         return;
     };
@@ -1642,18 +1642,25 @@ fn check_oit_writer(terrain: bool, kind: &str, overlay: u32, tier: u32, alphas: 
         .features()
         .contains(wgpu::Features::FLOAT32_BLENDABLE)
     {
-        eprintln!("OIT unsupported on {:?}", adapter.get_info());
+        crate::gfx::test_gpu::skip_or_fail(format_args!(
+            "OIT unsupported on {:?}",
+            adapter.get_info()
+        ));
         return;
     }
     eprintln!(
         "OIT GPU {:?}: {kind}, alphas {alphas:?}",
         adapter.get_info()
     );
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_features: wgpu::Features::FLOAT32_BLENDABLE,
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::FLOAT32_BLENDABLE,
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let mut hdr = Hdr::with_debug(&device, &queue, F::Rgba16Float, Output::Pq, true, None);
     let settings = hdr.draw_params(true);
     let globals = super::super::Globals {

@@ -847,13 +847,14 @@ mod tests {
         use crate::mesher::{OPAQUE_LAYER, TerrainVertex, UV_STEPS};
 
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
             eprintln!("no GPU adapter: skipped");
             return;
         };
         if adapter.limits().max_storage_buffers_per_shader_stage < STORAGE_BUFFERS {
-            eprintln!("adapter lacks {STORAGE_BUFFERS} storage buffers: skipped");
+            crate::gfx::test_gpu::skip_or_fail(format_args!(
+                "adapter lacks {STORAGE_BUFFERS} storage buffers"
+            ));
             return;
         }
         let desc = wgpu::DeviceDescriptor {
@@ -861,8 +862,7 @@ mod tests {
             required_limits: adapter.limits(),
             ..Default::default()
         };
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&desc)) else {
-            eprintln!("no GPU device: skipped");
+        let Some((device, queue)) = crate::gfx::test_gpu::request_device(&adapter, &desc) else {
             return;
         };
 

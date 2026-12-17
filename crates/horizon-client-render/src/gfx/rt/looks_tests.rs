@@ -464,7 +464,7 @@ fn a_terrain_hit_has_the_material_s_looks_at_its_point() {
         }
     }
     if traced == 0 {
-        eprintln!("no GPU with ray queries: skipped");
+        crate::gfx::test_gpu::skip_or_fail("no GPU with ray queries");
     }
 }
 

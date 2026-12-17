@@ -391,12 +391,7 @@ mod tests {
     #[test]
     fn disabled_coverage_builds_only_the_original_pipeline() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let Ok((device, _)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
+        let Some((_, device, _)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

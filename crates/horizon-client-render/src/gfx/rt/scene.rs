@@ -1987,12 +1987,7 @@ mod tests {
     #[test]
     fn without_ray_queries_there_is_no_scene() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            return;
-        };
-        let Ok((device, _)) = pollster::block_on(adapter.request_device(&Default::default()))
-        else {
+        let Some((_, device, _)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         assert!(!super::super::query::on(&device));
@@ -2007,8 +2002,7 @@ mod tests {
     #[test]
     fn the_scene_follows_a_pack_that_traces() {
         use super::super::query::{Switch, experimental, pick, wanted};
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
             return;
         };
         let features = pick(true, adapter.features());
@@ -2018,10 +2012,11 @@ mod tests {
             experimental_features: experimental(features),
             ..Default::default()
         };
-        let Ok((device, _)) = pollster::block_on(adapter.request_device(&desc)) else {
+        let Some((device, _)) = crate::gfx::test_gpu::request_device(&adapter, &desc) else {
             return;
         };
         if features.is_empty() {
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks EXPERIMENTAL_RAY_QUERY");
             return;
         }
         let mut scene = None;

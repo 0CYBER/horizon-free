@@ -293,15 +293,7 @@ mod tests {
             &|name| name == "LightmapInfo",
         )
         .expect("the lightmap shaders translate");
-        let instance = crate::gfx::test_gpu::instance();
-        let Some((device, queue)) =
-            pollster::block_on(instance.request_adapter(&Default::default()))
-                .ok()
-                .and_then(|adapter| {
-                    pollster::block_on(adapter.request_device(&Default::default())).ok()
-                })
-        else {
-            eprintln!("no GPU: skipping");
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
         let lightmap = PackLightmap::new(&device, &program).expect("the lightmap pipeline");

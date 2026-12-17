@@ -37,10 +37,9 @@ fn geometry_matches_pre_residency_vertex_snapshots() {
 }
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+    let adapter = crate::gfx::test_gpu::adapter()?;
     eprintln!("End sky test adapter: {:?}", adapter.get_info());
-    pollster::block_on(adapter.request_device(&Default::default())).ok()
+    crate::gfx::test_gpu::request_device(&adapter, &Default::default())
 }
 
 #[test]

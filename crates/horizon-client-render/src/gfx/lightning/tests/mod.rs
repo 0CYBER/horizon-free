@@ -218,13 +218,15 @@ fn long_flash_sequence_keeps_only_active_seeds() {
 fn retained_gpu_draw_matches_transient_additive_draw() {
     let _gpu = crate::gfx::test_gpu::lock();
     use bytemuck::Zeroable;
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         eprintln!("no GPU adapter: skipped");
         return;
     };
     eprintln!("lightning differential GPU: {}", adapter.get_info().name);
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+    else {
+        return;
+    };
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("Lightning differential shader"),
         source: wgpu::ShaderSource::Wgsl(crate::gfx::entity_shader().into()),
@@ -532,12 +534,14 @@ fn white_uv_is_inside_the_white_sprite() {
 #[ignore = "daily"]
 fn bolt_through_the_atlas_white_sprite_is_fully_drawn() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         eprintln!("no GPU adapter: skipped");
         return;
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+    else {
+        return;
+    };
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
         source: wgpu::ShaderSource::Wgsl(crate::gfx::entity_shader().into()),

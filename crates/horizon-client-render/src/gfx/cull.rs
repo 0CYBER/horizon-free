@@ -1966,7 +1966,11 @@ mod tests {
         // refusal below is the shortfall and not something else on this machine.
         // An adapter that refuses the pass with its own limits (the r600 case)
         // leaves that half unproven instead of failing the test.
-        let (device, _queue) = crate::gfx::test_gpu::device(&adapter);
+        let Some((device, _queue)) =
+            crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+        else {
+            return;
+        };
         if Cull::new(
             &device,
             wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -1974,7 +1978,7 @@ mod tests {
         )
         .is_none()
         {
-            eprintln!("skipped: the adapter does not make the pass with its own limits");
+            super::super::test_gpu::skip_or_fail("adapter does not make the pass with own limits");
             return;
         }
         drop(device);
@@ -1985,12 +1989,15 @@ mod tests {
             max_storage_buffers_per_shader_stage: 2,
             ..Default::default()
         };
-        let (device, _queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let Some((device, _queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
                 required_limits: limits,
                 ..Default::default()
-            }))
-            .expect("the device with two storage buffers per stage");
+            },
+        ) else {
+            return;
+        };
         assert!(
             Cull::new(
                 &device,
@@ -2069,11 +2076,16 @@ struct Rect {
             return;
         };
         if !crate::gfx::test_gpu::supports_depth_load(&adapter) {
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks depth textureLoad");
             return;
         }
-        let (device, queue) = crate::gfx::test_gpu::device(&adapter);
+        let Some((device, queue)) =
+            crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+        else {
+            return;
+        };
         if !compute_hiz_supported(&adapter, &device) {
-            eprintln!("skipped: adapter lacks compute Hi-Z support");
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks compute Hi-Z support");
             return;
         }
         let mut cull = Cull::try_new(&device, wgpu::TextureFormat::Rgba8Unorm, DepthTest::Compute)
@@ -2443,21 +2455,24 @@ struct Rect {
         let features = (adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE)
             | Cull::features(&adapter);
         if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
-            eprintln!("skipped: adapter lacks INDIRECT_FIRST_INSTANCE");
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks INDIRECT_FIRST_INSTANCE");
             return;
         }
-        let (device, _queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let Some((device, _queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
                 required_features: features,
                 ..Default::default()
-            }))
-            .expect("GPU test device creation failed");
+            },
+        ) else {
+            return;
+        };
         if !compute_hiz_supported(&adapter, &device) {
-            eprintln!("skipped: adapter lacks compute Hi-Z support");
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks compute Hi-Z support");
             return;
         }
         let Some(raster) = Cull::supported_raster(&adapter, &device) else {
-            eprintln!("skipped: adapter lacks raster occlusion fallback");
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks raster occlusion fallback");
             return;
         };
 
@@ -2571,15 +2586,18 @@ struct Rect {
         let features = (adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE)
             | Cull::features(&adapter);
         if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
-            eprintln!("skipped: adapter lacks INDIRECT_FIRST_INSTANCE");
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks INDIRECT_FIRST_INSTANCE");
             return;
         }
-        let (device, _queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let Some((device, _queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
                 required_features: features,
                 ..Default::default()
-            }))
-            .expect("GPU test device creation failed");
+            },
+        ) else {
+            return;
+        };
         // Compute stays the default wherever it runs, even on an adapter whose
         // raster path would be `Early`: that path can miss every pixel centre of
         // a tiny split-screen target and lose visible terrain.

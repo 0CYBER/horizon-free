@@ -2884,12 +2884,19 @@ mod tests {
 
     fn mesh_shader_adapter() -> Option<wgpu::Adapter> {
         let instance = crate::gfx::test_gpu::instance();
-        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+        let adapter = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
             .into_iter()
-            .find(|adapter| adapter.features().contains(MESH_SHADER))
+            .find(|adapter| adapter.features().contains(MESH_SHADER));
+        if adapter.is_none() {
+            crate::gfx::test_gpu::skip_or_fail("no adapter with EXPERIMENTAL_MESH_SHADER");
+        }
+        adapter
     }
 
-    fn open_mesh_device(adapter: &wgpu::Adapter, label: &str) -> (wgpu::Device, wgpu::Queue) {
+    fn open_mesh_device(
+        adapter: &wgpu::Adapter,
+        label: &str,
+    ) -> Option<(wgpu::Device, wgpu::Queue)> {
         let desc = wgpu::DeviceDescriptor {
             label: Some(label),
             required_features: MESH_SHADER,
@@ -2897,8 +2904,7 @@ mod tests {
             experimental_features: horizon_hdr::experimental_features(),
             ..Default::default()
         };
-        pollster::block_on(adapter.request_device(&desc))
-            .expect("adapter offers EXPERIMENTAL_MESH_SHADER")
+        crate::gfx::test_gpu::request_device(adapter, &desc)
     }
 
     fn read_buffer_u32(
@@ -2952,7 +2958,10 @@ mod tests {
         let Some(adapter) = mesh_shader_adapter() else {
             return;
         };
-        let (device, queue) = open_mesh_device(&adapter, "Direct mesh + Hi-Z parity test");
+        let Some((device, queue)) = open_mesh_device(&adapter, "Direct mesh + Hi-Z parity test")
+        else {
+            return;
+        };
         let color_format = wgpu::TextureFormat::Rgba8Unorm;
         let depth_format = wgpu::TextureFormat::Depth32Float;
         let mut cull = crate::gfx::cull::Cull::new(
@@ -3451,7 +3460,10 @@ mod tests {
         let Some(adapter) = mesh_shader_adapter() else {
             return;
         };
-        let (device, queue) = open_mesh_device(&adapter, "Direct mesh full parity test");
+        let Some((device, queue)) = open_mesh_device(&adapter, "Direct mesh full parity test")
+        else {
+            return;
+        };
         let color_format = wgpu::TextureFormat::Rgba8Unorm;
         let depth_format = wgpu::TextureFormat::Depth32Float;
         let g0_layout = group0_layout(&device);
@@ -4615,8 +4627,11 @@ mod tests {
         let Some(adapter) = mesh_shader_adapter() else {
             return;
         };
-        let (device, queue) =
-            open_mesh_device(&adapter, "Deterministic cutout intra-band order test");
+        let Some((device, queue)) =
+            open_mesh_device(&adapter, "Deterministic cutout intra-band order test")
+        else {
+            return;
+        };
         let color_format = wgpu::TextureFormat::Rgba8Unorm;
         let depth_format = wgpu::TextureFormat::Depth32Float;
         let mut cull = crate::gfx::cull::Cull::new(
@@ -5167,7 +5182,10 @@ mod tests {
             return;
         };
         let info = adapter.get_info();
-        let (device, queue) = open_mesh_device(&adapter, "Pack material mesh parity test");
+        let Some((device, queue)) = open_mesh_device(&adapter, "Pack material mesh parity test")
+        else {
+            return;
+        };
         let color_format = wgpu::TextureFormat::Rgba8Unorm;
         let depth_format = wgpu::TextureFormat::Depth32Float;
         let g0_layout = group0_layout(&device);

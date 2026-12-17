@@ -105,7 +105,7 @@ fn required_blending_loads_on_capable_adapters_and_preserves_attachment_states()
             panic!("a required unsupported capability must refuse the whole pack");
         };
         assert!(refused.reason.contains("PER_BUFFER_BLENDING"));
-        eprintln!("attachment pixel control skipped: adapter lacks independent blending");
+        crate::gfx::test_gpu::skip_or_fail("adapter lacks independent blending");
         return;
     }
     const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x2];

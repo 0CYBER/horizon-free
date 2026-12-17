@@ -12,14 +12,15 @@ pub(super) struct Gpu {
 }
 impl Gpu {
     pub(super) fn new() -> Option<Self> {
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: adapter.limits(),
-            required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
-            ..Default::default()
-        }))
-        .expect("GPU device required: setup failure is not a contract pass");
+        let adapter = crate::gfx::test_gpu::adapter()?;
+        let (device, queue) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                required_limits: adapter.limits(),
+                required_features: adapter.features() & wgpu::Features::FLOAT32_FILTERABLE,
+                ..Default::default()
+            },
+        )?;
         eprintln!("DEPTH_FIXTURE_ADAPTER {:?}", adapter.get_info());
         Some(Self {
             adapter,

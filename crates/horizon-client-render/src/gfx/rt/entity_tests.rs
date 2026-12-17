@@ -139,9 +139,13 @@ fn ray_only_quads_lie_past_every_draw_and_before_the_shadow_only_ones() {
 
 /// A device with ray queries, if this machine has one.
 pub(in crate::gfx) fn ray_device() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
-    ray_device_of(&adapter)
+    let adapter = crate::gfx::test_gpu::adapter()?;
+    let pair = ray_device_of(&adapter);
+    crate::gfx::test_gpu::require_any_tested(
+        pair.is_some(),
+        "no device with EXPERIMENTAL_RAY_QUERY",
+    );
+    pair
 }
 
 /// A device of `adapter` with ray queries, if it has them.
@@ -156,15 +160,7 @@ pub(super) fn ray_device_of(adapter: &wgpu::Adapter) -> Option<(wgpu::Device, wg
         experimental_features: crate::gfx::rt::query::experimental(features),
         ..Default::default()
     };
-    Some(
-        pollster::block_on(adapter.request_device(&descriptor)).unwrap_or_else(|error| {
-            let info = adapter.get_info();
-            panic!(
-                "ray-query device creation on {} ({:?}): {error}",
-                info.name, info.backend
-            );
-        }),
-    )
+    pollster::block_on(adapter.request_device(&descriptor)).ok()
 }
 
 /// A quad of the stream facing +z at depth `z`, from `x` to `x + 1` and 0 to 1 high.

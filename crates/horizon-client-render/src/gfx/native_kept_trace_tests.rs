@@ -19,12 +19,11 @@ pub(super) fn ray_device() -> Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)
 fn ray_device_with_storage_limit(
     storage_buffers: u32,
 ) -> Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)> {
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+    let (instance, adapter) = crate::gfx::test_gpu::instance_and_adapter()?;
     let features = adapter.features() & wgpu::Features::EXPERIMENTAL_RAY_QUERY;
     let backend = adapter.get_info().backend;
     if features.is_empty() {
-        eprintln!("no ray queries on {backend:?}: nothing traced");
+        crate::gfx::test_gpu::skip_or_fail(format_args!("no ray queries on {backend:?}"));
         return None;
     }
     let mut limits = adapter.limits();
@@ -37,8 +36,7 @@ fn ray_device_with_storage_limit(
         experimental_features: horizon_hdr::experimental_features(),
         ..Default::default()
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&desc))
-        .unwrap_or_else(|error| panic!("ray-query test device creation on {backend:?}: {error}"));
+    let (device, queue) = crate::gfx::test_gpu::request_device(&adapter, &desc)?;
     eprintln!("tracing on {backend:?}");
     Some((instance, device, queue))
 }
@@ -478,6 +476,7 @@ fn a_traced_pack_makes_its_layouts_and_groups_once() {
     let plain = "[ray_tracing]\n[[post]]\nfile = \"a.wgsl\"\n[[post]]\nfile = \"b.wgsl\"\n";
     // Without a report (a backend outside wgpu-core) there is nothing to count.
     let Some(plain) = made(plain, &[("a.wgsl", post), ("b.wgsl", post)]) else {
+        crate::gfx::test_gpu::skip_or_fail("backend provides no instance report");
         return;
     };
     eprintln!("traced chain: {plain:?}");

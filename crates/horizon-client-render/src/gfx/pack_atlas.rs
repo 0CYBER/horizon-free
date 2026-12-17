@@ -1032,10 +1032,9 @@ void main() {{
             )
             .expect("GLSL decoder parses");
         let _gpu = test_gpu::lock();
-        let Some(adapter) = test_gpu::adapter() else {
+        let Some((_, device, queue)) = test_gpu::optional_device() else {
             return;
         };
-        let (device, queue) = test_gpu::device(&adapter);
         let size = std::mem::size_of_val(&vertices) as u64;
         let buffer = |usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -1098,12 +1097,9 @@ void main() {{
     #[test]
     fn layers_land_in_their_cells() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let (split, layers, sprite) = (3u32, 5u32, 2u32);
         let arrays: Vec<wgpu::Texture> = (0..2)
             .map(|a| {
@@ -1224,12 +1220,9 @@ void main() {{
     #[test]
     fn stitched_sprites_keep_their_own_size_and_padding() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let array = upscaled_array(&device, &queue, &[2, 4, 1]);
         let mut encoder = device.create_command_encoder(&Default::default());
         let atlas =
@@ -1292,13 +1285,10 @@ void main() {{
     }
 
     fn material_fixture(animated: bool) {
-        let instance = crate::gfx::test_gpu::instance();
         // No adapter (a CI runner without a GPU): skip, as the module's other readback tests do.
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let colour_array = upscaled_array(&device, &queue, &[2, 4, 1]);
         let mut encoder = device.create_command_encoder(&Default::default());
         let colour = PackAtlas::stitched(
@@ -1434,11 +1424,9 @@ void main() {{
     #[test]
     fn terrain_inputs_respects_separate_ao() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some((_, device, _)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
-        let (device, _) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {

@@ -40,10 +40,9 @@ fn every_shape() -> Kept {
 }
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+    let adapter = crate::gfx::test_gpu::adapter()?;
     eprintln!("kept resources on {:?}", adapter.get_info().backend);
-    pollster::block_on(adapter.request_device(&Default::default())).ok()
+    crate::gfx::test_gpu::request_device(&adapter, &Default::default())
 }
 
 fn sizes(store: &KeptStore) -> Vec<(u64, Option<[u32; 2]>)> {
@@ -490,9 +489,8 @@ fn begin_starts_a_frame_once_and_clears_what_the_epochs_moved() {
 
 /// A device, and its instance, which counts the objects made on it (`generate_report`).
 fn counted() -> Option<(wgpu::Instance, wgpu::Device, wgpu::Queue)> {
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).ok()?;
+    let (instance, adapter) = crate::gfx::test_gpu::instance_and_adapter()?;
+    let (device, queue) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())?;
     Some((instance, device, queue))
 }
 
@@ -1507,6 +1505,7 @@ fn a_pack_without_kept_resources_makes_the_layouts_and_groups_it_made_before() {
     };
     // Without a report (a backend outside wgpu-core) there is nothing to count.
     let Some(plain) = made(plain, &plain_files) else {
+        crate::gfx::test_gpu::skip_or_fail("backend provides no instance report");
         return;
     };
     assert_eq!(plain, [[1, 0, 0], [0, 4, 0], [0, 0, 0]]);
@@ -1538,11 +1537,11 @@ fn a_pack_without_kept_resources_makes_the_layouts_and_groups_it_made_before() {
 /// `Instance::generate_report`.
 #[test]
 fn a_reload_never_holds_two_stores() {
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+    let Some((instance, adapter)) = crate::gfx::test_gpu::instance_and_adapter() else {
         return;
     };
-    let Ok((device, _)) = pollster::block_on(adapter.request_device(&Default::default())) else {
+    let Some((device, _)) = crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+    else {
         return;
     };
     // Live buffers and textures.
@@ -1551,6 +1550,7 @@ fn a_reload_never_holds_two_stores() {
         Some([hub.buffers.num_allocated, hub.textures.num_allocated])
     };
     if count().is_none() {
+        crate::gfx::test_gpu::skip_or_fail("backend provides no instance report");
         return;
     }
     let frame =
@@ -1654,20 +1654,24 @@ fn a_store_s_size_counts_both_versions_of_a_texture() {
 fn a_timed_frame_times_each_compute_pass_under_its_name() {
     use crate::gfx::pack_timing::PassTiming;
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         return;
     };
     let wanted = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
     if !adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
-        eprintln!("no timestamps on {:?}: skipped", adapter.get_info().backend);
+        crate::gfx::test_gpu::skip_or_fail(format_args!(
+            "no timestamps on {:?}",
+            adapter.get_info().backend
+        ));
         return;
     }
     let desc = wgpu::DeviceDescriptor {
         required_features: adapter.features() & wanted,
         ..Default::default()
     };
-    let (device, queue) = pollster::block_on(adapter.request_device(&desc)).unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(&adapter, &desc) else {
+        return;
+    };
     let manifest = "[[resource]]\nname = \"sum\"\nbuffer = 16\nelement = \"u32\"\nkeep = \"view\"\n\
                     [[before_world]]\nfile = \"w.wgsl\"\nname = \"World sum\"\n\
                     dispatch = [1, 1, 1]\nworkgroup = [1, 1, 1]\nwrites = [\"sum\"]\n\

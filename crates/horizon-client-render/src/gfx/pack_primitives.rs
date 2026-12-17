@@ -269,16 +269,17 @@ mod tests {
     #[test]
     fn the_packs_depth_becomes_the_worlds_with_the_rows_turned() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
             return;
         };
         // Reading the depth back copies a depth texture, which GL adapters may not do.
         let copies = wgpu::DownlevelFlags::DEPTH_TEXTURE_AND_BUFFER_COPIES;
         if !adapter.get_downlevel_capabilities().flags.contains(copies) {
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks DEPTH_TEXTURE_AND_BUFFER_COPIES");
             return;
         }
-        let Ok((device, queue)) = pollster::block_on(adapter.request_device(&Default::default()))
+        let Some((device, queue)) =
+            crate::gfx::test_gpu::request_device(&adapter, &Default::default())
         else {
             return;
         };

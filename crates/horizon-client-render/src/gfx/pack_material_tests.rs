@@ -6,14 +6,19 @@ use wgpu::util::DeviceExt;
 #[ignore = "daily"]
 fn terrain_material_samplers_preserve_surface_and_encoded_bytes() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = crate::gfx::test_gpu::instance();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
     eprintln!("Material transport GPU: {:?}", adapter.get_info());
-    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        required_limits: adapter.limits(),
-        ..Default::default()
-    }))
-    .unwrap();
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
     let root = std::env::temp_dir().join(format!("horizon-material-pack-{}", std::process::id()));
     std::fs::create_dir_all(root.join("shaders")).unwrap();
     std::fs::write(

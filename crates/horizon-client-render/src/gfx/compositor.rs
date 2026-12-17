@@ -452,7 +452,11 @@ mod tests {
         };
         let info = adapter.get_info();
         eprintln!("drawn on {} ({:?})", info.name, info.backend);
-        let (device, queue) = crate::gfx::test_gpu::device(&adapter);
+        let Some((device, queue)) =
+            crate::gfx::test_gpu::request_device(&adapter, &Default::default())
+        else {
+            return;
+        };
         // A surface that offers Rgba8Unorm alone: the frames' channels swap on the way.
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let target = device.create_texture(&wgpu::TextureDescriptor {

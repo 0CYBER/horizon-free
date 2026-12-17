@@ -1299,6 +1299,9 @@ mod tests {
         if !offered.contains(super::super::mesh_shader::MESH_SHADER)
             || !offered.contains(wgpu::Features::TIMESTAMP_QUERY)
         {
+            crate::gfx::test_gpu::skip_or_fail(
+                "adapter lacks EXPERIMENTAL_MESH_SHADER or TIMESTAMP_QUERY",
+            );
             return;
         }
         let features = super::super::mesh_shader::MESH_SHADER
@@ -1307,14 +1310,18 @@ mod tests {
                 & (wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
                     | wgpu::Features::INDIRECT_FIRST_INSTANCE
                     | wgpu::Features::PIPELINE_CACHE));
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Mesh autotune GPU test"),
-            required_features: features,
-            required_limits: adapter.limits(),
-            experimental_features: super::super::mesh_shader::experimental(features),
-            ..Default::default()
-        }))
-        .expect("open mesh+timestamp device");
+        let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                label: Some("Mesh autotune GPU test"),
+                required_features: features,
+                required_limits: adapter.limits(),
+                experimental_features: super::super::mesh_shader::experimental(features),
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
 
         let info = adapter.get_info();
         let g0 = super::super::mesh_shader::group0_layout(&device);
@@ -1507,6 +1514,7 @@ mod tests {
         };
         let offered = adapter.features();
         if !offered.contains(wgpu::Features::TIMESTAMP_QUERY) {
+            crate::gfx::test_gpu::skip_or_fail("adapter lacks TIMESTAMP_QUERY");
             return;
         }
         // Deliberately open a device WITHOUT `EXPERIMENTAL_MESH_SHADER` to exercise the
@@ -1516,13 +1524,17 @@ mod tests {
                 & (wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
                     | wgpu::Features::INDIRECT_FIRST_INSTANCE
                     | wgpu::Features::PIPELINE_CACHE));
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("Non-mesh autotune GPU test"),
-            required_features: features,
-            required_limits: adapter.limits(),
-            ..Default::default()
-        }))
-        .expect("open timestamp-only device");
+        let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                label: Some("Non-mesh autotune GPU test"),
+                required_features: features,
+                required_limits: adapter.limits(),
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
         assert!(
             !device
                 .features()

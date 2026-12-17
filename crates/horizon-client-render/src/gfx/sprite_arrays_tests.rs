@@ -4,11 +4,7 @@
 #[test]
 fn a_pass_samples_a_sprite_layer_sharp() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let instance = super::test_gpu::instance();
-    let Some((device, queue)) = pollster::block_on(instance.request_adapter(&Default::default()))
-        .ok()
-        .and_then(|adapter| pollster::block_on(adapter.request_device(&Default::default())).ok())
-    else {
+    let Some((_, device, queue)) = super::test_gpu::optional_device() else {
         return;
     };
     let gl = device.adapter_info().backend == wgpu::Backend::Gl;

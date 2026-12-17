@@ -57,10 +57,9 @@ mod tests {
     #[ignore = "daily"]
     fn world_text_blends_culls_and_obeys_world_depth() {
         let _gpu = crate::gfx::test_gpu::lock();
-        let instance = crate::gfx::test_gpu::instance();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let Some((_, device, queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
         // Use the production pipeline/vertex layout with a pass-through shader
         // to isolate its actual depth, winding and blend behavior from lighting.
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
