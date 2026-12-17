@@ -1,0 +1,2 @@
+ids = ["handle:ItemResource::modify_knockback"]
+why = "Additive: ItemResource::modify_knockback(host, victim, damage_type, direct, causing, base) exposes server-only EnchantmentHelper.modifyKnockback preview over a stack's effective minecraft:knockback effects using cloned level and victim random streams without equipping the stack."

@@ -48,6 +48,12 @@ including damage-resistant component overrides, removals and damage type tags. I
 calculate the wearer's protection.
 `attack_damage_bonus(host, attacker, target, base_damage)` previews enchantment and item bonuses
 with a cloned RNG snapshot. A read never consumes world RNG; a later attack may roll differently.
+`modify_knockback(host, victim, damage_type, direct, causing, base)` is server-only and previews
+`EnchantmentHelper.modifyKnockback` for the stack's effective `minecraft:knockback` effects over
+`base`, reading requirements from a copy of the level's random and applying value effects on a
+copy of the victim's own random so neither stream advances. `victim`, `direct` and `causing` (when
+live) must be in the level in place; stale `direct` or `causing` handles count as absent, and
+`causing` falls back to `direct`. Motion predicates read `victim`, `causing` and `direct`.
 `hurt_and_break` remains the durability write."#]
     fn item_components_note4();
 }

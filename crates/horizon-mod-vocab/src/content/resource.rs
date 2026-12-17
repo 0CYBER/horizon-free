@@ -298,6 +298,35 @@ impl ItemResource {
     ) -> Option<f32> {
         backend_of(host)?.item_resource_attack_damage_bonus(&self.0, attacker, target, base_damage)
     }
+    /// `EnchantmentHelper.modifyKnockback`: run this stack's `minecraft:knockback` effects
+    /// over `base` against `victim`, under a damage source of `damage_type` with optional
+    /// `direct` (the entity that dealt the hit) and `causing` (the one responsible; falls
+    /// back to `direct`, and a stale `direct` or `causing` counts as absent).
+    ///
+    /// Server-only: requirements are checked on a copy of the level's random and value
+    /// effects apply on a copy of `victim`'s own random, so neither stream advances.
+    /// `victim`, `direct` and `causing` (when live) must be in the level in place.
+    /// Uses the stack's effective enchantments without equipping it. Returns `None` on a
+    /// client, for an unknown item, a stale `victim`, an unregistered `damage_type`, or an
+    /// entity in another level.
+    pub fn modify_knockback(
+        &self,
+        host: &dyn ServerHost,
+        victim: crate::EntityRef,
+        damage_type: &str,
+        direct: Option<crate::EntityRef>,
+        causing: Option<crate::EntityRef>,
+        base: f32,
+    ) -> Option<f32> {
+        backend_of(host)?.item_resource_modify_knockback(
+            &self.0,
+            victim,
+            damage_type,
+            direct,
+            causing,
+            base,
+        )
+    }
     /// Inventory tooltip lines, with explicit advanced and creative flags and the client's
     /// current viewer context. Uses the same line builder as inventory tooltips, including item
     /// parts, registered tooltip appenders and `item_tooltip` edits. When called re-entrantly

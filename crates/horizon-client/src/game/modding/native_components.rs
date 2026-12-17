@@ -406,6 +406,184 @@ impl Game<'_> {
         ))
     }
 
+    /// Motion `(fall_distance, is_flying)` of a target entity for enchantment requirements.
+    fn enchantment_target_motion(&self, target: super::commands::Target) -> Option<(f64, bool)> {
+        use super::commands::Target;
+        match target {
+            Target::Player => self
+                .player
+                .as_ref()
+                .map(|p| (p.fall_distance, p.fall_flying || p.flying)),
+            Target::Guest(conn) => self
+                .command_guest(conn)
+                .and_then(|g| g.motion.as_ref())
+                .map(|p| (p.fall_distance, p.fall_flying || p.flying)),
+            Target::Trident(id) => self
+                .tridents
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| (t.fall_distance, false)),
+            Target::Mob(id) => self
+                .mob_by_id(id)
+                .map(|m| (m.fall_distance, m.extra.fall_flying)),
+            Target::Stand(id) => self
+                .armor_stands
+                .iter()
+                .find(|s| s.id == id)
+                .map(|s| (s.enchantment_fall_distance, false)),
+            Target::Cart(id) => self
+                .carts
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| (c.fall_distance, false)),
+            _ => Some((0.0, false)),
+        }
+    }
+
+    /// Copy of `target`'s own random stream (`victim.getRandom()`), without advancing it.
+    fn damage_victim_random_copy(
+        &self,
+        target: super::commands::Target,
+    ) -> horizon_core::random::EntityRandom {
+        use super::commands::Target;
+        let own = match target {
+            Target::Player => self.player.as_ref().map(|p| p.random.clone()),
+            Target::Guest(conn) => self
+                .command_guest(conn)
+                .and_then(|g| g.motion.as_ref().map(|p| p.random.clone())),
+            Target::Mob(id) => self.mob_by_id(id).map(|m| m.random.clone()),
+            Target::Dragon(id) => self
+                .dragon
+                .as_ref()
+                .filter(|d| d.id == id)
+                .map(|d| horizon_core::random::EntityRandom::own(d.random.clone())),
+            Target::DragonPart(_) => self
+                .dragon
+                .as_ref()
+                .map(|d| horizon_core::random::EntityRandom::own(d.random.clone())),
+            Target::Boat(id) => self
+                .boats
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| b.random.clone()),
+            Target::Cart(id) => self
+                .carts
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.random.clone()),
+            Target::Item(id) => self
+                .dropped
+                .iter()
+                .find(|i| i.id == id)
+                .map(|i| i.random.clone()),
+            Target::Projectile(id) => self
+                .creatures
+                .projectiles
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.random.0.clone()),
+            Target::Trident(id) => self
+                .tridents
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.random.clone()),
+            _ => None,
+        };
+        own.unwrap_or_else(|| {
+            horizon_core::random::EntityRandom::own(horizon_core::random::LegacyRandom::clone(
+                &self.world.random,
+            ))
+        })
+    }
+
+    /// Resolve an optional source entity (`direct` or `causing`) for a level-local query.
+    /// A stale handle counts as absent (`Ok(None)`); a live entity in another level refuses (`Err(())`).
+    fn knockback_source_entity(
+        &self,
+        entity: Option<mod_api::EntityRef>,
+    ) -> Result<Option<(mod_api::EntityRef, super::commands::Target)>, ()> {
+        let Some(entity) = entity else {
+            return Ok(None);
+        };
+        if self.held_out.contains(&entity.id())
+            || self.native_lifecycle.epoch() != Some(entity.epoch())
+        {
+            return Ok(None);
+        }
+        if let Some(target) = self.native_entity_target(entity) {
+            if self.target_level(target) != self.dim {
+                return Err(());
+            }
+            return Ok(Some((entity, target)));
+        }
+        if matches!(
+            self.server_resident_entity(entity.id()),
+            horizon_client::join_seq::residency::table::EntityLookup::Found { location, .. }
+                if location.owner.dimension != self.dim.key()
+        ) {
+            return Err(());
+        }
+        Ok(None)
+    }
+
+    /// Server-only `EnchantmentHelper.modifyKnockback` preview over cloned level and victim RNGs.
+    pub(in crate::game) fn item_resource_modify_knockback(
+        &self,
+        stack: &ItemStack,
+        victim: mod_api::EntityRef,
+        damage_type: &str,
+        direct: Option<mod_api::EntityRef>,
+        causing: Option<mod_api::EntityRef>,
+        base: f32,
+    ) -> Option<f32> {
+        if !self.is_logical_server() {
+            return None;
+        }
+        self.items().get(&stack.item)?;
+        self.health_resources.damage.id(damage_type)?;
+        let victim_target = self.native_entity_target(victim)?;
+        if self.target_level(victim_target) != self.dim {
+            return None;
+        }
+        let direct = self.knockback_source_entity(direct).ok()?;
+        let causing = self.knockback_source_entity(causing).ok()?;
+        let causing = causing.or(direct);
+        let is_direct = direct.map(|(e, _)| e) == causing.map(|(e, _)| e);
+        let victim_kind = self.entity_kind(victim)?.id(self);
+        let direct_kind = direct.and_then(|(e, _)| self.entity_kind(e).map(|k| k.id(self)));
+        let causing_kind = causing.and_then(|(e, _)| self.entity_kind(e).map(|k| k.id(self)));
+        let origin = self.target_position(victim_target);
+        let place = origin.map(|origin| self.loot_place_at(origin, None));
+        let this_motion = self.enchantment_target_motion(victim_target);
+        let direct_motion = direct.and_then(|(_, t)| self.enchantment_target_motion(t));
+        let attacker_motion = causing.and_then(|(_, t)| self.enchantment_target_motion(t));
+        let effective = self.item_combat_stack(stack);
+        let ctx = horizon_items::enchant::EffectContext {
+            this: Some(&victim_kind),
+            attacker: causing_kind.as_deref(),
+            direct_attacker: direct_kind.as_deref(),
+            is_direct,
+            damage_type: Some(damage_type),
+            this_motion,
+            attacker_motion,
+            direct_motion,
+            items: Some(world_items!(self)),
+            origin,
+            place: place.as_ref(),
+            ..Default::default()
+        };
+        let mut level_random = self.world.random.clone();
+        let mut victim_random = self.damage_victim_random_copy(victim_target);
+        Some(super::enchant_effects::stack_enchanted_knockback(
+            &world_stations!(self).enchantments,
+            &effective,
+            &ctx,
+            &mut level_random,
+            &mut victim_random,
+            base,
+        ))
+    }
+
     /// Whether enchantments `a` and `b` may share an item (`Enchantment.areCompatible`), by the
     /// world's enchantment definitions. API @API:item_components@.
     pub(in crate::game) fn enchantments_compatible(&self, a: &str, b: &str) -> bool {
@@ -1339,6 +1517,281 @@ mod combat_query_tests {
                 super::super::creatures::source_damage_type(game.attack_source([0.0; 3])),
                 "minecraft:player_attack"
             );
+        });
+    }
+
+    #[test]
+    fn stack_knockback_preview_uses_both_cloned_streams_and_source_and_motion_predicates() {
+        use horizon_core::random::{EntityRandom, LegacyRandom, LevelRandom};
+        use horizon_items::enchant::{EffectContext, Enchantments};
+        let definition = serde_json::json!({
+            "max_level": 1,
+            "effects": {"minecraft:knockback": [{
+                "requirements": {
+                    "condition": "minecraft:all_of",
+                    "terms": [
+                        {"condition": "minecraft:random_chance", "chance": 0.5},
+                        {
+                            "condition": "minecraft:damage_source_properties",
+                            "predicate": {
+                                "is_direct": false,
+                                "direct_entity": {"type": "minecraft:arrow"},
+                                "source_entity": {
+                                    "type": "minecraft:player",
+                                    "minecraft:movement": {"fall_distance": {"min": 2.0}}
+                                }
+                            }
+                        },
+                        {
+                            "condition": "minecraft:entity_properties",
+                            "entity": "this",
+                            "predicate": {
+                                "type": "minecraft:zombie",
+                                "minecraft:movement": {"fall_distance": {"min": 1.0}}
+                            }
+                        }
+                    ]
+                },
+                "effect": {"type": "minecraft:remove_binomial", "chance": 0.5}
+            }]}
+        });
+        let enchantments = Enchantments::default()
+            .with_entries([("test:dual_stream_kb", &definition)])
+            .unwrap()
+            .unwrap();
+        let mut stack = ItemStack::new("minecraft:bow", 1);
+        stack.enchant("test:dual_stream_kb", 1);
+        let matching = EffectContext {
+            this: Some("minecraft:zombie"),
+            attacker: Some("minecraft:player"),
+            direct_attacker: Some("minecraft:arrow"),
+            is_direct: false,
+            this_motion: Some((1.5, false)),
+            attacker_motion: Some((2.5, false)),
+            direct_motion: Some((0.0, false)),
+            ..Default::default()
+        };
+        for seed in 0..16_i64 {
+            let level_live = LevelRandom::for_level(LegacyRandom::new(seed));
+            let victim_live = EntityRandom::own(LegacyRandom::new(seed.wrapping_add(999)));
+            // Independent expected value: level stream gates requirement, victim stream runs remove_binomial.
+            let mut expected_level = level_live.clone();
+            let mut expected_victim = victim_live.clone();
+            let expected = if expected_level.next_float() < 0.5 {
+                let mut removed = 0;
+                for _ in 0..4 {
+                    if expected_victim.next_float() < 0.5 {
+                        removed += 1;
+                    }
+                }
+                4.0 - removed as f32
+            } else {
+                4.0
+            };
+            let first = super::super::enchant_effects::stack_enchanted_knockback(
+                &enchantments,
+                &stack,
+                &matching,
+                &mut level_live.clone(),
+                &mut victim_live.clone(),
+                4.0,
+            );
+            let repeat = super::super::enchant_effects::stack_enchanted_knockback(
+                &enchantments,
+                &stack,
+                &matching,
+                &mut level_live.clone(),
+                &mut victim_live.clone(),
+                4.0,
+            );
+            assert_eq!(first, expected);
+            assert_eq!(repeat, first);
+        }
+        // Each failing predicate side leaves base unchanged.
+        for mismatched in [
+            EffectContext {
+                is_direct: true,
+                ..matching
+            },
+            EffectContext {
+                direct_attacker: Some("minecraft:player"),
+                ..matching
+            },
+            EffectContext {
+                attacker: Some("minecraft:skeleton"),
+                ..matching
+            },
+            EffectContext {
+                attacker_motion: Some((1.0, false)),
+                ..matching
+            },
+            EffectContext {
+                this_motion: Some((0.5, false)),
+                ..matching
+            },
+        ] {
+            let mut l = LevelRandom::for_level(LegacyRandom::new(4096));
+            let mut v = EntityRandom::own(LegacyRandom::new(7));
+            assert_eq!(
+                super::super::enchant_effects::stack_enchanted_knockback(
+                    &enchantments,
+                    &stack,
+                    &mismatched,
+                    &mut l,
+                    &mut v,
+                    4.0,
+                ),
+                4.0
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn modify_knockback_matches_real_hit_preserves_rng_and_refuses_invalid_handles() {
+        use horizon_core::random::{EntityRandom, LegacyRandom};
+        with_game(|game| {
+            let attacker = actor(game);
+            let player = attacker.entity();
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            let mut mob = horizon_client::mobs::Mob::new(21, kind, Vec3::ZERO, 0.0);
+            mob.random = EntityRandom::own(LegacyRandom::new(2026));
+            game.mobs.push(mob);
+            let zombie = game.entity(21).unwrap();
+
+            let plain = ItemStack::new("minecraft:diamond_sword", 1);
+            game.inventory[game.selected] = Some(plain.clone());
+            let mut kb_sword = plain.clone();
+            kb_sword.enchant("minecraft:knockback", 2);
+            let kb_res = resource(&kb_sword);
+
+            let mut world_before = game.world.random.clone();
+            let mut victim_before = game.mobs[0].random.clone();
+            // Preview against zombie with Knockback II: base 1.5 -> 3.5; causing falls back to direct.
+            let preview = kb_res
+                .modify_knockback(
+                    game,
+                    zombie,
+                    "minecraft:player_attack",
+                    Some(player),
+                    None,
+                    1.5,
+                )
+                .expect("knockback preview");
+            assert_eq!(preview, 3.5);
+            // Neither live RNG stream advanced, and the queried stack was not equipped.
+            assert_eq!(game.world.random.next_float(), world_before.next_float());
+            assert_eq!(game.mobs[0].random.next_float(), victim_before.next_float());
+            assert_eq!(game.held().unwrap().enchantments().len(), 0);
+
+            // Real hit path with the same Knockback II sword matches the preview (base 0.0 -> 2.0; extra_knockback halves it).
+            game.inventory[game.selected] = Some(kb_sword.clone());
+            let (real_extra, _) = game.extra_knockback("minecraft:zombie", Some([0.0; 3]), 1.0);
+            let preview_zero = kb_res
+                .modify_knockback(
+                    game,
+                    zombie,
+                    "minecraft:player_attack",
+                    Some(player),
+                    Some(player),
+                    0.0,
+                )
+                .unwrap();
+            assert_eq!(preview_zero * 0.5, real_extra);
+
+            // Stale direct/causing handles count as absent (is_direct = true when both absent).
+            let stale = mod_api::EntityRef::new(mod_api::WorldEpoch::new(999), 20);
+            assert_eq!(
+                kb_res.modify_knockback(
+                    game,
+                    zombie,
+                    "minecraft:player_attack",
+                    Some(stale),
+                    Some(stale),
+                    1.0
+                ),
+                Some(3.0)
+            );
+            // Component removal (!minecraft:enchantments) strips the enchantment from the effective stack.
+            let mut stripped = kb_sword.clone();
+            patch(
+                &mut stripped,
+                "!minecraft:enchantments",
+                serde_json::json!({}),
+            );
+            stripped.data_mut().enchantments.clear();
+            assert_eq!(
+                resource(&stripped).modify_knockback(
+                    game,
+                    zombie,
+                    "minecraft:player_attack",
+                    Some(player),
+                    None,
+                    1.0,
+                ),
+                Some(1.0)
+            );
+
+            // Stale victim and unregistered damage type are refused.
+            assert_eq!(
+                kb_res.modify_knockback(
+                    game,
+                    stale,
+                    "minecraft:player_attack",
+                    Some(player),
+                    None,
+                    1.0
+                ),
+                None
+            );
+            assert_eq!(
+                kb_res.modify_knockback(
+                    game,
+                    zombie,
+                    "demo:no_such_damage",
+                    Some(player),
+                    None,
+                    1.0
+                ),
+                None
+            );
+
+            // Entities in another level (after switching to the Nether) are refused.
+            let back = game
+                .enter_command_level(crate::game::Dim::Nether)
+                .expect("enter nether");
+            assert_eq!(
+                kb_res.modify_knockback(game, zombie, "minecraft:player_attack", None, None, 1.0),
+                None
+            );
+            assert_eq!(
+                kb_res.modify_knockback(
+                    game,
+                    player,
+                    "minecraft:player_attack",
+                    Some(zombie),
+                    None,
+                    1.0
+                ),
+                None
+            );
+            assert_eq!(
+                kb_res.modify_knockback(
+                    game,
+                    player,
+                    "minecraft:player_attack",
+                    None,
+                    Some(zombie),
+                    1.0
+                ),
+                None
+            );
+            game.enter_command_level(back);
         });
     }
 }

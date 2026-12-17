@@ -1420,6 +1420,24 @@ impl Enchantments {
                 {
                     return false;
                 }
+                if let Some(direct_pred) = p.get("direct_entity").filter(|v| !v.is_null())
+                    && !self.entity_predicate_matches(
+                        direct_pred,
+                        ctx.direct_attacker,
+                        ctx.direct_motion,
+                    )
+                {
+                    return false;
+                }
+                if let Some(source_pred) = p.get("source_entity").filter(|v| !v.is_null())
+                    && !self.entity_predicate_matches(
+                        source_pred,
+                        ctx.attacker,
+                        ctx.attacker_motion,
+                    )
+                {
+                    return false;
+                }
                 p["tags"].as_array().into_iter().flatten().all(|t| {
                     let tag = t["id"].as_str().unwrap_or("").trim_start_matches('#');
                     let has = ctx
@@ -1429,20 +1447,13 @@ impl Enchantments {
                 })
             }
             "minecraft:entity_properties" => {
-                let entity = match c["entity"].as_str().unwrap_or("this") {
-                    "this" => ctx.this,
-                    "attacker" => ctx.attacker,
-                    "direct_attacker" => ctx.direct_attacker,
-                    _ => None,
+                let (entity, motion) = match c["entity"].as_str().unwrap_or("this") {
+                    "this" => (ctx.this, ctx.this_motion),
+                    "attacker" => (ctx.attacker, ctx.attacker_motion),
+                    "direct_attacker" => (ctx.direct_attacker, ctx.direct_motion),
+                    _ => (None, None),
                 };
-                let spec = &c["predicate"]["minecraft:entity_type"];
-                let spec = if spec.is_null() {
-                    &c["predicate"]["type"]
-                } else {
-                    spec
-                };
-                (spec.is_null() && entity.is_some() || self.entity_matches(spec, entity))
-                    && movement_matches(&c["predicate"], role_state(c, ctx))
+                self.entity_predicate_matches(&c["predicate"], entity, motion)
             }
             "minecraft:random_chance" => {
                 let chance = match &c["chance"] {
@@ -1523,6 +1534,12 @@ pub struct EffectContext<'a> {
     pub this: Option<&'a str>,
     pub attacker: Option<&'a str>,
     pub direct_attacker: Option<&'a str>,
+    /// The victim/user's fall distance and whether it flies (elytra or
+    /// abilities), for `movement` and `flags` predicates on `this`.
+    pub this_motion: Option<(f64, bool)>,
+    /// The attacker's fall distance and whether it flies (elytra or
+    /// abilities), for `movement` and `flags` predicates on `attacker`.
+    pub attacker_motion: Option<(f64, bool)>,
     /// The direct attacker's fall distance and whether it flies (elytra or
     /// abilities), for `movement` and `flags` predicates.
     pub direct_motion: Option<(f64, bool)>,
@@ -1542,11 +1559,23 @@ pub struct EffectContext<'a> {
     /// [`Enchantments::condition`] stands.
     pub enchantment_level: u32,
 }
-/// The fall distance and flying flag known for an `entity_properties` role.
-fn role_state(c: &Value, ctx: &EffectContext<'_>) -> Option<(f64, bool)> {
-    match c["entity"].as_str().unwrap_or("this") {
-        "direct_attacker" => ctx.direct_motion,
-        _ => None,
+impl Enchantments {
+    /// `EntityPredicate` match for `entity_properties` and `damage_source_properties`
+    /// (`direct_entity`, `source_entity`): entity type (when specified) and movement/flying.
+    fn entity_predicate_matches(
+        &self,
+        predicate: &Value,
+        entity: Option<&str>,
+        motion: Option<(f64, bool)>,
+    ) -> bool {
+        let spec = &predicate["minecraft:entity_type"];
+        let spec = if spec.is_null() {
+            &predicate["type"]
+        } else {
+            spec
+        };
+        (spec.is_null() && entity.is_some() || self.entity_matches(spec, entity))
+            && movement_matches(predicate, motion)
     }
 }
 /// `EntityPredicate`'s `minecraft:movement` fall distance and

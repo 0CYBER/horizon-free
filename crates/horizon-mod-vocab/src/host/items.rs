@@ -326,6 +326,24 @@ pub trait ItemsBackend {
         target: EntityRef,
         base_damage: f32,
     ) -> Option<f32>;
+    /// Side: server.
+    /// `EnchantmentHelper.modifyKnockback`: run the stack's `minecraft:knockback` effects
+    /// over `base` against `victim` under a damage source built from `damage_type`, `direct`
+    /// and `causing`. Requirements read a copy of the level's random and values apply on a
+    /// copy of the victim's own random, so neither stream advances. `victim`, `direct` and
+    /// `causing` (when live) must be in the level in place; a stale `direct` or `causing`
+    /// counts as absent. None on a client, for an unknown item, a stale victim, an
+    /// unregistered damage type, or an entity in another level.
+    #[access(WorldOnly)]
+    fn item_resource_modify_knockback(
+        &self,
+        stack: &ItemStack,
+        victim: EntityRef,
+        damage_type: &str,
+        direct: Option<EntityRef>,
+        causing: Option<EntityRef>,
+        base: f32,
+    ) -> Option<f32>;
     /// Side: client. The item's inventory tooltip lines (including mod callbacks, or base lines when
     /// called re-entrantly from inside a tooltip callback).
     #[access(WorldOnly)]

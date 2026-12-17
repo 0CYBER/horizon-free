@@ -33,6 +33,27 @@ pub(super) fn stack_enchanted_damage(
     enchantments.modify_value(Some(stack), "minecraft:damage", ctx, random, base)
 }
 
+/// `EnchantmentHelper.modifyKnockback`: run `stack`'s `minecraft:knockback` effects over
+/// `base`, checking requirements against `level_random` and applying value effects with
+/// `entity_random` (`victim.getRandom()`).
+pub(in crate::game) fn stack_enchanted_knockback(
+    enchantments: &Enchantments,
+    stack: &ItemStack,
+    ctx: &EffectContext<'_>,
+    level_random: &mut horizon_core::random::LevelRandom,
+    entity_random: &mut horizon_core::random::EntityRandom,
+    base: f32,
+) -> f32 {
+    enchantments.modify_entity_value(
+        stack,
+        "minecraft:knockback",
+        ctx,
+        level_random,
+        entity_random,
+        base,
+    )
+}
+
 /// `EquipmentSlot.getName` of each `mobs::finalize` slot (hands, feet to head).
 const MOB_SLOTS: [&str; 6] = ["mainhand", "offhand", "feet", "legs", "chest", "head"];
 
@@ -280,6 +301,7 @@ impl Game<'_> {
             is_direct: true,
             damage_type: Some(damage_type),
             direct_motion,
+            attacker_motion: direct_motion,
             items: None,
             ..Default::default()
         };
