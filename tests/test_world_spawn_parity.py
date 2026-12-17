@@ -1,9 +1,9 @@
-import os
 import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
 from tools import test_world_spawn_parity as spawn
+from tests.environment import patched_environment
 
 LOCK = {'minecraft': {'server_sha1': 'a' * 40}}
 COMMAND = ['java', '-Xmx2g', '-Dmax.bg.threads=1', '-cp', '/one/server.jar', 'net.minecraft.server.Main', 'nogui']
@@ -11,7 +11,7 @@ COMMAND = ['java', '-Xmx2g', '-Dmax.bg.threads=1', '-cp', '/one/server.jar', 'ne
 
 def cache(environment, lock=LOCK, command=COMMAND, classpath='/one/server.jar', java='openjdk version "25"'):
     version = subprocess.CompletedProcess([], 0, stdout='', stderr=java)
-    with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(spawn.subprocess, 'run',
+    with patched_environment(environment, clear=True), mock.patch.object(spawn.subprocess, 'run',
                                                                                 return_value=version):
         return spawn.vanilla_cache(lock, command, classpath)
 

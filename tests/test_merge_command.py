@@ -12,6 +12,7 @@ from unittest import mock
 
 from tools.ci import merge_command as mc
 from tools.ci import nightly_set as ns
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 11, 23, 12, tzinfo=timezone.utc)
@@ -424,7 +425,7 @@ class MergeGroupTests(unittest.TestCase):
         entry = self.entry(self.commit(), bot_id=APP_BOT_ID + 1)
         self.api.queue_entries.return_value = (self.base, [entry])
         env = {"REPO": "horizon-rust/horizon", "BASE_SHA": self.base, "HEAD_SHA": entry.squash}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(mc, "Api", return_value=self.api), \
+        with patched_environment(env, clear=True), mock.patch.object(mc, "Api", return_value=self.api), \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(mc.verify_merge_group(), 0)
         self.api.queue_entries.assert_not_called()
@@ -454,7 +455,7 @@ class MergeGroupTests(unittest.TestCase):
         self.api.queue_entries.return_value = (self.base, [self.entry(head)])
         env = {"REPO": "horizon-rust/horizon", "BASE_SHA": self.base, "HEAD_SHA": head,
                "MERGE_APP_BOT_ID": str(APP_BOT_ID)}
-        with mock.patch.dict(os.environ, env), mock.patch.object(mc, "Api", return_value=self.api), \
+        with patched_environment(env), mock.patch.object(mc, "Api", return_value=self.api), \
                 mock.patch.object(mc.sys, "stderr", new_callable=io.StringIO) as err:
             self.assertEqual(mc.verify_merge_group(), 1)
         self.assertIn("Your line in `.github/merge-reviewers.txt` ended on 2026-11-22", err.getvalue())
@@ -627,7 +628,7 @@ class CommandTests(unittest.TestCase):
                "BODY": body, "COMMENT_URL": URL, "GH_TOKEN": "token", "MERGE_TOKEN": token,
                "MERGE_APP_BOT_ID": str(APP_BOT_ID)}
         self.api_token = None
-        with mock.patch.dict(os.environ, env), \
+        with patched_environment(env), \
                 mock.patch.object(mc, "Api", lambda repo, token, bot_id: setattr(self, "api_token", token) or api), \
                 mock.patch.object(mc, "read_grants", lambda text: LIST), \
                 mock.patch.object(mc, "datetime", mock.Mock(now=lambda tz: NOW)), \
@@ -675,7 +676,7 @@ class CommandTests(unittest.TestCase):
         api.pull = lambda n: mc.read_pull({"data": {"repository": {"pullRequest": {"id": "PR_1"}}}})
         env = {"REPO": "horizon-rust/horizon", "ISSUE": "5", "AUTHOR": "duzzl", "AUTHOR_ID": "301", "BODY": "/merge",
                "MERGE_TOKEN": "app-token", "MERGE_APP_BOT_ID": str(APP_BOT_ID)}
-        with mock.patch.dict(os.environ, env), mock.patch.object(mc, "Api", lambda repo, token, bot_id: api), \
+        with patched_environment(env), mock.patch.object(mc, "Api", lambda repo, token, bot_id: api), \
                 mock.patch.object(mc, "read_grants", lambda text: LIST), \
                 mock.patch.object(mc, "datetime", mock.Mock(now=lambda tz: NOW)), \
                 mock.patch.object(mc.subprocess, "check_output", return_value=BASE + "\n"), \
@@ -688,7 +689,7 @@ class CommandTests(unittest.TestCase):
         def live(author):
             out = io.StringIO()
             env = {"AUTHOR": author.login, "AUTHOR_ID": str(author.id)}
-            with mock.patch.dict(os.environ, env), mock.patch.object(mc, "read_grants", lambda text: LIST), \
+            with patched_environment(env), mock.patch.object(mc, "read_grants", lambda text: LIST), \
                     mock.patch.object(mc, "datetime", mock.Mock(now=lambda tz: NOW)), \
                     mock.patch.object(Path, "read_text", lambda self: ""), redirect_stdout(out):
                 mc.live()

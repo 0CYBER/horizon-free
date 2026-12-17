@@ -17,6 +17,7 @@ from tools.ci import nightly
 from tools.ci import nightly_set as ns
 from tools.ci import cargo_isolation
 from tests.test_ci_concurrency import yaml
+from tests.environment import patched_environment
 
 NOW = "2026-10-28T12:00:00+00:00"
 PATTERNS = ns.guarded_patterns((Path(__file__).resolve().parents[1] / ".github/CODEOWNERS").read_text())
@@ -137,7 +138,7 @@ class RotateTests(unittest.TestCase):
 
         with mock.patch.object(nightly, "gh", fake_gh), \
                 mock.patch.object(nightly, "dt", fake_dt), \
-                mock.patch.dict(nightly.os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}):
+                patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}):
             nightly.rotate()
 
         rename = next(a for a in calls if a[:3] == ("release", "edit", "nightly"))
@@ -178,7 +179,7 @@ class RotateTests(unittest.TestCase):
             return ""
 
         with mock.patch.object(nightly, "gh", gh), mock.patch.object(nightly.subprocess, "run") as verify, \
-                mock.patch.dict(nightly.os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}):
+                patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}):
             nightly.rotate()
             nightly.rotate()
             saved["sdk.json"] = b"different"
@@ -781,14 +782,14 @@ class SdkPairTests(unittest.TestCase):
 
     def test_the_base_is_mains_green_commit_and_needs_no_sdk_yet(self):
         # The SDK of the Nightly's commit is built after this pick (nightly-build.yml), so none is looked for here.
-        with mock.patch.dict(nightly.os.environ, {"NIGHTLY_BASE": ""}), \
+        with patched_environment({"NIGHTLY_BASE": ""}), \
                 mock.patch.object(nightly.train, "green_main_head", return_value="a" * 40) as automatic, \
                 mock.patch.object(nightly, "sdk_ready", side_effect=AssertionError("asked")), \
                 mock.patch.object(nightly, "is_ancestor", return_value=True), \
                 mock.patch.object(nightly, "git", side_effect=["a" * 40, NOW]):
             self.assertEqual(nightly.green_base("horizon-rust/horizon", "").sha, "a" * 40)
             automatic.assert_called_once_with(parity=True)
-        with mock.patch.dict(nightly.os.environ, {"NIGHTLY_BASE": "b" * 40}), \
+        with patched_environment({"NIGHTLY_BASE": "b" * 40}), \
                 mock.patch.object(nightly.train, "green_main_head") as automatic, \
                 mock.patch.object(nightly, "is_ancestor", return_value=False), \
                 mock.patch.object(nightly, "stop", side_effect=SystemExit):
@@ -797,7 +798,7 @@ class SdkPairTests(unittest.TestCase):
             automatic.assert_not_called()
 
     def test_a_final_source_that_is_not_mains_commit_stops_before_pushing(self):
-        with mock.patch.dict(nightly.os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
+        with patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
                 mock.patch.object(nightly.ns, "fetch_heads", return_value=[]), \
                 mock.patch.object(nightly.ns, "assemble", return_value="b" * 40), \
                 mock.patch.object(nightly.ns, "push") as push:
@@ -806,7 +807,7 @@ class SdkPairTests(unittest.TestCase):
             push.assert_not_called()
 
     def test_publication_checks_fresh_inventory_for_the_current_repository(self):
-        with mock.patch.dict(nightly.os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
+        with patched_environment({"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
                 mock.patch.object(nightly, "ready_sdk_shas", side_effect=[{"a" * 40}, set()]) as inventory, \
                 mock.patch.object(nightly, "published_index") as index:
             nightly.require_sdk("a" * 40)
@@ -901,7 +902,7 @@ class SdkPairTests(unittest.TestCase):
         for repo in ("horizon-rust/horizon", "another/fork"):
             for spec in ("", "19"):
                 with self.subTest(repo=repo, spec=spec), \
-                        mock.patch.dict(nightly.os.environ, {"GITHUB_REPOSITORY": repo, "NIGHTLY_PRS": spec,
+                        patched_environment({"GITHUB_REPOSITORY": repo, "NIGHTLY_PRS": spec,
                                                             "GITHUB_EVENT_NAME": "workflow_dispatch", "DRY_RUN": "true"}), \
                         mock.patch.object(nightly, "git", return_value=""), \
                         mock.patch.object(nightly, "green_base", return_value=main), \
@@ -967,7 +968,7 @@ class OffMainDryRunTests(unittest.TestCase):
         environ = {"NIGHTLY_BASE": sha, "DRY_RUN": "true" if dry else "false",
                    "NIGHTLY_OFF_MAIN": "true" if off_main else "false",
                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
-        with contextlib.chdir(clone), mock.patch.dict(os.environ, environ), \
+        with contextlib.chdir(clone), patched_environment(environ), \
                 mock.patch.object(nightly, "stop", side_effect=stop):
             return nightly.green_base("horizon-rust/horizon", "")
 

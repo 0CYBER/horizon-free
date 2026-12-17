@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import urllib.error
 from unittest import mock
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("surface_report", ROOT / "tools/ci/surface_report.py")
@@ -318,11 +319,11 @@ class LayoutsTests(unittest.TestCase):
         store = self.dir / "kept"
         for event in ({}, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/1/merge"},
                       {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/feature"}):
-            with mock.patch.dict(os.environ, event, clear=True), self.assertRaises(SystemExit):
+            with patched_environment(event, clear=True), self.assertRaises(SystemExit):
                 surface_report.store_layouts(store, build=lambda: LAYOUTS, run_git=lambda *args: "a\n")
         self.assertFalse(store.exists())
         main = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}
-        with mock.patch.dict(os.environ, main), mock.patch.object(surface_report, "LAYOUTS_KEPT", 2):
+        with patched_environment(main), mock.patch.object(surface_report, "LAYOUTS_KEPT", 2):
             for sha in ("a", "b", "c"):
                 surface_report.store_layouts(store, build=lambda: LAYOUTS, run_git=lambda *args: f"{sha}\n")
                 os.utime(store / f"{sha}.json", (ord(sha), ord(sha)))
@@ -396,7 +397,7 @@ class MainTests(unittest.TestCase):
             summary_file = Path(directory) / "summary.md"
             env = {"HORIZON_STAGE_TOOL": "/no/tool", "EVENT": event, "PR": pr,
                    "GITHUB_STEP_SUMMARY": str(summary_file), "RUNNER_TEMP": directory}
-            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as out, \
+            with patched_environment(env), contextlib.redirect_stdout(io.StringIO()) as out, \
                     contextlib.ExitStack() as stack:
                 for name, value in patches.items():
                     stack.enter_context(mock.patch.object(surface_report, name, value))

@@ -1,11 +1,11 @@
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from tools import parity, parity_differences as differences
+from tests.environment import patched_environment
 
 # The pre-registry lists (tools/parity_hosts.json's known_failing/known_flaky at the base), as independent
 # expected values: the migration must reproduce them entry for entry, reasons verbatim.
@@ -193,7 +193,7 @@ class FlakyStaleTests(unittest.TestCase):
         flaky = parity.known_flaky(parity.host_config())
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary.md"
-            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+            with patched_environment({"GITHUB_STEP_SUMMARY": str(summary)}), \
                     mock.patch("builtins.print") as shown:
                 passed = parity.report_flaky_passed(results, flaky)
             text = summary.read_text()
@@ -211,7 +211,7 @@ class FlakyStaleTests(unittest.TestCase):
         flaky = parity.known_flaky(parity.host_config())
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary.md"
-            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+            with patched_environment({"GITHUB_STEP_SUMMARY": str(summary)}), \
                     mock.patch("builtins.print"):
                 passed = parity.report_flaky_passed(results, flaky)
             text = summary.read_text()

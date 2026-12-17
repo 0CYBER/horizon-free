@@ -11,6 +11,7 @@ import unittest.mock
 import zipfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 with unittest.mock.patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
@@ -66,7 +67,7 @@ class FingerprintInputs(unittest.TestCase):
 class HarnessEnvironment(unittest.TestCase):
     def test_reuse_switches_are_cleared_and_the_selected_java_is_passed_through(self):
         with tempfile.TemporaryDirectory() as folder, \
-                unittest.mock.patch.dict(os.environ, {"TRADING_REUSE": "1", "REUSE_VANILLA": "1",
+                patched_environment({"TRADING_REUSE": "1", "REUSE_VANILLA": "1",
                                                       "JAVA_TOOL_OPTIONS": "-Xmx64m",
                                                       "VANILLA_COVERAGE_EXEC_DIR": "/stale",
                                                       "VANILLA_COVERAGE_JAVA": "/stale/java"}):
@@ -82,7 +83,7 @@ class HarnessEnvironment(unittest.TestCase):
 
     def test_no_selected_java_means_no_stale_wrapper_java(self):
         with tempfile.TemporaryDirectory() as folder, \
-                unittest.mock.patch.dict(os.environ, {"VANILLA_COVERAGE_JAVA": "/stale/java"}):
+                patched_environment({"VANILLA_COVERAGE_JAVA": "/stale/java"}):
             environment = coverage.harness_environment(Path(folder), Path(folder) / "a.jar", "/bin", Path(folder))
         self.assertNotIn("VANILLA_COVERAGE_JAVA", environment)
 

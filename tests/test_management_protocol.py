@@ -1,10 +1,10 @@
-import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
 
 from tools import test_management_protocol_parity as management
+from tests.environment import patched_environment
 
 
 class KeystoreTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class KeystoreTests(unittest.TestCase):
             context = mock.Mock(options=0)
             def which(name):
                 return str(keytool if name == 'keytool' else shim)
-            with (mock.patch.dict(os.environ, {'JAVA_HOME': ''}),
+            with (patched_environment({'JAVA_HOME': ''}),
                   mock.patch.object(management.shutil, 'which', side_effect=which),
                   mock.patch.object(management.subprocess, 'run') as run,
                   mock.patch.object(management.ssl, 'create_default_context', return_value=context)):
@@ -30,7 +30,7 @@ class KeystoreTests(unittest.TestCase):
             keytool.parent.mkdir(parents=True)
             keytool.touch()
             context = mock.Mock(options=0)
-            with (mock.patch.dict(os.environ, {'JAVA_HOME': str(root / 'jdk')}),
+            with (patched_environment({'JAVA_HOME': str(root / 'jdk')}),
                   mock.patch.object(management.shutil, 'which', return_value=None),
                   mock.patch.object(management.subprocess, 'run') as run,
                   mock.patch.object(management.ssl, 'create_default_context', return_value=context)):
@@ -39,7 +39,7 @@ class KeystoreTests(unittest.TestCase):
 
     def test_missing_keytool_reports_requirement(self):
         with tempfile.TemporaryDirectory() as temp:
-            with (mock.patch.dict(os.environ, {'JAVA_HOME': ''}),
+            with (patched_environment({'JAVA_HOME': ''}),
                   mock.patch.object(management.shutil, 'which', return_value=None),
                   self.assertRaisesRegex(RuntimeError, 'keytool')):
                 management.make_keystore(Path(temp))

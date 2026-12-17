@@ -17,8 +17,8 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 from pathlib import Path
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -905,7 +905,7 @@ class HostedParityTests(unittest.TestCase):
         self.assertEqual(self.workflow["jobs"]["run"]["env"]["PARITY_SOLO"], "1")
         sys.path.insert(0, str(ROOT / "tools"))
         import parity
-        with mock.patch.dict(os.environ, {"PARITY_SOLO": "1"}):
+        with patched_environment({"PARITY_SOLO": "1"}):
             self.assertEqual(parity.solo_harnesses({"solo": {"remote_fireball": "two windows"}}), {"remote_fireball"})
 
     def test_the_crates_are_fetched_before_any_harness_and_after_the_secret_steps(self):

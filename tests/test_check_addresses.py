@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 from tools import check_addresses, merge_base
+from tests.environment import patched_environment
 
 
 def strings(source):
@@ -128,9 +129,8 @@ class UpstreamRestorationTests(unittest.TestCase):
         self.git("merge", "-q", "--no-edit", "upstream")
         for patch in (mock.patch.object(check_addresses, "ROOT", self.root),
                       mock.patch.object(merge_base, "ROOT", self.root),
-                      mock.patch.dict(os.environ, {"HORIZON_UPSTREAM_URL": str(remote)})):
-            patch.start()
-            self.addCleanup(patch.stop)
+                      patched_environment({"HORIZON_UPSTREAM_URL": str(remote)})):
+            self.enterContext(patch)
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, check=True,

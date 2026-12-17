@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from tools import process_tree
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 # A harness: starts a child that sleeps a minute with the harness's stdout, prints the child's pid, then exits or hangs.
@@ -173,7 +174,7 @@ class ProcessTreeTests(unittest.TestCase):
             '@start "" /b "%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -NonInteractive'
             ' -Command "Set-Content -LiteralPath $env:SERVER_TXT'
             ' -Value (\'{0} {1}\' -f $PID, $env:SCCACHE_IDLE_TIMEOUT); Start-Sleep 60"\n')
-        with mock.patch.dict(os.environ, {"RUSTC_WRAPPER": str(directory / "sccache.cmd")}):
+        with patched_environment({"RUSTC_WRAPPER": str(directory / "sccache.cmd")}):
             process_tree.start_build_server()
         starter = process_tree.BUILD_SERVERS.pop()
         self.addCleanup(process_tree._release, starter)

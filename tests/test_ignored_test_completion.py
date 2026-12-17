@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.ci import ignored_tests
+from tests.environment import patched_environment
 
 
 def target(count, results, summary):
@@ -177,7 +178,7 @@ class IgnoredTests(unittest.TestCase):
 
     def test_a_test_needing_a_harness_input_is_refused_by_name_without_it(self):
         inputs = {("example", "needs_input"): "HORIZON_EXAMPLE_INPUT"}
-        with patch.dict(os.environ), patch.object(ignored_tests, "known_failures", return_value={}), \
+        with patched_environment(), patch.object(ignored_tests, "known_failures", return_value={}), \
                 patch.object(ignored_tests, "harness_inputs", return_value=inputs), \
                 patch.object(ignored_tests, "run", return_value={"other": True}) as execute, \
                 contextlib.redirect_stdout(io.StringIO()) as log:
@@ -189,7 +190,7 @@ class IgnoredTests(unittest.TestCase):
 
     def test_a_test_needing_a_harness_input_runs_and_must_pass_with_it(self):
         inputs = {("example", "needs_input"): "HORIZON_EXAMPLE_INPUT"}
-        with patch.dict(os.environ, {"HORIZON_EXAMPLE_INPUT": "/input"}), \
+        with patched_environment({"HORIZON_EXAMPLE_INPUT": "/input"}), \
                 patch.object(ignored_tests, "known_failures", return_value={}), \
                 patch.object(ignored_tests, "harness_inputs", return_value=inputs), \
                 patch.object(ignored_tests, "run", return_value={"needs_input": False}) as execute, \
@@ -447,7 +448,7 @@ class Legs(unittest.TestCase):
     def test_worldgen_shard_optimizes_listing_and_execution_without_changing_parent(self):
         output = target(1, "test suite::a ... ok\n", summary(passed=1))
         for package, optimization in [("horizon-client-lib", "3"), ("example", "0")]:
-            with self.subTest(package=package), patch.dict(os.environ, CARGO_PROFILE_TEST_OPT_LEVEL="0"):
+            with self.subTest(package=package), patched_environment(CARGO_PROFILE_TEST_OPT_LEVEL="0"):
                 calls = []
 
                 def execute(command, **kwargs):

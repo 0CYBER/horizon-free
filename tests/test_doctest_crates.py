@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -112,7 +112,7 @@ class LoadMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.fake_cargo_dir(tmp, {"a/Cargo.toml": doc_a, "b/Cargo.toml": doc_b}, doc_a)
             path = tmp + os.pathsep + os.environ.get("PATH", "")
-            with mock.patch.dict(os.environ, {"PATH": path}):
+            with patched_environment({"PATH": path}):
                 self.assertEqual(doctest_crates.load_metadata("a/Cargo.toml"), doc_a)
                 self.assertEqual(doctest_crates.load_metadata("b/Cargo.toml"), doc_b)
                 self.assertEqual(doctest_crates.load_metadata(), doc_a)
@@ -122,13 +122,13 @@ class LoadMetadataTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.fake_cargo_dir(tmp, {}, {"packages": [], "workspace_members": []})
             path = tmp + os.pathsep + os.environ.get("PATH", "")
-            with mock.patch.dict(os.environ, {"PATH": path}):
+            with patched_environment({"PATH": path}):
                 with self.assertRaises(doctest_crates.MetadataError):
                     doctest_crates.load_metadata("bad/Cargo.toml")
                 with self.assertRaises(doctest_crates.MetadataError):
                     doctest_crates.load_metadata("garbage/Cargo.toml")
         with tempfile.TemporaryDirectory() as empty:
-            with mock.patch.dict(os.environ, {"PATH": empty}):
+            with patched_environment({"PATH": empty}):
                 with self.assertRaises(doctest_crates.MetadataError):
                     doctest_crates.load_metadata()
 

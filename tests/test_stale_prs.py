@@ -6,6 +6,7 @@ from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 from tools.ci import stale_prs as sp
+from tests.environment import patched_environment
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
 DAYS = {sp.CONFLICT: 4, sp.CHANGES: 7, sp.DRAFT: 7, "grace": 3}
@@ -438,7 +439,7 @@ class SweepTests(unittest.TestCase):
             raise RuntimeError("a later write failed")
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "out")
-            with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out}), mock.patch.object(sp, "sweep", fake):
+            with patched_environment({"GITHUB_OUTPUT": out}), mock.patch.object(sp, "sweep", fake):
                 with self.assertRaises(RuntimeError):
                     sp.main(["--apply"])
             with open(out, encoding="utf-8") as f:

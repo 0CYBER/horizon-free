@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools.ci import ignored_tests
+from tests.environment import patched_environment
 
 
 class PolicyFiles(unittest.TestCase):
@@ -105,7 +106,7 @@ class PolicyFiles(unittest.TestCase):
 
     def test_an_unset_variable_runs_nothing(self):
         self.write("wasm-fixture.txt", "pkg a::one VAR needs\n")
-        with patch.dict(os.environ), patch.object(ignored_tests.subprocess, "Popen") as popen:
+        with patched_environment(), patch.object(ignored_tests.subprocess, "Popen") as popen:
             os.environ.pop("VAR", None)
             self.assertIn("VAR is unset", self.exit_message(lambda: ignored_tests.run_one_process_each("VAR")))
         popen.assert_not_called()
@@ -127,7 +128,7 @@ class PolicyFiles(unittest.TestCase):
             def wait(self):
                 return self.code
 
-        with patch.dict(os.environ, {"VAR": "fixture"}), patch.object(ignored_tests.subprocess, "Popen", Process), \
+        with patched_environment({"VAR": "fixture"}), patch.object(ignored_tests.subprocess, "Popen", Process), \
                 contextlib.redirect_stdout(io.StringIO()) as log:
             report = Path(self.folder.parent) / "report.json"
             self.assertEqual(ignored_tests.run_one_process_each("VAR", jobs=3, report=str(report)), 1)

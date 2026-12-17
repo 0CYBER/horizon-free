@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from tools import parity_main
+from tests.environment import patched_environment
 
 
 def write_registry(root, known=None, flaky=None):
@@ -209,7 +210,7 @@ class ParityMainTests(unittest.TestCase):
                  mock.patch.object(parity_main, "run_harnesses", parity_main.run_harnesses if rerun_exit is not None
                                    else run), \
                  mock.patch.object(parity_main.subprocess, "run", fake_run), \
-                 mock.patch.dict(parity_main.os.environ, environment, clear=True), \
+                 patched_environment(environment, clear=True), \
                  mock.patch.object(parity_main.sys, "argv", ["parity_main.py", command] + [since] * (command != "history")), \
                  mock.patch("builtins.print", lambda *lines, **kwargs: reported.extend(map(str, lines))):
                 code = parity_main.main()

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools/ci"))
@@ -188,7 +189,7 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
             self.assertIn("::error::horizon-world lib.rs (timed): a::slow took 7.50s", output)
             self.assertIn("3 tests timed, 7.5 test-seconds in total; slowest: a::slow 7.50s", output)
             self.assertNotIn("no timed record", output)
-            with unittest.mock.patch.dict(os.environ, {"LOSE": "1"}):
+            with patched_environment({"LOSE": "1"}):
                 code, output = self.run_main("--jobs", "1", "--time-limits", "2,9", "--", str(cargo), "test")
             self.assertEqual(code, 1)
             self.assertIn("::error::horizon-world lib.rs (timed): 1 listed tests have no timed record in libtest's "
@@ -213,7 +214,7 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
                 ({"RETRY_SECONDS": "0.125", "RETRY_EXIT": "101"}, 1, "0.12s"),
                 ({"NO_RETRY_RECORD": "1"}, 1, "unavailable"),
             ]:
-                with self.subTest(env=env), unittest.mock.patch.dict(os.environ, env):
+                with self.subTest(env=env), patched_environment(env):
                     code, output = self.run_main("--jobs", "2", "--time-limits", "2,5", "--", str(cargo), "test")
                     self.assertEqual(code, expected, output)
                     self.assertIn("--exact a::slow --test-threads=1 --logfile", output)

@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import sys
 import unittest
-from unittest import mock
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,7 +25,7 @@ class UntrackedStatusTests(unittest.TestCase):
     def test_a_newly_generated_untracked_output_is_regenerated(self):
         # Hooks export repository/index/config variables; cwd alone does not isolate Git.
         git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-        with mock.patch.dict(os.environ, git_env, clear=True), tempfile.TemporaryDirectory(prefix='port-regen-') as folder:
+        with patched_environment(git_env, clear=True), tempfile.TemporaryDirectory(prefix='port-regen-') as folder:
             root = Path(folder)
             for args in (('init', '-q'), ('config', 'user.email', 'test@example.invalid'),
                          ('config', 'user.name', 'test')):
@@ -86,7 +86,7 @@ class InterpreterTests(unittest.TestCase):
 class StatusTests(unittest.TestCase):
     def test_a_new_declared_output_is_regenerated_and_committed(self):
         git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-        with mock.patch.dict(os.environ, git_env, clear=True), tempfile.TemporaryDirectory() as tmp:
+        with patched_environment(git_env, clear=True), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for args in (["init", "-q"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
                 regen.git(*args, cwd=root)

@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 from tools import lab, pr_ready
+from tests.environment import patched_environment
 
 PACKAGES = {"horizon-core": "crates/horizon-core", "horizon-client": "crates/horizon-client",
             "horizon-theme": "crates/horizon-theme", "xtask": "xtask"}
@@ -182,7 +183,7 @@ class PrReadyTests(unittest.TestCase):
                     env["RUSTC_WRAPPER"] = wrapper
                 steps = [pr_ready.Step(name, "printf 'ran\\n'")
                          for name in ("clippy", "registry clippy", "launcher clippy")]
-                with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()) as log:
+                with patched_environment(env, clear=True), contextlib.redirect_stderr(io.StringIO()) as log:
                     pr_ready.run_script(steps, "local", verbose=False)
                 self.assertEqual([(step.status, step.output.strip()) for step in steps], [("pass", "ran")] * 3)
                 expected = wrapper in (None, "", "other-wrapper")
@@ -190,7 +191,7 @@ class PrReadyTests(unittest.TestCase):
                 if expected:
                     self.assertLess(log.getvalue().index(pr_ready.CLIPPY_CACHE_HINT), log.getvalue().index("  clippy..."))
         step = pr_ready.Step("tests", "printf 'ran\\n'")
-        with mock.patch.dict(os.environ, {"RUSTC_WRAPPER": ""}), contextlib.redirect_stderr(io.StringIO()) as log:
+        with patched_environment({"RUSTC_WRAPPER": ""}), contextlib.redirect_stderr(io.StringIO()) as log:
             pr_ready.run_script([step], "local", verbose=False)
         self.assertNotIn(pr_ready.CLIPPY_CACHE_HINT, log.getvalue())
 
@@ -209,7 +210,7 @@ class PrReadyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(pr_ready, "ROOT", Path(directory) / "checkout/repo"), \
                 mock.patch.object(pr_ready, "git", side_effect=lambda *args: "a" * 40 if args[0] == "rev-parse" else ""), \
-                mock.patch.dict(os.environ):
+                patched_environment():
             os.environ.pop("HORIZON_TEST_RESOURCES", None)
             step = pr_ready.Step("content root tests", summary=pr_ready.tests_passed)
             step.output = "test result: ok. 3 passed; 0 failed; 0 ignored"
@@ -240,7 +241,7 @@ class PrReadyTests(unittest.TestCase):
             "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4} cargo test --manifest-path a/Cargo.toml --locked",
         )
         with mock.patch.object(pr_ready.process_tree, "popen") as popen, \
-                mock.patch.object(pr_ready, "finish"), mock.patch.dict(os.environ):
+                mock.patch.object(pr_ready, "finish"), patched_environment():
             os.environ.pop("CARGO_BUILD_JOBS", None)
             process = popen.return_value.__enter__.return_value
             process.stdout = []
@@ -435,7 +436,7 @@ class PrReadyTests(unittest.TestCase):
             (launcher / "src/main.rs").write_text(
                 'fn main() {}\n#[test]\nfn binary_fails() { panic!("launcher binary test ran"); }\n')
             with mock.patch.object(pr_ready, "ROOT", root), \
-                    mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(root / "target")}):
+                    patched_environment({"CARGO_TARGET_DIR": str(root / "target")}):
                 subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=launcher, check=True,
                                capture_output=True)
                 step = pr_ready.Step("launcher tests", "cargo test --locked --lib --bins")
@@ -459,7 +460,7 @@ class PrReadyTests(unittest.TestCase):
                 '        println!("{name}={}", std::env::var(name).unwrap_or_default());\n'
                 '    }\n    panic!("printed");\n}\n')
             with mock.patch.object(pr_ready, "ROOT", root), \
-                    mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(root / "target")}):
+                    patched_environment({"CARGO_TARGET_DIR": str(root / "target")}):
                 subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=launcher, check=True,
                                capture_output=True)
                 step = pr_ready.Step("launcher tests", "cargo test --locked --lib --bins")
@@ -528,7 +529,7 @@ class PrReadyTests(unittest.TestCase):
                            (os.path.abspath(os.sep + "pr-ready John Doe"), public),
                            (os.path.abspath(os.sep + "pr-ready-Кирилл"), public)):
             with self.subTest(temp=temp), mock.patch.object(pr_ready.tempfile, "gettempdir", return_value=temp), \
-                    mock.patch.dict(os.environ, {"ProgramData": public}):
+                    patched_environment({"ProgramData": public}):
                 self.assertEqual(pr_ready.launcher_test_base(), base or temp)
 
     def launcher_step_arguments(self, command, uname, metal, cargo=FAKE_CARGO, fakes=None):
@@ -1094,7 +1095,7 @@ class PrReadyTests(unittest.TestCase):
             step = pr_ready.Step("tests: horizon-core", "cargo test --timings --locked")
             step.timings, step.timings_slug = True, "tests-horizon-core"
             env = {"PATH": str(fake_bin) + os.pathsep + os.environ["PATH"], "CARGO_TARGET_DIR": str(target)}
-            with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            with patched_environment(env), contextlib.redirect_stderr(io.StringIO()):
                 pr_ready.run_script([step], "local", verbose=False)
             self.assertEqual(step.status, "pass")
             self.assertEqual(step.timings_lines[0], "units=2 wall=9.0s summed=10.0s")
@@ -1133,7 +1134,7 @@ class PrReadyTests(unittest.TestCase):
                                            'cargo test --timings --locked || status=$?\nexit "$status"')
             step.timings, step.timings_slug = True, "clippy"
             env = {"PATH": str(fake_bin) + os.pathsep + os.environ["PATH"], "CARGO_TARGET_DIR": str(target)}
-            with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(io.StringIO()):
+            with patched_environment(env), contextlib.redirect_stderr(io.StringIO()):
                 pr_ready.run_script([step], "local", verbose=False)
             self.assertEqual(step.status, "pass")
             self.assertEqual(step.timings_lines[0], "units=2 wall=5.0s summed=8.0s")

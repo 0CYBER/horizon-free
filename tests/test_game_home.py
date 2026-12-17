@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from tools import lab
+from tests.environment import patched_environment
 
 TOOLS = Path(lab.ROOT) / "tools"
 
@@ -66,7 +67,7 @@ def sets_audio_by_hand(tree):
 
 class GameEnvTests(unittest.TestCase):
     def test_gives_every_game_scratch_folders(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
+        with patched_environment({}, clear=False):
             for key in ("HORIZON_HOME", "HORIZON_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
                 os.environ.pop(key, None)
             first, second = lab.game_env(), lab.game_env()
@@ -77,7 +78,7 @@ class GameEnvTests(unittest.TestCase):
             self.assertNotEqual(first[key], second[key], key)
 
     def test_gives_spawned_threads_a_16_mib_minimum_stack_unless_the_caller_set_one(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
+        with patched_environment({}, clear=False):
             os.environ.pop("RUST_MIN_STACK", None)
             self.assertEqual(lab.game_env()["RUST_MIN_STACK"], "16777216")
             self.assertEqual(lab.game_env({"RUST_MIN_STACK": "33554432"})["RUST_MIN_STACK"], "33554432")

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools.ci import nightly_set as ns
+from tests.environment import patched_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = "2026-10-28T12:00:00+00:00"
@@ -48,7 +49,7 @@ class CommandTests(unittest.TestCase):
         answers = []
         env = {"GITHUB_REPOSITORY": "horizon-rust/horizon", "ISSUE": "1", "AUTHOR": author,
                "AUTHOR_ID": str(IDS.get(author.lower(), 9999)), "BODY": body, "COMMENT_URL": "", "GH_TOKEN": "token"}
-        with mock.patch.dict(os.environ, env), \
+        with patched_environment(env), \
                 mock.patch.object(ns, "load_state", return_value=({"prs": [], "blocked": []}, "", None)), \
                 mock.patch.object(ns, "lookup", return_value=lookup()), \
                 mock.patch.object(ns, "answer", lambda repo, issue, text: answers.append(text)):

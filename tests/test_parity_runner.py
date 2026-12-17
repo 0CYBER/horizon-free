@@ -18,6 +18,7 @@ from unittest import mock
 
 from tools import fast_bins, parity, parity_shard
 from tools.parity_shim import UNKEYED as UNKEYED_VARIABLES  # the JVM's and javac's own variables, never keyed
+from tests.environment import patched_environment
 
 
 def untimed(line):
@@ -282,7 +283,7 @@ class ParityRunnerTests(unittest.TestCase):
                 mock.patch.object(parity, "sccache_stats", return_value=None), \
                 mock.patch.object(parity, "PREBUILD_LIMIT", {"main": 1}), \
                 mock.patch.object(parity.compile_lock, "active", return_value=False), \
-                mock.patch.dict(os.environ, {"HORIZON_COMPILE_LOCK_ROLE": "main"}), \
+                patched_environment({"HORIZON_COMPILE_LOCK_ROLE": "main"}), \
                 mock.patch("builtins.print") as printed:
             started = time.monotonic()
             with self.assertRaises(SystemExit) as stopped:
@@ -312,7 +313,7 @@ class ParityRunnerTests(unittest.TestCase):
                 mock.patch.object(parity, "sccache_stats", return_value=None), \
                 mock.patch.object(parity, "PREBUILD_LIMIT", {"main": 2}), \
                 mock.patch.object(parity.compile_lock, "active", return_value=False), \
-                mock.patch.dict(os.environ, {"HORIZON_COMPILE_LOCK_ROLE": "main"}), \
+                patched_environment({"HORIZON_COMPILE_LOCK_ROLE": "main"}), \
                 mock.patch("builtins.print") as printed:
             started = time.monotonic()
             with self.assertRaises(SystemExit):
@@ -542,7 +543,7 @@ class ParityRunnerTests(unittest.TestCase):
                 mock.patch.object(parity.compile_lock, "Turn", Turn),
                 mock.patch.object(parity.PrebuildTimings, "finish", autospec=True,
                                   side_effect=lambda timings: (events.append(("finish",)), finish(timings))),
-                mock.patch.dict(os.environ, environment),
+                patched_environment(environment),
                 mock.patch("builtins.print", side_effect=lambda line, **_: events.append(("print", line))),
                 *patches,
             ]:
@@ -839,7 +840,7 @@ class ParityRunnerTests(unittest.TestCase):
     def test_the_timing_reports_are_held_to_their_cap_largest_first(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(parity, "STATE_DIR", Path(temp, "state")), \
                 mock.patch.object(parity, "PREBUILD_TIMINGS_CAP", 150), \
-                mock.patch.dict(os.environ, {"PARITY_RUN_ID": "7-1", "GITHUB_OUTPUT": str(Path(temp, "output"))}):
+                patched_environment({"PARITY_RUN_ID": "7-1", "GITHUB_OUTPUT": str(Path(temp, "output"))}):
             timings = self.collection(temp, ["a" * 20], {"cargo-01.html": 40, "cargo-02.html": 60, "cargo-03.html": 20,
                                                          "cargo-04.html": 50})
             timings.finish()
@@ -917,7 +918,7 @@ class ParityRunnerTests(unittest.TestCase):
         for case, (stray, failure) in failures.items():
             with self.subTest(case), tempfile.TemporaryDirectory() as temp, \
                     mock.patch.object(parity, "STATE_DIR", Path(temp, "state")), \
-                    mock.patch.dict(os.environ, {"PARITY_RUN_ID": "7-1", "GITHUB_OUTPUT": str(Path(temp, "output"))}), \
+                    patched_environment({"PARITY_RUN_ID": "7-1", "GITHUB_OUTPUT": str(Path(temp, "output"))}), \
                     mock.patch("builtins.print") as printed:
                 timings = self.collection(temp, ["cargo 1/1: dev one"], {"cargo-01.html": 40, **stray})
                 with failure:
@@ -1295,14 +1296,14 @@ class RustScopeTests(unittest.TestCase):
 class ShardTests(unittest.TestCase):
     def test_invalid_shards_are_rejected(self):
         for spec in ("0/8", "9/8", "1/0", "1/-8"):
-            with self.subTest(spec=spec), mock.patch.dict(os.environ, {"PARITY_SHARD": spec}):
+            with self.subTest(spec=spec), patched_environment({"PARITY_SHARD": spec}):
                 with self.assertRaisesRegex(ValueError, "PARITY_SHARD"):
                     parity_shard.shard(list(range(8)))
                 with self.assertRaisesRegex(ValueError, "PARITY_SHARD"):
                     parity_shard.label()
 
     def test_valid_shard_selects_every_nth_case(self):
-        with mock.patch.dict(os.environ, {"PARITY_SHARD": "2/3"}):
+        with patched_environment({"PARITY_SHARD": "2/3"}):
             self.assertEqual(parity_shard.shard(list(range(7))), [1, 4])
             self.assertEqual(parity_shard.label(), "2-3")
 
@@ -1338,7 +1339,7 @@ class ShimDecisionSummaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "decisions.jsonl"
             path.write_text(text)
-            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), mock.patch("builtins.print") as said:
+            with patched_environment({"GITHUB_STEP_SUMMARY": ""}), mock.patch("builtins.print") as said:
                 parity.report_decisions(path)
         return "\n".join(str(call.args[0]) if call.args else "" for call in said.call_args_list)
 
@@ -1596,7 +1597,7 @@ class OracleReuseTests(unittest.TestCase):
         (build / "inputs.txt").write_text("cases")
         plain = self.own_folder(build, [build / "inputs.txt"])
         (plain / "server.txt").write_text("cases")
-        with mock.patch.dict(os.environ, {"JAVA_TOOL_OPTIONS": "-Dhorizon.prepare.reuse=true"}):
+        with patched_environment({"JAVA_TOOL_OPTIONS": "-Dhorizon.prepare.reuse=true"}):
             reusing = self.own_folder(build, [build / "inputs.txt"])
         self.assertNotEqual(reusing, plain)
         self.assertEqual(sorted(path.name for path in reusing.iterdir()), ["inputs.txt"])
@@ -2203,7 +2204,7 @@ class OracleReuseTests(unittest.TestCase):
 
     def test_a_real_path_that_holds_the_shim_skips_it(self):
         from tools import parity_shim
-        with mock.patch.dict(os.environ, PARITY_SHIM_REAL_PATH=f"{self.shim}:{self.bin}"):
+        with patched_environment(PARITY_SHIM_REAL_PATH=f"{self.shim}:{self.bin}"):
             self.assertEqual(Path(parity_shim.real("java")), self.bin / "java")
 
 
@@ -2360,7 +2361,7 @@ class OracleCacheCreationTests(unittest.TestCase):
                     mock.patch.object(parity_shim, "real", return_value="/real/java"), \
                     mock.patch.object(parity_shim, "enter"), \
                     mock.patch.object(sys, "argv", ["java", "-cp", "x", "A"]), \
-                    mock.patch.dict(os.environ, {"PARITY_JAVA_CACHE": "", "PARITY_SHIM_DECISIONS": str(decisions),
+                    patched_environment({"PARITY_JAVA_CACHE": "", "PARITY_SHIM_DECISIONS": str(decisions),
                                                  "PARITY_SHIM_HARNESS": "food"}), \
                     mock.patch.object(parity_shim.os, "execv", side_effect=SystemExit(0)) as execv, \
                     mock.patch("builtins.print") as said, self.assertRaises(SystemExit):
@@ -2487,7 +2488,7 @@ class KnownFlakyTests(unittest.TestCase):
     def test_only_hosted_runs_keep_the_first_log_of_an_ordinary_retry(self):
         for keep, logs in (("1", ["food.first-run.log"]), ("", ["food.log"])):
             with self.subTest(keep=keep), tempfile.TemporaryDirectory() as tmp, \
-                    mock.patch.dict(os.environ, {"PARITY_KEEP_FIRST_LOGS": keep}), \
+                    patched_environment({"PARITY_KEEP_FIRST_LOGS": keep}), \
                     mock.patch.multiple(parity, STATE_DIR=Path(tmp), SHARED=Path(tmp)), \
                     mock.patch.object(parity, "save_state"), mock.patch.object(parity, "time") as clock, \
                     mock.patch("builtins.print"):
@@ -2508,7 +2509,7 @@ class KnownFlakyTests(unittest.TestCase):
     def test_retries_reach_the_job_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary.md"
-            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+            with patched_environment({"GITHUB_STEP_SUMMARY": str(summary)}), \
                     mock.patch("builtins.print"):
                 parity.report_retries(
                     {"dedicated_server": {"status": "fail", "retried": "known flaky", "retry_status": "pass"},
@@ -2551,11 +2552,11 @@ class SoloTests(unittest.TestCase):
 
     def test_only_small_machines_and_listed_harnesses(self):
         config = {"solo": {"remote_fireworks": "two game windows"}}
-        with mock.patch.dict(os.environ, {"PARITY_SOLO": "1"}):
+        with patched_environment({"PARITY_SOLO": "1"}):
             self.assertEqual(parity.solo_harnesses(config), {"remote_fireworks"})
-        with mock.patch.dict(os.environ, {"PARITY_SOLO": "0"}):
+        with patched_environment({"PARITY_SOLO": "0"}):
             self.assertEqual(parity.solo_harnesses(config), set())
-        with mock.patch.dict(os.environ, {"PARITY_SOLO": ""}), mock.patch.object(parity, "SOLO_CPUS", 10 ** 6):
+        with patched_environment({"PARITY_SOLO": ""}), mock.patch.object(parity, "SOLO_CPUS", 10 ** 6):
             self.assertEqual(parity.solo_harnesses(config), {"remote_fireworks"})
         solo = parity.host_config().get("solo", {})
         self.assertTrue(solo and set(solo) <= {parity.base_name(name) for name in parity.harnesses()})

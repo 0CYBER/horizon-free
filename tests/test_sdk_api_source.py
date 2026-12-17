@@ -1,4 +1,3 @@
-import os
 import tempfile
 import tomllib
 import unittest
@@ -7,6 +6,7 @@ from unittest.mock import patch
 
 from tools import sdk_api_source as api_source
 from tools.sdk_api_source import Crate, Refusal
+from tests.environment import patched_environment
 
 
 def package(name, directory=None, kinds=("lib",), dependencies=(), source=None):
@@ -223,7 +223,7 @@ class CollectTests(unittest.TestCase):
 
     def collect(self, *builds):
         with (patch.object(api_source, "build_messages", side_effect=list(builds)),
-              patch.dict(os.environ, {"CARGO_TARGET_DIR": str(self.root / "target")})):
+              patched_environment({"CARGO_TARGET_DIR": str(self.root / "target")})):
             return api_source.collect(self.crates, {"api": {}}, self.root)
 
     def refusal(self, *builds):
