@@ -113,6 +113,11 @@ impl Commands for Game<'_> {
         self.native_feedback_broadcast(line.try_into_engine(&())?);
         Ok(())
     }
+    fn failure(&mut self, line: Text) -> Result<(), mod_api::text::TextFormError> {
+        mod_api::__private::check_access("failure", mod_api::__private::LoadAccess::WorldOnly);
+        self.native_failure(line.try_into_engine(&())?);
+        Ok(())
+    }
     fn detach_reply(&mut self) -> Option<mod_api::CommandReplyHandle> {
         mod_api::__private::check_access("detach_reply", mod_api::__private::LoadAccess::WorldOnly);
         self.native_detach_reply()

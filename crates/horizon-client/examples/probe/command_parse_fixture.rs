@@ -36,6 +36,7 @@ fn parser_id(ty: &ArgType) -> String {
     match ty {
         ArgType::Bool => "brigadier:bool".into(),
         ArgType::Integer { .. } => "brigadier:integer".into(),
+        ArgType::Long { .. } => "brigadier:long".into(),
         ArgType::Float { .. } => "brigadier:float".into(),
         ArgType::Double { .. } => "brigadier:double".into(),
         ArgType::Word | ArgType::Str | ArgType::Greedy => "brigadier:string".into(),
@@ -46,6 +47,8 @@ fn parser_id(ty: &ArgType) -> String {
             | CustomArgumentKind::Greedy
             | CustomArgumentKind::Token
             | CustomArgumentKind::Quotable => "brigadier:string".into(),
+            CustomArgumentKind::Integer { .. } => "brigadier:integer".into(),
+            CustomArgumentKind::Long { .. } => "brigadier:long".into(),
             CustomArgumentKind::Id => "minecraft:resource_location".into(),
         },
         ArgType::Entity { .. } => "minecraft:entity".into(),
@@ -230,7 +233,17 @@ pub fn main() -> horizon_client::Result<()> {
     reg.loot_tables = reg.ids("minecraft:loot_table").to_vec();
     reg.predicates = reg.ids("minecraft:predicate").to_vec();
     reg.item_modifiers = reg.ids("minecraft:item_modifier").to_vec();
-    let dispatcher = vanilla::release_dispatcher();
+    let mut dispatcher = vanilla::release_dispatcher().clone();
+    let root = dispatcher.literal(0, "boundedlong");
+    let value = dispatcher.argument(
+        root,
+        "value",
+        ArgType::Long {
+            min: 0,
+            max: 5_000_000_000,
+        },
+    );
+    dispatcher.executes(value, "boundedlong");
     let mut out = String::new();
     for input in fs::read_to_string(&args[3])?.lines() {
         let parse = dispatcher.parse(input, &reg);

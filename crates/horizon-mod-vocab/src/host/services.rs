@@ -257,6 +257,19 @@ pub trait Commands {
         )
     }
     /// Side: server.
+    /// A command's failure line (`CommandSourceStack.sendFailure`), formatted in red and routed
+    /// to its originating source using vanilla's silence and block/cart track-output rules,
+    /// independent of `send_command_feedback`. Unlike returning `Err` from a command executor,
+    /// the executor keeps control of its return value (for example `Ok(0)`).
+    /// Refuses text deeper than 512 component nodes before applying any changes.
+    fn failure(&mut self, line: Text) -> Result<(), TextFormError> {
+        crate::world::phase::unprovided(
+            "Commands::failure",
+            "failure",
+            crate::world::phase::LoadAccess::WorldOnly,
+        )
+    }
+    /// Side: server.
     /// Runs `line` (no slash) as the server's console does: permission
     /// level 4, from the overworld's spawn, with no output. A teleport to
     /// another level (`execute in minecraft:the_nether run tp Alex 0 70 0`)

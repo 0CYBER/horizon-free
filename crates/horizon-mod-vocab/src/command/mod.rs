@@ -67,6 +67,8 @@ pub enum CommandArgumentValue {
     String(String),
     /// A signed `integer` argument.
     Integer(i32),
+    /// A signed 64-bit `long` argument.
+    Long(i64),
     /// A finite double-precision `number` argument.
     Number(f64),
     /// A `boolean` argument.

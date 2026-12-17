@@ -5,7 +5,7 @@
 
 use super::permission_gate::{self, NodeGate};
 use super::{
-    CommandArguments, Game, command_arguments, command_tree_accepting, register_dispatcher,
+    BaseTree, CommandArguments, Game, command_arguments, command_tree_for, register_dispatcher,
 };
 use serde_json::Value;
 use std::{
@@ -197,9 +197,15 @@ impl Game<'_> {
         for p in gate_problems {
             log::warn!("Horizon: a native mod's command was left out: {p}");
         }
-        let (tree, levels, problems, rejected) = command_tree_accepting(
+        let provenance_on = self.provenance_on();
+        let reserved = |name: &str| name == "antidupe" && provenance_on;
+        let (tree, levels, problems, rejected) = command_tree_for(
             &usages,
-            |name| !taken.contains_key(name) && is_vanilla(name),
+            BaseTree::Merged {
+                dispatcher: &vanilla,
+                taken: &taken,
+                reserved: &reserved,
+            },
             &arguments,
         );
         for p in problems {

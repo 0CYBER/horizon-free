@@ -187,16 +187,14 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: i32::MAX,
             },
         },
-        // No long type of its own: a double over the same bounds reads
-        // the same digits.
         "brigadier:long" => match p {
-            ArgumentProperties::Long { min, max } => ArgType::Double {
-                min: min.map_or(f64::MIN, |v| v as f64),
-                max: max.map_or(f64::MAX, |v| v as f64),
+            ArgumentProperties::Long { min, max } => ArgType::Long {
+                min: min.unwrap_or(i64::MIN),
+                max: max.unwrap_or(i64::MAX),
             },
-            _ => ArgType::Double {
-                min: f64::MIN,
-                max: f64::MAX,
+            _ => ArgType::Long {
+                min: i64::MIN,
+                max: i64::MAX,
             },
         },
         "brigadier:float" => match p {
@@ -687,5 +685,41 @@ mod tests {
             assert_eq!(r.remaining(), 0, "{name}");
             let _ = argument_type(id as i32, &w.data);
         }
+    }
+
+    #[test]
+    fn a_servers_long_argument_is_a_long_on_the_client() {
+        let mut props = Writer::new();
+        props.u8(3);
+        props.i64(-5);
+        props.i64(9_000_000_000);
+        let packet = Commands {
+            nodes: vec![
+                CommandNode {
+                    kind: 0,
+                    executable: false,
+                    restricted: false,
+                    children: vec![1],
+                    redirect: None,
+                    name: String::new(),
+                    parser: None,
+                    suggestions: None,
+                },
+                literal("big", vec![2], false),
+                argument("n", "brigadier:long", props.data, true),
+            ],
+            root: 0,
+        };
+        let d = from_packet(&packet, &Dispatcher::new());
+        let reg = crate::Registries::default();
+        let parsed = d.parse("big 9000000000", &reg);
+        let (ctx, _) = parsed.executable().unwrap();
+        assert_eq!(ctx.get("n"), Some(&crate::Arg::Long(9_000_000_000)));
+        assert!(
+            d.parse("big 1.5", &reg).executable().is_err(),
+            "brigadier:long must not accept fractional numbers"
+        );
+        assert!(d.parse("big 9000000001", &reg).executable().is_err());
+        assert!(d.parse("big -6", &reg).executable().is_err());
     }
 }

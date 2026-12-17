@@ -12,12 +12,14 @@ use std::{
 };
 
 /// The argument kinds a native usage may name, each with a [`parser`]; `resource:<registry>`,
-/// `resource_or_tag:<registry>` and `mod_id` come on top.
-pub(super) const KINDS: [&str; 22] = [
+/// `resource_or_tag:<registry>`, bounded `integer(min,max)` / `long(min,max)` and `mod_id` come
+/// on top.
+pub(super) const KINDS: [&str; 23] = [
     "word",
     "string",
     "text",
     "integer",
+    "long",
     "number",
     "boolean",
     "player",
@@ -158,6 +160,107 @@ pub(super) fn command_word(word: &str, first: bool) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
 }
 
+/// Serialize optional `i32` bounds into Brigadier report properties, omitting bounds at the
+/// type's extremes (`i32::MIN` / `i32::MAX`) as `IntegerArgumentInfo.serializeToNetwork` does.
+pub(super) fn int_bounds_json(min: Option<i32>, max: Option<i32>) -> Result<Value, String> {
+    let lo = min.unwrap_or(i32::MIN);
+    let hi = max.unwrap_or(i32::MAX);
+    if lo > hi {
+        return Err(format!("minimum {lo} exceeds maximum {hi}"));
+    }
+    let mut map = serde_json::Map::new();
+    if lo != i32::MIN {
+        map.insert("min".into(), lo.into());
+    }
+    if hi != i32::MAX {
+        map.insert("max".into(), hi.into());
+    }
+    Ok(if map.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(map)
+    })
+}
+
+/// Serialize optional `i64` bounds into Brigadier report properties, omitting bounds at the
+/// type's extremes (`i64::MIN` / `i64::MAX`) as `LongArgumentInfo.serializeToNetwork` does.
+pub(super) fn long_bounds_json(min: Option<i64>, max: Option<i64>) -> Result<Value, String> {
+    let lo = min.unwrap_or(i64::MIN);
+    let hi = max.unwrap_or(i64::MAX);
+    if lo > hi {
+        return Err(format!("minimum {lo} exceeds maximum {hi}"));
+    }
+    let mut map = serde_json::Map::new();
+    if lo != i64::MIN {
+        map.insert("min".into(), lo.into());
+    }
+    if hi != i64::MAX {
+        map.insert("max".into(), hi.into());
+    }
+    Ok(if map.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(map)
+    })
+}
+
+/// Parse a bounded numeric kind (`integer(min,max)` or `long(min,max)`), where either bound may
+/// be left empty (e.g. `integer(0,)`). Returns `None` when `kind` is not a bounded numeric form.
+pub(super) fn bounded_parser(kind: &str) -> Option<Result<(&'static str, Value), String>> {
+    let (parser, is_long, rest) = if let Some(rest) = kind.strip_prefix("integer(") {
+        ("brigadier:integer", false, rest)
+    } else {
+        let rest = kind.strip_prefix("long(")?;
+        ("brigadier:long", true, rest)
+    };
+    let Some(inner) = rest.strip_suffix(')') else {
+        return Some(Err(format!("malformed bounds in `{kind}`")));
+    };
+    let Some((lo_str, hi_str)) = inner.split_once(',') else {
+        return Some(Err(format!(
+            "bounds in `{kind}` must be `(min,max)` with a comma"
+        )));
+    };
+    let properties = if is_long {
+        let min = if lo_str.is_empty() {
+            None
+        } else {
+            match lo_str.parse::<i64>() {
+                Ok(v) => Some(v),
+                Err(_) => return Some(Err(format!("invalid long lower bound in `{kind}`"))),
+            }
+        };
+        let max = if hi_str.is_empty() {
+            None
+        } else {
+            match hi_str.parse::<i64>() {
+                Ok(v) => Some(v),
+                Err(_) => return Some(Err(format!("invalid long upper bound in `{kind}`"))),
+            }
+        };
+        long_bounds_json(min, max).map_err(|e| format!("invalid bounds in `{kind}`: {e}"))
+    } else {
+        let min = if lo_str.is_empty() {
+            None
+        } else {
+            match lo_str.parse::<i32>() {
+                Ok(v) => Some(v),
+                Err(_) => return Some(Err(format!("invalid integer lower bound in `{kind}`"))),
+            }
+        };
+        let max = if hi_str.is_empty() {
+            None
+        } else {
+            match hi_str.parse::<i32>() {
+                Ok(v) => Some(v),
+                Err(_) => return Some(Err(format!("invalid integer upper bound in `{kind}`"))),
+            }
+        };
+        int_bounds_json(min, max).map_err(|e| format!("invalid bounds in `{kind}`: {e}"))
+    };
+    Some(properties.map(|props| (parser, props)))
+}
+
 /// The brigadier parser of a built-in argument kind, its properties and its dispatcher type.
 /// `EntityArgument.entity` / `entities` / `player` / `players` share the vanilla parser.
 pub(super) fn parser(kind: &str) -> Option<(&'static str, Value, ArgType)> {
@@ -175,6 +278,14 @@ pub(super) fn parser(kind: &str) -> Option<(&'static str, Value, ArgType)> {
             ArgType::Integer {
                 min: i32::MIN,
                 max: i32::MAX,
+            },
+        ),
+        "long" => (
+            "brigadier:long",
+            Value::Null,
+            ArgType::Long {
+                min: i64::MIN,
+                max: i64::MAX,
             },
         ),
         "number" => (
@@ -369,7 +480,21 @@ pub(super) fn argument_type(node: &Value, arguments: &CommandArguments) -> ArgTy
         let suggest = argument.clone();
         let kind_id = id.to_owned();
         // Use the validated tree property rather than calling mod code again.
-        let kind = if node["parser"] == "minecraft:resource_location" {
+        let kind = if node["parser"] == "brigadier:integer" {
+            let min = node["properties"]["min"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(i32::MIN);
+            let max = node["properties"]["max"]
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(i32::MAX);
+            horizon_client::command::CustomArgumentKind::Integer { min, max }
+        } else if node["parser"] == "brigadier:long" {
+            let min = node["properties"]["min"].as_i64().unwrap_or(i64::MIN);
+            let max = node["properties"]["max"].as_i64().unwrap_or(i64::MAX);
+            horizon_client::command::CustomArgumentKind::Long { min, max }
+        } else if node["parser"] == "minecraft:resource_location" {
             horizon_client::command::CustomArgumentKind::Id
         } else if node["properties"]["type"] == "greedy" {
             horizon_client::command::CustomArgumentKind::Greedy
@@ -467,6 +592,22 @@ pub(super) fn argument_type(node: &Value, arguments: &CommandArguments) -> ArgTy
                     .collect()
             },
         ));
+    }
+    if node["parser"] == "brigadier:integer" {
+        let min = node["properties"]["min"]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(i32::MIN);
+        let max = node["properties"]["max"]
+            .as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(i32::MAX);
+        return ArgType::Integer { min, max };
+    }
+    if node["parser"] == "brigadier:long" {
+        let min = node["properties"]["min"].as_i64().unwrap_or(i64::MIN);
+        let max = node["properties"]["max"].as_i64().unwrap_or(i64::MAX);
+        return ArgType::Long { min, max };
     }
     if node["parser"] == "minecraft:vec3" && node[UNCENTERED] == true {
         return ArgType::Vec3 { center: false };

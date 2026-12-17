@@ -16,6 +16,8 @@ pub struct FakeCommands {
     pub feedback: Vec<Text>,
     /// Whether each feedback line was sent with admin broadcast, parallel to `feedback`.
     pub feedback_broadcast: Vec<bool>,
+    /// Each failure line given, in order.
+    pub failure: Vec<Text>,
 }
 
 impl FakeCommands {
@@ -47,6 +49,11 @@ impl Commands for FakeCommands {
         line.validate_depth()?;
         self.feedback.push(line);
         self.feedback_broadcast.push(true);
+        Ok(())
+    }
+    fn failure(&mut self, line: Text) -> Result<(), crate::text::TextFormError> {
+        line.validate_depth()?;
+        self.failure.push(line);
         Ok(())
     }
 }

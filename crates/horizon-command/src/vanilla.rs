@@ -665,6 +665,12 @@ pub(crate) fn session_tree(
     }
     tree
 }
+/// Whether `name` is one of Horizon's own session tool commands (`/modprofile`, `/pregen`),
+/// which mod usages never merge into.
+pub fn is_session_tool(name: &str) -> bool {
+    matches!(name, "modprofile" | "pregen")
+}
+
 /// Whether this process is a dedicated server, whose tree has the dedicated
 /// commands (`/op`, `/ban`, `/whitelist`...). Single player's server thread
 /// and a LAN world are integrated servers: vanilla registers none of them.

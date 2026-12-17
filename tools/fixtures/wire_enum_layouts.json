@@ -151,14 +151,6 @@
       "canonical_path": "crate::world::types::ClipFluid"
     },
     {
-      "name": "CommandArgumentKind",
-      "path": "crate::command::command_argument::CommandArgumentKind",
-      "hash": "6abd3a46aebd5ef5",
-      "canonical_path": "crate::command::command_argument::CommandArgumentKind",
-      "baseline_hash": "a5907557541253ff",
-      "contract_change": "Quotable takes ordinal 2 and #22691 appends Id at ordinal 3; Word (0) and Greedy (1) remain unchanged. Hash independently mixed from the four literal variant names using the original FNV layout algorithm."
-    },
-    {
       "name": "ConfigEntryKind",
       "path": "crate::content::config_files::ConfigEntryKind",
       "hash": "f41f6f46c3f24fc5",
@@ -904,6 +896,7 @@
   "retired_identities": [
     "crate::client::keyframe_animation::AnimationTarget",
     "crate::client::keyframe_animation::Interpolation",
+    "crate::command::command_argument::CommandArgumentKind",
     "crate::content::payloads::ConnectionPhase",
     "crate::content::payloads::PayloadDirection",
     "crate::content::payloads::PayloadPhase",

@@ -225,21 +225,19 @@ impl CommandTree {
             }
             gamerule["children"] = Value::Object(rules);
         }
-        if let (Some(children), Some(mods)) = (
-            root.get_mut("children").and_then(Value::as_object_mut),
-            extra.get("children").and_then(Value::as_object),
-        ) {
-            // A vanilla root of a mod's name is the mod's now, and so are vanilla's aliases of it
-            // (`tp` for `teleport`): the server's dispatcher drops both (`remove_roots`).
-            children.retain(|name, node| {
-                let alias_of = node
-                    .get("redirect")
-                    .and_then(|path| path.get(0))
-                    .and_then(Value::as_str);
-                !mods.contains_key(name) && !alias_of.is_some_and(|root| mods.contains_key(root))
+        // Step 1: drop vanilla roots belonging only to the other server kind (Commands.CommandSelection)
+        // before merging mod commands, so a mod registering e.g. `/stop` on an integrated server is
+        // treated as a mod command rather than merged into a dropped vanilla root.
+        if let Some(children) = root.get_mut("children").and_then(Value::as_object_mut) {
+            children.retain(|name, _| {
+                !(dedicated && INTEGRATED_ONLY.contains(&name.as_str())
+                    || !dedicated && DEDICATED_ONLY.contains(&name.as_str()))
             });
         }
-        for root in [&root, extra, &horizon] {
+        // Step 2: merge mod commands into the report tree (replacing vanilla's root and its
+        // aliases when a dedicated server mod took the root over via `replace_vanilla_commands`).
+        add_mod_commands(&mut root, extra);
+        for root in [&root, &horizon] {
             fill(
                 root,
                 0,
@@ -298,6 +296,81 @@ impl CommandTree {
     }
 }
 
+/// Merge mod commands from `extra` into the report tree `root`.
+///
+/// A mod root marked `"replace_vanilla": true` (from `replace_vanilla_commands`) removes vanilla's
+/// root and its aliases first, replacing them wholesale. Otherwise, a mod root whose name matches
+/// a vanilla root merges its children into vanilla's node while keeping vanilla's type,
+/// permissions, and suggestions.
+fn add_mod_commands(root: &mut Value, extra: &Value) {
+    let Some(mods) = extra.get("children").and_then(Value::as_object) else {
+        return;
+    };
+    if mods.is_empty() {
+        return;
+    }
+    if !root.is_object() {
+        *root = serde_json::json!({"type": "root", "children": {}});
+    }
+    if !root["children"].is_object() {
+        root["children"] = Value::Object(serde_json::Map::new());
+    }
+    let children = root["children"].as_object_mut().expect("children object");
+    // Drop vanilla roots (and their aliases) that a dedicated server mod replaced wholesale.
+    let replaced: Vec<&str> = mods
+        .iter()
+        .filter_map(|(name, node)| (node["replace_vanilla"] == true).then_some(name.as_str()))
+        .collect();
+    if !replaced.is_empty() {
+        children.retain(|name, node| {
+            let alias_of = node
+                .get("redirect")
+                .and_then(|path| path.get(0))
+                .and_then(Value::as_str);
+            !replaced.contains(&name.as_str())
+                && !alias_of.is_some_and(|target| replaced.contains(&target))
+        });
+    }
+    for (name, mod_node) in mods {
+        match children.get_mut(name) {
+            Some(vanilla_node) => merge_node(vanilla_node, mod_node),
+            None => {
+                children.insert(name.clone(), mod_node.clone());
+            }
+        }
+    }
+}
+
+/// Merge `source` (a mod node) into `target` (an existing vanilla node): `target` keeps its type,
+/// parser, properties, permissions, suggestions, and redirect; an executable mod node sets
+/// `executable` and `execution_level`; children are merged recursively.
+fn merge_node(target: &mut Value, source: &Value) {
+    if source["executable"] == true {
+        target["executable"] = true.into();
+        if let Some(level) = source.get("execution_level") {
+            target["execution_level"] = level.clone();
+        }
+    }
+    let Some(src_children) = source.get("children").and_then(Value::as_object) else {
+        return;
+    };
+    if src_children.is_empty() {
+        return;
+    }
+    if !target["children"].is_object() {
+        target["children"] = Value::Object(serde_json::Map::new());
+    }
+    let dst_children = target["children"].as_object_mut().expect("children object");
+    for (name, src_child) in src_children {
+        match dst_children.get_mut(name) {
+            Some(dst_child) => merge_node(dst_child, src_child),
+            None => {
+                dst_children.insert(name.clone(), src_child.clone());
+            }
+        }
+    }
+}
+
 /// Commands.fillUsableCommands over the report: the children the source may use.
 #[allow(clippy::too_many_arguments)]
 fn fill(
@@ -336,12 +409,6 @@ fn fill(
                 required_level(child)
             };
         if required > level {
-            continue;
-        }
-        if path.is_empty()
-            && (dedicated && INTEGRATED_ONLY.contains(&name.as_str())
-                || !dedicated && DEDICATED_ONLY.contains(&name.as_str()))
-        {
             continue;
         }
         path.push(name.clone());
@@ -519,11 +586,57 @@ mod tests {
         assert_eq!(properties("brigadier:string", &p), vec![2]);
     }
 
-    /// A mod's root of a vanilla name (`mod_api::Command::replace_vanilla`)
-    /// takes vanilla's place in the merged tree: the client gets one `stop`,
-    /// the mod's, and the vanilla roots the mods don't name stay.
+    /// A mod's root of a vanilla name merges its children into vanilla's node:
+    /// vanilla's existing subcommands stay (and come before the mod's), while
+    /// a mod root marked `replace_vanilla` replaces vanilla's root wholesale.
     #[test]
-    fn a_mods_root_replaces_vanillas_of_its_name() {
+    fn a_mods_root_merges_into_vanillas_of_its_name() {
+        let report: Value = serde_json::from_str(
+            r#"{"type":"root","children":{
+                "time":{"type":"literal","permissions":{"type":"require","permission":{"level":"gamemasters"}},"children":{
+                    "set":{"type":"literal","executable":true},
+                    "add":{"type":"literal","executable":true},
+                    "query":{"type":"literal","executable":true}}},
+                "stop":{"type":"literal","executable":true}}}"#,
+        )
+        .unwrap();
+        let mods: Value = serde_json::from_str(
+            r#"{"type":"root","children":{
+                "time":{"type":"literal","children":{
+                    "season":{"type":"literal","children":{
+                        "name":{"type":"argument","parser":"brigadier:string","properties":{"type":"word"},"executable":true,"execution_level":2}}}}},
+                "stop":{"type":"literal","children":{"now":{"type":"literal","executable":true}}}}}"#,
+        )
+        .unwrap();
+        let tree = CommandTree { root: report };
+        let builtin = Builtin::default();
+        // Dedicated server: `time` merges `season` after vanilla's `set`, `add`, `query`.
+        let packet = tree.packet_with(4, true, &builtin, &mods);
+        let times: Vec<_> = packet.nodes.iter().filter(|n| n.name == "time").collect();
+        assert_eq!(times.len(), 1, "one merged `time` root");
+        assert!(
+            times[0].restricted,
+            "vanilla's permission requirement stays"
+        );
+        let time_children: Vec<_> = times[0]
+            .children
+            .iter()
+            .map(|&i| packet.nodes[i as usize].name.as_str())
+            .collect();
+        assert_eq!(time_children, ["set", "add", "query", "season"]);
+        // Integrated server: vanilla's dedicated-only `stop` is dropped first, so the mod's
+        // `stop` is kept as its own non-executable root with child `now`.
+        let integrated = tree.packet_with(4, false, &builtin, &mods);
+        let stop = integrated.nodes.iter().find(|n| n.name == "stop").unwrap();
+        assert!(!stop.executable);
+        assert!(integrated.nodes.iter().any(|n| n.name == "now"));
+    }
+
+    /// A dedicated server mod's root with `replace_vanilla` (`replace_vanilla_commands`)
+    /// takes vanilla's place wholesale: the client gets one `stop`, the mod's, and
+    /// other vanilla roots stay.
+    #[test]
+    fn a_replaced_vanilla_root_replaces_vanillas_of_its_name() {
         let report: Value = serde_json::from_str(
             r#"{"type":"root","children":{
                 "me":{"type":"literal","children":{"action":{"type":"argument","parser":"minecraft:message","executable":true}}},
@@ -532,7 +645,7 @@ mod tests {
         .unwrap();
         let mods: Value = serde_json::from_str(
             r#"{"type":"root","children":{
-                "stop":{"type":"literal","children":{"now":{"type":"literal","executable":true}}}}}"#,
+                "stop":{"type":"literal","replace_vanilla":true,"children":{"now":{"type":"literal","executable":true}}}}}"#,
         )
         .unwrap();
         let tree = CommandTree { root: report };
@@ -568,7 +681,7 @@ mod tests {
         .unwrap();
         let mods: Value = serde_json::from_str(
             r#"{"type":"root","children":{
-                "teleport":{"type":"literal","children":{"far":{"type":"literal","executable":true}}}}}"#,
+                "teleport":{"type":"literal","replace_vanilla":true,"children":{"far":{"type":"literal","executable":true}}}}}"#,
         )
         .unwrap();
         let tree = CommandTree { root: report };

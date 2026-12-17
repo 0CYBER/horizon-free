@@ -1,7 +1,6 @@
 //! Argument types (Brigadier's and Minecraft's `ArgumentType`s): parsing with
 //! the vanilla error messages and completion suggestions.
 use super::{CmdResult, CommandError, Context, Reader, SuggestionsBuilder};
-use horizon_client_core::text::Text;
 use horizon_core::nbt::Tag;
 use std::{fmt, sync::Arc};
 
@@ -10,85 +9,9 @@ pub use horizon_client_core::registries::{
 };
 pub use horizon_core::game_mode::GameMode;
 
-/// How much of the command line a registered custom argument takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CustomArgumentKind {
-    /// One word, as Brigadier's `word` string: ASCII letters and digits, and `_ - . +`. It ends
-    /// at the first other character, a space included.
-    Word,
-    /// The rest of the line, spaces included.
-    Greedy,
-    /// One token: every character up to the next space or the end of the line, at least one.
-    Token,
-    /// One word or one quoted phrase (`"..."` / `'...'`), as Brigadier's `string()`
-    /// (`QUOTABLE_PHRASE`).
-    Quotable,
-    /// One vanilla identifier (`minecraft:resource_location`): lowercase ASCII letters and digits,
-    /// and `_ - . : /`, stopping at the first other character. The parser receives the original
-    /// spelling as written.
-    Id,
-}
-
-/// One completion a registered custom argument offers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CustomSuggestion {
-    /// The text that replaces the typed prefix, or the part of it `replace_start` sends the
-    /// replacement from.
-    pub text: String,
-    /// An optional explanation shown beside the completion.
-    pub tooltip: Option<String>,
-    /// The byte offset into the prefix where the replacement starts; `None` replaces the whole
-    /// prefix. A mod uses it to complete one token inside a greedy text argument.
-    pub replace_start: Option<usize>,
-}
-
-/// A mod's registered argument type, as the dispatcher parses and completes it.
-///
-/// The mod API object lives above this crate; the game adapts it into these closures so command
-/// parsing stays independent of the mod API.
-#[derive(Clone)]
-pub struct CustomArgument {
-    id: Arc<str>,
-    kind: CustomArgumentKind,
-    parse: Arc<dyn Fn(&str) -> Result<String, Text> + Send + Sync>,
-    suggest: Arc<dyn Fn(&Registries, &str) -> Vec<CustomSuggestion> + Send + Sync>,
-}
-
-impl fmt::Debug for CustomArgument {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("CustomArgument")
-            .field("id", &self.id)
-            .field("kind", &self.kind)
-            .finish()
-    }
-}
-
-impl CustomArgument {
-    /// A custom argument type `id` (such as `mymod:machine`) that reads a [`CustomArgumentKind`],
-    /// validates it with `parse` and completes it with `suggest`, which also sees the registries
-    /// the request is for (the sender and their permission).
-    pub fn new(
-        id: impl Into<Arc<str>>,
-        kind: CustomArgumentKind,
-        parse: impl Fn(&str) -> Result<String, Text> + Send + Sync + 'static,
-        suggest: impl Fn(&Registries, &str) -> Vec<CustomSuggestion> + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            kind,
-            parse: Arc::new(parse),
-            suggest: Arc::new(suggest),
-        }
-    }
-    /// The registered type's namespaced id.
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-    /// How much of the line the argument takes.
-    pub fn kind(&self) -> CustomArgumentKind {
-        self.kind
-    }
-}
+#[path = "custom_arg.rs"]
+mod custom_arg;
+pub use custom_arg::{CustomArgument, CustomArgumentKind, CustomSuggestion};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resource {
@@ -120,6 +43,10 @@ pub enum ArgType {
     Integer {
         min: i32,
         max: i32,
+    },
+    Long {
+        min: i64,
+        max: i64,
     },
     Float {
         min: f32,
@@ -516,6 +443,7 @@ pub struct ItemInput {
 pub enum Arg {
     Bool(bool),
     Int(i32),
+    Long(i64),
     Float(f32),
     Double(f64),
     Str(String),
@@ -1486,6 +1414,33 @@ fn time_unit(unit: &str) -> Option<i32> {
     }
 }
 
+fn check_bounds<T: PartialOrd + fmt::Display>(
+    value: T,
+    min: T,
+    max: T,
+    kind: &str,
+    start: usize,
+    reader: &mut Reader,
+) -> CmdResult<T> {
+    if value < min {
+        reader.cursor = start;
+        return Err(CommandError::tr_at(
+            &format!("argument.{kind}.low"),
+            &[&min, &value],
+            reader,
+        ));
+    }
+    if value > max {
+        reader.cursor = start;
+        return Err(CommandError::tr_at(
+            &format!("argument.{kind}.big"),
+            &[&max, &value],
+            reader,
+        ));
+    }
+    Ok(value)
+}
+
 impl ArgType {
     pub fn parse(&self, reader: &mut Reader, reg: &Registries) -> CmdResult<Arg> {
         let start = reader.cursor;
@@ -1493,23 +1448,11 @@ impl ArgType {
             ArgType::Bool => Arg::Bool(reader.read_boolean()?),
             ArgType::Integer { min, max } => {
                 let v = reader.read_int()?;
-                if v < *min {
-                    reader.cursor = start;
-                    return Err(CommandError::tr_at(
-                        "argument.integer.low",
-                        &[min, &v],
-                        reader,
-                    ));
-                }
-                if v > *max {
-                    reader.cursor = start;
-                    return Err(CommandError::tr_at(
-                        "argument.integer.big",
-                        &[max, &v],
-                        reader,
-                    ));
-                }
-                Arg::Int(v)
+                Arg::Int(check_bounds(v, *min, *max, "integer", start, reader)?)
+            }
+            ArgType::Long { min, max } => {
+                let v = reader.read_long()?;
+                Arg::Long(check_bounds(v, *min, *max, "long", start, reader)?)
             }
             ArgType::Float { min, max } => {
                 let v = reader.read_float()?;
@@ -2161,6 +2104,16 @@ impl ArgType {
                         token
                     }
                     CustomArgumentKind::Quotable => reader.read_string()?,
+                    CustomArgumentKind::Integer { min, max } => {
+                        let v = reader.read_int()?;
+                        check_bounds(v, min, max, "integer", start, reader)?;
+                        reader.string[start..reader.cursor].to_owned()
+                    }
+                    CustomArgumentKind::Long { min, max } => {
+                        let v = reader.read_long()?;
+                        check_bounds(v, min, max, "long", start, reader)?;
+                        reader.string[start..reader.cursor].to_owned()
+                    }
                     CustomArgumentKind::Id => {
                         read_identifier(reader)?;
                         reader.string[start..reader.cursor].to_owned()

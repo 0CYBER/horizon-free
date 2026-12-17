@@ -300,6 +300,16 @@ horizon_client::game::dragon::Dragon::hurt_part_from  cfg=  #22721
 horizon_client_render::gfx::MeshFacts<'_>::translucent  kind=field  #20493
 horizon_client::game::native_feature_types::DIMENSION_WARNED  #22398
 horizon_client::game::pick_entity::Game<'_>::entity_pick_result  #22774
+horizon_client::game::native_server::LEVELS  #22872
+horizon_client::game::native_server::command_tree  kind=fn  #22872
+horizon_client::game::native_server::command_tree_accepting  #22872
+horizon_client::game::native_server::finish  #22872
+horizon_client::game::native_server::register_dispatcher  #22872
+horizon_client::game::native_server::runs_at  #22872
+horizon_client::game::native_server::usage_nodes  #22872
+horizon_command::args::CustomArgument  #22872
+horizon_command::args::CustomArgumentKind  #22872
+horizon_command::args::CustomSuggestion  #22872
 horizon_client::game::recipe_book::CHECK_REFRESHES  #22539
 horizon_client::game::recipe_book::CheckAnswer::refreshes  kind=field  #22539
 horizon_client::game::dedicated::Game<'_>::online_player  #16619

@@ -117,6 +117,7 @@ fn client_arguments(
             Arg::Str(text) if matches!(ty.as_ref(), Some(ArgType::Nbt)) => nbt_value(text).ok()?,
             Arg::Str(value) => Value::String(value.clone()),
             Arg::Int(value) => Value::Integer(*value),
+            Arg::Long(value) => Value::Long(*value),
             Arg::Double(value) => Value::Number(*value),
             Arg::Bool(value) => Value::Boolean(*value),
             Arg::Entity(selector) => {

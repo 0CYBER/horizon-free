@@ -9,12 +9,14 @@ pub trait Hooks {
     /// on each `/reload` and data pack change, so a command you stop pushing is refused by the
     /// next functions loaded; and after a mod calls `host.commands().refresh_commands()`.
     /// Every player's chat box completes them as vanilla's, within their level. A
-    /// name vanilla has is left out, unless your mod took that root over on a dedicated server
-    /// (`replace_vanilla_commands`). Each executable usage keeps its own
-    /// permission level; a lower-level child only opens traversal through a
-    /// shared prefix, not execution of that prefix. An argument's kind is one
-    /// of `word`, `text`, `integer`, `number`, `boolean`, `player`, `item`,
-    /// `block_pos` and `vec3`, or a command argument type a mod registered
+    /// usage under a vanilla root merges its literal branches alongside vanilla's
+    /// subcommands (while keeping vanilla's node permissions and types), unless your
+    /// mod took that root over on a dedicated server (`replace_vanilla_commands`).
+    /// Each executable usage keeps its own permission level; a lower-level child only
+    /// opens traversal through a shared prefix, not execution of that prefix. An
+    /// argument's kind is one of `word`, `text`, `integer`, `integer(min,max)`,
+    /// `long`, `long(min,max)`, `number`, `boolean`, `player`, `item`, `block_pos`
+    /// and `vec3`, or a command argument type a mod registered
     /// (`Registrar::register_command_argument`), named by its namespaced id.
     #[notes = r#"## Command argument kinds beyond the basics
 

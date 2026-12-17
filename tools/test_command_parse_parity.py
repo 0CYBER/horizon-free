@@ -63,6 +63,7 @@ def main():
     tree = json.loads((build / 'tree.json').read_text())
     registries = json.loads((build / 'registries.json').read_text())
     corpus = corpus_module.corpus(tree, registries)
+    corpus.extend(['boundedlong 3000000000', 'boundedlong 5000000001', 'boundedlong 9223372036854775808'])
     (build / 'corpus.txt').write_text(''.join(line + '\n' for line in corpus), encoding='utf-8')
     run(['cargo', 'build', '--profile', 'fast', '-p', 'horizon-client-lib', '--example', 'client_probe'], 'compile-rust')
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=lab.ROOT, text=True))

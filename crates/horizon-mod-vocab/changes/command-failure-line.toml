@@ -1,0 +1,2 @@
+ids = ["method:Commands::failure"]
+why = "Additive: Commands::failure sends a red failure line through CommandSourceStack.sendFailure (respecting source silence and block/cart track-output rules, independent of send_command_feedback) without forcing the command executor to return Err, allowing commands to report a failure line and still return a chosen result such as Ok(0)."

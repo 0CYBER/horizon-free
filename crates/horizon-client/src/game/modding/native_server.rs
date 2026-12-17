@@ -9,10 +9,15 @@
 //! server thread's), never on a client's.
 #[path = "native_server/argument_kinds.rs"]
 mod argument_kinds;
+#[cfg(test)]
+#[path = "native_server/bounded_merged_tests.rs"]
+mod bounded_merged_tests;
 #[path = "native_server/client_commands.rs"]
 mod client_commands;
 #[path = "native_server/command_reply.rs"]
 mod command_reply;
+#[path = "native_server/command_tree.rs"]
+mod command_tree;
 #[path = "native_server/permission_gate.rs"]
 mod permission_gate;
 #[cfg(test)]
@@ -30,16 +35,23 @@ mod wasm_selector_tests;
 use super::api_values::{TryIntoApi, TryIntoEngine};
 use super::{Dim, Game, commands::execute, respawn_anchor::RespawnConfig};
 use crate::game::level_control_hooks::LevelControl;
+#[cfg(test)]
+use argument_kinds::parser;
 pub(super) use argument_kinds::{CommandArguments, command_arguments};
 use argument_kinds::{
-    TOKEN, UNCENTERED, argument_type, custom_value, dimension_value, nbt_value, parsed_type,
-    parser, positional_value, resource_or_tag_parser, resource_or_tag_value, resource_parser,
+    custom_value, dimension_value, nbt_value, parsed_type, positional_value, resource_or_tag_value,
 };
+#[cfg(test)]
+use command_tree::command_tree_accepting;
+use command_tree::{BaseTree, command_tree_for, runs_at, usage_nodes};
+pub(super) use command_tree::{command_tree, register_dispatcher};
 use mod_api::__private::game::*;
 pub(super) use registered_commands::{NativeCommandState, command_overrides};
 // Their old home, for mixin code that names them here.
+#[cfg(test)]
+use horizon_client::command::Dispatcher;
 use horizon_client::{
-    command::{Arg, ArgType, Context, Dispatcher},
+    command::{Arg, ArgType, Context},
     items::ItemStack,
     lan::{abilities::PlayerAbilities, data::component_nbt, guest::Guest},
     motion::PlayerMotion,
@@ -52,12 +64,16 @@ use mod_api::{
     ActionOutcome, ActionRefused, FakeEffect, GameMode, GlobalPos, Identifier, PlayerAction,
     PlayerActionSetup, PlayerFood, PlayerRef, PlayerRespawnConfig, ScopedActionResult,
 };
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
+#[cfg(test)]
+use std::collections::HashMap;
 use std::sync::{
     Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 /// A sidebar a server mod shows one player (`native_sidebar`): its title and
 /// up to 15 lines, top first, each a text on the left and, where the score's
@@ -76,327 +92,6 @@ pub(super) const SIDEBAR_OBJECTIVE: &str = "horizon native sidebar";
 /// The objective of a one-shot sidebar (`player_send_sidebar`), apart from the
 /// personal one so the two calls never remove or recreate each other's.
 pub(super) const SENT_SIDEBAR_OBJECTIVE: &str = "horizon native sent sidebar";
-
-/// The report's name of an operator level (`commands.json`'s
-/// `permissions`).
-const LEVELS: [&str; 5] = ["", "moderators", "gamemasters", "admins", "owners"];
-
-/// One parsed word of a usage: its key in the tree and its node, without
-/// children.
-fn usage_nodes(
-    usage: &str,
-    custom: &CommandArguments,
-) -> Result<Vec<(String, Value, bool)>, String> {
-    let mut out = Vec::new();
-    let mut optional_seen = false;
-    let mut greedy_seen = false;
-    for (index, word) in usage.split_whitespace().enumerate() {
-        if greedy_seen {
-            return Err(format!("`{usage}`: a text argument must be last"));
-        }
-        let (inner, optional) = if let Some(w) = word.strip_prefix('<') {
-            (w.strip_suffix('>'), false)
-        } else if let Some(w) = word.strip_prefix('[') {
-            (w.strip_suffix(']'), true)
-        } else {
-            if optional_seen {
-                return Err(format!("`{usage}`: `{word}` follows an optional argument"));
-            }
-            if !argument_kinds::command_word(word, index == 0) {
-                return Err(format!("`{usage}`: `{word}` is not a command word"));
-            }
-            out.push((word.to_owned(), json!({"type": "literal"}), false));
-            continue;
-        };
-        let Some((name, kind)) = inner.and_then(|w| w.split_once(':')) else {
-            return Err(format!("`{usage}`: `{word}` is not `<name:kind>`"));
-        };
-        if optional_seen && !optional {
-            return Err(format!("`{usage}`: `{word}` follows an optional argument"));
-        }
-        let resource = kind
-            .strip_prefix("resource:")
-            .map(|registry| resource_parser(registry).map_err(|e| format!("`{usage}`: {e}")))
-            .or_else(|| {
-                kind.strip_prefix("resource_or_tag:").map(|registry| {
-                    resource_or_tag_parser(registry).map_err(|e| format!("`{usage}`: {e}"))
-                })
-            })
-            .transpose()?;
-        let builtin =
-            resource.or_else(|| parser(kind).map(|(parser, properties, _)| (parser, properties)));
-        let mut token = false;
-        let (parser, properties, greedy, custom) = match builtin {
-            Some((parser, properties)) => (parser, properties, kind == "text", None),
-            None => {
-                // `token:<id>` reads the registered type `<id>` as one space-free token.
-                // A type registered under the full `token:...` id keeps it.
-                let (kind, as_token) = match kind.strip_prefix("token:") {
-                    Some(id) if !custom.contains_key(kind) => (id, true),
-                    _ => (kind, false),
-                };
-                let Some(argument) = custom.get(kind) else {
-                    return Err(format!("`{usage}`: unknown kind `{kind}`"));
-                };
-                let argument_kind =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| argument.kind()))
-                        .map_err(|_| format!("`{usage}`: argument type `{kind}` panicked"))?;
-                let (properties, greedy) = match argument_kind {
-                    // The wire says `word`: a client that does not know the type parses one
-                    // word, and the node's `token` marker (below) makes the server read a token.
-                    mod_api::CommandArgumentKind::Word => {
-                        token = as_token;
-                        (json!({"type": "word"}), false)
-                    }
-                    mod_api::CommandArgumentKind::Greedy if as_token => {
-                        return Err(format!(
-                            "`{usage}`: `token:{kind}` needs a Word type, `{kind}` takes the rest of the line"
-                        ));
-                    }
-                    mod_api::CommandArgumentKind::Greedy => (json!({"type": "greedy"}), true),
-                    mod_api::CommandArgumentKind::Quotable if as_token => {
-                        return Err(format!(
-                            "`{usage}`: `token:{kind}` needs a Word type, `{kind}` takes a quoted phrase"
-                        ));
-                    }
-                    mod_api::CommandArgumentKind::Quotable => (json!({"type": "phrase"}), false),
-                    mod_api::CommandArgumentKind::Id if as_token => {
-                        return Err(format!(
-                            "`{usage}`: `token:{kind}` needs a Word type, `{kind}` takes an identifier"
-                        ));
-                    }
-                    mod_api::CommandArgumentKind::Id => (Value::Null, false),
-                    _ => {
-                        return Err(format!(
-                            "`{usage}`: argument type `{kind}` uses a kind this build cannot read"
-                        ));
-                    }
-                };
-                // An `Id` type goes out as vanilla's identifier parser; every other kind
-                // degrades to a Brigadier string an unmodded client can read.
-                let parser = if matches!(argument_kind, mod_api::CommandArgumentKind::Id) {
-                    "minecraft:resource_location"
-                } else {
-                    "brigadier:string"
-                };
-                (parser, properties, greedy, Some(kind))
-            }
-        };
-        optional_seen |= optional;
-        greedy_seen |= greedy;
-        let mut node = json!({"type": "argument", "parser": parser});
-        if !properties.is_null() {
-            node["properties"] = properties;
-        }
-        if matches!(kind, "vec3_uncentered" | "vec2_uncentered") {
-            node[UNCENTERED] = true.into();
-        }
-        // A registered type goes out as a Brigadier string an unmodded client can read; it, the
-        // free `id`, which has no list of its own, and `player_name`, which completes names but no
-        // selectors, ask the server (the mods' `tab_complete`).
-        if custom.is_some() || kind == "id" || kind == "player_name" {
-            if let Some(id) = custom {
-                node["custom_argument"] = id.into();
-            }
-            if token {
-                node[TOKEN] = true.into();
-            }
-            node["suggestions"] = "minecraft:ask_server".into();
-        }
-        out.push((name.to_owned(), node, optional));
-    }
-    if out.first().is_none_or(|n| n.1["type"] != "literal") {
-        return Err(format!("`{usage}`: a command starts with its name"));
-    }
-    Ok(out)
-}
-
-/// Whether the node at `index` of a usage's nodes (`usage_nodes`) ends a runnable path: nothing
-/// follows it, or only optional nodes do. The command tree and the permission gate both ask it of
-/// the same nodes, so a gated path is the very path the tree makes executable.
-pub(super) fn runs_at(nodes: &[(String, Value, bool)], index: usize) -> bool {
-    nodes.get(index + 1).is_none_or(|next| next.2)
-}
-
-/// Native mods' commands as a root in the commands report's format
-/// (`lan::commands`, which sends each player what their level allows), and
-/// each command's traversal level: the lowest of its usages. A node is runnable where
-/// only optional arguments follow it, at the lowest level of those executable usages.
-/// A command vanilla has (`vanilla`
-/// answers) or a usage that doesn't parse is left out, with why.
-pub(super) fn command_tree(
-    commands: &[mod_api::Command],
-    vanilla: impl Fn(&str) -> bool,
-    custom: &CommandArguments,
-) -> (Value, HashMap<String, u8>, Vec<String>) {
-    let (tree, levels, problems, _) = command_tree_accepting(commands, vanilla, custom);
-    (tree, levels, problems)
-}
-
-/// [`command_tree`], and the indexes in `commands` of the usages it left out.
-pub(super) fn command_tree_accepting(
-    commands: &[mod_api::Command],
-    vanilla: impl Fn(&str) -> bool,
-    custom: &CommandArguments,
-) -> (Value, HashMap<String, u8>, Vec<String>, Vec<usize>) {
-    let mut root: Map<String, Value> = Map::new();
-    let mut levels: HashMap<String, u8> = HashMap::new();
-    let mut problems = Vec::new();
-    let mut rejected = Vec::new();
-    for (index, command) in commands.iter().enumerate() {
-        let nodes = match usage_nodes(&command.usage, custom) {
-            Ok(n) => n,
-            Err(e) => {
-                problems.push(e);
-                rejected.push(index);
-                continue;
-            }
-        };
-        if vanilla(&nodes[0].0) {
-            problems.push(format!("`{}`: vanilla has /{}", command.usage, nodes[0].0));
-            rejected.push(index);
-            continue;
-        }
-        // A rejected usage must not open an earlier executable prefix or lower its level.
-        let mut children = &root;
-        let mut conflict = None;
-        for (name, node, _) in &nodes {
-            let Some(entry) = children.get(name) else {
-                break;
-            };
-            // `word` and `text` share a parser; their properties tell them apart, and a custom
-            // kind shares the word (or greedy) properties with them.
-            if entry["type"] != node["type"]
-                || entry["parser"] != node["parser"]
-                || entry["properties"] != node["properties"]
-                || entry["custom_argument"] != node["custom_argument"]
-                || entry[UNCENTERED] != node[UNCENTERED]
-            {
-                conflict = Some(name);
-                break;
-            }
-            children = entry["children"]
-                .as_object()
-                .expect("working tree children");
-        }
-        if let Some(name) = conflict {
-            problems.push(format!(
-                "`{}`: `{name}` is another kind in an earlier usage",
-                command.usage
-            ));
-            rejected.push(index);
-            continue;
-        }
-        let mut children = &mut root;
-        for (i, (name, node, _)) in nodes.iter().enumerate() {
-            let runnable = runs_at(&nodes, i);
-            let entry = children.entry(name.clone()).or_insert_with(|| {
-                let mut n = node.clone();
-                n["executable"] = false.into();
-                n["level"] = 4.into();
-                n
-            });
-            if runnable {
-                entry["executable"] = true.into();
-                let level = entry["execution_level"]
-                    .as_u64()
-                    .unwrap_or(4)
-                    .min(command.level.into());
-                entry["execution_level"] = level.into();
-            }
-            let level = entry["level"]
-                .as_u64()
-                .unwrap_or(4)
-                .min(command.level.into());
-            entry["level"] = level.into();
-            if !entry["children"].is_object() {
-                entry["children"] = Value::Object(Map::new());
-            }
-            children = entry["children"].as_object_mut().expect("made above");
-        }
-        let level = levels.entry(nodes[0].0.clone()).or_insert(4);
-        *level = (*level).min(command.level);
-    }
-    let mut root = Value::Object(root);
-    finish(&mut root);
-    let tree = if levels.is_empty() {
-        Value::Null
-    } else {
-        json!({"type": "root", "children": root})
-    };
-    (tree, levels, problems, rejected)
-}
-
-/// Turns the working `level` into the report's `permissions`, and drops
-/// empty child lists.
-fn finish(children: &mut Value) {
-    let Some(map) = children.as_object_mut() else {
-        return;
-    };
-    for node in map.values_mut() {
-        let level = node["level"].as_u64().unwrap_or(0) as usize;
-        let object = node.as_object_mut().expect("a node");
-        object.remove("level");
-        if level > 0 {
-            object.insert(
-                "permissions".into(),
-                json!({"type": "require", "permission": {"level": LEVELS[level.min(4)]}}),
-            );
-        }
-        if object
-            .get("children")
-            .is_some_and(|c| c.as_object().is_some_and(Map::is_empty))
-        {
-            object.remove("children");
-        } else if let Some(c) = object.get_mut("children") {
-            finish(c);
-        }
-    }
-}
-
-/// Add the already validated native report tree to the server's dispatcher.
-pub(super) fn register_dispatcher(
-    dispatcher: &mut Dispatcher,
-    tree: &Value,
-    handler: &'static str,
-    arguments: &CommandArguments,
-) {
-    fn add(
-        dispatcher: &mut Dispatcher,
-        parent: usize,
-        children: &Map<String, Value>,
-        handler: &'static str,
-        arguments: &CommandArguments,
-    ) {
-        for (name, node) in children {
-            let id = if node["type"] == "literal" {
-                dispatcher.literal(parent, name)
-            } else {
-                dispatcher.argument(parent, name, argument_type(node, arguments))
-            };
-            let level = node["permissions"]["permission"]["level"]
-                .as_str()
-                .and_then(|level| LEVELS.iter().position(|known| *known == level))
-                .unwrap_or(0) as u8;
-            dispatcher.requires(id, level);
-            if node["executable"] == true {
-                dispatcher.executes(id, handler);
-                dispatcher.requires_execution(
-                    id,
-                    node["execution_level"]
-                        .as_u64()
-                        .expect("runnable usage level") as u8,
-                );
-            }
-            if let Some(children) = node["children"].as_object() {
-                add(dispatcher, id, children, handler, arguments);
-            }
-        }
-    }
-    if let Some(children) = tree["children"].as_object() {
-        add(dispatcher, 0, children, handler, arguments);
-    }
-}
 
 /// The live player body, or a guest record outside a player swap.
 pub(super) enum PlayerRead<'a> {
@@ -1963,6 +1658,22 @@ impl Game<'_> {
     pub(super) fn native_feedback_broadcast(&mut self, line: Text) {
         self.send_success(line, true);
     }
+    /// A command's failure line (`CommandSourceStack.sendFailure`), routed to its
+    /// originating source using vanilla's silence and block/cart track-output rules,
+    /// independent of `send_command_feedback`.
+    pub(super) fn native_failure(&mut self, line: Text) {
+        let source = self.command_source.unwrap_or_else(|| self.player_source());
+        if source.silent {
+            return;
+        }
+        self.with_source(
+            super::commands::execute::Source {
+                dimension: source.origin_dimension,
+                ..source
+            },
+            |game| game.command_failure(line),
+        );
+    }
     /// The player whose action or command a hook hears, as their state is
     /// swapped in (`native_run_mod_command`, `native_right_click_block`,
     /// `native_use_on`, `native_break_block`...): None outside such a
@@ -2572,13 +2283,22 @@ impl Game<'_> {
             }
         }
         let start = context.range.0;
-        let command = self.resolve_native_command(context)?;
         let raw = self
             .exec
             .native_command_input
             .as_deref()
             .and_then(|input| input.get(start..))
             .map(str::to_owned);
+        // Merged roots bypass raw guest dispatch so vanilla siblings stay vanilla.
+        // Offer only the parsed mod leaf, after the permission checks above.
+        if start == 0
+            && let Some(line) = raw.as_deref()
+            && self.native_commands.level(line).is_none()
+            && self.run_registered_player_command(line, self.ui.registries.permission)
+        {
+            return Ok(1);
+        }
+        let command = self.resolve_native_command(context)?;
         let origin = self.native_command_origin(self.ui.registries.permission)?;
         let mut ran = false;
         let outer = std::mem::replace(&mut self.exec.native_command_raw, raw);
@@ -2667,6 +2387,7 @@ impl Game<'_> {
                 }
                 Arg::Str(value) => Value::String(value),
                 Arg::Int(value) => Value::Integer(value),
+                Arg::Long(value) => Value::Long(value),
                 Arg::Double(value) => Value::Number(value),
                 Arg::Bool(value) => Value::Boolean(value),
                 Arg::Entity(selector) => {

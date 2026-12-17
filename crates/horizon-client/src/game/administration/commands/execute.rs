@@ -485,7 +485,7 @@ impl Game<'_> {
             return Err(err("command.failed", &[]));
         }
         match root.literals.first().map(String::as_str) {
-            Some("execute") => self.run_execute(root),
+            Some("execute") if root.command != Some("native_mod_command") => self.run_execute(root),
             Some("return") if root.child.is_some() => self.run_return_run(root),
             _ => {
                 let id = ctx.command.unwrap_or("");

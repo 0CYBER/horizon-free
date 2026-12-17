@@ -23,7 +23,6 @@
   "crate::world::types::ChunkStatus",
   "crate::world::types::ClipBlock",
   "crate::world::types::ClipFluid",
-  "crate::command::command_argument::CommandArgumentKind",
   "crate::content::config_files::ConfigEntryKind",
   "crate::game::ConfigKind",
   "crate::client::extras::Corner",
