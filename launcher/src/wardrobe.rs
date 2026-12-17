@@ -381,8 +381,25 @@ impl Saved {
         use std::io::Write as _;
         tmp.write_all(&serde_json::to_vec(self).map_err(std::io::Error::other)?)?;
         tmp.as_file().sync_all()?;
-        tmp.persist(&path).map(drop).map_err(|e| e.error)?;
-        Ok(())
+        // On Windows, replacing a file another thread is also replacing can
+        // transiently report access denied; retry the same temporary file
+        // with bounded backoff so concurrent saves still leave one whole file.
+        let mut delay = Duration::from_millis(2);
+        for attempt in 0..10 {
+            match tmp.persist(&path) {
+                Ok(_) => return Ok(()),
+                Err(err)
+                    if err.error.kind() == std::io::ErrorKind::PermissionDenied
+                        && attempt + 1 < 10 =>
+                {
+                    tmp = err.file;
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(Duration::from_millis(50));
+                }
+                Err(err) => return Err(err.error),
+            }
+        }
+        unreachable!("the last persist attempt always returns")
     }
 
     /// Keeps the changes made after the trip started (`started_with` was already
