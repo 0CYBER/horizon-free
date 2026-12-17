@@ -374,6 +374,13 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
         // Enchantment glint: item.fsh's GLINT path, sampled from
         // enchanted_glint_item at the `GLINT_TEXTURING` UV.
         color = glint_over(color, textureSample(glint_tex, glint_sampler, in.glint_uv));
+    } else if in.overlay == 46u {
+        // 46: a foil item faded by its caller (`FADED_GLINT_ITEM_OVERLAY`): the glint
+        // adds its shimmer, but `glint_over`'s alpha floor (`max(color.a, GlintAlpha)`)
+        // would stop the fade part-way, so the caller's alpha is kept.
+        let faded_alpha = color.a;
+        color = glint_over(color, textureSample(glint_tex, glint_sampler, in.glint_uv));
+        color.a = faded_alpha;
     } else if in.overlay == 36u {
         // Enchanted armour (mobs::render::ARMOR_GLINT): enchanted_glint_armor at the scrolling model UV.
         color = glint_over(

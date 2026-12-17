@@ -1,0 +1,3 @@
+ids = ["method:BlockEntityDrawContext::item_tinted"]
+why = "Block-entity renderers can draw items with a straight-alpha 0xAARRGGBB tint and fade them smoothly (BlockEntityDrawContext::item_tinted). Every vertex colour is multiplied by the tint, and below full alpha plain and foil item quads switch to the translucent item sheet so they draw alpha-blended (in submission order, like the other translucent items), with a faded foil item's alpha following the tint instead of stopping at the glint strength; 0xFFFFFFFF matches item() with no extra pass, and alpha 0 draws nothing."
+migrate = "Additive. Existing block-entity renderers calling item() are unaffected; pass 0xAARRGGBB to item_tinted() when fading or tinting an item."

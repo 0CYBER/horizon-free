@@ -1695,6 +1695,31 @@ impl Game<'_> {
         true
     }
 
+    /// [`Self::native_draw_item`] with every vertex colour multiplied by straight-alpha `argb`
+    /// (`0xAARRGGBB`). Below full alpha, plain and foil quads move to the translucent item sheet.
+    #[inline(always)]
+    pub(super) fn native_draw_item_tinted(
+        &self,
+        draw: &mut BlockEntityDraw,
+        stack: &ItemStack,
+        display: DisplayContext,
+        owner_yaw: Option<f32>,
+        seed: i32,
+        argb: u32,
+    ) -> bool {
+        if argb >> 24 == 0 {
+            return false;
+        }
+        let start = draw.vertices.len();
+        if !self.native_draw_item(draw, stack, display, owner_yaw, seed) {
+            return false;
+        }
+        if argb != 0xFFFF_FFFF {
+            tint_item_vertices(&mut draw.vertices[start..], argb);
+        }
+        true
+    }
+
     /// Property `key` of block state `state` (a machine's `facing`, from the
     /// `state` `native_block_entity_submit` gets), if it has one: no lookup in
     /// the world, so cheap each frame.
@@ -1711,6 +1736,33 @@ impl Game<'_> {
     /// the same name gives it for the hooks that get a state in the world.
     pub(super) fn native_state_block(&self, state: BlockStateId) -> Option<&str> {
         self.pack.assets.registry.state(state).map(|s| &*s.name)
+    }
+}
+
+/// Multiplies every vertex emitted by `native_draw_item` by straight-alpha `argb` (`0xAARRGGBB`),
+/// switching plain (`0`) and foil (`7` and the translucent glint sheet) quads to the translucent
+/// item sheet below full alpha. Foil quads take `FADED_GLINT_ITEM_OVERLAY`, whose glint adds its
+/// shimmer without the alpha floor that would stop a fade at the glint strength.
+fn tint_item_vertices(vertices: &mut [Vertex], argb: u32) {
+    let [a, r, g, b] = argb.to_be_bytes();
+    let tint_abgr = u32::from(a) << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r);
+    let fade = a < 255;
+    for vertex in vertices {
+        vertex.color = horizon_client::hud_layout::multiply(vertex.color, tint_abgr);
+        if fade {
+            let overlay = vertex.layer & 0xFFFF;
+            let moved = match overlay {
+                0 => Some(horizon_client::gfx::TRANSLUCENT_ITEM_OVERLAY),
+                7 | horizon_client::gfx::TRANSLUCENT_GLINT_ITEM_OVERLAY => {
+                    Some(horizon_client::gfx::FADED_GLINT_ITEM_OVERLAY)
+                }
+                _ => None,
+            };
+            if let Some(translucent) = moved {
+                vertex.layer =
+                    (vertex.layer & !(0xFFFF | horizon_client::gfx::OIT_ENTITY)) | translucent;
+            }
+        }
     }
 }
 
@@ -3682,6 +3734,68 @@ mod tests {
         );
         drop(first);
         assert!(NestedBlockEntity::enter().is_some());
+    }
+
+    #[test]
+    fn a_faded_item_moves_to_the_translucent_item_sheet_with_its_colours_multiplied() {
+        use horizon_client::gfx::{
+            FADED_GLINT_ITEM_OVERLAY, OIT_ENTITY, TRANSLUCENT_GLINT_ITEM_OVERLAY,
+            TRANSLUCENT_ITEM_OVERLAY,
+        };
+        let tier = 3u32 << 16;
+        let special_overlay = horizon_client::gfx::WATER_MASK_OVERLAY;
+        let mk = |layer: u32, color: u32| Vertex {
+            pos: [0.0; 3],
+            uv: [0.0; 2],
+            color,
+            light: 0x00F0_00F0,
+            normal: [0; 4],
+            layer,
+            glint_uv: [0.0; 2],
+        };
+        // Vertex colors are ABGR: A=0xFF, B=0x40, G=0x80, R=0xC0 -> 0xFF_40_80_C0.
+        let base_color = 0xFF_40_80_C0;
+        let translucent_base = 0x80_40_80_C0;
+
+        // Opaque tint (A = 0xFF): multiplies RGB in ABGR order without changing layers or OIT.
+        let mut opaque = vec![
+            mk(tier | OIT_ENTITY, base_color),
+            mk(7 | tier | OIT_ENTITY, base_color),
+            mk(TRANSLUCENT_ITEM_OVERLAY | tier, translucent_base),
+        ];
+        // ARGB: A=0xFF, R=0x80, G=0xFF, B=0x40.
+        tint_item_vertices(&mut opaque, 0xFF_80_FF_40);
+        // Expected ABGR: A=0xFF, B=0x40*0x40/255=0x10, G=0x80*0xFF/255=0x80, R=0xC0*0x80/255=0x60.
+        assert_eq!(opaque[0].color, 0xFF_10_80_60);
+        assert_eq!(opaque[0].layer, tier | OIT_ENTITY);
+        assert_eq!(opaque[1].color, 0xFF_10_80_60);
+        assert_eq!(opaque[1].layer, 7 | tier | OIT_ENTITY);
+        assert_eq!(opaque[2].color, 0x80_10_80_60);
+        assert_eq!(opaque[2].layer, TRANSLUCENT_ITEM_OVERLAY | tier);
+
+        // Translucent tint (A = 0x80 < 255): plain (0) moves to the translucent item overlay
+        // and foil (7, and an already-translucent glint quad) to the faded glint overlay, all
+        // preserving HDR tier bits and clearing OIT_ENTITY; already-translucent plain and
+        // special overlays keep their layer unchanged while multiplying colour + alpha.
+        let mut faded = vec![
+            mk(tier | OIT_ENTITY, base_color),
+            mk(7 | tier | OIT_ENTITY, base_color),
+            mk(TRANSLUCENT_ITEM_OVERLAY | tier, translucent_base),
+            mk(TRANSLUCENT_GLINT_ITEM_OVERLAY | tier, translucent_base),
+            mk(special_overlay | tier, base_color),
+        ];
+        tint_item_vertices(&mut faded, 0x80_80_FF_40);
+        assert_eq!(faded[0].color, 0x80_10_80_60);
+        assert_eq!(faded[0].layer, TRANSLUCENT_ITEM_OVERLAY | tier);
+        assert_eq!(faded[1].color, 0x80_10_80_60);
+        assert_eq!(faded[1].layer, FADED_GLINT_ITEM_OVERLAY | tier);
+        // 0x80 * 0x80 / 255 = 16384 / 255 = 64 = 0x40.
+        assert_eq!(faded[2].color, 0x40_10_80_60);
+        assert_eq!(faded[2].layer, TRANSLUCENT_ITEM_OVERLAY | tier);
+        assert_eq!(faded[3].color, 0x40_10_80_60);
+        assert_eq!(faded[3].layer, FADED_GLINT_ITEM_OVERLAY | tier);
+        assert_eq!(faded[4].color, 0x80_10_80_60);
+        assert_eq!(faded[4].layer, special_overlay | tier);
     }
 
     #[test]

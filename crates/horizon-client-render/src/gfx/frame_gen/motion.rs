@@ -322,6 +322,7 @@ fn translucent(layer: u32) -> bool {
         layer,
         super::super::entity_batch::TRANSLUCENT_ITEM_OVERLAY
             | super::super::entity_batch::TRANSLUCENT_GLINT_ITEM_OVERLAY
+            | super::super::entity_batch::FADED_GLINT_ITEM_OVERLAY
     )
 }
 

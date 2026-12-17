@@ -303,9 +303,8 @@ fn horizon_entity_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: 
     // Full light in the vertex itself (`mobs::render::FULL_BRIGHT`), whatever a dynamic light
     // adds: how every full-bright layer is drawn.
     let full = u32(light.x == 240u && light.y == 240u);
-    // Blended: a translucent render type, and a translucent item or particle (overlays 32, 33
-    // and 15), which blends without taking the transparency path.
-    let blended = ((layer >> 24u) & 1u) | u32(o == 15u || o == 32u || o == 33u);
+    // Particles and translucent items (including faded foil) also blend outside the OIT path.
+    let blended = ((layer >> 24u) & 1u) | u32(o == 15u || o == 32u || o == 33u || o == 46u);
     out.flags = v.cull | (full << 1u) | (blended << 2u) | (staged << 3u)
         | (((layer >> 16u) & 0xffu) << 8u)@entity_material_flags@;
     out.screen_clip = out.clip;
@@ -372,10 +371,14 @@ fn horizon_entity_own(in: horizon_entity_out) -> horizon_vanilla_Out {
     // A cutout item run (kind 3, not blended): vanilla tests texel alpha before the tint,
     // so a tint with alpha 0 (a bare-RGB dye default, #22148) never discards it here.
     let cutout_item = kind == 3u && (in.flags & 4u) == 0u;
+    // Translucent and faded items (overlays 32, 33, 46): vanilla's `entity_color` tests
+    // texel alpha before the tint, so a low tint alpha fades smoothly instead of hitting
+    // the 0.1 cutout floor while transparent texels still discard.
+    let translucent_item = o == 32u || o == 33u || o == 46u;
     // Under `[entity] coverage = engine` the cut below needs nothing the stage returns: made
     // before the light, a texel lost to it (a sleeve layer's, an item's clear ones) samples no
     // lightmap and sums no coloured light, and the stage doesn't run.
-    if !horizon_entity_coverage_pack && select(albedo.a * tint.a, albedo.a, cutout_item) < 0.1 { discard; }
+    if !horizon_entity_coverage_pack && select(albedo.a * tint.a, albedo.a, cutout_item || translucent_item) < 0.1 { discard; }
     let shade = select(in.back_color.y, in.back_color.x, front);
     let light = in.light_color.xy;
     let position = in.proj.xyz;
@@ -398,7 +401,7 @@ fn horizon_entity_own(in: horizon_entity_out) -> horizon_vanilla_Out {
     // is `pack` and its returned alpha decides. A cutout item run blends nothing, so its
     // weight is the texture's alpha alone (above).
     let alpha = select(select(albedo.a * tint.a, albedo.a, cutout_item), lit.a, horizon_entity_coverage_pack);
-    if alpha < 0.1 { discard; }
+    if select(alpha, albedo.a, translucent_item) < 0.1 { discard; }
     // Vanilla's order from here: the glint, then fog, both in vanilla's gamma.
     var color = vec4(horizon_encode(lit.rgb), alpha);
 ";
@@ -407,6 +410,12 @@ fn horizon_entity_own(in: horizon_entity_out) -> horizon_vanilla_Out {
 const GLINT: &str = "    if o == 7u || o == 8u || o == 33u {
         color = horizon_vanilla_glint_over(color, textureSample(horizon_vanilla_glint_tex,
             horizon_vanilla_glint_sampler, in.glint_uv));
+    } else if o == 46u {
+        // A foil item faded by its caller: glint shimmer without its alpha floor.
+        let faded_alpha = color.a;
+        color = horizon_vanilla_glint_over(color, textureSample(horizon_vanilla_glint_tex,
+            horizon_vanilla_glint_sampler, in.glint_uv));
+        color.a = faded_alpha;
     } else if o == 36u {
         color = horizon_vanilla_glint_over(color, textureSample(horizon_vanilla_glint_armor_tex,
             horizon_vanilla_glint_sampler, horizon_vanilla_armor_glint_uv(in.glint_uv)));
