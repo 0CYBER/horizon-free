@@ -68,6 +68,7 @@ members = [
     "crates/horizon-mod-package",
     "crates/horizon-mod-wasm",
     "crates/horizon-mod-api-gen",
+    "crates/horizon-stage",
     "crates/horizon-mod-api",
     "crates/horizon-mod-dimension-game",
     "crates/horizon-hot-paths-game",

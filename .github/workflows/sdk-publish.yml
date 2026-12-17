@@ -85,7 +85,7 @@ jobs:
             if git cat-file -e "$previous:crates/horizon-mod-vocab/changes" 2>/dev/null; then
               git archive "$previous" crates/horizon-mod-vocab/changes | tar -x -C base
             fi
-            cargo run --locked --release -q -p horizon-mod-api-gen --bin horizon-stage -- surface-diff \
+            cargo run --locked --release -q -p horizon-stage --bin horizon-stage -- surface-diff \
               previous-surface.json dist/surface.json --calls previous-calls.json dist/calls.json \
               --notes crates/horizon-mod-vocab/changes \
               --base-notes base/crates/horizon-mod-vocab/changes --json surface-diff.json | tee -a "$GITHUB_STEP_SUMMARY"

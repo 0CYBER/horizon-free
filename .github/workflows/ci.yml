@@ -664,7 +664,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          cargo build --locked --quiet -p horizon-mod-api-gen --bin horizon-stage
+          cargo build --locked --quiet -p horizon-stage --bin horizon-stage
           HORIZON_STAGE_TOOL="${CARGO_TARGET_DIR:-$PWD/target}/debug/horizon-stage" \
             WIRE_LAYOUTS_STORE="${CARGO_TARGET_DIR:-$PWD/target}/wire-layouts" python3 tools/ci/surface_report.py
       - name: Load probe

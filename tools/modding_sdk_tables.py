@@ -183,7 +183,7 @@ def export_surface(root):
     """This checkout's `surface.json`, exported by its own `horizon-stage`."""
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder) / "surface.json"
-        subprocess.run(["cargo", "run", "--quiet", "-p", "horizon-mod-api-gen", "--bin", "horizon-stage", "--",
+        subprocess.run(["cargo", "run", "--quiet", "-p", "horizon-stage", "--bin", "horizon-stage", "--",
                         "surface", str(root), str(out)],
                        cwd=root, check=True, stdout=sys.stderr)
         return json.loads(out.read_text())

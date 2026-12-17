@@ -249,7 +249,7 @@ fn native_modules_are_validated() {
 }
 
 #[test]
-fn properties_are_typed_and_bounded() {
+fn properties_are_typed_without_per_field_quotas() {
     let properties = |rows: &str| Manifest::parse(&format!("{EXAMPLE}[properties]\n{rows}"));
     let manifest = properties("tier = 3\nratio = 0.5\nlabel = 'x'\nfast = true\n").unwrap();
     assert_eq!(manifest.properties["tier"], Property::Integer(3));
@@ -257,10 +257,56 @@ fn properties_are_typed_and_bounded() {
     assert_eq!(manifest.properties["label"], Property::String("x".into()));
     assert_eq!(manifest.properties["fast"], Property::Boolean(true));
     let many: String = (0..65).map(|i| format!("k{i} = {i}\n")).collect();
-    let error = properties(&many).unwrap_err();
-    assert!(error.contains("at most 64 keys"), "{error}");
-    assert!(properties(&format!("text = '{}'\n", "a".repeat(8 << 10))).is_err());
+    assert_eq!(properties(&many).unwrap().properties.len(), 65);
+    assert!(properties(&format!("text = '{}'\n", "a".repeat(8 << 10))).is_ok());
     assert!(properties("list = [1]\n").is_err());
+    assert!(properties("nested = { a = 1 }\n").is_err());
+}
+
+#[test]
+fn dependencies_and_pair_rules_refuse_positional_arrays() {
+    for (table, positional) in [
+        ("dependencies", "target = ['^1', true]"),
+        ("incompatible", "target = ['<2', 'bad']"),
+        ("discouraged", "target = ['*', 'slow']"),
+    ] {
+        let error = Manifest::parse(&format!("{EXAMPLE}[{table}]\n{positional}\n")).unwrap_err();
+        assert!(
+            error.contains("version requirement string or a table"),
+            "{table}: {error}"
+        );
+    }
+}
+
+#[test]
+fn manifest_read_file_checks_byte_size_before_utf8() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(MANIFEST);
+    let mut oversized = vec![b'a'; MAX_MANIFEST as usize];
+    oversized.push(0xFF);
+    std::fs::write(&path, &oversized).unwrap();
+    let error = Manifest::read_file(&path).unwrap_err();
+    assert_eq!(
+        error,
+        format!("{MANIFEST}: over {} MiB", MAX_MANIFEST >> 20)
+    );
+}
+
+#[test]
+fn exact_build_reason_identifies_non_fingerprintable_native_tables() {
+    let pin = "a".repeat(40);
+    let base = format!("{EXAMPLE}[native]\ngame = '26.3'\nhorizon = '{pin}'\nmixins = '{pin}'\n");
+    assert_eq!(Manifest::parse(&base).unwrap().exact_build_reason(), None);
+    let with_module = format!(
+        "{base}[[native.module]]\nid = 'm'\nfile = 'crates/horizon-client/src/lib.rs'\nname = 'helper'\nsource = 'src/helper.rs'\n"
+    );
+    assert_eq!(
+        Manifest::parse(&with_module)
+            .unwrap()
+            .exact_build_reason()
+            .as_deref(),
+        Some("it has a [native.module] table")
+    );
 }
 
 #[test]

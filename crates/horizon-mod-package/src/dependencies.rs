@@ -760,16 +760,15 @@ mod tests {
             assert!(
                 manifest(&format!(
                     "target={{version='^1',reason='{}',url='https://example.test'}}",
-                    "a".repeat(512)
+                    "a".repeat(1024)
                 ))
                 .is_ok()
             );
-            let error = manifest(&format!(
-                "target={{version='^1',reason='{}'}}",
-                "a".repeat(513)
-            ))
-            .unwrap_err();
-            assert!(error.contains("target") && error.contains("reason over 512 bytes"));
+            assert!(
+                manifest("target=['^1', 'positional']")
+                    .unwrap_err()
+                    .contains("version requirement string or a table")
+            );
             assert!(
                 manifest("target={version='^1',url='http://example.test'}")
                     .unwrap_err()

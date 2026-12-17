@@ -36,6 +36,8 @@ pub mod packages;
 pub mod runtime;
 #[cfg(feature = "runtime-process")]
 pub mod runtime_leases;
+#[cfg(feature = "scan")]
+pub mod scan;
 pub mod sdk;
 pub mod selection;
 

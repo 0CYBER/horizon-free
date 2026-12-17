@@ -125,7 +125,17 @@ NOT_READS = {
     "horizon-client": {"crates"}, "horizon-client-lib": {"crates"}, "horizon-mod-package": {"crates"},
     "horizon-mod-vocab": {"."}, "horizon-perf-format": {"crates/horizon-world/src/lib.rs"},
     "horizon-port-pack": {"mods"}, "horizon-prepare": {"crates"},
-    "horizon-server-launch": {"crates"}, "horizon-world": {"Cargo.lock"},
+    "horizon-server-launch": {"crates"},
+    "horizon-stage": {
+        "Cargo.lock",
+        "crates/horizon-client/Cargo.toml",
+        "crates/horizon-client/src/entry.rs",
+        "crates/horizon-client/src/game.rs",
+        "crates/horizon-client/src/lib.rs",
+        "crates/horizon-engine-slots/Cargo.toml",
+        "crates/horizon-mod-api-gen/internals.txt",
+    },
+    "horizon-world": {"Cargo.lock"},
 }
 
 

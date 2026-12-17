@@ -454,7 +454,7 @@
         "unused_parens": 1,
         "unused_variables": 1
       },
-      "ignored_daily_tests": 60,
+      "ignored_daily_tests": 49,
       "ignored_tests": 2,
       "oversized_files": {
         "crates/horizon-mod-api-gen/src/dispatch.rs": 2550,
@@ -485,8 +485,7 @@
       "ignored_daily_tests": 47,
       "ignored_tests": 1,
       "oversized_files": {
-        "crates/horizon-mod-package/src/content.rs": 4412,
-        "crates/horizon-mod-package/src/manifest.rs": 2431
+        "crates/horizon-mod-package/src/content.rs": 4412
       }
     },
     "horizon-mod-registry": {
@@ -684,6 +683,9 @@
         "non_camel_case_types": 1,
         "unsafe_code": 3
       }
+    },
+    "horizon-stage": {
+      "ignored_daily_tests": 11
     },
     "horizon-system": {
       "ignored_daily_tests": 3

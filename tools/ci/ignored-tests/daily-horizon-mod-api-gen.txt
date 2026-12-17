@@ -1,9 +1,9 @@
 # The daily tests of horizon-mod-api-gen: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
-horizon-mod-api-gen a_malformed_note_or_surface_is_refused_by_name test:surface_diff daily child-process
-horizon-mod-api-gen a_new_note_naming_an_unchanged_id_fails_and_an_old_or_edited_one_is_ignored test:surface_diff daily child-process
-horizon-mod-api-gen a_parse_that_overflows_ends_the_child_and_names_the_file test:scan_child daily child-process
-horizon-mod-api-gen a_program_that_is_not_a_scans_child_is_stopped test:scan_child daily child-process
+horizon-stage a_malformed_note_or_surface_is_refused_by_name test:surface_diff daily child-process
+horizon-stage a_new_note_naming_an_unchanged_id_fails_and_an_old_or_edited_one_is_ignored test:surface_diff daily child-process
+horizon-stage a_parse_that_overflows_ends_the_child_and_names_the_file test:scan_child daily child-process
+horizon-stage a_program_that_is_not_a_scans_child_is_stopped test:scan_child daily child-process
 horizon-mod-api-gen build::track_tests::per_target_track_lists_watch_roles_and_template_without_docs_or_tree_roots lib daily slow
 horizon-mod-api-gen crossing::tests::a_stale_crossing_foreign_path_fails_with_its_name lib daily slow
 horizon-mod-api-gen crossing::tests::checked_in_foreign_layouts_match_the_locked_source lib daily slow
@@ -22,7 +22,7 @@ horizon-mod-api-gen dispatch::tests::settings_boundary_owns_and_caches_values li
 horizon-mod-api-gen dispatch::writeback_tests::untouched_writeback_runtime_and_mutants lib daily slow
 horizon-mod-api-gen game_modules::tests::existing_game_exports_keep_their_visibility lib daily slow
 horizon-mod-api-gen hook_targets::tests::every_catalog_target_resolves_and_missing_function_is_rejected lib daily slow
-horizon-mod-api-gen horizon_stage_scans_through_its_child test:scan_child daily child-process
+horizon-stage horizon_stage_scans_through_its_child test:scan_child daily child-process
 horizon-mod-api-gen host::state_write_tests::boolean_state_writes_refuse_before_mutation_without_changing_the_bool_contract lib daily child-process
 horizon-mod-api-gen internals::tests::discovery_keeps_the_catalog_and_normal_output_and_reports_compiler_uses lib daily child-process
 horizon-mod-api-gen internals::tests::listed_function_module_helpers_compile_from_outside lib daily child-process
@@ -44,10 +44,10 @@ horizon-mod-api-gen surface::tests::the_real_tree_exports lib daily slow
 horizon-mod-api-gen tests::fragment_hooks_generate lib daily slow
 horizon-mod-api-gen tests::new_hook_placeholder_is_reported_then_filled lib daily slow
 horizon-mod-api-gen tests::only_a_game_hooks_placeholder_body_is_filled lib daily child-process
-horizon-mod-api-gen the_child_refuses_input_that_is_not_a_scans test:scan_child daily child-process
-horizon-mod-api-gen the_gate_fails_an_undeclared_break_and_passes_a_declared_one test:surface_diff daily child-process
-horizon-mod-api-gen historical_notes_cover_changes_since_the_previous_sdk_but_real_orphans_fail test:surface_diff daily child-process
-horizon-mod-api-gen the_json_report_is_written test:surface_diff daily child-process
+horizon-stage the_child_refuses_input_that_is_not_a_scans test:scan_child daily child-process
+horizon-stage the_gate_fails_an_undeclared_break_and_passes_a_declared_one test:surface_diff daily child-process
+horizon-stage historical_notes_cover_changes_since_the_previous_sdk_but_real_orphans_fail test:surface_diff daily child-process
+horizon-stage the_json_report_is_written test:surface_diff daily child-process
 horizon-mod-api-gen wire::append::tests::append_shape_requires_public_untransformed_typed_pushes lib daily slow
 horizon-mod-api-gen wire::calls::a_reborrowed_array_has_no_redundant_parentheses lib daily slow
 horizon-mod-api-gen wire::host::tests::host_generation_asks_cargo_to_watch_the_vocabulary_hook_sources lib daily slow
@@ -59,4 +59,4 @@ horizon-mod-api-gen wire::tests::enchantment_damage_registrar_and_callback_cross
 horizon-mod-api-gen wire::tests::layout_includes_private_borrowed_shapes lib daily slow
 horizon-mod-api-gen wire::tests::the_hand_written_wire_impls_are_tracked_sources lib daily slow
 horizon-mod-api-gen wire::ty::tests::staged_identifier_exposure_does_not_add_backing_storage_to_wire_layouts lib daily slow
-horizon-mod-api-gen without_the_gate_a_break_reports_and_passes test:surface_diff daily child-process
+horizon-stage without_the_gate_a_break_reports_and_passes test:surface_diff daily child-process

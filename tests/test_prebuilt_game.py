@@ -507,7 +507,7 @@ class SdkAssetTests(unittest.TestCase):
                     # No staged tool: Cargo builds it in staging's target folder.
                     command, env = prebuilt_game.surface_tool()
                     self.assertEqual(command, ["cargo", "run", "--locked", "--release", "-q", "-p",
-                                               "horizon-mod-api-gen", "--bin", "horizon-stage", "--"])
+                                               "horizon-stage", "--bin", "horizon-stage", "--"])
                     self.assertEqual(env["CARGO_TARGET_DIR"], str(tools))
                     # Another platform's name is not this platform's tool.
                     other = tools / "release" / ("horizon-stage" if name.endswith(".exe") else "horizon-stage.exe")

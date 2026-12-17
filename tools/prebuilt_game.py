@@ -170,7 +170,7 @@ def prebuilt_target() -> Path:
 
 
 # `horizon-stage`, built and run by cargo in the prebuilt target's `tools` folder.
-STAGE_TOOL = ["cargo", "run", "--locked", "--release", "-q", "-p", "horizon-mod-api-gen", "--bin", "horizon-stage", "--"]
+STAGE_TOOL = ["cargo", "run", "--locked", "--release", "-q", "-p", "horizon-stage", "--bin", "horizon-stage", "--"]
 
 
 def staged_tool() -> Path:

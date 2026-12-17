@@ -129,4 +129,54 @@ fn horizon_stage_scans_through_its_child() {
     let (status, said) = scan(&qualified_paths(50_000));
     assert_eq!(status, Some(2));
     assert!(said.contains("src/lib.rs:1"), "{said}");
+
+    // A package must never get an API-only table for declared game code.
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let pin = "a".repeat(40);
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "pub fn init() {}").unwrap();
+    std::fs::write(
+        root.join("horizon-mod.toml"),
+        format!(
+            "id = 'm'\nname = 'M'\nversion = '0.1.0'\napi = '0.2'\ncapabilities = ['registries']\n\
+             [native]\ngame = '26.3'\nhorizon = '{pin}'\nmixins = '{pin}'\n\
+             [[internals]]\nkind = 'fn'\npath = 'game::helper'\nhash = 'declared'\n"
+        ),
+    )
+    .unwrap();
+    let out = dir.path().join("uses.json");
+    let mut command = Command::new(program());
+    command
+        .arg("uses")
+        .arg(&surface)
+        .arg(root)
+        .arg("--json")
+        .arg(&out)
+        .args(["--made-for", &pin]);
+    let missing = command.output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(error.contains("--build-data"), "{error}");
+    assert!(!out.exists());
+    std::fs::write(
+        dir.path().join(mod_surface::build_data::INTERNALS),
+        format!(
+            r#"{{"schema":1,"build":{{"commit":"{pin}"}},"internals":[{{"path":"game::helper","kind":"fn","cfg":"","hash":"resolved","shape_only":false}}]}}"#
+        ),
+    )
+    .unwrap();
+    let status = command
+        .arg("--build-data")
+        .arg(dir.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let table = mod_surface::uses::UsesTable::read(&std::fs::read(out).unwrap()).unwrap();
+    assert!(
+        table
+            .entries
+            .iter()
+            .any(|entry| entry.id == "game:internal:fn:game::helper" && entry.hash == "resolved")
+    );
 }

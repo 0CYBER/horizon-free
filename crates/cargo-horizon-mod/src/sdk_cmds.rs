@@ -6,7 +6,7 @@ use crate::sdk_fetch::{PinnedSdk, ensure_sdk, fetch_build, prepared_sdk};
 use crate::uses_table::{self, Scanned, surface_of};
 use horizon_mod_package::{
     Manifest, Package,
-    manifest::{MANIFEST, MAX_MANIFEST, MAX_USES},
+    manifest::{MANIFEST, MAX_USES},
     sdk::{self, ChangeNote, Index},
 };
 use mod_surface::child::ChildEntry;
@@ -252,11 +252,6 @@ fn diff_text(old: &Surface, new: &Surface, new_name: &str, notes: &[ChangeNote])
     diff.to_text()
 }
 
-/// The mod's display name, from its manifest text.
-fn display_name(manifest: &str) -> Result<String, String> {
-    Ok(Manifest::parse(manifest)?.name)
-}
-
 /// What `fits` judges: the package's or the folder's table, or why the question does not apply.
 enum Subject {
     Table {
@@ -270,12 +265,8 @@ enum Subject {
 /// The table of the `.hmod` at `path`.
 fn package_subject(path: &Path) -> Result<Subject, String> {
     let package = Package::read(path)?;
-    let manifest = Package::entry(path, MANIFEST, MAX_MANIFEST)?
-        .ok_or_else(|| format!("{}: no {MANIFEST}", path.display()))?;
-    let manifest = String::from_utf8(manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let name = display_name(&manifest)?;
-    let table: toml::Table = toml::from_str(&manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    if let Some(why) = mod_source::mod_uses::exact(&table) {
+    let name = package.manifest.name.clone();
+    if let Some(why) = package.manifest.exact_build_reason() {
         return Ok(Subject::NotApplicable(exact_text(&name, &why)));
     }
     if package.manifest.native.is_none() && package.manifest.wasm.is_none() {
@@ -292,15 +283,12 @@ fn package_subject(path: &Path) -> Result<Subject, String> {
 
 /// The table of the mod folder at `root`, scanned against its pinned build.
 fn folder_subject(entry: ChildEntry, root: &Path) -> Result<Subject, String> {
-    let manifest =
-        std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let parsed = Manifest::parse(&manifest)?;
-    let name = parsed.name;
+    let parsed = Manifest::read_file(&root.join(MANIFEST))?;
+    let name = parsed.name.clone();
     if parsed.native.is_none() && parsed.wasm.is_none() {
         return Ok(Subject::NotApplicable(content_text(&name)));
     }
-    let table: toml::Table = toml::from_str(&manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    if let Some(why) = mod_source::mod_uses::exact(&table) {
+    if let Some(why) = parsed.exact_build_reason() {
         return Ok(Subject::NotApplicable(exact_text(&name, &why)));
     }
     let sdk = ensure_sdk(root)?;
@@ -438,15 +426,13 @@ pub(crate) fn update_report(
     root: &Path,
     to: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let manifest =
-        std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    let name = display_name(&manifest)?;
+    let parsed = Manifest::read_file(&root.join(MANIFEST))?;
+    let name = parsed.name.clone();
     let exact_line = || {
         println!("{name} is made for exactly one build; its declarations are checked as it moves.")
     };
     // Known from the manifest: such a mod has no table to compare, so nothing is fetched for it.
-    let table: toml::Table = toml::from_str(&manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
-    if mod_source::mod_uses::exact(&table).is_some() {
+    if parsed.exact_build_reason().is_some() {
         exact_line();
         return Ok(None);
     }

@@ -85,6 +85,7 @@
     "horizon-bots": "tool",
     "horizon-perf": "tool",
     "horizon-mod-api-gen-tests": "tool",
+    "horizon-stage": "tool",
     "horizon-mod-wasm-wire-loopback": "tool",
     "xtask": "tool",
     "horizon-internals": "platform",

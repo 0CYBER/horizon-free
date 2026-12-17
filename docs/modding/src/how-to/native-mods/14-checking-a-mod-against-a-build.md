@@ -29,6 +29,10 @@ another build's surface:
 horizon-stage uses MADE_FOR_SURFACE MOD_DIR --json uses.json --made-for BUILD
 horizon-stage fits uses.json TARGET_SURFACE
 ```
++
++If the mod declares mixins, loops or internals, add `--build-data MADE_FOR_DIR` to `uses` and
++`--build-data TARGET_DIR` to `fits`, using each build's own build-data folder. `uses` refuses to write
++a table if it cannot find a fingerprint for every declaration.
 
 `uses` prints each API item the mod uses with the place that brought it in, then how the mod builds each struct
 it builds with a literal. The table it writes records, per item, its hash at the made-for build. It also records

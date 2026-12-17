@@ -8,8 +8,6 @@ pub const MAX_SOURCE_BYTES: u64 = 8 << 20;
 pub const MAX_TOTAL_BYTES: u64 = 64 << 20;
 /// The most Rust source files read from one mod.
 pub const MAX_FILES: usize = 4096;
-/// The largest `horizon-mod.toml` read, in bytes.
-pub const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 
 /// Declared game code read from `horizon-mod.toml` whose fingerprints are recorded in `uses.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,7 +28,16 @@ impl DeclaredGameCode {
     }
 }
 
-/// What [`read`] found in a mod folder.
+/// Manifest facts needed by the uses scan, supplied by the package crate's typed reader.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ManifestUses {
+    /// The capability keys `horizon-mod.toml` lists.
+    pub manifest_names: Vec<String>,
+    /// Declared mixins, loops and internals from `horizon-mod.toml`.
+    pub game_code: DeclaredGameCode,
+}
+
+/// What [`read_with_manifest`] found in a mod folder.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ModInput {
     /// Each `.rs` file's path, relative and `/`-separated, with its text, sorted by path.
@@ -86,7 +93,13 @@ impl std::fmt::Display for ReadError {
             Self::TooLarge { what, size, most } => {
                 write!(f, "{what} is {size} bytes; the most read is {most}")
             }
-            Self::Manifest(error) => write!(f, "horizon-mod.toml: {error}"),
+            Self::Manifest(error) => {
+                if error.starts_with("horizon-mod.toml:") {
+                    f.write_str(error)
+                } else {
+                    write!(f, "horizon-mod.toml: {error}")
+                }
+            }
         }
     }
 }
@@ -278,64 +291,10 @@ fn read_bounded(path: &Path, shown: &str, most: u64) -> Result<String, ReadError
     })
 }
 
-/// Why a mod whose manifest is `manifest` is made for exactly one build: a non-fingerprintable
-/// `[native.*]` table (such as `[native.module]`, `[native.bridge]`, `[native.state]`); `None` for
-/// an API-only mod or one whose declared game code (`[[native.mixin]]`, `[[native.loop]]`,
-/// `[[internals]]`) is judged by its fingerprints in `uses.json`.
-pub fn exact(manifest: &toml::Table) -> Option<String> {
-    let native_table = manifest
-        .get("native")
-        .and_then(toml::Value::as_table)
-        .and_then(|native| {
-            native
-                .iter()
-                .find(|(k, v)| {
-                    !matches!(k.as_str(), "mixin" | "loop") && (v.is_table() || v.is_array())
-                })
-                .map(|(k, _)| k)
-        });
-    native_table.map(|table| format!("it has a [native.{table}] table"))
-}
-
-/// Collects fingerprintable game-code declarations (`[[native.mixin]]`, `[[native.loop]]`,
-/// `[[internals]]`) from a parsed `horizon-mod.toml` table.
-pub fn declared_game_code(manifest: &toml::Table) -> DeclaredGameCode {
-    let mut code = DeclaredGameCode::default();
-    if let Some(native) = manifest.get("native").and_then(toml::Value::as_table) {
-        if let Some(mixins) = native.get("mixin").and_then(toml::Value::as_array) {
-            for row in mixins.iter().filter_map(toml::Value::as_table) {
-                if let Some(target) = row.get("target").and_then(toml::Value::as_str) {
-                    code.functions.push(target.to_owned());
-                }
-            }
-        }
-        if let Some(loops) = native.get("loop").and_then(toml::Value::as_array) {
-            for row in loops.iter().filter_map(toml::Value::as_table) {
-                if let Some(name) = row.get("loop").and_then(toml::Value::as_str) {
-                    code.loops.push(name.to_owned());
-                }
-            }
-        }
-    }
-    if let Some(internals) = manifest.get("internals").and_then(toml::Value::as_array) {
-        for row in internals.iter().filter_map(toml::Value::as_table) {
-            if let Some(path) = row.get("path").and_then(toml::Value::as_str) {
-                let kind = row
-                    .get("kind")
-                    .and_then(toml::Value::as_str)
-                    .map(str::to_owned);
-                code.internals.push((kind, path.to_owned()));
-            }
-        }
-    }
-    code
-}
-
-/// Reads `dir`: every `.rs` file outside the mod's `target/` and hidden folders, and
-/// `horizon-mod.toml` when there is one. A mod made for exactly one build is refused
-/// ([`ReadError::Exact`]), and so is a `#[path]` or `include!` of a file the scan does not read.
-pub fn read(dir: &Path) -> Result<ModInput, ReadError> {
-    let mut input = ModInput::default();
+/// Reads every `.rs` file in `dir` outside the mod's root `target/` and hidden folders, refusing
+/// symlinks and any `#[path]` or `include!` that escapes the folder or points to an unscanned file.
+pub fn read_sources(dir: &Path) -> Result<Vec<(String, String)>, ReadError> {
+    let mut sources = Vec::new();
     let mut total = 0u64;
     let mut brought: Vec<(String, String)> = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
@@ -364,9 +323,9 @@ pub fn read(dir: &Path) -> Result<ModInput, ReadError> {
                 let shown = relative.join("/");
                 let text = read_bounded(&path, &shown, MAX_SOURCE_BYTES)?;
                 total += text.len() as u64;
-                if total > MAX_TOTAL_BYTES || input.sources.len() >= MAX_FILES {
+                if total > MAX_TOTAL_BYTES || sources.len() >= MAX_FILES {
                     return Err(ReadError::TooLarge {
-                        what: format!("the mod's source ({} files)", input.sources.len() + 1),
+                        what: format!("the mod's source ({} files)", sources.len() + 1),
                         size: total,
                         most: MAX_TOTAL_BYTES,
                     });
@@ -380,36 +339,38 @@ pub fn read(dir: &Path) -> Result<ModInput, ReadError> {
                         });
                     }
                 }
-                input.sources.push((shown, text));
+                sources.push((shown, text));
             }
         }
     }
-    input.sources.sort();
+    sources.sort();
     for (file, target) in brought {
-        if input
-            .sources
+        if sources
             .binary_search_by(|(path, _)| path.as_str().cmp(&target))
             .is_err()
         {
             return Err(ReadError::NotScanned { file, target });
         }
     }
+    Ok(sources)
+}
+
+/// Reads `dir`: every `.rs` file outside the mod's `target/` and hidden folders, and
+/// `horizon-mod.toml` when there is one via `read_manifest`.
+pub fn read_with_manifest(
+    dir: &Path,
+    read_manifest: impl FnOnce(&Path) -> Result<ManifestUses, ReadError>,
+) -> Result<ModInput, ReadError> {
+    let sources = read_sources(dir)?;
+    let mut input = ModInput {
+        sources,
+        ..ModInput::default()
+    };
     let manifest = dir.join("horizon-mod.toml");
     if manifest.is_file() {
-        let text = read_bounded(&manifest, "horizon-mod.toml", MAX_MANIFEST_BYTES)?;
-        let value: toml::Table =
-            toml::from_str(&text).map_err(|e| ReadError::Manifest(e.to_string()))?;
-        if let Some(capabilities) = value.get("capabilities").and_then(toml::Value::as_array) {
-            input.manifest_names = capabilities
-                .iter()
-                .filter_map(toml::Value::as_str)
-                .map(str::to_owned)
-                .collect();
-        }
-        if let Some(why) = exact(&value) {
-            return Err(ReadError::Exact(why));
-        }
-        input.game_code = declared_game_code(&value);
+        let parsed = read_manifest(&manifest)?;
+        input.manifest_names = parsed.manifest_names;
+        input.game_code = parsed.game_code;
     }
     Ok(input)
 }
@@ -424,8 +385,12 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
+    fn read(dir: &Path) -> Result<ModInput, ReadError> {
+        read_with_manifest(dir, |_| Ok(ManifestUses::default()))
+    }
+
     #[test]
-    fn reads_sources_outside_target_and_hidden_folders_and_the_manifest_names() {
+    fn reads_sources_outside_target_and_hidden_folders_and_passes_manifest_to_reader() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         write(root, "src/lib.rs", "a");
@@ -435,12 +400,15 @@ mod tests {
         write(root, "src/target/aim.rs", "d");
         write(root, ".horizon/sdk/api/lib.rs", "no");
         write(root, "src/notes.txt", "no");
-        write(
-            root,
-            "horizon-mod.toml",
-            "id = \"m\"\ncapabilities = [\"registries\"]\n[native]\ngame = \"26.3\"\n",
-        );
-        let input = read(root).unwrap();
+        write(root, "horizon-mod.toml", "manifest text");
+        let input = read_with_manifest(root, |path| {
+            assert_eq!(path, root.join("horizon-mod.toml"));
+            Ok(ManifestUses {
+                manifest_names: vec!["registries".into()],
+                game_code: DeclaredGameCode::default(),
+            })
+        })
+        .unwrap();
         let sources: Vec<(&str, &str)> = input
             .sources
             .iter()
@@ -459,46 +427,9 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_tied_to_one_build_gets_no_table() {
-        let dir = tempfile::tempdir().unwrap();
-        write(
-            dir.path(),
-            "horizon-mod.toml",
-            "capabilities = []\n[native]\ngame = \"26.3\"\n[[native.module]]\nid = \"x\"\n",
-        );
-        assert_eq!(
-            read(dir.path()).unwrap_err().to_string(),
-            "this mod is tied to one build (it has a [native.module] table); fit checks do not apply"
-        );
-        // Mixins, loops and declared internals are fingerprintable and read into `game_code`.
-        write(
-            dir.path(),
-            "horizon-mod.toml",
-            "capabilities = []\n[native]\ngame = \"26.3\"\n[[native.mixin]]\nid = \"x\"\ntarget = \"game::tick\"\n[[native.loop]]\nid = \"l\"\nloop = \"block_entities.tick\"\n[[internals]]\nkind = \"fn\"\npath = \"game::foo\"\nhash = \"h1\"\n",
-        );
-        let input = read(dir.path()).unwrap();
-        assert_eq!(input.game_code.functions, ["game::tick"]);
-        assert_eq!(input.game_code.loops, ["block_entities.tick"]);
-        assert_eq!(
-            input.game_code.internals,
-            [(Some("fn".into()), "game::foo".into())]
-        );
-    }
-
-    #[test]
-    fn the_manifest_and_each_source_are_read_with_a_cap() {
+    fn each_source_is_read_with_a_cap() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let big = format!(
-            "capabilities = []\n# {}\n",
-            "x".repeat(MAX_MANIFEST_BYTES as usize)
-        );
-        write(root, "horizon-mod.toml", &big);
-        assert!(matches!(
-            read(root).unwrap_err(),
-            ReadError::TooLarge { what, most: MAX_MANIFEST_BYTES, .. } if what == "horizon-mod.toml"
-        ));
-        write(root, "horizon-mod.toml", "capabilities = []\n");
         write(
             root,
             "src/lib.rs",
@@ -507,16 +438,6 @@ mod tests {
         assert!(matches!(
             read(root).unwrap_err(),
             ReadError::TooLarge { what, most: MAX_SOURCE_BYTES, .. } if what == "src/lib.rs"
-        ));
-    }
-
-    #[test]
-    fn an_unreadable_manifest_is_an_error_not_a_panic() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), "horizon-mod.toml", "capabilities = [");
-        assert!(matches!(
-            read(dir.path()).unwrap_err(),
-            ReadError::Manifest(_)
         ));
     }
 

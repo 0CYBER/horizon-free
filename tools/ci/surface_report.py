@@ -242,7 +242,7 @@ def store_layouts(store: Path, build=build_layouts, run_git=git) -> Path:
 
 # The gate's own code: a pull request that changes it is checked by the code it changes.
 GATE_PATHS = ("tools/ci/surface_report.py", "tools/ci/surface.toml", "crates/horizon-mod-surface/",
-              "crates/horizon-mod-api-gen/src/bin/horizon-stage.rs", LAYOUTS_EXAMPLE)
+              "crates/horizon-stage/", LAYOUTS_EXAMPLE)
 WORKFLOW = ".github/workflows/ci.yml"
 
 

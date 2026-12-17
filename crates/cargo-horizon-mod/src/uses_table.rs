@@ -1,13 +1,11 @@
 //! What a code mod uses of the surface (design-fit.md 10.2): the scan of its source against the
 //! pinned SDK's `surface.json`, the table `build` packs as `uses.json`, and `check`'s summary.
 use crate::sdk_fetch::PinnedSdk;
+use horizon_mod_package::scan::{attach_game_code, read_mod_input};
 use horizon_mod_package::{Manifest, Package, index::native, manifest::MAX_USES};
-use mod_source::mod_uses::{self, ModInput, ReadError};
+use mod_source::mod_uses::{ModInput, ReadError};
 use mod_surface::child::ChildEntry;
-use mod_surface::uses::{
-    Built, Entry, ManifestFacts, Origin, USES_FILE, Used, Uses, UsesTable, game_fn_id,
-    game_internal_id, game_loop_id, uses_contained,
-};
+use mod_surface::uses::{Built, ManifestFacts, Origin, USES_FILE, Uses, UsesTable, uses_contained};
 use mod_surface::{Surface, leaf};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -36,9 +34,9 @@ pub(crate) enum Scanned {
 }
 
 /// The mod folder at `root` read for the scan, or what the scan answers without one. A folder
-/// that cannot be read at all, or a manifest that is not TOML, is an error.
+/// that cannot be read at all, or a manifest that fails the typed reader, is an error.
 fn read(root: &Path) -> Result<Result<ModInput, Scanned>, String> {
-    match mod_uses::read(root) {
+    match read_mod_input(root) {
         Ok(input) => Ok(Ok(input)),
         Err(ReadError::Exact(why)) => Ok(Err(Scanned::Exact(why))),
         Err(e @ (ReadError::Io { .. } | ReadError::Manifest(_))) => Err(e.to_string()),
@@ -90,50 +88,6 @@ pub(crate) fn scan_with_game(
         return Ok(Scanned::Unread(why));
     }
     Ok(Scanned::Uses(uses))
-}
-
-fn attach_game_code(
-    uses: &mut Uses,
-    game_code: &mod_source::mod_uses::DeclaredGameCode,
-    game_fingerprints: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    if game_code.is_empty() {
-        return Ok(());
-    }
-    let mut required_ids = Vec::new();
-    for target in &game_code.functions {
-        required_ids.push(game_fn_id(target));
-    }
-    for name in &game_code.loops {
-        required_ids.push(game_loop_id(name));
-    }
-    for (kind, path) in &game_code.internals {
-        required_ids.push(game_internal_id(kind.as_deref().unwrap_or("any"), path));
-    }
-    for id in required_ids {
-        let Some(hash) = game_fingerprints.get(&id) else {
-            return Err(format!("missing game-code fingerprint for {id}"));
-        };
-        uses.items.push(Used {
-            entry: Entry {
-                id,
-                hash: hash.clone(),
-                impls: Vec::new(),
-                built: None,
-                fields_hash: None,
-                fields: Vec::new(),
-                built_at: None,
-                paths: Vec::new(),
-                reached_from: Vec::new(),
-                version: None,
-            },
-            origin: Origin::Manifest,
-            note: None,
-        });
-    }
-    uses.items.sort_by(|a, b| a.entry.id.cmp(&b.entry.id));
-    uses.items.dedup_by(|a, b| a.entry.id == b.entry.id);
-    Ok(())
 }
 
 /// What the mod at `root` uses of `sdk`'s surface and build-data game-code fingerprints.
@@ -477,8 +431,8 @@ mod tests {
         std::fs::write(
             root.join("horizon-mod.toml"),
             format!(
-                "id = 'm'\nname = 'M'\nversion = '0.1.0'\napi = '0.2'\n\
-                 [native]\ngame = '26.3'\nhorizon = '{PIN}'\n\
+                "id = 'm'\nname = 'M'\nversion = '0.1.0'\napi = '0.2'\ncapabilities = ['registries']\n\
+                 [native]\ngame = '26.3'\nhorizon = '{PIN}'\nmixins = '{PIN}'\n\
                  [[native.mixin]]\nid = 'mx'\ntarget = 'game::tick'\nkind = 'HEAD'\nhelper = 'src/m.rs'\n\
                  [[native.loop]]\nid = 'lp'\nloop = 'block_entities.tick'\nhelper = 'src/l.rs'\nwith = 'MyLoop'\n\
                  [[internals]]\nkind = 'fn'\npath = 'game::helper'\nhash = 'int_h1'\n"
@@ -509,7 +463,7 @@ mod tests {
         )
         .unwrap();
         let game_fps = mod_surface::build_data::game_fingerprints(&build_data_dir).unwrap();
-        let input = mod_uses::read(root).unwrap();
+        let input = read_mod_input(root).unwrap();
         let mut uses = Uses { items: vec![] };
         attach_game_code(&mut uses, &input.game_code, &game_fps).unwrap();
         let table = uses.table(PIN);
