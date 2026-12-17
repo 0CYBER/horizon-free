@@ -107,7 +107,7 @@ fn an_egg_born_zombie_rolls_can_pick_up_loot_from_the_parent() {
     let Some(mut game) = game(&mut resources) else {
         return;
     };
-    game.world.health_rules.difficulty = Difficulty::Hard;
+    game.set_difficulty_forced(Difficulty::Hard as u8);
     let parent = spawn(&mut game, "minecraft:zombie");
     let index = game.mobs.iter().position(|m| m.id == parent).unwrap();
     let at = [

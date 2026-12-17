@@ -526,6 +526,11 @@ mod motion_tests {
                 .registry
                 .default_state("minecraft:stone")
                 .unwrap();
+            // The movement and floor span the x=16 chunk boundary.
+            game.world.chunks.insert(
+                (1, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(1, 0)),
+            );
             for x in 14..18 {
                 game.world.set(x, 63, 1, stone).unwrap();
             }

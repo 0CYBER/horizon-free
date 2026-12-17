@@ -424,8 +424,6 @@ mod tests {
         });
     }
 
-
-
     #[test]
     fn entity_tick_projectiles_each_cancel_and_target_refresh() {
         if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
@@ -1343,8 +1341,9 @@ mod tests {
             let mut trident = ThrownTrident::remote(503, Vec3::new(2.5, 64.5, 2.5), 0.0, 0.0);
             trident.velocity = Vec3::new(1.0, 0.0, 0.0);
             game.tridents.push(trident);
+            // Keep the stand outside the trident's flight path.
             game.armor_stands
-                .push(ArmorStand::new(504, Vec3::new(2.5, 64.0, 2.5), 0.0));
+                .push(ArmorStand::new(504, Vec3::new(2.5, 64.0, 6.5), 0.0));
 
             game.tick_item_frames();
             game.tick_paintings();
@@ -1487,7 +1486,8 @@ mod tests {
         mod_platform::testing::with_mods(mods, || {
             let mut resources = None;
             let mut game = crate::game::native_machines::tests::server_game(&mut resources);
-            game.options.dedicated = Some(Vec::new());
+            // CommandService uses the server console path, which requires a hub.
+            crate::game::native_item_places::tests::open_to_lan(&mut game);
             game.world
                 .chunks
                 .insert((0, 0), Arc::new(Chunk::empty(0, 0)));

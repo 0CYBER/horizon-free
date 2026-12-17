@@ -116,7 +116,27 @@ mod tests {
         // Client side: reads synced DATA_*_POSE and DATA_CLIENT_FLAGS from packets.
         with_client_game(|game| {
             let _server = logged_client(game);
-            game.spawn_entity(20, 20, "minecraft:armor_stand", [1.5, 64.0, 2.5], [0.0; 3]);
+            let kind = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:entity_type")
+                .unwrap()
+                .id("minecraft:armor_stand")
+                .unwrap();
+            game.handle_packet(play::Clientbound::AddEntity(play::AddEntity {
+                id: 20,
+                uuid: 20,
+                kind,
+                position: [1.5, 64.0, 2.5],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
             game.spawn_entity(21, 21, "minecraft:cow", [2.5, 64.0, 2.5], [0.0; 3]);
             game.handle_packet(play::Clientbound::SetEntityData(play::SetEntityData {
                 id: 20,
