@@ -1064,7 +1064,7 @@ impl Game<'_> {
         entity_boxes: &[Aabb],
         client: bool,
         splash: &mut impl FnMut(horizon_client::entities::ItemSplash),
-    ) -> (bool, bool, super::ahead::Landed, Option<Vec3>) {
+    ) -> (bool, bool, super::ahead::Landed, Option<Vec3>, Vec<BlockPos>) {
         let no_physics = escape_speed.is_some();
         let (step, landed) = self
             .item_tables()
@@ -1104,13 +1104,14 @@ impl Game<'_> {
                 }
             }
             if discarded || item.stack.count == 0 {
-                return (false, true, landed, step.original_movement());
+                return (false, true, landed, step.original_movement(), Vec::new());
             }
         }
+        let mut bubble_surfaces = Vec::new();
         let alive = self
             .item_tables()
-            .settle_item(item, no_physics, step, splash);
-        (alive, false, landed, step.original_movement())
+            .settle_item(item, no_physics, step, splash, &mut bubble_surfaces);
+        (alive, false, landed, step.original_movement(), bubble_surfaces)
     }
 }
 

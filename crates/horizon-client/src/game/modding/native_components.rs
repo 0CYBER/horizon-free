@@ -1357,13 +1357,6 @@ pub(in crate::game) fn stack_can_be_hurt_by(
     horizon_client::item_damage::stack_can_be_hurt_by(default, catalog, stack, name)
 }
 
-pub(in crate::game) const ITEM_ENVIRONMENT_DAMAGE: [&str; 4] = [
-    "minecraft:on_fire",
-    "minecraft:lava",
-    "minecraft:in_fire",
-    "minecraft:cactus",
-];
-
 pub(in crate::game) fn item_damage_resolver<'a>(
     models: &'a horizon_assets::item_model::ItemModels,
     catalog: &'a horizon_world::damage_source::Catalog,

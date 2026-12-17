@@ -983,6 +983,15 @@ pub(crate) fn lava_cauldron_contacts(
     contacts
 }
 
+/// Whether `bounds` contacts the inside shape of the lava cauldron at
+/// `(x, y, z)`: `LavaCauldronBlock.getEntityInsideCollisionShape`, the
+/// cauldron's solid shape plus its contents (12 pixels wide, from 4 through
+/// 15 pixels high). In particular, the rim and feet count too, but air above
+/// the contents does not.
+pub(crate) fn lava_cauldron_contact(bounds: Aabb, x: i32, y: i32, z: i32) -> bool {
+    touches_lava_cauldron(BlockPos::new(x, y, z), bounds, Vec3::ZERO)
+}
+
 /// `Entity.checkInsideBlocks` for a vehicle's move. The first effects pass
 /// walks the recorded move axis by axis; the second uses old to current.
 pub fn swept_lava_cauldrons(
@@ -7214,11 +7223,32 @@ mod lava_cauldron_probe_tests {
             ("item inside", entity_box(0.5, 64.5, 0.5, 0.25, 0.25), 1),
         ];
         for (name, bounds, expected) in cases {
+            // Pin the standalone scan still used by swept vehicle checks.
             assert_eq!(
                 lava_cauldron_contacts(&world, &registry, bounds),
                 expected,
                 "{name}"
             );
+            // The fused item scan's cauldron count for `bounds`: blocks in
+            // the deflated range passing the singular shape test.
+            let epsilon = f64::from(1e-5_f32);
+            let candidates = bounds.deflate(Vec3::new(epsilon, epsilon, epsilon));
+            let (lo, hi) = (candidates.min_position(), candidates.max_position());
+            let mut contacts = 0;
+            for x in lo.x.floor_i32()..=hi.x.floor_i32() {
+                for y in lo.y.floor_i32()..=hi.y.floor_i32() {
+                    for z in lo.z.floor_i32()..=hi.z.floor_i32() {
+                        if registry
+                            .state(world.block(x, y, z))
+                            .is_some_and(|s| s.name == "minecraft:lava_cauldron")
+                            && lava_cauldron_contact(bounds, x, y, z)
+                        {
+                            contacts += 1;
+                        }
+                    }
+                }
+            }
+            assert_eq!(contacts, expected, "{name}");
         }
     }
 }

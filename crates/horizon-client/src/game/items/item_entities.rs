@@ -2,17 +2,44 @@
 //! `tick_experience`), the stacks a destroyed container lets fall, and spawning and merging orbs.
 use super::*;
 
+/// `saved_refuses_damage` for `$damage` on item `$id`, cached in `$saved[$idx]`:
+/// the cache entry is filled on first use, so an untried damage costs nothing.
+macro_rules! saved_refusal {
+    ($s:ident, $id:expr, $saved:expr, $idx:expr, $damage:expr) => {{
+        match $saved[$idx] {
+            Some(v) => v,
+            None => {
+                // Through the fields alone, not a `Game` method: the closure
+                // this expands in also borrows the world mutably beside it.
+                let v = native_entity_invulnerable::saved_refuses_damage_in(
+                    &$s.persist.raw,
+                    &$s.health_resources.damage,
+                    $id,
+                    $damage,
+                    false,
+                );
+                $saved[$idx] = Some(v);
+                v
+            }
+        }
+    }};
+}
+
 /// Whether a native mod's invulnerability, the vanilla `isInvulnerableTo` and a saved
 /// `damage_resistant` refuse `$damage` (one of `ITEM_ENVIRONMENT_DAMAGE`) on item `$id`, with
-/// `$saved` what `saved_refuses_damage` answered for each, in `$world`.
+/// `$saved` the tick cache [`saved_refusal`] fills, in `$world`.
 macro_rules! item_refuses {
     ($s:ident, $id:expr, $saved:expr, $world:expr, $damage:expr) => {{
         let damage: &str = $damage;
+        // The saved refusal for this damage, asked of the item's saved data
+        // only on its first actual attempt this tick ($saved is that tick's
+        // cache): most items are never attempted, and asking up front cost
+        // a saved-data lookup per damage per item per tick.
         let vanilla = match damage {
-            "minecraft:on_fire" => $saved[0],
-            "minecraft:lava" => $saved[1],
-            "minecraft:in_fire" => $saved[2],
-            "minecraft:cactus" => $saved[3],
+            "minecraft:on_fire" => saved_refusal!($s, $id, $saved, 0, damage),
+            "minecraft:lava" => saved_refusal!($s, $id, $saved, 1, damage),
+            "minecraft:in_fire" => saved_refusal!($s, $id, $saved, 2, damage),
+            "minecraft:cactus" => saved_refusal!($s, $id, $saved, 3, damage),
             _ => false,
         };
         let source = horizon_client::health::HurtSource {
@@ -111,6 +138,40 @@ impl Game<'_> {
         }
     }
 
+    /// Whether `stack` can be hurt by fire (`minecraft:in_fire`), which every
+    /// item tick asks at least twice (the burning and the environment pass).
+    /// A stack with no component patch answers from its item's prototype
+    /// alone, so the last such item's answer is kept in `cache` and reused:
+    /// farms drop long runs of one item, and the resolver's two tree lookups
+    /// per ask dwarf the name comparison. A patched stack always asks the
+    /// resolver, and never fills the cache.
+    fn item_hurt_by_in_fire(
+        &self,
+        stack: &ItemStack,
+        cache: &mut Option<(std::sync::Arc<str>, bool)>,
+    ) -> bool {
+        let ask = |stack: &ItemStack| {
+            native_components::stack_can_be_hurt_by(
+                &self.pack.item_renderer.models,
+                &self.health_resources.damage,
+                stack,
+                "minecraft:in_fire",
+            )
+            .unwrap_or(true)
+        };
+        if stack.data().is_some() {
+            return ask(stack);
+        }
+        if let Some((item, hurt)) = cache.as_ref()
+            && (std::sync::Arc::ptr_eq(item, &stack.item) || **item == *stack.item)
+        {
+            return *hurt;
+        }
+        let hurt = ask(stack);
+        *cache = Some((stack.item.clone(), hurt));
+        hurt
+    }
+
     pub(super) fn tick_items(&mut self) -> FxHashMap<u32, Option<Vec3>> {
         self.native_item_sizes();
         let mut round = self.item_update_round();
@@ -185,6 +246,8 @@ impl Game<'_> {
         let provenance = self.lan.as_ref().is_some_and(|lan| lan.hub.provenance_on());
         let mut gone = Vec::new();
         let item_type = horizon_threads::work::entity_id("minecraft:item");
+        // The last unpatched stack's fire answer, for `item_hurt_by_in_fire`.
+        let mut hurt_cache: Option<(std::sync::Arc<str>, bool)> = None;
         let original_len = items.len();
         for i in 0..original_len {
             if removed[i] {
@@ -277,20 +340,32 @@ impl Game<'_> {
                 // `moveTowardsClosestSpace` draws the speed from the item's own random.
                 let escape_speed = no_physics.then(|| item.random.next_float() * 0.2 + 0.1);
                 let mut entered = Vec::new();
-                let (alive, discarded, landed, original) = self.tick_item_with_block_contacts(
-                    item,
-                    escape_speed,
-                    &nearby,
-                    false,
-                    &mut |splash| entered.push(splash),
-                );
-                (no_physics, alive, discarded, entered, landed, original)
+                let (alive, discarded, landed, original, bubble_surfaces) =
+                    self.tick_item_with_block_contacts(
+                        item,
+                        escape_speed,
+                        &nearby,
+                        false,
+                        &mut |splash| entered.push(splash),
+                    );
+                (
+                    no_physics,
+                    alive,
+                    discarded,
+                    entered,
+                    landed,
+                    original,
+                    bubble_surfaces,
+                )
             };
-            let (no_physics, alive, discarded, entered, landed, original) =
-                match moves.take(i, item, &mut at_turn) {
-                    Some(moved) => moved,
-                    None => at_turn(item),
-                };
+            // A move worked out ahead carries the bubble surfaces its settle
+            // passed, at the same box the tick reports them from; a move made
+            // at the turn reports them by scanning again below, as before.
+            let (moved, ahead_taken) = match moves.take(i, item, &mut at_turn) {
+                Some(moved) => (moved, true),
+                None => (at_turn(item), false),
+            };
+            let (no_physics, alive, discarded, entered, landed, original, bubble_surfaces) = moved;
             // Entity.doWaterSplashEffect: the server plays the sound (broadcast
             // to clients). Its addParticle is empty. Entity.checkFallDamage
             // runs the landing block's fallOn during the move: after baseTick's
@@ -308,17 +383,36 @@ impl Game<'_> {
             }
             // `Entity.baseTick`'s burning, heard where the tick started.
             let item_id = item.id;
-            let saved = native_components::ITEM_ENVIRONMENT_DAMAGE
-                .map(|damage| self.saved_refuses_damage(item_id, damage, false));
+            // The saved refusals, filled only for a damage actually attempted
+            // (see `item_refuses`).
+            let mut saved: [Option<bool>; 4] = [None; 4];
             let held = provenance_spill_snapshot(provenance && !fake_item, &item.stack);
-            let burning = item.burning_tick_with_hook(
-                start_in_lava,
-                &native_components::item_damage_resolver(
+            let in_fire = self.item_hurt_by_in_fire(&item.stack, &mut hurt_cache);
+            let in_fire_item = item.stack.item.clone();
+            let in_fire_unpatched = item.stack.data().is_none();
+            // Scoped so the resolver's borrows of the pack end with the call.
+            let burning = {
+                let resolver = native_components::item_damage_resolver(
                     &self.pack.item_renderer.models,
                     &self.health_resources.damage,
-                ),
-                |damage| item_refuses!(self, item_id, saved, &mut self.world, damage),
-            );
+                );
+                item.burning_tick_with_hook(
+                    start_in_lava,
+                    &|stack: &ItemStack, damage: &str| {
+                        if damage == "minecraft:in_fire"
+                            && in_fire_unpatched
+                            && stack.data().is_none()
+                            && (std::sync::Arc::ptr_eq(&in_fire_item, &stack.item)
+                                || *in_fire_item == *stack.item)
+                        {
+                            in_fire
+                        } else {
+                            resolver(stack, damage)
+                        }
+                    },
+                    |damage| item_refuses!(self, item_id, saved, &mut self.world, damage),
+                )
+            };
             self.post_item_hits(merging, burning.events, start);
             if item.health <= 0 {
                 removed[i] = true;
@@ -355,8 +449,12 @@ impl Game<'_> {
             // there after the items already in it (a hopper's pickup order).
             item.moved_from(item.previous);
             // Entity.handleOnAboveBubbleColumn: the server sends the particles of
-            // the surface of a bubble column the item is at the top of.
-            if merging {
+            // the surface of a bubble column the item is at the top of. A move
+            // worked out ahead already passed those surfaces in its settle, at
+            // this box; a move made at the turn scans for them here.
+            if merging && ahead_taken {
+                bubble_tops.extend(bubble_surfaces);
+            } else if merging {
                 bubble_tops.extend(horizon_client::motion::bubble_column_surfaces(
                     &self.world,
                     self.pack.assets.registry,
@@ -389,20 +487,42 @@ impl Game<'_> {
                 // contacts, which may have ignited the item this tick, so the
                 // question is asked every tick. Like Level.precipitationAt, skip
                 // the position checks when the rain level is too low.
+                // Read live, not cached at tick start: an item hook earlier in
+                // this loop (e.g. `entity_tick_pre`) may have set the weather.
                 let in_rain = self.weather_levels(1.0).0 > 0.2
                     && self.in_rain(item.position, item.bounds().max_position().y);
                 let held = provenance_spill_snapshot(provenance && !fake_item, &item.stack);
-                let environment = item.environment_tick_with_hook(
-                    &mut self.world,
-                    self.res.facts(),
-                    self.pack.assets.registry,
-                    &native_components::item_damage_resolver(
+                // The stack may have changed since the burning pass (its
+                // landing, the block contacts), so its fire answer is asked
+                // again here, through the same cache.
+                let in_fire = self.item_hurt_by_in_fire(&item.stack, &mut hurt_cache);
+                let in_fire_item = item.stack.item.clone();
+                let in_fire_unpatched = item.stack.data().is_none();
+                let environment = {
+                    let resolver = native_components::item_damage_resolver(
                         &self.pack.item_renderer.models,
                         &self.health_resources.damage,
-                    ),
-                    in_rain,
-                    |world, damage| item_refuses!(self, item_id, saved, world, damage),
-                );
+                    );
+                    item.environment_tick_with_hook(
+                        &mut self.world,
+                        self.res.facts(),
+                        self.pack.assets.registry,
+                        &|stack: &ItemStack, damage: &str| {
+                            if damage == "minecraft:in_fire"
+                                && in_fire_unpatched
+                                && stack.data().is_none()
+                                && (std::sync::Arc::ptr_eq(&in_fire_item, &stack.item)
+                                    || *in_fire_item == *stack.item)
+                            {
+                                in_fire
+                            } else {
+                                resolver(stack, damage)
+                            }
+                        },
+                        in_rain,
+                        |world, damage| item_refuses!(self, item_id, saved, world, damage),
+                    )
+                };
                 let at = item.position;
                 self.post_item_hits(merging, environment.damage_events, at);
                 if environment.should_play_lava_hurt_sound(item.ticks) {

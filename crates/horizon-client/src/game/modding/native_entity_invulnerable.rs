@@ -10,6 +10,49 @@ use super::{Game, commands::Target};
 use horizon_client::mobs::Damage;
 use mod_api::EntityRef;
 
+/// [`Game::saved_invulnerability`] over a saved-data map alone, for a caller
+/// that already borrows the map (and nothing else of the game) immutably.
+pub(in crate::game) fn saved_invulnerability_in(
+    raw: &std::collections::HashMap<u32, horizon_core::nbt::Tag>,
+    id: u32,
+) -> (bool, i32) {
+    use horizon_core::nbt::{JavaString, Tag};
+    use std::sync::LazyLock;
+    // The two keys, built once: a `JavaString` is UTF-16 in a `Vec`, and building one per
+    // lookup allocated twice for every armor stand, item and dragon, every tick.
+    static FLAG: LazyLock<JavaString> = LazyLock::new(|| "Invulnerable".into());
+    static WINDOW: LazyLock<JavaString> = LazyLock::new(|| "invulnerable_time".into());
+    match raw.get(&id) {
+        Some(Tag::Compound(map)) => (
+            matches!(map.get(&*FLAG), Some(Tag::Byte(1))),
+            match map.get(&*WINDOW) {
+                Some(Tag::Int(ticks)) => *ticks,
+                _ => 0,
+            },
+        ),
+        _ => (false, 0),
+    }
+}
+
+/// [`Game::saved_refuses_damage`] over the saved-data map and the damage
+/// registry alone.
+pub(in crate::game) fn saved_refuses_damage_in(
+    raw: &std::collections::HashMap<u32, horizon_core::nbt::Tag>,
+    registry: &horizon_world::damage_source::Catalog,
+    id: u32,
+    damage_type: &str,
+    creative_source: bool,
+) -> bool {
+    let (flag, window) = saved_invulnerability_in(raw, id);
+    if !flag && window <= 0 {
+        return false;
+    }
+    let bypass = registry
+        .id(damage_type)
+        .is_some_and(|kind| registry.in_tag(kind, "minecraft:bypasses_invulnerability"));
+    !(bypass || creative_source)
+}
+
 impl Game<'_> {
     /// Whether a named causing entity is a creative player.
     pub(in crate::game) fn creative_damage_source_id(&self, id: i32) -> bool {
@@ -178,22 +221,7 @@ impl Game<'_> {
     /// entity data: the `Invulnerable` flag and the `invulnerable_time`
     /// window. `(false, 0)` where its data has neither.
     pub(in crate::game) fn saved_invulnerability(&self, id: u32) -> (bool, i32) {
-        use horizon_core::nbt::{JavaString, Tag};
-        use std::sync::LazyLock;
-        // The two keys, built once: a `JavaString` is UTF-16 in a `Vec`, and building one per
-        // lookup allocated twice for every armor stand, item and dragon, every tick.
-        static FLAG: LazyLock<JavaString> = LazyLock::new(|| "Invulnerable".into());
-        static WINDOW: LazyLock<JavaString> = LazyLock::new(|| "invulnerable_time".into());
-        match self.persist.raw.get(&id) {
-            Some(Tag::Compound(map)) => (
-                matches!(map.get(&*FLAG), Some(Tag::Byte(1))),
-                match map.get(&*WINDOW) {
-                    Some(Tag::Int(ticks)) => *ticks,
-                    _ => 0,
-                },
-            ),
-            _ => (false, 0),
-        }
+        saved_invulnerability_in(&self.persist.raw, id)
     }
     /// The saved `invulnerable_time` tag of a non-mob entity's data (arismoko/horizon#916):
     /// 0 where its entity data has none. None for a kind that keeps none.
@@ -214,15 +242,13 @@ impl Game<'_> {
         damage_type: &str,
         creative_source: bool,
     ) -> bool {
-        let (flag, window) = self.saved_invulnerability(id);
-        if !flag && window <= 0 {
-            return false;
-        }
-        let registry = &self.health_resources.damage;
-        let bypass = registry
-            .id(damage_type)
-            .is_some_and(|kind| registry.in_tag(kind, "minecraft:bypasses_invulnerability"));
-        !(bypass || creative_source)
+        saved_refuses_damage_in(
+            &self.persist.raw,
+            &self.health_resources.damage,
+            id,
+            damage_type,
+            creative_source,
+        )
     }
     /// `DamageSource.isCreativePlayer` (arismoko/horizon#916): the causing player's creative
     /// mode, the host's own or a guest's; false for anything else. The one

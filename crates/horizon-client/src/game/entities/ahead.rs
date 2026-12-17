@@ -16,6 +16,7 @@ use horizon_client::{
     world::World,
 };
 use horizon_core::geometry::{Aabb, Vec3, border::BorderGeometry};
+use horizon_core::position::BlockPos;
 use horizon_world::{block_collision::BlockCollisionRegistry, registry::BlockRegistry};
 
 /// From this many items their moves go to the helper threads.
@@ -107,6 +108,7 @@ impl ItemTables<'_> {
         no_physics: bool,
         step: ItemStep,
         splash: &mut impl FnMut(ItemSplash),
+        bubble_surfaces: &mut Vec<BlockPos>,
     ) -> bool {
         item.finish_move_block_effects(
             self.world,
@@ -116,7 +118,12 @@ impl ItemTables<'_> {
             step,
             self.context,
         );
-        item.push_by_bubble_column(self.world, self.registry, self.facts, self.collision);
+        // The surface columns this push passes are the ones the item tick
+        // reports after the move, at the same box: handed back instead of
+        // scanning the same blocks again there.
+        item.push_by_bubble_column_over(self.world, self.registry, self.facts, self.collision, |pos| {
+            bubble_surfaces.push(pos);
+        });
         let alive = item.tick_settle(self.world, self.facts, no_physics, step, self.context);
         // ItemEntity.tick refreshes immersion and splashes on water entry.
         let before = item.velocity;
@@ -135,8 +142,17 @@ pub(super) fn reach(item: &ItemEntity) -> Aabb {
 }
 
 /// An item's move as its turn makes it: without physics (inside a block), alive, discarded, its
-/// splashes, where it landed, and the original displacement of a physics move.
-pub(super) type Moved = (bool, bool, bool, Vec<ItemSplash>, Landed, Option<Vec3>);
+/// splashes, where it landed, the original displacement of a physics move, and the bubble
+/// column surfaces its settle passed.
+pub(super) type Moved = (
+    bool,
+    bool,
+    bool,
+    Vec<ItemSplash>,
+    Landed,
+    Option<Vec3>,
+    Vec<BlockPos>,
+);
 
 /// `Entity.checkFallDamage`'s landing: the fall, the item's position and box, and how many of the
 /// tick's splashes came before it (`Entity.baseTick`'s; the water entry after the move comes
@@ -178,9 +194,11 @@ fn move_alone(
             splashes,
             landed,
             step.original_movement(),
+            Vec::new(),
         );
     }
-    let alive = tables.settle_item(item, no_physics, step, &mut |s| splashes.push(s));
+    let mut bubble_surfaces = Vec::new();
+    let alive = tables.settle_item(item, no_physics, step, &mut |s| splashes.push(s), &mut bubble_surfaces);
     (
         no_physics,
         alive,
@@ -188,6 +206,7 @@ fn move_alone(
         splashes,
         landed,
         step.original_movement(),
+        bubble_surfaces,
     )
 }
 
@@ -310,7 +329,9 @@ mod tests {
 
     /// One item tick with the moves worked out ahead leaves every item, and the level's random,
     /// as the tick that moves each item at its turn: items escaping a block (their own random),
-    /// floating in water, falling, and merging into a later item before its turn (whose move
+    /// floating in water, ending a move at the top of a bubble column they started above
+    /// (so the surfaces handed back from ahead are that column, not the empty scan at their
+    /// starting box), falling, and merging into a later item before its turn (whose move
     /// is then made at its turn).
     #[test]
     #[ignore = "daily"]
@@ -334,6 +355,7 @@ mod tests {
         let registry = game.pack.assets.registry;
         let stone = registry.default_state("minecraft:stone").unwrap();
         let water = registry.default_state("minecraft:water").unwrap();
+        let bubble = registry.default_state("minecraft:bubble_column").unwrap();
         let mut escaping = Vec::new();
         for x in 0..16 {
             for z in 0..16 {
@@ -353,6 +375,18 @@ mod tests {
                     2 => {
                         let _ = game.spawn_item(stack(1), [fx, 66.0, fz], [0.0; 3], 0);
                         let _ = game.spawn_item(stack(5), [fx, 66.0, fz], [0.0; 3], 0);
+                    }
+                    3 => {
+                        // In air above the surface column at 65, falling into it this
+                        // move; iron, so no neighbouring stone stack merges it away
+                        // before its turn.
+                        game.world.set(x, 65, z, bubble).unwrap();
+                        let _ = game.spawn_item(
+                            ItemStack::new("minecraft:iron_ingot", 1),
+                            [fx, 66.0, fz],
+                            [0.0; 3],
+                            10,
+                        );
                     }
                     _ => {
                         let _ = game.spawn_item(stack(1), [fx, 67.0, fz], [0.1, 0.2, -0.1], 10);
