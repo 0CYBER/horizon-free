@@ -573,6 +573,7 @@ fn block_aliases_keep_the_original_item_in_placement_context() {
         }
         fn before_state_for_placement(
             &self,
+            _: &horizon_world::level::Ticks,
             _: BlockStateId,
             c: &PlacementContext,
             _: horizon_world::fluid::FluidState,
@@ -4203,6 +4204,7 @@ fn content_wall_pairs_place_each_forms_own_state() {
         fn emit(&mut self, _: LevelEvent) {}
         fn before_state_for_placement(
             &self,
+            _: &horizon_world::level::Ticks,
             state: BlockStateId,
             _: &PlacementContext,
             _: horizon_world::fluid::FluidState,

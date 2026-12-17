@@ -685,6 +685,7 @@ impl LevelAccess for GameLevel<'_> {
     #[allow(clippy::option_option)]
     fn before_state_for_placement(
         &self,
+        ticks: &Ticks,
         state: BlockStateId,
         context: &PlacementContext,
         fluid: FluidState,
@@ -693,13 +694,30 @@ impl LevelAccess for GameLevel<'_> {
         // Asked on both sides, as vanilla asks `Block.getStateForPlacement`: a
         // remote client predicts placement with any local mod part for the block.
         if let Some(fluid) = native_world_read::api_fluid_state(fluid) {
-            self.native_state_for_placement(self.dimension, state, context, fluid, answer);
+            super::mod_api_host::LevelView::new(self, ticks).native_state_for_placement(
+                self.dimension,
+                state,
+                context,
+                fluid,
+                answer,
+            );
         }
     }
-    fn before_can_survive(&self, pos: BlockPos, state: BlockStateId, survives: &mut Option<bool>) {
+    fn before_can_survive(
+        &self,
+        ticks: &Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+        survives: &mut Option<bool>,
+    ) {
         // Asked on both sides, as vanilla asks `BlockBehaviour.canSurvive`: a
         // remote client predicts placement survival with any local mod part.
-        self.native_can_survive(self.dimension, pos, state, survives);
+        super::mod_api_host::LevelView::new(self, ticks).native_can_survive(
+            self.dimension,
+            pos,
+            state,
+            survives,
+        );
     }
     fn before_can_sustain_plant(
         &self,

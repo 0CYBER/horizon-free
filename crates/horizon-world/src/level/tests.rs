@@ -4992,6 +4992,7 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         }
         fn before_state_for_placement(
             &self,
+            _ticks: &Ticks,
             state: BlockStateId,
             context: &PlacementContext,
             fluid: FluidState,
@@ -5210,6 +5211,7 @@ fn survive_hooks_answer_for_the_block() {
         }
         fn before_can_survive(
             &self,
+            _ticks: &Ticks,
             _pos: BlockPos,
             state: BlockStateId,
             survives: &mut Option<bool>,

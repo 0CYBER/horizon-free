@@ -881,6 +881,7 @@ pub trait LevelAccess: BlockEntityNeighbors {
     #[allow(clippy::option_option)]
     fn before_state_for_placement(
         &self,
+        _ticks: &Ticks,
         _state: BlockStateId,
         _context: &PlacementContext,
         _fluid: FluidState,
@@ -895,6 +896,7 @@ pub trait LevelAccess: BlockEntityNeighbors {
     /// default does nothing.
     fn before_can_survive(
         &self,
+        _ticks: &Ticks,
         _pos: BlockPos,
         _state: BlockStateId,
         _survives: &mut Option<bool>,

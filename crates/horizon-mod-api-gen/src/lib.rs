@@ -771,7 +771,7 @@ mod tests {
             host_param(&level, Some(true), false),
             param("&mut dyn LevelRandomHost", "self")
         );
-        let ticks = "&mut super::mod_api_host::LevelTicks { level: self, ticks }";
+        let ticks = "&mut super::mod_api_host::LevelTicks::new(self, ticks)";
         assert_eq!(
             host_param(&level, Some(false), true),
             param("&mut dyn LevelTicksHost", ticks)
@@ -779,6 +779,14 @@ mod tests {
         assert_eq!(
             host_param(&level, Some(true), true),
             param("&mut dyn LevelWriteHost", ticks)
+        );
+        let level_view = Hook::sample(
+            "horizon_client::game::native_hooks::base::LevelView<'_>::native_can_survive",
+            Side::Server,
+        );
+        assert_eq!(
+            host_param(&level_view, Some(false), false),
+            param("&dyn LevelHost", "self")
         );
         assert_eq!(host_param(&level, None, false), None);
         let level_both = Hook {

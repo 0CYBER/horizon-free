@@ -46,6 +46,7 @@ struct SurvivalView<'g, 'a> {
     game: &'g Game<'a>,
     level: LevelRef,
     world: &'g World,
+    ticks: &'g horizon_world::level::Ticks,
     dimension: LevelDimension,
     darken: i32,
     missing: Cell<bool>,
@@ -121,7 +122,13 @@ impl LevelAccess for SurvivalView<'_, '_> {
             .get(&[pos.x, pos.y, pos.z])
             .map(|s| s.progress)
     }
-    fn before_can_survive(&self, pos: BlockPos, state: BlockStateId, survives: &mut Option<bool>) {
+    fn before_can_survive(
+        &self,
+        _ticks: &horizon_world::level::Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+        survives: &mut Option<bool>,
+    ) {
         if !super::api_values::block_state::block_listens(mod_api::HookId::CanSurvive, state) {
             return;
         }
@@ -290,6 +297,55 @@ impl LevelHost for SurvivalView<'_, '_> {
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.game.enabled_feature_ids().clone())
     }
+    fn try_signal(&self, pos: [i32; 3], direction: Direction) -> Option<i32> {
+        Some(
+            self.game
+                .res
+                .behaviours()
+                .signals(self, self.ticks)
+                .signal(BlockPos::new(pos[0], pos[1], pos[2]), direction),
+        )
+    }
+    fn try_direct_signal(&self, pos: [i32; 3], direction: Direction) -> Option<i32> {
+        Some(
+            self.game
+                .res
+                .behaviours()
+                .signals(self, self.ticks)
+                .direct_signal(BlockPos::new(pos[0], pos[1], pos[2]), direction),
+        )
+    }
+    fn try_direct_signal_to(&self, pos: [i32; 3]) -> Option<i32> {
+        Some(
+            self.game
+                .res
+                .behaviours()
+                .signals(self, self.ticks)
+                .direct_signal_to(BlockPos::new(pos[0], pos[1], pos[2])),
+        )
+    }
+    fn try_best_neighbor_signal(&self, pos: [i32; 3]) -> Option<i32> {
+        Some(
+            self.game
+                .res
+                .behaviours()
+                .signals(self, self.ticks)
+                .best_neighbor_signal(BlockPos::new(pos[0], pos[1], pos[2])),
+        )
+    }
+    fn try_has_neighbor_signal(&self, pos: [i32; 3]) -> Option<bool> {
+        Some(
+            self.game
+                .res
+                .behaviours()
+                .signals(self, self.ticks)
+                .has_neighbor_signal(BlockPos::new(pos[0], pos[1], pos[2])),
+        )
+    }
+    fn collision_shape(&self, pos: [i32; 3]) -> Option<Vec<[f64; 6]>> {
+        self.track(pos[0], pos[1], pos[2]);
+        super::native_state_shapes::loaded_collision_boxes(self.world, self.game.collision, pos)
+    }
 }
 
 impl Game<'_> {
@@ -332,6 +388,7 @@ impl Game<'_> {
             game: self,
             level,
             world,
+            ticks,
             dimension: dim.level(),
             darken: self.sky_darken_in(world, dim),
             missing: Cell::new(false),

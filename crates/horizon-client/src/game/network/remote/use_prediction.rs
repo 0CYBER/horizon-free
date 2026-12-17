@@ -902,6 +902,7 @@ mod tests {
             }
             fn before_state_for_placement(
                 &self,
+                _ticks: &horizon_world::level::Ticks,
                 state: BlockStateId,
                 context: &PlacementContext,
                 _fluid: FluidState,
@@ -918,6 +919,7 @@ mod tests {
             }
             fn before_can_survive(
                 &self,
+                _ticks: &horizon_world::level::Ticks,
                 pos: BlockPos,
                 state: BlockStateId,
                 survives: &mut Option<bool>,
@@ -944,9 +946,11 @@ mod tests {
 
         let base = MockClientLevel { obstructed: false };
         let preview = DryLevel::new(&base);
+        let ticks = horizon_world::level::Ticks::default();
 
         let mut refused_place = None;
         preview.before_state_for_placement(
+            &ticks,
             MOD_DEFAULT,
             &context_at(REFUSED_PLACE),
             FluidState::EMPTY,
@@ -956,6 +960,7 @@ mod tests {
 
         let mut allowed_place = None;
         preview.before_state_for_placement(
+            &ticks,
             MOD_DEFAULT,
             &context_at(ALLOWED),
             FluidState::EMPTY,
@@ -965,6 +970,7 @@ mod tests {
 
         let mut vanilla_place = None;
         preview.before_state_for_placement(
+            &ticks,
             VANILLA_STONE,
             &context_at(ALLOWED),
             FluidState::EMPTY,
@@ -973,15 +979,15 @@ mod tests {
         assert_eq!(vanilla_place, None);
 
         let mut refused_survive = None;
-        preview.before_can_survive(REFUSED_SURVIVE, MOD_ROTATED, &mut refused_survive);
+        preview.before_can_survive(&ticks, REFUSED_SURVIVE, MOD_ROTATED, &mut refused_survive);
         assert_eq!(refused_survive, Some(false));
 
         let mut allowed_survive = None;
-        preview.before_can_survive(ALLOWED, MOD_ROTATED, &mut allowed_survive);
+        preview.before_can_survive(&ticks, ALLOWED, MOD_ROTATED, &mut allowed_survive);
         assert_eq!(allowed_survive, Some(true));
 
         let mut vanilla_survive = None;
-        preview.before_can_survive(REFUSED_SURVIVE, VANILLA_STONE, &mut vanilla_survive);
+        preview.before_can_survive(&ticks, REFUSED_SURVIVE, VANILLA_STONE, &mut vanilla_survive);
         assert_eq!(vanilla_survive, None);
 
         assert!(preview.is_unobstructed(ALLOWED, MOD_ROTATED));

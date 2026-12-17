@@ -139,6 +139,42 @@ pub trait LevelHost {
     fn enabled_features(&self) -> FeatureFlags {
         unimplemented!("LevelHost::enabled_features")
     }
+    /// How strongly the block at `pos` powers its neighbour on the `direction` side, power it
+    /// conducts included (`SignalGetter.getSignal(pos, direction)`), 0 to 15: the game's own
+    /// read, mods' `block_signal` and `should_check_weak_power` parts included, as
+    /// `LevelRef::signal` reads it. Returns `None` where the callback's level has no signal view.
+    fn try_signal(&self, _pos: [i32; 3], _direction: Direction) -> Option<i32> {
+        None
+    }
+    /// The strong power alone that the block at `pos` gives that way
+    /// (`SignalGetter.getDirectSignal(pos, direction)`), 0 to 15. Returns `None` where the
+    /// callback's level has no signal view.
+    fn try_direct_signal(&self, _pos: [i32; 3], _direction: Direction) -> Option<i32> {
+        None
+    }
+    /// The strongest strong power reaching the block at `pos` (`SignalGetter.getDirectSignalTo`).
+    /// Returns `None` where the callback's level has no signal view.
+    fn try_direct_signal_to(&self, _pos: [i32; 3]) -> Option<i32> {
+        None
+    }
+    /// The strongest power reaching the block at `pos` (`SignalGetter.getBestNeighborSignal`).
+    /// Returns `None` where the callback's level has no signal view.
+    fn try_best_neighbor_signal(&self, _pos: [i32; 3]) -> Option<i32> {
+        None
+    }
+    /// Whether any neighbour powers the block at `pos` (`SignalGetter.hasNeighborSignal`),
+    /// asking no side past the first that does. Returns `None` where the callback's level has no
+    /// signal view.
+    fn try_has_neighbor_signal(&self, _pos: [i32; 3]) -> Option<bool> {
+        None
+    }
+    /// The block's collision boxes at `pos`, block-local (`[min_x, min_y, min_z, max_x, max_y,
+    /// max_z]`), with an empty collision context. Empty for a block with no collision; `None` for
+    /// an unloaded position, outside the build height, or where the callback's level has no
+    /// collision view. Never loads a chunk.
+    fn collision_shape(&self, _pos: [i32; 3]) -> Option<Vec<[f64; 6]>> {
+        None
+    }
     /// Whether `pos` sees the sky (`BlockAndLightGetter.canSeeSky`): the published sky light
     /// is full (15). `Some(false)` in dimensions without a sky layer; in skylit dimensions
     /// storage gives full sky above the allocated column and where no column is resident.

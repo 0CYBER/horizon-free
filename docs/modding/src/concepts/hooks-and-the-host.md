@@ -198,6 +198,8 @@ load or reload, and `ClientPacketReceived { integrated_server }` for a client's 
 integrated client, whose server already updated the shared static data. Installing client tags
 announces the bound defaults; it does not rebind those defaults.
 
+`LevelHost` also carries redstone signal reads (`try_signal`, `try_direct_signal`, `try_direct_signal_to`, `try_best_neighbor_signal`, `try_has_neighbor_signal`) and `collision_shape(pos)`. The existing `LevelTicksHost` signal methods keep their non-optional results. Each `try_` signal read returns `Option`: `Some` on hosts that carry the simulation's ticks (placement, survival, tick, and shape-update hooks) and `None` where the callback's level has no signal view. `collision_shape(pos)` returns the block-local collision boxes at `pos` (empty for no collision; `None` for unloaded positions or outside the build height, without loading a chunk).
+
 `LevelHost` has no random access: a draw from a read-only hook inside a level write would shift the level's random sequence away from vanilla's order. A hook that may draw is given a `LevelRandomHost`.
 `LevelRandomHost::with_random` draws from the level on the side running the hook.
 On the server it advances the same stream as `LevelRef::with_random`. On the client

@@ -1,0 +1,2 @@
+# LevelHost redstone signal and collision-shape reads in placement/survival views.
+horizon-client game::native_entity_refs::tests::a_placement_view_reads_redstone_and_collision_shapes lib daily resources

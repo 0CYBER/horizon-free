@@ -8,10 +8,44 @@ use horizon_core::{
     position::BlockPos,
 };
 use horizon_world::{
-    collision_context::CollisionContext, entity_obstruction::shape_meets_box,
-    registry::BlockStateId,
+    block_collision::BlockCollisionRegistry, collision_context::CollisionContext,
+    entity_obstruction::shape_meets_box, registry::BlockStateId,
 };
 use mod_api::{BlockShapeKind, LevelReadError, LevelRef};
+
+pub(super) fn loaded_collision_boxes(
+    world: &World,
+    collision: &BlockCollisionRegistry<'_>,
+    pos @ [x, y, z]: [i32; 3],
+) -> Option<Vec<[f64; 6]>> {
+    world
+        .is_loaded_at(x, y, z)
+        .then(|| collision_boxes(world, collision, world.block(x, y, z), pos))
+}
+
+/// Block-local collision boxes for `state` at `pos` with an empty collision context.
+/// Shared by `LevelRef::block_shape` (collision) and `LevelHost::collision_shape`.
+pub(super) fn collision_boxes(
+    world: &World,
+    collision: &BlockCollisionRegistry<'_>,
+    state: BlockStateId,
+    pos: [i32; 3],
+) -> Vec<[f64; 6]> {
+    let mut scene = SceneCollisions {
+        world,
+        binding: collision,
+        subject: None,
+    };
+    collision
+        .collision_shape_with_context(
+            &mut scene,
+            state,
+            BlockPos::new(pos[0], pos[1], pos[2]),
+            &CollisionContext::empty(false),
+        )
+        .map(|shape| super::native_block_state_reads::voxel_shape_boxes(&shape))
+        .unwrap_or_default()
+}
 
 impl Game<'_> {
     /// The same outline traversal without allocating a box list.
@@ -128,22 +162,7 @@ impl Game<'_> {
                 .outline_boxes_iter(world, state, anims, pos, false)
                 .map(|bounds| std::array::from_fn(|i| bounds[i] - f64::from(pos[i % 3])))
                 .collect(),
-            BlockShapeKind::Collision => {
-                let mut scene = SceneCollisions {
-                    world,
-                    binding: self.collision,
-                    subject: None,
-                };
-                self.collision
-                    .collision_shape_with_context(
-                        &mut scene,
-                        state,
-                        BlockPos::new(pos[0], pos[1], pos[2]),
-                        &CollisionContext::empty(false),
-                    )
-                    .map(|shape| super::native_block_state_reads::voxel_shape_boxes(&shape))
-                    .unwrap_or_default()
-            }
+            BlockShapeKind::Collision => collision_boxes(world, self.collision, state, pos),
             BlockShapeKind::Visual => {
                 match horizon_client::mobs::visual_shape(self.res.facts(), state) {
                     horizon_client::mobs::VisualShape::Empty => Vec::new(),

@@ -663,6 +663,9 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.enabled_features.clone())
     }
+    fn collision_shape(&self, pos: [i32; 3]) -> Option<Vec<[f64; 6]>> {
+        super::native_state_shapes::loaded_collision_boxes(self.world, self.collision, pos)
+    }
     fn can_see_sky(&self, pos: [i32; 3]) -> Option<bool> {
         Some(super::native_viewed_levels::world_can_see_sky(
             self.world, pos,
@@ -927,14 +930,34 @@ impl mod_api::LevelRandomHost for super::native_hooks::HitLevel<'_> {
     }
 }
 
-pub(super) struct LevelTicks<'a, L> {
+pub(super) struct LevelTicks<'a, L, T = &'a mut Ticks> {
     pub level: L,
-    pub ticks: &'a mut Ticks,
+    pub ticks: T,
+    _level: std::marker::PhantomData<&'a ()>,
 }
 
-impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::LevelHost
-    for LevelTicks<'b, L>
+/// Read-only level view with access to the simulation's ticks, so placement and survival hooks
+/// can read redstone signals alongside block, fluid and collision-shape queries.
+pub(super) type LevelView<'a> = LevelTicks<'a, &'a super::GameLevel<'a>, &'a Ticks>;
+
+impl<'a, L, T> LevelTicks<'a, L, T> {
+    pub(super) fn new(level: L, ticks: T) -> Self {
+        Self {
+            level,
+            ticks,
+            _level: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<'a, L, T> mod_api::LevelHost for LevelTicks<'a, L, T>
+where
+    L: std::ops::Deref<Target = super::GameLevel<'a>>,
+    T: std::ops::Deref<Target = Ticks>,
 {
+    fn block_entity_data(&self, entity: mod_api::BlockEntityRef) -> Option<mod_api::Compound> {
+        mod_api::LevelHost::block_entity_data(&*self.level, entity)
+    }
     fn block_state_id(&self, name: &str) -> Option<mod_api::BlockState> {
         mod_api::LevelHost::block_state_id(&*self.level, name)
     }
@@ -997,6 +1020,39 @@ impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::Lev
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::LevelHost::enabled_features(&*self.level)
     }
+    fn try_signal(&self, pos: [i32; 3], direction: Direction) -> Option<i32> {
+        Some(
+            self.signals()
+                .signal(BlockPos::new(pos[0], pos[1], pos[2]), direction),
+        )
+    }
+    fn try_direct_signal(&self, pos: [i32; 3], direction: Direction) -> Option<i32> {
+        Some(
+            self.signals()
+                .direct_signal(BlockPos::new(pos[0], pos[1], pos[2]), direction),
+        )
+    }
+    fn try_direct_signal_to(&self, pos: [i32; 3]) -> Option<i32> {
+        Some(
+            self.signals()
+                .direct_signal_to(BlockPos::new(pos[0], pos[1], pos[2])),
+        )
+    }
+    fn try_best_neighbor_signal(&self, pos: [i32; 3]) -> Option<i32> {
+        Some(
+            self.signals()
+                .best_neighbor_signal(BlockPos::new(pos[0], pos[1], pos[2])),
+        )
+    }
+    fn try_has_neighbor_signal(&self, pos: [i32; 3]) -> Option<bool> {
+        Some(
+            self.signals()
+                .has_neighbor_signal(BlockPos::new(pos[0], pos[1], pos[2])),
+        )
+    }
+    fn collision_shape(&self, pos: [i32; 3]) -> Option<Vec<[f64; 6]>> {
+        mod_api::LevelHost::collision_shape(&*self.level, pos)
+    }
     fn face_sturdy(
         &self,
         pos: [i32; 3],
@@ -1010,7 +1066,10 @@ impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::Lev
     }
 }
 
-impl<'a: 'b, 'b> mod_api::LevelRandomHost for LevelTicks<'b, &mut super::GameLevel<'a>> {
+impl<'a, T> mod_api::LevelRandomHost for LevelTicks<'a, &mut super::GameLevel<'a>, T>
+where
+    T: std::ops::Deref<Target = Ticks>,
+{
     fn is_client_side(&self) -> bool {
         mod_api::LevelRandomHost::is_client_side(&*self.level)
     }
@@ -1025,8 +1084,10 @@ impl<'a: 'b, 'b> mod_api::LevelRandomHost for LevelTicks<'b, &mut super::GameLev
     }
 }
 
-impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::LevelTicksHost
-    for LevelTicks<'b, L>
+impl<'a, L, T> mod_api::LevelTicksHost for LevelTicks<'a, L, T>
+where
+    L: std::ops::Deref<Target = super::GameLevel<'a>>,
+    T: std::ops::DerefMut<Target = Ticks>,
 {
     fn game_time(&self) -> Option<i64> {
         Some(horizon_world::level::LevelAccess::game_time(&*self.level))
@@ -1034,11 +1095,11 @@ impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::Lev
 
     fn schedule_block_tick(&mut self, pos: [i32; 3], block: mod_api::BlockKey, delay: i32) -> bool {
         self.level
-            .native_schedule_block_tick(self.ticks, pos, block, delay)
+            .native_schedule_block_tick(&mut self.ticks, pos, block, delay)
     }
     fn schedule_fluid_tick(&mut self, pos: [i32; 3], fluid: &str, delay: i32) -> bool {
         self.level
-            .native_schedule_fluid_tick(self.ticks, pos, fluid, delay)
+            .native_schedule_fluid_tick(&mut self.ticks, pos, fluid, delay)
     }
     fn signal(&self, pos: [i32; 3], direction: Direction) -> i32 {
         self.signals()
@@ -1062,15 +1123,22 @@ impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::Lev
     }
 }
 
-impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> LevelTicks<'b, L> {
+impl<'a, L, T> LevelTicks<'a, L, T>
+where
+    L: std::ops::Deref<Target = super::GameLevel<'a>>,
+    T: std::ops::Deref<Target = Ticks>,
+{
     /// The level in place read through the game's own `SignalGetter`, with this write's
     /// comparator outputs.
     fn signals(&self) -> horizon_world::level::Signals<'_, super::GameLevel<'a>> {
-        self.level.behaviours.signals(&*self.level, &*self.ticks)
+        self.level.behaviours.signals(&*self.level, &self.ticks)
     }
 }
 
-impl<'a: 'b, 'b> mod_api::LevelWriteHost for LevelTicks<'b, &mut super::GameLevel<'a>> {
+impl<'a, T> mod_api::LevelWriteHost for LevelTicks<'a, &mut super::GameLevel<'a>, T>
+where
+    T: std::ops::DerefMut<Target = Ticks>,
+{
     fn set_block(
         &mut self,
         pos: [i32; 3],
@@ -1081,16 +1149,16 @@ impl<'a: 'b, 'b> mod_api::LevelWriteHost for LevelTicks<'b, &mut super::GameLeve
             return false;
         };
         self.level
-            .native_set_block(self.ticks, pos, state, flags.bits())
+            .native_set_block(&mut self.ticks, pos, state, flags.bits())
     }
 
     fn remove_block(&mut self, pos: [i32; 3], moved: bool) -> bool {
-        self.level.remove_block_write(self.ticks, pos, moved)
+        self.level.remove_block_write(&mut self.ticks, pos, moved)
     }
 
     fn set_block_property(&mut self, pos: [i32; 3], key: &str, value: &str, flags: i32) -> bool {
         self.level
-            .native_set_block_property(self.ticks, pos, key, value, flags)
+            .native_set_block_property(&mut self.ticks, pos, key, value, flags)
     }
 
     fn play_sound(
@@ -1138,14 +1206,15 @@ impl<'a: 'b, 'b> mod_api::LevelWriteHost for LevelTicks<'b, &mut super::GameLeve
             return false;
         };
         self.level
-            .write_update_neighbors(self.ticks, pos, source, update)
+            .write_update_neighbors(&mut self.ticks, pos, source, update)
     }
 
     fn neighbor_changed(&mut self, pos: [i32; 3], source: mod_api::BlockState) -> bool {
         let Ok(source) = source.try_into_engine(&()) else {
             return false;
         };
-        self.level.write_neighbor_changed(self.ticks, pos, source)
+        self.level
+            .write_neighbor_changed(&mut self.ticks, pos, source)
     }
 }
 

@@ -3099,6 +3099,58 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn a_placement_view_reads_redstone_and_collision_shapes() {
+        use horizon_core::geometry::Direction::{East, North, West};
+        use mod_api::LevelHost;
+
+        with_game(|game| {
+            lever_on(game, "minecraft:stone");
+            let (stone, lever, beside, far, unloaded) = (
+                [5, 64, 5],
+                [6, 64, 5],
+                [4, 64, 5],
+                [5, 64, 9],
+                [1000, 64, 1000],
+            );
+            game.with_level(|_, level, ticks| {
+                // Plain `GameLevel` answers `collision_shape`, and returns `None` for signals.
+                assert_eq!(level.try_has_neighbor_signal(beside), None);
+                assert_eq!(level.try_best_neighbor_signal(beside), None);
+                assert_eq!(level.try_direct_signal_to(stone), None);
+                assert_eq!(level.try_signal(lever, North), None);
+                assert_eq!(level.try_direct_signal(lever, East), None);
+                assert_eq!(
+                    level.collision_shape(stone),
+                    Some(vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]])
+                );
+                assert_eq!(level.collision_shape(far), Some(vec![]));
+                assert_eq!(level.collision_shape(unloaded), None);
+                assert_eq!(level.collision_shape([5, -100, 5]), None);
+
+                // `LevelView` (what `state_for_placement` and `can_survive` receive) answers both.
+                let view = super::super::mod_api_host::LevelView::new(&*level, &*ticks);
+                assert_eq!(view.try_has_neighbor_signal(beside), Some(true));
+                assert_eq!(view.try_best_neighbor_signal(beside), Some(15));
+                assert_eq!(view.try_direct_signal_to(stone), Some(15));
+                assert_eq!(view.try_direct_signal_to(beside), Some(0));
+                assert_eq!(view.try_signal(lever, North), Some(15));
+                assert_eq!(view.try_direct_signal(lever, East), Some(15));
+                assert_eq!(view.try_direct_signal(lever, North), Some(0));
+                assert_eq!(view.try_signal(stone, West), Some(15));
+                assert_eq!(view.try_has_neighbor_signal(far), Some(false));
+                assert_eq!(view.try_best_neighbor_signal(far), Some(0));
+                assert_eq!(
+                    view.collision_shape(stone),
+                    Some(vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]])
+                );
+                assert_eq!(view.collision_shape(far), Some(vec![]));
+                assert_eq!(view.collision_shape(unloaded), None);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn block_part_answers_is_pathfindable_once_per_state_and_type() {
         use mod_api::entity::mobs::PathComputationType::{self, Air, Land, Water};
 
@@ -5633,7 +5685,7 @@ pub(super) mod tests {
             assert_eq!(game.world.block(5, 64, 0), water);
             game.world.set(5, 64, 0, waterlogged).unwrap();
             let removed = game.with_level(|_, level, ticks| {
-                let mut host = super::super::mod_api_host::LevelTicks { level, ticks };
+                let mut host = super::super::mod_api_host::LevelTicks::new(level, ticks);
                 mod_api::LevelWriteHost::remove_block(&mut host, [5, 64, 0], moved)
             });
             assert!(removed);

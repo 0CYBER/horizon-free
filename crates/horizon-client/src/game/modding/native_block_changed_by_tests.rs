@@ -93,7 +93,7 @@ fn block_changed_by_names_the_player_the_command_the_explosion_and_the_mod() {
             game.as_guest(12, |g| {
                 g.with_level(|_, level, ticks| {
                     LevelWriteHost::set_block(
-                        &mut LevelTicks { level, ticks },
+                        &mut LevelTicks::new(level, ticks),
                         [3, 64, 0],
                         api_stone,
                         BlockUpdateFlags::NEIGHBORS,
