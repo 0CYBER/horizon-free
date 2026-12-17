@@ -1393,6 +1393,8 @@ struct Game<'a> {
     health_hud: hud_layout::HealthHud,
     /// Reusable per-frame HUD geometry batch; reset each frame to retain buffer capacity.
     hud_batch: HudBatch,
+    /// When `hud_batch` was built, and whether this frame may reuse it (game/interface/hud_throttle.rs).
+    hud_throttle: hud_throttle::HudThrottle,
     /// Reusable per-frame HUD layout draw list shared across crosshair/hotbar/health/xp passes.
     hud_draws: Vec<hud_layout::GuiDraw>,
     /// Reusable per-frame glyph scratch buffer shared across HUD text draws.
@@ -9411,6 +9413,12 @@ impl Game<'_> {
         )>,
     ) -> HudBatch {
         let mut hud = std::mem::replace(&mut self.hud_batch, HudBatch::scratch([1, 1]));
+        // A reload overlay draws this frame only, so neither reuse nor cache its batch.
+        let transient_overlay = reload.is_some() || self.reload_overlay_draw.is_some();
+        // Past a few hundred fps the HUD is the same batch frame after frame.
+        if !transient_overlay && self.reuse_hud(&mut hud, size) {
+            return hud;
+        }
         horizon_client::spans::time("hud", || self.hud_into(size, &mut hud));
         self.flush_ime(&mut hud);
         self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
@@ -9423,6 +9431,7 @@ impl Game<'_> {
         if let Some((frame, style, logo)) = reload {
             frame.draw(&mut hud, &self.gui.atlas, &style, &logo);
         }
+        self.hud_built(&hud, size, !transient_overlay);
         hud
     }
 
@@ -11483,6 +11492,7 @@ impl<'a> Game<'a> {
             pack_ids: None,
             health_hud: hud_layout::HealthHud::default(),
             hud_batch: HudBatch::scratch([1, 1]),
+            hud_throttle: Default::default(),
             hud_draws: Vec::new(),
             hud_glyph_scratch: HudGlyphScratch::new(),
             started: now,

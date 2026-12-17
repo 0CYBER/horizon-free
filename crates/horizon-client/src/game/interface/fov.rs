@@ -399,13 +399,20 @@ impl Game<'_> {
     /// towards 1.125 by half the frame's `DeltaTracker.getGameTimeDeltaTicks`
     /// (the clock's tickrate-aware advance, not the frame's raw length) and
     /// reset to 0.5 while not scoping in first person.
-    pub(super) fn draw_spyglass(&mut self, batch: &mut HudBatch) {
+    pub(super) fn advance_spyglass(&mut self) -> bool {
         self.scope_scale += 0.5 * self.clock.game_time_delta_ticks() * (1.125 - self.scope_scale);
         if !self.camera_type.is_first_person() {
-            return;
+            return false;
         }
         if !self.scoping() {
             self.scope_scale = 0.5;
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn draw_spyglass(&mut self, batch: &mut HudBatch) {
+        if !self.advance_spyglass() {
             return;
         }
         let draws =
