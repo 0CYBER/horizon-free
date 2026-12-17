@@ -14,7 +14,7 @@ reopened; labels never start it):
 | Job | Runs on | What | Time |
 | --- | --- | --- | --- |
 | `verify` | Blacksmith's runners for every pull request (approved forks' included), the merge queue and main's pushes. `SELF_HOSTED_CI=all` sends this repository's own to our checks runners (label `horizon-checks`, the CI VPS's); forks' pull requests see no repository variable, so no switch moves them ([CI runners](ci-runners.md)) | One job per part, side by side: the public-tree check and the Python tests (`verify (tree and Python tests)`), rustfmt and clippy with warnings denied (`verify (format and lint)`), clippy of the server build (`verify (server build lint)`), the launcher's checks (`verify (launcher)`) and the Rust tests (`verify (Rust tests)`); `verify` waits for them and passes when each passed or had nothing to do. Each Rust part keeps its build folder between runs (a sticky disk on Blacksmith's, the runner's own on ours) | ~8 min |
-| `parity / parity` | A registered runner with the label `horizon-game`; no current repository runner advertises this label | Only for a change to a harness, an oracle, a probe or the runner (or the `run-parity` label): the vanilla harnesses the change can affect (`tools/parity.py --changed <base>`). Other pull requests skip it: [parity-main](#parity-on-main) checks them on main | seconds when nothing is affected; minutes per affected harness |
+| `parity / parity` | A registered runner with the label `horizon-game`; no current repository runner advertises this label | Only for a change to a harness, an oracle, a probe or the runner (or the `run-parity` label), and a harness change only with `SELF_HOSTED_PARITY=true`: the vanilla harnesses the change can affect (`tools/parity.py --changed <base>`). Other pull requests skip it: [parity-main](#parity-on-main) checks them on main | seconds when nothing is affected; minutes per affected harness |
 
 Pushes to main run `verify` only; the nightly audit covers main's harnesses.
 
@@ -41,7 +41,9 @@ runs `frame_identity` ([parity-workflow.md](parity-workflow.md)), which no autom
 any change that moves the picture on purpose. Like `full-parity`, it is read when the job starts.
 
 Horizon never downloads the game, so pull-request harnesses run only on a registered `horizon-game` runner with
-the maintainer's own copy. No current repository runner advertises that label. Main's batch runs use the dedicated
+the maintainer's own copy. No current repository runner advertises that label, so automatic pull-request parity
+(a harness change with no label) is skipped while `SELF_HOSTED_PARITY` is unset instead of queueing for a day
+(#21695); a `run-parity` or `frame-identity` label still queues the job on purpose. Main's batch runs use the dedicated
 `horizon-parity-main` runner, and hosted parity remains the advisory route on Blacksmith.
 
 The job tests the pull request's head merged into main's current tip, which is what merging it would land: harness
@@ -106,10 +108,12 @@ ordinary pull request doesn't wait for them.
 **An ordinary pull request merges on CI.** A Team member:
 
 1. reads the whole diff (for a fork, before adding `run-parity`: that runs the fork's code on a maintainer's machine);
-2. adds `run-parity` to a fork's pull request; our own branches run `parity` by themselves. Since #2448 it tests
+2. adds `run-parity` to a fork's pull request; our own branches run `parity` by themselves when
+   `SELF_HOSTED_PARITY=true`, and `run-parity` only asks for it deliberately otherwise. Since #2448 it tests
    the pull request merged into main;
-3. merges once `verify` and `parity` pass, nobody's change request is open, and every comment has been read (a
-   "don't merge" from anyone holds it).
+3. merges once `verify` passes, `parity` too when `SELF_HOSTED_PARITY=true` or `run-parity` asked for it, nobody's
+   change request is open, and every comment has been read (a "don't merge" from anyone holds it). A gameplay
+   change waits for its `needs-proof` proof first.
 
 Never merge your own pull request: another Team member reviews and merges it. Never push to, force-push or rebase a
 contributor's branch.
@@ -226,7 +230,8 @@ which runs them on main a batch of merges at a time, on the dedicated z2-mini Li
 A pull request still runs its own parity job when it changes a harness script, an oracle
 (`mods/horizon/src/test/`), a probe (`crates/*/examples/`, `game/*_fixture.rs`, `game/*_harness.rs`), the runner
 (`tools/parity*.py`, `tools/lab.py`, `tools/parity_hosts.json`, `tools/differences/`, `parity*.yml`), or carries the `run-parity` label
-(`run-parity.yml` runs it when the label is added).
+(`run-parity.yml` runs it when the label is added) — a harness change with no label queues only with
+`SELF_HOSTED_PARITY=true`, since no repository runner advertises `horizon-game` now (#21695).
 
 ## Game releases
 
@@ -357,7 +362,7 @@ There is no daily run: `daily.yml` and the workflows it called (`ignored-tests.y
 | `perf-wasm.yml` | Pull requests and pushes to main that change `crates/horizon-perf/`, `crates/horizon-perf-format/`, `crates/horizon-bench/`, `xtask/`, `Cargo.lock`, `Cargo.toml` or the workflow itself; manual dispatch | On Linux: `horizon-perf`'s `wasm` test |
 | `mod-registry.yml` | Pull requests and pushes to main that change `crates/horizon-mod-package/`, `crates/horizon-mod-registry/` or the workflow itself | On Linux: `horizon-mod-registry`'s tests |
 | `telemetry-server.yml` | Pull requests and pushes to main that change `crates/horizon-telemetry/`, `crates/horizon-telemetry-server/` or the workflow itself | On Linux: `horizon-telemetry-server`'s tests |
-| `parity.yml`, from `ci.yml` (`parity`) and `run-parity.yml` | A pull request from this repository that changes a harness, an oracle, a probe or the runner, or carries the `run-parity` or `frame-identity` label; the `run-parity` label being added | On a registered self-hosted `horizon-game` runner: the harnesses the change can affect (`tools/parity.py --changed`); no current repository runner advertises this label |
+| `parity.yml`, from `ci.yml` (`parity`) and `run-parity.yml` | A pull request from this repository that changes a harness, an oracle, a probe or the runner (automatic only with `SELF_HOSTED_PARITY=true`), or carries the `run-parity` or `frame-identity` label; the `run-parity` label being added | On a registered self-hosted `horizon-game` runner: the harnesses the change can affect (`tools/parity.py --changed`); no current repository runner advertises this label |
 | `parity-main.yml` | Pushes to main; manual dispatch on `main` | On z2-mini's self-hosted Linux `horizon-parity-main` runner: the harnesses the push can affect |
 | `nightly.yml` (`audit`) | Manual dispatch only (no schedule since the Mac mini left in 2026-12) | On a self-hosted macOS `horizon-game` runner, which no machine provides now: every harness (`tools/parity.py --all`) |
 

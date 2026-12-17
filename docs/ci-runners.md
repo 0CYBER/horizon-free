@@ -13,7 +13,7 @@ we have to the max") every job that can runs on our own machines, and GitHub's p
 | `vps-light-1`…`-8` | the CI VPS | `horizon-light` | The bots, as playhorizon's light runners below |
 | `playhorizon-light-1`…`-12` | playhorizon (partner's server, 8 vCPU) | `horizon-light`, `playhorizon-light` | The bots that run main's own scripts: `pr labels`, `overlap note`, `cancel-on-close`, `claim command`, `triage command`, `mojang republish`, `nightly build`'s `answer`, and `checks`' `parity-scope` |
 | `playhorizon-ci-1`, `playhorizon-ci-2` | playhorizon | `playhorizon-ci` | Nothing routed since 2026-11-03 (they took `checks` of this repository's own pull requests with the old `SELF_HOSTED_CI=all`) |
-| `playhorizon-horizon` | playhorizon, when registered | `horizon-game` | Pull-request parity ([release-flow.md](release-flow.md#the-parity-job)); no current repository runner advertises this label |
+| `playhorizon-horizon` | playhorizon, when registered | `horizon-game` | Pull-request parity ([release-flow.md](release-flow.md#the-parity-job)): automatic only with `SELF_HOSTED_PARITY=true`, otherwise only a `run-parity`/`frame-identity` label queues it; no current repository runner advertises this label |
 | `z2-parity-main` | z2-mini Linux, dedicated service user | `horizon-parity-main` | `parity-main` on pushes to `main` and trusted manual dispatches |
 | `ludovics-mac-mini*` | Mac mini, gone since 2026-12 | `horizon-release`, `horizon-nightly` | The nightly audit and any remaining Mac-only job wait for a Mac; the game's macOS builds run on GitHub's `macos-15` |
 
@@ -368,6 +368,19 @@ gh variable delete SELF_HOSTED_CI --repo horizon-rust/horizon             # the 
 
 It is `light` since 2026-11-17, when the desktop's runners were removed. Set `light` when the CI VPS is down, `off`
 when playhorizon is down or moves: the bots would wait for it. Back to the default when they return.
+
+Pull-request parity uses a separate switch, `SELF_HOSTED_PARITY`, because its runner is a different pool:
+`checks`' automatic `parity` job (a pull request that changes a harness, an oracle, a probe or the runner) runs only
+with `SELF_HOSTED_PARITY=true`. Unset — the default, and the state while no repository runner advertises
+`horizon-game` — that job is skipped instead of waiting a day for a runner nobody registered (#21695). A
+`run-parity` or `frame-identity` label still queues it on purpose, `parity-main` and hosted parity still check
+main, and hand-started nightly/JFR runs still queue where such a runner exists. Register a `horizon-game` runner
+and set the variable to restore automatic pull-request parity:
+
+```sh
+gh variable set SELF_HOSTED_PARITY --body true --repo horizon-rust/horizon
+gh variable delete SELF_HOSTED_PARITY --repo horizon-rust/horizon   # back to skipping automatic parity
+```
 
 ## Forks
 

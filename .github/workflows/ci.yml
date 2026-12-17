@@ -6,7 +6,9 @@ name: checks
 # pull requests skip it. Disposable hosted runners keep forks away from the Mac mini's release and parity data.
 # parity: the vanilla harnesses a pull request's changes can affect, on the Mac mini's runner, which holds the
 # maintainer's own Minecraft files (Horizon never downloads the game); .github/workflows/parity.yml. Only for a pull
-# request that changes a harness, oracle, probe or the runner: the rest are checked on main by parity-main. A fork's pull
+# request that changes a harness, oracle, probe or the runner: the rest are checked on main by parity-main. Automatic
+# parity queues only with SELF_HOSTED_PARITY=true (no horizon-game runner is registered now, so an automatic job
+# would wait a day for nobody, #21695); a run-parity or frame-identity label still runs it on purpose. A fork's pull
 # request runs it only when a maintainer adds the run-parity label (.github/workflows/run-parity.yml), so labels
 # never start this workflow. See docs/release-flow.md.
 on:
@@ -942,6 +944,7 @@ jobs:
     runs-on: ${{ vars.SELF_HOSTED_CI != 'off' && fromJSON('["self-hosted", "linux", "horizon-light"]') || 'blacksmith-2vcpu-ubuntu-2404' }}
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      explicit: ${{ steps.scope.outputs.explicit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -952,19 +955,39 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+          SELF_HOSTED_PARITY: ${{ vars.SELF_HOSTED_PARITY }}
         run: |
           changed=$(git diff --name-only "$(git merge-base "$BASE_SHA" HEAD)" HEAD)
           harness=$(grep -E '^(tools/test_[a-z0-9_]+_parity\.py|tools/(parity[a-z_]*|lab)\.py|tools/parity_hosts\.json|tools/differences/|mods/horizon/src/test/|crates/[^/]+/examples/|crates/horizon-client/src/game/[a-z_]*(fixture|harness)\.rs|\.github/workflows/parity[a-z-]*\.yml)' <<< "$changed" || true)
-          if [ -n "$harness" ] || [[ " $LABELS " == *" run-parity "* ]] || [[ " $LABELS " == *" frame-identity "* ]]; then
+          explicit=false
+          if [[ " $LABELS " == *" run-parity "* ]] || [[ " $LABELS " == *" frame-identity "* ]]; then
+            explicit=true
+          fi
+          if [ -n "$harness" ] || [ "$explicit" = true ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "explicit=$explicit" >> "$GITHUB_OUTPUT"
             echo "The pull request runs its harnesses: ${harness:-label run-parity}"
+            if [ "$explicit" != true ]; then
+              case "$SELF_HOSTED_PARITY" in
+                [Tt][Rr][Uu][Ee]) ;;
+                *)
+                  echo "Automatic parity is off (SELF_HOSTED_PARITY is not true and no horizon-game runner is registered, #21695): the parity job is skipped instead of waiting a day for a runner nobody runs. Add the run-parity label to run it now, or set SELF_HOSTED_PARITY=true once such a runner is registered."
+                  ;;
+              esac
+            fi
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "explicit=false" >> "$GITHUB_OUTPUT"
             echo "No harness, oracle, probe or runner change: parity-main checks this on main"
           fi
   parity:
     needs: parity-scope
-    if: needs.parity-scope.outputs.run == 'true'
+    # Automatic parity (a harness change, no label) queues only when a horizon-game runner is enabled with
+    # SELF_HOSTED_PARITY=true: no repository runner advertises that label now, so the job would wait a day and fail
+    # (#21695). A run-parity or frame-identity label queues it on purpose, as run-parity.yml does for a fork.
+    if: >-
+      needs.parity-scope.outputs.run == 'true' &&
+      (vars.SELF_HOSTED_PARITY == 'true' || needs.parity-scope.outputs.explicit == 'true')
     uses: ./.github/workflows/parity.yml
     with:
       base: ${{ github.event.pull_request.base.sha }}

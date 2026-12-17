@@ -101,6 +101,24 @@ def runs_on(block):
     return ""
 
 
+def job_if(block):
+    """The job's if value, a folded (`>-`) one included, whitespace collapsed."""
+    lines = block.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("if:"):
+            value = line.split("if:", 1)[1].strip()
+            if value in (">-", ">", "|"):
+                indent = len(line) - len(line.lstrip()) + 2
+                folded = []
+                for l in lines[i + 1:]:
+                    if not l.startswith(" " * indent):
+                        break
+                    folded.append(l.strip())
+                value = " ".join(folded)
+            return " ".join(value.split())
+    return ""
+
+
 def routed():
     """(where, triggers, workflow text, job block, runs-on, pools) for every job that can run on our runners."""
     for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -166,6 +184,80 @@ class OwnRunnerTests(unittest.TestCase):
         self.assertIn(f"needs: [{', '.join(VERIFY_NEEDS)}]", ci["verify"])
         # Never skipped: GitHub counts a skipped required check as passed.
         self.assertIn("if: always()", ci["verify"])
+
+    def test_automatic_pr_parity_queues_only_with_a_game_runner(self):
+        # No repository runner advertises horizon-game now (#21695): an automatic parity job (a harness change, no
+        # label) would wait a day for one and fail. It queues only with SELF_HOSTED_PARITY=true; a run-parity or
+        # frame-identity label (parity-scope's explicit) still queues it on purpose.
+        ci = dict(jobs((WORKFLOWS / "ci.yml").read_text()))
+        self.assertIn("explicit:", ci["parity-scope"])
+        # The whole condition: a `||` in place of the `&&` would queue automatic parity
+        # with SELF_HOSTED_PARITY unset, which no runner would pick up.
+        self.assertEqual(
+            job_if(ci["parity"]),
+            "needs.parity-scope.outputs.run == 'true' && "
+            "(vars.SELF_HOSTED_PARITY == 'true' || needs.parity-scope.outputs.explicit == 'true')",
+        )
+        if not BASH:
+            return
+        # Also pin the producer script in parity-scope: a harness-only change must emit explicit=false
+        # (so it does not bypass the SELF_HOSTED_PARITY gate), while run-parity / frame-identity emit explicit=true.
+        lines = ci["parity-scope"].splitlines()
+        run_idx = next(i for i, l in enumerate(lines) if l.strip() == "run: |")
+        indent = len(lines[run_idx]) - len(lines[run_idx].lstrip()) + 2
+        script_lines = []
+        for l in lines[run_idx + 1:]:
+            if l.strip() and not l.startswith(" " * indent):
+                break
+            script_lines.append(l[indent:] if len(l) >= indent else "")
+        script = "\n".join(script_lines)
+
+        def run_scope(changed_files, labels="", self_hosted_parity=""):
+            with tempfile.TemporaryDirectory() as tmp:
+                out_file = Path(tmp) / "github_output"
+                out_file.touch()
+                stub = (
+                    'git() {\n'
+                    '  if [ "$1" = "merge-base" ]; then echo "base"; return 0; fi\n'
+                    '  if [ "$1" = "diff" ]; then printf "%s\\n" "$TEST_CHANGED"; return 0; fi\n'
+                    '  return 1\n'
+                    '}\n'
+                )
+                env = {
+                    **os.environ,
+                    "BASE_SHA": "base",
+                    "LABELS": labels,
+                    "SELF_HOSTED_PARITY": self_hosted_parity,
+                    "GITHUB_OUTPUT": str(out_file),
+                    "TEST_CHANGED": changed_files,
+                }
+                res = subprocess.run([BASH, "-euo", "pipefail", "-c", stub + script],
+                                     env=env, capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                outputs = dict(
+                    line.split("=", 1) for line in out_file.read_text().splitlines() if "=" in line
+                )
+                return outputs, res.stdout
+
+        # Harness-only change, no label, gate unset -> run=true, explicit=false, logs skip reason.
+        out, log = run_scope("tools/test_mob_ai_parity.py")
+        self.assertEqual(out, {"run": "true", "explicit": "false"})
+        self.assertIn("Automatic parity is off", log)
+
+        # Harness-only change, no label, gate enabled case-insensitively -> run=true, explicit=false, no skip log.
+        out, log = run_scope("tools/differences/example.toml", self_hosted_parity="TRUE")
+        self.assertEqual(out, {"run": "true", "explicit": "false"})
+        self.assertNotIn("Automatic parity is off", log)
+
+        # Deliberate labels -> explicit=true even without harness changes or SELF_HOSTED_PARITY.
+        for label in ("run-parity", "frame-identity"):
+            out, log = run_scope("crates/horizon-core/src/lib.rs", labels=label)
+            self.assertEqual(out, {"run": "true", "explicit": "true"}, label)
+            self.assertNotIn("Automatic parity is off", log, label)
+
+        # Unrelated change, no label -> run=false, explicit=false.
+        out, _ = run_scope("crates/horizon-core/src/lib.rs")
+        self.assertEqual(out, {"run": "false", "explicit": "false"})
 
     def test_forks_reach_only_the_checks_runners(self):
         # An approved fork's pull request ending in 0 runs on horizon-checks like this repository's own (GitHub's

@@ -44,8 +44,11 @@ EFFECTS = [
      "Point the job at a hosted runner or cancel it."),
     ("horizon-release", "The launcher's macOS builds wait, so no launcher release is published.",
      "Players keep their launcher. Nothing to do on GitHub until a Mac runner is back."),
-    ("horizon-game", "A pull request's own parity job waits (it isn't required: merging still works).",
-     "Merge on `verify` after reading the diff; label pull requests that touch gameplay `needs-proof`."),
+    ("horizon-game", "A deliberately requested job waits for a runner: a parity job (a `run-parity` label, or a "
+                      "hand-started nightly or JFR run). Automatic pull-request parity no longer queues, since no "
+                      "repository runner advertises this label (it isn't required: merging still works).",
+     "Merge on `verify` after reading the diff, cancel the waiting labelled run, and label pull requests that "
+     "touch gameplay `needs-proof`."),
 ]
 
 
