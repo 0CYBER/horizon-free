@@ -106,6 +106,11 @@ pub trait ItemsHost {
     #[access(WorldOnly)]
     fn item_to_snbt(&self, stack: &ItemStack) -> Option<String>;
     /// Side: both.
+    /// The item ability names this game asks of `ItemPart::can_perform_action`, sorted
+    /// (`ItemAbility.getActions`). A mod's own abilities are not listed.
+    #[access(Metadata)]
+    fn item_abilities(&self) -> Vec<String>;
+    /// Side: both.
     /// The jukebox song facts (`JukeboxSong`) resolved from `stack`'s effective
     /// `minecraft:jukebox_playable` component (per-stack override, else item default),
     /// looked up in the loaded `minecraft:jukebox_song` registry (vanilla, data packs,

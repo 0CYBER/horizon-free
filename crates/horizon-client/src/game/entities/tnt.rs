@@ -407,10 +407,11 @@ impl Game<'_> {
         }
         self.mob_by_uuid(uuid).map(|m| (Who::Mob(m), None))
     }
-    /// `TntBlock.useItemOn`: flint and steel or a fire charge primes TNT.
+    /// `TntBlock.useItemOn`: flint and steel, a fire charge, or a stack with `firestarter_light`
+    /// primes TNT.
     pub(super) fn ignite_tnt(&mut self, stack: &ItemStack) -> Result<bool> {
         let item = &*stack.item;
-        if item != "minecraft:flint_and_steel" && item != "minecraft:fire_charge" {
+        if !self.stack_fire_starter(stack) {
             return Ok(false);
         }
         let Some(hit) = self.pick() else {
@@ -450,10 +451,10 @@ impl Game<'_> {
         });
         self.process_level_events()?;
         self.swing_arm();
-        if item == "minecraft:flint_and_steel" {
-            self.damage_held(1);
-        } else {
+        if item == "minecraft:fire_charge" {
             self.consume_held();
+        } else {
+            self.damage_held(1);
         }
         self.award_stat("used", item, 1);
         Ok(true)

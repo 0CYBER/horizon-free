@@ -702,7 +702,7 @@ fn existing_fieldless_enum_layouts_match_baseline() {
     );
     assert_eq!(
         <crate::item::types::ToolAbility as Wire>::layout(&mut vec![]),
-        0x827369a6d277c284,
+        0x31c9cb79de49863a,
         "ToolAbility"
     );
     assert_eq!(

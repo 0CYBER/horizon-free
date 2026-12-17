@@ -573,9 +573,17 @@ impl Game<'_> {
             .get(&stack.item)
             .is_some_and(|i| i.is("minecraft:fishing_rod"))
     }
+    /// Whether `stack` acts as a cast fishing rod (`fishing_rod_cast`).
+    pub(super) fn can_cast_rod(&self, stack: &ItemStack) -> bool {
+        self.stack_can_perform(
+            stack,
+            super::item_abilities::ability::FISHING_ROD_CAST,
+            self.is_rod(stack),
+        )
+    }
     fn holds_rod(&self) -> bool {
-        self.held().is_some_and(|s| self.is_rod(s))
-            || self.offhand.as_ref().is_some_and(|s| self.is_rod(s))
+        self.held().is_some_and(|s| self.can_cast_rod(s))
+            || self.offhand.as_ref().is_some_and(|s| self.can_cast_rod(s))
     }
     /// `FishingRodItem.use`.
     pub(super) fn use_fishing_rod(&mut self, stack: &ItemStack) -> bool {
@@ -1467,7 +1475,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn main_hand_rod(&self) -> bool {
-        self.held().is_some_and(|s| self.is_rod(s))
+        self.held().is_some_and(|s| self.can_cast_rod(s))
     }
     /// The hook's position this frame.
     fn hook_position(&self, alpha: f64) -> Option<glam::DVec3> {

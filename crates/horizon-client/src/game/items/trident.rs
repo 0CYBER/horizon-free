@@ -71,7 +71,9 @@ impl Game<'_> {
     /// Returns false for `InteractionResult.FAIL` (about to break, or Riptide
     /// while dry) so callers neither dip the hand nor consume the click.
     pub(super) fn use_trident(&mut self, stack: &ItemStack) -> bool {
-        if &*stack.item != "minecraft:trident" {
+        if &*stack.item != "minecraft:trident"
+            || !self.stack_can_perform(stack, super::item_abilities::ability::TRIDENT_THROW, true)
+        {
             return false;
         }
         let max = self.trident_max_damage(stack);
@@ -165,9 +167,13 @@ impl Game<'_> {
         if ticks < 10 {
             return;
         }
-        let Some(stack) = self.held().cloned() else {
+        let Some(stack) = self.held() else {
             return;
         };
+        if !self.stack_can_perform(stack, super::item_abilities::ability::TRIDENT_THROW, true) {
+            return;
+        }
+        let stack = stack.clone();
         let Some(eye) = self.eye_position() else {
             return;
         };

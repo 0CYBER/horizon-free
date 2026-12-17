@@ -166,7 +166,9 @@ impl Game<'_> {
             self.award_stat("used", item, 1);
             return Ok(true);
         }
-        if item == "minecraft:shears" && sulfur_cube::has_body(m) {
+        if self.held_shears(super::item_abilities::ability::SHEARS_REMOVE_ARMOR)
+            && sulfur_cube::has_body(m)
+        {
             // shear: out comes the block, and nothing is swallowed for 5 s.
             let sheared = self.mobs[index].extra.body_stack().map(|s| s.item.clone());
             self.eject_sulfur_block(index);

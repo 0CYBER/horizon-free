@@ -107,14 +107,21 @@ impl Game<'_> {
         let held_is_block_item = held
             .and_then(|s| self.items().get(&s.item))
             .is_some_and(|i| i.block.is_some());
-        let held_is_axe = held.is_some_and(|s| self.is_axe(&s.item));
+        let can_modify = held.is_some_and(|s| match &*block_name {
+            "minecraft:pumpkin" => {
+                self.stack_shears(s, super::super::item_abilities::ability::SHEARS_CARVE)
+            }
+            "minecraft:copper_golem_statue" => self.is_axe(&s.item),
+            "minecraft:tnt" => self.stack_fire_starter(s),
+            _ => false,
+        });
         if let Some(result) = client_block_use_answer(
             &block_name,
             vault_active,
             hive_full,
             held.map(|s| &*s.item),
             held_is_block_item,
-            held_is_axe,
+            can_modify,
             || held.is_some_and(|s| self.remote_block_place_can_place(hit, s)),
         ) {
             return (result, DryUse::default());
@@ -1131,7 +1138,7 @@ fn client_block_use_answer(
     hive_full: bool,
     held_item: Option<&str>,
     held_is_block_item: bool,
-    held_is_axe: bool,
+    can_modify: bool,
     can_place_beside: impl FnOnce() -> bool,
 ) -> Option<InteractionResult> {
     match block_name {
@@ -1159,13 +1166,13 @@ fn client_block_use_answer(
         }
         // PumpkinBlock.useItemOn: shears on an uncarved pumpkin returns SUCCESS
         // on the client too (the server carves it).
-        "minecraft:pumpkin" if held_item == Some("minecraft:shears") => {
+        "minecraft:pumpkin" | "minecraft:tnt" if can_modify => {
             Some(InteractionResult::Success)
         }
         // WeatheringCopperGolemStatueBlock.useItemOn: an axe on an unaffected
         // (unoxidized, unwaxed) statue removes the statue and returns SUCCESS
         // on the client too; weathered/waxed statues pass to AxeItem.useOn.
-        "minecraft:copper_golem_statue" if held_is_axe => Some(InteractionResult::Success),
+        "minecraft:copper_golem_statue" if can_modify => Some(InteractionResult::Success),
         _ => None,
     }
 }
@@ -1312,9 +1319,9 @@ mod client_block_use_tests {
                 "minecraft:pumpkin",
                 false,
                 false,
-                Some("minecraft:shears"),
+                Some("minecraft:stick"),
                 false,
-                false,
+                true,
                 || false
             ),
             Some(InteractionResult::Success)

@@ -80,7 +80,7 @@ impl Game<'_> {
     /// `block.growing_plant.crop`, the level hears a `block_change`, and the
     /// shears wear by one. True when it cropped (SUCCESS).
     pub(super) fn shears_crop(&mut self, pos: [i32; 3], stack: &ItemStack) -> Result<bool> {
-        if &*stack.item != "minecraft:shears" {
+        if !self.stack_shears(stack, super::item_abilities::ability::SHEARS_TRIM) {
             return Ok(false);
         }
         let state = self.world.block(pos[0], pos[1], pos[2]);

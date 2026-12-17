@@ -134,7 +134,7 @@ impl Game<'_> {
     /// mob, else its saddle, comes off before its mobInteract can ride it,
     /// with the item's shearing sound.
     /// An occupied mount is not sheared: its mobInteract runs instead.
-    pub(super) fn shear_saddle(&mut self, index: usize, item: &str) -> Option<bool> {
+    pub(super) fn shear_saddle(&mut self, index: usize) -> Option<bool> {
         let m = &self.mobs[index];
         // EntityTypeTags.CAN_EQUIP_SADDLE.
         let saddleable = matches!(
@@ -151,7 +151,11 @@ impl Game<'_> {
                 | Species::Nautilus
                 | Species::ZombieNautilus
         );
-        if item != "minecraft:shears" || !saddleable || m.is_baby() || !m.alive() {
+        if !saddleable
+            || m.is_baby()
+            || !m.alive()
+            || !self.held_shears(super::item_abilities::ability::SHEARS_REMOVE_ARMOR)
+        {
             return None;
         }
         let id = m.id;

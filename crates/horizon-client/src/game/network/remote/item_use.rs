@@ -17,26 +17,22 @@ impl Game<'_> {
         seq: i32,
     ) -> bool {
         let is_fire_charge = &*stack.item == "minecraft:fire_charge";
-        let clicked = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
         let name = self.block_name(hit.pos);
         // TntBlock.useItemOn primes TNT unless sneaking with hands full.
         // Server priming sends TNT_PRIMED and can refuse priming; leave ignition
         // effects and item consumption to the server.
         let sneaking = self.remote_shift_down();
         let hands_full = self.stack_in(self.selected).is_some() || self.offhand.is_some();
-        if !(sneaking && hands_full) && &*name == "minecraft:tnt" {
+        if !(sneaking && hands_full) && &*name == "minecraft:tnt" && self.stack_fire_starter(stack)
+        {
             return true;
         }
-        if self.can_light(clicked, &name) {
-            let registry = self.pack.assets.registry;
-            if let Some(mut state) = registry.state(clicked).cloned() {
-                state.properties.insert("lit".into(), "true".into());
-                if let Ok(lit_state) = registry.resolve(&state) {
-                    let pos =
-                        horizon_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]);
-                    self.predict_blocks(&vec![(pos, lit_state)], seq);
-                }
-            }
+        let player = self.player.is_some().then(|| self.own_entity_id() as u32);
+        if let Some(lit_state) =
+            self.fire_starter_lit(hit.pos, hit.face, hit.point, player, hand, stack)
+        {
+            let pos = horizon_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]);
+            self.predict_blocks(&vec![(pos, lit_state)], seq);
             let at = [
                 f64::from(hit.pos[0]) + 0.5,
                 f64::from(hit.pos[1]) + 0.5,
@@ -55,12 +51,18 @@ impl Game<'_> {
             }
             return true;
         }
+        // Placing fire on the clicked face stays with flint and steel and fire
+        // charges; a stack granted `firestarter_light` only lights by hand above.
+        let fire_starter_item = matches!(
+            &*stack.item,
+            "minecraft:flint_and_steel" | "minecraft:fire_charge"
+        );
         let target = [
             hit.pos[0] + hit.face[0],
             hit.pos[1] + hit.face[1],
             hit.pos[2] + hit.face[2],
         ];
-        if self.can_place_used_fire(target) {
+        if fire_starter_item && self.can_place_used_fire(target) {
             let pos = horizon_core::position::BlockPos::new(target[0], target[1], target[2]);
             let state = self.with_level(|b, level, ticks| b.fire_state_for(level, ticks, pos));
             self.predict_blocks(&vec![(pos, state)], seq);

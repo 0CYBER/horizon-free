@@ -921,7 +921,7 @@ impl Game<'_> {
                 return Some(LeashInteraction::WithoutItem);
             }
         }
-        if item == "minecraft:shears" {
+        if self.held_shears(super::item_abilities::ability::SHEARS_HARVEST) {
             let mut dropped = false;
             if self.mobs[index].extra.leash.is_some() {
                 self.break_leash_used(id, true);
@@ -1031,7 +1031,7 @@ impl Game<'_> {
         // none drops nothing, so `dropAllLeashConnections` is false: no event, snip or wear, and
         // the click goes on to the knot's own tie and take-back.
         if knot_hit
-            && held_item.as_deref() == Some("minecraft:shears")
+            && self.held_shears(super::item_abilities::ability::SHEARS_HARVEST)
             && (!existing.is_empty() || !existing_boats.is_empty())
         {
             for i in existing {

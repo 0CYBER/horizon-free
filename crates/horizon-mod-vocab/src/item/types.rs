@@ -838,6 +838,8 @@ pub enum ToolAbility {
     ShovelDouse,
     /// A hoe tills soil.
     HoeTill,
+    /// A fire starter lights a campfire, candle, or candle cake.
+    FirestarterLight,
 }
 
 /// Read-only context for a tool modification.

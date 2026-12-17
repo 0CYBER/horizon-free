@@ -46,8 +46,15 @@ impl Game<'_> {
         }
         // Armadillo.mobInteract: a rolled-up armadillo fails before
         // AgeableMob/Animal.mobInteract, so food and age lock are not taken.
-        // A brush still reaches brushOffScute below.
-        if m.species() == Species::Armadillo && armadillo::client_rejects_food(m, item) {
+        let brush = m.species() == Species::Armadillo
+            && stack.is_some_and(|s| {
+                self.stack_can_perform(
+                    s,
+                    super::item_abilities::ability::BRUSH_BRUSH,
+                    &*s.item == "minecraft:brush",
+                )
+            });
+        if m.species() == Species::Armadillo && !brush && armadillo::scared(m) {
             return false;
         }
         // Panda.mobInteract: a scared panda passes and one lying on its back
@@ -82,6 +89,8 @@ impl Game<'_> {
             return true;
         }
         let sneaking = self.keys.held(Action::Sneak);
+        let shears = stack
+            .is_some_and(|s| self.stack_shears(s, super::item_abilities::ability::SHEARS_HARVEST));
         match m.species() {
             // Villager.mobInteract: trading, or a baby's head shake. A sleeping
             // villager falls back to super.mobInteract, which passes.
@@ -139,17 +148,14 @@ impl Game<'_> {
             Species::Cow | Species::Goat => item == "minecraft:bucket" && !baby,
             Species::Mooshroom => {
                 !baby
-                    && (matches!(
-                        item,
-                        "minecraft:bucket" | "minecraft:bowl" | "minecraft:shears"
-                    ) || m.extra.variant == 1 && self.res.items().stew_effects(item).is_some())
+                    && (matches!(item, "minecraft:bucket" | "minecraft:bowl")
+                        || shears
+                        || m.extra.variant == 1 && self.res.items().stew_effects(item).is_some())
             }
-            Species::Sheep if !act => {
-                item == "minecraft:shears" || self.sheep_would_take_dye(i, hand)
-            }
-            Species::Sheep => item == "minecraft:shears" || self.interact_sheep_dye(i, hand, true),
+            Species::Sheep if !act => shears || self.sheep_would_take_dye(i, hand),
+            Species::Sheep => shears || self.interact_sheep_dye(i, hand, true),
             // SnowGolem.mobInteract: shears take the pumpkin off.
-            Species::SnowGolem => item == "minecraft:shears" && !m.extra.sheared,
+            Species::SnowGolem => shears && !m.extra.sheared,
             // AbstractNautilus.mobInteract: an untamed adult only answers its
             // taming items, a tame one is fed, mounted or opens its screen.
             Species::Nautilus | Species::ZombieNautilus => {
@@ -175,6 +181,7 @@ impl Game<'_> {
             // CopperGolem.mobInteract.
             Species::CopperGolem => copper_golem_takes(
                 item,
+                shears,
                 m.extra.main_hand_stack().is_some(),
                 self.golem_shearable(i),
             ),
@@ -200,7 +207,7 @@ impl Game<'_> {
             }
             // Armadillo.brushOffScute fails on a baby, so its brush falls
             // through to FAIL (scared) or Mob.mobInteract's PASS.
-            Species::Armadillo => item == "minecraft:brush" && !baby,
+            Species::Armadillo => brush && !baby,
             // ZombieVillager.mobInteract: CONSUME for a golden apple.
             Species::ZombieVillager => item == "minecraft:golden_apple",
             // Creeper.mobInteract: CREEPER_IGNITERS.
@@ -267,7 +274,11 @@ impl Game<'_> {
             .player
             .as_ref()
             .map_or(f64::INFINITY, |p| p.position.distance_squared(m.position));
-        mob_swings(m, item, dist_sq)
+        let shears = m.species() == Species::Sheep
+            && stack.is_some_and(|s| {
+                self.stack_shears(s, super::item_abilities::ability::SHEARS_HARVEST)
+            });
+        mob_swings(m, item, dist_sq, shears)
     }
     /// `AbstractHorse.handleEating` (`Llama`'s and `Camel`'s too) on this
     /// client's copy: a baby fed something that ages it draws one happy
@@ -334,8 +345,8 @@ fn iron_golem_takes(item: &str, health: f32, max_health: f32) -> bool {
 /// `CopperGolem.mobInteract` on a client: an empty hand makes the golem throw
 /// what it holds, and shears answer only when `readyForShearing`. Honeycomb and
 /// axes return `PASS` here because the waxing and scraping run on the server.
-fn copper_golem_takes(item: &str, holding: bool, shearable: bool) -> bool {
-    (item.is_empty() && holding) || (item == "minecraft:shears" && shearable)
+fn copper_golem_takes(item: &str, shears: bool, holding: bool, shearable: bool) -> bool {
+    (item.is_empty() && holding) || (shears && shearable)
 }
 
 /// `AbstractHorse.handleEating` (and the llama and camel variants): this
@@ -415,7 +426,7 @@ fn tamable_takes(m: &Mob, owner: bool, tag: bool, dye_color: Option<u8>) -> bool
 
 /// [`Game::remote_mob_swings`] for mob `m` and the held `item`, the player's
 /// feet `dist_sq` (squared) from the mob's.
-fn mob_swings(m: &Mob, item: &str, dist_sq: f64) -> bool {
+fn mob_swings(m: &Mob, item: &str, dist_sq: f64, shears: bool) -> bool {
     let food = m.kind.food.iter().any(|f| f.as_str() == item);
     let hurt = m.health < m.attrs.max_health;
     match m.species() {
@@ -475,7 +486,7 @@ fn mob_swings(m: &Mob, item: &str, dist_sq: f64) -> bool {
         // ZombieVillager.mobInteract: a golden apple cures it on the server.
         Species::ZombieVillager => item == "minecraft:golden_apple",
         // Sheep.mobInteract: shears, sheared or not.
-        Species::Sheep => item == "minecraft:shears",
+        Species::Sheep => shears,
         _ => false,
     };
     !consumes
@@ -512,39 +523,39 @@ mod tests {
         };
         wolf.extra.tame = true;
         assert!(
-            mob_swings(&wolf, "", 0.0),
+            mob_swings(&wolf, "", 0.0, false),
             "a tame wolf sits: SUCCESS.withoutItem"
         );
         assert!(
-            !mob_swings(&wolf, "minecraft:beef", 0.0),
+            !mob_swings(&wolf, "minecraft:beef", 0.0, false),
             "full health: Animal's CONSUME"
         );
         wolf.health = wolf.attrs.max_health - 1.0;
         assert!(
-            mob_swings(&wolf, "minecraft:beef", 0.0),
+            mob_swings(&wolf, "minecraft:beef", 0.0, false),
             "hurt: Wolf.feed is SUCCESS"
         );
         let mut cat = mob("minecraft:cat").unwrap();
-        assert!(mob_swings(&cat, "minecraft:cod", 0.0), "taming: SUCCESS");
+        assert!(mob_swings(&cat, "minecraft:cod", 0.0, false), "taming: SUCCESS");
         cat.extra.tame = true;
         assert!(
-            !mob_swings(&cat, "minecraft:cod", 0.0),
+            !mob_swings(&cat, "minecraft:cod", 0.0, false),
             "tame, full health: CONSUME"
         );
-        assert!(mob_swings(&cat, "", 0.0), "a tame cat sits: SUCCESS");
+        assert!(mob_swings(&cat, "", 0.0, false), "a tame cat sits: SUCCESS");
         let mut parrot = mob("minecraft:parrot").unwrap();
         parrot.extra.tame = true;
-        assert!(mob_swings(&parrot, "", 0.0), "a tame parrot sits: SUCCESS");
+        assert!(mob_swings(&parrot, "", 0.0, false), "a tame parrot sits: SUCCESS");
         let horse = mob("minecraft:horse").unwrap();
         assert!(
-            !mob_swings(&horse, "minecraft:apple", 0.0),
+            !mob_swings(&horse, "minecraft:apple", 0.0, false),
             "AbstractHorse.fedFood: SUCCESS_SERVER"
         );
         let cow = mob("minecraft:cow").unwrap();
-        assert!(!mob_swings(&cow, "minecraft:wheat", 0.0), "adult: CONSUME");
+        assert!(!mob_swings(&cow, "minecraft:wheat", 0.0, false), "adult: CONSUME");
         let sheep = mob("minecraft:sheep").unwrap();
         assert!(
-            !mob_swings(&sheep, "minecraft:shears", 0.0),
+            !mob_swings(&sheep, "minecraft:shears", 0.0, true),
             "Sheep: CONSUME"
         );
     }
@@ -558,21 +569,21 @@ mod tests {
         let Some(mut ocelot) = mob("minecraft:ocelot") else {
             return;
         };
-        assert!(mob_swings(&ocelot, "minecraft:cod", 4.0), "near: SUCCESS");
+        assert!(mob_swings(&ocelot, "minecraft:cod", 4.0, false), "near: SUCCESS");
         assert!(
-            !mob_swings(&ocelot, "minecraft:cod", 9.0),
+            !mob_swings(&ocelot, "minecraft:cod", 9.0, false),
             "3 blocks away: Animal's CONSUME"
         );
         ocelot.extra.trusting = true;
         assert!(
-            !mob_swings(&ocelot, "minecraft:salmon", 4.0),
+            !mob_swings(&ocelot, "minecraft:salmon", 4.0, false),
             "trusting: CONSUME"
         );
         let bee = mob("minecraft:bee").unwrap();
-        assert!(mob_swings(&bee, "minecraft:wither_rose", 0.0));
-        assert!(mob_swings(&bee, "minecraft:open_eyeblossom", 0.0));
+        assert!(mob_swings(&bee, "minecraft:wither_rose", 0.0, false));
+        assert!(mob_swings(&bee, "minecraft:open_eyeblossom", 0.0, false));
         assert!(
-            !mob_swings(&bee, "minecraft:dandelion", 0.0),
+            !mob_swings(&bee, "minecraft:dandelion", 0.0, false),
             "no effect: Animal's CONSUME"
         );
     }
@@ -636,7 +647,7 @@ mod tests {
             "poisonous food, anybody's"
         );
         assert!(
-            mob_swings(&parrot, "minecraft:wheat_seeds", 0.0),
+            mob_swings(&parrot, "minecraft:wheat_seeds", 0.0, false),
             "a tame parrot's seeds sit it: SUCCESS, not Animal's CONSUME"
         );
     }
@@ -690,22 +701,28 @@ mod tests {
             "not ingot"
         );
 
-        assert!(copper_golem_takes("", true, false), "takes its item back");
-        assert!(!copper_golem_takes("", false, false), "nothing to take");
         assert!(
-            copper_golem_takes("minecraft:shears", false, true),
+            copper_golem_takes("", false, true, false),
+            "takes its item back"
+        );
+        assert!(
+            !copper_golem_takes("", false, false, false),
+            "nothing to take"
+        );
+        assert!(
+            copper_golem_takes("minecraft:shears", true, false, true),
             "shears"
         );
         assert!(
-            !copper_golem_takes("minecraft:shears", false, false),
+            !copper_golem_takes("minecraft:shears", true, false, false),
             "no flower"
         );
         assert!(
-            !copper_golem_takes("minecraft:honeycomb", false, true),
+            !copper_golem_takes("minecraft:honeycomb", false, false, true),
             "waxing is server-only"
         );
         assert!(
-            !copper_golem_takes("minecraft:iron_axe", false, true),
+            !copper_golem_takes("minecraft:iron_axe", false, false, true),
             "scraping too"
         );
     }

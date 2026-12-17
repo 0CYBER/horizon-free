@@ -116,7 +116,7 @@ impl Game<'_> {
         // Entity.interact, before mobInteract: shears take a carpet off
         // (`Equippable.canBeSheared`), not from a ridden llama
         // (`canShearEquipment`) nor by a sneaking player.
-        if item == "minecraft:shears"
+        if self.held_shears(super::item_abilities::ability::SHEARS_REMOVE_ARMOR)
             && !vehicle
             && !sneaking
             && let Some(carpet) = m.extra.body_stack()

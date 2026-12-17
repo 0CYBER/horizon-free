@@ -135,7 +135,7 @@ impl Game<'_> {
         // Entity.interact: shears take the harness off again
         // (`Equippable.canBeSheared`), not from a ridden ghast
         // (`canShearEquipment`) nor by a sneaking player.
-        if item == "minecraft:shears"
+        if self.held_shears(super::item_abilities::ability::SHEARS_REMOVE_ARMOR)
             && !sneaking
             && self.mount_passenger_count(m.id) == 0
             && let Some(harness) = m.extra.body_stack()

@@ -174,6 +174,7 @@ fn shearing_a_copper_golem_posts_shear_at_the_golem() {
         [p.x, p.y, p.z]
     };
     let events = posted(&mut game, |g| {
+        *g.held_mut() = Some(horizon_client::items::ItemStack::new("minecraft:shears", 1));
         assert!(g.interact_copper_golem(index, "minecraft:shears"));
     });
     let shears: Vec<_> = events

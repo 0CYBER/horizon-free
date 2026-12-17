@@ -495,7 +495,9 @@ impl Game<'_> {
         let name = item;
         let is_axe = self.is_axe(name);
         let waxed = self.mobs[index].extra.vector[0] as i64 == -2;
-        if name == "minecraft:shears" && self.golem_shearable(index) {
+        if self.held_shears(super::item_abilities::ability::SHEARS_HARVEST)
+            && self.golem_shearable(index)
+        {
             // CopperGolem.shear: the sound, the antenna slot emptied (an
             // unequip) and the flower dropped 1.5 up.
             // level.playSound(null, this, COPPER_GOLEM_SHEAR, PLAYERS, 1, 1).
