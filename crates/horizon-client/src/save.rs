@@ -3174,8 +3174,8 @@ impl std::error::Error for StorageFailed {}
 
 /// Replace the region-file storage for a dimension (`region`, `entities`, and `poi`).
 /// `SaveDir` still owns its write queue, writer thread, pending records, POI merge, and
-/// NBT data fixes. `carrier_store`, `horizon-server prune`, the world upgrader, and
-/// `intern_saved_fluids` still assume region files; PR 5 will route those paths.
+/// NBT data fixes. `carrier_store`, `horizon-server prune` and the world upgrader
+/// still assume region files; PR 5 will route those paths.
 pub trait Backend: Send + Sync {
     /// The permanent storage failure for this open world, if any.
     fn storage_failure(&self) -> Option<&str> {
@@ -3645,13 +3645,45 @@ pub struct SaveDir {
 fn intern_saved_fluids(root: &NamedTag) {
     if let Some(Tag::List(entities)) = root.tag.get("block_entities") {
         for entity in entities {
-            if let Some(Tag::List(tanks)) = entity.get("fluids") {
-                for tank in tanks {
-                    if let Some(Tag::String(id)) = tank.get("Fluid") {
-                        mod_api::__private::intern_unresolved_fluid(&id.to_string_lossy());
-                    }
-                }
+            if let Tag::Compound(nbt) = entity {
+                intern_fluid_tanks(nbt);
             }
+        }
+    }
+}
+
+/// Interns the fluid names a block entity's saved tanks hold, so an unregistered mod
+/// fluid keeps its identity instead of reading as an empty tank and being lost on the
+/// next save.
+fn intern_fluid_tanks(nbt: &Compound) {
+    if let Some(Tag::List(tanks)) = nbt.get(&JavaString::from("fluids")) {
+        for tank in tanks {
+            if let Some(Tag::String(id)) = tank.get("Fluid") {
+                mod_api::__private::intern_unresolved_fluid(&id.to_string_lossy());
+            }
+        }
+    }
+}
+
+/// [`intern_saved_fluids`] for a chunk the native backend decoded itself: its block
+/// entities never pass through the saved NBT, so their tank names are interned here.
+fn intern_chunk_fluids(chunk: &Chunk) {
+    for (_, entity) in &chunk.block_entities {
+        if let crate::containers::BlockEntity::Mod(entity) = entity {
+            intern_fluid_tanks(&entity.nbt);
+        }
+    }
+    let Some(saved) = chunk.saved.as_deref() else {
+        return;
+    };
+    for entity in &saved.block_entities {
+        if let Tag::Compound(nbt) = entity {
+            intern_fluid_tanks(nbt);
+        }
+    }
+    for (_, entity) in &saved.block_entity_sources {
+        if let Tag::Compound(nbt) = entity {
+            intern_fluid_tanks(nbt);
         }
     }
 }
@@ -4297,6 +4329,12 @@ impl SaveDir {
             crate::lan::provenance::maybe_disk_codec(!far && self.provenance_on(), || {
                 backend.load_chunk(x, z, &context)
             })?;
+        if !far
+            && self.trusted_fluid_load
+            && let Some(BackendChunk::Chunk(chunk)) = &chunk
+        {
+            intern_chunk_fluids(chunk);
+        }
         if let Some(BackendChunk::Tag(root)) = &mut chunk {
             if !far {
                 self.intern_record_fluids("region", root);

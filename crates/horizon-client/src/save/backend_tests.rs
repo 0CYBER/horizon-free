@@ -727,6 +727,46 @@ fn native_backend_chunks_feed_far_loads_and_lod() {
     );
 }
 
+/// A native full chunk is decoded by its backend, never read as saved NBT, so its
+/// block entities' fluid names must still be interned: an unregistered mod fluid
+/// otherwise reads as an empty tank and is lost on the next save.
+#[test]
+fn native_backend_chunks_intern_saved_fluid_names() {
+    // The unresolved-fluid table lives in the platform runtime, as in
+    // `only_server_disk_records_intern_saved_fluid_names`.
+    mod_platform::__private::initialize().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MemoryBackend::default());
+    let mut save = SaveDir::with_backend(
+        root.path().to_path_buf(),
+        LevelShape::OVERWORLD,
+        backend.clone(),
+    );
+    save.enable_trusted_fluid_load();
+    let name = "fixture:native_backend_saved_fluid";
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.block_entities.push((
+        (0, 64, 0),
+        crate::containers::BlockEntity::Mod(Box::new(crate::containers::ModBlockEntity::new(
+            "fixture:tank".into(),
+            crate::containers::ModBlockEntityFields {
+                nbt: Compound::from([(
+                    JavaString::from("fluids"),
+                    Tag::List(vec![Tag::compound([
+                        ("Fluid", Tag::String(name.into())),
+                        ("Amount", Tag::Int(1000)),
+                    ])]),
+                )]),
+                items: Vec::new(),
+                data: Vec::new(),
+            },
+        ))),
+    ));
+    backend.chunks.lock().unwrap().insert((0, 0), chunk);
+    assert!(save.load(0, 0, registry(), biomes()).is_some());
+    assert!(mod_api::__private::lookup_unresolved_fluid(name).is_some());
+}
+
 #[test]
 fn encoded_rest_uses_calculated_blending_when_the_range_matches() {
     let mut chunk = Chunk::empty(0, 0);
