@@ -44,23 +44,23 @@ ChannelAccess.executeOnChannels	skip:other		sound executor thread; the mixer is 
 ChannelAccess.ChannelHandle.execute	port	crates/horizon-client-render/src/audio.rs::MixerBackend::with	runs the action on the channel when it exists
 ChunkedSampleByteBuf.accept	skip:java		16-bit PCM buffer; Horizon mixes f32 samples
 ChunkedSampleByteBuf.get	skip:java		16-bit PCM buffer; Horizon mixes f32 samples
-FloatSampleSource.read	inline	crates/horizon-client-render/src/audio.rs::decode	decoded buffer; decode reads the whole file
-FloatSampleSource.readAll	inline	crates/horizon-client-render/src/audio.rs::decode	decoded buffer; decode reads the whole file
-JOrbisAudioStream.<init>	port	crates/horizon-client-render/src/audio.rs::decode	Ogg decoded by symphonia, not JOrbis
-JOrbisAudioStream.readToBuffer	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.readPage	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.readIdentificationPacket	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.readPacket	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.getSamplesToWrite	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.readChunk	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.copyAnyChannels	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.copyMono	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
-JOrbisAudioStream.copyStereo	inline	crates/horizon-client-render/src/audio.rs::decode	Ogg reading folded into decode
+FloatSampleSource.read	inline	crates/horizon-client-render/src/audio/decode.rs::decode	decoded buffer; decode reads the whole file
+FloatSampleSource.readAll	inline	crates/horizon-client-render/src/audio/decode.rs::decode	decoded buffer; decode reads the whole file
+JOrbisAudioStream.<init>	port	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg decoded by symphonia, not JOrbis
+JOrbisAudioStream.readToBuffer	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.readPage	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.readIdentificationPacket	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.readPacket	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.getSamplesToWrite	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.readChunk	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.copyAnyChannels	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.copyMono	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
+JOrbisAudioStream.copyStereo	inline	crates/horizon-client-render/src/audio/decode.rs::decode	Ogg reading folded into decode
 LoopingAudioStream.read	port	crates/horizon-client-render/src/audio.rs::attach	gap: minor: the looping flag is set on the channel; the buffer loops, no stream is reopened
 MusicManager.canReplace	inline	crates/horizon-client/src/music.rs::MusicManager::tick	replace only when the new track differs from the playing one
 MusicManager.getCurrentMusicTranslationKey	port	crates/horizon-client/src/music.rs::MusicManager::current	gap: minor: returns the sound id; the short translation key is not built
-SoundBufferLibrary.getCompleteBuffer	port	crates/horizon-client-render/src/audio.rs::decode	cached in SoundCache
-SoundBufferLibrary.getStream	inline	crates/horizon-client-render/src/audio.rs::decode	gap: minor: the whole file is decoded; no stream
+SoundBufferLibrary.getCompleteBuffer	port	crates/horizon-client-render/src/audio/decode.rs::decode	cached in SoundCache
+SoundBufferLibrary.getStream	inline	crates/horizon-client-render/src/audio/decode.rs::decode	gap: minor: the whole file is decoded; no stream
 SoundBufferLibrary.clear	inline	crates/horizon-client-render/src/audio.rs::Audio::reload	the cache is emptied on reload
 SoundBufferLibrary.preload	skip:java		sounds decode on demand
 SoundBufferLibrary.enumerate	port	crates/horizon-client-render/src/audio.rs::Audio::census	sound buffer census for debug output

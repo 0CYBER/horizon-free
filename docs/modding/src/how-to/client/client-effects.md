@@ -117,6 +117,36 @@ A new call replaces the current muffle; `ticks` of 0 ends it immediately. The ef
 
 Play the accompanying sound through `ClientHost::play_local_sound` with a `SoundPlay`.
 
+## Per-sound filters and shared reverbs
+
+`SoundPlay::effects` (`SoundEffects`, defaulting to `SoundEffects::NONE`) lets a client mod shape an individual sound's gain, direct filtering, and sends to three shared reverb buses. Set it through `SoundPlay::with_effects` (for `play_local_sound`) or by editing `sound.effects` in `Hooks::play_sound`.
+
+Every range is inclusive at both ends, and cutoffs are in hertz independent of the output's sample rate:
+
+| Field | Range | Off / open |
+| --- | --- | --- |
+| `gain` | `0.0..=1.0` | `1.0` (unchanged) |
+| `direct` | `0.0..=1.0` | `1.0` (full direct sound) |
+| `lowpass` | `20.0..=20_000.0` Hz | `20_000.0` (open) |
+| `highpass` | `0.0..=20_000.0` Hz | `0.0` (off) |
+| `room`, `hall`, `cavern` | `0.0..=1.0` | `0.0` (no send) |
+| `reverb_lowpass` | `20.0..=20_000.0` Hz | `20_000.0` (open) |
+
+- `SoundEffects::valid` refuses NaN, infinities, and out-of-range values without clamping. Invalid effects refuse a `play_local_sound` or `play_sound` start, or stop the channel on a live refresh.
+- Inside the mixer, direct-sound filter cutoffs are capped at `0.49` × the output sample rate.
+- The first output buffer uses the starting effects, even if an edit arrives before playback. Live edits (`starting == false` in `play_sound`) glide across one output buffer. Ticking sounds refresh periodically. Changing a category's volume also refreshes matching non-ticking sounds, so the hook can change their effects or stop them with an invalid edit.
+- `sound_play` can change volume and pitch or cancel playback. To edit effects, use `sound.effects` in `Hooks::play_sound`.
+- Reverb can ring out after an individual sound stops. Changing levels or reloading resources clears that player's tails without cutting off other splitscreen players.
+- When `effects == SoundEffects::NONE`, the sound runs through the unchanged plain mixing path.
+
+The three shared reverb buses are fixed eight-line feedback delay networks whose tails are muffled with the world while `muffle_sounds` is active:
+
+| Bus | 60 dB decay | Damping |
+| --- | --- | --- |
+| `room` | 0.6 s | 7000 Hz |
+| `hall` | 1.8 s | 4500 Hz |
+| `cavern` | 4.0 s | 3000 Hz |
+
 ## Playing your own samples
 
 `ClientHost::play_local_pcm(&sound, samples, rate, channels, start, after)` plays audio the mod decoded or made

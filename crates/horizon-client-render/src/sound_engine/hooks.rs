@@ -86,6 +86,7 @@ fn valid_playback_edit(original: &SoundPlay, edited: &SoundPlay) -> bool {
         || edited.volume.is_finite() && edited.volume >= 0.0)
         && (edited.pitch.to_bits() == original.pitch.to_bits()
             || edited.pitch.is_finite() && edited.pitch > 0.0)
+        && edited.effects.valid()
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +122,7 @@ impl SoundInstance {
             Attenuation::Linear => SoundAttenuation::Linear,
         };
         sound.relative = self.relative;
+        sound.effects = self.effects;
     }
 
     /// A sound a mod asks for (`ClientHost::play_local_sound`), through the same mapping
@@ -161,6 +163,7 @@ impl SoundInstance {
             _ => self.attenuation,
         };
         self.relative = edited.relative;
+        self.effects = edited.effects;
     }
 }
 
@@ -211,16 +214,54 @@ impl SoundEngine {
         }
     }
 
-    /// Live volume/pitch refresh, through the single play_sound contract. Other
+    /// Resolve effective volume, pitch and effects for start or live refresh.
+    pub(super) fn playback_parameters(
+        &self,
+        id: super::InstanceId,
+        starting: bool,
+    ) -> Option<(f32, f32, mod_api::SoundEffects)> {
+        let instance = self.instances.get(&id)?;
+        let (mut volume, mut pitch, mut effects) =
+            (instance.volume, instance.pitch, instance.effects);
+        if !starting {
+            (volume, pitch, effects) = self.playback_update_parameters(id)?;
+        }
+        if let Some(hook) = self.playback_hook {
+            let sound = super::SoundPlayback {
+                instance: id,
+                identifier: &instance.identifier,
+                source: instance.source,
+                position: instance.position,
+                relative: instance.relative,
+                starting,
+            };
+            let mut cancel = false;
+            hook(&sound, &mut volume, &mut pitch, &mut cancel);
+            let volume_edited = volume.to_bits() != instance.volume.to_bits();
+            let pitch_edited = pitch.to_bits() != instance.pitch.to_bits();
+            if cancel
+                || (volume_edited && (!volume.is_finite() || volume < 0.0))
+                || (pitch_edited && (!pitch.is_finite() || pitch <= 0.0))
+            {
+                return None;
+            }
+        }
+        effects.valid().then_some((volume, pitch, effects))
+    }
+
+    /// Live volume/pitch/effects refresh, through the single play_sound contract. Other
     /// settings cannot be changed on an already allocated channel.
-    pub(super) fn playback_update_parameters(&self, id: super::InstanceId) -> Option<(f32, f32)> {
+    pub(super) fn playback_update_parameters(
+        &self,
+        id: super::InstanceId,
+    ) -> Option<(f32, f32, mod_api::SoundEffects)> {
         let instance = self.instances.get(&id)?;
         let Some(source) = self
             .loop_context
             .as_ref()
             .filter(|_| mod_api::__private::listened(HookId::PlaySound))
         else {
-            return Some((instance.volume, instance.pitch));
+            return Some((instance.volume, instance.pitch, instance.effects));
         };
         let mut cache = instance.live_play_settings().borrow_mut();
         let LiveSettings { original, edited } = &mut *cache;
@@ -231,7 +272,7 @@ impl SoundEngine {
         if !valid_playback_edit(original, edited) {
             return None;
         }
-        Some((edited.volume, edited.pitch))
+        Some((edited.volume, edited.pitch, edited.effects))
     }
 
     /// `play_sound_source` or `play_streaming_source`, for a sound that just started.
@@ -505,6 +546,109 @@ mod tests {
                     engine.refresh_category_volume(crate::sound_engine::MASTER, &mut backend);
                     assert!(engine.instance(id).unwrap().stopped);
                 }
+            });
+        }
+    }
+
+    #[test]
+    fn play_sound_effects_apply_at_start_and_live_refresh_and_refuse_invalid() {
+        let initial_fx = mod_api::SoundEffects {
+            gain: 0.8,
+            direct: 0.7,
+            lowpass: 900.0,
+            highpass: 120.0,
+            room: 0.3,
+            hall: 0.0,
+            cavern: 0.0,
+            reverb_lowpass: 3500.0,
+        };
+        let live_fx = mod_api::SoundEffects {
+            lowpass: 400.0,
+            cavern: 0.6,
+            ..initial_fx
+        };
+        struct Acoustics(
+            std::sync::atomic::AtomicUsize,
+            mod_api::SoundEffects,
+            mod_api::SoundEffects,
+        );
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Acoustics {
+            fn play_sound(
+                &self,
+                _: &dyn mod_api::LoopContext,
+                event: &mut mod_api::PlaySoundEvent<'_>,
+            ) {
+                let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let sound = event.sound.as_mut().unwrap();
+                match n {
+                    0 => sound.effects = self.1,
+                    1 => sound.effects = self.2,
+                    _ => sound.effects.lowpass = f32::NAN,
+                }
+            }
+        }
+        let mods = vec![mod_api::ModEntry::new(
+            "acoustics",
+            Box::new(Acoustics(0.into(), initial_fx, live_fx)),
+        )];
+        mod_platform::testing::with_mods(mods.into(), || {
+            let (mut engine, mut backend) = (engine(), Null::default());
+            let instance =
+                SoundInstance::for_ui("minecraft:block.plain", 1.0, 1.0, LegacyRandom::new(1));
+            let (id, result) = engine.play_new(instance, true, &mut backend);
+            assert_eq!(result, crate::sound_engine::PlayResult::Started);
+            let channel = engine.channel(id).unwrap();
+            assert_eq!(backend.effects[&channel], initial_fx);
+
+            // Live refresh updates channel effects without mutating instance.effects.
+            engine.refresh_category_volume(crate::sound_engine::MASTER, &mut backend);
+            assert_eq!(backend.effects[&channel], live_fx);
+            assert_eq!(engine.instance(id).unwrap().effects, initial_fx);
+
+            // Invalid live effects stops the channel.
+            engine.refresh_category_volume(crate::sound_engine::MASTER, &mut backend);
+            assert!(engine.instance(id).unwrap().stopped);
+        });
+
+        // Out-of-range / NaN / inf effects at start refuse playback.
+        for bad in [
+            mod_api::SoundEffects {
+                gain: 1.1,
+                ..mod_api::SoundEffects::NONE
+            },
+            mod_api::SoundEffects {
+                lowpass: 10.0,
+                ..mod_api::SoundEffects::NONE
+            },
+            mod_api::SoundEffects {
+                highpass: f32::NEG_INFINITY,
+                ..mod_api::SoundEffects::NONE
+            },
+            mod_api::SoundEffects {
+                hall: f32::NAN,
+                ..mod_api::SoundEffects::NONE
+            },
+        ] {
+            struct BadStart(mod_api::SoundEffects);
+            #[mod_api::__subscriptions]
+            impl mod_api::Hooks for BadStart {
+                fn play_sound(
+                    &self,
+                    _: &dyn mod_api::LoopContext,
+                    event: &mut mod_api::PlaySoundEvent<'_>,
+                ) {
+                    event.sound.as_mut().unwrap().effects = self.0;
+                }
+            }
+            let mods = vec![mod_api::ModEntry::new("bad_start", Box::new(BadStart(bad)))];
+            mod_platform::testing::with_mods(mods.into(), || {
+                let (mut engine, mut backend) = (engine(), Null::default());
+                assert_eq!(
+                    play(&mut engine, &mut backend, "minecraft:block.plain"),
+                    crate::sound_engine::PlayResult::NotStarted
+                );
+                assert!(backend.effects.is_empty());
             });
         }
     }

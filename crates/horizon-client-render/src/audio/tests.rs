@@ -394,17 +394,17 @@ fn channel(samples: Vec<f32>, linear: Option<f32>, at: [f32; 3], looping: bool) 
         unmuffled: false,
         played: None,
         rising: false,
+        effects: mod_api::SoundEffects::NONE,
+        fx: fx::VoiceFx::default(),
         binaural: None,
     }
 }
-
 /// A channel whose buffer is interleaved stereo.
 fn stereo_channel(samples: Vec<f32>, linear: Option<f32>, at: [f32; 3], looping: bool) -> Channel {
     let mut c = channel(Vec::new(), linear, at, looping);
     c.samples = Some((Arc::new(samples), 48_000, 2));
     c
 }
-
 #[test]
 fn decoded_sounds_stay_within_the_budget_least_recently_used_out() {
     let mut cache = SoundCache::default();
