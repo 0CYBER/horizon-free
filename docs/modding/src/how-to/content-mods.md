@@ -1075,6 +1075,12 @@ mod can decide what a slot takes in code with `menu_slot_rules` ([hook notes](ht
 and how far away the menu stays open with `menu_still_valid` ([hook notes](https://github.com/horizon-rust/horizon/blob/main/crates/horizon-mod-vocab/src/hooks/menu_still_valid.rs)).
 The declaration specifies per-slot rules through `results`; clicks are handled by the server.
 
+To animate a lid, listen for `mod_container_viewers` on the server. Open it when `previous` is zero
+and close it when `viewers` reaches zero. The count includes non-spectator players and copper golems.
+Opening and closing change it immediately. While the container is open, a recheck every five ticks
+catches viewers who leave without closing. Sculk sensors can hear `minecraft:container_open` on the
+first open and `minecraft:container_close` on the last close if the block is still there.
+
 ##### Lending ingredients and linking containers
 
 For a mod crafting menu, a server `recipe_sources` listener can lend the chest

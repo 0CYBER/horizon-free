@@ -289,8 +289,16 @@ impl Game<'_> {
         }
         if !spectator {
             host.menus.entry(conn).or_default().opener = Some((instance, generation));
+            let is_mod_block = matches!(slots, Slots::Block(_)) && self.mod_menu_at(pos).is_some();
             if self.container_openers_changed(pos, true) {
-                self.container_edge(pos, true, Some(conn));
+                if is_mod_block {
+                    self.container_edge_sound(pos, true);
+                } else {
+                    self.container_edge(pos, true, Some(conn));
+                }
+            }
+            if is_mod_block {
+                self.mod_container_guest_opener_changed(conn, pos, true);
             }
         }
 
@@ -432,16 +440,34 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
-        if let Some((instance, generation)) =
+        let closed = if let Some((instance, generation)) =
             host.menus.get_mut(&conn).and_then(|m| m.opener.take())
             && let Some(guest) = host.hub.guest(conn)
             && guest.menu_generation == instance
             && !guest.spectator()
-            && let Some(pos) = guest.menu.as_ref().and_then(|m| m.pos)
+            && let Some(menu) = guest.menu.as_ref()
+            && let Some(pos) = menu.pos
             && self.world.block_entities.generation(&pos) == generation
-            && self.container_openers_changed(pos, false)
         {
-            self.container_edge(pos, false, Some(conn));
+            Some((pos, matches!(menu.slots, Slots::Block(_))))
+        } else {
+            None
+        };
+        if let Some((pos, is_block_slot)) = closed {
+            let last = self.container_openers_changed(pos, false);
+            if is_block_slot
+                && (self.mod_menu_at(pos).is_some()
+                    || self
+                        .mod_container_viewers
+                        .contains_key(&(self.dim.id(), pos)))
+            {
+                if last {
+                    self.container_edge_sound(pos, false);
+                }
+                self.mod_container_guest_opener_changed(conn, pos, false);
+            } else if last {
+                self.container_edge(pos, false, Some(conn));
+            }
         }
     }
 

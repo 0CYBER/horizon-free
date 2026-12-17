@@ -1,0 +1,2 @@
+# Mod container opener count and game event timing needs prepared resources.
+horizon-client game::native_hooks::mod_container_viewers_tests::tests::mod_container_open_counts_and_game_events_match_vanilla_timing lib daily resources

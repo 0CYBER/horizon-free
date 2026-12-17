@@ -14,36 +14,30 @@ class ModContainerViewersTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
     def test_opens_second_viewer_close_and_leaving_without_closing(self):
         source = native_hook_sources()
-        start = source.index("pub(super) fn viewer_changes(")
-        end = source.index("\n}\n", start) + 3
-        function = source[start:end].replace("pub(super) fn", "fn")
+        start = source.index("const MOD_CONTAINER_RECHECK_TICKS:")
+        end = source.index("\n}\n", source.index("pub(super) fn mod_container_recheck_entry(", start)) + 3
+        functions = source[start:end].replace("pub(super) fn", "fn")
         fixture = r"""
 use std::collections::HashMap;
-type Known = HashMap<(&'static str, (i32, i32, i32)), u32>;
-FUNCTION
-fn now(counts: &[((i32, i32, i32), u32)]) -> HashMap<(i32, i32, i32), u32> {
-    counts.iter().copied().collect()
-}
+FUNCTIONS
 #[test]
 fn heard_once_per_change_in_each_level() {
     let (a, b) = ((1, 64, 1), (2, 64, 2));
-    let mut known = Known::new();
-    // The first viewer opens it: `onOpen`.
-    assert_eq!(viewer_changes(&mut known, "overworld", now(&[(a, 1)])), [(a, 0, 1)]);
-    // Nothing changed: silence.
-    assert!(viewer_changes(&mut known, "overworld", now(&[(a, 1)])).is_empty());
-    // A second viewer, and another container.
-    assert_eq!(viewer_changes(&mut known, "overworld", now(&[(a, 2), (b, 1)])), [(a, 1, 2), (b, 0, 1)]);
-    // Another level's recount does not touch this level's counts.
-    assert!(viewer_changes(&mut known, "nether", now(&[])).is_empty());
-    // One of a's viewers left without closing; b's only one closed: `onClose`.
-    assert_eq!(viewer_changes(&mut known, "overworld", now(&[(a, 1)])), [(a, 2, 1), (b, 1, 0)]);
-    // The last viewer disconnected: no player counts it any more.
-    assert_eq!(viewer_changes(&mut known, "overworld", now(&[])), [(a, 1, 0)]);
-    assert!(known.is_empty());
-    assert!(viewer_changes(&mut known, "overworld", now(&[])).is_empty());
+    let mut known = HashMap::new();
+    let dim = "overworld";
+    assert_eq!(mod_container_opener_delta(&mut known, dim, a, true, 0), Some((0, 1)));
+    assert_eq!(mod_container_opener_delta(&mut known, dim, a, true, 1), Some((1, 2)));
+    assert_eq!(mod_container_opener_delta(&mut known, dim, b, true, 2), Some((0, 1)));
+    assert_eq!(mod_container_opener_delta(&mut known, "nether", a, true, 3), Some((0, 1)));
+    assert_eq!(known[&(dim, a)], (2, 5));
+    assert_eq!(mod_container_recheck_entry(&mut known, dim, a, 2, 5), None);
+    assert_eq!(known[&(dim, a)], (2, 10));
+    assert_eq!(mod_container_opener_delta(&mut known, dim, b, false, 6), Some((1, 0)));
+    assert_eq!(mod_container_recheck_entry(&mut known, dim, a, 1, 10), Some((2, 1)));
+    assert_eq!(mod_container_recheck_entry(&mut known, dim, a, 0, 15), Some((1, 0)));
+    assert_eq!(known, HashMap::from([(("nether", a), (1, 8))]));
 }
-""".replace("FUNCTION", function)
+""".replace("FUNCTIONS", functions)
         with tempfile.TemporaryDirectory() as folder:
             src, exe = Path(folder) / "viewers.rs", Path(folder) / "viewers.exe"
             src.write_text(fixture, encoding="utf-8")

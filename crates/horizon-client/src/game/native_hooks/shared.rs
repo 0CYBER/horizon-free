@@ -2273,32 +2273,84 @@ pub(super) fn sound_id(id: &str) -> bool {
         && path.chars().all(|c| allowed(c, true))
 }
 
-/// Sets the viewer counts `known` holds for `dim` to `now` and returns the
-/// changes as `(pos, previous, viewers)`, in position order. A container that
-/// is no longer counted goes to 0 and leaves `known`.
-pub(super) fn viewer_changes(
-    known: &mut HashMap<(&'static str, (i32, i32, i32)), u32>,
+/// `ContainerOpenersCounter.CHECK_TICK_DELAY` for mod containers.
+const MOD_CONTAINER_RECHECK_TICKS: i64 = 5;
+
+/// Updates the tracked opener count for a mod container immediately on
+/// open/close (`ContainerOpenersCounter.incrementOpeners` /
+/// `decrementOpeners`). Returns `Some((previous, count))` when the count
+/// changed.
+pub(super) fn mod_container_opener_delta(
+    viewers: &mut std::collections::HashMap<(&'static str, (i32, i32, i32)), (u32, i64)>,
     dim: &'static str,
-    mut now: HashMap<(i32, i32, i32), u32>,
-) -> Vec<((i32, i32, i32), u32, u32)> {
-    let mut changes = Vec::new();
-    known.retain(|&(d, pos), previous| {
-        if d != dim {
-            return true;
+    pos: (i32, i32, i32),
+    open: bool,
+    game_time: i64,
+) -> Option<(u32, u32)> {
+    if open {
+        let next_recheck = game_time + MOD_CONTAINER_RECHECK_TICKS;
+        let entry = viewers.entry((dim, pos)).or_insert((0, next_recheck));
+        let previous = entry.0;
+        let count = previous.checked_add(1)?;
+        entry.0 = count;
+        if previous == 0 {
+            entry.1 = next_recheck;
         }
-        let viewers = now.remove(&pos).unwrap_or(0);
-        if viewers != *previous {
-            changes.push((pos, *previous, viewers));
-            *previous = viewers;
+        Some((previous, count))
+    } else {
+        let entry = viewers.get_mut(&(dim, pos))?;
+        let previous = entry.0;
+        if previous == 0 {
+            viewers.remove(&(dim, pos));
+            return None;
         }
-        viewers > 0
-    });
-    for (pos, viewers) in now {
-        known.insert((dim, pos), viewers);
-        changes.push((pos, 0, viewers));
+        let count = previous - 1;
+        if count == 0 {
+            viewers.remove(&(dim, pos));
+        } else {
+            entry.0 = count;
+        }
+        Some((previous, count))
     }
-    changes.sort_unstable();
-    changes
+}
+
+/// Reconciles one due mod container entry during
+/// `ContainerOpenersCounter.recheckOpeners`. Reschedules 5 ticks ahead while
+/// `actual > 0`, removes the entry at 0, and returns `Some((previous, actual))`
+/// only when the count changed.
+pub(super) fn mod_container_recheck_entry(
+    viewers: &mut std::collections::HashMap<(&'static str, (i32, i32, i32)), (u32, i64)>,
+    dim: &'static str,
+    pos: (i32, i32, i32),
+    actual: u32,
+    game_time: i64,
+) -> Option<(u32, u32)> {
+    let &(previous, _) = viewers.get(&(dim, pos))?;
+    if actual == 0 {
+        viewers.remove(&(dim, pos));
+    } else {
+        viewers.insert(
+            (dim, pos),
+            (actual, game_time + MOD_CONTAINER_RECHECK_TICKS),
+        );
+    }
+    (actual != previous).then_some((previous, actual))
+}
+
+/// The vanilla container game event for a zero crossing of a mod container's
+/// opener count (`ContainerOpenersCounter`), if any.
+pub(super) fn mod_container_zero_crossing_event(
+    previous: u32,
+    count: u32,
+    block_present: bool,
+) -> Option<&'static str> {
+    if previous == 0 && count > 0 {
+        Some("minecraft:container_open")
+    } else if previous > 0 && count == 0 && block_present {
+        Some("minecraft:container_close")
+    } else {
+        None
+    }
 }
 
 fn dimension_id(dimension: LevelDimension) -> &'static str {
@@ -3734,19 +3786,87 @@ impl Game<'_> {
         }
         true
     }
-    /// `ContainerOpenersCounter` for the mod containers of the level in place:
-    /// everyone with one open, recounted every tick, so a change is heard
-    /// whichever way an opener left (`native_mod_container_viewers`). The
-    /// openers are the guests (but not a spectator, `BarrelBlockEntity.startOpen`),
-    /// the host's own player, and the copper golems that opened it
-    /// (`chest_openers`).
-    pub(super) fn tick_mod_container_viewers(&mut self) {
-        let mut now: HashMap<(i32, i32, i32), u32> = HashMap::new();
-        let mut open = |game: &Self, pos: (i32, i32, i32), n: u32| {
-            if n > 0 && game.mod_menu_at(pos).is_some() {
-                *now.entry(pos).or_default() += n;
-            }
+    /// Updates the tracked opener count for a mod container immediately on
+    /// open/close (`ContainerOpenersCounter.incrementOpeners` /
+    /// `decrementOpeners`). Returns `Some((previous, count))` when the count
+    /// changed.
+    fn apply_mod_container_opener_delta(
+        &mut self,
+        pos: (i32, i32, i32),
+        open: bool,
+    ) -> Option<(u32, u32)> {
+        if open && self.mod_menu_at(pos).is_none() {
+            return None;
+        }
+        mod_container_opener_delta(
+            &mut self.mod_container_viewers,
+            self.dim.id(),
+            pos,
+            open,
+            self.world.game_time,
+        )
+    }
+    /// Immediate `ContainerOpenersCounter.incrementOpeners` /
+    /// `decrementOpeners` for a mod container opened or closed by the host
+    /// player or a copper golem. Fires `mod_container_viewers` immediately and
+    /// posts `minecraft:container_open` / `minecraft:container_close` on zero
+    /// crossings.
+    pub(in crate::game) fn mod_container_opener_changed(
+        &mut self,
+        pos: (i32, i32, i32),
+        open: bool,
+        who: Option<horizon_client::mobs::Who>,
+    ) {
+        let Some((previous, count)) = self.apply_mod_container_opener_delta(pos, open) else {
+            return;
         };
+        let dim = self.dim.id();
+        self.native_mod_container_viewers(dim, [pos.0, pos.1, pos.2], count, previous);
+        if let Some(event) =
+            mod_container_zero_crossing_event(previous, count, self.mod_menu_at(pos).is_some())
+        {
+            self.post_block_game_event(event, [pos.0, pos.1, pos.2], who, None);
+        }
+    }
+    /// Immediate `ContainerOpenersCounter.incrementOpeners` /
+    /// `decrementOpeners` for a mod container opened or closed by guest `conn`.
+    pub(in crate::game) fn mod_container_guest_opener_changed(
+        &mut self,
+        conn: u32,
+        pos: (i32, i32, i32),
+        open: bool,
+    ) {
+        let Some((previous, count)) = self.apply_mod_container_opener_delta(pos, open) else {
+            return;
+        };
+        let dim = self.dim.id();
+        self.native_mod_container_viewers(dim, [pos.0, pos.1, pos.2], count, previous);
+        if let Some(event) =
+            mod_container_zero_crossing_event(previous, count, self.mod_menu_at(pos).is_some())
+        {
+            let post = |game: &mut Self| {
+                game.post_block_game_event(
+                    event,
+                    [pos.0, pos.1, pos.2],
+                    Some(horizon_client::mobs::Who::Player),
+                    None,
+                );
+            };
+            if self.lan_acting == Some(conn) {
+                post(self);
+            } else {
+                self.as_guest(conn, post);
+            }
+        }
+    }
+    /// `ContainerOpenersCounter.getOpenCount` for the mod container at `pos`:
+    /// non-spectator guests in this level, the host's own player, and copper
+    /// golems (`chest_openers`).
+    fn count_mod_container_openers(&self, pos: (i32, i32, i32)) -> u32 {
+        if self.mod_menu_at(pos).is_none() {
+            return 0;
+        }
+        let mut count = 0u32;
         if let Some(host) = &self.lan {
             for g in host
                 .hub
@@ -3755,21 +3875,52 @@ impl Game<'_> {
                 .filter(|g| host.hub.here(g) && !g.spectator())
             {
                 if let Some(m) = &g.menu
-                    && let Slots::Block(pos) = m.slots
+                    && m.slots == Slots::Block(pos)
                 {
-                    open(self, pos, 1);
+                    count = count.saturating_add(1);
                 }
             }
         }
-        if let Some(pos) = self.container.filter(|_| !self.spectator()) {
-            open(self, pos, 1);
+        if self.container == Some(pos) && !self.spectator() {
+            count = count.saturating_add(1);
         }
-        for (&pos, &(golems, _)) in &self.world.chest_openers {
-            open(self, pos, golems.max(0) as u32);
+        if let Some(&(golems, _)) = self.world.chest_openers.get(&pos) {
+            count = count.saturating_add(golems.max(0) as u32);
         }
+        count
+    }
+    /// `ContainerOpenersCounter.recheckOpeners` for the open mod containers of
+    /// the level in place: every five ticks while open (`CHECK_TICK_DELAY`),
+    /// recount openers and reconcile any drift (for example, a viewer switching
+    /// to spectator or the block disappearing), emitting `mod_container_viewers`
+    /// on changes and `container_open` / `container_close` on zero crossings.
+    pub(super) fn tick_mod_container_viewers(&mut self) {
         let dim = self.dim.id();
-        for (pos, previous, viewers) in viewer_changes(&mut self.mod_container_viewers, dim, now) {
-            self.native_mod_container_viewers(dim, [pos.0, pos.1, pos.2], viewers, previous);
+        let now = self.world.game_time;
+        let mut due: Vec<(i32, i32, i32)> = self
+            .mod_container_viewers
+            .iter()
+            .filter_map(|(&(d, pos), &(_, next_recheck))| {
+                (d == dim && now >= next_recheck).then_some(pos)
+            })
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        due.sort_unstable();
+        for pos in due {
+            let count = self.count_mod_container_openers(pos);
+            let Some((previous, count)) =
+                mod_container_recheck_entry(&mut self.mod_container_viewers, dim, pos, count, now)
+            else {
+                continue;
+            };
+            self.native_mod_container_viewers(dim, [pos.0, pos.1, pos.2], count, previous);
+            if let Some(event) =
+                mod_container_zero_crossing_event(previous, count, self.mod_menu_at(pos).is_some())
+            {
+                self.post_block_game_event(event, [pos.0, pos.1, pos.2], None, None);
+            }
         }
     }
     /// The menu type of the mod container at `key`, if it has one.

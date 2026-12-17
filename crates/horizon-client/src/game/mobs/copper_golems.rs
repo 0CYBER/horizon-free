@@ -63,7 +63,14 @@ impl Game<'_> {
             self.world.chest_openers.remove(&key);
         }
         let who = Some(horizon_client::mobs::Who::Mob(mob));
-        if open && before == 0 {
+        if self.mod_menu_at(key).is_some()
+            || (!open
+                && self
+                    .mod_container_viewers
+                    .contains_key(&(self.dim.id(), key)))
+        {
+            self.mod_container_opener_changed(key, open, who);
+        } else if open && before == 0 {
             self.post_block_game_event("minecraft:container_open", chest, who, None);
         } else if !open && count == 0 {
             self.post_block_game_event("minecraft:container_close", chest, who, None);
@@ -151,7 +158,13 @@ impl Game<'_> {
             if count == 0 {
                 self.world.chest_openers.remove(&key);
                 self.golem_chest_sound(p, false);
-                self.post_block_game_event("minecraft:container_close", p, None, None);
+                if self.mod_menu_at(key).is_none()
+                    && !self
+                        .mod_container_viewers
+                        .contains_key(&(self.dim.id(), key))
+                {
+                    self.post_block_game_event("minecraft:container_close", p, None, None);
+                }
             } else if let Some(o) = self.world.chest_openers.get_mut(&key) {
                 o.0 = count;
             }

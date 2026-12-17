@@ -293,6 +293,9 @@ impl Game<'_> {
                 self.ender_items = items;
             }
         }
+        if self.lan_acting.is_none() && !self.spectator() {
+            self.mod_container_opener_changed(key, false, None);
+        }
         self.container = None;
         self.open_container_slots = None;
         self.set_screen(super::Screen::Playing);

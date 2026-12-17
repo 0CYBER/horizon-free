@@ -1933,8 +1933,9 @@ struct Game<'a> {
     contents_changing: Vec<(mod_api::LevelRef, BlockPos)>,
     /// The screen of a mod block's menu open on this client (`native_screen`).
     mod_screen: Option<native_hooks::OpenNativeScreen>,
-    /// The players with each mod container open, by level (`tick_mod_container_viewers`).
-    mod_container_viewers: HashMap<(&'static str, (i32, i32, i32)), u32>,
+    /// Open mod containers and their scheduled `ContainerOpenersCounter.recheckOpeners`
+    /// tick, by level (`mod_container_opener_changed`, `tick_mod_container_viewers`).
+    mod_container_viewers: HashMap<(&'static str, (i32, i32, i32)), (u32, i64)>,
     /// Where item entities are, while the block entities tick (hoppers).
     item_columns: Option<machines::ItemColumns>,
     /// The item columns for one pass of the players' pickups
@@ -4445,7 +4446,11 @@ impl Game<'_> {
             self.container = Some(key);
             self.open_container_slots = Some((key, self.open_container_size()));
             if self.container_opener_event(key, true) {
-                self.container_edge(key, true, None);
+                if self.mod_menu_at(key).is_none() {
+                    self.container_edge(key, true, None);
+                } else {
+                    self.container_edge_sound(key, true);
+                }
             }
             if let Some(stat) = storage::open_stat(&name) {
                 self.award_custom_stat(stat, 1);
@@ -4462,6 +4467,9 @@ impl Game<'_> {
         } else if self.open_mod_menu(key) {
             // A mod block's container (`native_block_entity_container`).
             self.container = Some(key);
+            if self.container_opener_event(key, true) {
+                self.container_edge_sound(key, true);
+            }
         } else if self.open_station(pos, &name, true) {
             // Workstation menus: game/blocks/stations.rs.
         } else {
@@ -4473,6 +4481,13 @@ impl Game<'_> {
                 Instant::now(),
             ));
             return;
+        }
+        // Guest hand-offs count only after the menu is installed.
+        if self.container == Some(key) && self.lan_acting.is_none() && !self.spectator() {
+            self.mod_container_opener_changed(key, true, Some(horizon_client::mobs::Who::Player));
+            if self.container != Some(key) {
+                return;
+            }
         }
         self.set_screen(Screen::Inventory);
         self.capture(false);
@@ -5355,7 +5370,23 @@ impl Game<'_> {
         if let Some(key) = self.container.take() {
             // A cart's or chest boat's items go back to it.
             self.close_cart_container(key);
-            if self.container_opener_event(key, false) {
+            let last = self.container_opener_event(key, false);
+            if self.mod_menu_at(key).is_some()
+                || self
+                    .mod_container_viewers
+                    .contains_key(&(self.dim.id(), key))
+            {
+                if last {
+                    self.container_edge_sound(key, false);
+                }
+                if self.lan_acting.is_none() && !self.spectator() {
+                    self.mod_container_opener_changed(
+                        key,
+                        false,
+                        Some(horizon_client::mobs::Who::Player),
+                    );
+                }
+            } else if last {
                 self.container_edge(key, false, None);
             }
             self.world.mark_dirty((key.0 >> 4, key.2 >> 4));

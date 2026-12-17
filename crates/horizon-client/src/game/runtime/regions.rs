@@ -6143,7 +6143,7 @@ pub(super) mod tests {
                     spare.streaming.extra.push(((1, 2), 1));
                     spare
                         .mod_container_viewers
-                        .insert(("minecraft:overworld", (1, 2, 3)), 1);
+                        .insert(("minecraft:overworld", (1, 2, 3)), (1, 5));
                     spare
                         .persist
                         .live
