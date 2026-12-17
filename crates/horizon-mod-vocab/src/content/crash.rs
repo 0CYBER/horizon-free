@@ -170,6 +170,35 @@ pub fn current_native_mod() -> Option<&'static str> {
 pub fn enter_native_mod(call: ModCall) -> ModGuard {
     crate::dispatch_scope::enter(call)
 }
+
+thread_local! {
+    static RECOVERY_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the current thread is inside a recoverable mod-callback scope.
+/// The crash panic hook checks this so contained callback panics are logged
+/// without writing a crash report or marking the integrated server as crashed.
+// hidden: platform-owned instrumentation plumbing, not a mod authoring surface.
+#[doc(hidden)]
+#[inline]
+pub fn in_recovery_scope() -> bool {
+    RECOVERY_DEPTH.with(|depth| depth.get() > 0)
+}
+
+/// Run `f` inside a recoverable scope, catching unwinds and restoring the scope on exit.
+// hidden: platform-owned instrumentation plumbing, not a mod authoring surface.
+#[doc(hidden)]
+pub fn catch_in_recovery_scope<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            RECOVERY_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+    RECOVERY_DEPTH.with(|depth| depth.set(depth.get() + 1));
+    let _reset = Reset;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+}
 /// The current hosted package call.
 pub fn current_converted_call() -> Option<ConvertedCall> {
     backend().and_then(|b| (b.current_converted)())

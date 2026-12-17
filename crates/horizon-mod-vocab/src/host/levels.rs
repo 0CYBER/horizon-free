@@ -530,6 +530,15 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_is_loaded(&self, level: LevelRef, pos: [i32; 3]) -> bool;
     /// Side: server.
+    /// Whether a resident block offers an item handler during provider discovery.
+    #[access(WorldOnly)]
+    fn level_has_item_capability(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+        side: Option<Direction>,
+    ) -> Option<bool>;
+    /// Side: server.
     /// Whether `pos` is inside a village (`ServerLevel.isVillage`: within one section of an
     /// occupied village POI section, using the same occupied POI sections as raid logic).
     /// Reads already-loaded chunks only, without loading chunks or adding tickets.

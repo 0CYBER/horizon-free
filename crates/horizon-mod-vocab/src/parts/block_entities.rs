@@ -1,18 +1,194 @@
 use super::*;
-/// What answers a capability for a block entity of one type: given the block entity and the
-/// side asked about, its handler, or none to leave it to the next provider. A closure
-/// `|host, at| Some(Box::new(Tank(at)))` is one.
+use crate::wire::{Reader, Wire, WireError, Writer};
+
+/// Read-only discovery for a block or block entity provider. Kept separate so existing
+/// acquisition handlers retain their wire contract.
+pub trait BlockCapabilityDiscovery: Send + Sync {
+    /// Whether this provider offers a handler at `pos` on `side` in read-only view `level`,
+    /// without constructing a handler or loading chunks.
+    fn offers(
+        &self,
+        level: &dyn crate::LevelHost,
+        pos: [i32; 3],
+        side: Option<crate::Direction>,
+        state: crate::BlockState,
+        entity: Option<crate::BlockEntityRef>,
+    ) -> bool;
+}
+
+crate::wire::wire_handlers::handler!(dyn BlockCapabilityDiscovery, "BlockCapabilityDiscovery");
+
+/// Supplies a block or block entity handler on the server.
 pub trait BlockCapabilityProvider<T: ?Sized>: Send + Sync {
-    /// The handler for the block entity at `at`, or none.
+    /// The handler for the block or block entity at `at`, or none.
     fn provide(&self, host: &mut dyn ServerHost, at: BlockSide) -> Option<Box<T>>;
 }
-impl<T: ?Sized, F> BlockCapabilityProvider<T> for F
+
+/// Read-only `LevelHost` adapter over `&dyn ServerHost` + `LevelRef` used when running a
+/// capability provider's discovery step during server acquisition.
+pub(crate) struct ServerLevelView<'a> {
+    pub(crate) host: &'a dyn ServerHost,
+    pub(crate) level: crate::LevelRef,
+}
+
+impl crate::LevelHost for ServerLevelView<'_> {
+    fn has_item_capability(&self, pos: [i32; 3], side: Option<crate::Direction>) -> Option<bool> {
+        crate::backend_of(self.host)?.level_has_item_capability(self.level, pos, side)
+    }
+    fn block_entity_data(&self, entity: crate::BlockEntityRef) -> Option<crate::Compound> {
+        crate::backend_of(self.host)?.block_entity_data(entity)
+    }
+    fn block_state(&self, pos: [i32; 3]) -> Option<crate::BlockState> {
+        self.level.block_state(self.host, pos)
+    }
+    fn state_block(&self, state: crate::BlockState) -> Option<&str> {
+        crate::backend_of(self.host)
+            .and_then(|backend| backend.block_metadata_name(state.block()).ok())
+            .or_else(|| crate::content::registry_keys::block_id(state.block()))
+    }
+    fn state_property(&self, state: crate::BlockState, key: &str) -> Option<&str> {
+        crate::backend_of(self.host)?
+            .block_metadata_property((&state).into(), key)
+            .ok()
+            .flatten()
+    }
+    fn block_state_id(&self, name: &str) -> Option<crate::BlockState> {
+        self.host.block_state_id(name)
+    }
+    fn block_state_default(&self, block: crate::BlockKey) -> Option<crate::BlockState> {
+        self.host.block_state_default(block)
+    }
+    fn state_string(&self, state: crate::BlockState) -> Option<String> {
+        self.host.block_state_string(state)
+    }
+    fn min_y(&self) -> i32 {
+        crate::backend_of(self.host)
+            .and_then(|backend| backend.level_height(self.level))
+            .map_or(0, |(min_y, _)| min_y)
+    }
+    fn height(&self) -> i32 {
+        crate::backend_of(self.host)
+            .and_then(|backend| backend.level_height(self.level))
+            .map_or(0, |(_, height)| height)
+    }
+    fn block_in_tag(&self, block: crate::BlockKey, tag: &str) -> Option<bool> {
+        self.host.block_in_tag(block, tag)
+    }
+    fn tags(&self) -> &dyn crate::Tags {
+        self.host.tags()
+    }
+    fn fluid_state(&self, pos: [i32; 3]) -> Option<crate::FluidState> {
+        self.level.fluid_state(self.host, pos)
+    }
+    fn state_fluid_state(&self, state: crate::BlockState) -> Option<crate::FluidState> {
+        self.host.state_fluid_state(state)
+    }
+    fn fluid_in_tag(&self, fluid: &str, tag: &str) -> Option<bool> {
+        self.host.fluid_in_tag(fluid, tag)
+    }
+    fn state_with_property(
+        &self,
+        state: crate::BlockState,
+        key: &str,
+        value: &str,
+    ) -> Option<crate::BlockState> {
+        crate::backend_of(self.host)?
+            .block_metadata_with((&state).into(), key, value)
+            .ok()
+            .map(Into::into)
+    }
+    fn brightness(&self, layer: crate::LightLayer, pos: [i32; 3]) -> i32 {
+        self.level.brightness(self.host, layer, pos).unwrap_or(0)
+    }
+    fn raw_brightness(&self, pos: [i32; 3], sky_darken: i32) -> i32 {
+        self.brightness(crate::LightLayer::Block, pos)
+            .max(self.brightness(crate::LightLayer::Sky, pos) - sky_darken)
+    }
+    fn is_loaded(&self, pos: [i32; 3]) -> bool {
+        crate::backend_of(self.host).is_some_and(|backend| backend.level_is_loaded(self.level, pos))
+    }
+    fn is_raining_at(&self, pos: [i32; 3]) -> bool {
+        crate::backend_of(self.host)
+            .and_then(|backend| backend.level_is_raining_at(self.level, pos))
+            .unwrap_or(false)
+    }
+    fn enabled_features(&self) -> crate::FeatureFlags {
+        crate::backend_of(self.host)
+            .and_then(|backend| backend.level_enabled_features(self.level))
+            .unwrap_or_else(|| crate::FeatureFlags::new(Arc::from([])))
+    }
+}
+
+struct BlockEntityProviderAdapter<T: ?Sized + 'static, F> {
+    provider: F,
+    handler: PhantomData<fn() -> Box<T>>,
+}
+
+impl<T: ?Sized + 'static, F> BlockCapabilityDiscovery for BlockEntityProviderAdapter<T, F>
 where
-    F: Fn(&mut dyn ServerHost, BlockSide) -> Option<Box<T>> + Send + Sync,
+    F: Fn(
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
+        + Sync,
+{
+    fn offers(
+        &self,
+        level: &dyn crate::LevelHost,
+        pos: [i32; 3],
+        side: Option<crate::Direction>,
+        _state: crate::BlockState,
+        _entity: Option<crate::BlockEntityRef>,
+    ) -> bool {
+        let mut offered = false;
+        let mut offer = crate::CapabilityOffer::presence(&mut offered);
+        (self.provider)(level, pos, side, &mut offer);
+        offered
+    }
+}
+
+impl<T: ?Sized + 'static, F> BlockCapabilityProvider<T> for BlockEntityProviderAdapter<T, F>
+where
+    F: Fn(
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
+        + Sync,
 {
     fn provide(&self, host: &mut dyn ServerHost, at: BlockSide) -> Option<Box<T>> {
-        self(host, at)
+        let mut build = None;
+        {
+            let level = ServerLevelView {
+                host: &*host,
+                level: at.level,
+            };
+            let mut offer = crate::CapabilityOffer::acquire(&mut build);
+            (self.provider)(&level, at.pos, at.side, &mut offer);
+        }
+        build.map(|build| build(host, at))
     }
+}
+
+fn block_entity_provider<T: ?Sized + 'static>(
+    provider: impl Fn(
+        &dyn crate::LevelHost,
+        [i32; 3],
+        Option<crate::Direction>,
+        &mut crate::CapabilityOffer<'_, T>,
+    ) + Send
+    + Sync
+    + 'static,
+) -> (BlockProviderOf, Arc<dyn BlockCapabilityDiscovery>) {
+    let adapter = Arc::new(BlockEntityProviderAdapter {
+        provider,
+        handler: PhantomData,
+    });
+    let acquisition: Arc<dyn BlockCapabilityProvider<T>> = adapter.clone();
+    (BlockProviderOf::of(acquisition), adapter)
 }
 // no wire: trait-object alias inherits its provider trait policy; callbacks are not serialized.
 /// A block capability provider, as the registrar keeps it.
@@ -134,12 +310,11 @@ impl<T: ?Sized + 'static> BlockProviders<T> {
     /// registered `before_game`, else, where the game has no answer (`game`), the first mod's,
     /// in [`LevelRef::capability`]'s order.
     pub fn ask(self, host: &mut dyn ServerHost, game: bool) -> Option<Capability<T>> {
-        let at = self.at;
-        let answer = ask_providers(
+        let answer = super::capabilities::ask_block_providers_ref(
             host,
-            |index| next_merged(self.entity, self.block, index),
-            BlockProviderOf::get::<T>,
-            |provider, host| provider.provide(host, at),
+            self.entity,
+            self.block,
+            self.at,
             |_| game,
         );
         match answer {
@@ -197,9 +372,10 @@ impl dyn Registrar + '_ {
         self.block_entity_part(kind, part)
             .map_err(crate::BlockEntityStateError::Part)
     }
-    /// Answer capability `key` for block entity type `kind` with `provider`, which gives
-    /// a handler for one block entity and side, or none:
-    /// `r.block_entity_capability(&ITEMS, &press, |_, _| Some(Box::new(PressItems)))`.
+    /// Answer capability `key` for block entity type `kind` with `provider`, which inspects
+    /// the read-only [`LevelHost`] view, position and side and calls `offer.offer(|host, at| ...)`
+    /// when it provides a handler:
+    /// `r.block_entity_capability(&ITEMS, &press, |_, _, _, offer| offer.offer(|_, _| Box::new(PressItems)))`.
     /// Like NeoForge's `RegisterCapabilitiesEvent`, providers add up: in the fork's chosen order
     /// (NeoForge's javadoc states none), the game's own is asked first, then the mods' in
     /// registration order, and the first to answer wins.
@@ -207,14 +383,17 @@ impl dyn Registrar + '_ {
         &mut self,
         key: &CapabilityKey<T>,
         kind: &crate::BlockEntityTypeKey,
-        provider: impl Fn(&mut dyn ServerHost, BlockSide) -> Option<Box<T>> + Send + Sync + 'static,
+        provider: impl Fn(
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
+        + Sync
+        + 'static,
     ) {
-        self.provide_block_entity_capability(
-            key.name,
-            kind,
-            false,
-            BlockProviderOf::of(Arc::new(provider)),
-        );
+        let (provider, discovery) = block_entity_provider(provider);
+        self.discoverable_block_entity_capability(key.name, kind, false, provider, discovery);
     }
     /// `block_entity_capability`, asked ahead of the game's own
     /// provider (NeoForge's priority), as a mod that replaces how a block entity's slots are
@@ -223,14 +402,17 @@ impl dyn Registrar + '_ {
         &mut self,
         key: &CapabilityKey<T>,
         kind: &crate::BlockEntityTypeKey,
-        provider: impl Fn(&mut dyn ServerHost, BlockSide) -> Option<Box<T>> + Send + Sync + 'static,
+        provider: impl Fn(
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
+        + Sync
+        + 'static,
     ) {
-        self.provide_block_entity_capability(
-            key.name,
-            kind,
-            true,
-            BlockProviderOf::of(Arc::new(provider)),
-        );
+        let (provider, discovery) = block_entity_provider(provider);
+        self.discoverable_block_entity_capability(key.name, kind, true, provider, discovery);
     }
 }
 
@@ -280,6 +462,15 @@ pub trait BlockEntitiesRegistrar {
         declaration: crate::PartStateDeclaration,
     ) -> Result<(), crate::BlockEntityStateError>;
 
+    /// Register the two views of a block entity capability together.
+    fn discoverable_block_entity_capability(
+        &mut self,
+        name: &'static str,
+        kind: &crate::BlockEntityTypeKey,
+        before_game: bool,
+        provider: BlockProviderOf,
+        discovery: Arc<dyn BlockCapabilityDiscovery>,
+    );
     /// Answer block entity capability `name` for type `kind` with `provider`, asked ahead of the
     /// game's own when `before_game`; mods reach it through `block_entity_capability`.
     fn provide_block_entity_capability(

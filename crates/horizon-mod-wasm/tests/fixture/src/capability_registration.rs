@@ -65,8 +65,8 @@ pub fn covered(r: &mut dyn Registrar, index: usize, expected: bool) {
 pub fn provide(r: &mut dyn Registrar, index: usize) {
     let block = r.block_key(BLOCKS[index]);
     let capacity = (index as u32 + 1) * 100;
-    r.block_capability(&BLOCK, &block, move |_, _, _, _| {
-        Some(battery(PLACE, capacity))
+    r.block_capability(&BLOCK, &block, move |_, _, _, _, _, offer| {
+        offer.offer(move |_, _| battery(PLACE, capacity));
     });
     r.item_capability(&ITEM, ITEMS[index], move |_, place| {
         Some(battery(place.clone(), capacity))
@@ -101,8 +101,8 @@ pub fn register(r: &mut dyn Registrar, cx: &RegistrationContext) {
         let capacity = (index as u32 + 1) * 100;
         let block = r.block_key(BLOCKS[index]);
         if !r.is_block_capability_registered(&BLOCK, &block) {
-            r.block_capability(&BLOCK, &block, move |_, _, _, _| {
-                Some(battery(PLACE, capacity))
+            r.block_capability(&BLOCK, &block, move |_, _, _, _, _, offer| {
+                offer.offer(move |_, _| battery(PLACE, capacity));
             });
         }
         let item = r.item_key(ITEMS[index]);

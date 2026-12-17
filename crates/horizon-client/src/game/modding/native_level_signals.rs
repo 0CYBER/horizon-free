@@ -180,6 +180,13 @@ impl SignalAccess for ReadLevel<'_, '_> {
 }
 
 impl LevelHost for ReadLevel<'_, '_> {
+    fn block_entity_data(&self, entity: mod_api::BlockEntityRef) -> Option<mod_api::Compound> {
+        use mod_api::__private::game::Fields;
+        if entity.fields().level != self.level {
+            return None;
+        }
+        self.game.block_entity_data(entity)
+    }
     fn block_state(&self, [x, y, z]: [i32; 3]) -> Option<mod_api::BlockState> {
         self.game.world.block(x, y, z).try_into_api().ok()
     }
@@ -273,6 +280,16 @@ impl LevelHost for ReadLevel<'_, '_> {
     }
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.game.enabled_feature_ids().clone())
+    }
+    fn has_item_capability(&self, pos: [i32; 3], side: Option<mod_api::Direction>) -> Option<bool> {
+        crate::game::machines::native_items::world_has_item_capability(
+            &self.game.world,
+            self.game.pack.assets.registry,
+            Some(self.level),
+            self,
+            pos,
+            side,
+        )
     }
     fn collision_shape(&self, pos: [i32; 3]) -> Option<Vec<[f64; 6]>> {
         super::native_state_shapes::loaded_collision_boxes(

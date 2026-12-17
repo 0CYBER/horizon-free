@@ -101,6 +101,10 @@ pub fn enter(id: &'static str, call: &'static str) -> crate::content::crash::Mod
     crate::mark_mod(id, call)
 }
 
+/// Query whether any enabled provider (mod or built-in) offers block capability `key` at
+/// `(pos, side)` on read-only view `level`, without constructing a handler or loading chunks.
+pub use crate::parts::has_block_capability;
+
 /// Install the process-wide ordered list of mods.
 pub fn install(mods: Mods) {
     crate::install(mods);

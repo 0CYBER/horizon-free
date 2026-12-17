@@ -173,3 +173,76 @@ fn the_fire_odds_read_takes_the_parts_answer_then_vanillas_table() {
         })
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn fire_odds_view_answers_has_item_capability() {
+    use crate::game::api_values::TryIntoApi;
+    use horizon_client::{chunk::Chunk, containers::BlockEntity};
+    use std::sync::{Arc, Mutex};
+
+    struct InspectItemCap(Arc<Mutex<Vec<Option<bool>>>>);
+
+    #[mod_api::horizon_part]
+    impl BlockPart for InspectItemCap {
+        fn fire_odds(&self, level: &dyn LevelHost, _: &mut FireOddsEvent) -> Option<(i32, i32)> {
+            let mut seen = self.0.lock().unwrap();
+            seen.push(level.has_item_capability([2, 65, 0], None));
+            seen.push(level.has_item_capability([3, 65, 0], None));
+            seen.push(level.has_item_capability([100, 65, 0], None));
+            Some((1, 2))
+        }
+    }
+
+    struct InspectMod(Arc<Mutex<Vec<Option<bool>>>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for InspectMod {
+        fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+            let glass = r.block_key("minecraft:glass");
+            r.block_part(glass, InspectItemCap(Arc::clone(&self.0)));
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "fire_odds_item_cap",
+        Box::new(InspectMod(Arc::clone(&seen))),
+    )]
+    .into();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let glass = registry
+                .default_state("minecraft:glass")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let chest = registry.default_state("minecraft:chest").unwrap();
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            game.world.set(2, 65, 0, chest).unwrap();
+            game.world.block_entities.insert(
+                (2, 65, 0),
+                BlockEntity::for_block("minecraft:chest").unwrap(),
+            );
+            game.world.set(3, 65, 0, stone).unwrap();
+
+            let level = game.level("minecraft:overworld").unwrap();
+            assert_eq!(
+                level.fire_odds(game, [1, 65, 0], glass, Direction::West),
+                Ok((1, 2))
+            );
+            assert_eq!(
+                *seen.lock().unwrap(),
+                vec![Some(true), Some(false), None],
+                "FireOddsView must answer has_item_capability for resident blocks and None for unloaded"
+            );
+            assert!(!game.world.loaded(100, 0));
+        })
+    });
+}

@@ -1,0 +1,13 @@
+ids = [
+    "type:CapabilityOffer",
+    "handle:CapabilityOffer::offer",
+    "handle:CapabilityOffer::is_offered",
+    "method:LevelHost::has_item_capability",
+    "handle:Registrar::block_capability",
+    "handle:Registrar::block_capability_before_game",
+    "handle:Registrar::block_entity_capability",
+    "handle:Registrar::block_entity_capability_before_game",
+    "trait:BlockCapabilityDiscovery",
+]
+why = "Allows read-only LevelHost views on either logical side to query whether a resident block offers an item handler (ITEMS) without constructing a handler or loading chunks, distinguishing resident non-providers from unknown/unloaded positions and containing provider panics. Block and block-entity capability providers now inspect a read-only LevelHost view and lazily offer handlers through CapabilityOffer so presence and acquisition share the same ordering and conditions."
+migrate = "Update Registrar::block_capability and Registrar::block_entity_capability closures to take (&dyn LevelHost, pos, side, ..., &mut CapabilityOffer<T>) and call offer.offer(|host, at| ...) when providing a handler. Use LevelHost::has_item_capability(pos, side) for read-only presence checks. Low-level providers register discovery separately via BlockCapabilityDiscovery."

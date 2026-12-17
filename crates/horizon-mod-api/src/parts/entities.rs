@@ -269,6 +269,8 @@ impl EntitiesRegistrar for PartRegistrar {
                 type_name: handler,
                 before_game,
                 order,
+                disabled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                discovery: None,
                 provider,
             },
         );

@@ -1,1 +1,2 @@
 horizon-client game::native_fire_odds_tests::the_fire_odds_read_takes_the_parts_answer_then_vanillas_table lib daily resources
+horizon-client game::native_fire_odds_tests::fire_odds_view_answers_has_item_capability lib daily resources

@@ -602,7 +602,9 @@ pub(crate) fn next_provider<P: Clone>(
 ) -> Option<(P, &'static str, bool)> {
     while let Some(part) = parts.get(*index as usize) {
         *index += 1;
-        if crate::mod_index_on(part.mod_index) {
+        if crate::mod_index_on(part.mod_index)
+            && !part.disabled.load(std::sync::atomic::Ordering::Acquire)
+        {
             return Some((part.provider.clone(), part.mod_id, part.before_game));
         }
     }

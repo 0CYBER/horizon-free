@@ -669,6 +669,30 @@ impl BlockEntitiesRegistrar for PartRegistrar {
         before_game: bool,
         provider: BlockProviderOf,
     ) {
+        self.register_block_entity_provider(name, kind, before_game, provider, None);
+    }
+
+    fn discoverable_block_entity_capability(
+        &mut self,
+        name: &'static str,
+        kind: &crate::BlockEntityTypeKey,
+        before_game: bool,
+        provider: BlockProviderOf,
+        discovery: Arc<dyn crate::BlockCapabilityDiscovery>,
+    ) {
+        self.register_block_entity_provider(name, kind, before_game, provider, Some(discovery));
+    }
+}
+
+impl PartRegistrar {
+    fn register_block_entity_provider(
+        &mut self,
+        name: &'static str,
+        kind: &crate::BlockEntityTypeKey,
+        before_game: bool,
+        provider: BlockProviderOf,
+        discovery: Option<Arc<dyn crate::BlockCapabilityDiscovery>>,
+    ) {
         self.capability(
             |p| &mut p.capabilities,
             Some(|p| &p.block_capabilities),
@@ -678,7 +702,7 @@ impl BlockEntitiesRegistrar for PartRegistrar {
             {
                 let handler =
                     mod_vocab::__private::parts_installation::block_provider_handler(&provider);
-                (provider, handler)
+                (provider, handler, discovery)
             },
         );
     }

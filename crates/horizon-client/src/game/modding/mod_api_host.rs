@@ -666,6 +666,16 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::FeatureFlags::new(self.enabled_features.clone())
     }
+    fn has_item_capability(&self, pos: [i32; 3], side: Option<mod_api::Direction>) -> Option<bool> {
+        crate::game::machines::native_items::world_has_item_capability(
+            self.world,
+            self.registry,
+            self.api_level,
+            self,
+            pos,
+            side,
+        )
+    }
     fn collision_shape(&self, pos: [i32; 3]) -> Option<Vec<[f64; 6]>> {
         super::native_state_shapes::loaded_collision_boxes(self.world, self.collision, pos)
     }
@@ -1025,6 +1035,9 @@ where
     }
     fn enabled_features(&self) -> mod_api::FeatureFlags {
         mod_api::LevelHost::enabled_features(&*self.level)
+    }
+    fn has_item_capability(&self, pos: [i32; 3], side: Option<mod_api::Direction>) -> Option<bool> {
+        mod_api::LevelHost::has_item_capability(&*self.level, pos, side)
     }
     fn try_signal(&self, pos: [i32; 3], direction: Direction) -> Option<i32> {
         Some(

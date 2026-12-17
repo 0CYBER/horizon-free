@@ -61,25 +61,27 @@ impl dyn Registrar + '_ {
     /// Answer capability `key` for block `block` with `provider`, whether or not a block entity
     /// stands there (NeoForge's `RegisterCapabilitiesEvent.registerBlock`): a trash can that voids
     /// what it is given, a machine's port block passing a pipe on to its controller. `provider`
-    /// is given the position and side asked about, the block state there and the block entity,
-    /// if any: `r.block_capability(&ITEMS, &bin, |_, _, _, _| Some(Box::new(Voids)))`. Asked
-    /// in one list with the providers of the block entity type there, as
+    /// inspects the read-only [`LevelHost`] view, position, side, block state and optional block
+    /// entity, and calls `offer.offer(|host, at| ...)` when it provides a handler. Asked in one
+    /// list with the providers of the block entity type there, as
     /// [`LevelRef::capability`](crate::LevelRef::capability) orders them.
     pub fn block_capability<T: ?Sized + 'static>(
         &mut self,
         key: &CapabilityKey<T>,
         block: &crate::BlockKey,
         provider: impl Fn(
-            &mut dyn ServerHost,
-            BlockSide,
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
             crate::BlockState,
             Option<crate::BlockEntityRef>,
-        ) -> Option<Box<T>>
-        + Send
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
         + Sync
         + 'static,
     ) {
-        self.provide_block_capability(key.name, block, false, block_provider(*block, provider));
+        let (provider, discovery) = block_provider(*block, provider);
+        self.discoverable_block_capability(key.name, block, false, provider, discovery);
     }
     /// `block_capability`, asked ahead of the game's own provider.
     pub fn block_capability_before_game<T: ?Sized + 'static>(
@@ -87,44 +89,113 @@ impl dyn Registrar + '_ {
         key: &CapabilityKey<T>,
         block: &crate::BlockKey,
         provider: impl Fn(
-            &mut dyn ServerHost,
-            BlockSide,
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
             crate::BlockState,
             Option<crate::BlockEntityRef>,
-        ) -> Option<Box<T>>
-        + Send
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
         + Sync
         + 'static,
     ) {
-        self.provide_block_capability(key.name, block, true, block_provider(*block, provider));
+        let (provider, discovery) = block_provider(*block, provider);
+        self.discoverable_block_capability(key.name, block, true, provider, discovery);
     }
 }
 
-/// A block provider as the table keeps it: one asked by position and side, which reads the block
-/// state and block entity there for `provider`. A position whose block can't be read (a stale
-/// level, an unloaded chunk), or is no longer `block`, has no answer.
-fn block_provider<T: ?Sized + 'static>(
+struct BlockProviderAdapter<T: ?Sized + 'static, F> {
     block: crate::BlockKey,
-    provider: impl Fn(
-        &mut dyn ServerHost,
-        BlockSide,
-        crate::BlockState,
-        Option<crate::BlockEntityRef>,
-    ) -> Option<Box<T>>
-    + Send
-    + Sync
-    + 'static,
-) -> BlockProviderOf {
-    BlockProviderOf::of(Arc::new(move |host: &mut dyn ServerHost, at: BlockSide| {
+    provider: F,
+    handler: PhantomData<fn() -> Box<T>>,
+}
+
+impl<T: ?Sized + 'static, F> BlockCapabilityDiscovery for BlockProviderAdapter<T, F>
+where
+    F: Fn(
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
+            crate::BlockState,
+            Option<crate::BlockEntityRef>,
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
+        + Sync,
+{
+    fn offers(
+        &self,
+        level: &dyn crate::LevelHost,
+        pos: [i32; 3],
+        side: Option<crate::Direction>,
+        state: crate::BlockState,
+        entity: Option<crate::BlockEntityRef>,
+    ) -> bool {
+        if state.block() != self.block {
+            return false;
+        }
+        let mut offered = false;
+        let mut offer = crate::CapabilityOffer::presence(&mut offered);
+        (self.provider)(level, pos, side, state, entity, &mut offer);
+        offered
+    }
+}
+
+impl<T: ?Sized + 'static, F> BlockCapabilityProvider<T> for BlockProviderAdapter<T, F>
+where
+    F: Fn(
+            &dyn crate::LevelHost,
+            [i32; 3],
+            Option<crate::Direction>,
+            crate::BlockState,
+            Option<crate::BlockEntityRef>,
+            &mut crate::CapabilityOffer<'_, T>,
+        ) + Send
+        + Sync,
+{
+    fn provide(&self, host: &mut dyn ServerHost, at: BlockSide) -> Option<Box<T>> {
         // The block may have changed since the lookup chose this provider: an earlier provider
         // replaced it, say. Then it is another block's position, and this one has no answer.
-        if at.level.block(host, at.pos)? != block {
+        if at.level.block(host, at.pos)? != self.block {
             return None;
         }
         let state = at.level.block_state(host, at.pos)?;
         let entity = host.block_entity(at.level, at.pos);
-        provider(host, at, state, entity)
-    }) as Arc<dyn BlockCapabilityProvider<T>>)
+        let mut build = None;
+        {
+            let level = super::block_entities::ServerLevelView {
+                host: &*host,
+                level: at.level,
+            };
+            let mut offer = crate::CapabilityOffer::acquire(&mut build);
+            (self.provider)(&level, at.pos, at.side, state, entity, &mut offer);
+        }
+        build.map(|build| build(host, at))
+    }
+}
+
+/// A block provider as the table keeps it: one asked by read-only view for presence and by
+/// server host for acquisition. A position whose block can't be read (a stale level, an
+/// unloaded chunk), or is no longer `block`, has no answer.
+fn block_provider<T: ?Sized + 'static>(
+    block: crate::BlockKey,
+    provider: impl Fn(
+        &dyn crate::LevelHost,
+        [i32; 3],
+        Option<crate::Direction>,
+        crate::BlockState,
+        Option<crate::BlockEntityRef>,
+        &mut crate::CapabilityOffer<'_, T>,
+    ) + Send
+    + Sync
+    + 'static,
+) -> (BlockProviderOf, Arc<dyn BlockCapabilityDiscovery>) {
+    let adapter = Arc::new(BlockProviderAdapter {
+        block,
+        provider,
+        handler: PhantomData,
+    });
+    let acquisition: Arc<dyn BlockCapabilityProvider<T>> = adapter.clone();
+    (BlockProviderOf::of(acquisition), adapter)
 }
 
 /// Registrar operations for blocks.
@@ -143,6 +214,15 @@ pub trait BlocksRegistrar {
     /// Attach `part`, of kind `kind`, to every block in tag `tag`.
     fn attach_block_part_tag(&mut self, tag: &str, kind: &'static str, part: Arc<dyn BlockPart>);
 
+    /// Register the two views of a block capability together.
+    fn discoverable_block_capability(
+        &mut self,
+        name: &'static str,
+        block: &crate::BlockKey,
+        before_game: bool,
+        provider: BlockProviderOf,
+        discovery: Arc<dyn BlockCapabilityDiscovery>,
+    );
     /// Answer block capability `name` for block `block` with `provider`, asked ahead of the
     /// game's own when `before_game`; mods reach it through `block_capability`.
     fn provide_block_capability(

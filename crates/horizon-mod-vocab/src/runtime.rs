@@ -260,6 +260,11 @@ pub(crate) fn mods_switched() -> u64 {
     MODS_SWITCHED.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// Notify capability caches that a provider registration was disabled.
+pub(crate) fn bump_mods_switched() {
+    MODS_SWITCHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Whether an installed mod subscribes to an injected hook.
 // hidden: a game-side helper, not part of the mod surface
 #[doc(hidden)]

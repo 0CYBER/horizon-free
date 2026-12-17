@@ -144,6 +144,15 @@ pub trait LevelHost {
     fn enabled_features(&self) -> FeatureFlags {
         unimplemented!("LevelHost::enabled_features")
     }
+    /// Whether the resident block at `pos` offers the item capability (`ITEMS`) on `side`,
+    /// without constructing a handler, inspecting slots, opening loot, or loading chunks.
+    /// `None` for `side` is an unsided query, not a search through faces.
+    /// Returns `Some(true)` when a provider offers an item handler, `Some(false)` when the
+    /// position is resident with no provider, and `None` when the view cannot resolve the
+    /// position (unloaded chunk, outside world bounds, or unavailable residency context).
+    fn has_item_capability(&self, _pos: [i32; 3], _side: Option<Direction>) -> Option<bool> {
+        None
+    }
     /// How strongly the block at `pos` powers its neighbour on the `direction` side, power it
     /// conducts included (`SignalGetter.getSignal(pos, direction)`), 0 to 15: the game's own
     /// read, mods' `block_signal` and `should_check_weak_power` parts included, as

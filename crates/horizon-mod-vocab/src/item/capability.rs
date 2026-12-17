@@ -45,6 +45,66 @@ pub struct Capability<T: ?Sized> {
     pub(crate) owner: Option<&'static str>,
 }
 
+type OfferBuilder<T> = Box<dyn FnOnce(&mut dyn ServerHost, BlockSide) -> Box<T>>;
+
+enum OfferMode<'a, T: ?Sized + 'static> {
+    Presence(&'a mut bool),
+    Acquire(&'a mut Option<OfferBuilder<T>>),
+}
+
+// no wire: scoped provider offer borrowed during capability discovery, not serialized.
+/// Scoped offer handed to a block or block-entity capability provider.
+///
+/// During a presence query ([`LevelHost::has_item_capability`](crate::LevelHost::has_item_capability)),
+/// [`Self::offer`] records that a handler would be provided without invoking the builder closure.
+/// During real acquisition ([`LevelRef::capability`]), [`Self::offer`] stores the builder closure
+/// and the runtime invokes it once with the server host and [`BlockSide`].
+// exhaustive: its fields are private, so mods cannot build or destructure it
+pub struct CapabilityOffer<'a, T: ?Sized + 'static> {
+    mode: OfferMode<'a, T>,
+}
+
+impl<'a, T: ?Sized + 'static> CapabilityOffer<'a, T> {
+    pub(crate) fn presence(offered: &'a mut bool) -> Self {
+        Self {
+            mode: OfferMode::Presence(offered),
+        }
+    }
+
+    pub(crate) fn acquire(slot: &'a mut Option<OfferBuilder<T>>) -> Self {
+        Self {
+            mode: OfferMode::Acquire(slot),
+        }
+    }
+
+    /// Offer a capability handler constructed lazily by `build`.
+    ///
+    /// During a presence query this records presence and does not call `build`.
+    /// During acquisition the first offer wins and `build` runs once with the server host
+    /// and [`BlockSide`].
+    pub fn offer(
+        &mut self,
+        build: impl FnOnce(&mut dyn ServerHost, BlockSide) -> Box<T> + 'static,
+    ) {
+        match &mut self.mode {
+            OfferMode::Presence(offered) => **offered = true,
+            OfferMode::Acquire(slot) => {
+                if slot.is_none() {
+                    **slot = Some(Box::new(build));
+                }
+            }
+        }
+    }
+
+    /// Whether an offer has already been recorded.
+    pub fn is_offered(&self) -> bool {
+        match &self.mode {
+            OfferMode::Presence(offered) => **offered,
+            OfferMode::Acquire(slot) => slot.is_some(),
+        }
+    }
+}
+
 impl<T: ?Sized> Deref for Capability<T> {
     type Target = T;
     fn deref(&self) -> &T {
@@ -210,7 +270,14 @@ impl LevelRef {
             .provided(crate::ProvidedBy::Block, key.name)
             .then(|| self.block(host, pos))
             .flatten();
-        crate::answered(
+        let answer = if let Some((entity_parts, block_parts)) =
+            crate::parts::installed_block_providers(table, key.name, kind, block)
+        {
+            crate::parts::ask_block_providers_ref(host, entity_parts, block_parts, at, |host| {
+                game = key.default.and_then(|default| default(host, at));
+                game.is_some()
+            })
+        } else {
             crate::ask_providers(
                 host,
                 |index| table.block_provider(key.name, kind, block, index),
@@ -220,9 +287,9 @@ impl LevelRef {
                     game = key.default.and_then(|default| default(host, at));
                     game.is_some()
                 },
-            ),
-            game,
-        )
+            )
+        };
+        crate::answered(answer, game)
     }
 }
 

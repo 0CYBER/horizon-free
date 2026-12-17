@@ -84,7 +84,7 @@ pub fn contain<T>(f: impl FnOnce() -> T) -> Result<T, String> {
 /// For the hook: a panic inside `contain` is logged with its stack and kept for `contain` to
 /// return. False for any other panic.
 fn contained_panic(info: &std::panic::PanicHookInfo) -> bool {
-    if CONTAINED.with(Cell::get) == 0 {
+    if CONTAINED.with(Cell::get) == 0 && !mod_api::content::crash::in_recovery_scope() {
         return false;
     }
     let message = panic_message(info);

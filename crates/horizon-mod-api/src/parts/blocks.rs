@@ -68,6 +68,30 @@ impl BlocksRegistrar for PartRegistrar {
         before_game: bool,
         provider: BlockProviderOf,
     ) {
+        self.register_block_provider(name, block, before_game, provider, None);
+    }
+
+    fn discoverable_block_capability(
+        &mut self,
+        name: &'static str,
+        block: &crate::BlockKey,
+        before_game: bool,
+        provider: BlockProviderOf,
+        discovery: Arc<dyn crate::BlockCapabilityDiscovery>,
+    ) {
+        self.register_block_provider(name, block, before_game, provider, Some(discovery));
+    }
+}
+
+impl PartRegistrar {
+    fn register_block_provider(
+        &mut self,
+        name: &'static str,
+        block: &crate::BlockKey,
+        before_game: bool,
+        provider: BlockProviderOf,
+        discovery: Option<Arc<dyn crate::BlockCapabilityDiscovery>>,
+    ) {
         let slot = mod_vocab::__private::parts_installation::block_key_slot(*block);
         let id = self
             .registry_keys
@@ -91,7 +115,7 @@ impl BlocksRegistrar for PartRegistrar {
             {
                 let handler =
                     mod_vocab::__private::parts_installation::block_provider_handler(&provider);
-                (provider, handler)
+                (provider, handler, discovery)
             },
         );
     }

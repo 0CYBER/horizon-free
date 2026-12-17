@@ -11,9 +11,10 @@ static PUSH_NOTICES: AtomicU32 = AtomicU32::new(0);
 pub fn register(r: &mut dyn Registrar) {
     let barrel = r.block_key("minecraft:barrel");
     r.block_part(barrel, Notices);
-    r.block_capability_before_game(&ITEMS, &barrel, |_, at, _, _| {
-        (at.pos == SOURCE || at.pos == DESTINATION)
-            .then(|| Box::new(Storage(at)) as Box<dyn ResourceHandler<ItemResource>>)
+    r.block_capability_before_game(&ITEMS, &barrel, |_, pos, _, _, _, offer| {
+        if pos == SOURCE || pos == DESTINATION {
+            offer.offer(|_, at| Box::new(Storage(at)));
+        }
     });
 }
 

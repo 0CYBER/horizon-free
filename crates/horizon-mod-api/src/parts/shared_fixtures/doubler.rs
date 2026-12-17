@@ -21,12 +21,16 @@ impl Hooks for Doubler {
         // These handlers wrap the test hosts' own slots and tanks, as a mod replacing how a
         // block entity's are reached does: ahead of the game's.
         let pipe = r.block_entity_type_key("test:pipe");
-        r.block_entity_capability_before_game(&ITEMS, &pipe, |_, at| Some(Box::new(Pipe(at))));
+        r.block_entity_capability_before_game(&ITEMS, &pipe, |_, _, _, offer| {
+            offer.offer(|_, at| Box::new(Pipe(at)));
+        });
         let greedy = r.block_entity_type_key("test:greedy");
-        r.block_entity_capability_before_game(&ITEMS, &greedy, |_, at| Some(Box::new(Greedy(at))));
+        r.block_entity_capability_before_game(&ITEMS, &greedy, |_, _, _, offer| {
+            offer.offer(|_, at| Box::new(Greedy(at)));
+        });
         let item_overstates = r.block_entity_type_key("test:item_overstates");
-        r.block_entity_capability_before_game(&ITEMS, &item_overstates, |_, _| {
-            Some(Box::new(ItemOverstates))
+        r.block_entity_capability_before_game(&ITEMS, &item_overstates, |_, _, _, offer| {
+            offer.offer(|_, _| Box::new(ItemOverstates));
         });
         r.entity_capability(&ENTITY_ITEMS, "test:robot", |_, _, ()| {
             Some(Box::new(Cargo))
@@ -62,23 +66,35 @@ impl Hooks for Doubler {
         // The `test:ordered` block's first providers, registered ahead of its block entity
         // type's: one after the game answering at x = 5, one ahead of it at x = 12.
         let ordered_block = r.block_key("test:ordered");
-        r.block_capability(&ITEMS, &ordered_block, |_, at, _, _| {
-            (at.pos[0] == 5).then(|| Box::new(Marked(7)) as _)
+        r.block_capability(&ITEMS, &ordered_block, |_, pos, _, _, _, offer| {
+            if pos[0] == 5 {
+                offer.offer(|_, _| Box::new(Marked(7)));
+            }
         });
-        r.block_capability_before_game(&ITEMS, &ordered_block, |_, at, _, _| {
-            (at.pos[0] == 12).then(|| Box::new(Marked(8)) as _)
+        r.block_capability_before_game(&ITEMS, &ordered_block, |_, pos, _, _, _, offer| {
+            if pos[0] == 12 {
+                offer.offer(|_, _| Box::new(Marked(8)));
+            }
         });
         // `test:ordered`: one provider that declines, two that answer, and one ahead of the
         // game that answers only at x = 9.
         let ordered = r.block_entity_type_key("test:ordered");
-        r.block_entity_capability(&ITEMS, &ordered, |_, _| None);
-        r.block_entity_capability(&ITEMS, &ordered, |_, _| Some(Box::new(Marked(1))));
-        r.block_entity_capability(&ITEMS, &ordered, |_, _| Some(Box::new(Marked(2))));
-        r.block_entity_capability_before_game(&ITEMS, &ordered, |_, at| {
-            (at.pos[0] == 9).then(|| Box::new(Marked(3)) as _)
+        r.block_entity_capability(&ITEMS, &ordered, |_, _, _, _| {});
+        r.block_entity_capability(&ITEMS, &ordered, |_, _, _, offer| {
+            offer.offer(|_, _| Box::new(Marked(1)));
         });
-        r.block_entity_capability_before_game(&ITEMS, &ordered, |_, at| {
-            (at.pos[0] >= 9).then(|| Box::new(Marked(4)) as _)
+        r.block_entity_capability(&ITEMS, &ordered, |_, _, _, offer| {
+            offer.offer(|_, _| Box::new(Marked(2)));
+        });
+        r.block_entity_capability_before_game(&ITEMS, &ordered, |_, pos, _, offer| {
+            if pos[0] == 9 {
+                offer.offer(|_, _| Box::new(Marked(3)));
+            }
+        });
+        r.block_entity_capability_before_game(&ITEMS, &ordered, |_, pos, _, offer| {
+            if pos[0] >= 9 {
+                offer.offer(|_, _| Box::new(Marked(4)));
+            }
         });
         // `test:ordered_item` the same, the one ahead of the game answering for two items.
         r.item_capability(&ITEM_ITEMS, "test:ordered_item", |_, _| None);
@@ -98,8 +114,8 @@ impl Hooks for Doubler {
             ("test:takes_more", Some(Lie::TakesMore)),
         ] {
             let kind = r.block_entity_type_key(id);
-            r.block_entity_capability_before_game(&FLUIDS, &kind, move |_, at| {
-                Some(Box::new(ModTank { at, lie }))
+            r.block_entity_capability_before_game(&FLUIDS, &kind, move |_, _, _, offer| {
+                offer.offer(move |_, at| Box::new(ModTank { at, lie }));
             });
         }
         for (id, lie) in [
@@ -107,25 +123,31 @@ impl Hooks for Doubler {
             ("test:battery_takes_more", Lie::TakesMore),
         ] {
             let kind = r.block_entity_type_key(id);
-            r.block_entity_capability_before_game(&ENERGY, &kind, move |_, at| {
-                Some(Box::new(ModBattery { at, lie }))
+            r.block_entity_capability_before_game(&ENERGY, &kind, move |_, _, _, offer| {
+                offer.offer(move |_, at| Box::new(ModBattery { at, lie }));
             });
         }
         let chem_tank = r.block_entity_type_key("test:chem_tank");
-        r.block_entity_capability(&CHEMICALS, &chem_tank, |_, at| Some(Box::new(ChemTank(at))));
+        r.block_entity_capability(&CHEMICALS, &chem_tank, |_, _, _, offer| {
+            offer.offer(|_, at| Box::new(ChemTank(at)));
+        });
         // `test:void_bin`, a block with no block entity, voids what it is given.
         let void_bin = r.block_key("test:void_bin");
-        r.block_capability(&ITEMS, &void_bin, |_, _, _, entity| {
-            entity.is_none().then(|| Box::new(VoidBin) as _)
+        r.block_capability(&ITEMS, &void_bin, |_, _, _, _, entity, offer| {
+            if entity.is_none() {
+                offer.offer(|_, _| Box::new(VoidBin));
+            }
         });
         // The `test:ordered` block's later providers, registered after its block entity
         // type's: one ahead of the game answering at x = 6 and x = 11, and one after it
         // answering anywhere.
-        r.block_capability_before_game(&ITEMS, &ordered_block, |_, at, _, _| {
-            matches!(at.pos[0], 6 | 11).then(|| Box::new(Marked(5)) as _)
+        r.block_capability_before_game(&ITEMS, &ordered_block, |_, pos, _, _, _, offer| {
+            if matches!(pos[0], 6 | 11) {
+                offer.offer(|_, _| Box::new(Marked(5)));
+            }
         });
-        r.block_capability(&ITEMS, &ordered_block, |_, _, _, _| {
-            Some(Box::new(Marked(6)))
+        r.block_capability(&ITEMS, &ordered_block, |_, _, _, _, _, offer| {
+            offer.offer(|_, _| Box::new(Marked(6)));
         });
     }
 }

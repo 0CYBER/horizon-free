@@ -42,6 +42,84 @@ impl View {
     }
 }
 
+/// Read-only presence query for `mod_api::ITEMS` at `pos` on `side`.
+/// Returns `None` when `pos` is outside world bounds or its chunk is not loaded (never loads
+/// chunks), `Some(true)` when a resident mod or built-in provider offers an item handler,
+/// and `Some(false)` when `pos` is resident with no provider.
+pub(in crate::game) fn world_has_item_capability(
+    world: &horizon_client::world::World,
+    registry: &horizon_world::registry::BlockRegistry,
+    api_level: Option<LevelRef>,
+    level_host: &dyn mod_api::LevelHost,
+    pos: [i32; 3],
+    side: Option<Direction>,
+) -> Option<bool> {
+    let [x, y, z] = pos;
+    if !(-30_000_000..30_000_000).contains(&x)
+        || !(-30_000_000..30_000_000).contains(&z)
+        || !world.is_loaded_at(x, y, z)
+    {
+        return None;
+    }
+    let engine_state = world.block(x, y, z);
+    let api_state: mod_api::BlockState =
+        crate::game::api_values::TryIntoApi::try_into_api(&engine_state).ok()?;
+    let block_name = &registry.state(engine_state)?.name;
+    let key = (x, y, z);
+    let entity = world.block_entities.get(&key).filter(|entity| {
+        !matches!(entity, horizon_client::containers::BlockEntity::Mod(m) if m.id().is_empty())
+    });
+    let block_entity_kind =
+        entity.map(|entity| horizon_client::save::block_entity_id(entity, block_name));
+    let block_entity_ref = entity.and_then(|_| {
+        let level = api_level?;
+        let generation = world.block_entities.generation(&key)?;
+        Some(mod_api::__private::game::block_entity_ref(
+            level, pos, generation,
+        ))
+    });
+    Some(mod_api::__private::has_block_capability(
+        &mod_api::ITEMS,
+        level_host,
+        api_level,
+        pos,
+        side,
+        api_state,
+        block_name,
+        block_entity_kind,
+        block_entity_ref,
+        || builtin_has_item_capability(world, registry, block_name, engine_state, entity, side),
+    ))
+}
+
+fn builtin_has_item_capability(
+    world: &horizon_client::world::World,
+    registry: &horizon_world::registry::BlockRegistry,
+    block_name: &str,
+    engine_state: horizon_world::registry::BlockStateId,
+    entity: Option<&horizon_client::containers::BlockEntity>,
+    side: Option<Direction>,
+) -> bool {
+    if super::is_composter(block_name) {
+        let has_level = registry
+            .state(engine_state)
+            .and_then(|s| s.properties.get("level"))
+            .and_then(|l| l.parse::<u8>().ok())
+            .is_some();
+        return has_level && matches!(side, None | Some(Direction::Up | Direction::Down));
+    }
+    let Some(entity) = entity else {
+        return false;
+    };
+    if let horizon_client::containers::BlockEntity::Mod(_) = entity {
+        return world
+            .block_entities
+            .mod_container(engine_state.0)
+            .is_some_and(|c| c.slots > 0);
+    }
+    !entity.slots().is_empty()
+}
+
 impl Game<'_> {
     /// Vanilla containers and `WorldlyContainerHolder`s keep their direct automation path.
     /// This owner check borrows storage; it never builds a container view on the tick path.
@@ -548,6 +626,222 @@ mod tests {
             [0, 1]
         );
         assert_eq!(view(Kind::Furnace, 3).slots_to_add(None), [0, 1, 2]);
+    }
+
+    #[test]
+    fn level_host_has_item_capability_checks_resident_providers_without_loading_chunks() {
+        use horizon_client::{chunk::Chunk, containers::BlockEntity, world::World};
+        use horizon_world::registry::BlockRegistry;
+        use mod_api::{Hooks, LevelHost, ModEntry, Mods, Registrar, ResourceHandler};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct DummyItems;
+        impl ResourceHandler<mod_api::ItemResource> for DummyItems {
+            fn size(&self, _: &mut dyn mod_api::ServerHost) -> usize {
+                1
+            }
+            fn resource(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: usize,
+            ) -> Option<mod_api::ItemResource> {
+                None
+            }
+            fn amount(&self, _: &mut dyn mod_api::ServerHost, _: usize) -> u32 {
+                0
+            }
+            fn capacity(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: usize,
+                _: &mod_api::ItemResource,
+            ) -> u32 {
+                64
+            }
+            fn insert(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &Transaction,
+                _: usize,
+                _: &mod_api::ItemResource,
+                _: u32,
+            ) -> u32 {
+                0
+            }
+            fn extract(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &Transaction,
+                _: usize,
+                _: &mod_api::ItemResource,
+                _: u32,
+            ) -> u32 {
+                0
+            }
+        }
+
+        struct PresenceMod {
+            built: Arc<AtomicUsize>,
+            panics: Arc<AtomicUsize>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for PresenceMod {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let lodestone = r.block_key("minecraft:lodestone");
+                let built = Arc::clone(&self.built);
+                let panics = Arc::clone(&self.panics);
+                r.block_capability_before_game(
+                    &mod_api::ITEMS,
+                    &lodestone,
+                    move |_, pos, _, _, _, _| {
+                        if pos == [4, 64, 4] {
+                            panics.fetch_add(1, Ordering::Relaxed);
+                            panic!("provider panic on lodestone");
+                        }
+                    },
+                );
+                r.block_capability(
+                    &mod_api::ITEMS,
+                    &lodestone,
+                    move |_, _, side, _, _, offer| {
+                        if side == Some(Direction::Up) {
+                            let built = Arc::clone(&built);
+                            offer.offer(move |_, _| {
+                                built.fetch_add(1, Ordering::Relaxed);
+                                Box::new(DummyItems)
+                            });
+                        }
+                    },
+                );
+            }
+        }
+
+        struct TestView<'a> {
+            world: &'a World,
+            registry: &'a BlockRegistry,
+        }
+        impl LevelHost for TestView<'_> {
+            fn has_item_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool> {
+                world_has_item_capability(self.world, self.registry, None, self, pos, side)
+            }
+        }
+
+        let facts_json = r#"{
+            "defaults": {
+                "minecraft:air": 0,
+                "minecraft:stone": 1,
+                "minecraft:chest": 2,
+                "minecraft:composter": 3,
+                "minecraft:lodestone": 4
+            },
+            "states": [
+                ["minecraft:air", true, false, "air", "minecraft:air"],
+                ["minecraft:stone", false, false, "stone", "minecraft:stone"],
+                ["minecraft:chest", false, false, "chest", "minecraft:chest"],
+                ["minecraft:composter", false, false, "composter", {"id": "minecraft:composter", "properties": {"level": "0"}}],
+                ["minecraft:lodestone", false, false, "lodestone", "minecraft:lodestone"]
+            ]
+        }"#;
+        let registry = BlockRegistry::from_facts_json(facts_json.as_bytes()).unwrap();
+        let air = registry.default_state("minecraft:air").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let chest = registry.default_state("minecraft:chest").unwrap();
+        let composter = registry.default_state("minecraft:composter").unwrap();
+        let lodestone = registry.default_state("minecraft:lodestone").unwrap();
+
+        let built = Arc::new(AtomicUsize::new(0));
+        let panics = Arc::new(AtomicUsize::new(0));
+        let mods: Mods = vec![ModEntry::new(
+            "presence_mod",
+            Box::new(PresenceMod {
+                built: Arc::clone(&built),
+                panics: Arc::clone(&panics),
+            }),
+        )]
+        .into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        crate::game::api_values::resolve_block_definitions(&registry).unwrap();
+
+        mod_platform::testing::with_mods(mods, || {
+            let mut world = World::new(air, 0);
+            world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            world.set(1, 64, 1, chest).unwrap();
+            world.block_entities.insert(
+                (1, 64, 1),
+                BlockEntity::for_block("minecraft:chest").unwrap(),
+            );
+            world.set(2, 64, 2, composter).unwrap();
+            world.set(3, 64, 3, stone).unwrap();
+            world.set(4, 64, 4, lodestone).unwrap();
+            world.set(5, 64, 5, lodestone).unwrap();
+
+            let unloaded = [512, 64, 512];
+            assert!(!world.loaded(unloaded[0], unloaded[2]));
+
+            let level = TestView {
+                world: &world,
+                registry: &registry,
+            };
+
+            // Built-in empty chest offers items on all sides and unsided.
+            assert_eq!(level.has_item_capability([1, 64, 1], None), Some(true));
+            assert_eq!(
+                level.has_item_capability([1, 64, 1], Some(Direction::North)),
+                Some(true)
+            );
+            // Built-in composter offers on vertical / unsided, not horizontal.
+            assert_eq!(level.has_item_capability([2, 64, 2], None), Some(true));
+            assert_eq!(
+                level.has_item_capability([2, 64, 2], Some(Direction::Up)),
+                Some(true)
+            );
+            assert_eq!(
+                level.has_item_capability([2, 64, 2], Some(Direction::Down)),
+                Some(true)
+            );
+            assert_eq!(
+                level.has_item_capability([2, 64, 2], Some(Direction::North)),
+                Some(false)
+            );
+            // Resident stone has no item handler.
+            assert_eq!(level.has_item_capability([3, 64, 3], None), Some(false));
+            // Unknown / unloaded / out-of-bounds positions return None and never load chunks.
+            assert_eq!(level.has_item_capability(unloaded, None), None);
+            assert_eq!(level.has_item_capability([1, 4000, 1], None), None);
+            assert_eq!(level.has_item_capability([30_000_000, 64, 0], None), None);
+            // Mod provider answers on Up without constructing handler; unsided None is false.
+            assert_eq!(
+                level.has_item_capability([5, 64, 5], Some(Direction::Up)),
+                Some(true)
+            );
+            assert_eq!(level.has_item_capability([5, 64, 5], None), Some(false));
+            assert_eq!(
+                level.has_item_capability([5, 64, 5], Some(Direction::South)),
+                Some(false)
+            );
+            assert_eq!(built.load(Ordering::Relaxed), 0);
+            // Panicking provider is contained, disabled, and falls through to the next provider.
+            assert_eq!(
+                level.has_item_capability([4, 64, 4], Some(Direction::Up)),
+                Some(true)
+            );
+            assert_eq!(panics.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                level.has_item_capability([4, 64, 4], Some(Direction::Up)),
+                Some(true)
+            );
+            assert_eq!(panics.load(Ordering::Relaxed), 1);
+            assert_eq!(built.load(Ordering::Relaxed), 0);
+
+            assert!(
+                !world.loaded(unloaded[0], unloaded[2]),
+                "presence query must never load chunks"
+            );
+            assert!(
+                !mod_api::content::crash::in_recovery_scope(),
+                "recovery scope must be restored after caught provider panic"
+            );
+        });
     }
 
     fn test_level() -> LevelRef {
