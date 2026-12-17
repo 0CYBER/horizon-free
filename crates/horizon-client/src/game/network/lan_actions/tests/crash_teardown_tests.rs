@@ -183,6 +183,43 @@ fn a_crash_keeps_what_a_full_inventory_throws_off_the_cursor() {
     });
 }
 
+/// A stop with the inventory still open returns the item in its 2x2 crafting grid to the
+/// inventory before saving the player (#25016). The grid is not in the player file.
+#[test]
+#[ignore = "daily"]
+fn a_stop_saves_a_crafting_grid_item_in_the_inventory() {
+    with_guests(|game| {
+        world(game);
+        game.options.execution_role = ExecutionRole::IntegratedServer;
+        game.save_game().unwrap();
+        assert_eq!(
+            on_disk(game),
+            (0, 0, 0),
+            "the previous save is diamond-free"
+        );
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(GUEST, |guest| {
+                guest.inventory.fill(None);
+                guest.craft_grid[0] = Some(ItemStack::new("minecraft:diamond", 1));
+            })
+            .expect("guest 12 remains connected");
+        assert_eq!(live(game), (0, 0), "the diamond is in the open 2x2 grid");
+        let result = game.run_server_lifecycle(false, |_, began| {
+            *began = true;
+            Ok(())
+        });
+        result.unwrap();
+        assert_eq!(
+            on_disk(game),
+            (1, 0, 0),
+            "the grid item is saved in the inventory"
+        );
+    });
+}
+
 /// The stop panics too, in guest 12's turn as it closes their chest: the players are still
 /// saved before the world, so the stack thrown off the cursor is in the world's save.
 #[test]

@@ -12,6 +12,7 @@ horizon-client game::lan_actions::turns::crash_teardown_tests::a_panic_for_one_l
 horizon-client game::lan_actions::turns::crash_teardown_tests::a_panic_in_a_players_command_puts_their_record_back lib daily resources
 horizon-client game::lan_actions::turns::crash_teardown_tests::a_second_panic_in_the_stop_still_saves_the_players_before_the_world lib daily resources
 horizon-client game::lan_actions::turns::crash_teardown_tests::a_stops_player_phase_writes_each_file_once_and_never_a_displaced_one lib daily resources
+horizon-client game::lan_actions::turns::crash_teardown_tests::a_stop_saves_a_crafting_grid_item_in_the_inventory lib daily resources
 horizon-client game::lan_actions::turns::crash_teardown_tests::a_stop_saves_no_player_after_the_world lib daily resources
 horizon-client game::native_guest_turn_tests::an_interrupted_swap_takes_both_records_out_of_play_at_the_outer_turns_end lib daily resources
 # Crash teardown saves a player whose turn a panic ended with the world, and keeps the last
