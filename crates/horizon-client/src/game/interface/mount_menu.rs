@@ -151,6 +151,11 @@ impl Game<'_> {
         else {
             return false;
         };
+        // A stale identity from a replaced inventory must not survive into the
+        // mount menu; clearing after showing would wipe a fresh identity.
+        if self.native_replaced_screen == Some(Screen::Inventory) {
+            self.native_replaced_screen = None;
+        }
         // `handleMountScreenOpen` sizes the mount container from the
         // packet's columns (`getInventorySize(columns) == columns * 3`); the
         // caller has already held a non-positive or absurd count in bounds.

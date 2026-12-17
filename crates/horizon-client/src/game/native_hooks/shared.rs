@@ -153,6 +153,7 @@ impl Game<'_> {
         }
         let mut screen = screen;
         let mut owner = None;
+        let mut replaced = None;
         if self.screen_hooks_heard() {
             let decision = {
                 let current = self.screen_change_view(self.screen);
@@ -162,6 +163,7 @@ impl Game<'_> {
             match decision {
                 ScreenDecision::Keep => return,
                 ScreenDecision::ModScreen(mod_id) => {
+                    replaced = (screen != Screen::Playing && screen != Screen::Mod).then_some(screen);
                     screen = Screen::Mod;
                     owner = Some(mod_id);
                 }
@@ -175,6 +177,9 @@ impl Game<'_> {
             self.ui.options.discard_draw();
         }
         self.apply_screen_with_mod_book(screen, owner);
+        if owner.is_some() {
+            self.native_replaced_screen = replaced;
+        }
     }
     /// Whether a change of screen asks the screen hooks: a mod listens to
     /// `screen_opening` or `screen_closing`, on a client's own `Game` (not a
@@ -205,7 +210,11 @@ impl Game<'_> {
                 answer: ScreenOpening::ModScreen,
                 mod_id,
                 ..
-            }) if !self.mod_screen_blocked() => ScreenDecision::ModScreen(mod_id),
+            }) if !self.mod_screen_blocked()
+                && self.settings.file.bool("horizonAllowModScreenReplacement") =>
+            {
+                ScreenDecision::ModScreen(mod_id)
+            }
             _ => ScreenDecision::Open,
         }
     }
@@ -219,6 +228,10 @@ impl Game<'_> {
         if leaving_mod_screen {
             self.native_mod_screen = None;
             self.native_mod_screen_menu = None;
+            self.native_replaced_screen = None;
+        }
+        if screen != Screen::Mod && owner.is_none() {
+            self.native_replaced_screen = None;
         }
         if leaving_mod_screen || owner.is_some() {
             // The mod screen is removed, or a new mod screen takes
@@ -385,6 +398,7 @@ impl Game<'_> {
         match decision {
             ScreenDecision::Keep => return false,
             ScreenDecision::ModScreen(mod_id) => {
+                self.native_replaced_screen = None;
                 self.apply_screen(Screen::Mod, Some(mod_id));
                 self.screen_state.observed = self.observed_now();
                 return false;
@@ -1028,7 +1042,7 @@ impl Game<'_> {
     }
 
     /// Only the inventory screen renders a server-opened container.
-    fn screen_menu_name(&self, screen: Screen) -> Option<&str> {
+    pub(super) fn screen_menu_name(&self, screen: Screen) -> Option<&str> {
         if screen == Screen::Inventory {
             self.remote_menu_type().filter(|menu| !menu.is_empty())
         } else {
@@ -2654,6 +2668,7 @@ impl Game<'_> {
                 self.pad_clear_focus();
                 self.native_mod_screen = None;
                 self.native_mod_screen_menu = None;
+                self.native_replaced_screen = None;
                 self.mod_screen_detached_menu = None;
                 return;
             }
@@ -2666,6 +2681,7 @@ impl Game<'_> {
         }
         self.native_mod_screen = None;
         self.native_mod_screen_menu = None;
+        self.native_replaced_screen = None;
         // Removed now (or never up): the detached menu drops with the
         // screen. Kept by a veto, the early return above leaves it up
         // until a later close removes the screen.

@@ -2013,6 +2013,8 @@ struct Game<'a> {
     mod_phase: mod_api::__private::PhaseOwner,
     /// Private custom-book connection and placement state.
     native_net: native_net::NativeNet,
+    /// The stock screen a mod screen replaced or covers, or `None` over the world.
+    native_replaced_screen: Option<Screen>,
     /// The mod whose own screen is open (`Screen::Mod`).
     native_mod_screen: Option<String>,
     /// The server menu `(window_id, generation)` a mod's sub-screen opened over
@@ -11916,6 +11918,7 @@ impl<'a> Game<'a> {
             native_configs: Default::default(),
             mod_phase,
             native_net: Default::default(),
+            native_replaced_screen: None,
             native_mod_screen: None,
             native_mod_screen_menu: None,
             mod_screen_detached_menu: None,

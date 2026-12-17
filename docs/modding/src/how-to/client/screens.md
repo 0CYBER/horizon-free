@@ -40,6 +40,30 @@ the sign's block position and whether its front side is being edited. It returns
 editor open, or outside a world. A close of the sign editor always sends the sign update, however it
 closes; there is no close that skips it, because the vanilla client never omits that packet.
 
+## Replacing a built-in screen
+
+Answering `ScreenOpening::ModScreen` in `screen_opening` opens the answering mod's own screen instead
+of the stock screen that was about to open. The first mod to answer wins, in load order, and no later
+listener is asked, so two mods that both replace the same screen resolve by load order alone. Where a
+mod's screen cannot open, the requested stock screen opens instead. The player's Allow Mod Screen
+Replacement option governs these answers only: with it off, a `ModScreen` answer falls back to the
+requested stock screen, while a mod opening its own screen over the world is unaffected.
+
+`ClientHost::replaced_screen()` reports the stock screen a mod screen replaced, or the container
+screen a mod screen covers when it opens over a server menu with `mod_screen_open_over_menu`. It
+returns the same `ScreenIdentity` shape as `current_screen()`, with `menu` tracking the live menu type
+where one can be derived. It is `None` for a mod screen opened over the world, and it clears when the
+mod screen closes, another screen replaces it, the covered server menu closes, or the player
+disconnects.
+
+While a mod screen covers a container screen, the menu stays operable through the replacement:
+`screen_menu()` answers the covered menu, slot holds and gives reads answer for it, and `menu_click()`
+and `menu_close()` act on it through the usual prediction and container packets. The stock screen's
+slot boxes and hovered-slot layout do not follow the replacement; a replacing mod lays out its own
+slots. Pause follows the replaced screen: replacing the pause menu, options, or statistics pauses a
+single-player game, replacing the inventory, chat, or creative screen does not, and a mod screen over
+the world does not pause.
+
 ## The mouse cursor over a mod's controls
 
 The game shows a pointing hand over its buttons and an I-beam over its text fields. A mod that draws its own

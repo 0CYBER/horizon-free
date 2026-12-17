@@ -4885,10 +4885,12 @@ impl Game<'_> {
             return open;
         }
         self.native_mod_screen = Some(mod_id.to_owned());
+        self.native_replaced_screen = None;
         self.set_screen(Screen::Mod);
         if self.screen != Screen::Mod {
             // `screen_opening` kept the world.
             self.native_mod_screen = None;
+            self.native_replaced_screen = None;
             return false;
         }
         self.mod_screen() == Some(mod_id)
@@ -4964,6 +4966,9 @@ impl Game<'_> {
             self.screen_state.observed = None;
         }
         self.apply_screen_with_mod_book(Screen::Mod, Some(owner));
+        if !replacing_sub && self.mod_screen().is_some() {
+            self.native_replaced_screen = Some(Screen::Inventory);
+        }
         self.mod_screen() == Some(mod_id)
     }
     /// Closes mod `mod_id`'s own screen, if it is open.

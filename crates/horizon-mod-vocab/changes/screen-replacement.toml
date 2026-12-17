@@ -1,0 +1,3 @@
+ids = ["method:prelude::ScreensClientHost::replaced_screen"]
+why = "Read the identity of the stock screen a mod's own screen replaced or the container screen it covers, including its live menu type where derivable."
+migrate = "Additive. replaced_screen returns None unless a mod screen is open over a recorded stock screen; it clears on close, replacement, covered menu close, or disconnect."

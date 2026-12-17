@@ -257,6 +257,15 @@ pub trait ScreensClientHost {
     /// on native and wasm alike.
     #[access(ClientSetup)]
     fn current_screen(&self) -> Option<ScreenIdentity>;
+    /// The identity of the stock screen a mod's own screen replaced, or the
+    /// container screen a mod's own screen covers: the screen that was up when
+    /// `screen_opening` answered `ModScreen` or `mod_screen_open_over_menu`
+    /// opened over a server menu. `None` while a mod screen opened over the
+    /// world is up, and once the mod screen closes, another screen replaces it,
+    /// the covered server menu closes, or the player disconnects. The `menu`
+    /// field tracks the live menu type where it can be derived.
+    #[access(ClientSetup)]
+    fn replaced_screen(&self) -> Option<ScreenIdentity>;
     /// Side: client.
     /// Whether a specific key or mouse button is currently held down.
     /// `key` is the vanilla physical key or mouse button name (`key.keyboard.left.shift`,

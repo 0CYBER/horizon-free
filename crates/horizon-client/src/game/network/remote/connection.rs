@@ -963,6 +963,7 @@ impl Game<'_> {
         self.score.board = Default::default();
         self.tab_list = Default::default();
         self.border = Default::default();
+        self.native_replaced_screen = None;
         self.set_screen(Screen::Playing);
         self.container = None;
         self.clear_lod();

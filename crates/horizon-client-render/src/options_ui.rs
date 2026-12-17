@@ -143,6 +143,7 @@ pub(crate) const ACCESSIBILITY_OPTIONS: &[Opt] = &[
     Opt::MonochromeLogo,
     Opt::PanoramaSpeed,
     Opt::HideSplashTexts,
+    Opt::AllowModScreenReplacement,
     Opt::NarratorHotkey,
     Opt::RotateWithMinecarts,
     Opt::HighContrastBlockOutlines,
@@ -213,6 +214,7 @@ impl Opt {
             Opt::MonochromeLogo => "darkMojangStudiosBackground",
             Opt::PanoramaSpeed => "panoramaScrollSpeed",
             Opt::HideSplashTexts => "hideSplashTexts",
+            Opt::AllowModScreenReplacement => "horizonAllowModScreenReplacement",
             Opt::NarratorHotkey => "narratorHotkey",
             Opt::RotateWithMinecarts => "rotateWithMinecart",
             Opt::HighContrastBlockOutlines => "highContrastBlockOutline",
@@ -328,6 +330,7 @@ impl Opt {
             Opt::MonochromeLogo => "options.darkMojangStudiosBackgroundColor",
             Opt::PanoramaSpeed => "options.accessibility.panorama_speed",
             Opt::HideSplashTexts => "options.hideSplashTexts",
+            Opt::AllowModScreenReplacement => "options.allowModScreenReplacement",
             Opt::NarratorHotkey => "options.accessibility.narrator_hotkey",
             Opt::RotateWithMinecarts => "options.rotateWithMinecart",
             Opt::HighContrastBlockOutlines => "options.accessibility.high_contrast_block_outline",
@@ -813,6 +816,9 @@ impl Opt {
             Opt::HideLightningFlashes => on_off(s.file.bool("hideLightningFlashes")),
             Opt::MonochromeLogo => on_off(s.file.bool("darkMojangStudiosBackground")),
             Opt::HideSplashTexts => on_off(s.file.bool("hideSplashTexts")),
+            Opt::AllowModScreenReplacement => {
+                on_off(s.file.bool("horizonAllowModScreenReplacement"))
+            }
             Opt::HideMatchedNames
             | Opt::OnlySecureChat
             | Opt::SaveChatDrafts
@@ -1136,6 +1142,7 @@ impl Opt {
             Opt::TextBackground
             | Opt::HideLightningFlashes
             | Opt::HideSplashTexts
+            | Opt::AllowModScreenReplacement
             | Opt::HighContrastBlockOutlines
             | Opt::MonochromeLogo
             | Opt::HideMatchedNames
@@ -5075,6 +5082,7 @@ mod tests {
             Opt::TextBackground,
             Opt::HideLightningFlashes,
             Opt::HideSplashTexts,
+            Opt::AllowModScreenReplacement,
             Opt::MonochromeLogo,
         ] {
             let key = opt.file_key().unwrap();

@@ -1,0 +1,3 @@
+# Built-in screen replacement contract: replaced identity, pause inheritance, opt-out.
+horizon-client game::native_hooks::base::screen_open_tests::replaced_screen_records_the_stock_screen_and_inherits_its_pause lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::disabling_mod_screen_replacement_falls_back_to_the_stock_screen lib daily resources

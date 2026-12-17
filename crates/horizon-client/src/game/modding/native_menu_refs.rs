@@ -24,9 +24,16 @@ impl Game<'_> {
     /// A drag expands to one complete quick-craft gesture.
     /// Refuses stale menus, invalid slots/hotbar indices, spectators, non-client hosts,
     /// the creative inventory screen and empty batches without changing items.
+    /// The live local inventory menu (window 0) also clicks while playing.
     /// True means submitted, not accepted by the server: its corrections win.
     pub(super) fn menu_click(&mut self, menu: MenuRef, clicks: &[MenuClick]) -> bool {
-        if self.is_logical_server() || self.screen == super::Screen::Creative || self.spectator() {
+        let open = self.menu_screen_present()
+            || (self.screen == super::Screen::Playing && menu.fields().window == 0);
+        if self.is_logical_server()
+            || self.screen == super::Screen::Creative
+            || self.spectator()
+            || !open
+        {
             return false;
         }
         let Some(name) = self.native_client_menu_name(menu) else {
@@ -42,17 +49,22 @@ impl Game<'_> {
     /// (`AbstractContainerScreen.onClose`, `LocalPlayer.closeContainer`): the
     /// server is told (`ContainerClose`) and the screen goes. Refuses stale
     /// menus, non-client hosts and a menu whose screen is not open, such as
-    /// the inventory menu while playing.
+    /// the inventory menu while playing. True means the container close was
+    /// committed/sent; the screen transition itself can still be kept by a
+    /// `screen_opening` `Cancel`.
     pub(super) fn menu_close(&mut self, menu: MenuRef) -> bool {
         if self.is_logical_server()
-            || self.screen != super::Screen::Inventory
+            || !self.menu_screen_present()
             || self.native_client_menu_name(menu).is_none()
         {
             return false;
         }
         self.close_container();
+        self.native_replaced_screen = None;
         self.set_screen(super::Screen::Playing);
-        self.capture(true);
+        if self.screen == super::Screen::Playing {
+            self.capture(true);
+        }
         true
     }
 
@@ -156,8 +168,14 @@ impl Game<'_> {
             && self.remote_button_click(button)
     }
 
-    fn container_screen_visible(&self) -> bool {
+    fn menu_screen_present(&self) -> bool {
         self.screen == super::Screen::Inventory
+            || (self.screen == super::Screen::Mod
+                && self.native_replaced_screen == Some(super::Screen::Inventory))
+    }
+
+    fn container_screen_visible(&self) -> bool {
+        self.menu_screen_present()
             && self
                 .remote
                 .as_ref()
@@ -172,6 +190,9 @@ impl Game<'_> {
     }
 
     pub(super) fn menu_hovered_slot(&self, menu: MenuRef) -> Option<usize> {
+        if self.screen != super::Screen::Inventory {
+            return None;
+        }
         let renderer = self.renderer.as_ref()?;
         let batch = super::HudBatch::new(
             [renderer.config.width, renderer.config.height],

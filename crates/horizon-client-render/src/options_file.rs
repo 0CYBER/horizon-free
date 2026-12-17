@@ -190,6 +190,7 @@ static TABLE: LazyLock<Vec<Def>> = LazyLock::new(|| {
         b("darkMojangStudiosBackground", false),
         b("hideLightningFlashes", false),
         b("hideSplashTexts", false),
+        b("horizonAllowModScreenReplacement", true),
         u("mouseSensitivity", 0.5),
         u("damageTiltStrength", 1.0),
         b("highContrast", false),
