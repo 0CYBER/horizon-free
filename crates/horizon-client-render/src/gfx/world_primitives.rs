@@ -98,6 +98,22 @@ impl WorldPrimitives {
     pub fn set_world_warp(&mut self, warp: super::world_warp::WarpUniform) {
         self.world_warp = warp;
     }
+    /// Sets the 1024-byte vanilla core uniform blocks (`Globals`, `Projection`,
+    /// `DynamicTransforms`, `Fog`) for GLSL mod render pipelines on the next `prepare`.
+    pub(super) fn set_core_blocks(
+        &mut self,
+        pack: &super::core_text::PackBlocks,
+        view: &super::View,
+        pose: Mat4,
+        jitter: Mat4,
+        fog_color: [f32; 4],
+    ) {
+        let data =
+            super::core_lines::uniforms(pack.globals, view, pose, jitter, 1.0, fog_color, pack.fog);
+        if let Ok(bytes) = <[u8; 1024]>::try_from(data.as_slice()) {
+            self.pipelines.set_core_uniforms(bytes);
+        }
+    }
     /// Pipelines drawing into `color_format` over a reversed Depth32Float depth, decoding their
     /// colours where the frame holds linear light (`linear`).
     pub fn new(device: &wgpu::Device, (color_format, linear): (wgpu::TextureFormat, bool)) -> Self {

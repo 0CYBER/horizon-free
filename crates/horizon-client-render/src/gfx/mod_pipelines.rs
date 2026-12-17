@@ -9,10 +9,15 @@
 use super::frame_targets::Kind;
 use super::world_primitives::Upload;
 use crate::mod_pipelines::{
-    Built, BuiltTexture, FIRST_BUFFER_BINDING, FRAGMENT_ENTRY, Pipelines, VERTEX_ENTRY,
+    Built, BuiltShader, BuiltTexture, FIRST_BUFFER_BINDING, FRAGMENT_ENTRY, Pipelines, VERTEX_ENTRY,
 };
 use glam::Mat4;
 use mod_api::{PipelineBlend, WorldDepth};
+
+/// Offsets and sizes of vanilla's four core uniform blocks (`core_shader::BLOCKS` order) in the
+/// 1024-byte `core_uniform` buffer: `Globals`, `Projection`, `DynamicTransforms`, `Fog`.
+const CORE_BLOCK_OFFSETS: [u64; 4] = [0, 256, 512, 768];
+const CORE_BLOCK_SIZES: [u64; 4] = [48, 64, 160, 48];
 
 /// One corner of a pipeline quad, camera-relative.
 #[repr(C)]
@@ -147,13 +152,23 @@ thread_local! {
     static NO_ROOM: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// A built pipeline, with the bind group of its texture and buffers (group 2) when it has
-/// either.
+/// How a compiled pipeline binds its uniforms, optional scene depth, and optional resources.
+enum BindingKind {
+    /// WGSL pipeline: group 0 is `ModPipelines::group`, optional group 1 is scene depth,
+    /// optional group 2 is the texture and/or buffers bind group.
+    Wgsl {
+        resources: Option<wgpu::BindGroup>,
+        scene_depth: bool,
+    },
+    /// GLSL core pipeline: group 0 is `ModPipelines::core_group` (`None`) or a per-pipeline
+    /// textured bind group (`Some`).
+    Glsl(Option<wgpu::BindGroup>),
+}
+
+/// A built pipeline together with its binding strategy.
 struct Compiled {
     pipeline: wgpu::RenderPipeline,
-    texture: Option<wgpu::BindGroup>,
-    /// It binds the scene depth in group 1.
-    scene_depth: bool,
+    binding: BindingKind,
 }
 
 /// The opaque world's depth as this frame copied it, for the pipelines that read it.
@@ -188,11 +203,19 @@ pub struct ModPipelines {
     /// buffers are new, or a frame's uploads were lost: [`Self::forget`]). A frame whose queued
     /// writes don't bring it to [`Kept::writes`] uploads every buffer as kept.
     synced: Option<u64>,
-    /// The atlas's one sampler binding; `pipeline_texture` loads integer texels itself.
+    /// Vanilla-style GLSL core pipeline layouts (set 0: `Globals`, `Projection`,
+    /// `DynamicTransforms`, `Fog`, plus `Sampler0` and `SpriteRect` when textured).
+    core_layout: wgpu::PipelineLayout,
+    core_textured_layout: wgpu::PipelineLayout,
+    core_textured_group_layout: wgpu::BindGroupLayout,
+    /// The atlas's one sampler binding; `pipeline_texture` / `sampleSprite` load integer texels.
     sampler: wgpu::Sampler,
     group: wgpu::BindGroup,
+    core_group: wgpu::BindGroup,
     view: wgpu::Buffer,
     frame: wgpu::Buffer,
+    core_uniform: wgpu::Buffer,
+    core_uniform_data: Option<[u8; 1024]>,
     vertices: wgpu::Buffer,
     /// The load `pipelines` was built from; 0 before any.
     generation: u64,
@@ -238,6 +261,66 @@ impl ModPipelines {
                 uniform(1, wgpu::ShaderStages::FRAGMENT),
             ],
         });
+        let core_block_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..4)
+            .map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(CORE_BLOCK_SIZES[binding as usize]),
+                },
+                count: None,
+            })
+            .collect();
+        let core_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Mod GLSL pipelines"),
+            entries: &core_block_entries,
+        });
+        let core_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Mod GLSL pipelines"),
+            bind_group_layouts: &[Some(&core_group_layout)],
+            ..Default::default()
+        });
+        let mut core_textured_entries = core_block_entries;
+        core_textured_entries.extend([
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: crate::core_shader::other_binding(0),
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(16),
+                },
+                count: None,
+            },
+        ]);
+        let core_textured_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Mod GLSL textured pipelines"),
+                entries: &core_textured_entries,
+            });
+        let core_textured_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Mod GLSL textured pipelines"),
+            bind_group_layouts: &[Some(&core_textured_group_layout)],
+            ..Default::default()
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Mod pipeline texture"),
             ..Default::default()
@@ -254,6 +337,11 @@ impl ModPipelines {
         let frame = buffer(
             "Mod pipeline frame",
             std::mem::size_of::<FrameUniform>() as u64,
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let core_uniform = buffer(
+            "Mod GLSL pipeline uniforms",
+            1024,
             wgpu::BufferUsages::UNIFORM,
         );
         let inverse = buffer("Mod pipeline inverse view", 64, wgpu::BufferUsages::UNIFORM);
@@ -274,6 +362,21 @@ impl ModPipelines {
                 },
             ],
         });
+        let core_entries: Vec<wgpu::BindGroupEntry<'_>> = (0..4)
+            .map(|i| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &core_uniform,
+                    offset: CORE_BLOCK_OFFSETS[i],
+                    size: wgpu::BufferSize::new(CORE_BLOCK_SIZES[i]),
+                }),
+            })
+            .collect();
+        let core_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Mod GLSL pipelines"),
+            layout: &core_group_layout,
+            entries: &core_entries,
+        });
         Self {
             color_format,
             group_layout,
@@ -285,15 +388,27 @@ impl ModPipelines {
             buffers: Vec::new(),
             buffer_ids: Vec::new(),
             synced: None,
+            core_layout,
+            core_textured_layout,
+            core_textured_group_layout,
             sampler,
             group,
+            core_group,
             view,
             frame,
+            core_uniform,
+            core_uniform_data: None,
             vertices: buffer("Mod pipeline quads", 0, wgpu::BufferUsages::VERTEX),
             generation: 0,
             pipelines: Vec::new(),
             runs: Vec::new(),
         }
+    }
+
+    /// Sets the 1024-byte vanilla core uniform blocks (`Globals`, `Projection`,
+    /// `DynamicTransforms`, `Fog`) to upload on the next [`Self::prepare`] call.
+    pub fn set_core_uniforms(&mut self, data: [u8; 1024]) {
+        self.core_uniform_data = Some(data);
     }
 
     /// One load's pipeline: its checked shader with the fixed state it registered, and its
@@ -305,37 +420,59 @@ impl ModPipelines {
         buffers: &[wgpu::Buffer],
         textures: Option<TextureSources<'_>>,
     ) -> Result<Compiled, String> {
-        if built.buffers.len() as u32 > device.limits().max_storage_buffers_per_shader_stage {
-            return Err("this GPU can't read the pipeline's buffers in a fragment shader".into());
-        }
-        let resources = resources_layout(device, built);
-        let texture = match &resources {
-            None => None,
-            Some(layout) => Some(self.resources_group(device, layout, built, buffers, textures)?),
+        let (binding, wgsl_layout) = match &built.shader {
+            BuiltShader::Wgsl(_) => {
+                if built.buffers.len() as u32 > device.limits().max_storage_buffers_per_shader_stage
+                {
+                    return Err(
+                        "this GPU can't read the pipeline's buffers in a fragment shader".into(),
+                    );
+                }
+                let resources = resources_layout(device, built);
+                let group = match &resources {
+                    None => None,
+                    Some(layout) => {
+                        Some(self.resources_group(device, layout, built, buffers, textures)?)
+                    }
+                };
+                // What every depth reader shares comes before what differs between pipelines, so a
+                // switch between two depth readers never disturbs the depth's binding.
+                let mut groups = vec![
+                    Some(&self.group_layout),
+                    built.scene_depth.then_some(&self.depth_layout),
+                    resources.as_ref(),
+                ];
+                while groups.last().is_some_and(Option::is_none) {
+                    groups.pop();
+                }
+                let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Mod pipeline"),
+                    bind_group_layouts: &groups,
+                    ..Default::default()
+                });
+                (
+                    BindingKind::Wgsl {
+                        resources: group,
+                        scene_depth: built.scene_depth,
+                    },
+                    Some(layout),
+                )
+            }
+            BuiltShader::Glsl(_) => {
+                let binding = match &built.texture {
+                    None => BindingKind::Glsl(None),
+                    Some(texture) => {
+                        let textures = textures.ok_or("no texture can be bound here")?;
+                        BindingKind::Glsl(Some(self.core_texture_group(device, texture, textures)?))
+                    }
+                };
+                (binding, None)
+            }
         };
-        // What every depth reader shares comes before what differs between pipelines, so a switch
-        // between two depth readers never disturbs the depth's binding.
-        let mut groups = vec![
-            Some(&self.group_layout),
-            built.scene_depth.then_some(&self.depth_layout),
-            resources.as_ref(),
-        ];
-        while groups.last().is_some_and(Option::is_none) {
-            groups.pop();
-        }
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Mod pipeline"),
-            bind_group_layouts: &groups,
-            ..Default::default()
-        });
         // The shader text is a mod's or a pack's: a backend failing to compile it is an
         // internal error, and neither kind may reach the device's uncaptured handler.
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Mod pipeline"),
-            source: wgpu::ShaderSource::Wgsl(built.shader.as_str().into()),
-        });
         let attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Unorm8x4];
         // Blending happens in the frame's storage, as every vanilla draw's does. Neither mode
         // writes the frame's alpha past what covering it means.
@@ -354,12 +491,48 @@ impl ModPipelines {
             },
             _ => wgpu::BlendState::ALPHA_BLENDING,
         };
+        let (vertex_module, fragment_module, vertex_entry, fragment_entry, pipeline_layout) =
+            match &built.shader {
+                BuiltShader::Wgsl(wgsl) => {
+                    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("Mod pipeline"),
+                        source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
+                    });
+                    (
+                        shader,
+                        None,
+                        VERTEX_ENTRY,
+                        FRAGMENT_ENTRY,
+                        wgsl_layout.as_ref().expect("WGSL layout built above"),
+                    )
+                }
+                BuiltShader::Glsl(program) => {
+                    let vertex = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("Mod GLSL pipeline (vertex)"),
+                        source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(
+                            program.vertex.clone(),
+                        )),
+                    });
+                    let fragment = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("Mod GLSL pipeline (fragment)"),
+                        source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(
+                            program.fragment.clone(),
+                        )),
+                    });
+                    let layout = if built.texture.is_some() {
+                        &self.core_textured_layout
+                    } else {
+                        &self.core_layout
+                    };
+                    (vertex, Some(fragment), "main", "main", layout)
+                }
+            };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Mod pipeline"),
-            layout: Some(&layout),
+            layout: Some(pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some(VERTEX_ENTRY),
+                module: &vertex_module,
+                entry_point: Some(vertex_entry),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<PipelineVertex>() as u64,
@@ -387,8 +560,8 @@ impl ModPipelines {
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(FRAGMENT_ENTRY),
+                module: fragment_module.as_ref().unwrap_or(&vertex_module),
+                entry_point: Some(fragment_entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: self.color_format,
@@ -402,12 +575,67 @@ impl ModPipelines {
         let internal = pollster::block_on(internal.pop());
         let validation = pollster::block_on(validation.pop());
         match internal.or(validation) {
-            None => Ok(Compiled {
-                pipeline,
-                texture,
-                scene_depth: built.scene_depth,
-            }),
+            None => Ok(Compiled { pipeline, binding }),
             Some(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Set-0 bind group for a textured GLSL core pipeline: the 4 vanilla uniform blocks, `Sampler0`
+    /// (atlas texture + sampler), and `SpriteRect`.
+    fn core_texture_group(
+        &self,
+        device: &wgpu::Device,
+        texture: &BuiltTexture,
+        sources: TextureSources<'_>,
+    ) -> Result<wgpu::BindGroup, String> {
+        use wgpu::util::DeviceExt;
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let BuiltTexture::Sprite(name) = texture;
+        let Some(rect) = (sources.sprite)(name) else {
+            drop(pollster::block_on(validation.pop()));
+            return Err(format!(
+                "its texture sprite {name}: {}",
+                crate::mod_pipelines::texture_refusal(mod_api::PipelineTextureError::NoSuchSprite)
+            ));
+        };
+        let view = sources.atlas.clone();
+        let rect = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Mod GLSL pipeline sprite rect"),
+            contents: bytemuck::cast_slice(&rect),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let mut entries: Vec<wgpu::BindGroupEntry<'_>> = (0..4)
+            .map(|i| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &self.core_uniform,
+                    offset: CORE_BLOCK_OFFSETS[i],
+                    size: wgpu::BufferSize::new(CORE_BLOCK_SIZES[i]),
+                }),
+            })
+            .collect();
+        entries.extend([
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(&self.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: crate::core_shader::other_binding(0),
+                resource: rect.as_entire_binding(),
+            },
+        ]);
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Mod GLSL pipeline texture"),
+            layout: &self.core_textured_group_layout,
+            entries: &entries,
+        });
+        match pollster::block_on(validation.pop()) {
+            None => Ok(group),
+            Some(error) => Err(format!("its texture: {error}")),
         }
     }
 
@@ -714,11 +942,36 @@ impl ModPipelines {
                 _pad_eye: 0.0,
             }),
         );
+        if let Some(core_bytes) = self.core_uniform_data.take() {
+            upload(&self.core_uniform, 0, &core_bytes);
+        } else {
+            let mut fallback = [0.0f32; 256];
+            // Globals: GameTime at float 7, ScreenSize at floats 8..10.
+            fallback[7] = batch.time / 1200.0;
+            fallback[8] = viewport[0] as f32;
+            fallback[9] = viewport[1] as f32;
+            // Projection: ProjMat = view_proj.
+            fallback[64..80].copy_from_slice(&view_proj.to_cols_array());
+            // DynamicTransforms: ModelViewMat = I, TextureMat = I, ColorModulator = white.
+            fallback[128..144].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
+            fallback[144..160].copy_from_slice(&Mat4::IDENTITY.to_cols_array());
+            fallback[160..164].fill(1.0);
+            upload(&self.core_uniform, 0, bytemuck::cast_slice(&fallback));
+        }
         quads
     }
 
     fn reads_depth(&self, slot: usize) -> bool {
-        matches!(self.pipelines.get(slot), Some(Some(c)) if c.scene_depth)
+        matches!(
+            self.pipelines.get(slot),
+            Some(Some(Compiled {
+                binding: BindingKind::Wgsl {
+                    scene_depth: true,
+                    ..
+                },
+                ..
+            }))
+        )
     }
 
     /// Whether a prepared run reads the scene depth at a stage past `AfterSky`: then the frame
@@ -774,8 +1027,8 @@ impl ModPipelines {
 
     /// Draws the prepared runs of stages `first..=last` in the order queued, with `indices`
     /// (6 a quad, `u32`). Leaves the pass with its own pipeline, bind group 0 and buffers, bind
-    /// group 1 after a pipeline that reads the depth and bind group 2 after one with a texture
-    /// or buffers.
+    /// group 1 after a WGSL pipeline that reads the depth and bind group 2 after one with a
+    /// texture or buffers.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -788,29 +1041,36 @@ impl ModPipelines {
             if run.stage < first || run.stage > last {
                 continue;
             }
-            let Some(Some(Compiled {
-                pipeline,
-                texture,
-                scene_depth,
-            })) = self.pipelines.get(run.slot)
-            else {
+            let Some(Some(compiled)) = self.pipelines.get(run.slot) else {
                 continue;
             };
             if !bound {
                 bound = true;
-                pass.set_bind_group(0, &self.group, &[]);
                 pass.set_vertex_buffer(0, self.vertices.slice(..));
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
             }
-            pass.set_pipeline(pipeline);
-            // Only a textured pipeline has group 1; the others draw as they did before it.
-            if let Some(texture) = texture {
-                pass.set_bind_group(2, texture, &[]);
-            }
-            // At `AfterSky`, and on a frame that took no copy, the depth is the sky's.
-            if *scene_depth {
-                let scene = self.scene.as_ref().filter(|_| self.copied && run.stage > 0);
-                pass.set_bind_group(1, scene.map_or(&self.sky, |s| &s.group), &[]);
+            pass.set_pipeline(&compiled.pipeline);
+            match &compiled.binding {
+                BindingKind::Wgsl {
+                    resources,
+                    scene_depth,
+                } => {
+                    pass.set_bind_group(0, &self.group, &[]);
+                    if let Some(resources) = resources {
+                        pass.set_bind_group(2, resources, &[]);
+                    }
+                    // At `AfterSky`, and on a frame that took no copy, the depth is the sky's.
+                    if *scene_depth {
+                        let scene = self.scene.as_ref().filter(|_| self.copied && run.stage > 0);
+                        pass.set_bind_group(1, scene.map_or(&self.sky, |s| &s.group), &[]);
+                    }
+                }
+                BindingKind::Glsl(Some(group)) => {
+                    pass.set_bind_group(0, group, &[]);
+                }
+                BindingKind::Glsl(None) => {
+                    pass.set_bind_group(0, &self.core_group, &[]);
+                }
             }
             pass.draw_indexed(run.quads.start * 6..run.quads.end * 6, 0, 0..1);
         }
@@ -1222,7 +1482,7 @@ mod tests {
             gpu_refusal(&broken, "compiler refusal"),
             "render pipeline test:p0 from mod owning_mod refused by the GPU: compiler refusal"
         );
-        broken.shader = "not wgsl".into();
+        broken.shader = BuiltShader::Wgsl("not wgsl".into());
         assert!(renderer.pipeline(&device, &broken, &[], None).is_err());
         assert!(set.invalidate(0));
         assert_eq!(set.resolve(&id), Err(mod_api::RenderPipelineError::Invalid));
@@ -1497,10 +1757,20 @@ mod tests {
                 Identifier::parse("test:none").unwrap(),
             )),
             pipeline(3),
+            pipeline(4)
+                .vertex_shader(id(4))
+                .textured(PipelineTexture::Sprite(id(1))),
+            pipeline(5).vertex_shader(id(5)),
         ];
         let red_green = vec![255, 0, 0, 255, 0, 255, 0, 255];
         let set = Pipelines::build(&registered, 7, |file| {
-            Ok(if file.ends_with("p3.wgsl") {
+            Ok(if file.ends_with(".vsh") {
+                "#version 330\n#if 0\nlayout(std140) uniform Extra { vec4 unused; };\n#endif\nlayout(std140) uniform Projection { mat4 ProjMat; };\nlayout(std140) uniform DynamicTransforms { mat4 ModelViewMat; mat4 TextureMat; vec4 ColorModulator; vec3 ModelOffset; };\nin vec3 Position;\nin vec4 Color;\nout vec4 tint;\nvoid main() { tint = Color; gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0); }"
+            } else if file.ends_with("p4.fsh") {
+                "#version 330\nuniform sampler2D Sampler0;\n#include <horizon:pipeline_sprite.glsl>\nin vec4 tint;\nout vec4 color;\nvoid main() { color = tint * sampleSprite(vec2(0.1)); }"
+            } else if file.ends_with("p5.fsh") {
+                "#version 330\nlayout(std140) uniform Globals { ivec3 CameraBlockPos; float GlintAlpha; vec3 CameraOffset; float GameTime; vec2 ScreenSize; int MenuBlurRadius; int UseRgss; };\nlayout(std140) uniform Fog { vec4 FogColor; float FogEnvironmentalStart; };\nin vec4 tint;\nout vec4 color;\nvoid main() { color = vec4(GameTime, tint.g, FogColor.b, 1.0); }"
+            } else if file.ends_with("p3.wgsl") {
                 PASS
             } else {
                 sample
@@ -1548,20 +1818,20 @@ mod tests {
             Err(mod_api::RenderPipelineError::Invalid),
             "a sprite the atlas lacks"
         );
-        assert!(
-            primitives.pipelines.pipelines[0]
-                .as_ref()
-                .unwrap()
-                .texture
-                .is_some()
-        );
-        assert!(
-            primitives.pipelines.pipelines[3]
-                .as_ref()
-                .unwrap()
-                .texture
-                .is_none()
-        );
+        assert!(matches!(
+            primitives.pipelines.pipelines[0].as_ref().unwrap().binding,
+            BindingKind::Wgsl {
+                resources: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            primitives.pipelines.pipelines[3].as_ref().unwrap().binding,
+            BindingKind::Wgsl {
+                resources: None,
+                ..
+            }
+        ));
         let mut vertices = Vec::new();
         for (row, slot) in [(0.0, 0), (16.0, 1), (32.0, 3)] {
             let mut quad = quad([0.0, row, 64.0, row + 16.0], 2.0, [255, 255, 255, 255]);
@@ -1571,7 +1841,36 @@ mod tests {
             }
             vertices.extend(quad);
         }
-        let runs = [0, 1, 3].map(|slot| PipelineRun {
+        let pack = crate::gfx::core_text::PackBlocks {
+            globals: crate::post_chain::Globals {
+                game_time: 0.5,
+                ..Default::default()
+            }
+            .bytes([SIZE, SIZE], 0),
+            fog: [0.0; 6],
+        };
+        let view = crate::gfx::View {
+            view: Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0)),
+            projection: crate::gfx::world_projection(70.0, 1.0, 512.0),
+            aspect: 1.0,
+            tan_half_fov: (70.0f32.to_radians() * 0.5).tan(),
+        };
+        primitives.set_core_blocks(
+            &pack,
+            &view,
+            Mat4::IDENTITY,
+            Mat4::IDENTITY,
+            [0.0, 0.0, 0.25, 1.0],
+        );
+        for left in [0.0, 32.0] {
+            let mut glsl = quad([left, 48.0, left + 32.0, 64.0], 2.0, [128, 128, 128, 255]);
+            // Offset in world space so only a live `ModelViewMat` (+1 on Z) + `ProjMat` lands on the quad.
+            for vertex in &mut glsl {
+                vertex.pos[2] -= 1.0;
+            }
+            vertices.extend(glsl);
+        }
+        let runs = [0, 1, 3, 4, 5].map(|slot| PipelineRun {
             slot,
             stage: 4,
             quads: 1,
@@ -1595,6 +1894,18 @@ mod tests {
         assert_near(pixel(8, 24), green, 1.0, "the sprite, not the atlas's red");
         assert_near(pixel(40, 24), green, 1.0, "the sprite repeated");
         assert_near(pixel(8, 40), [255.0; 4], 1.0, "the untextured pipeline");
+        assert_near(
+            pixel(8, 56),
+            [0.0, 128.0, 0.0, 255.0],
+            1.0,
+            "GLSL sprite after an inactive block",
+        );
+        assert_near(
+            pixel(48, 56),
+            [186.0, 128.0, 136.0, 255.0],
+            1.0,
+            "GLSL core uniforms (Globals/Fog/ProjMat/ModelViewMat) and vertex tint",
+        );
     }
 
     /// The frame's light as a float frame stores it: vanilla's 2.2 encoding.

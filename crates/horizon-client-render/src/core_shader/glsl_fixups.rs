@@ -14,11 +14,64 @@ const MAX_LEN: usize = 1024 * 1024;
 const SCAN_BUDGET: usize = 64 << 20;
 
 /// `text` with the rewrites, where they apply; anything they can't follow is left as it was.
+#[cfg(test)]
 pub(super) fn fixups(text: &str) -> String {
+    fixups_mapped(text).0
+}
+
+#[cfg(test)]
+fn specialize_sampler_params(text: &str) -> String {
+    specialize_sampler_params_mapped(text).0
+}
+
+#[cfg(test)]
+fn size_unsized_arrays(text: &str) -> String {
+    let mut origins = (1..=text.matches('\n').count() + 1).collect();
+    size_unsized_arrays_mapped(text, &mut origins)
+}
+
+#[cfg(test)]
+fn size_by_int_constants(text: &str) -> String {
+    let mut origins = (1..=text.matches('\n').count() + 1).collect();
+    size_by_int_constants_mapped(text, &mut origins)
+}
+
+/// [`fixups`] together with, for each 0-based line of the output, the 1-based line number in
+/// `text` that produced it.
+pub(super) fn fixups_mapped(text: &str) -> (String, Vec<usize>) {
+    let identity = || (1..=text.matches('\n').count() + 1).collect();
     if text.len() > MAX_LEN {
-        return text.to_owned();
+        return (text.to_owned(), identity());
     }
-    size_by_int_constants(&size_unsized_arrays(&specialize_sampler_params(text)))
+    let (text, mut line_origins) = specialize_sampler_params_mapped(text);
+    let text = size_unsized_arrays_mapped(&text, &mut line_origins);
+    let text = size_by_int_constants_mapped(&text, &mut line_origins);
+    (text, line_origins)
+}
+
+/// Replaces `text[start..end]` with `with` and updates `line_origins` so
+/// `line_origins.len() == text.matches('\n').count() + 1`.
+fn apply_edit(
+    text: &mut String,
+    line_origins: &mut Vec<usize>,
+    start: usize,
+    end: usize,
+    with: &str,
+    new_origins: Option<&[usize]>,
+) {
+    let start_line = text[..start].matches('\n').count();
+    let end_line = text[..end].matches('\n').count();
+    let new_nl = with.matches('\n').count();
+    match new_origins {
+        Some(origins) if origins.len() == new_nl => {
+            line_origins.splice(start_line + 1..=end_line, origins.iter().copied());
+        }
+        _ => {
+            let fill = line_origins[start_line];
+            line_origins.splice(start_line + 1..=end_line, std::iter::repeat_n(fill, new_nl));
+        }
+    }
+    text.replace_range(start..end, with);
 }
 
 /// The most `const int`s a shader's arrays are sized by.
@@ -28,7 +81,7 @@ const MAX_INT_CONSTANTS: usize = 256;
 /// accesses (`name[n]`) are left as they are. Two constants of one name and different values in
 /// one scope, which only exclusive `#if` branches allow, leave the text as it was; the same one
 /// twice is a guarded include pasted twice.
-fn size_by_int_constants(text: &str) -> String {
+fn size_by_int_constants_mapped(text: &str, line_origins: &mut Vec<usize>) -> String {
     struct Constant<'a> {
         name: &'a str,
         expression: &'a str,
@@ -92,8 +145,7 @@ fn size_by_int_constants(text: &str) -> String {
     if constants.is_empty() {
         return text.to_owned();
     }
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut at = 0;
     while let Some(found) = text[at..].find('[') {
         let open = at + found;
@@ -112,13 +164,12 @@ fn size_by_int_constants(text: &str) -> String {
         if !declares_an_array(text, open) {
             continue;
         }
-        out.push_str(&text[copied..=open]);
-        out.push('(');
-        out.push_str(constant.expression);
-        out.push(')');
-        copied = close;
+        edits.push((open + 1, close, format!("({})", constant.expression)));
     }
-    out.push_str(&text[copied..]);
+    let mut out = text.to_owned();
+    for (start, end, with) in edits.into_iter().rev() {
+        apply_edit(&mut out, line_origins, start, end, &with, None);
+    }
     out
 }
 
@@ -203,6 +254,8 @@ struct SamplerFn {
     /// The header from its return type to its `{` (or `;` for a prototype), and the body after.
     start: usize,
     end: usize,
+    /// Byte offset of `{` for a definition, or `start` for a prototype.
+    body_start: usize,
     params: Vec<String>,
     /// The indices of the `sampler2D` parameters and their names.
     samplers: Vec<(usize, String)>,
@@ -243,18 +296,19 @@ fn sampler_functions(text: &str) -> Vec<SamplerFn> {
                     let after = text[close + 1..].trim_start();
                     let next = close + 1 + (text[close + 1..].len() - after.len());
                     if !samplers.is_empty() && (after.starts_with('{') || after.starts_with(';')) {
-                        let (end, body) = if after.starts_with('{') {
+                        let (end, body_start, body) = if after.starts_with('{') {
                             let Some(body_end) = closing[next] else {
                                 break;
                             };
-                            (body_end + 1, Some(text[next..=body_end].to_owned()))
+                            (body_end + 1, next, Some(text[next..=body_end].to_owned()))
                         } else {
-                            (next + 1, None)
+                            (next + 1, type_at, None)
                         };
                         out.push(SamplerFn {
                             name: name.to_owned(),
                             start: type_at,
                             end,
+                            body_start,
                             params,
                             samplers,
                             body,
@@ -393,8 +447,10 @@ fn chosen_samplers(f: &SamplerFn, args: &[&str]) -> Vec<String> {
 
 /// One pass per function with `sampler2D` parameters, until none is left or one can't be
 /// followed (a caller passes something that is no sampler's name).
-fn specialize_sampler_params(original: &str) -> String {
+fn specialize_sampler_params_mapped(original: &str) -> (String, Vec<usize>) {
+    let identity = || (1..=original.matches('\n').count() + 1).collect();
     let mut text = original.to_owned();
+    let mut line_origins: Vec<usize> = identity();
     // Bytes scanned for calls so far, against [`SCAN_BUDGET`].
     let scanned = std::cell::Cell::new(0usize);
     let spent = || scanned.get() > SCAN_BUDGET;
@@ -426,7 +482,7 @@ fn specialize_sampler_params(original: &str) -> String {
                 break;
             }
             // None left to copy.
-            return text;
+            return (text, line_origins);
         };
         let spans = spans_of(f);
         let found = calls(&scanned, &text, &f.name, &spans);
@@ -549,17 +605,48 @@ fn specialize_sampler_params(original: &str) -> String {
                 params.join(", ")
             )
         };
-        let copies_of = |g: &SamplerFn| -> String {
-            variants
-                .iter()
-                .map(|chosen| match &g.body {
+        let after_first_origins = |g: &SamplerFn, sig: &str, body: Option<&str>| -> Vec<usize> {
+            let g_start_line = text[..g.start].matches('\n').count();
+            let g_first_origin = line_origins[g_start_line];
+            let mut origins = vec![g_first_origin; sig.matches('\n').count()];
+            if let Some(body) = body {
+                let g_body_start_line = text[..g.body_start].matches('\n').count();
+                let g_end_line = text[..g.end].matches('\n').count();
+                let orig_body = &line_origins[g_body_start_line + 1..=g_end_line];
+                let fallback = line_origins[g_end_line];
+                for k in 0..body.matches('\n').count() {
+                    origins.push(orig_body.get(k).copied().unwrap_or(fallback));
+                }
+            }
+            origins
+        };
+        let copies_of = |g: &SamplerFn| -> (String, Vec<usize>) {
+            let g_first_origin = line_origins[text[..g.start].matches('\n').count()];
+            let g_end_origin = line_origins[text[..g.end].matches('\n').count()];
+            let mut out = String::new();
+            let mut origins = Vec::new();
+            for (idx, chosen) in variants.iter().enumerate() {
+                let sig = signature(g, chosen);
+                let next_origin = if idx + 1 < variants.len() {
+                    g_first_origin
+                } else {
+                    g_end_origin
+                };
+                match &g.body {
                     Some(_) => {
                         let body = specialize(g, chosen).map(|(b, _)| b).unwrap_or_default();
-                        format!("{} {body}\n", signature(g, chosen))
+                        origins.extend(after_first_origins(g, &sig, Some(&body)));
+                        origins.push(next_origin);
+                        out.push_str(&format!("{sig} {body}\n"));
                     }
-                    None => format!("{};\n", signature(g, chosen)),
-                })
-                .collect()
+                    None => {
+                        origins.extend(after_first_origins(g, &sig, None));
+                        origins.push(next_origin);
+                        out.push_str(&format!("{sig};\n"));
+                    }
+                }
+            }
+            (out, origins)
         };
         // Rebuild from the back: the calls, then the function's own spans (each prototype and
         // definition becomes its copies). A call nested in another's arguments starts after it,
@@ -573,9 +660,10 @@ fn specialize_sampler_params(original: &str) -> String {
             .flatten()
             .filter_map(|s| sampler_declaration_end(&text, s))
             .max();
-        let mut edits: Vec<(usize, Option<(usize, String)>)> =
+        type EditSpan = (usize, String, Option<Vec<usize>>);
+        let mut edits: Vec<(usize, Option<EditSpan>)> =
             call_starts.into_iter().map(|at| (at, None)).collect();
-        let (mut moved, mut move_to) = (String::new(), None);
+        let (mut moved, mut moved_origins, mut move_to) = (String::new(), Vec::new(), None);
         let mut emitted_moved: std::collections::HashMap<String, String> =
             std::collections::HashMap::new();
         let mut conflicting_moved = false;
@@ -585,13 +673,16 @@ fn specialize_sampler_params(original: &str) -> String {
                 declared.filter(|&end| end > g.start && end <= first_call),
             ) {
                 (Some(_), Some(end)) => {
-                    edits.push((g.start, Some((g.end, String::new()))));
+                    edits.push((g.start, Some((g.end, String::new(), Some(Vec::new())))));
+                    let g_first_origin = line_origins[text[..g.start].matches('\n').count()];
                     for chosen in &variants {
                         let sig = signature(g, chosen);
                         let body = specialize(g, chosen).map(|(b, _)| b).unwrap_or_default();
                         match emitted_moved.get(&sig) {
                             None => {
                                 emitted_moved.insert(sig.clone(), body.clone());
+                                moved_origins.push(g_first_origin);
+                                moved_origins.extend(after_first_origins(g, &sig, Some(&body)));
                                 moved.push_str(&format!("{sig} {body}\n"));
                             }
                             Some(prev) if prev == &body => {}
@@ -608,19 +699,24 @@ fn specialize_sampler_params(original: &str) -> String {
                     }
                     move_to = Some(end);
                 }
-                _ => edits.push((g.start, Some((g.end, copies_of(g))))),
+                _ => {
+                    let (with, origins) = copies_of(g);
+                    edits.push((g.start, Some((g.end, with, Some(origins)))));
+                }
             }
         }
         if conflicting_moved {
             break;
         }
         if let Some(end) = move_to {
-            edits.push((end, Some((end, format!("\n{moved}")))));
+            let end_origin = line_origins[text[..end].matches('\n').count()];
+            moved_origins.push(end_origin);
+            edits.push((end, Some((end, format!("\n{moved}"), Some(moved_origins)))));
         }
         // Pack text is untrusted: edits that overlap, or off the text, leave it as it was.
         let mut spans: Vec<(usize, usize)> = edits
             .iter()
-            .filter_map(|(s, e)| e.as_ref().map(|(end, _)| (*s, *end)))
+            .filter_map(|(s, e)| e.as_ref().map(|(end, _, _)| (*s, *end)))
             .collect();
         spans.sort_unstable();
         if spans.windows(2).any(|w| w[1].0 < w[0].1) {
@@ -629,7 +725,7 @@ fn specialize_sampler_params(original: &str) -> String {
         edits.sort_by_key(|(start, _)| std::cmp::Reverse(*start));
         let mut sound = true;
         for (start, edit) in edits {
-            let (end, with) = match edit {
+            let (end, with, origins) = match edit {
                 Some(span) => span,
                 None => {
                     let found = calls(&scanned, &text, &f.name, &[])
@@ -645,26 +741,33 @@ fn specialize_sampler_params(original: &str) -> String {
                         .map(|(_, a)| a.trim())
                         .collect();
                     let copy = format!("{}_hz_{}", f.name, chosen_samplers(f, &args).join("_"));
-                    (end, format!("{copy}({})", rest.join(", ")))
+                    (end, format!("{copy}({})", rest.join(", ")), None)
                 }
             };
             if start > end || text.get(start..end).is_none() || spent() {
                 sound = false;
                 break;
             }
-            text.replace_range(start..end, &with);
+            apply_edit(
+                &mut text,
+                &mut line_origins,
+                start,
+                end,
+                &with,
+                origins.as_deref(),
+            );
         }
         if !sound {
             break;
         }
     }
     // One that couldn't be followed: the shader as written, never half rewritten.
-    original.to_owned()
+    (original.to_owned(), identity())
 }
 
 /// Each array declared without a size that an initializer sizes: `T[] name = T[](a, b)` and
 /// `T name[] = T[](a, b)` (or `T[2](...)`) are written with the size.
-fn size_unsized_arrays(text: &str) -> String {
+fn size_unsized_arrays_mapped(text: &str, line_origins: &mut Vec<usize>) -> String {
     let mut text = text.to_owned();
     let mut closing = closings(&text);
     // Each array sized reads the text's brackets again: a few hundred are plenty.
@@ -732,10 +835,17 @@ fn size_unsized_arrays(text: &str) -> String {
         let size = split_top(&text[paren + 1..paren_end]).len().to_string();
         // Sized in the constructor too, where it isn't.
         if text[bracket + 1..bracket_end].trim().is_empty() {
-            text.replace_range(bracket + 1..bracket_end, &size);
+            apply_edit(
+                &mut text,
+                line_origins,
+                bracket + 1,
+                bracket_end,
+                &size,
+                None,
+            );
         }
         let at = statement_start + empty + 1;
-        text.replace_range(at..at + close, &size);
+        apply_edit(&mut text, line_origins, at, at + close, &size, None);
         // The declarator is before `=`, so `=` moved by what its size changed.
         from = eq + 1 + size.len() - close;
         closing = closings(&text);

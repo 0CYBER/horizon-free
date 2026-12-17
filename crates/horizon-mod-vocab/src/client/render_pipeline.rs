@@ -1,10 +1,10 @@
 //! Render pipelines a client mod registers as plain data, and the quads it draws with them.
 use crate::{Identifier, WorldDepth};
 
-/// A pipeline registered by `Hooks::register_render_pipelines`: a fragment shader from the
-/// mod's assets and the fixed state it draws with. This is a restricted form: the mod supplies
-/// the fragment stage and the host fixes the rest. Vanilla requires a vertex shader and a
-/// primitive type; this API fixes both. The engine builds every GPU object.
+/// A pipeline registered by `Hooks::register_render_pipelines`: either a single-stage WGSL
+/// fragment shader with a host-fixed vertex stage, or a vanilla-style two-stage GLSL core shader
+/// (`assets/<ns>/shaders/core/<path>.vsh` and `.fsh`) with optional preprocessor defines, plus
+/// the fixed blend/depth state it draws with. The engine builds every GPU object.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
@@ -12,9 +12,17 @@ pub struct RenderPipeline {
     owner: String,
     /// The pipeline's own name (`mymod:glow`), in a namespace the mod owns.
     pub id: Identifier,
-    /// The fragment shader (`mymod:glow` is `assets/mymod/shaders/pipeline/glow.wgsl`), as the
-    /// mod's assets or a resource pack supply it.
+    /// The fragment shader. Without [`Self::vertex`], `mymod:glow` is the WGSL fragment file
+    /// `assets/mymod/shaders/pipeline/glow.wgsl`. With [`Self::vertex`], `mymod:glow` is the GLSL
+    /// core fragment shader `assets/mymod/shaders/core/glow.fsh`.
     pub fragment: Identifier,
+    /// Optional GLSL core vertex shader (`mymod:glow` is `assets/mymod/shaders/core/glow.vsh`),
+    /// set with [`Self::vertex_shader`]. `None` selects the single-stage WGSL fragment form.
+    pub vertex: Option<Identifier>,
+    /// Preprocessor defines for a GLSL core-shader pipeline
+    /// (`RenderPipeline.Builder::withShaderDefine`), each `(name, value)` where an empty value
+    /// defines the macro with no replacement body.
+    pub defines: Vec<(String, String)>,
     /// What the pipeline's draws are made of.
     pub vertex_format: PipelineVertexFormat,
     /// How the shader's result joins the frame.
@@ -27,8 +35,9 @@ pub struct RenderPipeline {
     /// fails and keeps the previous resources. An optional one is logged once by id and resolves
     /// to [`RenderPipelineError::Invalid`] while the other pipelines draw.
     pub optional: bool,
-    /// What the shader samples with `pipeline_texture(uv)`, if anything ([`Self::textured`]).
-    /// `None`, the default, binds no texture: the shader reads only its input and `frame`.
+    /// What the shader samples with `pipeline_texture(uv)` (WGSL) or `Sampler0` /
+    /// `sampleSprite(uv)` (GLSL), if anything ([`Self::textured`]). `None`, the default, binds
+    /// no texture.
     pub texture: Option<PipelineTexture>,
     /// Whether the shader reads the opaque scene's depth ([`Self::reads_scene_depth`]).
     pub scene_depth: bool,
@@ -41,7 +50,8 @@ pub struct RenderPipeline {
 }
 impl RenderPipeline {
     /// Describe a required pipeline that draws [`PipelineVertexFormat::PositionTexColor`]
-    /// geometry.
+    /// geometry. Defaults to the single-stage WGSL fragment form; call [`Self::vertex_shader`]
+    /// to use vanilla-style GLSL core shaders instead.
     pub fn new(
         id: Identifier,
         fragment: Identifier,
@@ -52,6 +62,8 @@ impl RenderPipeline {
             owner: String::new(),
             id,
             fragment,
+            vertex: None,
+            defines: Vec::new(),
             vertex_format: PipelineVertexFormat::PositionTexColor,
             blend,
             depth,
@@ -65,6 +77,61 @@ impl RenderPipeline {
     /// The owning mod, assigned by the host after registration.
     pub fn owner(&self) -> &str {
         &self.owner
+    }
+
+    /// Use vanilla-style GLSL core shaders instead of a single-stage WGSL fragment file
+    /// (vanilla's `RenderPipeline.Builder::withVertexShader` + `withFragmentShader`). `vertex`
+    /// resolves to `assets/<ns>/shaders/core/<path>.vsh` and `fragment` resolves to
+    /// `assets/<ns>/shaders/core/<path>.fsh`.
+    /// Vertex inputs are `Position`, `UV0` and `Color`. The renderer supplies `Globals`,
+    /// `Projection`, `DynamicTransforms` and `Fog`. Textured pipelines can declare
+    /// `uniform sampler2D Sampler0;` and include `<horizon:pipeline_sprite.glsl>`.
+    /// `Color` and `sampleSprite(uv)` provide linear RGB. Return linear RGB from the
+    /// fragment shader; Horizon encodes it for the frame. Alpha remains coverage.
+    pub fn vertex_shader(mut self, vertex: Identifier) -> Self {
+        self.vertex = Some(vertex);
+        self
+    }
+
+    /// Add a flag preprocessor define (`#define <name>`) to a GLSL core-shader pipeline
+    /// (vanilla's `RenderPipeline.Builder::withShaderDefine(String)`).
+    pub fn define(mut self, name: impl Into<String>) -> Self {
+        self.defines.push((name.into(), String::new()));
+        self
+    }
+
+    /// Add a valued preprocessor define (`#define <name> <value>`) to a GLSL core-shader pipeline
+    /// (vanilla's `RenderPipeline.Builder::withShaderDefine(String, ...)`).
+    pub fn define_value(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.defines.push((name.into(), value.into()));
+        self
+    }
+
+    /// Validate that [`Self::defines`] are well-formed GLSL preprocessor defines and only present
+    /// on GLSL core-shader pipelines.
+    pub fn validate_defines(&self) -> Result<(), String> {
+        if self.vertex.is_none() && !self.defines.is_empty() {
+            return Err(
+                "shader defines require a GLSL vertex shader (`RenderPipeline::vertex_shader`)"
+                    .into(),
+            );
+        }
+        for (name, value) in &self.defines {
+            let mut chars = name.chars();
+            let valid_name = chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid_name {
+                return Err(format!("invalid shader define name `{name}`"));
+            }
+            if value.contains(['\n', '\r', '\0']) {
+                return Err(format!(
+                    "shader define `{name}` value cannot contain line breaks or NUL"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Let a resource load that cannot build this pipeline go on without it (NeoForge's
@@ -358,9 +425,13 @@ fn validate_in(
     let added = pipelines.split_off(previous.len().min(pipelines.len()));
     for mut pipeline in added {
         let refusal = if !owns(pipeline.id.namespace()) {
-            Some("its id is outside the mod's namespaces")
+            Some("its id is outside the mod's namespaces".to_owned())
         } else if pipelines.iter().any(|kept| kept.id == pipeline.id) {
-            Some("an earlier registration has that id")
+            Some("an earlier registration has that id".to_owned())
+        } else if pipeline.depth_write && pipeline.depth == WorldDepth::ThroughWalls {
+            Some("it writes depth but draws through walls".to_owned())
+        } else if let Err(reason) = pipeline.validate_defines() {
+            Some(reason)
         } else {
             let held: u64 = pipelines
                 .iter()
@@ -368,11 +439,7 @@ fn validate_in(
                 .flat_map(|kept| &kept.buffers)
                 .map(|b| u64::from(b.size))
                 .sum();
-            if pipeline.depth_write && pipeline.depth == WorldDepth::ThroughWalls {
-                Some("it writes depth but draws through walls")
-            } else {
-                buffers_refusal(&pipeline, held)
-            }
+            buffers_refusal(&pipeline, held).map(str::to_owned)
         };
         match refusal {
             Some(reason) => log::warn!(
@@ -435,7 +502,12 @@ mod tests {
     fn a_depth_writing_pipeline_must_test_depth() {
         let through = |id: &str| {
             let id = Identifier::parse(id).unwrap();
-            RenderPipeline::new(id.clone(), id, PipelineBlend::Translucent, WorldDepth::ThroughWalls)
+            RenderPipeline::new(
+                id.clone(),
+                id,
+                PipelineBlend::Translucent,
+                WorldDepth::ThroughWalls,
+            )
         };
         let mut pipelines = vec![
             pipeline("mine:surface").writes_depth(),
@@ -498,5 +570,31 @@ mod tests {
         pipelines.push(pipeline("next:glow"));
         validate_in("next", &previous, &mut pipelines, &|_| true);
         assert_eq!(pipelines.len(), 132);
+    }
+
+    #[test]
+    fn glsl_defines_are_validated_at_registration() {
+        let good = pipeline("mine:good")
+            .vertex_shader(Identifier::parse("mine:good").unwrap())
+            .define("USE_PULSE")
+            .define_value("STRENGTH", "2.0");
+        assert_eq!(good.validate_defines(), Ok(()));
+
+        let wgsl_with_define = pipeline("mine:wgsl_define").define("USE_PULSE");
+        assert!(wgsl_with_define.validate_defines().is_err());
+
+        let bad_name = pipeline("mine:bad_name")
+            .vertex_shader(Identifier::parse("mine:bad_name").unwrap())
+            .define("1INVALID");
+        assert!(bad_name.validate_defines().is_err());
+
+        let bad_value = pipeline("mine:bad_value")
+            .vertex_shader(Identifier::parse("mine:bad_value").unwrap())
+            .define_value("OK", "1\n#define INJECTED");
+        assert!(bad_value.validate_defines().is_err());
+
+        let mut pipelines = vec![good, wgsl_with_define, bad_name, bad_value];
+        validate_in("mine", &[], &mut pipelines, &|ns| ns == "mine");
+        assert_eq!(ids(&pipelines), ["mine:good"]);
     }
 }
