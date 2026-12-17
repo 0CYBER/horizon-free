@@ -1,5 +1,6 @@
-//! Saved data from older versions upgraded for mods: one block entity's or entity's NBT through the datafixers the
-//! chunk loaders run (`upgrade_block_entity_nbt`, `upgrade_entity_nbt`).
+//! Saved data from older versions upgraded for mods: one block state's, block entity's, entity's, or item stack's
+//! NBT through the datafixers (`data_fix`, `upgrade_block_state_nbt`, `upgrade_block_entity_nbt`,
+//! `upgrade_entity_nbt`).
 use super::Game;
 use horizon_core::nbt::Compound;
 use horizon_world::datafix::{self, UpgradeError};
@@ -30,6 +31,7 @@ impl Game<'_> {
             DataKind::BlockState => self.upgrade_block_state_nbt(from_version, nbt),
             DataKind::BlockEntity => self.upgrade_block_entity_nbt(from_version, nbt),
             DataKind::Entity => self.upgrade_entity_nbt(from_version, nbt),
+            DataKind::ItemStack => datafix::upgrade_item_stack(from_version, nbt).map_err(refusal),
             _ => return Err(DataFixError::Upgrade(NbtUpgradeError::TooDeep)),
         }
         .map_err(DataFixError::Upgrade)
@@ -82,19 +84,40 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn data_fix_names_its_refusals_and_keeps_current_data() {
+        let current = horizon_core::version::DATA_VERSION;
         with_game(|game| {
             assert_eq!(
-                game.data_fix(DataKind::BlockState, state(), 5023, 5024),
-                Err(DataFixError::TargetNotCurrent(5024))
+                game.data_fix(DataKind::BlockState, state(), current, current + 1),
+                Err(DataFixError::TargetNotCurrent(current + 1))
             );
             assert_eq!(
-                game.data_fix(DataKind::BlockState, state(), -1, 5023),
+                game.data_fix(DataKind::BlockState, state(), -1, current),
                 Err(DataFixError::Upgrade(NbtUpgradeError::NegativeVersion(-1)))
             );
             assert_eq!(
-                game.data_fix(DataKind::BlockState, state(), 5023, 5023),
+                game.data_fix(DataKind::BlockState, state(), current, current),
                 Ok(state())
             );
+            let old_item =
+                match parse_snbt("{id: \"minecraft:diamond_sword\", Count: 1b, tag: {Damage: 5}}")
+                    .unwrap()
+                    .0
+                {
+                    Tag::Compound(c) => c,
+                    other => panic!("expected a compound, got {other:?}"),
+                };
+            assert_eq!(
+                game.data_fix(DataKind::ItemStack, old_item.clone(), current, current),
+                Ok(old_item.clone())
+            );
+            assert_eq!(
+                game.data_fix(DataKind::ItemStack, old_item.clone(), 3700, current + 1),
+                Err(DataFixError::TargetNotCurrent(current + 1))
+            );
+            let upgraded = game
+                .data_fix(DataKind::ItemStack, old_item, 3700, current)
+                .unwrap();
+            assert_eq!(upgraded.get(&"count".into()), Some(&Tag::Int(1)));
         });
     }
 }

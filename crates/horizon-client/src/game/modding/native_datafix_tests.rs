@@ -3,7 +3,7 @@
 //! chain the fixes make too deep.
 use super::native_entity_refs::tests::with_game;
 use horizon_core::nbt::{Compound, Tag, parse_snbt};
-use mod_api::NbtUpgradeError;
+use mod_api::{DataFixError, DataKind, NbtUpgradeError};
 
 fn compound(text: &str) -> Compound {
     match parse_snbt(text).unwrap().0 {
@@ -75,6 +75,75 @@ fn a_mods_host_upgrades_old_data_and_refuses_by_name() {
             assert_eq!(
                 host.upgrade_entity_nbt(100, rider),
                 Err(NbtUpgradeError::UpgradedTooDeep)
+            );
+            // `data_fix` works on both `ServerHost` and `ClientHost`, including `DataKind::ItemStack`.
+            let old_sword =
+                compound("{id: \"minecraft:diamond_sword\", Count: 1b, tag: {Damage: 5}}");
+            for side_host in [
+                host as &dyn mod_api::Host,
+                game as &dyn mod_api::ClientHost as &dyn mod_api::Host,
+            ] {
+                let upgraded_sword = side_host
+                    .data_fix(DataKind::ItemStack, old_sword.clone(), 3700, current)
+                    .unwrap();
+                assert_eq!(
+                    upgraded_sword.get(&"id".into()),
+                    Some(&Tag::String("minecraft:diamond_sword".into()))
+                );
+                assert_eq!(upgraded_sword.get(&"count".into()), Some(&Tag::Int(1)));
+                let Some(Tag::Compound(components)) = upgraded_sword.get(&"components".into())
+                else {
+                    panic!("components: {upgraded_sword:?}");
+                };
+                assert_eq!(
+                    components.get(&"minecraft:damage".into()),
+                    Some(&Tag::Int(5))
+                );
+                assert_eq!(
+                    side_host.data_fix(DataKind::ItemStack, old_sword.clone(), current, current),
+                    Ok(old_sword.clone())
+                );
+                assert_eq!(
+                    side_host.data_fix(DataKind::ItemStack, old_sword.clone(), 3700, current + 1),
+                    Err(DataFixError::TargetNotCurrent(current + 1))
+                );
+                assert_eq!(
+                    side_host.data_fix(DataKind::ItemStack, old_sword.clone(), -1, current),
+                    Err(DataFixError::Upgrade(NbtUpgradeError::NegativeVersion(-1)))
+                );
+                assert_eq!(
+                    side_host.data_fix(
+                        DataKind::ItemStack,
+                        old_sword.clone(),
+                        current + 1,
+                        current
+                    ),
+                    Err(DataFixError::Upgrade(NbtUpgradeError::FutureVersion(
+                        current + 1
+                    )))
+                );
+            }
+            // The kept `ServerHost::data_fix` forwarder agrees with the both-sides one.
+            let server_upgraded = mod_api::prelude::WorldEditServerHost::data_fix(
+                host as &dyn mod_api::prelude::WorldEditServerHost,
+                DataKind::ItemStack,
+                old_sword.clone(),
+                3700,
+                current,
+            )
+            .unwrap();
+            assert_eq!(server_upgraded.get(&"count".into()), Some(&Tag::Int(1)));
+            assert_eq!(
+                mod_api::prelude::WorldEditServerHost::data_fix(
+                    host as &dyn mod_api::prelude::WorldEditServerHost,
+                    DataKind::ItemStack,
+                    old_sword,
+                    current,
+                    current,
+                ),
+                Ok(compound(
+                    "{id: \"minecraft:diamond_sword\", Count: 1b, tag: {Damage: 5}}"
+                ))
             );
         });
     });

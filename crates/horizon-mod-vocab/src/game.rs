@@ -201,7 +201,7 @@ pub enum NbtUpgradeError {
     /// included, could take it back. Nothing is returned.
     UpgradedTooDeep,
 }
-/// The saved data kinds `data_fix` upgrades: the same three the upgrade methods take.
+/// The saved data kinds `data_fix` upgrades.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
@@ -212,6 +212,9 @@ pub enum DataKind {
     BlockEntity,
     /// An entity, its passengers included, as `upgrade_entity_nbt` takes it.
     Entity,
+    /// An item stack, upgraded through the item stack datafixers (including `Count`/`tag` to
+    /// `count`/`components`).
+    ItemStack,
 }
 /// Why `data_fix` gave no upgraded value: the target version, or the refusal the upgrade gave.
 #[derive(Clone, Debug, PartialEq, Eq)]

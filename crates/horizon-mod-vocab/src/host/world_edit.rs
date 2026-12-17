@@ -1,6 +1,24 @@
 //! Host method declarations; access defaults and game forwarders are generated.
 #![allow(unused_variables)]
 use crate::*;
+/// The host's methods both sides share of the `world_edit` area, implemented by the game and reached through [`Host`].
+#[horizon_mod_api_macros::host_area]
+pub trait WorldEditHost {
+    /// Side: both.
+    /// One saved value of `kind` at `from_version`, upgraded by the game's datafixers (for block states,
+    /// block entities, entities, and item stacks). This build upgrades only up to its own DataVersion:
+    /// any other `to_version` is refused as `TargetNotCurrent`, before any fix runs. Pure: nothing in the world
+    /// changes. Otherwise refused by name, as `DataFixError::Upgrade`, as `upgrade_block_entity_nbt` refuses.
+    #[access(WorldOnly)]
+    fn data_fix(
+        &self,
+        kind: DataKind,
+        nbt: Compound,
+        from_version: i32,
+        to_version: i32,
+    ) -> Result<Compound, DataFixError>;
+}
+
 /// The server host's methods of the `world_edit` area, implemented by the game and reached through [`ServerHost`].
 #[horizon_mod_api_macros::host_area]
 pub trait WorldEditServerHost {
@@ -57,9 +75,11 @@ pub trait WorldEditServerHost {
     ) -> Result<Compound, NbtUpgradeError>;
     /// Side: server.
     /// One saved value of `kind` at `from_version`, upgraded by the game's datafixers as `upgrade_block_state_nbt`,
-    /// `upgrade_block_entity_nbt` and `upgrade_entity_nbt` do it. This build upgrades only up to its own DataVersion:
-    /// any other `to_version` is refused as `TargetNotCurrent`, before any fix runs. Pure: nothing in the world changes.
-    /// Otherwise refused by name, as `DataFixError::Upgrade`, as `upgrade_block_entity_nbt` refuses.
+    /// `upgrade_block_entity_nbt` and `upgrade_entity_nbt` do it (for block states, block entities, entities,
+    /// and item stacks). This build upgrades only up to its own DataVersion: any other `to_version` is refused
+    /// as `TargetNotCurrent`, before any fix runs. Pure: nothing in the world changes. Otherwise refused by
+    /// name, as `DataFixError::Upgrade`, as `upgrade_block_entity_nbt` refuses. The same call on both sides is
+    /// `WorldEditHost::data_fix`.
     #[access(WorldOnly)]
     fn data_fix(
         &self,

@@ -1,0 +1,10 @@
+ids = [
+    "call:ServerHost::data_fix",
+    "call:Host::data_fix",
+    "trait:Host",
+    "trait:prelude::WorldEditHost",
+    "type:DataKind",
+    "type:DataKind.ItemStack",
+]
+why = "Expose data_fix on both sides additively through WorldEditHost (Host), keeping ServerHost::data_fix in place, and add DataKind::ItemStack so server and client mods can upgrade saved block state, block entity, entity, and item stack NBT through one host call."
+migrate = "Additive. Server mods keep calling ServerHost::data_fix as before; client mods call Host::data_fix (WorldEditHost). Rebuild WebAssembly mods that use DataKind or call data_fix on the client."
