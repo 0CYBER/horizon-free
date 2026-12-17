@@ -549,6 +549,7 @@ fn track_test_entity(game: &mut Game<'_>, id: u32, kind: &str, position: [f64; 3
                 position,
                 codec_base: position,
                 silent: false,
+                spawn_data: 0,
                 vehicle: None,
             },
         );

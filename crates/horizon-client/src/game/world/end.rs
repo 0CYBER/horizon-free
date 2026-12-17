@@ -319,9 +319,9 @@ impl EndState {
             e.item = ItemStack::new("minecraft:air", 0);
         }
     }
-    /// Where each eye in flight was last tick and is now (the hitbox view).
-    pub(super) fn eye_motions(&self) -> impl Iterator<Item = (glam::DVec3, glam::DVec3)> + '_ {
-        self.eyes.iter().map(|e| (e.previous, e.position))
+    /// The ids and positions at the last and current tick of the eyes in flight.
+    pub(super) fn eye_motions(&self) -> impl Iterator<Item = (u32, glam::DVec3, glam::DVec3)> + '_ {
+        self.eyes.iter().map(|e| (e.id, e.previous, e.position))
     }
     /// `EyeOfEnder.tick` on a server's client: it moves by its last known
     /// motion; only the server steers it.

@@ -1,6 +1,6 @@
 pub use client::world_draw::{
-    DrawError, RenderLevelStage, WorldBeam, WorldDepth, WorldDrawUsage, WorldLine, WorldQuad,
-    WorldRenderView, WorldText,
+    DebugEntityHitbox, DebugRendererControl, DrawError, ENTITY_HITBOX_RENDERER, RenderLevelStage,
+    WorldBeam, WorldDepth, WorldDrawUsage, WorldLine, WorldQuad, WorldRenderView, WorldText,
 };
 pub use client::world_draw::{
     PreparedWorldTextBounds, PreparedWorldTextError, PreparedWorldTextRef, WorldTextPlacement,
