@@ -67,6 +67,24 @@ def _recv_exactly(sock, count):
 
 
 class ShutdownTests(unittest.TestCase):
+    def test_close_releases_both_sockets_after_the_pipes_exit(self):
+        session = net_capture.Session(1, io.StringIO(), {}, threading.Lock(), full=False)
+        client, downstream = socket.socketpair()
+        upstream, server = socket.socketpair()
+        with client, downstream, upstream, server:
+            session.pipes.extend([net_capture.Pipe(session, "serverbound", downstream, upstream),
+                                  net_capture.Pipe(session, "clientbound", upstream, downstream)])
+            client.shutdown(socket.SHUT_WR)
+            server.shutdown(socket.SHUT_WR)
+            for pipe in session.pipes:
+                pipe.start()
+            for pipe in session.pipes:
+                pipe.join(timeout=5)
+                self.assertFalse(pipe.is_alive())
+            session.close()
+            session.close()
+            self.assertEqual((downstream.fileno(), upstream.fileno()), (-1, -1))
+
     def test_stop_mid_connection_wakes_blocked_pipes_and_finishes_capture(self):
         frame = _frame(99)
         upstream_received = []
