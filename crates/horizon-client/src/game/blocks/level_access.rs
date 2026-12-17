@@ -97,22 +97,24 @@ impl LevelAccess for GameLevel<'_> {
         cancel
     }
     fn observe_neighbor_changed(
-        &self,
+        &mut self,
         ticks: &mut Ticks,
         pos: BlockPos,
         state: BlockStateId,
         changed: horizon_world::level::BlockId,
         moved: bool,
-    ) {
+    ) -> bool {
         if self.native_authoritative
             && api_values::block_state::block_listens(mod_api::HookId::NeighborChanged, state)
         {
             use api_values::TryIntoApi;
             let Ok(changed) = self.behaviours.table.default_state(changed).try_into_api() else {
-                return;
+                return false;
             };
             self.native_neighbor_changed(ticks, self.dimension, pos, state, changed.block(), moved);
+            return true;
         }
+        false
     }
     fn affect_neighbors_after_removal(
         &self,

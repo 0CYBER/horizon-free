@@ -59,14 +59,15 @@ impl LevelAccess for Observer {
         false
     }
     fn observe_neighbor_changed(
-        &self,
+        &mut self,
         _: &mut Ticks,
         pos: BlockPos,
         _: BlockStateId,
         _: BlockId,
         _: bool,
-    ) {
+    ) -> bool {
         self.notices.borrow_mut().push(Notice::Neighbor(pos));
+        false
     }
 }
 

@@ -595,14 +595,15 @@ fn block_observation_follows_successful_commits_only() {
                 .push(Observation::Block(pos, old, new));
         }
         fn observe_neighbor_changed(
-            &self,
+            &mut self,
             _: &mut Ticks,
             _: BlockPos,
             _: BlockStateId,
             _: BlockId,
             _: bool,
-        ) {
+        ) -> bool {
             self.seen.borrow_mut().push(Observation::Neighbor);
+            false
         }
     }
     let f = fixture();
@@ -686,15 +687,16 @@ fn neighbor_observation_follows_dispatch_order() {
             self.inner.game_time()
         }
         fn observe_neighbor_changed(
-            &self,
+            &mut self,
             _: &mut Ticks,
             pos: BlockPos,
             state: BlockStateId,
             changed: BlockId,
             moved: bool,
-        ) {
+        ) -> bool {
             assert_eq!(self.block_state(pos), state);
             self.seen.borrow_mut().push((pos, state, changed, moved));
+            false
         }
     }
     let f = fixture();
@@ -752,14 +754,15 @@ impl LevelAccess for Asker {
         self.inner.game_time()
     }
     fn observe_neighbor_changed(
-        &self,
+        &mut self,
         _: &mut Ticks,
         pos: BlockPos,
         _: BlockStateId,
         _: BlockId,
         _: bool,
-    ) {
+    ) -> bool {
         self.seen.borrow_mut().push(pos);
+        false
     }
     fn affect_neighbors_after_removal(
         &self,
@@ -1029,14 +1032,15 @@ fn random_tick_hook_can_change_the_block_and_skip_its_own_tick() {
             self.inner.game_time()
         }
         fn observe_neighbor_changed(
-            &self,
+            &mut self,
             _: &mut Ticks,
             _pos: BlockPos,
             _state: BlockStateId,
             _changed: BlockId,
             _moved: bool,
-        ) {
+        ) -> bool {
             self.notified.set(self.notified.get() + 1);
+            false
         }
         fn before_random_tick(
             &mut self,
@@ -2700,14 +2704,15 @@ fn a_client_wire_removed_leaves_its_neighbours_alone() {
             self.inner.client_side
         }
         fn observe_neighbor_changed(
-            &self,
+            &mut self,
             _: &mut Ticks,
             pos: BlockPos,
             _: BlockStateId,
             _: BlockId,
             _: bool,
-        ) {
+        ) -> bool {
             self.seen.borrow_mut().push(pos);
+            false
         }
     }
     let w = world!();
@@ -5764,15 +5769,16 @@ fn a_shulker_lid_updates_the_shapes_and_redstone_of_its_neighbours() {
             self.inner.game_time()
         }
         fn observe_neighbor_changed(
-            &self,
+            &mut self,
             _ticks: &mut Ticks,
             pos: BlockPos,
             state: BlockStateId,
             changed: BlockId,
             moved: bool,
-        ) {
+        ) -> bool {
             assert_eq!(self.block_state(pos), state);
             self.seen.borrow_mut().push((pos, state, changed, moved));
+            false
         }
     }
     let f = fixture();
@@ -5802,6 +5808,141 @@ fn a_shulker_lid_updates_the_shapes_and_redstone_of_its_neighbours() {
         );
     }
 }
+
+#[test]
+#[ignore = "daily"]
+fn observe_neighbor_changed_can_write_blocks_and_bounds_recursion() {
+    struct Writer<'a> {
+        b: &'a Behaviours,
+        inner: TestLevel,
+        target: BlockPos,
+        replacement: BlockStateId,
+        toggle_a: Option<(BlockPos, BlockStateId, BlockStateId)>,
+        toggle_b: Option<(BlockPos, BlockStateId, BlockStateId)>,
+        calls: usize,
+    }
+    impl crate::level::BlockEntityNeighbors for Writer<'_> {}
+    impl LevelAccess for Writer<'_> {
+        fn block_state(&self, pos: BlockPos) -> BlockStateId {
+            self.inner.block_state(pos)
+        }
+        fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+            self.inner.set_raw(pos, state)
+        }
+        fn is_loaded(&self, _pos: BlockPos) -> bool {
+            true
+        }
+        fn random(&mut self) -> &mut LegacyRandom {
+            self.inner.random()
+        }
+        fn game_time(&self) -> i64 {
+            self.inner.game_time()
+        }
+        fn observe_neighbor_changed(
+            &mut self,
+            ticks: &mut Ticks,
+            pos: BlockPos,
+            state: BlockStateId,
+            _changed: BlockId,
+            _moved: bool,
+        ) -> bool {
+            self.calls += 1;
+            if pos == self.target {
+                let replacement = self.replacement;
+                self.b
+                    .set_block(self, ticks, pos, replacement, flags::UPDATE_ALL);
+                return true;
+            }
+            for toggle in [self.toggle_a, self.toggle_b].into_iter().flatten() {
+                if pos == toggle.0 {
+                    let next = if state == toggle.1 {
+                        toggle.2
+                    } else {
+                        toggle.1
+                    };
+                    self.b.set_block(self, ticks, pos, next, flags::UPDATE_ALL);
+                    return true;
+                }
+            }
+            false
+        }
+    }
+    let f = fixture();
+    let b = &f.behaviours;
+    let stone = f.registry.default_state("minecraft:stone").unwrap();
+    let glass = f.registry.default_state("minecraft:glass").unwrap();
+    let glowstone = f.registry.default_state("minecraft:glowstone").unwrap();
+    let redstone = f
+        .registry
+        .default_state("minecraft:redstone_block")
+        .unwrap();
+    let lamp = f.registry.default_state("minecraft:redstone_lamp").unwrap();
+
+    // 1. Immediate block write inside `observe_neighbor_changed` lands in the same tick
+    //    (no scheduled tick) and skips vanilla's handler when `pos` itself was replaced.
+    let target = BlockPos::new(1, 64, 0);
+    let mut level = Writer {
+        b,
+        inner: TestLevel::new(b),
+        target,
+        replacement: glowstone,
+        toggle_a: None,
+        toggle_b: None,
+        calls: 0,
+    };
+    level.inner.set_raw(target, lamp);
+    let mut ticks = Ticks::new(0);
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        BlockPos::new(0, 64, 0),
+        redstone,
+        flags::UPDATE_ALL,
+    );
+    assert_eq!(
+        level.block_state(target),
+        glowstone,
+        "write inside observe_neighbor_changed must take effect immediately without being overwritten by stale vanilla lamp handling"
+    );
+    assert!(
+        !ticks.has_block_tick(target, b.block(lamp)),
+        "no scheduled tick should be queued"
+    );
+
+    // 2. Recursive neighbour writes queue on `updater.added` and stop at `updater.max`.
+    let a = BlockPos::new(10, 64, 0);
+    let c = BlockPos::new(11, 64, 0);
+    let mut level = Writer {
+        b,
+        inner: TestLevel::new(b),
+        target: BlockPos::new(-99, 0, 0),
+        replacement: glowstone,
+        toggle_a: Some((a, glass, stone)),
+        toggle_b: Some((c, glass, stone)),
+        calls: 0,
+    };
+    level.inner.set_raw(a, glass);
+    level.inner.set_raw(c, glass);
+    let mut ticks = Ticks::new(0);
+    ticks.set_max_chained_neighbor_updates(12);
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        BlockPos::new(9, 64, 0),
+        redstone,
+        flags::UPDATE_ALL,
+    );
+    assert!(
+        level.calls > 2,
+        "recursive neighbour writes should chain across adjacent blocks"
+    );
+    assert!(
+        level.calls <= 80,
+        "recursive neighbour writes must stay bounded by updater.max (got {} calls)",
+        level.calls
+    );
+}
+
 #[test]
 #[ignore = "daily"]
 fn piston_rail_duper_respects_disable_rail_duplication() {

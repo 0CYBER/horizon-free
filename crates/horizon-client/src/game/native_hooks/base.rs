@@ -144,12 +144,15 @@ impl GameLevel<'_> {
 
     /// An authoritative server is about to deliver `neighborChanged`.
     /// State and block IDs are valid in this level's registries for this call.
-    /// The host is the level with its ticks, as vanilla's `neighborChanged` gets the
-    /// level: a part may read its inputs (`signal`, `has_neighbor_signal`) and
-    /// schedule its tick here, as a diode does (`DiodeBlock.checkTickOnNeighbor`).
+    /// The host is the mutable level with its ticks (`&mut dyn LevelWriteHost`), as
+    /// vanilla's `neighborChanged` gets the level: a part may read its inputs
+    /// (`signal`, `has_neighbor_signal`), schedule its tick, or write blocks
+    /// immediately (`set_block`, `remove_block`, `set_block_property`). Follow-up
+    /// neighbour updates queue on the active `NeighborUpdater` and stay bounded by
+    /// `maxChainedNeighborUpdates`.
     #[inline(always)]
     pub(in crate::game) fn native_neighbor_changed(
-        &self,
+        &mut self,
         ticks: &mut Ticks,
         dimension: LevelDimension,
         pos: BlockPos,

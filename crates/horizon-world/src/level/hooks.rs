@@ -31,8 +31,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         orientation: Option<super::orientation::Orientation>,
         moved: bool,
     ) {
-        self.level
-            .observe_neighbor_changed(self.ticks, pos, state, changed, moved);
+        if self
+            .level
+            .observe_neighbor_changed(self.ticks, pos, state, changed, moved)
+            && self.state(pos) != state
+        {
+            return;
+        }
         if self.level.template_suppressed(state) {
             self.level.send_block_updated(pos);
             return;

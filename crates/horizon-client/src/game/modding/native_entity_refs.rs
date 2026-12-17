@@ -2912,6 +2912,174 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn neighbor_changed_writes_blocks_immediately_and_bounds_recursion() {
+        use mod_api::{
+            BlockKey, BlockPart, BlockUpdateFlags, Hooks, LevelWriteHost, ModEntry, Mods,
+            NeighborChangedEvent, Registrar, RegistrationContext,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct ImmediateToggle {
+            lamp_pos: [i32; 3],
+        }
+        #[mod_api::horizon_part]
+        impl BlockPart for ImmediateToggle {
+            fn neighbor_changed(
+                &self,
+                level: &mut dyn LevelWriteHost,
+                event: &mut NeighborChangedEvent,
+            ) {
+                let pos = [event.pos.x, event.pos.y, event.pos.z];
+                if level.has_neighbor_signal(pos)
+                    && let Some(state) = level
+                        .block_state(self.lamp_pos)
+                        .and_then(|state| level.state_with_property(state, "lit", "true"))
+                {
+                    level.set_block(
+                        self.lamp_pos,
+                        state,
+                        BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+                    );
+                }
+            }
+        }
+
+        struct PingPong {
+            own: BlockKey,
+            other: BlockKey,
+            calls: Arc<AtomicUsize>,
+        }
+        #[mod_api::horizon_part]
+        impl BlockPart for PingPong {
+            fn neighbor_changed(
+                &self,
+                level: &mut dyn LevelWriteHost,
+                event: &mut NeighborChangedEvent,
+            ) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let target = if event.state.block() == self.other {
+                    self.own
+                } else {
+                    self.other
+                };
+                if let Some(next) = level.block_state_default(target) {
+                    level.set_block(
+                        [event.pos.x, event.pos.y, event.pos.z],
+                        next,
+                        BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS,
+                    );
+                }
+            }
+        }
+
+        struct WriterMod {
+            lamp_pos: [i32; 3],
+            calls: Arc<AtomicUsize>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for WriterMod {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let glass = r.block_key("minecraft:glass");
+                r.block_part(
+                    glass,
+                    ImmediateToggle {
+                        lamp_pos: self.lamp_pos,
+                    },
+                );
+                let white = r.block_key("minecraft:white_wool");
+                let black = r.block_key("minecraft:black_wool");
+                r.block_part(
+                    white,
+                    PingPong {
+                        own: white,
+                        other: black,
+                        calls: self.calls.clone(),
+                    },
+                );
+                r.block_part(
+                    black,
+                    PingPong {
+                        own: black,
+                        other: white,
+                        calls: self.calls.clone(),
+                    },
+                );
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let lamp_pos = [6, 64, 3];
+        let mods: Mods = vec![ModEntry::new(
+            "neighbor_write_test",
+            Box::new(WriterMod {
+                lamp_pos,
+                calls: calls.clone(),
+            }),
+        )]
+        .into();
+
+        mod_platform::testing::with_mods(mods.clone(), || {
+            mod_platform::__private::part_tests::install_parts_fixture(&mods).unwrap();
+            with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                let registry = game.pack.assets.registry;
+                let glass = registry.default_state("minecraft:glass").unwrap();
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let redstone = registry.default_state("minecraft:redstone_block").unwrap();
+                let unlit_lamp = registry.default_state("minecraft:redstone_lamp").unwrap();
+                let lit_lamp = registry
+                    .resolve(&horizon_world::chunk::BlockState {
+                        name: "minecraft:redstone_lamp".into(),
+                        properties: [("lit", "true")]
+                            .into_iter()
+                            .map(|(k, v)| (k.into(), v.into()))
+                            .collect(),
+                    })
+                    .unwrap();
+                let wool_white = registry.default_state("minecraft:white_wool").unwrap();
+                for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                    let mut chunk = horizon_client::chunk::Chunk::empty(x, z);
+                    chunk.lit = true;
+                    game.world.chunks.insert((x, z), Arc::new(chunk));
+                }
+                let dimension = game.dim.id().to_owned();
+
+                // 1. Immediate same-tick block write: powering glass toggles the lamp at
+                //    `lamp_pos` synchronously inside `neighbor_changed`, with no scheduled tick.
+                game.world.set(6, 64, 4, glass).unwrap();
+                game.world.set(lamp_pos[0], lamp_pos[1], lamp_pos[2], unlit_lamp).unwrap();
+                assert!(game.native_set_block(&dimension, [6, 64, 5], redstone, 3));
+                assert_eq!(
+                    game.world.block(lamp_pos[0], lamp_pos[1], lamp_pos[2]),
+                    lit_lamp,
+                    "lamp must be lit immediately in the same tick inside neighbor_changed"
+                );
+
+                // 2. Bounded recursive neighbour writes: two adjacent wool blocks toggle each
+                //    other on every `neighbor_changed`, bounded cleanly by maxChainedNeighborUpdates.
+                game.world.set(10, 64, 10, wool_white).unwrap();
+                game.world.set(11, 64, 10, wool_white).unwrap();
+                game.world.set(9, 64, 10, stone).unwrap();
+                game.block_ticks.set_max_chained_neighbor_updates(12);
+                assert!(game.native_set_block(&dimension, [9, 64, 10], redstone, 3));
+                let total = calls.load(Ordering::Relaxed);
+                assert!(
+                    total > 2,
+                    "recursive neighbour writes should chain across adjacent parts (got {total})"
+                );
+                assert!(
+                    total <= 80,
+                    "recursive neighbour writes must stay bounded by maxChainedNeighborUpdates (got {total})"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn a_level_handle_reads_redstone_through_should_check_weak_power() {
         use horizon_core::geometry::Direction::West;
 

@@ -1,0 +1,3 @@
+# Neighbor-change callbacks writing blocks immediately and bounding recursive chains.
+horizon-client game::native_entity_refs::tests::neighbor_changed_writes_blocks_immediately_and_bounds_recursion lib daily resources
+horizon-world level::tests::observe_neighbor_changed_can_write_blocks_and_bounds_recursion lib daily resources

@@ -44,14 +44,15 @@ fn block_entity_neighbor_notices_and_weak_changes() {
         }
 
         fn observe_neighbor_changed(
-            &self,
+            &mut self,
             _: &mut Ticks,
             pos: BlockPos,
             _: BlockStateId,
             _: BlockId,
             _: bool,
-        ) {
+        ) -> bool {
             self.seen.borrow_mut().push((pos, BlockPos::new(-99, 0, 0)));
+            false
         }
     }
     let f = fixture();

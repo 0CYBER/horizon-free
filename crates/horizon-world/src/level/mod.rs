@@ -744,17 +744,22 @@ pub trait LevelAccess: BlockEntityNeighbors {
         false
     }
     /// Observe `BlockState.handleNeighborChanged` before the block handles it,
-    /// with the level's `ticks`, as vanilla's `neighborChanged` gets the level
-    /// itself (a diode schedules its tick there). The default does nothing;
-    /// implementations must not alter the update queue.
+    /// with the level's `ticks`, as vanilla's `neighborChanged` gets the mutable
+    /// level itself (a part may read signals, schedule ticks, or write blocks
+    /// immediately). Any follow-up neighbour updates from `Behaviours::set_block`
+    /// queue onto the active `NeighborUpdater` and stay bounded by `updater.max`.
+    /// Returns `true` when a listener ran so the caller can re-check whether the
+    /// block at `pos` changed before running vanilla handling on `state`. The
+    /// default does nothing and returns `false`.
     fn observe_neighbor_changed(
-        &self,
+        &mut self,
         _ticks: &mut Ticks,
         _pos: BlockPos,
         _state: BlockStateId,
         _changed: BlockId,
         _moved: bool,
-    ) {
+    ) -> bool {
+        false
     }
     /// Whether the block `state` must not run its template's own behaviour now: a mod block
     /// whose mod is installed and switched off. Its hooks are off, and the template's ticks,
