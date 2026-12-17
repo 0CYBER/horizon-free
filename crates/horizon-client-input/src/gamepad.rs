@@ -797,6 +797,11 @@ pub struct PadSettings {
     pub invert_y: bool,
     pub move_deadzone: f32,
     pub look_deadzone: f32,
+    /// The right stick as a compass: its angle turns the view at once and its
+    /// tilt pitches it (`flickstick`).
+    pub flick_stick: bool,
+    /// How far a flick turns: 0.5 is the stick's own angle, 1 twice it.
+    pub flick_stick_sensitivity: f32,
     pub trigger_threshold: f32,
     /// The sneak button flips sneaking (Bedrock's default) instead of
     /// holding it, unless vanilla's toggle crouch is on already.
@@ -853,6 +858,8 @@ impl Default for PadSettings {
             invert_y: false,
             move_deadzone: 0.15,
             look_deadzone: 0.12,
+            flick_stick: false,
+            flick_stick_sensitivity: 0.5,
             trigger_threshold: 0.4,
             toggle_sneak: true,
             craft_on_servers: false,
@@ -928,6 +935,10 @@ impl PadSettings {
                 "invertY" => s.invert_y = flag(s.invert_y),
                 "moveDeadzone" => s.move_deadzone = unit(s.move_deadzone).min(DEADZONE_MAX),
                 "lookDeadzone" => s.look_deadzone = unit(s.look_deadzone).min(DEADZONE_MAX),
+                "flickStick" => s.flick_stick = flag(s.flick_stick),
+                "flickStickSensitivity" => {
+                    s.flick_stick_sensitivity = unit(s.flick_stick_sensitivity)
+                }
                 "triggerThreshold" => {
                     s.trigger_threshold = unit(s.trigger_threshold).clamp(0.1, 0.9)
                 }
@@ -1060,6 +1071,11 @@ impl PadSettings {
             bool_text(self.nintendo_letters),
             self.keyboard.name(),
         );
+        text.push_str(&format!(
+            "flickStick:{}\nflickStickSensitivity:{}\n",
+            bool_text(self.flick_stick),
+            self.flick_stick_sensitivity,
+        ));
         text.push_str(&format!(
             "craftOnServers:{}\ngameplayGuide:{}\npointerSpeed:{}\nscrollSpeed:{}\nrepeatDelay:{}\nrepeatInterval:{}\n",
             bool_text(self.craft_on_servers),

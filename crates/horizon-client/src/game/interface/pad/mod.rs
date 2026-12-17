@@ -11,6 +11,7 @@ use horizon_client::{
     Result,
     controller_notice::{Notice, NoticeId, Priority},
     controller_ui::Device,
+    flickstick::FlickStick,
     gamepad::{self, Button, Edges, GlyphOf, GlyphStyle, MenuJob, PadState, Route, Rumble},
     keymapping::SNEAK,
     pad_glyph::{Glyph, Glyphs},
@@ -103,6 +104,8 @@ pub(super) struct Pads {
     connections: Vec<Connection>,
     /// The right stick's turn still easing out under the cinematic camera.
     look: gamepad::SmoothLook,
+    /// Flick stick's last stick angle, while the option is on.
+    flick: FlickStick,
     /// The cursor the pad drives in menus.
     pub(super) menu: super::pad_menu::MenuCursor,
     /// The radial menu while its opener is held, and the page it stays on.
@@ -1026,17 +1029,22 @@ impl Game<'_> {
     /// The right stick turns the view, once per frame (`Entity.turn`).
     pub(super) fn pad_look(&mut self, seconds: f32) {
         let settings = &self.settings.controller;
+        let axes = self.pad.state.right;
         if !settings.enabled
             || self.pad_in_menu()
             || self.player.is_none()
             || !self.pad_focused()
             || (self.pad_radial_captures() && self.pad_radial_selects(1))
         {
+            // Keep the flick's reference point on the stick while a menu or a
+            // focus gap holds it, so returning to play is not a fresh flick.
+            if settings.flick_stick {
+                self.pad.flick.track(axes, settings.look_deadzone);
+            }
             return;
         }
         // A long frame (a hitch) must not spin the view.
         let seconds = seconds.min(horizon_client::input_source::LOOK_SECONDS_CAP);
-        let axes = self.pad.state.right;
         let scoping = self.camera_type.is_first_person() && self.scoping();
         let mut turn = None;
         if axes != [0.0; 2]
@@ -1057,11 +1065,23 @@ impl Game<'_> {
                 turn: &mut turn,
             });
         }
+        // A deadzoned stick re-arms the flick even when a mod answered this
+        // frame, since that answer bypasses `flick.turn` and its rest path.
+        if settings.flick_stick && gamepad::radial(axes, settings.look_deadzone) == [0.0; 2] {
+            self.pad.flick.rest();
+        }
         let turn = match turn {
             Some([yaw, pitch]) if yaw.is_finite() && pitch.is_finite() => {
                 (yaw.clamp(-180.0, 180.0), pitch.clamp(-180.0, 180.0))
             }
-            _ => gamepad::look_delta(axes, settings, seconds, scoping),
+            _ if settings.flick_stick => {
+                // Flick stick: the stick's angle turns the view at once, and its tilt pitches it.
+                self.pad.flick.turn(axes, settings, seconds, scoping)
+            }
+            _ => {
+                self.pad.flick.rest();
+                gamepad::look_delta(axes, settings, seconds, scoping)
+            }
         };
         // The cinematic camera eases the stick's turn in and out, as it does the mouse's.
         let (yaw, pitch) = self.pad.look.turn(turn, seconds, self.smooth_camera);

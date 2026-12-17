@@ -343,6 +343,8 @@ impl Opt {
             Opt::PadAdaptiveTriggers => "horizon.options.adaptive_triggers",
             Opt::PadLightbar => "horizon.options.lightbar",
             Opt::PadLookSensitivity => "horizon.options.look_sensitivity",
+            Opt::PadFlickStick => "horizon.options.flick_stick",
+            Opt::PadFlickStickSensitivity => "horizon.options.flick_stick_sensitivity",
             Opt::PadPointerSpeed => "horizon.options.pointer_speed",
             Opt::PadScrollSpeed => "horizon.options.scroll_speed",
             Opt::PadRepeatDelay => "horizon.options.repeat_delay",
@@ -438,6 +440,7 @@ impl Opt {
             Opt::ChatHeightUnfocused => Kind::Slider(s.chat_height_unfocused),
             Opt::ChatLineSpacing => Kind::Slider(s.chat_line_spacing),
             Opt::PadLookSensitivity => Kind::Slider(s.controller.look_sensitivity),
+            Opt::PadFlickStickSensitivity => Kind::Slider(s.controller.flick_stick_sensitivity),
             // A strength is already 0..1: the slider's position is the value.
             Opt::PadVibrationStrength => Kind::Slider(s.controller.vibration_strength),
             Opt::PadImpulseStrength => Kind::Slider(s.controller.impulse_strength),
@@ -748,6 +751,10 @@ impl Opt {
                 ),
             ),
             Opt::PadLookSensitivity => percent(c, f64::from(2.0 * s.controller.look_sensitivity)),
+            Opt::PadFlickStick => generic(c, on_off(s.controller.flick_stick)),
+            Opt::PadFlickStickSensitivity => {
+                percent(c, f64::from(2.0 * s.controller.flick_stick_sensitivity))
+            }
             Opt::PadPointerSpeed => percent(c, f64::from(s.controller.pointer_speed)),
             Opt::PadScrollSpeed => percent(c, f64::from(s.controller.scroll_speed / 12.0)),
             Opt::PadRepeatDelay | Opt::PadRepeatInterval => generic(
@@ -1062,6 +1069,7 @@ impl Opt {
             Opt::ChatHeightUnfocused => s.chat_height_unfocused = v,
             Opt::ChatLineSpacing => s.chat_line_spacing = v,
             Opt::PadLookSensitivity => s.controller.look_sensitivity = v,
+            Opt::PadFlickStickSensitivity => s.controller.flick_stick_sensitivity = v,
             Opt::PadPointerSpeed => s.controller.pointer_speed = step(25.0, 300.0) / 100.0,
             Opt::PadScrollSpeed => s.controller.scroll_speed = step(1.0, 36.0),
             Opt::PadRepeatDelay => s.controller.repeat_delay = step(100.0, 1000.0) / 1000.0,
@@ -1296,6 +1304,7 @@ impl Opt {
             Opt::PadAdaptiveTriggers => {
                 s.controller.adaptive_triggers = !s.controller.adaptive_triggers
             }
+            Opt::PadFlickStick => s.controller.flick_stick = !s.controller.flick_stick,
             Opt::PadInvertX => s.controller.invert_x = !s.controller.invert_x,
             Opt::PadInvertY => s.controller.invert_y = !s.controller.invert_y,
             Opt::PadCraftOnServers => {

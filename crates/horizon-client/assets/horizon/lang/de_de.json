@@ -923,6 +923,8 @@
   "Turn the view the other way, left and right.": "Dreht die Ansicht andersherum, links und rechts.",
   "Turn the view the other way, up and down.": "Dreht die Ansicht andersherum, hoch und runter.",
   "How far the right stick moves before the view turns. Raise it if the view drifts.": "Wie weit sich der rechte Stick bewegt, bevor sich die Ansicht dreht. Erhöhe ihn, wenn die Ansicht von selbst wandert.",
+  "The right stick turns you at once by the angle you push it, like a compass: flick right to face right. Let go to re-arm it.": "Der rechte Stick dreht dich sofort um den Winkel, in den du ihn drückst, wie ein Kompass: nach rechts schnippen, um nach rechts zu schauen. Loslassen spannt ihn wieder.",
+  "How far a flick turns you.": "Wie weit dich ein Schnippen dreht.",
   "Hold the button to sneak, or press it once to start and again to stop.": "Halte die Taste zum Schleichen oder drücke sie einmal zum Starten und erneut zum Aufhören.",
   "How far the left stick moves before you walk. Raise it if you drift.": "Wie weit sich der linke Stick bewegt, bevor du gehst. Erhöhe ihn, wenn du wanderst.",
   "How far a trigger is pulled before it counts as pressed.": "Wie weit ein Trigger gezogen wird, bevor er als gedrückt gilt.",

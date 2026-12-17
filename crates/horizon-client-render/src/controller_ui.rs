@@ -228,6 +228,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             Opt::PadLookDeadzone,
                             "How far the right stick moves before the view turns. Raise it if the view drifts.",
                         ),
+                        option(
+                            Opt::PadFlickStick,
+                            "The right stick turns you at once by the angle you push it, like a compass: flick right to face right. Let go to re-arm it.",
+                        ),
+                        option(Opt::PadFlickStickSensitivity, "How far a flick turns you."),
                     ],
                 ),
                 (
@@ -426,6 +431,7 @@ impl Item {
             Item::Switch(Switch::ImpulseTriggers) => Some(c.impulse_triggers),
             Item::Option(Opt::PadPlayInBackground) => Some(c.play_in_background),
             Item::Option(Opt::PadAdaptiveTriggers) => Some(c.adaptive_triggers),
+            Item::Option(Opt::PadFlickStick) => Some(c.flick_stick),
             Item::Option(Opt::PadInvertX) => Some(c.invert_x),
             Item::Option(Opt::PadInvertY) => Some(c.invert_y),
             Item::Option(Opt::PadCraftOnServers) => Some(c.craft_on_servers),
