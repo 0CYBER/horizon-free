@@ -1,0 +1,4 @@
+# NoGravity metadata sync for mobs and dropped items: the test game reads the prepared 26.3 data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan::no_gravity_sync_tests::host_syncs_no_gravity_for_mobs_and_dropped_items lib daily resources
+horizon-client game::remote::no_gravity_tests::client_applies_no_gravity_to_mobs_dropped_items_and_pending_items lib daily resources

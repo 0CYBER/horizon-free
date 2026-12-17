@@ -762,8 +762,9 @@ pub(super) struct Remote {
     pub(super) first_passenger: bool,
     /// The player's place in its vehicle's `getPassengers`.
     pub(super) passenger_index: usize,
-    /// Item entities waiting for their item data: where they are and their motion.
-    pub(super) pending_items: HashMap<i32, ([f64; 3], Vec3)>,
+    /// Item entities waiting for their item data: where they are, their motion,
+    /// and any entity flags (`DATA_NO_GRAVITY`) that arrived before the stack.
+    pub(super) pending_items: HashMap<i32, entity_updates::PendingItem>,
     /// The entities in view as the server's packets last said them, for a recording that starts
     /// mid-session (`studio::entity_mirror`).
     pub(super) entity_mirror: horizon_client::studio::entity_mirror::EntityMirror,
@@ -2857,6 +2858,8 @@ pub(crate) mod tests;
 mod client_tick_rate_tests;
 #[cfg(test)]
 mod movement_input_tests;
+#[cfg(test)]
+mod no_gravity_tests;
 #[cfg(test)]
 #[path = "player_tick_tests.rs"]
 mod player_tick_tests;

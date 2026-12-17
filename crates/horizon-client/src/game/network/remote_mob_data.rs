@@ -10,9 +10,7 @@ use horizon_client::mobs::{
     phantom, raider, sniffer, species::can_be_a_baby, sync, tame, witch, zombie_villager,
 };
 use horizon_client::particles::{ParticleOptions, ParticleType};
-use horizon_protocol::entity_data::{
-    Particle, ParticleData, Value, decode_optional_unsigned_int,
-};
+use horizon_protocol::entity_data::{Particle, ParticleData, Value, decode_optional_unsigned_int};
 use horizon_protocol::registry::{Builtin, Dynamic};
 use horizon_world::registry::BlockStateId;
 
@@ -1972,6 +1970,10 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "remote_mob_data/no_gravity_tests.rs"]
+mod no_gravity_tests;
 
 #[cfg(test)]
 #[path = "remote_mob_data/pet_pose_meta_tests.rs"]

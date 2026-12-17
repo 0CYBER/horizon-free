@@ -6787,7 +6787,14 @@ fn dropped_item_no_gravity_metadata_reaches_the_client() {
             .as_mut()
             .unwrap()
             .pending_items
-            .insert(67, ([0.5, 10.0, 0.5], Vec3::ZERO));
+            .insert(
+                67,
+                super::entity_updates::PendingItem {
+                    position: [0.5, 10.0, 0.5],
+                    velocity: Vec3::ZERO,
+                    no_gravity: false,
+                },
+            );
         let stone = Stack::new(game.item_id("minecraft:stone"), 1);
         let data = |game: &mut Game<'_>, values: Vec<(u8, i32, Value)>| {
             game.handle_packet(C::SetEntityData(play::SetEntityData { id: 67, values }))

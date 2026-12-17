@@ -1004,6 +1004,21 @@ impl Game<'_> {
                         .and_then(|v| if let Value::Bool(b) = v { Some(*b) } else { None })
                 });
                 for (index, _, value) in &p.values {
+                    // Entity.DATA_NO_GRAVITY: Entity.isNoGravity for dropped
+                    // items (or pending items whose stack has not arrived yet).
+                    if *index == 5
+                        && let Value::Bool(no_gravity) = value
+                    {
+                        if let Some(d) = self.dropped.iter_mut().find(|d| d.id == p.id as u32) {
+                            d.no_gravity = *no_gravity;
+                        } else if let Some(pending) = self
+                            .remote
+                            .as_mut()
+                            .and_then(|r| r.pending_items.get_mut(&p.id))
+                        {
+                            pending.no_gravity = *no_gravity;
+                        }
+                    }
                     if *index == ITEM_ENTITY_ITEM
                         && let Value::Item(stack) = value
                     {
