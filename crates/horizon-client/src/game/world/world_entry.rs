@@ -811,6 +811,7 @@ impl Game<'_> {
         self.install_block_maps();
         self.install_profession_save_snapshots();
         self.share_mob_maps();
+        self.share_biome_keys();
         if self.options.execution_role.is_logical_server()
             && let Some(registries) = self.spawn_registry_snapshot()
         {
@@ -897,6 +898,7 @@ impl Game<'_> {
         self.install_block_maps();
         self.install_profession_save_snapshots();
         self.share_mob_maps();
+        self.share_biome_keys();
         self.world.pois.clear();
         for world in self.levels.parked_worlds() {
             world.pois.clear();
@@ -1139,6 +1141,7 @@ impl Game<'_> {
     pub(super) fn install_parts(&self, prepared: PreparedParts) {
         cauldron_interactions::install(prepared.cauldrons);
         if self.is_logical_server() {
+            self.share_biome_keys();
             native_worldgen_parts::publish(
                 prepared.parts.as_ref(),
                 &prepared.block_states,

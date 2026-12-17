@@ -338,6 +338,12 @@ impl LiveFeatures {
     pub fn biome_id(&self, name: &str) -> Option<BiomeId> {
         self.data.biome_id(name)
     }
+    pub fn biome_name(&self, id: BiomeId) -> Option<&str> {
+        self.data
+            .biome_names()
+            .get(id.0 as usize)
+            .map(AsRef::as_ref)
+    }
     /// Raw JSON of a configured feature (for configuration values such as a
     /// trunk placer's base height).
     pub fn configured_json(&self, name: &str) -> Option<Value> {

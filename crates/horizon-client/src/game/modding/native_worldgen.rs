@@ -3,7 +3,7 @@ use super::api_values::block_state::{self, Index};
 use horizon_mod_runtime::block_definitions::Blocks;
 use horizon_world::{registry::BlockRegistry, worldgen::placement::PlacementQueryError};
 use mod_api::{BlockKey, BlockMetadata, BlockState};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 /// No thread-local game, Host, registry rebuild or name resolution is needed by workers.
 pub(in crate::game) struct WorkerResources {
@@ -11,6 +11,7 @@ pub(in crate::game) struct WorkerResources {
     pub metadata: &'static Blocks,
     air: BlockState,
     air_blocks: [Option<BlockKey>; 3],
+    biome_keys: RwLock<Option<Arc<mod_api::__private::BiomeKeys>>>,
 }
 impl WorkerResources {
     pub fn get(registry: &BlockRegistry) -> Result<&Self, PlacementQueryError> {
@@ -48,6 +49,28 @@ impl WorkerResources {
     }
     pub fn is_air(&self, state: BlockState) -> bool {
         self.index.to_engine(state).is_ok() && self.air_blocks.contains(&Some(state.block()))
+    }
+    /// The active world-data generation's biome-name-to-key snapshot, if published.
+    pub fn biome_keys(&self) -> Option<Arc<mod_api::__private::BiomeKeys>> {
+        self.biome_keys
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Publish the active world-data generation's biome keys to the worker snapshot bound to
+/// `registry`, so worldgen workers resolve engine biomes into the same `BiomeKey` generation
+/// as `Host::biome_key`.
+pub(in crate::game) fn publish_biome_keys(
+    registry: &BlockRegistry,
+    keys: Option<Arc<mod_api::__private::BiomeKeys>>,
+) {
+    if let Ok(resource) = WorkerResources::get(registry) {
+        *resource
+            .biome_keys
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = keys;
     }
 }
 
@@ -91,6 +114,7 @@ fn retain_or_prepare(
             metadata,
             air,
             air_blocks,
+            biome_keys: RwLock::new(None),
         }));
     }
     let resource = WorkerResources::get(registry)

@@ -102,10 +102,8 @@ pub trait FeatureContext {
     /// Whether the block at `pos` is in the block tag `tag`, or `None` once a read or write
     /// failed or when this world has no tags to ask.
     fn block_in_tag(&mut self, pos: [i32; 3], tag: TagKey) -> Option<bool>;
-    /// The biome at `pos`.
-    ///
-    /// Not yet backed: always `None` (biome keys belong to the game thread's data snapshot,
-    /// which worldgen workers don't hold), with a warning logged the first time it is asked.
+    /// The resolved biome at `pos`, or `None` when the biome is unavailable at `pos`, has no
+    /// [`BiomeKey`] in the active world-data snapshot, or once a read or write has failed.
     fn biome(&mut self, pos: [i32; 3]) -> Option<BiomeKey>;
     /// Does the stored noise biome at the absolute quart coordinates match this namespaced
     /// biome id? Shift each block coordinate right by two to get its quart. This reads the

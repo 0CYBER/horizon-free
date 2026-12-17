@@ -176,7 +176,7 @@ struct MapMeta {
 
 #[derive(Default)]
 pub(crate) struct DataMaps {
-    pub(super) biome_keys: mod_api::__private::BiomeKeys,
+    pub(super) biome_keys: std::sync::Arc<mod_api::__private::BiomeKeys>,
     maps: BTreeMap<String, HashMap<String, MapValues>>,
     meta: BTreeMap<String, HashMap<String, MapMeta>>,
     pub(crate) publication: Option<Arc<horizon_client::data_maps_net::Publication>>,
@@ -457,7 +457,7 @@ fn apply_file(
 
 impl DataMaps {
     pub(crate) fn with_biome_keys(mut self, keys: mod_api::__private::BiomeKeys) -> Self {
-        self.biome_keys = keys;
+        self.biome_keys = std::sync::Arc::new(keys);
         self
     }
     /// The types' values from `files` (the server's tables' pack files, in

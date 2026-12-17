@@ -62,6 +62,7 @@ struct World {
     registry: &'static BlockRegistry,
     air: BlockStateId,
     stone: BlockStateId,
+    biome: Option<&'static str>,
     seed: Option<i64>,
     dimension: Option<&'static str>,
     writes: Vec<([i32; 3], BlockStateId)>,
@@ -74,11 +75,16 @@ impl World {
             registry,
             air: registry.default_state("minecraft:air").unwrap(),
             stone: registry.default_state("minecraft:stone").unwrap(),
+            biome: None,
             seed: Some(0),
             dimension: Some("minecraft:overworld"),
             writes: Vec::new(),
             flags: Vec::new(),
         }
+    }
+    fn with_biome(mut self, biome: &'static str) -> Self {
+        self.biome = Some(biome);
+        self
     }
 }
 impl ModFeatureWorld for World {
@@ -94,6 +100,9 @@ impl ModFeatureWorld for World {
     }
     fn block_in_tag(&mut self, _: [i32; 3], _: &str) -> Option<bool> {
         None
+    }
+    fn biome(&mut self, _: [i32; 3]) -> Option<&str> {
+        self.biome
     }
     fn sea_level(&mut self) -> Option<i32> {
         Some(63)
@@ -473,6 +482,112 @@ fn a_wasm_mods_feature_type_is_refused_by_name() {
         Vec::new(),
         Arc::new(Breaks),
     );
+}
+
+/// A feature type that queries `context.biome(origin)` and places stone only when the queried
+/// biome key matches its expected key; records every `BiomeKey` it observed.
+struct BiomePlacer {
+    expected: std::sync::Mutex<Option<BiomeKey>>,
+    seen: std::sync::Mutex<Vec<Option<BiomeKey>>>,
+    block: BlockKey,
+}
+impl FeatureType for BiomePlacer {
+    fn place(
+        &self,
+        context: &mut dyn FeatureContext,
+        origin: [i32; 3],
+    ) -> Result<bool, FeatureError> {
+        let biome = context.biome(origin);
+        self.seen.lock().unwrap().push(biome);
+        if biome.is_some() && biome == *self.expected.lock().unwrap() {
+            let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+            let state = context.state(self.block);
+            return Ok(context.set_block(origin, state, flags));
+        }
+        Ok(false)
+    }
+}
+
+/// `FeatureContext::biome` resolves the engine biome through the worker's published biome-key
+/// snapshot, returning keys from the active snapshot generation and `None` when either the
+/// world or the snapshot has no answer.
+#[test]
+fn a_feature_queries_the_published_biome_key_snapshot_and_places_by_biome() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let registry = registry();
+    let placer = Arc::new(BiomePlacer {
+        expected: std::sync::Mutex::new(None),
+        seen: std::sync::Mutex::new(Vec::new()),
+        block: mod_api::__private::block_key("minecraft:stone").unwrap(),
+    });
+    let adapter = TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:biome_placer",
+        },
+        config: Arc::new([]),
+        feature_type: placer.clone(),
+    };
+    let feature = adapter.decode(r#"{"type":"test:biome_placer"}"#).unwrap();
+
+    // No biome-key snapshot published yet: biome() answers None and places nothing.
+    let mut world = World::new(registry).with_biome("minecraft:plains");
+    assert_eq!(
+        feature.place(&mut world, &mut Fixed(0), [2, 64, 3]),
+        Ok(false)
+    );
+    assert!(world.writes.is_empty());
+    assert_eq!(placer.seen.lock().unwrap().pop(), Some(None));
+
+    // Generation 1 snapshot published: plains matches plains key; desert does not; None stays None.
+    let gen1 = Arc::new(mod_api::__private::BiomeKeys::new(
+        1,
+        ["minecraft:plains", "minecraft:desert"],
+    ));
+    let plains_gen1 = gen1.key("minecraft:plains").unwrap();
+    let desert_gen1 = gen1.key("minecraft:desert").unwrap();
+    super::super::native_worldgen::publish_biome_keys(registry, Some(gen1));
+    *placer.expected.lock().unwrap() = Some(plains_gen1);
+
+    let mut plains_world = World::new(registry).with_biome("minecraft:plains");
+    assert_eq!(
+        feature.place(&mut plains_world, &mut Fixed(0), [2, 64, 3]),
+        Ok(true)
+    );
+    assert_eq!(plains_world.writes, [([2, 64, 3], plains_world.stone)]);
+    assert_eq!(placer.seen.lock().unwrap().pop(), Some(Some(plains_gen1)));
+
+    let mut desert_world = World::new(registry).with_biome("minecraft:desert");
+    assert_eq!(
+        feature.place(&mut desert_world, &mut Fixed(0), [2, 64, 3]),
+        Ok(false)
+    );
+    assert!(desert_world.writes.is_empty());
+    assert_eq!(placer.seen.lock().unwrap().pop(), Some(Some(desert_gen1)));
+
+    let mut unavailable_world = World::new(registry);
+    assert_eq!(
+        feature.place(&mut unavailable_world, &mut Fixed(0), [2, 64, 3]),
+        Ok(false)
+    );
+    assert_eq!(placer.seen.lock().unwrap().pop(), Some(None));
+
+    // Generation 2 snapshot (e.g. after reload): biome() returns the new generation's key,
+    // which no longer equals the old generation's key.
+    let gen2 = Arc::new(mod_api::__private::BiomeKeys::new(
+        2,
+        ["minecraft:plains", "minecraft:desert"],
+    ));
+    let plains_gen2 = gen2.key("minecraft:plains").unwrap();
+    assert_ne!(plains_gen1, plains_gen2);
+    super::super::native_worldgen::publish_biome_keys(registry, Some(gen2));
+
+    let mut reloaded_world = World::new(registry).with_biome("minecraft:plains");
+    assert_eq!(
+        feature.place(&mut reloaded_world, &mut Fixed(0), [2, 64, 3]),
+        Ok(false)
+    );
+    assert_eq!(placer.seen.lock().unwrap().pop(), Some(Some(plains_gen2)));
 }
 
 #[test]

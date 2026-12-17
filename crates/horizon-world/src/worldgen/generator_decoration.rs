@@ -1737,6 +1737,9 @@ impl PlacementContext for World<'_> {
             .copied()
             .map_err(Into::into)
     }
+    fn biome_name(&self, biome: BiomeId) -> Option<&str> {
+        self.biome_names.get(biome.0 as usize).map(AsRef::as_ref)
+    }
     fn biome_allows_feature(
         &mut self,
         position: [i32; 3],

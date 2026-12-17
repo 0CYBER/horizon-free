@@ -48,6 +48,8 @@ pub trait ModFeatureWorld {
     fn block(&mut self, position: [i32; 3]) -> Option<BlockStateId>;
     /// Whether the block at `position` is in the block tag `tag` (`minecraft:logs`).
     fn block_in_tag(&mut self, position: [i32; 3], tag: &str) -> Option<bool>;
+    /// Canonical biome id (`minecraft:plains`) at `position`, or `None` when unavailable.
+    fn biome(&mut self, position: [i32; 3]) -> Option<&str>;
     /// Compare an absolute quart cell in the generation palette with a biome id.
     fn noise_biome_is(&mut self, _quart: [i32; 3], _id: &str) -> Option<bool> {
         None
@@ -229,6 +231,17 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
     }
     fn sea_level(&mut self) -> Option<i32> {
         self.read_optional(PlacementContext::sea_level)
+    }
+    fn biome(&mut self, position: [i32; 3]) -> Option<&str> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let id = match self.world.biome_identity(position) {
+            // A world with no biomes to ask answers nothing, without ending the feature.
+            Err(PlacementQueryError::Unavailable) => return None,
+            result => self.query(result)?,
+        };
+        self.world.biome_name(id)
     }
     fn ensure_can_write(&mut self, position: [i32; 3]) -> bool {
         if self.failed.is_some() {
@@ -554,6 +567,103 @@ mod tests {
             "{result:?}"
         );
         assert!(world.writes.is_empty());
+    }
+
+    #[test]
+    fn biome_queries_resolve_names_and_handle_unavailable_or_failed_reads() {
+        use super::super::biome::BiomeId;
+
+        struct BiomeProbe(std::sync::Mutex<Option<Option<String>>>);
+        impl ModFeature for BiomeProbe {
+            fn place(
+                &self,
+                world: &mut dyn ModFeatureWorld,
+                _: &mut dyn ModFeatureRandom,
+                origin: [i32; 3],
+            ) -> Result<bool, String> {
+                let biome = world.biome(origin).map(str::to_owned);
+                *self.0.lock().unwrap() = Some(biome.clone());
+                Ok(biome.is_some())
+            }
+        }
+
+        enum Mode {
+            Known,
+            Unavailable,
+            Failed,
+        }
+        struct BiomeWorld(Mode);
+        impl FeatureWorld for BiomeWorld {
+            type Error = String;
+            fn block(&mut self, _: [i32; 3]) -> Result<BlockStateId, String> {
+                Ok(BlockStateId(0))
+            }
+            fn set_block(&mut self, _: [i32; 3], _: BlockStateId, _: i32) -> Result<bool, String> {
+                Ok(true)
+            }
+        }
+        impl PlacementContext for BiomeWorld {
+            fn generation(&self) -> WorldGenerationContext {
+                WorldGenerationContext::new(-64, 384, 63)
+            }
+            fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+                Ok(-64)
+            }
+            fn height(
+                &mut self,
+                _: HeightmapType,
+                _: i32,
+                _: i32,
+            ) -> Result<i32, PlacementQueryError> {
+                Ok(64)
+            }
+            fn biome_identity(&mut self, _: [i32; 3]) -> Result<BiomeId, PlacementQueryError> {
+                match self.0 {
+                    Mode::Known => Ok(BiomeId(1)),
+                    Mode::Unavailable => Err(PlacementQueryError::Unavailable),
+                    Mode::Failed => Err(PlacementQueryError::Failed("outside region".into())),
+                }
+            }
+            fn biome_name(&self, biome: BiomeId) -> Option<&str> {
+                (biome == BiomeId(1)).then_some("minecraft:plains")
+            }
+        }
+
+        let probe = Arc::new(BiomeProbe(std::sync::Mutex::new(None)));
+        let feature = ModFeatureDefinition {
+            id: "testmod:biome_probe".into(),
+            feature: probe.clone(),
+        };
+
+        let mut world = BiomeWorld(Mode::Known);
+        assert!(
+            feature
+                .place(&mut world, &mut LegacyRandom::new(1), [1, 64, 2])
+                .unwrap()
+        );
+        assert_eq!(
+            *probe.0.lock().unwrap(),
+            Some(Some("minecraft:plains".to_owned()))
+        );
+
+        let mut world = BiomeWorld(Mode::Unavailable);
+        assert!(
+            !feature
+                .place(&mut world, &mut LegacyRandom::new(1), [1, 64, 2])
+                .unwrap()
+        );
+        assert_eq!(*probe.0.lock().unwrap(), Some(None));
+
+        let mut world = BiomeWorld(Mode::Failed);
+        let result = feature.place(&mut world, &mut LegacyRandom::new(1), [1, 64, 2]);
+        assert!(
+            matches!(
+                result,
+                Err(FeatureExecutionError::Query(PlacementQueryError::Failed(ref e)))
+                    if e == "outside region"
+            ),
+            "{result:?}"
+        );
     }
 
     /// `TerrainRegion` carries both `world_seed` and `dimension` into `ModFeatureWorld`, returning

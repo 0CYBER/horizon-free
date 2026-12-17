@@ -300,6 +300,11 @@ pub trait PlacementContext {
     ) -> Result<crate::worldgen::biome::BiomeId, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// Canonical biome id (`minecraft:plains`) for a [`BiomeId`] returned by
+    /// [`Self::biome_identity`].
+    fn biome_name(&self, _biome: crate::worldgen::biome::BiomeId) -> Option<&str> {
+        None
+    }
     fn top_feature(&self) -> Option<FeatureIdentity> {
         None
     }

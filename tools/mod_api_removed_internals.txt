@@ -341,6 +341,7 @@ horizon_client::game::native_entity_invulnerable::Game<'_>::saved_invulnerable_f
 horizon_client::game::native_entity_invulnerable::Game<'_>::set_saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_state::Body::Other::0  #22673
 horizon_client::game::native_components::ITEM_ENVIRONMENT_DAMAGE  kind=const  #23774
+horizon_client::game::native_feature_types::BIOME_WARNED  #22396
 horizon_client::game::native_merchant_refs::registry_index  #19382
 # Closing phases are tracked per dimension now (#22516): the guard truncates the closing stack instead of restoring one outer phase.
 horizon_client::game::transactions::ClosingPhase<'_,'_>::outer  kind=field  #22516
