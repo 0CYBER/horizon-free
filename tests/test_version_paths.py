@@ -55,12 +55,12 @@ def sources():
     for path in sorted(list((ROOT / "tools").rglob("*.py")) + list((ROOT / "tests").rglob("*.py"))):
         if path == Path(__file__).resolve():
             continue                   # this file names the version in its own comments
-        yield path, path.read_text().splitlines()
+        yield path, path.read_text(encoding="utf-8").splitlines()
 
 
 class VersionPathsTests(unittest.TestCase):
     def test_the_lock_file_names_the_pinned_version(self):
-        pinned = json.loads((ROOT / "research-lock.json").read_text())["minecraft"]["version"]
+        pinned = json.loads((ROOT / "research-lock.json").read_text(encoding="utf-8"))["minecraft"]["version"]
         self.assertEqual(lab.VERSION, pinned)
 
     def test_no_tool_writes_the_pinned_version_in_a_path(self):
