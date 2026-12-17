@@ -10,6 +10,7 @@ members = [
     "crates/horizon-mod-host",
     "crates/horizon-game",
     "crates/horizon-official",
+    "extras/mods/inventory",
     "crates/horizon-heartbeat",
     "crates/horizon-name-tag",
     "crates/horizon-pregen",

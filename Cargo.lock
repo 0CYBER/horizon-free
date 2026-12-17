@@ -2879,6 +2879,13 @@ name = "horizon-internals"
 version = "0.1.0"
 
 [[package]]
+name = "horizon-inventory"
+version = "0.1.0"
+dependencies = [
+ "horizon-mod-api",
+]
+
+[[package]]
 name = "horizon-items"
 version = "0.1.0"
 dependencies = [
@@ -3199,6 +3206,7 @@ dependencies = [
  "horizon-friends",
  "horizon-game",
  "horizon-heartbeat",
+ "horizon-inventory",
  "horizon-name-tag",
  "horizon-official-servers",
  "horizon-perf-share",

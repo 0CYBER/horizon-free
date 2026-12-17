@@ -41,8 +41,11 @@ fn read_contents(
                         let Some((path, manifest, declared)) = requests.get(index) else {
                             return done;
                         };
-                        let content =
-                            horizon_mod_package::Content::read_declaring(path, manifest, declared);
+                        let content = if manifest.builtin && path.as_os_str().is_empty() {
+                            Ok(horizon_mod_package::Content::declared(&manifest.id))
+                        } else {
+                            horizon_mod_package::Content::read_declaring(path, manifest, declared)
+                        };
                         if declared.is_empty()
                             && let Ok(content) = &content
                         {
@@ -2038,15 +2041,13 @@ impl Game<'_> {
     }
     /// Apply the player's switches at the canonical native and wasm dispatch boundary.
     pub(super) fn sync_native_switches(&self) {
-        self.instance_groups
-            .borrow_mut()
-            .retire_disabled(&self.settings.mods.disabled);
-        self.toast_holds
-            .retire_disabled(&self.settings.mods.disabled);
+        let disabled = self.settings.mods.effective_disabled(&self.mods.native);
+        self.instance_groups.borrow_mut().retire_disabled(&disabled);
+        self.toast_holds.retire_disabled(&disabled);
         self.prepared_world_texts
             .borrow_mut()
-            .retire_disabled(&self.settings.mods.disabled);
-        self.mods.apply_code_switches(&self.settings.mods.disabled);
+            .retire_disabled(&disabled);
+        self.mods.apply_code_switches(&disabled);
     }
 }
 

@@ -107,17 +107,6 @@ fn build_all_keybinds(settings: &crate::game::Settings) -> Vec<mod_api::Register
             b
         });
     }
-    out.push({
-        let mut b = mod_api::RegisteredKeyBind::default();
-        b.owner_title = horizon_client::lang::get(HORIZON_TITLE);
-        b.id = horizon_client::extras::SORT_KEY.to_owned();
-        b.label = horizon_client::lang::get("horizon.extras.sort_key");
-        b.category = horizon_client::lang::get(HORIZON_TITLE);
-        b.key = settings.extras.sort_key.clone();
-        b.default_key = "key.keyboard.unknown".to_owned();
-        b.context = mod_api::KeyConflictContext::Gui;
-        b
-    });
     // The shader pack toggle key belongs to the Extras page: without
     // `horizon-extras` it is not registered either (`docs/forking.md`).
     if cfg!(feature = "horizon-extras") {
@@ -145,7 +134,7 @@ fn build_all_keybinds(settings: &crate::game::Settings) -> Vec<mod_api::Register
         b
     });
     for installed in &settings.mods.installed {
-        if settings.mods.disabled.contains(&installed.id) {
+        if settings.mods.is_native_disabled(&installed.id) {
             continue;
         }
         let Some(page) = installed.native.as_ref() else {
@@ -213,9 +202,7 @@ fn apply_keybind_change(
         return false;
     }
     if owner.is_empty() {
-        if id == horizon_client::extras::SORT_KEY
-            || id == horizon_client::extras::SHADER_PACK_KEY
-            || id == horizon_client::pvp::HUD_EDITOR_KEY
+        if id == horizon_client::extras::SHADER_PACK_KEY || id == horizon_client::pvp::HUD_EDITOR_KEY
         {
             return settings.extras.set_key(id, key.to_owned());
         }
@@ -298,7 +285,7 @@ mod keygrid_host_tests {
         assert!(apply_keybind_change(
             &mut settings,
             "",
-            horizon_client::extras::SORT_KEY,
+            horizon_client::pvp::HUD_EDITOR_KEY,
             "key.keyboard.k",
             0
         ));
@@ -320,13 +307,13 @@ mod keygrid_host_tests {
             fwd.owner_title,
             horizon_client::lang::get(super::MINECRAFT_TITLE)
         );
-        let sort = list
+        let hud = list
             .iter()
-            .find(|b| b.id == horizon_client::extras::SORT_KEY)
+            .find(|b| b.id == horizon_client::pvp::HUD_EDITOR_KEY)
             .unwrap();
-        assert_eq!(sort.key, "key.keyboard.k");
+        assert_eq!(hud.key, "key.keyboard.k");
         assert_eq!(
-            sort.owner_title,
+            hud.owner_title,
             horizon_client::lang::get(super::HORIZON_TITLE)
         );
         let demo = list

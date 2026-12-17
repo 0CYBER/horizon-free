@@ -360,13 +360,33 @@ impl Game<'_> {
             return false;
         }
         match (a < 9, b < 9) {
-            (_, true) => self.tweak_click(a, b as i32, horizon_client::menu::Input::Swap),
-            (true, false) => self.tweak_click(b, a as i32, horizon_client::menu::Input::Swap),
+            (_, true) => self.click_inventory_slot(a, b as i32, horizon_client::menu::Input::Swap),
+            (true, false) => {
+                self.click_inventory_slot(b, a as i32, horizon_client::menu::Input::Swap)
+            }
             // Both in the backpack: hotbar slot 0 acts as a bridge (3 SWAP clicks restore slot 0).
             (false, false) => [a, b, a]
                 .into_iter()
-                .all(|s| self.tweak_click(s, 0, horizon_client::menu::Input::Swap)),
+                .all(|s| self.click_inventory_slot(s, 0, horizon_client::menu::Input::Swap)),
         }
+    }
+
+    fn click_inventory_slot(
+        &mut self,
+        slot: usize,
+        button: i32,
+        input: horizon_client::menu::Input,
+    ) -> bool {
+        if self.remote.is_some() {
+            return self.remote_menu_ops(&[(Some(slot), button, input)]);
+        }
+        if !self.click_open_inventory(Some(slot), button, input) {
+            return false;
+        }
+        if let Some(key) = self.container {
+            self.container_changed(key);
+        }
+        true
     }
 
     /// The local player's chest armor stack (armor slot 1, container slot 501), as worn by the
@@ -421,10 +441,10 @@ impl Game<'_> {
             return false;
         }
         let before = self.armor[1].clone();
-        let swapped = self.tweak_click(s, 0, horizon_client::menu::Input::Pickup)
-            && self.tweak_click(501, 0, horizon_client::menu::Input::Pickup)
+        let swapped = self.click_inventory_slot(s, 0, horizon_client::menu::Input::Pickup)
+            && self.click_inventory_slot(501, 0, horizon_client::menu::Input::Pickup)
             && (self.carried.is_none()
-                || self.tweak_click(s, 0, horizon_client::menu::Input::Pickup));
+                || self.click_inventory_slot(s, 0, horizon_client::menu::Input::Pickup));
         swapped && self.armor[1] != before
     }
 

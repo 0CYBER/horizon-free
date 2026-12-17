@@ -1,0 +1,9 @@
+ids = [
+  "handle:MenuRef::quick_move_landing",
+  "handle:MenuRef::inventory_type",
+  "handle:MenuRef::creative_order",
+  "handle:MenuRef::stack_limit",
+  "handle:MenuRef::quick_craft_slot_count",
+  "handle:MenuRef::cancel_quick_craft",
+]
+why = "Expose menu identity, creative order, stack limits and client quick-craft drag slot count and cancellation on MenuRef so client inventory mods can take over single-slot drags without breaking vanilla split-drags."

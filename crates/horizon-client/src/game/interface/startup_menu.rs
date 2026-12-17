@@ -475,7 +475,7 @@ pub(super) fn spawn_loader(
     let settings = settings.clone();
     let vanilla_root = vanilla_root.to_path_buf();
     let mut mod_sources = options.mods.clone();
-    mod_sources.capture_code_switches(&settings.mods.disabled);
+    mod_sources.capture_code_switches(&settings.mods.effective_disabled(&mod_sources.native));
     let world = launch_world(options).map(str::to_owned);
     let progress = progress.clone();
     let handle = horizon_guest_stack::builder()

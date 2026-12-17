@@ -1,0 +1,16 @@
+[package]
+name = "horizon-inventory"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Built-in client mod providing Mouse Tweaks controls and inventory stack sorting on the typed mod API"
+
+[dependencies]
+mod_api = { package = "horizon-mod-api", path = "../../../crates/horizon-mod-api" }
+
+[dev-dependencies]
+mod_api = { package = "horizon-mod-api", path = "../../../crates/horizon-mod-api", features = ["testing"] }
+
+[lints]
+workspace = true

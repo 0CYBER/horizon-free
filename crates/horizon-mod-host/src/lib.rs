@@ -7,7 +7,7 @@ mod native_libraries;
 pub use native_libraries::{GAME_BUILD_ID, RUSTC_VERSION, main};
 
 mod loading;
-pub use loading::main_with;
+pub use loading::{BuiltinMod, main_with, register_builtin};
 mod mods_button;
 
 /// Establish main-thread stack capacity before compiler-child handling.

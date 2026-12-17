@@ -174,6 +174,12 @@ fn every_horizon_id_in_en_us_is_one_the_code_names() {
     for entry in std::fs::read_dir(&crates).unwrap().flatten() {
         rust_files(&entry.path().join("src"), &mut files);
     }
+    for entry in std::fs::read_dir(crates.join("../extras/mods"))
+        .unwrap()
+        .flatten()
+    {
+        rust_files(&entry.path().join("src"), &mut files);
+    }
     assert!(files.len() > 100, "found only {} sources", files.len());
     let mut literals: HashSet<String> = HashSet::new();
     for file in &files {

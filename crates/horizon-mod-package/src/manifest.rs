@@ -122,7 +122,17 @@ pub struct Manifest {
     /// (docs/modpacks.md, Licences). Recorded only: nothing checks it yet.
     #[serde(default)]
     pub ported_from: Option<PortedFrom>,
+    #[serde(default)]
+    pub builtin: bool,
+    #[serde(default = "default_true")]
+    pub default_enabled: bool,
+    #[serde(default)]
+    pub legacy_enabled_from: Vec<LegacyEnabledFrom>,
 }
+
+mod legacy;
+pub use legacy::LegacyEnabledFrom;
+use legacy::{default_true, validate_builtin_fields};
 
 /// `ported_from = { id, version, license, url }`: the original mod as its own metadata names it.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -522,6 +532,7 @@ impl Manifest {
                 "{MANIFEST}: wasm_memory_mib {mib} is not 1 to {MAX_WASM_MEMORY_MIB} (wasm32's 4 GiB)"
             ));
         }
+        validate_builtin_fields(&m)?;
         if m.native.is_some() && m.wasm.is_some() {
             if let Some(refusal) = wasm_loop() {
                 return Err(refusal);

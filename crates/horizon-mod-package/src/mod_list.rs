@@ -27,6 +27,9 @@ pub struct ModList {
     /// Ids of the native mods the player turned off: they rest
     /// (`on`) until the launcher's next build leaves them out.
     pub disabled: BTreeSet<String>,
+    /// Ids of built-in mods whose manifest sets `default_enabled = false`: off until
+    /// `enabled` holds their id (not serialized to `horizon-mods.txt`).
+    pub default_off: BTreeSet<String>,
     /// The keys the player chose for mods' keys, mod id → key name → key
     /// (`key.<id>.<name>:key.keyboard.x` lines).
     pub keys: BTreeMap<String, BTreeMap<String, String>>,
@@ -430,6 +433,7 @@ impl ModList {
         Self {
             enabled,
             disabled,
+            default_off: BTreeSet::new(),
             keys,
             wasm_memory_cap_mib,
             installed: Vec::new(),
@@ -492,11 +496,27 @@ impl ModList {
         }
         let _ = fs::write(path, self.serialize());
     }
+    /// Whether a native/built-in code mod is currently off.
+    pub fn is_native_disabled(&self, id: &str) -> bool {
+        self.disabled.contains(id) || (self.default_off.contains(id) && !self.enabled.contains(id))
+    }
+    /// Effective disabled code-mod set, including built-ins with `default_enabled = false`
+    /// that have not been explicitly enabled yet.
+    pub fn effective_disabled(&self, native: &crate::runtime::Runtime) -> BTreeSet<String> {
+        let mut disabled = self.disabled.clone();
+        for package in native.packages() {
+            let m = &package.manifest;
+            if !m.default_enabled && !self.enabled.contains(&m.id) {
+                disabled.insert(m.id.clone());
+            }
+        }
+        disabled
+    }
     pub fn is_on(&self, i: usize) -> bool {
         self.installed.get(i).is_some_and(|m| {
             m.dev
                 || if m.native.is_some() {
-                    !self.disabled.contains(&m.id)
+                    !self.is_native_disabled(&m.id)
                 } else {
                     self.enabled.contains(&m.id)
                 }
@@ -518,7 +538,8 @@ impl ModList {
             return;
         };
         if m.native.is_some() {
-            if self.disabled.remove(&m.id) {
+            if self.is_native_disabled(&m.id) {
+                self.disabled.remove(&m.id);
                 self.enabled.insert(m.id.clone());
             } else {
                 self.enabled.remove(&m.id);

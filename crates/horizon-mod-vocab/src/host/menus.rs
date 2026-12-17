@@ -206,6 +206,25 @@ pub trait MenusClientBackend {
     #[access(WorldOnly)]
     fn menu_hovered_slot(&self, menu: MenuRef) -> Option<usize>;
     /// Side: client.
+    /// Registry name of the inventory screen's menu, or `inventory` for the player.
+    /// Excludes creative, mount and station screens and stale handles.
+    #[access(WorldOnly)]
+    fn menu_inventory_type(&self, menu: MenuRef) -> Option<String>;
+    /// Side: client.
+    /// Creative catalog position of the stack, including its components.
+    #[access(WorldOnly)]
+    fn menu_creative_order(&self, menu: MenuRef, stack: &ItemStack) -> Option<usize>;
+    /// Side: client.
+    /// Effective stack limit, including component overrides and stack hooks.
+    #[access(WorldOnly)]
+    fn menu_stack_limit(&self, menu: MenuRef, stack: &ItemStack) -> Option<u32>;
+    /// Side: client.
+    /// How many slots the client's active container quick-craft drag (`inv_drag`) currently
+    /// spans, or `Some(0)` when no quick-craft drag is active. Returns `None` outside a
+    /// live client container menu, on the creative screen, or for a stale menu.
+    #[access(WorldOnly)]
+    fn menu_quick_craft_slot_count(&self, menu: MenuRef) -> Option<usize>;
+    /// Side: client.
     /// The local player's open merchant menu's offers, copied in display order
     /// (`MerchantMenu.getOffers`): the latest `ClientboundMerchantOffersPacket` the server
     /// sent for it (`MerchantMenu.setOffers`), what the merchant screen shows. Includes both
@@ -276,6 +295,18 @@ pub trait MenusClientBackendMut {
     #[access(WorldOnly)]
     fn menu_click_button(&mut self, menu: MenuRef, button: i32) -> bool;
     /// Side: client.
+    /// Predict the landing slots for one item (a complete stack for results) using
+    /// the current menu's quick-move rules. Empty if it cannot all fit.
+    #[access(WorldOnly)]
+    fn menu_quick_move_landing(&mut self, menu: MenuRef, slot: usize) -> Option<Vec<usize>>;
+    /// Side: client.
+    /// Cancel the client's in-progress container quick-craft drag (`inv_drag`) and clear
+    /// pending screen clicks without emitting a container click. Returns `true`
+    /// when a quick-craft drag was active and cancelled; `false` otherwise or for a stale
+    /// or non-client menu.
+    #[access(WorldOnly)]
+    fn menu_cancel_quick_craft(&mut self, menu: MenuRef) -> bool;
+
     /// Discard the carried (cursor) stack of the local player's open creative
     /// inventory screen, as clicking its destroy slot does
     /// (`CreativeModeInventoryScreen.slotClicked`): clears the locally owned

@@ -1,0 +1,14 @@
+id = "horizon_inventory"
+name = "Horizon Inventory"
+version = "0.1.0"
+description = "Mouse Tweaks inventory drag/wheel controls and one-click stack sorting."
+authors = ["Horizon"]
+api = "0.2"
+side = "client"
+builtin = true
+default_enabled = false
+capabilities = ["registries"]
+legacy_enabled_from = [
+    { file = "horizon-extras.txt", key = "mouseTweaks" },
+    { file = "horizon-extras.txt", key = "sort" },
+]

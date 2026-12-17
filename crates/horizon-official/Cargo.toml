@@ -25,6 +25,7 @@ horizon-discord = { path = "../horizon-discord" }
 horizon-name-tag = { path = "../horizon-name-tag" }
 horizon-pregen = { path = "../horizon-pregen" }
 horizon-perf-share = { path = "../horizon-perf-share" }
+horizon-inventory = { path = "../../extras/mods/inventory" }
 log = "0.4"
 
 [build-dependencies]

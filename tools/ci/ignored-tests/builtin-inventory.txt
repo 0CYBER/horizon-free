@@ -1,0 +1,2 @@
+# Built-in inventory mod and MenuRef quick-craft API daily tests (README.md). Rows: PACKAGE TEST TARGET daily REASON.
+horizon-client game::native_menu_refs::tests::quick_craft_slot_count_and_cancel_cover_takeover_split_and_next_click lib daily resources
