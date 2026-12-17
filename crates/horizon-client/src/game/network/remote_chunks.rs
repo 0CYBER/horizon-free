@@ -243,6 +243,15 @@ fn combine_sky_and_block(sky: &[u8], block: &[u8]) -> Box<[u8; 4096]> {
     out
 }
 
+/// Map wire ids to local biome ids when a recording lacks registry data.
+pub(super) fn default_biome_map(biomes: &horizon_client::biome::Biomes) -> Vec<u16> {
+    biomes
+        .registry_order()
+        .into_iter()
+        .map(|name| biomes.id(name))
+        .collect()
+}
+
 impl ChunkFormat {
     pub(super) fn new(dimension: &DimensionType, biome_map: Vec<u16>, biome_bits: u8) -> Self {
         Self {
@@ -253,6 +262,11 @@ impl ChunkFormat {
             biome_map,
             biome_bits,
         }
+    }
+    /// Until a replay supplies its registry, local biomes only map ids. A zero
+    /// minimum lets each direct container use its recorded bits per entry.
+    pub(super) fn for_replay(biome_map: Vec<u16>) -> Self {
+        Self::new(&DimensionType::vanilla("minecraft:overworld"), biome_map, 0)
     }
     /// Decodes into chunks of `column`.
     pub(super) fn in_column(self, column: ColumnLayout) -> Self {
@@ -1284,6 +1298,91 @@ mod tests {
             },
             light: none,
         }))
+    }
+
+    #[test]
+    fn replay_local_biomes_do_not_widen_consecutive_direct_sections() {
+        // 257 local entries would need nine bits, but the recording uses seven.
+        let mut map: Vec<u16> = (0..257).collect();
+        map.swap(0, 64);
+        let mut format = ChunkFormat::for_replay(map);
+        format.sections = 2;
+        let sections = [0, 64].map(|base| {
+            let ids: [i32; 64] = std::array::from_fn(|i| base + i as i32);
+            let biomes = Paletted::from_values(&ids, Wiring::Biomes, 7);
+            assert_eq!(biomes.bits, 7);
+            Wire {
+                non_empty: 4096,
+                fluids: 0,
+                states: Paletted::from_values(&[1; 4096], Wiring::Blocks, 16),
+                biomes,
+            }
+        });
+        let mut boxed = packet(0, 1);
+        let C::LevelChunkWithLight(p) = &mut *boxed else {
+            panic!("not a chunk packet");
+        };
+        p.chunk.buffer = ChunkData::from_sections(&sections);
+        let chunk = format.column(p).unwrap();
+        assert_eq!(chunk.sections[0].biomes.get(0), 64);
+        assert_eq!(chunk.sections[0].biomes.get(63), 63);
+        assert_eq!(chunk.sections[1].biomes.get(0), 0);
+        assert_eq!(chunk.sections[1].biomes.get(63), 127);
+    }
+
+    /// A recording without registry data still decodes its chunks' wire biome ids with the
+    /// game's network registry order, not with every id folded onto biome 0.
+    #[test]
+    fn a_replay_without_registry_data_maps_biomes_in_network_order() {
+        use horizon_client::biome::Biomes;
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let root =
+            std::env::temp_dir().join(format!("horizon-replay-biomes-{}", std::process::id()));
+        let _scratch = Scratch(root.clone());
+        let maps = root.join("assets/minecraft/textures/colormap");
+        let biome_dir = root.join("data/minecraft/worldgen/biome");
+        std::fs::create_dir_all(&maps).unwrap();
+        std::fs::create_dir_all(&biome_dir).unwrap();
+        std::fs::create_dir_all(root.join("worldgen")).unwrap();
+        std::fs::write(root.join("registries.json"), "{}").unwrap();
+        std::fs::write(root.join("items.json"), "{}").unwrap();
+        for name in ["grass", "foliage", "dry_foliage"] {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&[1, 2, 3])
+                .unwrap();
+            std::fs::write(maps.join(format!("{name}.png")), bytes).unwrap();
+        }
+        std::fs::write(biome_dir.join("plains.json"), "{}").unwrap();
+        // Content ids follow the built-ins in bare identifier order. The wire
+        // sorts file paths including the extension, then breaks ties by namespace.
+        std::fs::write(
+            root.join("worldgen/biomes.json"),
+            r#"{"z:a":"{}","demo:a.b":"{}","demo:a":"{}","demo:a-b":"{}"}"#,
+        )
+        .unwrap();
+        let biomes = Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
+            root,
+        ))
+        .unwrap();
+        // Vanilla 26.3 FileToIdConverter.json("worldgen/biome") and Identifier.compareTo.
+        let wire = ["demo:a-b", "demo:a.b", "demo:a", "z:a", "minecraft:plains"];
+        assert_eq!(biomes.registry_order(), wire);
+        let format = ChunkFormat::for_replay(default_biome_map(&biomes));
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|id| format.map_biome(id)),
+            [3, 4, 1, 2, 0]
+        );
     }
 
     /// Hold a frame's real decoder results until the tick submits the bundled

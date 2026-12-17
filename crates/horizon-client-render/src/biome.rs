@@ -331,7 +331,7 @@ pub fn identifier_order(a: &str, b: &str) -> std::cmp::Ordering {
     split(a).cmp(&split(b))
 }
 /// The content mods' own biomes (every id outside `minecraft`) from the content root's
-/// `worldgen/biomes.json` bundle (id to file text), in registry order; none when the root has
+/// `worldgen/biomes.json` bundle (id to file text), in identifier order; none when the root has
 /// no bundle. A file that does not parse is warned and left out.
 pub fn mod_biome_files(prepared: &std::path::Path) -> Vec<(String, Value)> {
     let Ok(bytes) = std::fs::read(prepared.join("worldgen/biomes.json")) else {
@@ -472,11 +472,15 @@ impl Biomes {
     pub fn has_packs(&self) -> bool {
         !self.packs.is_empty()
     }
-    /// The biome names in the network registry's order: `RegistryDataLoader`
-    /// sorts a registry's files by `Identifier` (path, then namespace).
+    /// The network registry sorts file identifiers before stripping the extension
+    /// (`ResourceManagerRegistryLoadTask.load`, as in LAN's `file_order`). Thus
+    /// `a-b.json` and `a.b.json` both precede `a.json`, unlike the bare ids.
     pub fn registry_order(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.list.iter().map(|b| b.name.as_str()).collect();
-        names.sort_by(|a, b| identifier_order(a, b));
+        names.sort_by_cached_key(|&name| {
+            let (namespace, path) = name.split_once(':').unwrap_or(("minecraft", name));
+            (format!("{path}.json"), namespace)
+        });
         names
     }
     pub fn id(&self, name: &str) -> u16 {
@@ -791,7 +795,7 @@ mod pack_tests {
     }
 
     #[test]
-    fn registry_order_is_path_then_namespace() {
+    fn identifier_order_is_path_then_namespace() {
         use std::cmp::Ordering::*;
         assert_eq!(identifier_order("minecraft:a", "minecraft:b"), Less);
         assert_eq!(identifier_order("z:a", "a:b"), Less);
