@@ -1,0 +1,1 @@
+horizon-client-lib save::loot_tests::pending_mod_loot_round_trip_keeps_occupied_slots lib daily child-process

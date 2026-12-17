@@ -1339,6 +1339,8 @@ fn commands_clone_and_structures() {
     ]);
 }
 
+mod mod_container_tests;
+
 #[test]
 #[ignore = "daily"]
 fn seeds_and_fill_listeners() {
@@ -1357,6 +1359,19 @@ fn seeds_and_fill_listeners() {
         (
             "container_fill_preserves_explicit_zero_damage_on_custom_durable_item",
             container_fill_preserves_explicit_zero_damage_on_custom_durable_item as fn(),
+        ),
+        (
+            "quiet_writes_mark_chunk_without_queueing_client_sync",
+            mod_container_tests::quiet_writes_mark_chunk_without_queueing_client_sync as fn(),
+        ),
+        (
+            "mod_container_set_loot_table_and_unpack",
+            mod_container_tests::mod_container_set_loot_table_and_unpack as fn(),
+        ),
+        (
+            "mod_container_guest_open_respects_spectator_lock_and_rolls_in_guest_turn",
+            mod_container_tests::mod_container_guest_open_respects_spectator_lock_and_rolls_in_guest_turn
+                as fn(),
         ),
     ]);
 }

@@ -1,0 +1,7 @@
+ids = [
+    "handle:BlockEntityRef::merge_data_quiet",
+    "handle:BlockEntityRef::replace_data_quiet",
+    "handle:BlockEntityRef::set_loot_table",
+    "handle:BlockEntityRef::unpack_loot_table",
+]
+why = "Additive: BlockEntityRef::merge_data_quiet and replace_data_quiet write block-entity data and mark the chunk dirty without queueing a client update until block_entity_sync is called; set_loot_table and unpack_loot_table let declared mod containers store and roll pending loot tables on first access."

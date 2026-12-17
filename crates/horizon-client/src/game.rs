@@ -4465,7 +4465,7 @@ impl Game<'_> {
                 return;
             }
         } else if self.open_mod_menu(key) {
-            // A mod block's container (`native_block_entity_container`).
+            horizon_client::spans::time("open_loot", || self.unpack_opened_loot(key, &name));
             self.container = Some(key);
             if self.container_opener_event(key, true) {
                 self.container_edge_sound(key, true);

@@ -476,6 +476,9 @@ impl Game<'_> {
         {
             new.state_triggered = old.state_triggered;
         }
+        if matches!(entity, BlockEntity::Mod(_)) {
+            self.take_loot_table(key, &placed, &mut entity);
+        }
         self.load_block_name(key, &entity, &placed);
         self.world.set_block_entity_metadata(key, &placed);
         self.world.block_entities.insert(key, entity);

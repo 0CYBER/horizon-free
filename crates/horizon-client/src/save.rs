@@ -1207,25 +1207,10 @@ pub fn strip_provenance(tag: &mut Tag) {
     }
 }
 
-/// Decode an entity at a known block, refusing undeclared IDs and invalid native membership.
-/// Canonical membership wins; blocks absent from the table use vanilla membership.
-pub fn decode_block_entity_for_block(
-    tag: &Tag,
-    block: &str,
-) -> Option<((i32, i32, i32), crate::containers::BlockEntity)> {
-    let decoded = decode_block_entity(tag)?;
-    // Several vanilla types share a decoded representation (for example barrel
-    // and chest). Membership belongs to the saved type, not that representation.
-    let saved_id = text(tag.get("id"))?;
-    let valid = match &decoded.1 {
-        crate::containers::BlockEntity::Mod(m) => {
-            crate::block_entity_types::valid(block, m.id()) == Some(true)
-        }
-        _ => crate::block_entity_types::valid(block, &saved_id)
-            .unwrap_or_else(|| decoded.1.fits(block)),
-    };
-    valid.then_some(decoded)
-}
+mod mod_container_loot;
+pub use mod_container_loot::{
+    decode_block_entity_for_block, mod_container_slots, randomizable_container,
+};
 
 pub fn decode_block_entity(tag: &Tag) -> Option<((i32, i32, i32), crate::containers::BlockEntity)> {
     use crate::containers::BlockEntity;
@@ -2096,7 +2081,7 @@ fn encode_root(
                     map.insert(ATTACHMENTS_KEY.into(), Tag::Compound(data));
                 }
             }
-            if matches!(e, crate::containers::BlockEntity::Chest(_))
+            if randomizable_container(e, &block)
                 && let Tag::Compound(map) = &mut saved
             {
                 map.remove(&"LootTable".into());
@@ -2370,6 +2355,7 @@ pub(crate) fn retain_entity_metadata(
     extras: &mut ChunkExtras,
     names: &mut Vec<((i32, i32, i32), Tag)>,
     be: &((i32, i32, i32), crate::containers::BlockEntity),
+    block_name: &str,
     entry: Tag,
 ) {
     let e = &entry;
@@ -2384,7 +2370,7 @@ pub(crate) fn retain_entity_metadata(
     if let Some(name) = name {
         names.push((be.0, name));
     }
-    let randomizable = matches!(be.1, crate::containers::BlockEntity::Chest(_));
+    let randomizable = randomizable_container(&be.1, block_name);
     if randomizable && let Some(pending) = PendingContainerLoot::from_tag(e) {
         extras.pending_loot.insert(be.0, pending);
     }
@@ -2446,15 +2432,21 @@ fn decode_after_sections(
             let int = |k: &str| number(e.get(k)).map(|v| v as i32);
             let decoded = if let (Some(x), Some(y), Some(z)) = (int("x"), int("y"), int("z")) {
                 let state = chunk.block(x & 15, y, z & 15);
-                registry
-                    .state(state)
-                    .and_then(|block| decode_block_entity_for_block(e, &block.name))
-                    .map(|(_, be)| (block_entity_pos((x, y, z), [chunk.x, chunk.z]), be))
+                registry.state(state).and_then(|block| {
+                    decode_block_entity_for_block(e, &block.name).map(|(_, be)| {
+                        (
+                            block_entity_pos((x, y, z), [chunk.x, chunk.z]),
+                            be,
+                            block.name.as_str(),
+                        )
+                    })
+                })
             } else {
                 None
             };
             match decoded {
-                Some(be) => {
+                Some((pos, entity, block_name)) => {
+                    let be = (pos, entity);
                     if horizon_core::provenance::in_disk_codec()
                         && text(e.get("id")).as_deref() == Some("minecraft:shulker_box")
                         && let Some(Tag::Long(raw)) =
@@ -2472,7 +2464,13 @@ fn decode_after_sections(
                             horizon_mod_runtime::attachments::Attachments::from_nbt(data.clone()),
                         ));
                     }
-                    retain_entity_metadata(&mut extras, &mut chunk.block_names, &be, entry);
+                    retain_entity_metadata(
+                        &mut extras,
+                        &mut chunk.block_names,
+                        &be,
+                        block_name,
+                        entry,
+                    );
                     chunk.block_entities.push(be);
                 }
                 None => {

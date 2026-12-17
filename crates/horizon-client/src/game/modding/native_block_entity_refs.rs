@@ -288,7 +288,10 @@ impl Game<'_> {
     }
 
     /// A loaded block entity of the server level in place, when a write may change it.
-    fn native_block_entity_write_key(&self, entity: BlockEntityRef) -> Option<(i32, i32, i32)> {
+    pub(super) fn native_block_entity_write_key(
+        &self,
+        entity: BlockEntityRef,
+    ) -> Option<(i32, i32, i32)> {
         if !self.level_in_place(entity.fields().level) {
             return None;
         }
@@ -298,7 +301,7 @@ impl Game<'_> {
     }
 
     /// The block entity's key and block name when a write may change it.
-    fn native_block_entity_write_target(
+    pub(super) fn native_block_entity_write_target(
         &self,
         entity: BlockEntityRef,
     ) -> Option<((i32, i32, i32), String)> {
@@ -492,7 +495,7 @@ impl Game<'_> {
         entity: BlockEntityRef,
         data: Compound,
     ) -> Result<bool, BlockEntityError> {
-        self.write_block_entity_data(entity, data, false)
+        self.write_block_entity_data(entity, data, false, true)
     }
 
     /// Replaces the saved payload, retaining identity and position metadata.
@@ -503,63 +506,7 @@ impl Game<'_> {
         entity: BlockEntityRef,
         data: Compound,
     ) -> Result<bool, BlockEntityError> {
-        self.write_block_entity_data(entity, data, true)
-    }
-
-    fn write_block_entity_data(
-        &mut self,
-        entity: BlockEntityRef,
-        data: Compound,
-        replace: bool,
-    ) -> Result<bool, BlockEntityError> {
-        let (key, block) = self
-            .native_block_entity_write_target(entity)
-            .ok_or(BlockEntityError::Stale)?;
-        let mut nbt = data;
-        for field in ["id", "x", "y", "z"] {
-            nbt.remove(&field.into());
-        }
-        let nbt = Tag::Compound(nbt);
-        if horizon_client::nbt_path::too_deep(&nbt, 0) {
-            return Ok(false);
-        }
-        let Some(old) = self
-            .world
-            .block_entities
-            .get(&key)
-            .and_then(|current| save_with_metadata(&self.world, key, current, &block))
-            .map(Tag::Compound)
-        else {
-            return Ok(false);
-        };
-        let base = if replace {
-            let mut metadata = Compound::new();
-            if let Tag::Compound(fields) = &old {
-                for key in ["id", "x", "y", "z"] {
-                    if let Some(value) = fields.get(&key.into()) {
-                        metadata.insert(key.into(), value.clone());
-                    }
-                }
-            }
-            Tag::Compound(metadata)
-        } else {
-            old.clone()
-        };
-        let merged = horizon_client::data_cmd::merged(&base, &nbt);
-        if merged == old {
-            return Ok(false);
-        }
-        self.journal_block_entity(key);
-        if !self.load_block_entity_data(key, &merged) {
-            return Ok(false);
-        }
-        self.block_entity_updated(key);
-        if block == horizon_client::block_entity_types::WATER_CAULDRON {
-            self.after_commit_here(super::transactions::After::Changed(key));
-        } else {
-            self.container_changed(key);
-        }
-        Ok(true)
+        self.write_block_entity_data(entity, data, true, true)
     }
 
     /// `BlockEntityRef::set_shapes`: publish the outline and collision of a block declaring
@@ -774,7 +721,7 @@ impl Game<'_> {
 
 /// The block entity as `/data get block` shows it (`saveWithFullMetadata`), with the custom
 /// name Horizon keeps beside the model.
-fn save_with_metadata(
+pub(super) fn save_with_metadata(
     world: &World,
     pos: (i32, i32, i32),
     entity: &BlockEntity,
@@ -782,7 +729,7 @@ fn save_with_metadata(
 ) -> Option<Compound> {
     let mut tag = save::block_entity_data(pos, entity, block, world.block_lock(pos));
     save::write_stored_block_entity_components(&mut tag, entity, world.block_entity_source(pos));
-    Game::write_pending_loot(world, pos, &mut tag);
+    Game::write_pending_loot(world, pos, block, &mut tag);
     let Tag::Compound(mut data) = tag else {
         return None;
     };

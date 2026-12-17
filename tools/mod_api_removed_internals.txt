@@ -308,6 +308,9 @@ horizon_client::game::commands::Game<'_>::clone_levels  #22896
 horizon_client::game::commands::Game<'_>::clone_loaded  #22896
 horizon_client::game::commands::Game<'_>::cmd_clone  #22896
 horizon_client::game::commands::Game<'_>::item_display_name  #22896
+horizon_client::game::commands::Game<'_>::take_loot_table  #22866
+horizon_client::game::commands::Game<'_>::write_pending_loot  #22866
+horizon_client::game::native_block_entity_refs::Game<'_>::write_block_entity_data  #22866
 horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
 horizon_client::game::perspective::Game<'_>::snap_player_model_pitch  kind=method  #23289
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371

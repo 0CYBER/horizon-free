@@ -298,9 +298,13 @@ fn generated_block_entity(block: &str, nbt: &Compound) -> Option<BlockEntity> {
     });
     let id = declared.or_else(|| fallback.as_ref().map(BlockEntity::id))?;
     let mut tag = nbt.clone();
+    let mod_container = declared.is_some() && crate::save::mod_container_slots(block).is_some();
     // RandomizableContainer.tryLoadLootTable: with a table the items are not read.
     if declared.is_none() && text(&tag, "LootTable").is_some() {
         tag.remove(&JavaString::from("Items"));
+    } else if mod_container {
+        tag.remove(&JavaString::from("LootTable"));
+        tag.remove(&JavaString::from("LootTableSeed"));
     }
     // The declaration owns identity; structures supply its payload, not a factory call.
     if declared.is_some() || !tag.contains_key(&JavaString::from("id")) {
@@ -334,7 +338,7 @@ pub fn promote<'a>(
                 source.insert(key.into(), Tag::Int(*v));
             }
             let be = ((x, y, z), entity);
-            crate::save::retain_entity_metadata(extras, names, &be, Tag::Compound(source));
+            crate::save::retain_entity_metadata(extras, names, &be, block, Tag::Compound(source));
             out.push(be);
         } else if let Some(id) = crate::lan::chunks::block_entity_type(block) {
             let mut nbt = nbt.clone();

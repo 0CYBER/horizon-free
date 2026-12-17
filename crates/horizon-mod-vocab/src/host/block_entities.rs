@@ -149,6 +149,56 @@ pub trait BlockEntitiesBackendMut {
         data: Compound,
     ) -> Result<bool, BlockEntityError>;
     /// Side: server.
+    /// Merges `data` into the block entity's saved data and loads it like `merge_data`,
+    /// running `BlockEntity.setChanged` (marking the chunk unsaved and notifying comparators
+    /// and hoppers) without calling `Level.sendBlockUpdated` to queue a client update.
+    /// Call `block_entity_sync` when clients should receive the update. A block entity whose
+    /// own `setChanged` sends (such as a shelf) still sends as in vanilla.
+    #[access(WorldOnly)]
+    fn block_entity_merge_data_quiet(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+    ) -> Result<bool, BlockEntityError>;
+    /// Side: server.
+    /// Replaces the saved payload like `replace_data`, running `BlockEntity.setChanged`
+    /// (marking the chunk unsaved and notifying comparators and hoppers) without calling
+    /// `Level.sendBlockUpdated` to queue a client update. Call `block_entity_sync` when
+    /// clients should receive the update. A block entity whose own `setChanged` sends
+    /// (such as a shelf) still sends as in vanilla.
+    #[access(WorldOnly)]
+    fn block_entity_replace_data_quiet(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+    ) -> Result<bool, BlockEntityError>;
+    /// Side: server.
+    /// `RandomizableContainer.setLootTable(ResourceKey<LootTable>, long)` for a mod block
+    /// entity whose block declares container slots. `table` is normalized as an identifier
+    /// (`chests/x` is `minecraft:chests/x`), and seed `0` means no explicit seed.
+    /// Returns `Ok(false)` for a block entity with no declared container slots, an invalid
+    /// table identifier, or when the container already waits with the same table and seed.
+    /// Returns `BlockEntityError::Stale` for an invalidated or unwritable handle.
+    /// Inside a transaction an abort restores the previous pending loot table.
+    #[access(WorldOnly)]
+    fn block_entity_set_loot_table(
+        &mut self,
+        entity: BlockEntityRef,
+        table: &str,
+        seed: i64,
+    ) -> Result<bool, BlockEntityError>;
+    /// Side: server.
+    /// `RandomizableContainer.unpackLootTable(null)`: if the block entity still waits with a
+    /// pending loot table, rolls and places its loot into the container's empty slots now
+    /// (with no opener player) and clears the waiting table.
+    /// Returns `Ok(true)` if a pending table was unpacked, `Ok(false)` if none was waiting,
+    /// and `BlockEntityError::Stale` for an invalidated or unwritable handle.
+    #[access(WorldOnly)]
+    fn block_entity_unpack_loot_table(
+        &mut self,
+        entity: BlockEntityRef,
+    ) -> Result<bool, BlockEntityError>;
+    /// Side: server.
     /// `BlockEntity.setChanged`: mark the chunk and notify comparators immediately, even
     /// inside a transaction and for equal contents. Aborting storage does not undo an issued
     /// notification. Returns Stale for an invalidated handle or a level not writable here.

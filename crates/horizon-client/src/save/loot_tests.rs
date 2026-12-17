@@ -36,6 +36,7 @@ pub(super) fn fixture() -> (BlockRegistry, Biomes) {
             Tag::List(vec![
                 Tag::compound([("id", string("minecraft:air"))]),
                 Tag::compound([("id", string("minecraft:chest"))]),
+                Tag::compound([("id", string("test:crate"))]),
             ]),
         ),
         (
@@ -43,11 +44,68 @@ pub(super) fn fixture() -> (BlockRegistry, Biomes) {
             Tag::compound([
                 ("minecraft:air", Tag::Int(0)),
                 ("minecraft:chest", Tag::Int(1)),
+                ("test:crate", Tag::Int(2)),
             ]),
         ),
     ]))
     .unwrap();
     (registry, biomes)
+}
+
+#[test]
+#[ignore = "daily"]
+fn pending_mod_loot_round_trip_keeps_occupied_slots() {
+    use crate::block_entity_types::{self, BlockEntityTypes};
+    use crate::containers::{BlockEntity, ModBlockEntity, ModBlockEntityFields};
+    const CHILD: &str = "HORIZON_TEST_MOD_LOOT_ROUND_TRIP";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "save::loot_tests::pending_mod_loot_round_trip_keeps_occupied_slots",
+                "--include-ignored",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    block_entity_types::install(BlockEntityTypes::new(
+        [("test:crate".into(), "test:machine".into())].into(),
+        vec!["test:machine".into()],
+    ))
+    .unwrap();
+    assert!(crate::containers::register_mod_block_menus([(
+        "test:crate".into(),
+        "minecraft:generic_9x1".into(),
+    )]));
+    let (registry, biomes) = fixture();
+    let pos = (1, 64, 2);
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.set(pos.0, pos.1, pos.2, 2);
+    let mut entity = ModBlockEntity::new("test:machine".into(), ModBlockEntityFields::default());
+    entity
+        .items
+        .push(Some(crate::items::ItemStack::new("minecraft:stick", 3)));
+    chunk
+        .block_entities
+        .push((pos, BlockEntity::Mod(Box::new(entity))));
+    let pending = PendingContainerLoot {
+        table: string("test:loot"),
+        seed: Some(Tag::Long(42)),
+    };
+    chunk.saved = Some(Arc::new(ChunkExtras {
+        pending_loot: [(pos, pending.clone())].into_iter().collect(),
+        ..Default::default()
+    }));
+    let loaded = decode(&encode(&chunk, &registry, &biomes), &registry, &biomes).unwrap();
+    assert_eq!(loaded.saved.as_ref().unwrap().pending_loot[&pos], pending);
+    let BlockEntity::Mod(entity) = &loaded.block_entities[0].1 else {
+        panic!("lost mod container");
+    };
+    assert_eq!(entity.items[0].as_ref().unwrap().count, 3);
+    assert!(!entity.nbt.contains_key(&"LootTable".into()));
 }
 
 fn reload_loot_case(
@@ -688,4 +746,23 @@ fn stored_lock_resolves_item_tags_and_decodes_subpredicates_on_command_and_reloa
             full_block_entity_data(pos, entity, "minecraft:chest", Some(source), None, None);
         assert_eq!(queried.get("components"), Some(&expected));
     }
+}
+
+#[test]
+fn randomizable_container_distinguishes_chests_and_slotless_mod_entities() {
+    use crate::containers::{BlockEntity, ModBlockEntity, ModBlockEntityFields};
+    let chest = BlockEntity::Chest(vec![None; 27]);
+    assert!(randomizable_container(&chest, "minecraft:chest"));
+
+    let slotless = BlockEntity::Mod(Box::new(ModBlockEntity::new(
+        "test:machine".to_owned(),
+        ModBlockEntityFields::default(),
+    )));
+    assert!(!randomizable_container(&slotless, "test:machine"));
+
+    let placeholder = BlockEntity::Mod(Box::new(ModBlockEntity::new(
+        String::new(),
+        ModBlockEntityFields::default(),
+    )));
+    assert!(!randomizable_container(&placeholder, "test:machine"));
 }
