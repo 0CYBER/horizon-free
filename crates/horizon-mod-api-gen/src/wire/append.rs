@@ -69,11 +69,12 @@ pub(super) fn detect(
     };
     let mut cases = Vec::new();
     for case in variants.variants {
-        let Fields::Unnamed(fields) = case.fields else {
-            return Ok(None);
+        let fields = match case.fields {
+            Fields::Unnamed(fields) => fields.unnamed,
+            Fields::Unit => Default::default(),
+            Fields::Named(_) => return Ok(None),
         };
         let payload = fields
-            .unnamed
             .iter()
             .map(|f| types.ty(element_id.module, &f.ty, &[]))
             .collect::<Result<Vec<_>, _>>()?;
@@ -83,7 +84,7 @@ pub(super) fn detect(
         });
     }
     let path = &types.defs[*e].rust;
-    let Some(equal) = equal_cases(path, &cases) else {
+    let Some(equal) = equal_cases(types, path, &cases) else {
         return Ok(None);
     };
     let type_name = types.defs[*e].rust.rsplit("::").next().unwrap().to_string();
@@ -140,10 +141,12 @@ pub(super) fn detect(
             {
                 return Ok(None);
             }
-            let Expr::Call(value) = &push.args[0] else {
-                return Ok(None);
+            // A unit variant is its path alone, and queues nothing but itself.
+            let (variant, values) = match &push.args[0] {
+                Expr::Call(value) => (&*value.func, value.args.iter().collect::<Vec<_>>()),
+                unit => (unit, Vec::new()),
             };
-            let Expr::Path(path) = &*value.func else {
+            let Expr::Path(path) = variant else {
                 return Ok(None);
             };
             let segments = path.path.segments.iter().collect::<Vec<_>>();
@@ -154,10 +157,10 @@ pub(super) fn detect(
                 return Ok(None);
             };
             let payload = &case.payload;
-            if payload.len() != value.args.len() {
+            if payload.len() != values.len() {
                 return Ok(None);
             }
-            for (argument, expected) in value.args.iter().zip(payload) {
+            for (argument, expected) in values.into_iter().zip(payload) {
                 // Owning a borrowed string preserves its value exactly; no other
                 // transformation is admitted by the append-only proof.
                 let (argument, owned_string) = match argument {
@@ -207,38 +210,62 @@ pub(super) fn detect(
 }
 
 // Compare transport identity, including NaN payloads, without serializing or allocating.
-fn equal(ty: &Ty, a: &str, b: &str) -> Option<String> {
+fn equal(types: &Types<'_>, ty: &Ty, a: &str, b: &str) -> Option<String> {
     Some(match ty {
         Ty::Prim("f32" | "f64") => format!("({a}).to_bits()==({b}).to_bits()"),
         Ty::Unit | Ty::Prim(..) | Ty::Wide(..) | Ty::Str(..) | Ty::Duration => {
             format!("({a})==({b})")
         }
-        Ty::Ref(t, _) | Ty::Boxed(t) | Ty::Shared(t) => equal(t, a, b)?,
+        Ty::Ref(t, _) | Ty::Boxed(t) | Ty::Shared(t) => equal(types, t, a, b)?,
         Ty::Option(t) => format!(
             "match ({a},{b}) {{ (Some(a),Some(b))=>{},(None,None)=>true,_=>false }}",
-            equal(t, "a", "b")?
+            equal(types, t, "a", "b")?
         ),
         Ty::Result(ok, err) => format!(
             "match ({a},{b}) {{ (Ok(a),Ok(b))=>{},(Err(a),Err(b))=>{},_=>false }}",
-            equal(ok, "a", "b")?,
-            equal(err, "a", "b")?
+            equal(types, ok, "a", "b")?,
+            equal(types, err, "a", "b")?
         ),
         Ty::List(t, List::Vec | List::Slice) | Ty::Array(t, _) => format!(
             "({a}).len()==({b}).len() && ({a}).iter().zip(({b}).iter()).all(|(a,b)|{})",
-            equal(t, "a", "b")?
+            equal(types, t, "a", "b")?
         ),
         Ty::Tuple(v) => v
             .iter()
             .enumerate()
-            .map(|(i, t)| equal(t, &format!("&({a}).{i}"), &format!("&({b}).{i}")))
+            .map(|(i, t)| equal(types, t, &format!("&({a}).{i}"), &format!("&({b}).{i}")))
             .collect::<Option<Vec<_>>>()?
             .join(" && "),
+        // `Eq` leaves no value unequal to itself (no float), so `==` is the whole value.
+        Ty::Named(def) if derives_eq(types, *def) => format!("({a})==({b})"),
         _ => return None,
     })
 }
 
+/// Whether the definition is a type of its own that derives `Eq`.
+fn derives_eq(types: &Types<'_>, def: usize) -> bool {
+    let Some((&id, _)) = types.by_item.iter().find(|(_, d)| **d == def) else {
+        return false;
+    };
+    let (Item::Struct(syn::ItemStruct { attrs, .. }) | Item::Enum(syn::ItemEnum { attrs, .. })) =
+        types.index.item(id)
+    else {
+        return false;
+    };
+    attrs.iter().any(|attr| {
+        let mut eq = false;
+        if attr.path().is_ident("derive") {
+            let _ = attr.parse_nested_meta(|meta| {
+                eq |= meta.path.is_ident("Eq");
+                Ok(())
+            });
+        }
+        eq
+    })
+}
+
 /// Prefix comparisons preserve float bit patterns, without serializing or allocating.
-fn equal_cases(path: &str, cases: &[Case]) -> Option<String> {
+fn equal_cases(types: &Types<'_>, path: &str, cases: &[Case]) -> Option<String> {
     let mut arms = Vec::new();
     for case in cases {
         let fields = &case.payload;
@@ -253,13 +280,17 @@ fn equal_cases(path: &str, cases: &[Case]) -> Option<String> {
         let equals = fields
             .iter()
             .enumerate()
-            .map(|(i, ty)| equal(ty, &format!("a{i}"), &format!("b{i}")))
+            .map(|(i, ty)| equal(types, ty, &format!("a{i}"), &format!("b{i}")))
             .collect::<Option<Vec<_>>>()?
             .join(" && ");
-        arms.push(format!(
-            "({path}::{}({left}),{path}::{}({right}))=>{equals}",
-            case.rust, case.rust
-        ));
+        arms.push(if fields.is_empty() {
+            format!("({path}::{0},{path}::{0})=>true", case.rust)
+        } else {
+            format!(
+                "({path}::{0}({left}),{path}::{0}({right}))=>{equals}",
+                case.rust
+            )
+        });
     }
     Some(format!("match (a,b) {{ {},_=>false }}", arms.join(",")))
 }

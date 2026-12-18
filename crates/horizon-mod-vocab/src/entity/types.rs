@@ -1454,6 +1454,9 @@ pub enum EffectTickChange {
     Hurt(String, f32),
     AddExhaustion(f32),
     Eat(i32, f32),
+    SetDeltaMovement([f64; 3]),
+    StopNavigation,
+    SetTarget(Option<LivingRef>),
 }
 
 impl ApplyEffectTickEvent<'_> {
@@ -1485,6 +1488,31 @@ impl ApplyEffectTickEvent<'_> {
     pub fn eat(&mut self, nutrition: i32, saturation_modifier: f32) {
         self.changes
             .push(EffectTickChange::Eat(nutrition, saturation_modifier));
+    }
+
+    /// Queue `Entity.setDeltaMovement` on a mob holder: replace its velocity
+    /// in blocks per tick, before the mob's own movement this tick. A velocity
+    /// with a `NaN` or infinite component changes nothing. A player holder
+    /// ignores it: its client moves it.
+    pub fn set_delta_movement(&mut self, velocity: [f64; 3]) {
+        self.changes
+            .push(EffectTickChange::SetDeltaMovement(velocity));
+    }
+
+    /// Queue `getNavigation().stop()` on a mob holder; a player holder
+    /// ignores it. The mob's goals still run this tick and may start a new
+    /// path.
+    pub fn stop_navigation(&mut self) {
+        self.changes.push(EffectTickChange::StopNavigation);
+    }
+
+    /// Queue `Mob.setTarget` on a mob holder; `None` clears the target. It
+    /// follows [`GoalContext::set_target`](crate::GoalContext::set_target)'s
+    /// rules: a target the mob can't take, or a mob whose brain owns its
+    /// target, changes nothing. A player holder ignores it. The mob's target
+    /// goals still run this tick and may choose a new target.
+    pub fn set_target(&mut self, target: Option<LivingRef>) {
+        self.changes.push(EffectTickChange::SetTarget(target));
     }
 }
 

@@ -756,7 +756,13 @@ fn wire_loopback_checked_append_is_atomic_and_bit_exact() {
     mod_api::testing::with_mods(Arc::from(mods), || {
         for attack in [0, 1, 2, 3] {
             APPEND_ATTACK.set(attack);
-            let mut changes = vec![EffectTickChange::Heal(f32::from_bits(0x7fc01234))];
+            // The earlier changes a guest must hand back untouched, one of each shape.
+            let mut changes = vec![
+                EffectTickChange::Heal(f32::from_bits(0x7fc01234)),
+                EffectTickChange::StopNavigation,
+                EffectTickChange::SetTarget(Some(holder)),
+            ];
+            let prefix = changes[1..].to_vec();
             let mut keep = true;
             mod_api::dispatch_apply_effect_tick(
                 &World,
@@ -774,15 +780,20 @@ fn wire_loopback_checked_append_is_atomic_and_bit_exact() {
                 },
             );
             assert!(matches!(changes[0], EffectTickChange::Heal(v) if v.to_bits() == 0x7fc01234));
+            assert_eq!(changes[1..3], prefix);
             if attack == 0 {
                 assert!(!keep);
                 assert_eq!(
-                    &changes[1..],
+                    &changes[3..],
                     &[
                         EffectTickChange::Heal(2.5),
                         EffectTickChange::Hurt("minecraft:wither".into(), 3.),
                         EffectTickChange::Eat(2, 0.25),
-                        EffectTickChange::AddExhaustion(0.5)
+                        EffectTickChange::AddExhaustion(0.5),
+                        EffectTickChange::SetDeltaMovement([0.0, -0.5, 0.25]),
+                        EffectTickChange::StopNavigation,
+                        EffectTickChange::SetTarget(None),
+                        EffectTickChange::SetTarget(Some(holder)),
                     ]
                 );
             } else {
@@ -790,7 +801,7 @@ fn wire_loopback_checked_append_is_atomic_and_bit_exact() {
                     keep,
                     "refused prefix must also refuse the public keep writeback"
                 );
-                assert_eq!(changes.len(), 1);
+                assert_eq!(changes.len(), 3);
             }
         }
         APPEND_ATTACK.set(0);

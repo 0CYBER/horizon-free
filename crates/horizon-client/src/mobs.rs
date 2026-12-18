@@ -4010,10 +4010,12 @@ pub struct MobWorld<'a> {
 }
 /// `MobEffectInstance.tickServer` for a content mod's effect: its
 /// `shouldApplyEffectTickThisTick` and `applyEffectTick`, which the game's
-/// native mods answer. False removes the effect.
+/// native mods answer. False removes the effect. `world` is the mob's tick
+/// view, which a target the effect sets resolves in; None sets none.
 pub trait ModEffectTicks {
     fn tick_mod_effect(
         &self,
+        world: Option<&MobWorld<'_>>,
         level: &mut DamageLevel<'_>,
         effect: usize,
         mob: &mut Mob,

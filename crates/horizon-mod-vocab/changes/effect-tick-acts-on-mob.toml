@@ -1,0 +1,3 @@
+ids = ["method:Hooks::apply_effect_tick", "type:EffectTickChange"]
+why = "A mod effect's tick can act on its mob (#21421): ApplyEffectTickEvent gains set_delta_movement, stop_navigation and set_target, queued and applied when the hook returns, as heal and hurt are. The queue that apply_effect_tick carries gains their three variants, so its wire layout changes."
+migrate = "Source stays compatible: rebuild wasm mods that listen to apply_effect_tick. To hold, push or redirect a mob from its effect, call the three on the event each tick instead of keeping a list in server_tick; a player holder ignores them."

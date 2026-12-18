@@ -44,6 +44,19 @@ pub(super) struct GoalCx<'a, 'w> {
     host: &'a dyn Host,
 }
 
+impl Game<'_> {
+    /// [`mod_api::GoalContext::set_target`] for a caller outside a goal: the
+    /// same target rules, events and refusals, over the mob's tick.
+    pub(in crate::game) fn set_mob_target(
+        &self,
+        m: &mut Mob,
+        w: &MobWorld<'_>,
+        target: Option<LivingRef>,
+    ) -> bool {
+        GoalCx { m, w, host: self }.set_target(target)
+    }
+}
+
 /// What a handle names in the goal view: the ticking mob itself, the player
 /// the tick sees, another mob in the snapshot, or the separately simulated
 /// dragon. The ticking mob's own id never consults the taken list — the
