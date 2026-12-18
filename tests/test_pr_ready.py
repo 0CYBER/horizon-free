@@ -541,6 +541,16 @@ class PrReadyTests(unittest.TestCase):
                        # xkbcommon found: Linux never looks for nix-shell (a NixOS host would have it).
                        "pkg-config": "#!/bin/sh\nexit 0\n",
                        "cargo": cargo, **(fakes or {})}
+            if os.name == "nt":
+                # Windows may only have python.exe, and its subprocess cannot run the shell
+                # script named cargo. Give the real warning checker Git Bash and our fake.
+                scripts["python3"] = (
+                    '#!/bin/sh\n'
+                    'test "$2" = cargo || exit 1\n'
+                    'checker=$1\n'
+                    'shift 2\n'
+                    'exec "$TEST_PYTHON" "$checker" "$TEST_BASH" "$FAKE_BIN/cargo" "$@"\n'
+                )
             for name, script in scripts.items():
                 path = os.path.join(fake_bin, name)
                 # LF on every host: text mode makes the shebang "#!/bin/sh\r" on
@@ -553,7 +563,9 @@ class PrReadyTests(unittest.TestCase):
                 # Git Bash puts /usr/bin ahead of every Windows PATH entry, so a fake
                 # named uname can only win when the shell itself puts its folder first.
                 command = 'export PATH="$(cygpath -u "$FAKE_BIN"):$PATH"\n' + command
-                env["FAKE_BIN"] = fake_bin
+                env["FAKE_BIN"] = Path(fake_bin).as_posix()
+                env["TEST_PYTHON"] = Path(sys.executable).as_posix()
+                env["TEST_BASH"] = BASH
             else:
                 env["PATH"] = fake_bin + os.pathsep + os.environ["PATH"]
             return subprocess.run([BASH, "-c", command], capture_output=True, text=True,
