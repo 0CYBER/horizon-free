@@ -925,8 +925,17 @@ impl Game<'_> {
                         spare = w.player.map(|v| std::mem::replace(&mut guests[k].1, v));
                     }
                     // A killed mob's body is removed: its effects that act on
-                    // death run (`LivingEntity.remove` with KILLED).
-                    if !kept && !m.alive() && !m.removed && !m.extra.effects.is_empty() {
+                    // death run (`LivingEntity.remove` with KILLED). A sulfur
+                    // cube whose fuse ran out is discarded the same tick
+                    // (`removed`), which vanilla still runs through
+                    // `triggerOnDeathMobEffects(KILLED)` and `dropLeash`
+                    // before the discard, so it joins the corpses with its
+                    // effects or its lead.
+                    if !kept
+                        && ((!m.alive() && !m.removed && !m.extra.effects.is_empty())
+                            || (m.extra.fuse_discarded
+                                && (!m.extra.effects.is_empty() || m.extra.leash.is_some())))
+                    {
                         corpses.push(m.clone());
                     }
                     horizon_client::mobs::take_mob_pushes(&mut events, from, &mut pushes);

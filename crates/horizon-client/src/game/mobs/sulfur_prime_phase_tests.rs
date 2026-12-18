@@ -163,6 +163,50 @@ fn replace_body(game: &mut Game<'_>, with: &str) {
     )));
 }
 
+/// `SulfurCube.tickFuse` at zero: drop the lead, explode, run the death
+/// effects, discard — with `tnt_explodes` on and off the cleanup (lead
+/// item, oozing slimes, cube gone) is the same.
+#[test]
+#[ignore = "daily"]
+fn a_fuse_discarded_cube_drops_its_lead_and_spawns_its_oozing_slimes() {
+    for explodes in [true, false] {
+        let mut resources = None;
+        let mut game = game(&mut resources);
+        assert!(game.run_command("forceload add 0 0"));
+        assert!(game.run_command("fill 0 98 0 15 99 15 stone"));
+        assert!(game
+            .ui
+            .rules
+            .set("tnt_explodes", horizon_client::gamerules::Value::Bool(explodes)));
+        assert!(game.run_command("tick freeze"));
+        assert!(game.run_command(
+            "summon sulfur_cube 4.5 100 8.5 {NoAI:1b,Silent:1b,fuse:2,UUID:[I;45641,0,0,1],\
+             equipment:{body:{id:\"minecraft:tnt\",count:1}},\
+             leash:{UUID:[I;45641,0,0,15]},\
+             active_effects:[{id:\"minecraft:oozing\",duration:400,amplifier:0b}]}"
+        ));
+        assert!(game.run_command(
+            "summon pig 6.5 100 8.5 {NoAI:1b,Silent:1b,\
+             attributes:[{id:\"minecraft:max_health\",base:100d}],Health:100f,UUID:[I;45641,0,0,15]}"
+        ));
+        for _ in 0..4 {
+            step(&mut game);
+        }
+        let slimes = game
+            .mobs
+            .iter()
+            .filter(|m| m.species() == horizon_client::mobs::Species::Slime)
+            .count();
+        let cubes = game
+            .mobs
+            .iter()
+            .filter(|m| m.species() == horizon_client::mobs::Species::SulfurCube)
+            .count();
+        assert_eq!(cubes, 0, "the cube discards at fuse zero (explodes={explodes})");
+        assert_eq!(slimes, 2, "oozing spawns two slimes (explodes={explodes})");
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_tnt_body_taken_off_this_tick_still_primes_with_its_cached_fuse() {

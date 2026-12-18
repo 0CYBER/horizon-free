@@ -106,7 +106,7 @@ SulfurCube.loadFromBucketTag	inline	crates/horizon-client/src/game/blocks/dispen
 SulfurCube.requiresCustomPersistence	port	crates/horizon-client/src/mobs/ai.rs::requires_custom_persistence	holding a block or let out of a bucket
 SulfurCube.hurtServer	port	crates/horizon-client/src/mobs/sulfur_cube.rs::accepts_damage	fire or explosion primes; a held block shrugs off blows and only knocks back
 SulfurCube.matchingArchetypes	port	crates/horizon-client/src/mobs/sulfur_cube.rs::archetype_of	one archetype per item, not a list
-SulfurCube.tickFuse	port	crates/horizon-client/src/mobs/sulfur_cube.rs::tick_fuse	gap: minor: fuse countdown and blast, but no leash drop or on-death effects at the blast
+SulfurCube.tickFuse	port	crates/horizon-client/src/mobs/sulfur_cube.rs::tick_fuse	fuse countdown and blast; at zero the lead drops and the death effects run through the corpses pass before the discard
 SulfurCube.primeWhenOnPoweredPosition	port	crates/horizon-client/src/game/mobs/sulfur_cubes.rs::Game::sulfur_cube_power_priming	lit when the best neighbour signal at the cube is not 0; no block has an own signal
 SulfurCube.customServerAiStep	port	crates/horizon-client/src/mobs/sulfur_cube.rs::ai_step	timers, buoyancy, facing, growing up and player push
 SulfurCube.collectEquipmentChanges	inline	crates/horizon-client/src/mobs/sulfur_cube.rs::ai_step	goals are disabled while a block is held; archetype effects are read on demand, not applied as modifiers
@@ -144,13 +144,13 @@ HoglinAi.initFightActivity	inline	crates/horizon-client/src/mobs/piglin.rs::regi
 HoglinAi.initRetreatActivity	port	crates/horizon-client/src/mobs/piglin.rs::register_hoglin
 HoglinAi.createIdleMovementBehaviors	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: no look-target walk or do-nothing pauses; a plain stroll only
 HoglinAi.updateActivity	port	crates/horizon-client/src/mobs/piglin.rs::update_activity	takes the first valid activity and voices the one it changed to (`hoglin_sound`: angry in a fight, retreat when avoiding or converting, else ambient); the same fn covers PiglinAi and PiglinBruteAi
-HoglinAi.onHitTarget	inline	crates/horizon-client/src/mobs/piglin.rs::hoglin_hurt_target	gap: player: no retreat when piglins outnumber hoglins; the hit only attacks
+HoglinAi.onHitTarget	inline	crates/horizon-client/src/mobs/piglin.rs::hoglin_hurt_target	the piglin-retreat branch or the attack-target broadcast to the visible adult hoglins
 HoglinAi.retreatFromNearestTarget	port	crates/horizon-client/src/mobs/piglin.rs::retreat_from_nearest	the nearest of the new target, the avoid target and the attack target retreats `who` (`BehaviorUtils.getNearestTarget`: strictly closer wins), then a hoglin sets an avoid target and a piglin also stops hunting
 HoglinAi.setAvoidTarget	port	crates/horizon-client/src/mobs/piglin.rs::set_avoid_target	forgets the attack target and the walk and avoids `who` for a 5 to 20 second retreat, sampled from the level random
 HoglinAi.isPosNearNearestRepellent	inline	crates/horizon-client/src/mobs/piglin.rs::HoglinAvoidRepellent::can_use	the 8-block repellent distance check
 HoglinAi.piglinsOutnumberHoglins	port	crates/horizon-client/src/mobs/piglin.rs::piglins_outnumber_hoglins	an adult hoglin counts itself and sees more adult piglins than hoglins (`piglins > hoglins + 1`)
 HoglinAi.maybeRetaliate	port	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: no check for hoglin attackers or the 4-block nearer-target rule; HurtByTarget alerts others
-HoglinAi.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: target has no 200-tick expiry and the breed target is not cleared
+HoglinAi.setAttackTarget	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	gap: minor: target has no 200-tick expiry; taking a target erases the breed target without touching the love timer
 HoglinAi.setAttackTargetIfCloserThanCurrent	inline	crates/horizon-client/src/mobs/piglin.rs::register_hoglin	NearestTarget keeps the closest target and skips pacified hoglins
 HoglinAi.getSoundForActivity	inline	crates/horizon-client/src/mobs/ai.rs::play_ambient	gap: player: the retreat grunt near repellents or while retreating is missing; the angry grunt while a target is set is ported
 Evoker.EvokerAttackSpellGoal.createSpellEntity	port	crates/horizon-client/src/mobs/illager.rs::fang_floor	gap: minor: the sturdy-face test is a full-collision test on the block below; the fang event comes from cast_fangs

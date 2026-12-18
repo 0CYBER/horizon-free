@@ -588,6 +588,7 @@ fn view_player(at: [f64; 3]) -> horizon_client::mobs::PlayerView {
         sprinting: false,
         riding: false,
         hero: false,
+        knockback_resistance: 0.0,
         effects: Vec::new(),
         uuid: [1, 2, 3, 4],
         allies: Default::default(),

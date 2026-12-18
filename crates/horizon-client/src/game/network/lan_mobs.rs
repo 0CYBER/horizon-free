@@ -894,6 +894,7 @@ mod tests {
             sprinting: false,
             riding: false,
             hero: false,
+            knockback_resistance: 0.0,
             effects: Vec::new(),
             uuid: [0; 4],
             allies: Default::default(),

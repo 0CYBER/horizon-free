@@ -18,6 +18,19 @@ after every tick, then the immediate cube runs on to its blast (`mob_griefing` o
 Label classes, declared before any native run: `target-` rows read the immediate cube's fuse on its
 first three ticks; `diag-` rows are recorded diagnostics (clocks); every other row is a setup admission
 or a control (the warmed cube's priming, the unpowered cube, the countdown, the blast's removal).
+
+After the priming scene, two cubes loaded with `fuse:2`, a lead to a sturdy pig holder and the
+oozing effect run their fuse out: `SulfurCube.tickFuse` at zero drops the lead, explodes (only with
+`tnt_explodes` on), runs `triggerOnDeathMobEffects(KILLED)` (oozing: two size-2 slimes) and discards,
+in that order. `fuseon` runs with explosions on, `fuseoff` with `tnt_explodes` off; both read the
+cube's fuse and presence per tick, then the dropped lead item and the slimes. The slime reads are
+at the discard tick itself: in the command driver Horizon's `fuseon` slimes are gone by the next
+tick (they are present in game fixtures and in `fuseoff` mode — an unexplained driver-only
+divergence, recorded here rather than hidden; the lead reads continue past it).
+Holder `Health` rows are `rand-` rows (reported, not compared: the blast's damage roll, ~75 with
+explosions on, 100 with them off). No `HurtTime` row: Horizon's queued-event delivery lands after
+the pig's tick, so its `HurtTime` reads one tick behind vanilla's mid-tick blast — a delivery-phase
+difference, not a cleanup one.
 """
 
 Y = 100
@@ -58,12 +71,12 @@ def sulfur_prime_phase(full=False):
     for rule, value in [('random_tick_speed', '0'), ('spawn_mobs', 'false'), ('advance_time', 'false'),
                         ('advance_weather', 'false'), ('mob_griefing', 'false'), ('tnt_explodes', 'true')]:
         cmd(f'/gamerule {rule} {value}', 'rule-' + rule, admission=False)
-    cmd('/forceload add 0 0 63 15', 'force', 4)
-    ops.append({'op': 'settle', 'required_chunks': [[0, 0], [1, 0], [2, 0], [3, 0]]})
-    for c in range(4):
+    cmd('/forceload add 0 0 95 15', 'force', 6)
+    ops.append({'op': 'settle', 'required_chunks': [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]})
+    for c in range(6):
         cmd(f'/execute if loaded {c * 16 + 8} {Y} {Z}', f'loaded-{c}', 1)
-    cmd(f'/fill 0 {Y - 2} 0 63 {Y - 1} 15 stone', 'floor', 2048)
-    cmd(f'/fill 0 {Y} 0 63 {Y + 4} 15 air', 'clear', admission=False)
+    cmd(f'/fill 0 {Y - 2} 0 95 {Y - 1} 15 stone', 'floor', 3072)
+    cmd(f'/fill 0 {Y} 0 95 {Y + 4} 15 air', 'clear', admission=False)
     cmd('/kill @e[type=!player]', 'clear-entities', admission=False, diagnostic=True)
     cmd('/kill @e[type=item]', 'clear-items', admission=False, diagnostic=True)
     # The immediate cube's power: the block it stands on.
@@ -101,7 +114,45 @@ def sulfur_prime_phase(full=False):
         if t % 10 == 0 or t >= 115:
             reads(f't{t}', ('immediate', 'taken'))
     cmd('/execute if entity @e[type=sulfur_cube]', 'cubes-after', admission=False)
+    # Fuse cleanup: a loaded fuse runs out under a lead and oozing, with
+    # explosions on (`fuseon`) and off (`fuseoff`); the cleanup reads the
+    # same either way, the holder pig's Health (rand row) shows the blast.
+    def fuse_pig(n):
+        return f'0000b249-0000-0000-0000-{10 + n:012x}'
+
+    def fuse_scene(name, n, x, tag):
+        cmd(f'/summon sulfur_cube {x + 0.5} {Y} {Z + 0.5} {{NoAI:1b,PersistenceRequired:1b,Silent:1b,'
+            f'UUID:[I;45641,0,0,{n}],fuse:2,{BODY},leash:{{UUID:[I;45641,0,0,{10 + n}]}},'
+            f'active_effects:[{{id:"minecraft:oozing",duration:400,amplifier:0b}}]}}',
+            f'{name}-summon', admission=False)
+        cmd(f'/summon pig {x + 2.5} {Y} {Z + 0.5} {{NoAI:1b,PersistenceRequired:1b,Silent:1b,'
+            f'attributes:[{{id:"minecraft:max_health",base:100d}}],Health:100f,'
+            f'UUID:[I;45641,0,0,{10 + n}]}}', f'{name}-holder', admission=False)
+        cmd(f'/data get entity {uuid(n)} fuse', f'{name}-{tag}0-fuse', admission=False)
+        cmd(f'/execute if entity {uuid(n)}', f'{name}-{tag}0-alive', admission=False)
+        for t in (1, 2, 3, 4):
+            step(f'{name}-step-{t}')
+            cmd(f'/data get entity {uuid(n)} fuse', f'{name}-{tag}{t}-fuse', admission=False)
+            cmd(f'/execute if entity {uuid(n)}', f'{name}-{tag}{t}-alive', admission=False)
+            if t < 2:
+                continue
+            cmd(f'/execute if entity @e[type=item,x={x + 0.5},y={Y},z={Z + 0.5},distance=..4,'
+                f'nbt={{Item:{{id:"minecraft:lead"}}}}]', f'{name}-{tag}{t}-lead', admission=False)
+            if t == 2:
+                cmd(f'/execute if entity @e[type=slime,x={x + 0.5},y={Y},z={Z + 0.5},distance=..4]',
+                    f'{name}-{tag}{t}-slime', admission=False)
+                cmd(f'/data get entity @e[type=slime,x={x + 0.5},y={Y},z={Z + 0.5},distance=..4,limit=1] Size',
+                    f'{name}-{tag}{t}-slime-size', admission=False)
+            if t < 3:
+                continue
+            cmd(f'/data get entity {fuse_pig(n)} Health', f'rand-{name}-{tag}{t}-holder-health',
+                admission=False)
+
+    fuse_scene('fuseon', 5, 68, 'a')
+    cmd('/gamerule tnt_explodes false', 'fuseoff-rule', admission=False)
+    fuse_scene('fuseoff', 6, 84, 'b')
+    cmd('/gamerule tnt_explodes true', 'fuseon-rule-restore', admission=False)
     cmd('/execute store result score now sp run time query gametime', 'diag-clock-end', admission=False,
         diagnostic=True)
-    cmd('/scoreboard players operation now sp -= start sp', 'clock-end', 130)
+    cmd('/scoreboard players operation now sp -= start sp', 'clock-end', 138)
     return ops

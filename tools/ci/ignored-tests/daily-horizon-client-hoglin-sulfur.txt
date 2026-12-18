@@ -1,0 +1,7 @@
+# Hoglin hurt/throw and sulfur fuse tests that read the prepared vanilla 26.3 data.
+horizon-client-lib mobs::goals::breed_continue_tests::a_hoglin_breed_goal_stops_when_its_breed_target_is_erased lib daily resources
+horizon-client-lib mobs::piglin::hoglin_hurt_target_tests::a_hit_broadcasts_the_target_to_the_adult_hoglins lib daily resources
+horizon-client-lib mobs::piglin::hoglin_hurt_target_tests::a_hit_player_burns_with_the_hoglins_fire_aspect lib daily resources
+horizon-client-lib mobs::piglin::hoglin_hurt_target_tests::a_throw_is_scaled_by_the_players_knockback_resistance lib daily resources
+horizon-client-lib mobs::piglin::hoglin_pacified_feeding_tests::a_hit_hoglin_forgets_its_breed_target_but_stays_in_love lib daily resources
+horizon-client-lib mobs::sulfur_cube::tnt_rule_tests::a_fuse_at_zero_is_marked_for_its_death_effects_and_lead lib daily resources

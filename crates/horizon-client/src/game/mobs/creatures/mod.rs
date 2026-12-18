@@ -547,14 +547,17 @@ impl Game<'_> {
         Some((uuid, id))
     }
     /// A sulfur cube's attribute map (`LivingEntity.attributes`), from its
-    /// type's defaults, before its first tick adopts the body's archetype
+    /// type's defaults and the saved bases and permanent modifiers its load
+    /// restored, before its first tick adopts the body's archetype
     /// modifiers. A map already there (commands, armor) is kept.
     fn init_sulfur_attribute_maps(&mut self) {
         for m in &mut self.mobs {
             if m.species() == horizon_client::mobs::Species::SulfurCube
                 && m.extra.armor_attributes.is_none()
+                && let Some(mut map) = self.motion.attributes.create(&m.kind.id)
             {
-                m.extra.armor_attributes = self.motion.attributes.create(&m.kind.id).map(Box::new);
+                horizon_client::mobs::sulfur_cube::seed_saved_attributes(&mut map, m);
+                m.extra.armor_attributes = Some(Box::new(map));
             }
         }
     }
@@ -623,6 +626,9 @@ impl Game<'_> {
             sprinting: p.sprinting,
             riding: self.riding.is_some(),
             hero: self.potions.effects.get("hero_of_the_village").is_some(),
+            knockback_resistance: p
+                .attribute_value("minecraft:knockback_resistance")
+                .unwrap_or(0.0),
             effects: self.potions.effects.list.iter().map(|e| e.id).collect(),
             uuid: self.acting_uuid(),
             allies: std::sync::Arc::new(self.player_allies()),
@@ -1778,7 +1784,24 @@ impl Game<'_> {
                 self.last_hurt_by_player.remove(&m.id);
             }
         }
+        let mut fuse_corpses = Vec::new();
         for mut m in corpses {
+            // `SulfurCube.tickFuse` drops the lead before the discard; a
+            // normal corpse's lead goes through `tick_leash` instead.
+            if m.extra.fuse_discarded
+                && let Some(holder) = m.extra.leash
+            {
+                let at = [m.position.x, m.position.y, m.position.z];
+                let kind = super::native_hooks::mob_kind(&m);
+                self.drop_fuse_discarded_leash(m.id, holder, at, &kind);
+            }
+            if m.extra.fuse_discarded {
+                // Vanilla explodes before `triggerOnDeathMobEffects`: the
+                // blast is queued in the pending batch below, so a fuse
+                // cube's death effects run after its delivery, not here.
+                fuse_corpses.push(m);
+                continue;
+            }
             let names: Vec<&'static str> = m
                 .extra
                 .effects
@@ -1788,7 +1811,22 @@ impl Game<'_> {
             let bounds = m.bounds();
             self.effects_on_death(&names, bounds, m.silent, Some(m.id), Some(&mut m.random));
         }
-        self.deliver_pending_mob_actions(level_id)?;
+        // The death effects run even when delivery fails after the blast
+        // itself landed (the batch is retained and retried next tick, its
+        // damage then turned away by invulnerability): the corpses are
+        // consumed either way, and losing them would lose the effects.
+        let delivery = self.deliver_pending_mob_actions(level_id);
+        for mut m in fuse_corpses {
+            let names: Vec<&'static str> = m
+                .extra
+                .effects
+                .iter()
+                .map(|e| e.id.trim_start_matches("minecraft:"))
+                .collect();
+            let bounds = m.bounds();
+            self.effects_on_death(&names, bounds, m.silent, Some(m.id), Some(&mut m.random));
+        }
+        delivery?;
         self.finish_creature_entities(&mut laps, &primable)
     }
 

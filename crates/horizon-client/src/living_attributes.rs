@@ -371,6 +371,16 @@ impl LivingAttributes {
         self.worn = None;
     }
 
+    /// The loaded `attributes` entry kept for `name`, if one was kept: its
+    /// saved base and permanent modifiers, for a map of one's own (a sulfur
+    /// cube's archetype map) to take the same values the live map would.
+    pub fn saved_entry(&self, name: &str) -> Option<&Tag> {
+        self.saved
+            .iter()
+            .flat_map(|s| s.iter())
+            .find(|entry| text(entry.get("id")).as_deref() == Some(name))
+    }
+
     /// Whether a map not built yet would hold something of `name` past the
     /// type's default: a loaded entry or a mod's transient modifier names it.
     /// A read that finds neither can take the default without building.

@@ -623,6 +623,21 @@ impl Game<'_> {
     pub(super) fn break_leash(&mut self, id: u32, drop: bool, sound: bool) {
         self.drop_leash(id, drop, sound, false, None);
     }
+    /// `SulfurCube.tickFuse`'s `dropLeash` for a cube the fuse discard
+    /// already took from the level: the corpse clone carries the place and
+    /// holder the standing lookup in `drop_leash` would read, and the lead
+    /// falls there with no break sound, as `dropLeash` plays none.
+    pub(super) fn drop_fuse_discarded_leash(
+        &mut self,
+        id: u32,
+        holder: horizon_client::mobs::leash::Holder,
+        at: [f64; 3],
+        kind: &str,
+    ) {
+        self.notify_knot_leashee_removed(Some(holder), id);
+        self.native_entity_unleash(id, kind);
+        self.drop_lead_item(at);
+    }
     /// A mob's `MobEvent::LeashBreak`: the lead drops where the event says
     /// (`Mob.startRiding` drops it before the rider is seated), else at the mob.
     pub(super) fn leash_break_event(&mut self, event: MobEvent) {

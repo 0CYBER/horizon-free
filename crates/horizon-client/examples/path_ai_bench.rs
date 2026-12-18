@@ -398,6 +398,7 @@ fn player_view() -> PlayerView {
         sprinting: false,
         riding: false,
         hero: false,
+        knockback_resistance: 0.0,
         effects: Vec::new(),
         uuid: [7, 8, 9, 10],
         allies: Default::default(),
