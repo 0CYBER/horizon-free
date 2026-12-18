@@ -30,6 +30,12 @@ horizon-telemetry = { path = "../horizon-telemetry" }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 
+# Same vendored mimalloc as the game workspace (see the root Cargo.toml): the registry
+# 0.1.49 build counts bits without POPCNT under MSVC, and `horizon-threads`' heap-owner
+# report uses the vendored `mi_thread_id` export.
+[patch.crates-io]
+libmimalloc-sys = { path = "../../third_party/libmimalloc-sys" }
+
 [profile.release]
 strip = true
 lto = "thin"

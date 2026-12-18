@@ -21,6 +21,8 @@ COPY crates/horizon-telemetry crates/horizon-telemetry
 COPY crates/horizon-telemetry-server crates/horizon-telemetry-server
 COPY crates/horizon-threads crates/horizon-threads
 COPY crates/horizon-world crates/horizon-world
+# The vendored mimalloc this workspace's Cargo.toml patches libmimalloc-sys to; without it the build has no such package.
+COPY third_party/libmimalloc-sys third_party/libmimalloc-sys
 RUN cargo build --release --locked --manifest-path crates/horizon-telemetry-server/Cargo.toml
 
 FROM debian:stable-slim

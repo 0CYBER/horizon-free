@@ -1,9 +1,11 @@
 """The builds of the telemetry server and the mod registry (their images, and the host's deploy) read only the crates they name.
 
 Each service is its own workspace with its own Cargo.lock. When one of its crates gains a path dependency on
-another crate of the repository, the image must copy that crate too, and the host must rebuild when it changes (`deploy.json` watchPatterns):
-otherwise the next deploy fails (`no matching package named ...`) while the old deployment keeps running, and nobody
-sees it (2026-11-09: both services failed after horizon-addresses and horizon-release-sign joined them).
+another crate of the repository, the image must copy that crate too, and the host must rebuild when it changes
+(`deploy.json` watchPatterns): otherwise the next deploy fails (`no matching package named ...`) while the old
+deployment keeps running, and nobody sees it (2026-11-09: both services failed after horizon-addresses and
+horizon-release-sign joined them). A vendored `[patch.crates-io]` under `third_party/` counts the same way: the
+image must copy it and the host watch it.
 
 A build script can read more than its own crate. horizon-mod-vocab's runs the mod API generator
 (horizon-mod-api-gen), which reads the game's hook sources and the crate each hook target names, so an image whose
@@ -32,6 +34,11 @@ def path_packages(lock: Path) -> set[str]:
     return {package["name"] for package in tomllib.loads(lock.read_text())["package"] if "source" not in package}
 
 
+def vendored_packages(lock: Path) -> set[str]:
+    """The path packages a lockfile gets from a vendored `[patch.crates-io]` (`third_party/<name>`), not a crate."""
+    return {name for name in path_packages(lock) if (ROOT / "third_party" / name / "Cargo.toml").is_file()}
+
+
 def generator_reads() -> tuple[set[str], bool]:
     """The crates the mod API generator reads by a path it names (`"crates/<name>/..."`), and whether it also
     reads crates it names only at run time (`root.join("crates").join(krate)`: a hook target's crate)."""
@@ -57,6 +64,8 @@ def included_files(crates: set[str]) -> set[str]:
     (`include_str!`/`include_bytes!` before the first `#[cfg(test)]`, and not from a test file) and that exist."""
     found = set()
     for name in crates:
+        if not (ROOT / "crates" / name / "src").is_dir():
+            continue
         for source in (ROOT / "crates" / name / "src").rglob("*.rs"):
             if "test" in source.name:
                 continue
@@ -101,9 +110,16 @@ class ServiceImageTests(unittest.TestCase):
             with self.subTest(service=service):
                 self.assertIn(service, needed)
                 for name in needed:
-                    self.assertTrue((ROOT / "crates" / name / "Cargo.toml").is_file(), f"{name} is not crates/{name}")
-                missing = sorted(needed_crates(service) - copied_crates(crate / "Dockerfile"))
+                    self.assertTrue(
+                        (ROOT / "crates" / name / "Cargo.toml").is_file()
+                        or (ROOT / "third_party" / name / "Cargo.toml").is_file(),
+                        f"{name} is neither crates/{name} nor third_party/{name}")
+                vendored = vendored_packages(crate / "Cargo.lock")
+                missing = sorted((needed_crates(service) - vendored) - copied_crates(crate / "Dockerfile"))
                 self.assertEqual(missing, [], f"{service}/Dockerfile must COPY these crates")
+                copied_vendored = set(re.findall(r"^COPY (third_party/\S+) \1\s*$", (crate / "Dockerfile").read_text(), re.MULTILINE))
+                missing_vendored = sorted({f"third_party/{name}" for name in vendored} - copied_vendored)
+                self.assertEqual(missing_vendored, [], f"{service}/Dockerfile must COPY these vendored patches")
 
     def test_an_image_that_runs_the_generator_copies_every_crate(self):
         # The generator also reads the crate each hook target names, known only when it runs: no list of crates is
@@ -139,8 +155,12 @@ class ServiceImageTests(unittest.TestCase):
         for service in SERVICES:
             crate = ROOT / "crates" / service
             with self.subTest(service=service):
-                missing = sorted(needed_crates(service) - watched_crates(crate / "deploy.json"))
+                vendored = vendored_packages(crate / "Cargo.lock")
+                missing = sorted((needed_crates(service) - vendored) - watched_crates(crate / "deploy.json"))
                 self.assertEqual(missing, [], f"{service}/deploy.json watchPatterns must list these crates")
+                patterns = json.loads((crate / "deploy.json").read_text())["watchPatterns"]
+                missing_vendored = sorted(f"third_party/{name}" for name in vendored if f"/third_party/{name}/**" not in patterns)
+                self.assertEqual(missing_vendored, [], f"{service}/deploy.json watchPatterns must list these vendored patches")
 
     def test_the_checks_read_real_dockerfile_lines(self):
         # A COPY of a crate is recognised, a COPY of anything else is not, and a lockfile's registry packages

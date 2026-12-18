@@ -39,6 +39,12 @@ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 
+# Same vendored mimalloc as the game workspace (see the root Cargo.toml): the registry
+# 0.1.49 build counts bits without POPCNT under MSVC, and `horizon-threads`' heap-owner
+# report uses the vendored `mi_thread_id` export.
+[patch.crates-io]
+libmimalloc-sys = { path = "../../third_party/libmimalloc-sys" }
+
 [profile.release]
 strip = true
 lto = "thin"

@@ -335,6 +335,32 @@ mod tests {
     }
 
     #[test]
+    fn required_three_ring_still_fails_every_tag() {
+        // A cycle through required references only: the sorter drops one
+        // required edge for ordering, the first-built tag then misses its
+        // required reference to the unpublished next tag and fails, and
+        // the failure cascades around the ring.
+        let resolved = TagLayers::resolve_all(
+            HashMap::from([
+                (
+                    "minecraft:a".into(),
+                    layers(json!(["minecraft:stick", "#minecraft:b"])),
+                ),
+                (
+                    "minecraft:b".into(),
+                    layers(json!(["minecraft:dirt", "#minecraft:c"])),
+                ),
+                (
+                    "minecraft:c".into(),
+                    layers(json!(["minecraft:apple", "#minecraft:a"])),
+                ),
+            ]),
+            |_| true,
+        );
+        assert!(resolved.is_empty(), "{resolved:?}");
+    }
+
+    #[test]
     fn mixed_required_optional_cycles_build_truncated_like_the_sorter() {
         // `#x` required, `#y` optional back to `#x`: `y` builds first and
         // its optional reference to the not-yet-built `x` adds nothing.

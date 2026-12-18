@@ -2,6 +2,7 @@
   "$comment": "How the host (ludothinkpad, ludovic111/LifeOS nixos/ludothinkpad/horizon.nix) deploys this service: it rebuilds when main changes a path in watchPatterns, then checks healthcheckPath.",
   "watchPatterns": [
     "/crates/**",
+    "/third_party/libmimalloc-sys/**",
     "/tools/layering/mod_vocab_state.json",
     "/Cargo.toml",
     "/.dockerignore"
