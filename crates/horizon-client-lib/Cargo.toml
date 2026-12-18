@@ -333,5 +333,9 @@ name = "path_ai_bench"
 path = "../horizon-client/examples/path_ai_bench.rs"
 
 [[example]]
+name = "memory_entity_bench"
+path = "../horizon-client/examples/memory_entity_bench.rs"
+
+[[example]]
 name = "ticket_levels_bench"
 path = "../horizon-client/examples/ticket_levels_bench.rs"
