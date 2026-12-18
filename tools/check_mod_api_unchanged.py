@@ -83,6 +83,21 @@ HOOK_FILES = {HOOK_CATALOG, "hook-notes.md", GUEST_WIRE}
 # The guest's `hook` function and its arms, one per export a mod is called through, in the generator's method order.
 GUEST_DISPATCH = "pub fn hook(id: u32,"
 GUEST_ARM = re.compile(r"^\d+ => \{.*?(?=^\d+ => \{|^_ =>)", re.MULTILINE | re.DOTALL)
+# One-arm stack isolation wraps each normal arm's body in an `invoke` function. Strip that wrapper before
+# comparing, so only real dispatch changes need an added hook or host call to explain them.
+GUEST_WRAPPED_ARM = re.compile(
+    r"^(\d+ => \{ )#\[inline\(never\)\] #\[allow\(unused_mut, unused_variables\)\] fn invoke"
+    r"\(input: &mut crate::wire::Reader<'_>, out: &mut crate::wire::Writer\) "
+    r"-> Result<\(\), crate::wire::WireError> \{ let mut host = Guest; (.*?) Ok\(\(\)\) \} invoke\(input, out\)\? \}",
+    re.MULTILINE | re.DOTALL,
+)
+GUEST_HOOK_MATCH = re.compile(r"^(pub fn hook\(id: u32,[^\n]*\{\n)match id \{", re.MULTILINE)
+def canonical_guest_wire(text):
+    """Undo one-arm stack isolation's wrapper so dispatch comparisons see only semantic changes."""
+    text, wrapped = GUEST_WRAPPED_ARM.subn(r"\1\2 }", text)
+    if wrapped:
+        text, _ = GUEST_HOOK_MATCH.subn(r"\1let mut host = Guest;\nmatch id {", text, count=1)
+    return text
 GUEST_HOOK_ARM = re.compile(
     r"\d+ => \{ let receiver = (?:"
     r"super::hooks\(\)"
@@ -159,6 +174,8 @@ def diff_files(base_dir, head_dir, base_root=None, head_root=None):
     for name in sorted(base_files & head_files):
         old = read_text(base_dir / name, [base_root] if base_root else [])
         new = read_text(head_dir / name, [head_root] if head_root else [])
+        if name == GUEST_WIRE:
+            old, new = canonical_guest_wire(old), canonical_guest_wire(new)
         if old != new:
             diffs.append((name, list(difflib.unified_diff(
                 old.splitlines(), new.splitlines(), f"base/{name}", f"head/{name}", lineterm="", n=1))))
@@ -749,8 +766,8 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
     calls, handlers, shared = set(), set(), set()
     explained_bumped = set()
     if GUEST_WIRE in changed:
-        base = read_text(base_dir / GUEST_WIRE, [base_root] if base_root else [])
-        head = read_text(head_dir / GUEST_WIRE, [head_root] if head_root else [])
+        base = canonical_guest_wire(read_text(base_dir / GUEST_WIRE, [base_root] if base_root else []))
+        head = canonical_guest_wire(read_text(head_dir / GUEST_WIRE, [head_root] if head_root else []))
         full, base_full = head, base
         head, held_calls = guest_wire_without_held_additions(head, base)
         if head is None:

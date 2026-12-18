@@ -1362,7 +1362,9 @@ pub struct MapState {
     pub tracking: bool,
     /// Whether it shows them however far away they are.
     pub unlimited: bool,
-    /// 128 by 128 map colour ids, row by row (`x + z * 128`).
+    /// 128 by 128 packed map pixels, row by row (`x + z * 128`): bits 2..7 index the
+    /// 62-entry base palette and bits 0..1 are the shade (0 to 3). Packed pixel 0 is
+    /// transparent; `BlockStates::map_color_rgba` decodes a pixel to shaded RGBA bytes.
     pub colors: Vec<u8>,
 }
 

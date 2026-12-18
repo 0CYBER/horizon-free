@@ -745,6 +745,37 @@ class CompareTests(unittest.TestCase):
             calls = [("Players::online#aa", 1091), added, ("Players::kick#bb", 1093), ("Chunk::forced#cc", 1101)]
             self.assertEqual(self.compare_call_addition(calls, records=(43, 42))[0], 1)
 
+    def test_one_arm_stack_isolation_does_not_count_as_generated_api_change(self):
+        head = ("impl mod_api::prelude::PlayersServerHost for Guest {\n"
+                "fn existing(&self) -> u32 { let r = host_import!(\"Players::existing#aa\", 1u32, w); }\n}\n"
+                "pub fn hook(id: u32, input: &mut crate::wire::Reader<'_>, out: &mut crate::wire::Writer) "
+                "-> Result<(), crate::wire::WireError> {\n")
+        base = (head + "let mut host = Guest;\nmatch id {\n"
+                "7 => { let receiver = super::hooks(); let answer = receiver.existing(&mut host); out.put_owned(answer); }\n"
+                "_ => return Err(crate::wire::WireError::Tag(id))\n}\n}\n")
+        wrapped = (head + "match id {\n"
+                   "7 => { #[inline(never)] #[allow(unused_mut, unused_variables)] fn invoke("
+                   "input: &mut crate::wire::Reader<'_>, out: &mut crate::wire::Writer) "
+                   "-> Result<(), crate::wire::WireError> { let mut host = Guest; "
+                   "let receiver = super::hooks(); let answer = receiver.existing(&mut host); "
+                   "out.put_owned(answer); Ok(()) } invoke(input, out)? }\n"
+                   "_ => return Err(crate::wire::WireError::Tag(id))\n}\n}\n")
+        self.assertEqual(self.run_compare({"wire_guest_generated.rs": base},
+                                          {"wire_guest_generated.rs": wrapped}, allow_added=True)[0], 0)
+        # Add a new host call alongside the wrapper; only the call needs --allow-added.
+        added_wrapped = wrapped.replace(
+            "impl mod_api::prelude::PlayersServerHost for Guest {\n",
+            "impl mod_api::prelude::MoreHost for Guest {\n"
+            "fn more(&self) -> u32 { let r = host_import!(\"Players::more#bb\", 2u32, w); }\n}\n"
+            "impl mod_api::prelude::PlayersServerHost for Guest {\n", 1)
+        status, text = self.run_compare({"wire_guest_generated.rs": base},
+                                        {"wire_guest_generated.rs": added_wrapped}, allow_added=True)
+        self.assertEqual(status, 0, text)
+        self.assertIn("Host calls added (accepted): Players::more#bb", text)
+        edited = added_wrapped.replace("receiver.existing(&mut host)", "receiver.existing(&mut host); other()")
+        self.assertEqual(self.run_compare({"wire_guest_generated.rs": base},
+                                          {"wire_guest_generated.rs": edited}, allow_added=True)[0], 1)
+
     def test_an_added_host_call_does_not_explain_other_edits(self):
         base_calls = self.BASE_CALLS
         head = self.forwarders([("Players::online#aa", 1091), ("Players::raw#dd", 1092), ("Players::kick#bb", 1093),

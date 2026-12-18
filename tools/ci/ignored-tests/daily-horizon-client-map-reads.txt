@@ -1,1 +1,2 @@
 horizon-client game::native_world_columns::tests::client_map_reads_retained_surfaces_and_chunk_deltas lib daily resources
+horizon-client game::native_level_refs::tests::client_host_map_reads_client_maps_and_palette lib daily resources
