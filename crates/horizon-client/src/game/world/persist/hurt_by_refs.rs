@@ -128,9 +128,7 @@ impl Game<'_> {
         for (id, uuid) in restored {
             self.last_hurt_by_player.insert(
                 id,
-                crate::game::combat::PlayerCredit(
-                    horizon_client::lan::playerdata::ints_uuid(uuid),
-                ),
+                crate::game::combat::PlayerCredit(horizon_client::lan::playerdata::ints_uuid(uuid)),
             );
         }
     }
@@ -166,6 +164,78 @@ impl Game<'_> {
             combat.remember_last_hurt_by_uuid(id, uuid);
         }
     }
+    /// `NeutralMob.addPersistentAngerSaveData` names the player a mob is angry
+    /// at by that player's UUID. `mob_to_nbt` writes `Who::Player` as the
+    /// level's single player; on a server, a mob that answers to a guest
+    /// (`mob_players`) is angry at that guest, so the save names them instead.
+    pub(in crate::game) fn put_angry_at_guest(&self, m: &Mob, tag: &mut Tag) {
+        if m.extra.angry_at != Some(Who::Player) || m.extra.angry_at_ref.is_some() {
+            return;
+        }
+        let Some(uuid) = self.lan.as_ref().and_then(|host| {
+            let conn = host.mob_players.get(&m.id)?;
+            host.hub.guest(*conn).map(|g| g.uuid)
+        }) else {
+            return;
+        };
+        if let Tag::Compound(c) = tag
+            && c.contains_key(&JavaString::from("angry_at"))
+        {
+            c.insert(
+                "angry_at".into(),
+                Tag::IntArray(horizon_client::lan::playerdata::uuid_ints(uuid).to_vec()),
+            );
+        }
+    }
+    /// A dedicated server has no player of its own, so `Who::Player` names a
+    /// guest only through `mob_players`. A mob angry at `Who::Player` with no
+    /// guest bound (a save that named the single player, or a guest who left)
+    /// is angry at a player who is not here, as vanilla is angry at a UUID
+    /// nobody online has: kept as that UUID, not handed to the nearest guest.
+    fn unbind_absent_player_anger(&mut self) {
+        if !self.options.execution_role.is_dedicated_server() {
+            return;
+        }
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        let absent: Vec<usize> = self
+            .mobs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m.extra.angry_at == Some(Who::Player)
+                    && m.extra.angry_at_ref.is_none()
+                    && !host.mob_players.contains_key(&m.id)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if absent.is_empty() {
+            return;
+        }
+        let single = horizon_client::lan::playerdata::uuid_ints(
+            horizon_protocol::crypto::offline_uuid("Player"),
+        );
+        for i in absent {
+            let m = &mut self.mobs[i];
+            m.extra.angry_at = Some(Who::Mob(0));
+            m.extra.angry_at_ref = Some(single);
+        }
+    }
+    /// A guest in this level whose UUID is `uuid`: the connection a mob's
+    /// `Who::Player` then names.
+    fn guest_by_uuid(&self, uuid: [i32; 4]) -> Option<u32> {
+        let dimension = self.dim.id();
+        self.lan
+            .as_ref()?
+            .hub
+            .guests
+            .iter()
+            .find(|g| {
+                g.placed_in(dimension) && horizon_client::lan::playerdata::uuid_ints(g.uuid) == uuid
+            })
+            .map(|g| g.conn)
+    }
     /// `NeutralMob.readPersistentAngerSaveData`: `setTarget(getLivingEntity(angry_at))`.
     /// A saved `angry_at` UUID naming an entity now in the level (a mob, or
     /// the player) becomes the anger target and, while the mob has no target
@@ -173,7 +243,8 @@ impl Game<'_> {
     /// bare UUID beside the `Who::Mob(0)` sentinel, still saved as it was
     /// read; a bee keeps its reference in its own state.
     pub(in crate::game) fn resolve_angry_at_refs(&mut self) {
-        let resolved: Vec<(usize, Who, [i32; 4])> = self
+        self.unbind_absent_player_anger();
+        let resolved: Vec<(usize, Who, [i32; 4], Option<u32>)> = self
             .mobs
             .iter()
             .enumerate()
@@ -184,10 +255,19 @@ impl Game<'_> {
                     }
                     _ => m.extra.angry_at_ref?,
                 };
-                Some((i, self.who_by_uuid(uuid)?, uuid))
+                // A guest is `Who::Player` for a mob bound to them.
+                match self.who_by_uuid(uuid) {
+                    Some(who) => Some((i, who, uuid, None)),
+                    None => Some((i, Who::Player, uuid, Some(self.guest_by_uuid(uuid)?))),
+                }
             })
             .collect();
-        for (i, who, uuid) in resolved {
+        for (i, who, uuid, guest) in resolved {
+            if let Some(conn) = guest
+                && let Some(host) = self.lan.as_mut()
+            {
+                host.mob_players.insert(self.mobs[i].id, conn);
+            }
             let (id, had_no_target) = {
                 let m = &mut self.mobs[i];
                 if m.species() == horizon_client::mobs::Species::Bee {

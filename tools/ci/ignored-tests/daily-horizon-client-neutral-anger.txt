@@ -1,2 +1,6 @@
 # A reloaded neutral mob (iron golem, bee) resumes its saved anger at a mob: the angry_at UUID resolves in the level and becomes its target.
 horizon-client game::last_hurt_by_mob_tests::a_reloaded_neutral_mob_resumes_its_anger_at_a_mob lib daily resources
+# A reloaded zombified piglin on a server stays angry at the guest who angered it: angry_at names that guest's UUID and resolves back to them.
+horizon-client game::piglins::zombified_piglin_anger_save_tests::a_reloaded_zombified_piglin_stays_angry_at_the_guest_who_angered_it lib daily resources
+# On a dedicated server, a saved anger at the single player ("Player") names nobody: the reloaded piglin leaves the nearest guest alone.
+horizon-client game::piglins::zombified_piglin_anger_save_tests::a_dedicated_server_piglin_saved_angry_at_the_single_player_spares_the_guests lib daily resources

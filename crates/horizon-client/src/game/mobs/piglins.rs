@@ -763,3 +763,7 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "tests/zombified_piglin_anger_save_tests.rs"]
+mod zombified_piglin_anger_save_tests;
