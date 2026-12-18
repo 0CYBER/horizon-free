@@ -55,6 +55,11 @@ let into = host.level.block_entity_at([1, 64, 0]).unwrap().items.as_ref().unwrap
 assert_eq!(into.count("minecraft:stone"), 3);
 ```
 
+A fake block entity also keeps saved data, empty at first: `BlockEntityRef::data`, `merge_data` and
+`replace_data` (and the quiet forms) read and write it as the game merges compounds, and an abort puts it back.
+It is also `host.level.block_entity(pos).data`. Unlike the game, the fake neither loads nor checks what you write,
+and the item slots, tanks and energy above are kept apart from it, not under `Items`, `fluids` and `energy`.
+
 Sounds and game events a hook plays in the level are kept in `host.sounds` and `host.game_events`, in order and
 outside the journal, as the game sends them at once. Fluids a test uses are resolved with
 `host.registries.resolve_fluids([...])`, and `host.registries.fluid_sounds(fluid, fill, empty)` gives one the

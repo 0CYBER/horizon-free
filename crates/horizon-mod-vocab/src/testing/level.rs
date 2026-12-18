@@ -1,6 +1,9 @@
 //! The level fake: blocks, block entities with the game's storages, and entities.
 use super::FAKE_EPOCH;
-use crate::{BlockEntityTypeKey, FluidKey, FluidStack, ItemStack, LevelRef, WorldEpoch};
+use crate::{
+    BlockEntityRef, BlockEntityTypeKey, Compound, FluidKey, FluidStack, ItemStack, LevelRef, Tag,
+    WorldEpoch,
+};
 use std::collections::{BTreeMap, HashMap};
 
 // no wire: in-process testing harness state, not a mod boundary payload.
@@ -13,6 +16,9 @@ pub struct FakeLevel {
     level: LevelRef,
     blocks: HashMap<[i32; 3], String>,
     block_entities: BTreeMap<[i32; 3], FakeBlockEntity>,
+    /// How many block entities were removed at each position, which tells a handle to one of
+    /// them from a handle to what stands there now.
+    removals: HashMap<[i32; 3], u64>,
     pub(super) entities: BTreeMap<u32, FakeEntity>,
     /// Bucket sounds and game events queued for the outermost commit
     /// ([`LevelRef::play_fluid_effects`](crate::LevelRef::play_fluid_effects)): kept with the
@@ -46,6 +52,7 @@ impl FakeLevel {
             ),
             blocks: HashMap::new(),
             block_entities: BTreeMap::new(),
+            removals: HashMap::new(),
             entities: BTreeMap::new(),
             fluid_effects: Vec::new(),
         }
@@ -68,7 +75,11 @@ impl FakeLevel {
     }
     /// Takes the block entity at `pos` away, as breaking its block does.
     pub fn remove_block_entity(&mut self, pos: [i32; 3]) -> Option<FakeBlockEntity> {
-        self.block_entities.remove(&pos)
+        let removed = self.block_entities.remove(&pos);
+        if removed.is_some() {
+            *self.removals.entry(pos).or_default() += 1;
+        }
+        removed
     }
     /// The block entity at `pos`, if one stands there.
     pub fn block_entity_at(&self, pos: [i32; 3]) -> Option<&FakeBlockEntity> {
@@ -143,6 +154,21 @@ impl FakeLevel {
             .then(|| self.block_entities.get_mut(&pos))
             .flatten()
     }
+    /// The generation of a handle to the block entity now at `pos`.
+    pub(super) fn generation(&self, pos: [i32; 3]) -> u64 {
+        self.removals.get(&pos).copied().unwrap_or(0)
+    }
+    /// The block entity `entity` names: none once it was removed, even if another stands there.
+    pub(super) fn named(&self, entity: BlockEntityRef) -> Option<&FakeBlockEntity> {
+        (entity.generation == self.generation(entity.position))
+            .then(|| self.standing(entity.level, entity.position))
+            .flatten()
+    }
+    pub(super) fn named_mut(&mut self, entity: BlockEntityRef) -> Option<&mut FakeBlockEntity> {
+        (entity.generation == self.generation(entity.position))
+            .then(|| self.standing_mut(entity.level, entity.position))
+            .flatten()
+    }
     pub(super) fn entity_at(&self, id: u32) -> Option<&FakeEntity> {
         self.entities.get(&id)
     }
@@ -161,6 +187,10 @@ pub struct FakeBlockEntity {
     pub tanks: Vec<FakeTank>,
     /// Its energy storage, if it has one.
     pub energy: Option<FakeBattery>,
+    /// Its saved data, which [`BlockEntityRef::data`](crate::BlockEntityRef::data),
+    /// `merge_data` and `replace_data` read and write. It is kept as written: `items`,
+    /// `tanks` and `energy` are apart from it, and nothing loads or checks it.
+    pub data: Compound,
 }
 
 impl FakeBlockEntity {
@@ -179,10 +209,51 @@ impl FakeBlockEntity {
         self.items = Some(FakeContainer::new(slots));
         self
     }
+    /// Writes `data` as `merge_data` does, or as `replace_data` does: `id`, `x`, `y` and `z`
+    /// are dropped, and data nested too deep or that changes nothing is not written.
+    pub(super) fn write_data(&mut self, mut data: Compound, replace: bool) -> bool {
+        for field in ["id", "x", "y", "z"] {
+            data.remove(&field.into());
+        }
+        if data.values().any(|tag| too_deep(tag, 1)) {
+            return false;
+        }
+        let mut after = if replace {
+            Compound::new()
+        } else {
+            self.data.clone()
+        };
+        merge(&mut after, &data);
+        let changed = after != self.data;
+        self.data = after;
+        changed
+    }
     /// Its mod type, none for a vanilla block entity.
     pub fn kind(&self) -> Option<&BlockEntityTypeKey> {
         self.kind.as_ref()
     }
+}
+
+/// `CompoundTag.merge`: compounds merge recursively, anything else replaces.
+fn merge(target: &mut Compound, source: &Compound) {
+    for (key, value) in source {
+        match (target.get_mut(key), value) {
+            (Some(Tag::Compound(into)), Tag::Compound(from)) => merge(into, from),
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// `NbtPathArgument.isTooDeep`: the game refuses data nested 512 levels or more.
+fn too_deep(tag: &Tag, depth: usize) -> bool {
+    depth >= 512
+        || match tag {
+            Tag::Compound(fields) => fields.values().any(|tag| too_deep(tag, depth + 1)),
+            Tag::List(list) => list.iter().any(|tag| too_deep(tag, depth + 1)),
+            _ => false,
+        }
 }
 
 // no wire: in-process testing harness state, not a mod boundary payload.

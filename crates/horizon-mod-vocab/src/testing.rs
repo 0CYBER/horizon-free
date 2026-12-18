@@ -54,9 +54,10 @@ use crate::item::transaction::{Transaction, TransactionSeal};
 use crate::runtime::Installed;
 use crate::world::ticket_controller::{ControllerInfo, TEST_CONTROLLERS};
 use crate::{
-    Backend, BackendMut, BackendMutRef, BackendRef, BlockEntityRef, BlockEntityTypeKey, BlockSide,
-    ClientHost, Commands, EntityRef, FluidStack, Host, ItemPlace, ItemStack, LevelRef, Messages,
-    Mods, PlayerRef, Players, ServerHost, TEST_MODS, Tag, Text, TicketController, WorldEpoch,
+    Backend, BackendMut, BackendMutRef, BackendRef, BlockEntityError, BlockEntityRef,
+    BlockEntityTypeKey, BlockSide, ClientHost, Commands, Compound, EntityRef, FluidStack, Host,
+    ItemPlace, ItemStack, LevelRef, Messages, Mods, PlayerRef, Players, ServerHost, TEST_MODS, Tag,
+    Text, TicketController, WorldEpoch,
 };
 
 /// The world epoch of every fake's handles.
@@ -331,7 +332,7 @@ impl crate::prelude::BlockEntitiesHost for FakeHost {
         Some(BlockEntityRef {
             level,
             position: pos,
-            generation: 0,
+            generation: self.level.generation(pos),
         })
     }
 }
@@ -517,8 +518,12 @@ impl crate::prelude::LevelsBackend for FakeHost {
 }
 impl crate::prelude::BlockEntitiesBackend for FakeHost {
     fn block_entity_kind(&self, entity: BlockEntityRef) -> Option<BlockEntityTypeKey> {
-        let standing = self.level.standing(entity.level, entity.position)?;
+        let standing = self.level.named(entity)?;
         standing.kind().cloned()
+    }
+    fn block_entity_data(&self, entity: BlockEntityRef) -> Option<Compound> {
+        let standing = self.level.named(entity)?;
+        Some(standing.data.clone())
     }
 }
 impl crate::prelude::ItemsBackend for FakeHost {
@@ -1023,9 +1028,61 @@ impl crate::prelude::LevelsBackendMut for FakeHost {
         true
     }
 }
+impl FakeHost {
+    fn write_block_entity_data(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+        replace: bool,
+    ) -> Result<bool, BlockEntityError> {
+        let standing = self
+            .level
+            .named_mut(entity)
+            .ok_or(BlockEntityError::Stale)?;
+        Ok(standing.write_data(data, replace))
+    }
+}
+/// The data writes. A quiet write is the same here: the fake has no clients to update.
+impl crate::prelude::BlockEntitiesBackendMut for FakeHost {
+    fn block_entity_merge_data(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+    ) -> Result<bool, BlockEntityError> {
+        self.write_block_entity_data(entity, data, false)
+    }
+    fn block_entity_replace_data(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+    ) -> Result<bool, BlockEntityError> {
+        self.write_block_entity_data(entity, data, true)
+    }
+    fn block_entity_merge_data_quiet(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+    ) -> Result<bool, BlockEntityError> {
+        self.write_block_entity_data(entity, data, false)
+    }
+    fn block_entity_replace_data_quiet(
+        &mut self,
+        entity: BlockEntityRef,
+        data: Compound,
+    ) -> Result<bool, BlockEntityError> {
+        self.write_block_entity_data(entity, data, true)
+    }
+}
 crate::impl_backend_mut_areas!(
     FakeHost,
-    except(entities, fluids_energy, items, levels, players)
+    except(
+        block_entities,
+        entities,
+        fluids_energy,
+        items,
+        levels,
+        players
+    )
 );
 
 impl crate::prelude::LevelsClientBackend for FakeHost {}
@@ -1075,6 +1132,9 @@ impl crate::LoopReader for TestReader {
     }
 }
 
+#[cfg(test)]
+#[path = "testing/block_entity_data_tests.rs"]
+mod block_entity_data_tests;
 #[cfg(test)]
 #[path = "testing/handle_level_tests.rs"]
 mod handle_level_tests;
