@@ -2228,10 +2228,18 @@ struct RemoteUseWorld<'g, 'a>(&'g mut Game<'a>, mod_api::InteractionAttempt);
 
 impl horizon_client::interaction_input::TargetUseWorld for RemoteUseWorld<'_, '_> {
     fn use_entity(&mut self) -> bool {
-        self.0.remote_use_entity(Hand::Main)
+        let consumed = self.0.remote_use_entity(Hand::Main);
+        if consumed {
+            self.0.suppress_legacy_block();
+        }
+        consumed
     }
     fn use_block(&mut self) -> bool {
-        self.0.remote_use_block(Hand::Main)
+        let consumed = self.0.remote_use_block(Hand::Main);
+        if consumed {
+            self.0.suppress_legacy_block();
+        }
+        consumed
     }
     fn use_item(&mut self) {
         self.0.remote_use_hands(self.1);

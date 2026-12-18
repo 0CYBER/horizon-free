@@ -1258,6 +1258,10 @@ struct Game<'a> {
     right_click_emulation: horizon_client_input::mouse::RightClickEmulation,
     left: bool,
     right: bool,
+    /// Hotbar slot whose current `key.use` hold was consumed by a block, entity, or
+    /// non-shield item interaction, suppressing the Legacy 1.8.9 sword-blocking pose
+    /// until `key.use` is released, a new press starts, the slot changes, or play ends.
+    legacy_block_suppressed: Option<usize>,
     cursor: GuiPointer,
     /// The cursor icon the window shows (`widgets::take_cursor` each frame).
     cursor_icon: horizon_client::widgets::Cursor,
@@ -11545,6 +11549,7 @@ impl<'a> Game<'a> {
             right_click_emulation: Default::default(),
             left: false,
             right: false,
+            legacy_block_suppressed: None,
             cursor: GuiPointer::default(),
             cursor_icon: horizon_client::widgets::Cursor::Arrow,
             captured: false,

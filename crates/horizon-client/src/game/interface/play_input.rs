@@ -450,6 +450,9 @@ impl Game<'_> {
         self.sync_toggle(1);
         self.left = self.toggles.is_down(2);
         self.right = self.toggles.is_down(3);
+        if !self.right {
+            self.legacy_block_suppressed = None;
+        }
     }
     /// `MouseHandler.onScroll`: the hotbar (or the spectator menu) takes the wheel only when no
     /// screen is open; a book, lectern, sign or prompt drawn over gameplay is one.
@@ -494,11 +497,15 @@ impl Game<'_> {
                 );
             }
         } else {
-            self.selected = horizon_client::mouse::ScrollWheelHandler::next_selection(
+            let next = horizon_client::mouse::ScrollWheelHandler::next_selection(
                 f64::from(wheel),
                 self.selected as i32,
                 9,
             ) as usize;
+            if next != self.selected {
+                self.selected = next;
+                self.legacy_block_suppressed = None;
+            }
         }
     }
     /// A step of the hotbar from a controller's bumper: one wheel notch, down for the next slot,
@@ -604,7 +611,12 @@ impl Game<'_> {
             ) {
                 Some(slot @ (0 | 1)) => self.sync_toggle(slot),
                 Some(2) => self.left &= self.toggles.is_down(2),
-                Some(3) => self.right &= self.toggles.is_down(3),
+                Some(3) => {
+                    self.right &= self.toggles.is_down(3);
+                    if !self.right {
+                        self.legacy_block_suppressed = None;
+                    }
+                }
                 _ => {}
             }
         }

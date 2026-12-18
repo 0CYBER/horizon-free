@@ -1,0 +1,2 @@
+# Legacy 1.8.9 sword blocking suppression on block interactions and third-person arm pose parity (#21342); needs prepared client resources.
+horizon-client game::frame_geometry::legacy_block_tests::block_interaction_suppresses_legacy_sword_blocking_until_release lib daily resources

@@ -23,6 +23,9 @@ impl Game<'_> {
         if self.hands_busy() {
             return;
         }
+        if attempt == mod_api::InteractionAttempt::Press {
+            self.legacy_block_suppressed = None;
+        }
         // InputEvent.InteractionKeyMappingTriggered for the main hand: a cancel
         // ends the whole click, the off hand gets no turn.
         if let Some(swing) = self
@@ -32,10 +35,12 @@ impl Game<'_> {
             if swing {
                 self.swing_hand(Hand::Main, SwingAnimation::DEFAULT);
             }
+            self.suppress_legacy_block();
             return;
         }
         // An item a mod claims: its use is the mod's, and the server never hears of it.
         if self.mod_use_start() {
+            self.suppress_legacy_block();
             return;
         }
         // Resolve the crosshair once. A passing entity interaction keeps

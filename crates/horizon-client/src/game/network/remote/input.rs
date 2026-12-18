@@ -58,7 +58,11 @@ impl Game<'_> {
             self.physical_hotbar_stamps
                 .iter_mut()
                 .for_each(std::collections::VecDeque::clear);
+            self.legacy_block_suppressed = None;
             return;
+        }
+        if !self.right {
+            self.legacy_block_suppressed = None;
         }
         // The remote client's handleKeybinds path (integrated and dedicated
         // servers): offer the same replaceable click input as the local hand.
