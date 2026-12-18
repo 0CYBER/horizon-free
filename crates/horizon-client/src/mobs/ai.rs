@@ -3256,7 +3256,14 @@ pub(super) fn push_entities(
         && !p.on_climbable
         && p.bounds.intersects(bounds)
     {
-        targets.push((Who::Player, p.position, p.passenger, false, false));
+        targets.push((
+            Who::Player,
+            p.position,
+            p.passenger,
+            false,
+            false,
+            p.sleeping,
+        ));
     }
     // The pusher's root vehicle, walked only for a candidate it could
     // share: most push queries meet nobody, and the walk reads the
@@ -3265,12 +3272,25 @@ pub(super) fn push_entities(
     for o in w.others_near(bounds) {
         if o.id != m.id && o.alive && o.pushable && o.bounds.intersects(bounds) {
             let root = *root.get_or_insert_with(|| root_vehicle(w, m.id, m.extra.mount));
-            let same = root_vehicle(w, o.id, o.vehicle) == root;
-            targets.push((Who::Mob(o.id), o.position, o.passenger, same, o.is_vehicle));
+            // `root_vehicle` of an unmounted mob is the mob itself.
+            let same = match o.vehicle {
+                None => o.id == root,
+                Some(_) => root_vehicle(w, o.id, o.vehicle) == root,
+            };
+            targets.push((
+                Who::Mob(o.id),
+                o.position,
+                o.passenger,
+                same,
+                o.is_vehicle,
+                o.sleeping,
+            ));
         }
     }
-    // EntitySelector.pushableBy(this): the teams' collision rules.
-    if !targets.is_empty() {
+    // EntitySelector.pushableBy(this): the teams' collision rules. With no
+    // team on either side every target passes (`pushable_by(None, None, ..)`),
+    // so the retain -- a hash lookup per target -- is skipped whole.
+    if !targets.is_empty() && (w.teams.player.is_some() || !w.teams.mobs.is_empty()) {
         let own = w.teams.of(Who::Mob(m.id));
         targets.retain(|(who, ..)| crate::scoreboard::pushable_by(own, w.teams.of(*who), true));
     }
@@ -3287,19 +3307,20 @@ pub(super) fn push_entities(
     }
     // The server's collision cap, after the cramming check above, which counts every entity.
     let mut cap = Cap::new(m, w);
-    for &(who, at, _, same, vehicle) in &targets {
+    let species = m.species();
+    for &(who, at, _, same, vehicle, sleeping) in &targets {
         match cap.check(who, w) {
             Verdict::Push => {}
             Verdict::Skip => continue,
             Verdict::Stop => break,
         }
         // Warden.doPush: touching it angers it, then the push itself.
-        if m.species() == Species::Warden {
+        if species == Species::Warden {
             super::warden::do_push(m, w, who, events);
         }
         // IronGolem.doPush: a monster that is not a creeper becomes its target
         // one time in 20, and the draw is made for those alone, then the push.
-        if m.species() == Species::IronGolem
+        if species == Species::IronGolem
             && let Who::Mob(id) = who
             && w.seen(id).is_some_and(super::golem::golem_prey)
             && m.random.next_int_bound(20).unwrap_or(1) == 0
@@ -3307,9 +3328,12 @@ pub(super) fn push_entities(
             m.set_ai_target(w, Some(who));
         }
         // doPush calls the other living entity's push; sleeping vetoes both impulses.
+        // A mob's flag is the snapshot's, read when the target was taken; the
+        // player's is read here, as before: a cramming hurt above may have
+        // switched the selected player since the targets were taken.
         let sleeping = match who {
             Who::Player => w.selected_player().is_some_and(|p| p.sleeping),
-            Who::Mob(id) => w.seen(id).is_some_and(|o| o.sleeping),
+            Who::Mob(_) => sleeping,
         };
         if sleeping {
             continue;
