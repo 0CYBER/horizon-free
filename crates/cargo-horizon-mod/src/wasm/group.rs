@@ -316,6 +316,19 @@ fn inherit_dependencies(
     Ok(())
 }
 
+fn relocate_member_paths(
+    table: &mut dyn toml_edit::TableLike,
+    root: &Path,
+    staged: &BTreeMap<PathBuf, PathBuf>,
+    mod_paths: &BTreeMap<String, PathBuf>,
+) -> Result<(), String> {
+    // Resolve source paths first. A staged mod path can name a later member
+    // whose directory does not exist yet on a clean build.
+    paths(table, root, staged)?;
+    mod_dependencies(table, mod_paths);
+    Ok(())
+}
+
 // Registry and git mod dependencies must point at the same staged units as path mods.
 fn mod_dependencies(
     table: &mut dyn toml_edit::TableLike,
@@ -617,9 +630,8 @@ pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
                 }
             }
         }
-        mod_dependencies(cargo.as_table_mut(), &mod_paths);
         cargo.remove("workspace");
-        paths(cargo.as_table_mut(), &member.root, &staged)?;
+        relocate_member_paths(cargo.as_table_mut(), &member.root, &staged, &mod_paths)?;
         if cargo.get("lib").and_then(|l| l.get("path")).is_some() {
             cargo["lib"]["path"] = toml_edit::value(member.lib.to_string_lossy().as_ref());
         }
@@ -1269,7 +1281,13 @@ ordinary = { path = "ordinary", default-features = false }
         let mut manifest: toml_edit::DocumentMut = source.parse().unwrap();
         let relocated = root.join("staged/library");
         let staged = BTreeMap::from([(dunce::canonicalize(&library).unwrap(), relocated.clone())]);
-        paths(manifest.as_table_mut(), &root, &staged).unwrap();
+        // The consumer is first in a clean build. Its library has not been staged yet.
+        assert!(!relocated.exists());
+        let mod_paths = BTreeMap::from([
+            ("registry_mod".into(), relocated.clone()),
+            ("git_mod".into(), relocated.clone()),
+        ]);
+        relocate_member_paths(manifest.as_table_mut(), &root, &staged, &mod_paths).unwrap();
         let dependency = &manifest["dependencies"]["renamed"];
         assert_eq!(dependency["path"].as_str(), relocated.to_str());
         assert_eq!(dependency["package"].as_str(), Some("library-package"));
@@ -1287,13 +1305,6 @@ ordinary = { path = "ordinary", default-features = false }
             &manifest["target"]["cfg(target_arch = \"wasm32\")"]["build-dependencies"]["ordinary"];
         assert_eq!(ordinary["path"].as_str(), root.join("ordinary").to_str());
         assert_eq!(ordinary["default-features"].as_bool(), Some(false));
-        mod_dependencies(
-            manifest.as_table_mut(),
-            &BTreeMap::from([
-                ("registry_mod".into(), relocated.clone()),
-                ("git_mod".into(), relocated.clone()),
-            ]),
-        );
         assert_eq!(
             manifest["dependencies"]["registry_mod"]["path"].as_str(),
             relocated.to_str()
@@ -1303,6 +1314,7 @@ ordinary = { path = "ordinary", default-features = false }
             Some("^1.2")
         );
         let git = &manifest["dependencies"]["git_mod"];
+        assert_eq!(git["path"].as_str(), relocated.to_str());
         assert!(git.get("git").is_none());
         assert!(git.get("rev").is_none());
         assert_eq!(git["package"].as_str(), Some("another-library"));
