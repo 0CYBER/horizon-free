@@ -308,17 +308,24 @@ pub fn known_blocks_only(blocks: PalettedContainer) -> PalettedContainer {
     let limit = BLOCK_STATES.load(Ordering::Acquire);
     let max_valid = u64::from(limit).min(1u64 << ours.global_bits.min(32));
     let unknown = |id: u32| u64::from(id) >= max_valid;
-    let any_unknown = if blocks.is_global() {
-        blocks.has(unknown)
-    } else {
-        blocks.maybe_has(unknown)
-    };
-    if !any_unknown && blocks.strategy().global_bits == ours.global_bits {
-        return blocks;
-    }
     if blocks.bits() == 0 {
         let v = blocks.get(0);
+        if !unknown(v) && blocks.strategy().global_bits == ours.global_bits {
+            return blocks;
+        }
         return PalettedContainer::new(ours, if unknown(v) { 0 } else { v });
+    }
+    // A container at another width is rebuilt below whatever it holds, so
+    // scanning it for unknown ids first would only be thrown away.
+    if blocks.strategy().global_bits == ours.global_bits {
+        let any_unknown = if blocks.is_global() {
+            global_any_at_least(&blocks, max_valid)
+        } else {
+            blocks.maybe_has(unknown)
+        };
+        if !any_unknown {
+            return blocks;
+        }
     }
     let mut values = [0u32; 4096];
     blocks.unpack(&mut values);
@@ -328,6 +335,47 @@ pub fn known_blocks_only(blocks: PalettedContainer) -> PalettedContainer {
         }
     }
     PalettedContainer::from_values(ours, &values)
+}
+
+/// Whether any entry of a global-palette container is `limit` or more, one
+/// word at a time: adding `2^bits - limit` to every field carries out of a
+/// field exactly when the field reaches `limit`, as the check in
+/// `PalettedContainer::from_wire` tests a list palette. Padding fields past
+/// the last entry are not read.
+fn global_any_at_least(blocks: &PalettedContainer, limit: u64) -> bool {
+    let bits = usize::from(blocks.bits());
+    let entries = blocks.strategy().entries();
+    if entries == 0 || bits == 0 {
+        return false;
+    }
+    if limit == 0 {
+        return true;
+    }
+    if limit >= (1u64 << bits) {
+        return false;
+    }
+    let (_, _, words) = blocks.to_wire();
+    let per = 64 / bits;
+    let ones = (0..per).fold(0u64, |a, f| a | 1 << (f * bits));
+    let bias = ones.wrapping_mul((1u64 << bits) - limit);
+    let top = ones << (bits - 1);
+    let carry_out = |word: u64, add: u64| {
+        let sum = word.wrapping_add(add);
+        (word & add) | ((word | add) & !sum)
+    };
+    let full = entries / per;
+    if words[..full.min(words.len())]
+        .iter()
+        .any(|&w| carry_out(w, bias) & top != 0)
+    {
+        return true;
+    }
+    let rest = entries - full * per;
+    rest > 0
+        && words.get(full).is_some_and(|&word| {
+            let used = (1u64 << (rest * bits)) - 1;
+            carry_out(word, bias & used) & top & used != 0
+        })
 }
 
 /// Frees `columns` (`count` of them) on a short-lived thread of its own
@@ -1665,6 +1713,82 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn the_global_unknown_scan_matches_reading_every_entry() {
+        let mut state = 0x853c_49e6_748f_ea9bu64;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state >> 11
+        };
+        for bits in [13u8, 15, 16, 17, 20] {
+            let strategy = Strategy::blocks(bits);
+            let words: Vec<u64> = (0..horizon_core::paletted::storage_len(bits, 4096))
+                .map(|_| next())
+                .collect();
+            let container =
+                PalettedContainer::from_wire(strategy, bits, Vec::new(), words).unwrap();
+            for limit in [0u64, 1, 1000, 35_723, 65_536, u64::from(u32::MAX)] {
+                let want = container.has(|id| u64::from(id) >= limit);
+                assert_eq!(
+                    global_any_at_least(&container, limit),
+                    want,
+                    "bits {bits} limit {limit}"
+                );
+            }
+        }
+    }
+    #[test]
+    fn the_global_unknown_scan_reaches_the_last_entry() {
+        // Every entry known (1), with `bad_at` entries at `limit` and the
+        // padding fields of the last word at the width's maximum: only the
+        // entries may trip the scan, and the very last entry must be reached
+        // (at 16 bits it ends a full word, at 17/20 it is the tail field).
+        let set_field = |words: &mut [u64], bits: u8, i: usize, v: u64| {
+            let per = 64 / usize::from(bits);
+            let shift = (i % per) * usize::from(bits);
+            let mask = ((1u64 << bits) - 1) << shift;
+            words[i / per] = (words[i / per] & !mask) | ((v << shift) & mask);
+        };
+        for bits in [16u8, 17, 20] {
+            let limit = if bits == 16 { 60_000u64 } else { 100_000 };
+            let per = 64 / usize::from(bits);
+            let total_fields = horizon_core::paletted::storage_len(bits, 4096) * per;
+            for bad_at in [0usize, 4094, 4095] {
+                let mut words = vec![0u64; horizon_core::paletted::storage_len(bits, 4096)];
+                for i in 0..4096 {
+                    set_field(&mut words, bits, i, 1);
+                }
+                for i in 4096..total_fields {
+                    set_field(&mut words, bits, i, (1u64 << bits) - 1);
+                }
+                set_field(&mut words, bits, bad_at, limit);
+                let container =
+                    PalettedContainer::from_wire(Strategy::blocks(bits), bits, Vec::new(), words)
+                        .unwrap();
+                assert!(
+                    global_any_at_least(&container, limit),
+                    "bits {bits} bad entry {bad_at}"
+                );
+            }
+            // No bad entry: the padding alone must not trip the scan.
+            let mut words = vec![0u64; horizon_core::paletted::storage_len(bits, 4096)];
+            for i in 0..4096 {
+                set_field(&mut words, bits, i, 1);
+            }
+            for i in 4096..total_fields {
+                set_field(&mut words, bits, i, (1u64 << bits) - 1);
+            }
+            let container =
+                PalettedContainer::from_wire(Strategy::blocks(bits), bits, Vec::new(), words)
+                    .unwrap();
+            assert!(
+                !global_any_at_least(&container, limit),
+                "bits {bits} padding only"
+            );
+        }
+    }
     #[test]
     fn extreme_y_queries_are_air_and_writes_leave_the_column_unchanged() {
         for layout in [ColumnLayout::VANILLA, ColumnLayout::new(0, 256).unwrap()] {
