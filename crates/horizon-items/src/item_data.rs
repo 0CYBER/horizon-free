@@ -389,11 +389,49 @@ struct ConsumableComponent {
     raw: Tag,
     value: crate::items::ItemConsumable,
 }
+/// A saved consumable or death-protection component as JSON for
+/// `parse_consumable`/`parse_death_effects`. A saved mob-effect amplifier
+/// is the codec's unsigned byte, which `tag_to_json` would turn into a
+/// JSON boolean and lose its magnitude, so applied effects' amplifiers
+/// are rewritten to ints first; numeric flags keep the boolean path.
+fn consume_effects_json(raw: &Tag) -> serde_json::Value {
+    fn amplifier_as_int(effect: &mut Tag) {
+        let Tag::Compound(map) = effect else {
+            return;
+        };
+        if let Some(Tag::Byte(amp)) = map.get(&JavaString::from("amplifier")).cloned() {
+            map.insert(
+                JavaString::from("amplifier"),
+                Tag::Int(i32::from(amp as u8)),
+            );
+        }
+        if let Some(hidden) = map.get_mut(&JavaString::from("hidden_effect")) {
+            amplifier_as_int(hidden);
+        }
+    }
+    let mut raw = raw.clone();
+    if let Tag::Compound(map) = &mut raw {
+        for field in ["on_consume_effects", "death_effects"] {
+            if let Some(Tag::List(effects)) = map.get_mut(&JavaString::from(field)) {
+                for effect in effects.iter_mut() {
+                    let applied = matches!(effect, Tag::Compound(entries)
+                        if consume_effect_kind(entries).as_deref() == Some("minecraft:apply_effects"));
+                    if applied
+                        && let Tag::Compound(entries) = effect
+                        && let Some(Tag::List(instances)) =
+                            entries.get_mut(&JavaString::from("effects"))
+                    {
+                        instances.iter_mut().for_each(amplifier_as_int);
+                    }
+                }
+            }
+        }
+    }
+    horizon_client_core::scoreboard::tag_to_json(&raw)
+}
 impl ConsumableComponent {
     fn new(raw: Tag) -> Option<Arc<Self>> {
-        let mut value =
-            crate::items::parse_consumable(&horizon_client_core::scoreboard::tag_to_json(&raw))
-                .ok()?;
+        let mut value = crate::items::parse_consumable(&consume_effects_json(&raw)).ok()?;
         value.seconds = raw
             .get("consume_seconds")
             .and_then(crate::properties::component_float)
@@ -606,9 +644,7 @@ impl StackData {
     pub fn set_other(&mut self, id: &str, value: Option<Tag>) {
         if id == "minecraft:death_protection" {
             let replacement = match value.as_ref() {
-                Some(raw) => match crate::items::parse_death_effects(
-                    &horizon_client_core::scoreboard::tag_to_json(raw),
-                ) {
+                Some(raw) => match crate::items::parse_death_effects(&consume_effects_json(raw)) {
                     Ok(effects) => Some(Arc::new(effects)),
                     Err(_) => return,
                 },
@@ -1163,11 +1199,7 @@ impl ItemStack {
             Some(Tag::Float(bits)) => f32::from_bits(*bits),
             Some(Tag::Double(bits)) => f64::from_bits(*bits) as f32,
             Some(t) if int(t).is_some() => int(t).unwrap_or(1) as f32,
-            _ => match &*self.item {
-                "minecraft:tipped_arrow" => 0.125,
-                "minecraft:lingering_potion" => 0.25,
-                _ => 1.0,
-            },
+            _ => vanilla_potion_duration_scale(&self.item),
         }
     }
     pub fn with_potion(mut self, potion: &str) -> Self {
@@ -1575,13 +1607,20 @@ fn explosion_from(e: &Tag) -> crate::firework::FireworkExplosion {
             .unwrap_or(false),
     }
 }
-/// An `ItemStackTemplate`: `{id, count?, components?}`.
-fn template_tag(stack: &ItemStack, disk: bool) -> Tag {
+/// An `ItemStackTemplate`: `{id, count?, components?}`. A live read keeps
+/// the nested stack's spellings at every depth; only a saved read puts
+/// them through the saved encoder's codec canonicalization.
+fn template_tag(stack: &ItemStack, disk: bool, live: bool) -> Tag {
     let mut entries = vec![("id", Tag::String((&*stack.item).into()))];
     if stack.count != 1 {
         entries.push(("count", Tag::Int(stack.count as i32)));
     }
-    if let Some(components) = encode_saved_components(stack, disk) {
+    let components = if live {
+        components_tag_inner(stack.damage, stack.data(), true, disk, true)
+    } else {
+        encode_saved_components(stack, disk)
+    };
+    if let Some(components) = components {
         entries.push(("components", components));
     }
     crate::item_nbt::encode_stack_id(&mut entries, stack.stack_id, disk);
@@ -1840,6 +1879,563 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
     }
     value
 }
+
+/// A component value as its persistent codec writes it: numbers take the
+/// codec's tag type (a `Codec.FLOAT` field is a float tag however it was
+/// spelled, a `Codec.BOOL` a byte), fields equal to the codec's default are
+/// omitted, and a holder set of one is the bare reference, not a list.
+/// Anything the codec would not read as a number or boolean is left alone:
+/// this only normalizes values a stack already carries, never validates.
+fn canon_num_f64(tag: &Tag) -> Option<f64> {
+    Some(match tag {
+        Tag::Byte(v) => f64::from(*v),
+        Tag::Short(v) => f64::from(*v),
+        Tag::Int(v) => f64::from(*v),
+        Tag::Long(v) => *v as f64,
+        Tag::Float(v) => f64::from(f32::from_bits(*v)),
+        Tag::Double(v) => f64::from_bits(*v),
+        _ => return None,
+    })
+}
+fn canon_num_i64(tag: &Tag) -> Option<i64> {
+    Some(match tag {
+        Tag::Byte(v) => i64::from(*v),
+        Tag::Short(v) => i64::from(*v),
+        Tag::Int(v) => i64::from(*v),
+        Tag::Long(v) => *v,
+        Tag::Float(v) => f32::from_bits(*v) as i64,
+        Tag::Double(v) => f64::from_bits(*v) as i64,
+        _ => return None,
+    })
+}
+fn float_field(map: &mut horizon_core::nbt::Compound, name: &str, default: Option<f32>) {
+    let Some(value) = map.get(&JavaString::from(name)).cloned() else {
+        return;
+    };
+    let Some(f) = crate::properties::component_float(&value) else {
+        return;
+    };
+    if default.is_some_and(|d| f.to_bits() == d.to_bits()) {
+        map.remove(&JavaString::from(name));
+    } else {
+        map.insert(JavaString::from(name), Tag::Float(f.to_bits()));
+    }
+}
+fn int_field(map: &mut horizon_core::nbt::Compound, name: &str, default: Option<i64>) {
+    let Some(value) = map.get(&JavaString::from(name)).cloned() else {
+        return;
+    };
+    let Some(v) = crate::properties::component_int(&value) else {
+        return;
+    };
+    if default.is_some_and(|d| i64::from(v) == d) {
+        map.remove(&JavaString::from(name));
+    } else {
+        map.insert(JavaString::from(name), Tag::Int(v));
+    }
+}
+fn long_field(map: &mut horizon_core::nbt::Compound, name: &str, default: Option<i64>) {
+    let Some(value) = map.get(&JavaString::from(name)).cloned() else {
+        return;
+    };
+    let Some(v) = canon_num_i64(&value) else {
+        return;
+    };
+    if default.is_some_and(|d| v == d) {
+        map.remove(&JavaString::from(name));
+    } else {
+        map.insert(JavaString::from(name), Tag::Long(v));
+    }
+}
+fn bool_field(map: &mut horizon_core::nbt::Compound, name: &str, default: Option<bool>) {
+    let Some(value) = map.get(&JavaString::from(name)).cloned() else {
+        return;
+    };
+    let Some(b) = component_bool(&value) else {
+        return;
+    };
+    if default == Some(b) {
+        map.remove(&JavaString::from(name));
+    } else {
+        map.insert(JavaString::from(name), Tag::Byte(i8::from(b)));
+    }
+}
+/// A sound field equal to the codec's default holder saves nothing; any
+/// other sound reference saves namespaced, as `Identifier.CODEC` writes it.
+fn sound_field(map: &mut horizon_core::nbt::Compound, name: &str, default_id: &str) {
+    let Some(Tag::String(id)) = map.get(&JavaString::from(name)).cloned() else {
+        return;
+    };
+    let named = horizon_world::datafix::dynamic::namespaced(&id.to_string_lossy());
+    if named == default_id {
+        map.remove(&JavaString::from(name));
+    } else {
+        map.insert(JavaString::from(name), Tag::String(named.as_str().into()));
+    }
+}
+/// `HolderSetCodec`: a tag reference or a single reference is the bare
+/// string; several references are the list.
+fn canon_holder_set(value: &Tag) -> Tag {
+    match value {
+        Tag::List(items) if items.len() == 1 => canon_holder_set(&items[0]),
+        Tag::String(id) => {
+            let text = id.to_string_lossy();
+            // A tag reference namespaces the id after the '#', as
+            // `TagKey.hashedCodec` writes it ("#planks" saves as
+            // "#minecraft:planks").
+            let (prefix, rest) = match text.strip_prefix('#') {
+                Some(rest) => ("#", rest),
+                None => ("", text.as_str()),
+            };
+            let named = horizon_world::datafix::dynamic::namespaced(rest);
+            Tag::String(format!("{prefix}{named}").as_str().into())
+        }
+        Tag::List(items) => Tag::List(items.iter().map(canon_holder_set).collect()),
+        _ => value.clone(),
+    }
+}
+fn holder_field(map: &mut horizon_core::nbt::Compound, name: &str) {
+    let Some(value) = map.get(&JavaString::from(name)).cloned() else {
+        return;
+    };
+    map.insert(JavaString::from(name), canon_holder_set(&value));
+}
+fn name_field(map: &mut horizon_core::nbt::Compound, name: &str) {
+    if let Some(Tag::String(id)) = map.get_mut(&JavaString::from(name)) {
+        let named = horizon_world::datafix::dynamic::namespaced(&id.to_string_lossy());
+        *id = named.as_str().into();
+    }
+}
+/// `MobEffectInstance.Details`: amplifier is an unsigned byte defaulting to
+/// 0, duration an int defaulting to 0, ambient false, show_particles true;
+/// show_icon always saves (it follows show_particles when unset).
+fn canon_mob_effect(value: &Tag) -> Tag {
+    let Tag::Compound(map) = value else {
+        return value.clone();
+    };
+    let mut map = map.clone();
+    name_field(&mut map, "id");
+    if let Some(v) = map
+        .get(&JavaString::from("amplifier"))
+        .cloned()
+        .and_then(|amp| crate::properties::component_int(&amp))
+        .filter(|v| (0..=255).contains(v))
+    {
+        if v == 0 {
+            map.remove(&JavaString::from("amplifier"));
+        } else {
+            map.insert(JavaString::from("amplifier"), Tag::Byte((v as u8) as i8));
+        }
+    }
+    int_field(&mut map, "duration", Some(0));
+    bool_field(&mut map, "ambient", Some(false));
+    bool_field(&mut map, "show_particles", Some(true));
+    let shown = map
+        .get(&JavaString::from("show_icon"))
+        .and_then(component_bool)
+        .or_else(|| {
+            map.get(&JavaString::from("show_particles"))
+                .and_then(component_bool)
+        })
+        .unwrap_or(true);
+    map.insert(JavaString::from("show_icon"), Tag::Byte(i8::from(shown)));
+    if let Some(hidden) = map.get(&JavaString::from("hidden_effect")).cloned() {
+        let hidden = canon_mob_effect(&hidden);
+        map.insert(JavaString::from("hidden_effect"), hidden);
+    }
+    Tag::Compound(map)
+}
+/// A consume effect's kind as `parse_consume_effect` resolves it: a bare
+/// name or an empty namespace is `minecraft:`'s own.
+fn consume_effect_kind(map: &horizon_core::nbt::Compound) -> Option<String> {
+    let kind = map.get(&JavaString::from("type"))?;
+    let Tag::String(kind) = kind else {
+        return None;
+    };
+    let kind = kind.to_string_lossy();
+    Some(match kind.split_once(':') {
+        Some(("", path)) => format!("minecraft:{path}"),
+        Some(_) => kind,
+        None => format!("minecraft:{kind}"),
+    })
+}
+/// A `ConsumeEffect`: dispatch on its kind before touching fields. Applied
+/// effects are mob effect instances with a probability defaulting to 1;
+/// removed ones are a holder set of effect ids. Every other kind, vanilla
+/// or a mod's own, is an opaque payload and saves unchanged.
+fn canon_consume_effect(value: &Tag) -> Tag {
+    let Tag::Compound(map) = value else {
+        return value.clone();
+    };
+    let mut map = map.clone();
+    match consume_effect_kind(&map).as_deref() {
+        Some("minecraft:apply_effects") => {
+            if let Some(Tag::List(items)) = map.get(&JavaString::from("effects")).cloned() {
+                let effects = Tag::List(
+                    items
+                        .iter()
+                        .map(|effect| {
+                            if matches!(effect, Tag::Compound(_)) {
+                                canon_mob_effect(effect)
+                            } else {
+                                effect.clone()
+                            }
+                        })
+                        .collect(),
+                );
+                map.insert(JavaString::from("effects"), effects);
+            }
+            float_field(&mut map, "probability", Some(1.0));
+        }
+        Some("minecraft:remove_effects") => {
+            if let Some(effects) = map.get(&JavaString::from("effects")).cloned() {
+                let effects = canon_holder_set(&effects);
+                map.insert(JavaString::from("effects"), effects);
+            }
+        }
+        Some("minecraft:play_sound") => {
+            name_field(&mut map, "sound");
+        }
+        _ => {}
+    }
+    Tag::Compound(map)
+}
+fn canon_consume_effects(map: &mut horizon_core::nbt::Compound, name: &str) {
+    if let Some(Tag::List(effects)) = map.get_mut(&JavaString::from(name)) {
+        for effect in effects.iter_mut() {
+            *effect = canon_consume_effect(effect);
+        }
+    }
+}
+/// An `ItemStackTemplate`: a count of one is the default and saves nothing,
+/// and its components save as a patch does.
+fn canon_template(value: &Tag) -> Tag {
+    let Tag::Compound(map) = value else {
+        return value.clone();
+    };
+    let mut map = map.clone();
+    if let Some(count) = map.get(&JavaString::from("count")).cloned()
+        && crate::properties::component_int(&count) == Some(1)
+    {
+        map.remove(&JavaString::from("count"));
+    }
+    name_field(&mut map, "id");
+    if let Some(Tag::Compound(components)) = map.get(&JavaString::from("components")).cloned() {
+        // `ItemStackTemplate`'s components default to the empty patch,
+        // which saves nothing.
+        match canonical_saved_components(components) {
+            Tag::Compound(patch) if patch.is_empty() => {
+                map.remove(&JavaString::from("components"));
+            }
+            saved => {
+                map.insert(JavaString::from("components"), saved);
+            }
+        }
+    }
+    Tag::Compound(map)
+}
+fn canon_list(map: &mut horizon_core::nbt::Compound, name: &str, f: fn(&Tag) -> Tag) {
+    if let Some(Tag::List(items)) = map.get_mut(&JavaString::from(name)) {
+        items.iter_mut().for_each(|item| *item = f(item));
+    }
+}
+/// One component value in the form its persistent codec writes. Unknown
+/// components and non-compound spellings pass through unchanged.
+pub fn canonical_component_value(key: &str, value: &Tag) -> Tag {
+    use horizon_core::nbt::Compound;
+    match key {
+        "minecraft:minimum_attack_charge" | "minecraft:potion_duration_scale" => {
+            crate::properties::component_float(value)
+                .map_or_else(|| value.clone(), |f| Tag::Float(f.to_bits()))
+        }
+        "minecraft:ominous_bottle_amplifier" => {
+            crate::properties::component_int(value)
+                .map_or_else(|| value.clone(), Tag::Int)
+        }
+        "minecraft:enchantment_glint_override" => component_bool(value)
+            .map_or_else(|| value.clone(), |b| Tag::Byte(i8::from(b))),
+        "minecraft:attribute_modifiers" => match value {
+            // `AttributeModifier`'s amount is a double; the slot defaults to `any`.
+            Tag::List(entries) => Tag::List(
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let Tag::Compound(map) = entry else {
+                            return entry.clone();
+                        };
+                        let mut map = map.clone();
+                        name_field(&mut map, "type");
+                        name_field(&mut map, "id");
+                        if let Some(amount) = map.get(&JavaString::from("amount")).cloned()
+                            && let Some(amount) = canon_num_f64(&amount)
+                        {
+                            map.insert(
+                                JavaString::from("amount"),
+                                Tag::Double(amount.to_bits()),
+                            );
+                        }
+                        if matches!(map.get(&JavaString::from("slot")), Some(Tag::String(slot)) if slot.to_string_lossy() == "any") {
+                            map.remove(&JavaString::from("slot"));
+                        }
+                        Tag::Compound(map)
+                    })
+                    .collect(),
+            ),
+            _ => value.clone(),
+        },
+        "minecraft:use_remainder" => canon_template(value),
+        "minecraft:suspicious_stew_effects" => match value {
+            Tag::List(entries) => Tag::List(
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let Tag::Compound(map) = entry else {
+                            return entry.clone();
+                        };
+                        let mut map = map.clone();
+                        name_field(&mut map, "id");
+                        int_field(&mut map, "duration", Some(160));
+                        Tag::Compound(map)
+                    })
+                    .collect(),
+            ),
+            _ => value.clone(),
+        },
+        _ => {
+            let Tag::Compound(map) = value else {
+                return value.clone();
+            };
+            let mut map: Compound = map.clone();
+            match key {
+                "minecraft:weapon" => {
+                    int_field(&mut map, "item_damage_per_attack", Some(1));
+                    float_field(&mut map, "disable_blocking_for_seconds", Some(0.0));
+                }
+                "minecraft:tool" => {
+                    if let Some(Tag::List(rules)) = map.get_mut(&JavaString::from("rules")) {
+                        for rule in rules.iter_mut() {
+                            if let Tag::Compound(rule) = rule {
+                                holder_field(rule, "blocks");
+                                float_field(rule, "speed", None);
+                                bool_field(rule, "correct_for_drops", None);
+                            }
+                        }
+                    }
+                    float_field(&mut map, "default_mining_speed", Some(1.0));
+                    int_field(&mut map, "damage_per_block", Some(1));
+                    bool_field(&mut map, "can_destroy_blocks_in_creative", Some(true));
+                }
+                "minecraft:food" => {
+                    int_field(&mut map, "nutrition", None);
+                    float_field(&mut map, "saturation", None);
+                    bool_field(&mut map, "can_always_eat", Some(false));
+                }
+                "minecraft:equippable" => {
+                    sound_field(&mut map, "equip_sound", "minecraft:item.armor.equip_generic");
+                    sound_field(&mut map, "shearing_sound", "minecraft:item.shears.snip");
+                    holder_field(&mut map, "allowed_entities");
+                    bool_field(&mut map, "dispensable", Some(true));
+                    bool_field(&mut map, "swappable", Some(true));
+                    bool_field(&mut map, "damage_on_hurt", Some(true));
+                    bool_field(&mut map, "equip_on_interact", Some(false));
+                    bool_field(&mut map, "can_be_sheared", Some(false));
+                }
+                "minecraft:consumable" => {
+                    float_field(&mut map, "consume_seconds", Some(1.6));
+                    if matches!(map.get(&JavaString::from("animation")), Some(Tag::String(a)) if a.to_string_lossy() == "eat") {
+                        map.remove(&JavaString::from("animation"));
+                    }
+                    sound_field(&mut map, "sound", "minecraft:entity.generic.eat");
+                    bool_field(&mut map, "has_consume_particles", Some(true));
+                    canon_consume_effects(&mut map, "on_consume_effects");
+                    if matches!(map.get(&JavaString::from("on_consume_effects")), Some(Tag::List(e)) if e.is_empty()) {
+                        map.remove(&JavaString::from("on_consume_effects"));
+                    }
+                }
+                "minecraft:death_protection" => {
+                    canon_consume_effects(&mut map, "death_effects");
+                    if matches!(map.get(&JavaString::from("death_effects")), Some(Tag::List(e)) if e.is_empty())
+                    {
+                        map.remove(&JavaString::from("death_effects"));
+                    }
+                }
+                "minecraft:tooltip_display" => {
+                    bool_field(&mut map, "hide_tooltip", Some(false));
+                    if let Some(Tag::List(hidden)) =
+                        map.get_mut(&JavaString::from("hidden_components"))
+                    {
+                        for entry in hidden.iter_mut() {
+                            if let Tag::String(id) = entry {
+                                let named =
+                                    horizon_world::datafix::dynamic::namespaced(&id.to_string_lossy());
+                                *id = named.as_str().into();
+                            }
+                        }
+                    }
+                    if matches!(map.get(&JavaString::from("hidden_components")), Some(Tag::List(c)) if c.is_empty()) {
+                        map.remove(&JavaString::from("hidden_components"));
+                    }
+                }
+                "minecraft:container_loot" => {
+                    name_field(&mut map, "loot_table");
+                    long_field(&mut map, "seed", Some(0));
+                }
+                "minecraft:enchantable" => {
+                    int_field(&mut map, "value", None);
+                }
+                "minecraft:repairable" => {
+                    holder_field(&mut map, "items");
+                }
+                "minecraft:damage_resistant" => {
+                    holder_field(&mut map, "types");
+                }
+                "minecraft:kinetic_weapon" => {
+                    int_field(&mut map, "contact_cooldown_ticks", Some(10));
+                    int_field(&mut map, "delay_ticks", Some(0));
+                    for name in ["dismount_conditions", "knockback_conditions", "damage_conditions"] {
+                        if let Some(Tag::Compound(condition)) = map.get_mut(&JavaString::from(name)) {
+                            int_field(condition, "max_duration_ticks", None);
+                            float_field(condition, "min_speed", Some(0.0));
+                            float_field(condition, "min_relative_speed", Some(0.0));
+                        }
+                    }
+                    float_field(&mut map, "forward_movement", Some(0.0));
+                    float_field(&mut map, "damage_multiplier", Some(1.0));
+                    name_field(&mut map, "sound");
+                    name_field(&mut map, "hit_sound");
+                }
+                "minecraft:attack_range" => {
+                    float_field(&mut map, "min_reach", Some(0.0));
+                    float_field(&mut map, "max_reach", Some(3.0));
+                    float_field(&mut map, "min_creative_reach", Some(0.0));
+                    float_field(&mut map, "max_creative_reach", Some(5.0));
+                    float_field(&mut map, "hitbox_margin", Some(0.3));
+                    float_field(&mut map, "mob_factor", Some(1.0));
+                }
+                "minecraft:blocks_attacks" => {
+                    float_field(&mut map, "block_delay_seconds", Some(0.0));
+                    float_field(&mut map, "disable_cooldown_scale", Some(1.0));
+                    holder_field(&mut map, "bypassed_by");
+                    name_field(&mut map, "block_sound");
+                    name_field(&mut map, "disabled_sound");
+                    if let Some(Tag::List(reductions)) = map.get_mut(&JavaString::from("damage_reductions")) {
+                        for reduction in reductions.iter_mut() {
+                            if let Tag::Compound(reduction) = reduction {
+                                float_field(reduction, "horizontal_blocking_angle", Some(90.0));
+                                holder_field(reduction, "type");
+                                float_field(reduction, "base", None);
+                                float_field(reduction, "factor", None);
+                            }
+                        }
+                        let is_default = reductions.len() == 1
+                            && matches!(&reductions[0], Tag::Compound(one)
+                                if one.len() == 2
+                                    && one.get(&JavaString::from("base")) == Some(&Tag::Float(0.0f32.to_bits()))
+                                    && one.get(&JavaString::from("factor")) == Some(&Tag::Float(1.0f32.to_bits())));
+                        if is_default {
+                            map.remove(&JavaString::from("damage_reductions"));
+                        }
+                    }
+                    if let Some(Tag::Compound(damage)) = map.get_mut(&JavaString::from("item_damage")) {
+                        float_field(damage, "threshold", None);
+                        float_field(damage, "base", None);
+                        float_field(damage, "factor", None);
+                        let is_default = damage.get(&JavaString::from("threshold")) == Some(&Tag::Float(1.0f32.to_bits()))
+                            && damage.get(&JavaString::from("base")) == Some(&Tag::Float(0.0f32.to_bits()))
+                            && damage.get(&JavaString::from("factor")) == Some(&Tag::Float(1.0f32.to_bits()));
+                        if is_default {
+                            map.remove(&JavaString::from("item_damage"));
+                        }
+                    }
+                }
+                "minecraft:mob_visibility" => {
+                    holder_field(&mut map, "targeting_entity_types");
+                    float_field(&mut map, "visibility", None);
+                }
+                "minecraft:use_cooldown" => {
+                    name_field(&mut map, "cooldown_group");
+                    float_field(&mut map, "seconds", None);
+                }
+                "minecraft:use_effects" => {
+                    bool_field(&mut map, "can_sprint", Some(false));
+                    bool_field(&mut map, "interact_vibrations", Some(true));
+                    float_field(&mut map, "speed_multiplier", Some(0.2));
+                }
+                "minecraft:attack_animation" | "minecraft:interact_animation" => {
+                    if matches!(map.get(&JavaString::from("type")), Some(Tag::String(t)) if t.to_string_lossy() == "whack") {
+                        map.remove(&JavaString::from("type"));
+                    }
+                    int_field(&mut map, "duration", Some(6));
+                }
+                "minecraft:potion_contents" => {
+                    name_field(&mut map, "potion");
+                    int_field(&mut map, "custom_color", None);
+                    canon_list(&mut map, "custom_effects", canon_mob_effect);
+                    if matches!(map.get(&JavaString::from("custom_effects")), Some(Tag::List(e)) if e.is_empty())
+                    {
+                        map.remove(&JavaString::from("custom_effects"));
+                    }
+                }
+                "minecraft:writable_book_content" => {
+                    if matches!(map.get(&JavaString::from("pages")), Some(Tag::List(p)) if p.is_empty()) {
+                        map.remove(&JavaString::from("pages"));
+                    }
+                }
+                "minecraft:custom_model_data" => {
+                    if let Some(Tag::List(floats)) = map.get_mut(&JavaString::from("floats")) {
+                        for f in floats.iter_mut() {
+                            if let Some(v) = crate::properties::component_float(f) {
+                                *f = Tag::Float(v.to_bits());
+                            }
+                        }
+                    }
+                    if let Some(Tag::List(flags)) = map.get_mut(&JavaString::from("flags")) {
+                        for f in flags.iter_mut() {
+                            if let Some(b) = component_bool(f) {
+                                *f = Tag::Byte(i8::from(b));
+                            }
+                        }
+                    }
+                    if let Some(Tag::List(colors)) = map.get_mut(&JavaString::from("colors")) {
+                        for c in colors.iter_mut() {
+                            if let Some(v) = crate::properties::component_int(c) {
+                                *c = Tag::Int(v);
+                            }
+                        }
+                    }
+                    // Each list is an optional codec field defaulting to
+                    // empty; an empty list saves nothing.
+                    for name in ["floats", "flags", "strings", "colors"] {
+                        let key = JavaString::from(name);
+                        if matches!(map.get(&key), Some(Tag::List(list)) if list.is_empty()) {
+                            map.remove(&key);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            Tag::Compound(map)
+        }
+    }
+}
+
+/// Every entry of a saved components compound in its codec's form, removals
+/// (`!id`) left as they are.
+fn canonical_saved_components(components: horizon_core::nbt::Compound) -> Tag {
+    Tag::Compound(
+        components
+            .into_iter()
+            .map(|(key, value)| {
+                let id = key.to_string_lossy();
+                let value = match id.strip_prefix('!') {
+                    Some(_) => value,
+                    None => canonical_component_value(&id, &value),
+                };
+                (key, value)
+            })
+            .collect(),
+    )
+}
 /// The saved `DataComponentPatch.CODEC` compound, or None when default.
 /// A filled map's empty decorations equal its prototype (`Items.mapProperties`).
 pub fn encode_components(stack: &ItemStack) -> Option<Tag> {
@@ -1858,12 +2454,12 @@ pub fn encode_extra_components(stack: &ItemStack) -> Option<Tag> {
 }
 
 fn encode_stack_components(stack: &ItemStack, include_damage: bool, disk: bool) -> Option<Tag> {
-    let mut components = components_tag_inner(stack.damage, stack.data(), include_damage, disk)?;
-    if let Some(Tag::List(effects)) = components
-        .get_mut("minecraft:potion_contents")
-        .and_then(|potion| potion.get_mut("custom_effects"))
-    {
-        canonical_effect_icons(effects);
+    let mut components =
+        components_tag_inner(stack.damage, stack.data(), include_damage, disk, false)?;
+    // The saved patch is the decoded values re-encoded by their codecs:
+    // typed numbers and omitted defaults, whatever spelling the stack held.
+    if let Tag::Compound(entries) = components.clone() {
+        components = canonical_saved_components(entries);
     }
     if let Some(tracker) = components.get_mut("minecraft:lodestone_tracker") {
         canonical_lodestone_tracker(tracker);
@@ -1880,19 +2476,6 @@ fn encode_stack_components(stack: &ItemStack, include_damage: bool, disk: bool) 
         }
     }
     Some(components)
-}
-
-/// The icon follows show_particles when omitted. Its default is true.
-fn canonical_effect_icons(effects: &mut [Tag]) {
-    for effect in effects {
-        canonical_effect_amplifier(effect);
-        let shown = effect.get("show_particles").and_then(int).unwrap_or(1) != 0;
-        if let Tag::Compound(fields) = effect {
-            fields
-                .entry(JavaString::from("show_icon"))
-                .or_insert(Tag::Byte(i8::from(shown)));
-        }
-    }
 }
 
 /// LodestoneTracker.CODEC uses true when tracked is omitted.
@@ -1961,6 +2544,12 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
     };
     data.wire = Wire::default();
     data.map_post_processing = None;
+    if let Some(potion) = &mut data.potion {
+        *potion = Arc::from(horizon_world::datafix::dynamic::namespaced(potion).as_str());
+    }
+    for (id, _) in &mut data.stew_effects {
+        *id = Arc::from(horizon_world::datafix::dynamic::namespaced(id).as_str());
+    }
     data.custom_name = data.custom_name.take().map(collapsed_text);
     for (id, _) in data
         .enchantments
@@ -1973,8 +2562,33 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
         if key == "custom_effects"
             && let Tag::List(effects) = value
         {
-            canonical_effect_icons(effects);
+            // `canon_mob_effect` resolves the icon from `show_particles`
+            // itself, in whatever tag type it was spelled.
+            effects.iter_mut().for_each(|e| *e = canon_mob_effect(e));
+        } else if key == "custom_color"
+            && let Some(color) = crate::properties::component_int(value)
+        {
+            // The saved form is an int tag (`int_field` in the potion
+            // contents codec form); compare in that form.
+            *value = Tag::Int(color);
         }
+    }
+    // The saved patch re-encodes modelled raws as their codecs write them;
+    // a reloaded stack's raw is that form, so compare in that form too.
+    // The typed value is re-parsed from the canonical raw, so ids and
+    // sounds the codec namespaces do not stay bare beside it.
+    if let Some(consumable) = &mut data.consumable {
+        let consumable = Arc::make_mut(consumable);
+        consumable.raw = canonical_component_value("minecraft:consumable", &consumable.raw);
+        if let Some(reparsed) = ConsumableComponent::new(consumable.raw.clone()) {
+            *consumable = Arc::unwrap_or_clone(reparsed);
+        }
+    }
+    if let Some(kinetic) = &mut data.kinetic_weapon {
+        *kinetic = crate::kinetic_weapon::KineticComponent::new(canonical_component_value(
+            "minecraft:kinetic_weapon",
+            kinetic.raw(),
+        ));
     }
     data.potion_extra.sort_by(|a, b| a.0.cmp(&b.0));
     // A caller that set the raw pages directly may have left a filtered list
@@ -2016,6 +2630,7 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
             .retain(|(id, value)| id != key || !is_prototype_patch(key, value));
     }
     for (key, value) in &mut data.other {
+        *value = canonical_component_value(key, value);
         match key.as_str() {
             "minecraft:map_decorations" => *value = canonical_other_component(key, value),
             "minecraft:minimum_attack_charge" | "minecraft:potion_duration_scale" => {
@@ -2034,6 +2649,19 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
             _ => crate::item_nbt::canonicalize_component_for_comparison(key, value),
         }
     }
+    // The typed death-protection effects are parsed from the raw in
+    // `other`; re-parse them from its canonical form, as the consumable
+    // above, so namespaced ids and sounds do not stay bare beside it.
+    let death_raw = data
+        .other
+        .iter()
+        .find(|(key, _)| key == "minecraft:death_protection")
+        .map(|(_, value)| value.clone());
+    if let Some(raw) = death_raw
+        && let Ok(effects) = crate::items::parse_death_effects(&consume_effects_json(&raw))
+    {
+        data.death_protection = Some(Arc::new(effects));
+    }
     data.other.sort_by(|a, b| a.0.cmp(&b.0));
     stack.tidy();
 }
@@ -2042,6 +2670,15 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
 /// Context-free callers and the live `components_tag` view stay unchanged.
 pub fn encode_components_with_items(stack: &ItemStack, items: &crate::items::Items) -> Option<Tag> {
     let mut components = encode_saved_components(stack, horizon_core::provenance::in_disk_codec())?;
+    // `PatchedDataComponentMap` holds no value equal to the item's prototype
+    // (`applyPatch` on the way in, `set` after): the saved patch against the
+    // loaded prototype drops them all, removals of components it lacks too.
+    if let Some(prototype) = items.component_defaults.get(&*stack.item)
+        && let Tag::Compound(entries) = &mut components
+    {
+        prototype_patch_for_item(&stack.item, entries, prototype);
+        return (!entries.is_empty()).then_some(Tag::Compound(entries.clone()));
+    }
     let Some(prototype) = items.get(&stack.item) else {
         return Some(components);
     };
@@ -2076,7 +2713,7 @@ pub fn encode_components_with_items(stack: &ItemStack, items: &crate::items::Ite
 }
 /// `encode_components` from the damage value and extra components.
 pub fn components_tag(damage: u32, data: Option<&StackData>) -> Option<Tag> {
-    components_tag_inner(damage, data, true, false)
+    components_tag_inner(damage, data, true, false, true)
 }
 
 fn components_tag_inner(
@@ -2084,8 +2721,9 @@ fn components_tag_inner(
     data: Option<&StackData>,
     include_damage: bool,
     disk: bool,
+    live: bool,
 ) -> Option<Tag> {
-    let template = |stack: &ItemStack| template_tag(stack, disk);
+    let template = |stack: &ItemStack| template_tag(stack, disk, live);
     let mut entries: Vec<(&str, Tag)> = Vec::new();
     // Explicit damage patches survive even at zero; a custom max damage can
     // also make its saved zero meaningful.
@@ -2461,12 +3099,7 @@ fn decode_component_patch(
         potion_extra,
         death_protection: c
             .get("minecraft:death_protection")
-            .and_then(|raw| {
-                crate::items::parse_death_effects(&horizon_client_core::scoreboard::tag_to_json(
-                    raw,
-                ))
-                .ok()
-            })
+            .and_then(|raw| crate::items::parse_death_effects(&consume_effects_json(raw)).ok())
             .map(Arc::new),
         consumable: c
             .get("minecraft:consumable")
@@ -2702,7 +3335,7 @@ pub fn drop_prototype_values(
     let Some(Tag::Compound(mut patch)) = components_tag(stack.damage, stack.data()) else {
         return false;
     };
-    if !prototype_patch(&mut patch, prototype) {
+    if !prototype_patch_for_item(&stack.item, &mut patch, prototype) {
         return false;
     }
     let old = stack.extra.take();
@@ -2718,6 +3351,43 @@ pub fn drop_prototype_values(
         data.bundle_selected = old.bundle_selected;
     }
     true
+}
+
+/// The scale `potion_duration_scale()` falls back to with no patch entry:
+/// the vanilla per-item default, whatever a pack prototype says.
+fn vanilla_potion_duration_scale(item: &str) -> f32 {
+    match item {
+        "minecraft:tipped_arrow" => 0.125,
+        "minecraft:lingering_potion" => 0.25,
+        _ => 1.0,
+    }
+}
+fn potion_scale_differs_from_vanilla(item: &str, value: &Tag) -> bool {
+    crate::properties::component_float(value)
+        .is_some_and(|f| f.to_bits() != vanilla_potion_duration_scale(item).to_bits())
+}
+fn potion_scale_to_keep(item: &str, patch: &horizon_core::nbt::Compound) -> Option<Tag> {
+    patch
+        .get(&JavaString::from("minecraft:potion_duration_scale"))
+        .filter(|value| potion_scale_differs_from_vanilla(item, value))
+        .cloned()
+}
+/// [`prototype_patch`] for one item, keeping an explicit
+/// `potion_duration_scale` that differs from the vanilla fallback: a pack
+/// prototype may carry that same value, but the reader restores the
+/// vanilla fallback, not the pack's, when the patch entry is gone.
+pub(crate) fn prototype_patch_for_item(
+    item: &str,
+    patch: &mut horizon_core::nbt::Compound,
+    prototype: &horizon_core::nbt::Compound,
+) -> bool {
+    let before = patch.clone();
+    let keep = potion_scale_to_keep(item, patch);
+    prototype_patch(patch, prototype);
+    if let Some(value) = keep {
+        patch.insert(JavaString::from("minecraft:potion_duration_scale"), value);
+    }
+    *patch != before
 }
 
 /// The `applyPatch` rule on a saved patch: drop each value equal to the
@@ -2773,7 +3443,10 @@ pub fn apply_components_and_validate(
             None => JavaString::from(format!("!{id}").as_str()),
         };
         merged.remove(&opposite);
-        if keep_patch_entry(&key, &value, prototype) {
+        if keep_patch_entry(&key, &value, prototype)
+            || (id == "minecraft:potion_duration_scale"
+                && potion_scale_differs_from_vanilla(&stack.item, &value))
+        {
             merged.insert(key, value);
         } else {
             merged.remove(&key);
@@ -2863,7 +3536,8 @@ fn validate_strict(stack: &ItemStack, items: &crate::items::Items) -> bool {
 /// (`Number.intValue`, `floatValue`): a loaded prototype keeps JSON's
 /// narrowest tag (`250` is a short) and `250.5f` decodes to 250. The break
 /// sound's registry reference accepts the default namespace and `use_effects`
-/// compares decoded fields. Other components compare NBT exactly.
+/// compares decoded fields. Other components compare as their codecs save
+/// them ([`canonical_component_value`]).
 pub fn same_component_value(key: &str, a: &Tag, b: &Tag) -> bool {
     let int = |tag: &Tag| match tag {
         Tag::Byte(v) => Some(i32::from(*v)),
@@ -2908,14 +3582,17 @@ pub fn same_component_value(key: &str, a: &Tag, b: &Tag) -> bool {
             let (mut a, mut b) = (a.clone(), b.clone());
             canonical_nested_number_tags(key, &mut a);
             canonical_nested_number_tags(key, &mut b);
-            a == b
+            a == b || canonical_component_value(key, &a) == canonical_component_value(key, &b)
         }
         "minecraft:break_sound" => a == b || component_values::identifier_equal(Some(a), Some(b)),
         "minecraft:use_effects" => matches!(
             (ingredient_components::use_effects(a), ingredient_components::use_effects(b)),
             (Ok(a), Ok(b)) if a == b
         ),
-        _ => a == b,
+        // Equal as the codec reads them: a double where the prototype holds
+        // a float, a spelled-out default, or a one-element holder list are
+        // the same value once both sides save alike.
+        _ => canonical_component_value(key, a) == canonical_component_value(key, b),
     }
 }
 
@@ -3943,6 +4620,8 @@ mod tests {
                 r#"{{"minecraft:potion_contents":{},"minecraft:custom_data":{{keep:7}}}}"#,
                 contents("2", flags)
             ));
+            // The saved amplifier is the codec's unsigned byte, not the
+            // spelling it was decoded from.
             let expected = parse(&format!(
                 r#"{{"minecraft:potion_contents":{},"minecraft:custom_data":{{keep:7}}}}"#,
                 contents("2b", &format!("{flags},show_icon:{icon}b"))
@@ -4197,9 +4876,15 @@ mod tests {
                     Some(input.clone()),
                     "context-free API stays unchanged"
                 );
-                let default = key == "minecraft:max_stack_size"
+                // A value equal to the prototype's drops, as does removing a
+                // component the prototype lacks (`applyPatch`, here only
+                // `audit:missing`, whose entry is empty); a value the
+                // prototype does not give stays, as does anything of an item
+                // with no prototype entry at all.
+                let default = (key == "minecraft:max_stack_size"
                     && value == Tag::Int(prototype)
-                    && has_default;
+                    && has_default)
+                    || (key.starts_with('!') && id == "audit:missing");
                 let expected = if default {
                     Some(parse(r#"{"minecraft:custom_data":{keep:88}}"#))
                 } else {
@@ -4264,6 +4949,373 @@ mod tests {
     #[test]
     fn modeled_max_stack_saved_patch_uses_loaded_prototype() {
         check_max_stack_saved_prototype(false);
+    }
+
+    /// A saved patch is the decoded values re-encoded by their codecs: a
+    /// float field spelled as a double saves as a float, an amplifier as a
+    /// byte, codec defaults (`dispensable`, a potion effect's ambient,
+    /// `seed`, empty pages) save nothing, a one-item holder set saves as
+    /// the bare reference and a remainder count of one saves nothing.
+    /// Identifier fields of `use_cooldown` and `container_loot` save namespaced.
+    #[test]
+    fn cooldown_group_and_loot_table_save_namespaced() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let got = canonical_component_value(
+            "minecraft:use_cooldown",
+            &parse(r#"{seconds:2.0f,cooldown_group:"group"}"#),
+        );
+        assert_eq!(
+            got,
+            parse(r#"{seconds:2.0f,cooldown_group:"minecraft:group"}"#)
+        );
+        let got = canonical_component_value(
+            "minecraft:container_loot",
+            &parse(r#"{loot_table:"chests/simple_dungeon"}"#),
+        );
+        assert_eq!(
+            got,
+            parse(r#"{loot_table:"minecraft:chests/simple_dungeon"}"#)
+        );
+    }
+
+    #[test]
+    fn saved_components_take_their_codecs_tag_types() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let saved = |patch: &str| {
+            let tag = Tag::compound([
+                ("id", Tag::String("minecraft:stone".into())),
+                ("count", Tag::Int(1)),
+                ("components", parse(patch)),
+            ]);
+            crate::item_nbt::item_from_nbt(&tag).unwrap()
+        };
+        let components = |stack: &ItemStack| {
+            crate::item_nbt::item_to_nbt(stack)
+                .get("components")
+                .cloned()
+        };
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:minimum_attack_charge":1.0d,"minecraft:potion_duration_scale":0.25d,"minecraft:use_cooldown":{seconds:0.5d}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:minimum_attack_charge":1.0f,"minecraft:potion_duration_scale":0.25f,"minecraft:use_cooldown":{seconds:0.5f}}"#
+            ))
+        );
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:kinetic_weapon":{damage_multiplier:1.2d,delay_ticks:8,forward_movement:0.38d,dismount_conditions:{max_duration_ticks:50,min_speed:9.0d}}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:kinetic_weapon":{damage_multiplier:1.2f,delay_ticks:8,forward_movement:0.38f,dismount_conditions:{max_duration_ticks:50,min_speed:9.0f}}}"#
+            ))
+        );
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:repairable":{items:["minecraft:stick"]},"minecraft:use_remainder":{id:"minecraft:bowl",count:1}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:repairable":{items:"minecraft:stick"},"minecraft:use_remainder":{id:"minecraft:bowl"}}"#
+            ))
+        );
+        // A nested template count above the default of one is kept.
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:use_remainder":{id:"minecraft:bowl",count:3}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:use_remainder":{id:"minecraft:bowl",count:3}}"#
+            ))
+        );
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:weapon":{item_damage_per_attack:2,disable_blocking_for_seconds:5.0d},"minecraft:food":{nutrition:2,saturation:0.5d,can_always_eat:false},"minecraft:equippable":{slot:"head",dispensable:true}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:weapon":{item_damage_per_attack:2,disable_blocking_for_seconds:5.0f},"minecraft:food":{nutrition:2,saturation:0.5f},"minecraft:equippable":{slot:"head"}}"#
+            ))
+        );
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:speed",amplifier:1,duration:200,ambient:false,show_particles:true}]},"minecraft:container_loot":{loot_table:"minecraft:chests/simple_dungeon",seed:0},"minecraft:tooltip_display":{hide_tooltip:false,hidden_components:[]},"minecraft:writable_book_content":{pages:[]}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:speed",amplifier:1b,duration:200,show_icon:1b}]},"minecraft:container_loot":{loot_table:"minecraft:chests/simple_dungeon"},"minecraft:tooltip_display":{},"minecraft:writable_book_content":{}}"#
+            ))
+        );
+        // An amplifier above 127 is the unsigned byte (200 saves as -56b).
+        assert_eq!(
+            components(&saved(
+                r#"{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:speed",amplifier:200,duration:40}]}}"#
+            )),
+            Some(parse(
+                r#"{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:speed",amplifier:-56b,duration:40,show_icon:1b}]}}"#
+            ))
+        );
+    }
+
+    /// Empty lists that are a codec's default save nothing (`death_effects`,
+    /// `custom_effects`, `custom_model_data`'s), a template's empty
+    /// components save nothing, and bare holder references (a mob effect
+    /// id, a potion id, a sound, a `#tag`) save namespaced.
+    #[test]
+    fn saved_components_omit_empty_default_lists_and_namespace_bare_ids() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let components = |patch: &str| {
+            let tag = Tag::compound([
+                ("id", Tag::String("minecraft:stone".into())),
+                ("count", Tag::Int(1)),
+                ("components", parse(patch)),
+            ]);
+            let stack = crate::item_nbt::item_from_nbt(&tag).unwrap();
+            crate::item_nbt::item_to_nbt(&stack)
+                .get("components")
+                .cloned()
+        };
+        assert_eq!(
+            components(r#"{"minecraft:death_protection":{death_effects:[]}}"#),
+            Some(parse(r#"{"minecraft:death_protection":{}}"#))
+        );
+        assert_eq!(
+            components(
+                r#"{"minecraft:potion_contents":{potion:"swiftness",custom_effects:[{id:"speed",duration:5}]}}"#
+            ),
+            Some(parse(
+                r#"{"minecraft:potion_contents":{potion:"minecraft:swiftness",custom_effects:[{id:"minecraft:speed",duration:5,show_icon:1b}]}}"#
+            ))
+        );
+        assert_eq!(
+            components(r#"{"minecraft:potion_contents":{custom_effects:[]}}"#),
+            Some(parse(r#"{"minecraft:potion_contents":{}}"#))
+        );
+        assert_eq!(
+            components(r#"{"minecraft:use_remainder":{id:"bowl",components:{}}}"#),
+            Some(parse(
+                r#"{"minecraft:use_remainder":{id:"minecraft:bowl"}}"#
+            ))
+        );
+        assert_eq!(
+            components(r#"{"minecraft:kinetic_weapon":{sound:"entity.generic.eat"}}"#),
+            Some(parse(
+                r#"{"minecraft:kinetic_weapon":{sound:"minecraft:entity.generic.eat"}}"#
+            ))
+        );
+        assert_eq!(
+            components(r##"{"minecraft:repairable":{items:"#planks"}}"##),
+            Some(parse(
+                r##"{"minecraft:repairable":{items:"#minecraft:planks"}}"##
+            ))
+        );
+        assert_eq!(
+            components(
+                r#"{"minecraft:custom_model_data":{floats:[],flags:[],strings:[],colors:[]}}"#
+            ),
+            Some(parse(r#"{"minecraft:custom_model_data":{}}"#))
+        );
+        assert_eq!(
+            components(r#"{"minecraft:custom_model_data":{floats:[],strings:["a"]}}"#),
+            Some(parse(r#"{"minecraft:custom_model_data":{strings:["a"]}}"#))
+        );
+    }
+
+    /// A saved applied effect's amplifier is an unsigned byte; reloading
+    /// it (consumable or death protection) keeps its magnitude, and a
+    /// mod's own consume-effect payload saves unchanged.
+    #[test]
+    fn saved_consume_effect_amplifiers_and_native_payloads_survive() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let stack = |patch: &str| {
+            let tag = Tag::compound([
+                ("id", Tag::String("minecraft:stone".into())),
+                ("count", Tag::Int(1)),
+                ("components", parse(patch)),
+            ]);
+            crate::item_nbt::item_from_nbt(&tag).unwrap()
+        };
+        let applied = stack(
+            r#"{"minecraft:consumable":{on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed",amplifier:2,duration:40}]}]},"minecraft:death_protection":{death_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed",amplifier:3,duration:40}]}]}}"#,
+        );
+        let saved = crate::item_nbt::item_to_nbt(&applied);
+        assert_eq!(
+            saved.get("components"),
+            Some(&parse(
+                r#"{"minecraft:consumable":{on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed",amplifier:2b,duration:40,show_icon:1b}]}]},"minecraft:death_protection":{death_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed",amplifier:3b,duration:40,show_icon:1b}]}]}}"#
+            ))
+        );
+        let reloaded = crate::item_nbt::item_from_nbt(&saved).unwrap();
+        let amplifier = |effect: &crate::items::ConsumeEffect| match effect {
+            crate::items::ConsumeEffect::ApplyEffects { effects, .. } => effects[0].amplifier,
+            _ => panic!("apply_effects"),
+        };
+        assert_eq!(amplifier(&reloaded.consumable(None).unwrap().effects[0]), 2);
+        assert_eq!(amplifier(&reloaded.death_protection(None).unwrap()[0]), 3);
+        let native = stack(
+            r#"{"minecraft:consumable":{on_consume_effects:[{type:"example:custom",probability:1.0d,effects:["minecraft:speed"]}]}}"#,
+        );
+        assert_eq!(
+            crate::item_nbt::item_to_nbt(&native).get("components"),
+            Some(&parse(
+                r#"{"minecraft:consumable":{on_consume_effects:[{type:"example:custom",probability:1.0d,effects:["minecraft:speed"]}]}}"#
+            ))
+        );
+    }
+
+    /// A live `components_tag` read of a nested template already carries the
+    /// codec's float (decode canonicalizes numeric tags).
+    #[test]
+    fn live_nested_templates_keep_live_spellings() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let tag = Tag::compound([
+            ("id", Tag::String("minecraft:bundle".into())),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                parse(
+                    r#"{"minecraft:bundle_contents":[{id:"minecraft:stone",components:{"minecraft:use_cooldown":{seconds:0.5d}}}]}}"#,
+                ),
+            ),
+        ]);
+        let stack = crate::item_nbt::item_from_nbt(&tag).unwrap();
+        assert_eq!(
+            components_tag(stack.damage, stack.data()),
+            Some(parse(
+                r#"{"minecraft:bundle_contents":[{id:"minecraft:stone",components:{"minecraft:use_cooldown":{seconds:0.5f}}}]}}"#
+            ))
+        );
+        assert_eq!(
+            crate::item_nbt::item_to_nbt(&stack).get("components"),
+            Some(&parse(
+                r#"{"minecraft:bundle_contents":[{id:"minecraft:stone",components:{"minecraft:use_cooldown":{seconds:0.5f}}}]}}"#
+            ))
+        );
+    }
+
+    /// A byte `custom_color` and a float `show_particles` with no
+    /// `show_icon` save and reload to a stack that still matches.
+    #[test]
+    fn potion_colour_and_float_icon_match_after_save() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let tag = Tag::compound([
+            ("id", Tag::String("minecraft:potion".into())),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                parse(
+                    r#"{"minecraft:potion_contents":{custom_color:1b,custom_effects:[{id:"minecraft:speed",show_particles:0.0f}]}}"#,
+                ),
+            ),
+        ]);
+        let stack = crate::item_nbt::item_from_nbt(&tag).unwrap();
+        let saved = crate::item_nbt::item_to_nbt(&stack);
+        let reloaded = crate::item_nbt::item_from_nbt(&saved).unwrap();
+        assert!(stack.matches_saved(&reloaded));
+    }
+
+    /// Bare ids and sounds in a consumable's or death protection's typed
+    /// effects (`speed`, `entity.generic.eat`, a removed effect) save
+    /// namespaced; the planned stack still matches the reloaded one.
+    #[test]
+    fn consumable_and_death_bare_ids_match_after_save() {
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let tag = Tag::compound([
+            ("id", Tag::String("minecraft:stone".into())),
+            ("count", Tag::Int(1)),
+            (
+                "components",
+                parse(
+                    r#"{"minecraft:consumable":{sound:"entity.generic.eat",on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"speed",duration:5}]},{type:"minecraft:play_sound",sound:"entity.generic.eat"},{type:"minecraft:remove_effects",effects:"haste"}]},"minecraft:death_protection":{death_effects:[{type:"minecraft:apply_effects",effects:[{id:"speed",amplifier:1,duration:5}]}]}}"#,
+                ),
+            ),
+        ]);
+        let stack = crate::item_nbt::item_from_nbt(&tag).unwrap();
+        let saved = crate::item_nbt::item_to_nbt(&stack);
+        let reloaded = crate::item_nbt::item_from_nbt(&saved).unwrap();
+        assert!(stack.matches_saved(&reloaded));
+    }
+
+    /// An explicit `potion_duration_scale` equal to a pack prototype
+    /// (but not the vanilla lingering default) stays in the saved patch,
+    /// so a reloaded dropped stack keeps its scale.
+    #[test]
+    fn lingering_potion_scale_matching_a_pack_prototype_survives_save() {
+        use crate::items::Items;
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let Tag::Compound(prototype) = parse(r#"{"minecraft:potion_duration_scale":0.5f}"#) else {
+            panic!("prototype compound");
+        };
+        let mut items = Items::for_tests(Default::default());
+        items.component_defaults = Arc::new(std::collections::HashMap::from([(
+            "minecraft:lingering_potion".to_owned(),
+            prototype,
+        )]));
+        let mut stack = ItemStack::new("minecraft:lingering_potion", 1);
+        stack.data_mut().set_other(
+            "minecraft:potion_duration_scale",
+            Some(Tag::Float(0.5f32.to_bits())),
+        );
+        assert_eq!(
+            encode_components_with_items(&stack, &items),
+            Some(parse(r#"{"minecraft:potion_duration_scale":0.5f}"#))
+        );
+        let saved = crate::item_nbt::item_to_nbt_with_items(&stack, &items);
+        let reloaded = crate::item_nbt::item_from_nbt(&saved).unwrap();
+        assert_eq!(reloaded.potion_duration_scale(), 0.5);
+    }
+
+    /// A patch value equal to the item's prototype as the codec reads it
+    /// (doubles for the prototype's floats, spelled-out defaults) is no
+    /// part of the saved patch against that prototype, and cleaning a
+    /// stack the same way leaves nothing to save; a differing value stays.
+    #[test]
+    fn prototype_equal_values_leave_the_saved_patch_as_codecs_read() {
+        use crate::items::Items;
+        let prototype = horizon_core::json_nbt::json_to_compound(
+            serde_json::json!({
+                "minecraft:enchantable": {"value": 1},
+                "minecraft:equippable": {"slot": "head"},
+                "minecraft:attack_range": {"min_reach": 2.0, "max_reach": 4.5},
+                "minecraft:attribute_modifiers": [
+                    {"type": "minecraft:attack_damage", "amount": 5.0, "id": "minecraft:base_attack_damage", "operation": "add_value", "slot": "mainhand"}
+                ]
+            })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        let mut items = Items::for_tests(Default::default());
+        items.component_defaults = Arc::new(std::collections::HashMap::from([(
+            "minecraft:diamond_sword".to_owned(),
+            prototype.clone(),
+        )]));
+        let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+        let sword = |patch: &str| {
+            crate::item_nbt::item_from_nbt(&Tag::compound([
+                ("id", Tag::String("minecraft:diamond_sword".into())),
+                ("count", Tag::Int(1)),
+                ("components", parse(patch)),
+            ]))
+            .unwrap()
+        };
+        let equal = sword(
+            r#"{"minecraft:enchantable":{value:1},"minecraft:equippable":{slot:"head",dispensable:true,swappable:true,damage_on_hurt:true},"minecraft:attack_range":{min_reach:2.0d,max_reach:4.5d},"minecraft:attribute_modifiers":[{type:"attack_damage",amount:5.0d,id:"base_attack_damage",operation:"add_value",slot:"mainhand"}]}"#,
+        );
+        assert_eq!(
+            encode_components_with_items(&equal, &items),
+            None,
+            "every value is the prototype's as read"
+        );
+        let mut cleaned = equal.clone();
+        assert!(clean_stack(&mut cleaned, &items.component_defaults));
+        assert_eq!(encode_components(&cleaned), None);
+        let changed = sword(
+            r#"{"minecraft:equippable":{slot:"chest",dispensable:true},"minecraft:enchantable":{value:14}}"#,
+        );
+        assert_eq!(
+            encode_components_with_items(&changed, &items),
+            Some(parse(
+                r#"{"minecraft:enchantable":{value:14},"minecraft:equippable":{slot:"chest"}}"#
+            ))
+        );
     }
     #[test]
     fn decoded_hive_saved_patch_uses_whole_prototype() {
@@ -4532,11 +5584,16 @@ mod tests {
             data.other("minecraft:damage").is_some(),
             "a damage set before stays"
         );
-        // Saved as before: the patch's contents, with the codec's icon flag.
+        // Saved as the codec writes it: the patch's contents with the icon
+        // flag, an unsigned-byte amplifier and an int duration.
         let saved = encode_components(&custom).unwrap();
         assert_eq!(
             saved.get("minecraft:potion_contents").unwrap(),
-            &horizon_core::json_nbt::json_to_tag(&json!({"custom_effects": [{"id": "minecraft:resistance", "amplifier": 1, "duration": 1800, "show_icon": true}]})).unwrap()
+            &horizon_core::nbt::parse_snbt(
+                r#"{"custom_effects":[{"id":"minecraft:resistance","amplifier":1b,"duration":1800,"show_icon":1b}]}"#
+            )
+            .unwrap()
+            .0
         );
         // A null value takes the potion away again.
         swift
@@ -4812,12 +5869,7 @@ mod tests {
             damage_set: damage == 0 && c.get("minecraft:damage").is_some(),
             death_protection: c
                 .get("minecraft:death_protection")
-                .and_then(|raw| {
-                    crate::items::parse_death_effects(
-                        &horizon_client_core::scoreboard::tag_to_json(raw),
-                    )
-                    .ok()
-                })
+                .and_then(|raw| crate::items::parse_death_effects(&consume_effects_json(raw)).ok())
                 .map(Arc::new),
             consumable: c
                 .get("minecraft:consumable")

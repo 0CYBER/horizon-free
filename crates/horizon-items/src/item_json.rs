@@ -213,7 +213,7 @@ fn encode_stack_components_for_json(stack: &ItemStack, items: Option<&Items>) ->
         && let Some(prototype) = items.component_defaults.get(&*stack.item)
         && let Tag::Compound(patch) = &mut components
     {
-        crate::item_data::prototype_patch(patch, prototype);
+        crate::item_data::prototype_patch_for_item(&stack.item, patch, prototype);
         if patch.is_empty() {
             return None;
         }
@@ -692,7 +692,8 @@ fn decode_stack_object(
     ) {
         (Some(Tag::Compound(patch)), Some(prototype)) => {
             let mut patch = patch.clone();
-            crate::item_data::prototype_patch(&mut patch, prototype).then_some(Tag::Compound(patch))
+            crate::item_data::prototype_patch_for_item(&id, &mut patch, prototype)
+                .then_some(Tag::Compound(patch))
         }
         _ => None,
     };

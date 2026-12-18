@@ -267,7 +267,8 @@ fn decode_persistent_item<'a>(
     let canonical = match (saved, prototype(&id)) {
         (Some(Tag::Compound(patch)), Some(prototype)) => {
             let mut patch = patch.clone();
-            crate::item_data::prototype_patch(&mut patch, prototype).then_some(Tag::Compound(patch))
+            crate::item_data::prototype_patch_for_item(&id, &mut patch, prototype)
+                .then_some(Tag::Compound(patch))
         }
         _ => None,
     };
@@ -300,7 +301,8 @@ pub(crate) fn decode_item<'a>(
     let canonical = match (saved, prototype(&id)) {
         (Some(Tag::Compound(patch)), Some(prototype)) => {
             let mut patch = patch.clone();
-            crate::item_data::prototype_patch(&mut patch, prototype).then_some(Tag::Compound(patch))
+            crate::item_data::prototype_patch_for_item(&id, &mut patch, prototype)
+                .then_some(Tag::Compound(patch))
         }
         _ => None,
     };

@@ -2592,11 +2592,13 @@ fn write_effect_details(effect: &horizon_core::nbt::Tag, w: &mut horizon_protoco
     let flag =
         |key: &str, default: bool| crate::save::number(effect.get(key)).map_or(default, |v| v != 0);
     let visible = flag("show_particles", true);
-    w.varint(
-        crate::save::number(effect.get("amplifier"))
-            .unwrap_or(0)
-            .clamp(0, 255) as i32,
-    );
+    // The saved amplifier is the codec's unsigned byte: a byte of -56 is
+    // 200, as the local potion accessor reads it, not a signed -56.
+    let amplifier = match effect.get("amplifier") {
+        Some(horizon_core::nbt::Tag::Byte(amp)) => i32::from(*amp as u8),
+        other => crate::save::number(other).unwrap_or(0).clamp(0, 255) as i32,
+    };
+    w.varint(amplifier);
     w.varint(crate::save::number(effect.get("duration")).unwrap_or(0) as i32);
     w.bool(flag("ambient", false));
     w.bool(visible);
@@ -3947,12 +3949,13 @@ mod tests {
                 rest: Vec::new(),
             })
         );
-        // A colour, a speed II effect for 600 ticks (the default particles and
-        // icon), an effect the connection has no id for, and a name: with no type.
+        // A colour, an effect for 600 ticks whose saved unsigned amplifier
+        // byte is 200 (the default particles and icon), an effect the
+        // connection has no id for, and a name: with no type.
         let effect = |id: &str| {
             Tag::compound([
                 ("id", Tag::String(id.into())),
-                ("amplifier", Tag::Byte(1)),
+                ("amplifier", Tag::Byte(-56)),
                 ("duration", Tag::Int(600)),
             ])
         };
@@ -3968,7 +3971,7 @@ mod tests {
         // ambient, particles, icon, no hidden effect) then the optional name.
         let mut tail = Writer::new();
         tail.varint(1);
-        for v in [1, 1, 600] {
+        for v in [1, 200, 600] {
             tail.varint(v);
         }
         for b in [false, true, true, false] {
