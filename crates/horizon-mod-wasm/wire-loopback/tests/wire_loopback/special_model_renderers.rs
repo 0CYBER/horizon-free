@@ -1,8 +1,8 @@
 use super::*;
 use mod_api::__private::game::RegistrationContextNew;
 use mod_api::{
-    ClientHost, ItemStack, SpecialModelPart, SpecialModelRenderer, SpecialModelRendererRegistry,
-    SpecialModelRenderers, Tag,
+    ClientHost, ItemDisplayContext, ItemStack, SpecialModelPart, SpecialModelRenderer,
+    SpecialModelRendererRegistry, SpecialModelRenderers, Tag,
 };
 /// Draws `model` once per item of the stack, a block apart, tinted by the config's `tint`;
 /// refuses a stack of more than 8.
@@ -20,13 +20,20 @@ impl SpecialModelRenderer for Row {
         let Some(Tag::Int(tint)) = config.get("tint") else {
             return Err("no tint".into());
         };
-        Ok((0..stack.count())
+        let mut parts: Vec<SpecialModelPart> = (0..stack.count())
             .map(|i| {
                 SpecialModelPart::new(self.0)
                     .translated([i as f32, 0.0, 0.0])
                     .with_tints(vec![*tint as u32])
             })
-            .collect())
+            .collect();
+        if stack.count() == 2 {
+            parts.push(
+                SpecialModelPart::stack(stack.clone(), ItemDisplayContext::Fixed)
+                    .translated([0.5, 0.25, 0.5]),
+            );
+        }
+        Ok(parts)
     }
 }
 pub(super) fn register(renderers: &mut dyn SpecialModelRenderers) {
@@ -104,6 +111,8 @@ fn wire_loopback_special_model_renderers_register_and_answer_alike_for_native_an
                         SpecialModelPart::new("wire_test:item/pan")
                             .translated([1.0, 0.0, 0.0])
                             .with_tints(vec![0x7F11_2233]),
+                        SpecialModelPart::stack(stack(2), ItemDisplayContext::Fixed)
+                            .translated([0.5, 0.25, 0.5]),
                     ],
                     "guest {guest}"
                 );

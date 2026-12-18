@@ -32,8 +32,8 @@ use horizon_assets::{
     item_bake::{BakedItemModel, SpriteLookup, SpriteMask, bake_item_model, bake_sprite_layer},
     item_model::{
         ClientItem, Context, DisplayContext, FoilType, ItemEnv, ItemModelNode, ItemModels,
-        LayerContent, LevelState, OwnerState, PreparedParts, SpecialModel, StackView,
-        StaticComponentMask,
+        LayerContent, LevelState, OwnerState, PreparedParts, SpecialModel, SpecialPartKind,
+        StackView, StaticComponentMask,
     },
     model::Direction,
     palette::PalettedPermutations,
@@ -65,6 +65,8 @@ pub struct ItemQuad {
     pub normal: Vec3,
     pub color: u32,
     pub foil: Foil,
+    /// The enclosing stack's CIT overlay must not cover an inner item's faces.
+    pub nested: bool,
     /// `MaterialInfo.lightEmission` (block light floor).
     pub light_emission: u8,
     /// The render type culls back faces (`entitySolid`): world drawing discards them.
@@ -167,6 +169,17 @@ impl ItemSink for Vec<ItemQuad> {
     }
 }
 
+/// Special models submit through their own sinks rather than `submit_quads`.
+struct NestedQuads<'a>(&'a mut dyn ItemSink);
+impl ItemSink for NestedQuads<'_> {
+    fn quad(&mut self, quad: ItemQuad) {
+        self.0.quad(ItemQuad {
+            nested: true,
+            ..quad
+        });
+    }
+}
+
 /// Data special renderers read from the game (registries, skins).
 pub trait SpecialHost {
     /// The banner atlas texture of a banner pattern (`entity/banner/<asset>`).
@@ -204,6 +217,8 @@ pub struct LayerRender {
     pub geometry: LayerGeometry,
     pub tints: Vec<i32>,
     pub foil: FoilType,
+    /// A stack part keeps its own foil even when CIT replaces the outer item's glint.
+    pub nested: bool,
     /// `applyTransform`: the display transform, then the local transform.
     pub matrix: Mat4,
     /// `particleMaterial` (atlas sprite name).
@@ -285,6 +300,7 @@ impl ItemRenderState {
     ) {
         for layer in &self.layers {
             let m = pose * layer.matrix;
+            let mut nested;
             match &layer.geometry {
                 LayerGeometry::Quads(baked) => {
                     submit_quads(renderer, baked, layer, self.display, m, sprites, sink);
@@ -297,7 +313,12 @@ impl ItemRenderState {
                     m,
                     sprites,
                     host,
-                    sink,
+                    if layer.nested {
+                        nested = NestedQuads(sink);
+                        &mut nested
+                    } else {
+                        sink
+                    },
                 ),
             }
         }
@@ -649,6 +670,7 @@ fn submit_quads(
             pos,
             uv,
             foil_uv: q.uv,
+            nested: layer.nested,
             gui_glint_uv: (atlas.is_some() || core_atlas.is_some())
                 .then(|| match last_glint {
                     Some((sprite, rect)) if sprite == q.material.sprite => rect,
@@ -1189,6 +1211,7 @@ impl ItemRenderer {
             layers.push(LayerRender {
                 geometry: LayerGeometry::Quads(entry.model),
                 tints: layer.tints,
+                nested: false,
                 foil: FoilType::None,
                 matrix,
                 uses_block_light,
@@ -1348,28 +1371,35 @@ impl ItemRenderer {
         out
     }
     /// A special model renderer's answer `parts` for a model node of `base`, prepared to draw:
-    /// `base` and each part's model baked, once, when the answer is accepted, so a draw looks
-    /// nothing up by name. A part naming a model the packs don't have refuses them all, and the
-    /// layer draws the missing model.
+    /// `base` and each model part baked once when the answer is accepted, so a draw looks
+    /// nothing up by name; nested stack parts are kept for draw-time resolution so their own
+    /// resource pack models, tints, foil and animations stay live. A model part naming a model
+    /// the packs don't have refuses them all, and the layer draws the missing model.
     pub fn prepare_parts(
         &self,
         base: &str,
         parts: &[horizon_assets::item_model::SpecialPart],
     ) -> PreparedParts {
-        let part = |model: &str, tints, pose, item_transform| {
+        let model_part = |model: &str, tints, pose, item_transform| {
             let entry = self.bake_entry(model);
             PreparedPart {
-                extents: entry.extents,
-                geometry: entry.model,
-                tints,
+                content: PreparedPartContent::Model {
+                    geometry: entry.model,
+                    extents: entry.extents,
+                    tints,
+                },
                 pose,
                 item_transform,
             }
         };
-        let parts = match parts.iter().find(|p| !self.library.resolves(&p.model)) {
+        let unknown = parts.iter().find_map(|p| match &p.kind {
+            SpecialPartKind::Model(model) if !self.library.resolves(model) => Some(model.as_str()),
+            _ => None,
+        });
+        let parts = match unknown {
             Some(unknown) => {
-                warn_unknown_part_once(&unknown.model);
-                vec![part(
+                warn_unknown_part_once(unknown);
+                vec![model_part(
                     MISSING_MODEL,
                     Vec::new(),
                     horizon_assets::math::Mat4::IDENTITY,
@@ -1378,50 +1408,150 @@ impl ItemRenderer {
             }
             None => parts
                 .iter()
-                .map(|p| part(&p.model, p.tints.clone(), p.pose, p.item_transform.clone()))
+                .map(|p| match &p.kind {
+                    SpecialPartKind::Model(model) => {
+                        model_part(model, p.tints.clone(), p.pose, p.item_transform.clone())
+                    }
+                    SpecialPartKind::Stack { stack, display } => PreparedPart {
+                        content: PreparedPartContent::Stack {
+                            stack: stack.clone(),
+                            display: *display,
+                        },
+                        pose: p.pose,
+                        item_transform: p.item_transform.clone(),
+                    },
+                })
                 .collect(),
         };
         let base = self.bake(base);
         PreparedParts(Arc::new(PreparedSpecial { base, parts }))
     }
-    /// The layers of a prepared answer (`LayerContent::Parts`), one for each part: the part's own
-    /// model's quads, posed under the layer's transform, with the part's own item display
-    /// transform when set or the base model's display transform otherwise, and the base model's
-    /// particle and GUI light.
+    /// The layers of a prepared answer (`LayerContent::Parts`), one for each model part and the
+    /// resolved layers of each nested stack part. Returns `false` if a nested stack part was
+    /// refused (cycle, budget exceeded, or nested refusal); at root depth this replaces the
+    /// answer with the missing model.
+    #[allow(clippy::too_many_arguments)]
     fn push_parts(
         &self,
         layers: &mut Vec<LayerRender>,
-        display: DisplayContext,
+        current_stack: &StackView,
+        ctx: &Context<'_>,
+        env: &dyn ItemEnv,
         (foil, transform): (FoilType, horizon_assets::math::Mat4),
         prepared: &PreparedParts,
-    ) {
+    ) -> bool {
         let Some(prepared) = prepared.0.downcast_ref::<PreparedSpecial>() else {
             // Only `prepare_parts` makes them.
-            return;
+            return true;
         };
         let base = &prepared.base;
+        let layers_start = layers.len();
+        let has_stack = prepared
+            .parts
+            .iter()
+            .any(|p| matches!(p.content, PreparedPartContent::Stack { .. }));
+        let _self_active = (has_stack && NESTED_STACKS.with(|s| s.active.borrow().is_empty()))
+            .then(|| ActiveStackGuard::push(current_stack.clone(), ctx.display));
+        let mut refused = false;
         for part in &prepared.parts {
             // Under `applyTransform`'s half-block offset, so a part's pose is about the model's
-            // corner, as its elements are.
+            // corner, as its elements are (and for a nested stack, places the inner item's centre).
             let local = transform.mul(&part.pose);
             let matrix = match part.item_transform.as_ref() {
                 Some(item_transform) => horizon_assets::item_bake::item_transform_matrix(
                     Some(item_transform),
-                    display.left_hand(),
+                    ctx.display.left_hand(),
                 )
                 .mul(&local),
-                None => base.layer_matrix(display, &local),
+                None => base.layer_matrix(ctx.display, &local),
             };
-            layers.push(LayerRender {
-                geometry: LayerGeometry::Quads(part.geometry.clone()),
-                tints: part.tints.clone(),
-                foil,
-                matrix: glam_matrix(&matrix),
-                uses_block_light: base.uses_block_light,
-                particle: sprite_name(&base.particle.sprite).to_owned(),
-                extents: part.extents.clone(),
-            });
+            match &part.content {
+                PreparedPartContent::Model {
+                    geometry,
+                    extents,
+                    tints,
+                } => {
+                    layers.push(LayerRender {
+                        geometry: LayerGeometry::Quads(geometry.clone()),
+                        tints: tints.clone(),
+                        nested: false,
+                        foil,
+                        matrix: glam_matrix(&matrix),
+                        uses_block_light: base.uses_block_light,
+                        particle: sprite_name(&base.particle.sprite).to_owned(),
+                        extents: extents.clone(),
+                    });
+                }
+                PreparedPartContent::Stack {
+                    stack: inner_stack,
+                    display: inner_display,
+                } => {
+                    let is_cycle = NESTED_STACKS.with(|s| {
+                        s.active.borrow().iter().any(|(stack, display)| {
+                            display == inner_display && stack == inner_stack
+                        })
+                    });
+                    if is_cycle {
+                        warn_nested_stack_once(&current_stack.item, "cyclic nested item stack");
+                        refused = true;
+                        break;
+                    }
+                    let over_budget =
+                        NESTED_STACKS.with(|s| s.expanded.get() >= mod_api::MAX_NESTED_STACK_PARTS);
+                    if over_budget {
+                        warn_nested_stack_once(
+                            &current_stack.item,
+                            "too many nested item stack parts",
+                        );
+                        refused = true;
+                        break;
+                    }
+                    NESTED_STACKS.with(|s| s.expanded.set(s.expanded.get() + 1));
+                    let _inner_active = ActiveStackGuard::push(inner_stack.clone(), *inner_display);
+                    let (inner_state, ok) = self.resolve_inner(
+                        inner_stack,
+                        *inner_display,
+                        ctx.owner,
+                        ctx.level,
+                        ctx.seed,
+                        env,
+                        None,
+                        Vec::new(),
+                    );
+                    drop(_inner_active);
+                    if !ok {
+                        refused = true;
+                        break;
+                    }
+                    let outer_glam = glam_matrix(&matrix);
+                    for mut inner_layer in inner_state.layers {
+                        inner_layer.matrix = outer_glam * inner_layer.matrix;
+                        inner_layer.uses_block_light = base.uses_block_light;
+                        inner_layer.nested = true;
+                        sprite_name(&base.particle.sprite).clone_into(&mut inner_layer.particle);
+                        layers.push(inner_layer);
+                    }
+                }
+            }
         }
+        if refused {
+            layers.truncate(layers_start);
+            if NESTED_STACKS.with(|s| s.depth.get()) == 1 {
+                let entry = self.bake_entry(MISSING_MODEL);
+                layers.push(LayerRender {
+                    geometry: LayerGeometry::Quads(entry.model),
+                    tints: Vec::new(),
+                    nested: false,
+                    foil,
+                    matrix: glam_matrix(&base.layer_matrix(ctx.display, &transform)),
+                    uses_block_light: base.uses_block_light,
+                    particle: sprite_name(&base.particle.sprite).to_owned(),
+                    extents: entry.extents,
+                });
+            }
+            return false;
+        }
+        true
     }
     /// `ItemModelResolver.updateForTopItem`.
     pub fn resolve(
@@ -1462,8 +1592,24 @@ impl ItemRenderer {
         seed: i32,
         env: &dyn ItemEnv,
         rule: Option<usize>,
-        mut layers: Vec<LayerRender>,
+        layers: Vec<LayerRender>,
     ) -> ItemRenderState {
+        self.resolve_inner(stack, display, owner, level, seed, env, rule, layers)
+            .0
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_inner(
+        &self,
+        stack: &StackView,
+        display: DisplayContext,
+        owner: Option<&OwnerState>,
+        level: Option<&LevelState>,
+        seed: i32,
+        env: &dyn ItemEnv,
+        rule: Option<usize>,
+        mut layers: Vec<LayerRender>,
+    ) -> (ItemRenderState, bool) {
+        let _depth = ResolveDepthGuard::enter();
         layers.clear();
         let ctx = Context {
             display,
@@ -1473,6 +1619,7 @@ impl ItemRenderer {
         };
         let resolved = self.models.resolve(stack, &ctx, env);
         let mut animated = false;
+        let mut ok = true;
         layers.reserve(resolved.layers.len());
         for layer in resolved.layers {
             let (geometry, baked, extents) = match layer.content {
@@ -1501,7 +1648,11 @@ impl ItemRenderer {
                         entry.extents,
                     )
                 }
-                LayerContent::Missing => {
+                LayerContent::Refused if NESTED_STACKS.with(|s| s.depth.get()) > 1 => {
+                    ok = false;
+                    break;
+                }
+                LayerContent::Missing | LayerContent::Refused => {
                     let entry = self.bake_entry(MISSING_MODEL);
                     (
                         LayerGeometry::Quads(entry.model.clone()),
@@ -1525,12 +1676,19 @@ impl ItemRenderer {
                 LayerContent::Parts(prepared) => {
                     // What a mod drew may change with every draw, so no GUI item is kept.
                     animated = true;
-                    self.push_parts(
+                    if !self.push_parts(
                         &mut layers,
-                        display,
+                        stack,
+                        &ctx,
+                        env,
                         (layer.foil, layer.transform),
                         &prepared,
-                    );
+                    ) {
+                        ok = false;
+                        if NESTED_STACKS.with(|s| s.depth.get()) > 1 {
+                            break;
+                        }
+                    }
                     continue;
                 }
             };
@@ -1540,6 +1698,7 @@ impl ItemRenderer {
             layers.push(LayerRender {
                 geometry,
                 tints: layer.tints,
+                nested: false,
                 foil: layer.foil,
                 matrix: glam_matrix(&baked.layer_matrix(display, &layer.transform)),
                 uses_block_light: baked.uses_block_light,
@@ -1547,15 +1706,18 @@ impl ItemRenderer {
                 extents,
             });
         }
-        ItemRenderState {
-            display,
-            layers,
-            oversized_in_gui: resolved.oversized_in_gui,
-            animated,
-            cit_glint: None,
-            hdr_tier: 0,
-            hdr_light: 0,
-        }
+        (
+            ItemRenderState {
+                display,
+                layers,
+                oversized_in_gui: resolved.oversized_in_gui,
+                animated,
+                cit_glint: None,
+                hdr_tier: 0,
+                hdr_light: 0,
+            },
+            ok,
+        )
     }
     /// `GrassColor.get` over the loaded colormap.
     pub fn grass_color(&self, temperature: f64, downfall: f64) -> i32 {
@@ -1611,12 +1773,83 @@ struct PreparedSpecial {
     base: Arc<BakedItemModel>,
     parts: Vec<PreparedPart>,
 }
+enum PreparedPartContent {
+    Model {
+        geometry: Arc<BakedItemModel>,
+        extents: Arc<Vec<Vec3>>,
+        tints: Vec<i32>,
+    },
+    Stack {
+        stack: StackView,
+        display: DisplayContext,
+    },
+}
 struct PreparedPart {
-    geometry: Arc<BakedItemModel>,
-    extents: Arc<Vec<Vec3>>,
-    tints: Vec<i32>,
+    content: PreparedPartContent,
     pose: horizon_assets::math::Mat4,
     item_transform: Option<horizon_assets::model::ItemTransform>,
+}
+/// Per-thread nesting state for [`PreparedPartContent::Stack`] expansion during one top-level
+/// [`ItemRenderer::resolve_with_rule_into`] call.
+struct NestedStackState {
+    depth: std::cell::Cell<usize>,
+    expanded: std::cell::Cell<usize>,
+    active: std::cell::RefCell<Vec<(StackView, DisplayContext)>>,
+}
+thread_local! {
+    static NESTED_STACKS: NestedStackState = const {
+        NestedStackState {
+            depth: std::cell::Cell::new(0),
+            expanded: std::cell::Cell::new(0),
+            active: std::cell::RefCell::new(Vec::new()),
+        }
+    };
+}
+struct ResolveDepthGuard;
+impl ResolveDepthGuard {
+    fn enter() -> Self {
+        NESTED_STACKS.with(|s| s.depth.set(s.depth.get() + 1));
+        Self
+    }
+}
+impl Drop for ResolveDepthGuard {
+    fn drop(&mut self) {
+        NESTED_STACKS.with(|s| {
+            let next = s.depth.get().saturating_sub(1);
+            s.depth.set(next);
+            if next == 0 && s.expanded.get() > 0 {
+                s.expanded.set(0);
+            }
+        });
+    }
+}
+struct ActiveStackGuard;
+impl ActiveStackGuard {
+    fn push(stack: StackView, display: DisplayContext) -> Self {
+        NESTED_STACKS.with(|s| s.active.borrow_mut().push((stack, display)));
+        Self
+    }
+}
+impl Drop for ActiveStackGuard {
+    fn drop(&mut self) {
+        NESTED_STACKS.with(|s| {
+            s.active.borrow_mut().pop();
+        });
+    }
+}
+/// Says once per item id and reason that a nested stack part was refused.
+fn warn_nested_stack_once(item: &str, reason: &'static str) {
+    static SEEN: Mutex<std::collections::BTreeSet<(String, &'static str)>> =
+        Mutex::new(std::collections::BTreeSet::new());
+    if SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((item.to_owned(), reason))
+    {
+        log::warn!(
+            "Horizon: a special model renderer for {item} was refused ({reason}); the item draws the missing model"
+        );
+    }
 }
 /// Says once per model id that a mod's special model renderer drew a model the packs don't have.
 fn warn_unknown_part_once(model: &str) {
@@ -2292,6 +2525,7 @@ mod tests {
         let state = ItemRenderState {
             display: DisplayContext::Ground,
             layers: vec![LayerRender {
+                nested: false,
                 geometry: LayerGeometry::Special {
                     model: SpecialModel {
                         kind: horizon_assets::item_model::SpecialKind::Trident,
@@ -2633,6 +2867,7 @@ mod tests {
             normal: Vec3::Z,
             color: 0x00FF_FFFF,
             foil: Foil::None,
+            nested: false,
             light_emission: 0,
             cull_back: false,
             translucent,
@@ -3648,6 +3883,7 @@ mod tests {
         let layer = LayerRender {
             geometry: LayerGeometry::Quads(baked),
             tints: Vec::new(),
+            nested: false,
             foil: FoilType::None,
             matrix: Mat4::IDENTITY,
             particle: String::from("test:item/a"),

@@ -486,7 +486,7 @@ fn draw_quads(
     draw_quads_with(quads, lights, batch, rect, glint, None, None);
 }
 
-/// [`draw_quads`], then a stack's CIT glint layers over every face.
+/// [`draw_quads`], then a stack's CIT glint over its own faces only.
 fn draw_quads_with(
     quads: &[ItemQuad],
     lights: (Vec3, Vec3),
@@ -500,6 +500,7 @@ fn draw_quads_with(
     let mut fans = Vec::new();
     for face in depth::sort(quads) {
         let q = &quads[face.quad];
+        let apply_cit = cit.is_some() && !q.nested;
         let points: Vec<_> = face
             .corners
             .iter()
@@ -519,7 +520,7 @@ fn draw_quads_with(
                 continue;
             }
             if let Some(block_light) = pack_light
-                && cit.is_none()
+                && !apply_cit
                 && q.foil == Foil::None
                 && q.gui_glint_uv.is_some()
             {
@@ -542,7 +543,7 @@ fn draw_quads_with(
             if q.foil != Foil::None {
                 emit(batch, &fan, |_| color, glint);
             }
-            if cit.is_some() {
+            if apply_cit {
                 fans.push(fan);
             }
         }
@@ -713,6 +714,7 @@ mod tests {
             normal: Vec3::Z,
             color,
             foil: Foil::None,
+            nested: false,
             light_emission: 0,
             cull_back: false,
             translucent: false,
@@ -866,8 +868,10 @@ mod tests {
         batch.glint_alpha = 0.5;
         let mut quad = face(0.0, 8.0, |_| 0.0, 0xFFFF_FFFF);
         quad.gui_glint_uv = Some([[42.0, 42.0]; 4]);
+        let mut nested = face(8.0, 16.0, |_| 0.0, 0xFFFF_FFFF);
+        nested.nested = true;
         draw_quads_with(
-            &[quad],
+            &[quad, nested],
             (Vec3::Z, Vec3::Z),
             &mut batch,
             [0.0, 0.0, 16.0, 16.0],
@@ -875,13 +879,14 @@ mod tests {
             Some(cit),
             None,
         );
-        // The square's two triangles, then the one layer over both: six vertices a triangle.
-        assert_eq!(batch.vertices.len(), 24);
+        // Both squares draw, but only the outer item's two triangles get the CIT overlay.
+        assert_eq!(batch.vertices.len(), 36);
         assert_eq!(
             batch.runs(),
-            [(0..12, Blend::Alpha), (12..24, Blend::CitGlint(1))]
+            [(0..24, Blend::Alpha), (24..36, Blend::CitGlint(1))]
         );
-        for v in &batch.vertices[12..] {
+        for v in &batch.vertices[24..] {
+            assert!(v.pos[1] <= 8.0);
             // Slot 1 in red; full intensity at half the glint strength in alpha.
             assert_eq!(v.color.to_le_bytes(), [1, 0, 0, 128]);
             assert_eq!(v.glint_uv, v.pos, "CIT retains the sprite-local UVs");
@@ -996,6 +1001,7 @@ mod tests {
         super::super::LayerRender {
             geometry: super::super::LayerGeometry::Quads(baked),
             tints,
+            nested: false,
             foil: super::super::FoilType::None,
             matrix,
             particle: String::new(),

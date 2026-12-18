@@ -90,6 +90,7 @@ fn state(sprite: &str, foil: FoilType, display: DisplayContext) -> ItemRenderSta
         display,
         layers: vec![LayerRender {
             geometry: LayerGeometry::Quads(Arc::new(baked)),
+            nested: false,
             tints: vec![],
             foil,
             matrix: Mat4::IDENTITY,

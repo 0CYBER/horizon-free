@@ -840,6 +840,7 @@ mod item_sprites_tests {
             particle: particle.to_owned(),
             uses_block_light: false,
             extents: Arc::new(Vec::new()),
+            nested: false,
         }
     }
 
@@ -857,6 +858,7 @@ mod item_sprites_tests {
             particle: particle.to_owned(),
             uses_block_light: false,
             extents: Arc::new(Vec::new()),
+            nested: false,
         }
     }
 

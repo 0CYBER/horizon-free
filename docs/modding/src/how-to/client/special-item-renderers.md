@@ -59,19 +59,39 @@ The item definition names the type in a `minecraft:special` model, with a `base`
 
 ## What the parts are
 
-- `model` is a model file of the packs (`example:item/skillet_pan`), with `elements` and textures as
-  any item model has.
+- `content` is a `SpecialPartContent`: either a resource model file of the packs
+  (`SpecialPartContent::Model`, built with `SpecialModelPart::new`) or a nested item stack
+  (`SpecialPartContent::Stack`, built with `SpecialModelPart::stack(stack, display)`).
 - `transform` is a row-major 3×4 affine transform in the special model's space: blocks, with the
-  origin at the model's corner, so an element's coordinates over 16. `translated` moves a part after
-  its transform; `with_transform` sets the whole of it.
+  origin at the model's corner, so an element's coordinates over 16. For a nested stack part, the
+  transform places the inner item's centre. `translated` moves a part after its transform;
+  `with_transform` sets the whole of it.
 - `tints` are ARGB colours per tint index, as an item model's `tints`: packed `0xAARRGGBB` in
   vanilla's space, which the game decodes once, as it does vanilla's tints. A face with a tint index
   past them, or none, draws white. A colour brighter than white (a linear value above 1) has no input
-  yet.
+  yet. `tints` are ignored for nested stack parts, which use the inner item's own tints.
 
 The renderer never sees the `base` model: the game draws all the parts with its display transforms
 (`display` for a hand, the GUI, the ground, a frame, the head), its particle and its GUI light, as
 vanilla's special models do. The node's own `transformation` applies to every part.
+
+## Nested stacks
+
+Use `SpecialModelPart::stack(inner_stack, ItemDisplayContext::Fixed)` to draw another item — such as
+food on a plate or tools on a rack — using the player's resource pack rather than copying its model
+by hand:
+
+```rust,ignore
+parts.push(
+    SpecialModelPart::stack(held_food, ItemDisplayContext::Fixed)
+        .translated([0.5, 0.125, 0.5]),
+);
+```
+
+Each nested stack part is resolved through the item model resolver at draw time under its `display`
+context, keeping the inner item's own models, tints, enchantment foil, display transform, and any
+per-frame animation. Its resolved layers sit under the part's pose. OptiFine CIT rules are not
+applied to the inner item.
 
 ## When it is asked
 
@@ -94,5 +114,8 @@ the screen, or changes, is asked again when it is next drawn; a resource reload 
   until then; nothing it answered is drawn in part.
 - A part naming a model no pack has makes that answer draw the missing model, logged once for the
   model.
+- A nested stack part that repeats an ancestor stack in the same display context, exceeds
+  `MAX_NESTED_STACK_PARTS` (64) stack expansions in one draw, or carries an unreadable stack refuses
+  the answer whole and draws the missing model, logged once per item.
 
 Renderer answers depend only on stack and configuration. Host-state changes do not invalidate a continuously drawn unchanged stack. Answers drop after all views stop drawing the stack or resources reload.

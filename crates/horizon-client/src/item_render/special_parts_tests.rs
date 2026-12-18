@@ -3,7 +3,9 @@
 //! light, in every display context and after a reload. Original assets: one cube A, two cubes B.
 use super::*;
 use horizon_assets::{
-    item_model::{PreparedParts, SpecialModelSlot, SpecialPart, register_special_model_types},
+    item_model::{
+        PreparedParts, SpecialModelSlot, SpecialPart, SpecialPartKind, register_special_model_types,
+    },
     resource_source::ResourceRoot,
 };
 use std::fs;
@@ -23,9 +25,18 @@ impl ItemEnv for Pan<'_> {
         assert_eq!((slot, base), (SpecialModelSlot(0), "spt:item/base"));
         assert_eq!(config.get("handle"), Some(&horizon_core::nbt::Tag::Byte(2)));
         let part = |model: &str| SpecialPart {
-            model: model.to_owned(),
+            kind: SpecialPartKind::Model(model.to_owned()),
             pose: horizon_assets::math::Mat4::translation([0.25, 0.0, 0.0]),
             tints: vec![0xFFCC_2211_u32 as i32],
+            item_transform: None,
+        };
+        let stack_part = |inner: StackView, pose| SpecialPart {
+            kind: SpecialPartKind::Stack {
+                stack: inner,
+                display: DisplayContext::None,
+            },
+            pose,
+            tints: Vec::new(),
             item_transform: None,
         };
         let parts = match stack.count {
@@ -40,6 +51,60 @@ impl ItemEnv for Pan<'_> {
                 tints: vec![[WHITE, GREY][stack.count as usize - 6]],
                 ..part("spt:item/a")
             }],
+            // A tinted model part beside a nested stack part (white_cube draws with its own white
+            // tint, ignoring the outer part's tint).
+            8 => vec![
+                part("spt:item/a"),
+                stack_part(
+                    self::stack("spt:white_cube", 1),
+                    horizon_assets::math::Mat4::translation([0.5, 0.5, 0.5]),
+                ),
+            ],
+            // Direct self-referencing cycle: stack(pan, 9) -> stack(pan, 9).
+            9 => vec![
+                part("spt:item/a"),
+                stack_part(stack.clone(), horizon_assets::math::Mat4::IDENTITY),
+            ],
+            // Mutual cycle: stack(pan, 10) -> stack(pan, 11) -> stack(pan, 10).
+            10 => vec![stack_part(
+                self::stack("spt:pan", 11),
+                horizon_assets::math::Mat4::IDENTITY,
+            )],
+            11 => vec![stack_part(
+                self::stack("spt:pan", 10),
+                horizon_assets::math::Mat4::IDENTITY,
+            )],
+            // Two identical non-cyclic nested stacks on the same plate.
+            12 => vec![
+                stack_part(
+                    self::stack("spt:white_cube", 1),
+                    horizon_assets::math::Mat4::translation([0.25, 0.5, 0.5]),
+                ),
+                stack_part(
+                    self::stack("spt:white_cube", 1),
+                    horizon_assets::math::Mat4::translation([0.75, 0.5, 0.5]),
+                ),
+            ],
+            // Exceeds MAX_NESTED_STACK_PARTS (65 stack parts in one draw).
+            13 => (0..=mod_api::MAX_NESTED_STACK_PARTS)
+                .map(|_| {
+                    stack_part(
+                        self::stack("spt:white_cube", 1),
+                        horizon_assets::math::Mat4::IDENTITY,
+                    )
+                })
+                .collect(),
+            14 => vec![
+                part("spt:item/a"),
+                stack_part(
+                    self::stack("spt:pan", 4),
+                    horizon_assets::math::Mat4::IDENTITY,
+                ),
+            ],
+            15 => vec![stack_part(
+                stack.clone(),
+                horizon_assets::math::Mat4::IDENTITY,
+            )],
             _ => vec![part("spt:item/b")],
         };
         Some(self.0.prepare_parts(base, &parts))
@@ -98,6 +163,11 @@ fn renderer(root: &std::path::Path, b_cubes: usize) -> ItemRenderer {
         root,
         "assets/spt/items/pan.json",
         r#"{"model":{"type":"minecraft:special","base":"spt:item/base","model":{"type":"spt:pan","handle":2}}}"#,
+    );
+    write(
+        root,
+        "assets/spt/items/context.json",
+        r#"{"model":{"type":"minecraft:select","property":"minecraft:display_context","cases":[{"when":"gui","model":{"type":"minecraft:special","base":"spt:item/base","model":{"type":"spt:pan","handle":2}}}],"fallback":{"type":"minecraft:model","model":"spt:item/a"}}}"#,
     );
     write(
         root,
@@ -246,6 +316,32 @@ fn a_registered_special_model_draws_its_renderers_resource_models() {
 
     // A special type no mod registered isn't loaded: its item draws the missing model.
     assert!(is_missing(&resolve("spt:stranger", 1, DisplayContext::Gui)));
+
+    // Nested stack part: draws the inner white_cube with its own white tint beside the tinted
+    // model part, is animated, and self/mutual cycles or exceeding MAX_NESTED_STACK_PARTS draw
+    // the missing model.
+    let nested = resolve("spt:pan", 8, DisplayContext::Gui);
+    assert!(nested.animated);
+    assert_eq!(nested.layers[1].particle, "spt:item/flour");
+    let stack_first = resolve("spt:pan", 12, DisplayContext::Gui);
+    assert!(!stack_first.uses_block_light());
+    let centered = resolve("spt:pan", 8, DisplayContext::None);
+    let inner = resolve("spt:white_cube", 1, DisplayContext::None);
+    assert_eq!(centered.layers[1].matrix, inner.layers[0].matrix);
+    assert!(is_missing(&resolve("spt:pan", 14, DisplayContext::Gui)));
+    let switched = resolve("spt:context", 15, DisplayContext::Gui);
+    assert!(!is_missing(&switched));
+    assert_eq!(quads(&renderer, &switched).len(), 6);
+    let nested_quads = quads(&renderer, &nested);
+    assert_eq!(nested_quads.len(), 12);
+    assert!(nested_quads[..6].iter().all(|q| !q.nested));
+    assert!(nested_quads[6..].iter().all(|q| q.nested));
+    assert!(nested_quads[..6].iter().all(|q| q.color == 0xFFCC_2211));
+    assert!(nested_quads[6..].iter().all(|q| q.color == WHITE as u32));
+    assert!(is_missing(&resolve("spt:pan", 9, DisplayContext::Gui)));
+    assert!(is_missing(&resolve("spt:pan", 10, DisplayContext::Gui)));
+    assert_eq!(quads(&renderer, &stack_first).len(), 12);
+    assert!(is_missing(&resolve("spt:pan", 13, DisplayContext::Gui)));
 
     // A reload that makes B three cubes draws 18 quads for the same stack.
     let reloaded = super::special_parts_tests::renderer(&root, 3);
