@@ -418,6 +418,7 @@ pub fn elder_curse_param(silent: bool) -> f32 {
 pub fn elder_server_ai_step(m: &mut Mob, cx: &mut Cx) {
     if (m.age as i64 + i64::from(m.id)) % 1200 == 0 {
         cx.events.push(MobEvent::ElderCurse {
+            mob: m.id,
             at: [m.position.x, m.position.y, m.position.z],
             silent: m.silent,
         });

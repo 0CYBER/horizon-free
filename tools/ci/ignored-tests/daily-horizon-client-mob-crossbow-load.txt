@@ -1,0 +1,2 @@
+# A mob loading its off-hand crossbow through the CrossbowLoad handler, using prepared vanilla resources.
+horizon-client game::crossbow::tests::a_mob_loads_its_offhand_crossbow_not_its_main_hand lib daily resources

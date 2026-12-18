@@ -7,8 +7,11 @@ walls an elder guardian into a water box near the player (no line of sight: it n
 ticks, so ElderGuardian.customServerAiStep's `(tickCount + id) % 1200 == 0` comes exactly once: Mining Fatigue III
 for players within 50 blocks, and to each a GUARDIAN_ELDER_EFFECT game event whose parameter is 1 for a loud elder
 and 0 for a silent one (`isSilent() ? 0.0F : 1.0F`; ClientPacketListener.handleGameEvent then shows the apparition
-and plays the curse only for 1). Once with a loud elder, then, the fatigue cleared, with a `Silent:1b` one. Each
-phase must send exactly one curse with that parameter.
+and plays the curse only for 1). `MobEffectUtil.addEffectToPlayersAround` curses a player only when
+`player.gameMode.isSurvival()` (vanilla's `GameType.isSurvival` covers survival and adventure alike, so creative
+and spectator are spared) and never one allied to the elder (`!source.isAlliedTo(player)`). The phases run a loud
+and a silent survival curse, an adventure curse, creative and spectator sparings, and survival allied/enemy-team
+cases, each checked for both the curse event and the mining fatigue actually applied.
 """
 import argparse
 import json
@@ -31,8 +34,16 @@ except ImportError:
     from test_server_world_gen_parity import escape
 
 PLAYER = 'Tester'
-# The phase, the elder's Silent flag and the parameter its curse is sent with.
-PHASES = [('loud', False, 1.0), ('silent', True, 0.0)]
+# The phase, the elder's Silent flag, the parameter its curse is sent with (None
+# when the player is spared), the player's gamemode and the team setup: the elder
+# joins red in the allied/enemy phases, where the player is on red/blue.
+PHASES = [('loud', False, 1.0, 'survival', 'none'),
+          ('silent', True, 0.0, 'survival', 'none'),
+          ('adventure', False, 1.0, 'adventure', 'none'),
+          ('creative', False, None, 'creative', 'none'),
+          ('spectator', False, None, 'spectator', 'none'),
+          ('allied', False, None, 'survival', 'allied'),
+          ('enemy_team', False, 1.0, 'survival', 'enemy')]
 # One more than the curse's period: its tick comes exactly once.
 STEPS = 1201
 MESSAGE = re.compile(r'\[Server thread/INFO\]: (?:System chat: )?(.*)$')
@@ -60,7 +71,9 @@ def run_side(label, command, client_command, out):
     def reply(text):
         nonlocal serial
         serial += 1
-        marker = f'elder_curse_barrier_{serial}'
+        # Not an `elder_curse_` marker: the transcript reads that prefix as a phase
+        # change, and a barrier say must not relabel the curse it precedes.
+        marker = f'tickbarrier_{serial}'
         start = len(server.lines)
         server.console(text)
         server.console(f'say {marker}')
@@ -93,7 +106,7 @@ def run_side(label, command, client_command, out):
             reply('fill 0 219 0 15 219 15 minecraft:stone')
             reply(f'tp {PLAYER} 8.5 220 11.5')
             reply('tick rate 200')
-            for name, silent, _ in PHASES:
+            for name, silent, _, gamemode, teams in PHASES:
                 reply('fill 1 215 1 5 219 5 minecraft:stone')
                 reply('fill 2 216 2 4 218 4 minecraft:water')
                 reply('summon minecraft:elder_guardian 3.5 216.5 3.5 '
@@ -102,6 +115,16 @@ def run_side(label, command, client_command, out):
                 observed = reply('execute if entity @e[tag=elder_curse'
                                  + (',nbt={Silent:1b}]' if silent else ',nbt=!{Silent:1b}]'))
                 assert any('Test passed' in line for line in observed), (name, observed)
+                reply(f'gamemode {gamemode} {PLAYER}')
+                if teams == 'allied':
+                    reply('team add red')
+                    reply(f'team join red {PLAYER}')
+                    reply('team join red @e[tag=elder_curse]')
+                elif teams == 'enemy':
+                    reply('team add red')
+                    reply('team add blue')
+                    reply('team join red @e[tag=elder_curse]')
+                    reply(f'team join blue {PLAYER}')
                 server.console(f'say elder_curse_{name}')
                 server.wait_for(rf'<{PLAYER}> elder curse phase {name}', timeout=120)
                 advance(STEPS)
@@ -117,23 +140,32 @@ def run_side(label, command, client_command, out):
     lines = transcript.read_text().splitlines()
     assert not any(line.startswith('error ') for line in lines), lines[-10:]
     curses = []
+    fatigue = {}
     for line in lines:
-        if line.startswith('play-elder-curse '):
-            phase, param = line.split()[1:]
-            curses.append({'phase': phase, 'param': float(param)})
-    return {'curses': curses}
+        if not line.startswith('play-elder-curse '):
+            continue
+        parts = line.split()[1:]
+        if parts[1:] and parts[1] == 'fatigue':
+            fatigue[parts[0]] = True
+        elif parts[1] == 'curse':
+            curses.append({'phase': parts[0], 'param': float(parts[2])})
+    return {'curses': curses, 'fatigue': fatigue}
 
 
 def checks(result):
     failures = []
-    for name, _, param in PHASES:
+    for name, _, param, _, _ in PHASES:
+        expected = [] if param is None else [param]
         sent = [c['param'] for c in result['curses'] if c['phase'] == name]
-        if sent != [param]:
-            failures.append({'phase': name, 'expected': [param], 'sent': sent})
+        if sent != expected:
+            failures.append({'phase': name, 'expected': expected, 'sent': sent})
+        if result['fatigue'].get(name, False) != (param is not None):
+            failures.append({'phase': name, 'expected_fatigue': param is not None,
+                             'fatigue': result['fatigue'].get(name, False)})
     stray = [c for c in result['curses'] if c['phase'] not in {p[0] for p in PHASES}]
     if stray:
         failures.append({'phase': 'outside', 'expected': [], 'sent': stray})
-    return {'checks': len(PHASES) + 1, 'failures': failures}
+    return {'checks': 2 * len(PHASES) + 1, 'failures': failures}
 
 
 def main():

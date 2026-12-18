@@ -2256,9 +2256,11 @@ pub enum MobEvent {
         /// custom `minecraft:post_attack` enchantment effects when the hit lands.
         wielder: Option<u32>,
     },
-    /// `ElderGuardian`'s curse on players within 50 blocks; a silent elder's
+    /// `ElderGuardian`'s curse (`MobEffectUtil.addEffectToPlayersAround` with
+    /// the elder as source) on players within 50 blocks; a silent elder's
     /// shows the apparition without the curse sound.
     ElderCurse {
+        mob: u32,
         at: [f64; 3],
         silent: bool,
     },

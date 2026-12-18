@@ -1,0 +1,2 @@
+# An elder guardian's curse spares creative, spectator and allied players (adventure is cursed), using prepared vanilla resources.
+horizon-client game::creatures::elder_curse_tests::the_elder_curse_spares_non_survival_class_and_allied_players lib daily resources

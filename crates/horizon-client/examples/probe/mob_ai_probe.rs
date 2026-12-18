@@ -243,6 +243,7 @@ fn goal_name(m: &Mob, name: &str) -> String {
         "AvoidEntity" | "CatAvoid" if m.species() == Species::Cat => "CatAvoidEntityGoal",
         "AvoidEntity" => "AvoidEntityGoal",
         "BowAttack" => "RangedBowAttackGoal",
+        "CrossbowAttack" => "RangedCrossbowAttackGoal",
         "Swell" => "SwellGoal",
         "LeapAtTarget" => "LeapAtTargetGoal",
         "EatBlock" => "EatBlockGoal",
@@ -856,6 +857,23 @@ fn print(out: &mut String, t: i32, i: usize, m: &Mob, player_down: bool, now: i6
         };
         let _ = write!(out, "\twolf {anger}");
     }
+    // Charged-projectile counts per hand when either holds a crossbow, matching
+    // the oracle: verifies which crossbow the goal charged.
+    let crossbow_in = |slot: usize| {
+        m.extra
+            .slot_stack(slot)
+            .filter(|s| &*s.item == "minecraft:crossbow")
+    };
+    let (main_xb, off_xb) = (
+        crossbow_in(horizon_items::equipment::MAINHAND),
+        crossbow_in(horizon_items::equipment::OFFHAND),
+    );
+    if main_xb.is_some() || off_xb.is_some() {
+        let n = |s: Option<&horizon_client::items::ItemStack>| {
+            s.and_then(|s| s.data()).map_or(0, |d| d.charged.len())
+        };
+        let _ = write!(out, "\tcrossbow {} {}", n(main_xb), n(off_xb));
+    }
     if let Some(b) = horizon_client::mobs::bee::get(m) {
         let anger = if b.anger_end > 0 {
             b.anger_end - now
@@ -1144,6 +1162,13 @@ pub fn main() -> horizon_client::Result<()> {
                         let stack =
                             ItemStack::new(&format!("minecraft:{id}"), count.parse().unwrap());
                         horizon_client::mobs::transport_items::set_held(&mut m, Some(stack));
+                    }
+                    x if x.starts_with("offhand=") => {
+                        let (id, count) = x[8..].split_once('*').unwrap();
+                        let stack =
+                            ItemStack::new(&format!("minecraft:{id}"), count.parse().unwrap());
+                        m.extra
+                            .set_slot_stack(horizon_items::equipment::OFFHAND, Some(stack));
                     }
                     // Set once the brain exists (below).
                     x if x.starts_with("cooldown=") => {}
@@ -1876,6 +1901,26 @@ pub fn main() -> horizon_client::Result<()> {
                     MobEvent::SourcedSoundId(name, source, _, volume, pitch) => {
                         Some((source.index(), name.clone(), *volume, *pitch))
                     }
+                    // The game's CrossbowLoad handling: the loading-end sound
+                    // when the weapon hand's crossbow took the loaded arrow.
+                    MobEvent::CrossbowLoad {
+                        mob, source, pitch, ..
+                    } => mobs
+                        .iter()
+                        .find(|m| m.id == *mob)
+                        .filter(|m| {
+                            m.extra
+                                .slot_stack(horizon_client::mobs::illager::crossbow_slot(m))
+                                .is_some_and(|s| &*s.item == "minecraft:crossbow")
+                        })
+                        .map(|_| {
+                            (
+                                source.index(),
+                                "minecraft:item.crossbow.loading_end".to_owned(),
+                                1.0,
+                                *pitch,
+                            )
+                        }),
                     _ => None,
                 };
                 if let Some((source, id, volume, pitch)) = sound {

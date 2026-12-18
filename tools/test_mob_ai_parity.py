@@ -80,6 +80,15 @@ def scenarios():
     add('vindicator_spear_close', 120, ['player 1.0 -60 0.5',
                                         'mob minecraft:vindicator 0.5 -60 0.5 270 364 persistent hand=stone_spear*1'],
         'time=18000')
+    # A pillager's crossbow may sit in either hand (`ProjectileUtil.getWeaponHoldingHand`):
+    # the off hand is the weapon hand when the main hand holds something else, and the
+    # main hand wins when both hold crossbows.
+    add('pillager_offhand_crossbow_player', 300, ['player 6.5 -60 0.5',
+                                                  'mob minecraft:pillager 0.5 -60 0.5 0 391 persistent hand=iron_sword*1 offhand=crossbow*1'])
+    add('pillager_both_hands_crossbow_player', 300, ['player 6.5 -60 0.5',
+                                                     'mob minecraft:pillager 0.5 -60 0.5 0 392 persistent hand=crossbow*1 offhand=crossbow*1'])
+    add('pillager_main_crossbow_player', 300, ['player 6.5 -60 0.5',
+                                               'mob minecraft:pillager 0.5 -60 0.5 0 393 persistent hand=crossbow*1'])
     # Drowned in a pool with the player on the shore and in the water.
     add('drowned_pool', 200, ['fill -6 -64 -6 6 -61 6 minecraft:water',
                               'player 9.5 -60 0.5',

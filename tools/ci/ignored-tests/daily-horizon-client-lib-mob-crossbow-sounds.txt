@@ -1,2 +1,3 @@
 # A mob's crossbow sounds (#20966), using prepared vanilla resources.
 horizon-client-lib mobs::illager::tests::a_pillager_s_crossbow_sounds_like_the_item_as_it_charges_and_fires lib daily resources
+horizon-client-lib mobs::illager::tests::an_offhand_crossbow_pillager_enters_the_goal_and_shoots lib daily resources
