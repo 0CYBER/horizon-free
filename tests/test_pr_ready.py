@@ -477,6 +477,7 @@ class PrReadyTests(unittest.TestCase):
         self.assertFalse(home.exists(), "the scratch home is removed afterwards")
 
     @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
+    @unittest.skipUnless(os.name == "posix", "the fake cargo is a shebang script Windows cannot exec")
     def test_the_launcher_fallback_asks_for_a_feature_the_launcher_has(self):
         """The macOS fallback must name gpui_platform/runtime_shaders: gpui_platform is launcher/Cargo.toml's
         rename of gpui-fast-platform, whose runtime_shaders reaches gpui_macos; the gpui rename (gpui-fast)
