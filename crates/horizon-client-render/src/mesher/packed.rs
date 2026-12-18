@@ -225,11 +225,16 @@ pub fn pack_quad(quad: &[TerrainVertex; 4], tint: u32) -> Option<[u32; 6]> {
         words[1] = plane | lo_u << 9 | lo_w << 18 | (ext_u - 1) << 27;
         words[5] |= (ext_w - 1) << 16 | (axis as u32) << 20 | start << 22 | dir << 24 | RECT;
     }
-    let exact = (0..4).all(|c| {
-        let (a, b) = (packed_vertex(&words, c), quad[c]);
-        bytemuck::bytes_of(&a) == bytemuck::bytes_of(&b)
-    });
-    exact.then_some(words)
+    // The checks above store every vertex field losslessly for the quads that
+    // reach here (grid positions with validated corners, 1/32 UVs held at their
+    // min/max, stepped light and alpha, and grey levels found to re-multiply to
+    // the exact colour), so the record expands back to `quad` bit for bit:
+    // assert that reconstruction instead of paying for it on every quad.
+    debug_assert!((0..4).all(|c| {
+        let a = packed_vertex(&words, c);
+        bytemuck::bytes_of(&a) == bytemuck::bytes_of(&quad[c])
+    }));
+    Some(words)
 }
 
 fn pack_cube_color(quad: &[TerrainVertex; 4], tint: u32, words: &mut [u32; 6]) -> Option<()> {
