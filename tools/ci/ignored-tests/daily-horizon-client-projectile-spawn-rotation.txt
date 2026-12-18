@@ -1,0 +1,4 @@
+horizon-client game::creatures::projectile_spawn_rotation_tests::a_pearl_endermite_snaps_to_the_throwers_rotation lib daily resources
+horizon-client game::creatures::projectile_spawn_rotation_tests::a_cooling_pearl_leaves_its_portal_cooldown_on_the_owner lib daily resources
+horizon-client game::creatures::projectile_spawn_rotation_tests::an_egg_chick_faces_the_way_the_egg_flew lib daily resources
+horizon-client game::potions::mob_instant_splash_tests::a_mob_splash_applies_instantaneous_effects_once_not_timed lib daily resources

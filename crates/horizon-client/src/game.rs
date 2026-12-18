@@ -7962,6 +7962,11 @@ impl Game<'_> {
                     ),
                 );
                 map.insert("Air".into(), horizon_core::nbt::Tag::Short(p.air as i16));
+                // Entity.saveWithoutId: the live portal cooldown, as for Fire/Air.
+                map.insert(
+                    "PortalCooldown".into(),
+                    horizon_core::nbt::Tag::Int(self.portals.player.cooldown),
+                );
                 // Entity.saveWithoutId: the `Invulnerable` flag always, its
                 // `invulnerable_time` window only while open, like a mob's
                 // save (arismoko/horizon#916).

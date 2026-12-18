@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Compare projectile Entity fields on summon, tick and chunk reload."""
+"""Compare projectile Entity fields on summon, tick and chunk reload, and the
+spawn/splash outcomes of thrown eggs, ender pearls and splash potions."""
 import argparse
 import json
 from pathlib import Path
@@ -281,6 +282,112 @@ def groups():
             *setup(f'/kill {target}'),
         ])
     portal_reload.extend(setup(f'/forceload remove {chunk}'))
+
+    floor = ('/fill 8 233 4 24 233 16 stone', '/fill 8 234 4 24 242 16 air')
+    unfill = ('/fill 8 233 4 24 242 16 air',)
+
+    # ThrownEgg.onHit snaps the chick to the egg's own yaw: 96 identical eggs
+    # hatch a random count on each side, but every chick must read back the
+    # egg's rotation, so the count itself is never compared.
+    egg = [*setup(*floor, '/kill @e[type=minecraft:chicken]', '/kill @e[type=minecraft:egg]')]
+    egg += [cmd('/summon minecraft:egg 12.5 236 8.5 '
+                '{Rotation:[123f,0f],Motion:[0.5d,-0.2d,0d]}', False) for _ in range(96)]
+    egg.append({'op': 'tick', 'n': 5})
+    egg.append(cmd('/data get entity @e[type=minecraft:egg,limit=1] Rotation'))
+    for _ in range(3):
+        egg.append({'op': 'tick', 'n': 1})
+        egg.append(cmd('/data get entity @e[type=minecraft:chicken,limit=1] Rotation'))
+    egg += setup('/kill @e[type=minecraft:egg]', '/kill @e[type=minecraft:chicken]', *unfill)
+
+    # ThrownSplashPotion branches on MobEffect.isInstantaneous for mobs too:
+    # saturation applies once (a no-op on the cow) and never lands as a timed
+    # effect, while speed beside it lands timed as usual.
+    splash = [*setup(*floor, '/kill @e[type=minecraft:cow]',
+                     '/kill @e[type=minecraft:splash_potion]', '/clear @s',
+                     '/tp @s 12.5 234 8.5 0 90',
+                     '/summon minecraft:cow 12.5 234 8.5 {NoAI:1b,Silent:1b,Tags:["splash_cow"]}',
+                     '/give @s minecraft:splash_potion[minecraft:potion_contents='
+                     '{custom_effects:[{id:"minecraft:saturation",duration:600,amplifier:0},'
+                     '{id:"minecraft:speed",duration:600,amplifier:0}]}]'),
+              {'op': 'use_item', 'sequence': 1, 'yaw': 0.0, 'pitch': 90.0},
+              {'op': 'tick', 'n': 3},
+              cmd('/execute unless entity @e[type=minecraft:splash_potion]', expect_result=1),
+              cmd('/execute if data entity @e[type=minecraft:cow,tag=splash_cow,limit=1] '
+                  'active_effects[{id:"minecraft:speed"}]', expect_result=1),
+              cmd('/execute unless data entity @e[type=minecraft:cow,tag=splash_cow,limit=1] '
+                  'active_effects[{id:"minecraft:saturation"}]', expect_result=1),
+              cmd('/data get entity @e[type=minecraft:cow,tag=splash_cow,limit=1] active_effects'),
+              cmd('/execute if data entity @s active_effects[{id:"minecraft:speed"}]',
+                  expect_result=1)]
+    splash += setup('/kill @e[type=minecraft:cow]',
+                    '/kill @e[type=minecraft:splash_potion]', *unfill)
+
+    # ThrownEnderpearl: a pearl still on a portal cooldown leaves
+    # setPortalCooldown() on its owner; one without leaves the owner alone.
+    # Both pearls are summoned beside the player with the single player as
+    # owner (the offline "Player" UUID both engines give the integrated
+    # owner) and read back tick by tick: the owner's cooldown is checked
+    # before the hit, on the hit tick, and not at all after it.
+    owner = 'Owner:[I;-1608632253,-450807400,-1786055591,-2146546415]'
+    pearl_cooldown = [*setup(*floor, '/tp @s 12.5 234 8.5 -42.5 90', '/clear @s',
+                             '/kill @e[type=minecraft:ender_pearl]',
+                             '/kill @e[type=minecraft:endermite]'),
+                      cmd('/data get entity @s PortalCooldown', expect_result=0),
+                      cmd(f'/summon minecraft:ender_pearl 16.5 236 8.5 '
+                          f'{{Motion:[0d,-1d,0d],{owner}}}'),
+                      {'op': 'tick', 'n': 1},
+                      cmd('/data get entity @e[type=minecraft:ender_pearl,limit=1] PortalCooldown'),
+                      {'op': 'tick', 'n': 1},
+                      cmd('/execute unless entity @e[type=minecraft:ender_pearl]', expect_result=1),
+                      cmd('/data get entity @s PortalCooldown', expect_result=0),
+                      *setup('/tp @s 12.5 234 8.5 -42.5 90',
+                             '/kill @e[type=minecraft:endermite]'),
+                      cmd(f'/summon minecraft:ender_pearl 16.5 236 8.5 '
+                          f'{{PortalCooldown:100,Motion:[0d,-1d,0d],{owner}}}'),
+                      cmd('/data get entity @e[type=minecraft:ender_pearl,limit=1] PortalCooldown',
+                          expect_result=100),
+                      {'op': 'tick', 'n': 1},
+                      cmd('/data get entity @e[type=minecraft:ender_pearl,limit=1] PortalCooldown'),
+                      cmd('/data get entity @s PortalCooldown', expect_result=0),
+                      {'op': 'tick', 'n': 1},
+                      cmd('/execute unless entity @e[type=minecraft:ender_pearl]', expect_result=1),
+                      # The hit tick's own decrement may land before this
+                      # read (guest turns run after the world tick here,
+                      # the player's tick before the pearl's in vanilla):
+                      # the transferred delay is 10, readback 9..10.
+                      *setup('/scoreboard objectives add pearl_cd dummy',
+                             '/execute store result score cd pearl_cd '
+                             'run data get entity @s PortalCooldown'),
+                      cmd('/execute if score cd pearl_cd matches 9..10', expect_result=1)]
+    pearl_cooldown += setup('/scoreboard objectives remove pearl_cd',
+                            '/kill @e[type=minecraft:ender_pearl]',
+                            '/kill @e[type=minecraft:endermite]', '/clear @s', *unfill)
+
+    # ThrownEnderpearl: the 5% endermite snaps to its owner. Randoms are
+    # synced per case; each pearl is summoned beside the owner with the
+    # player's own UUID (one entity-random step per pearl on either engine)
+    # and any mite is read out and removed, so each pearl is judged on its
+    # own. Monsters must be allowed for the mite to spawn at all.
+    pearl_mite = [*setup(*floor, '/gamerule spawn_mobs true', '/tp @s 12.5 234 8.5 -42.5 90',
+                         '/kill @e[type=minecraft:endermite]',
+                         '/kill @e[type=minecraft:ender_pearl]')]
+    for case, seed in enumerate((22207, 99991, 424242)):
+        pearl_mite.append({'op': 'sync_randoms', 'uniquifier': 910001 + case * 10000,
+                           'entity_id': 91000000 + case * 1000000, 'level_seed': seed})
+        for _ in range(24):
+            pearl_mite += setup('/kill @e[type=minecraft:endermite]',
+                                '/kill @e[type=minecraft:ender_pearl]',
+                                f'/summon minecraft:ender_pearl 16.5 236 8.5 '
+                                f'{{Motion:[0d,-1d,0d],{owner}}}')
+            pearl_mite.append({'op': 'tick', 'n': 3})
+            pearl_mite.append(cmd('/execute if entity @e[type=minecraft:endermite]'))
+            pearl_mite.append(cmd('/data get entity '
+                                  '@e[type=minecraft:endermite,limit=1] Rotation'))
+            pearl_mite.append(cmd('/execute if entity '
+                                  '@e[type=minecraft:endermite,nbt={Rotation:[-42.5f,90.0f]}]'))
+            pearl_mite += setup('/kill @e[type=minecraft:endermite]',
+                                '/tp @s 12.5 234 8.5 -42.5 90')
+    pearl_mite += setup('/gamerule spawn_mobs false', *unfill)
     return [
         ('projectile common state', summon),
         ('projectile common state reload', reloads),
@@ -295,6 +402,10 @@ def groups():
         ('arrow and orb frozen ticks reload', frozen_reload),
         ('arrow and orb portal cooldown', portal),
         ('arrow and orb portal cooldown reload', portal_reload),
+        ('thrown egg chick rotation', egg),
+        ('mob splash instantaneous branch', splash),
+        ('pearl owner portal cooldown', pearl_cooldown),
+        ('pearl endermite rotation', pearl_mite),
     ]
 
 

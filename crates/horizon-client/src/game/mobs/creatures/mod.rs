@@ -7162,21 +7162,26 @@ impl Game<'_> {
                     // ThrownEgg.onHitEntity: the same 0 damage.
                     self.hurt_vehicle(p, id, 0.0);
                 }
-                // ThrownEgg.onHit: 1/8 chance of a chick, 1/32 of four.
-                if self.world.random.next_int_bound(8).unwrap_or(1) == 0 {
-                    let n = if self.world.random.next_int_bound(32).unwrap_or(1) == 0 {
+                // ThrownEgg.onHit: 1/8 chance of a chick, 1/32 of four, both
+                // rolls on the egg's own random (`this.random`), not the level's.
+                let mut egg_random = p.random.0.clone();
+                if egg_random.next_int_bound(8).unwrap_or(1) == 0 {
+                    let n = if egg_random.next_int_bound(32).unwrap_or(1) == 0 {
                         4
                     } else {
                         1
                     };
                     for _ in 0..n {
                         // EntityType.create(TRIGGERED): never persistent.
+                        // ThrownEgg.onHit snaps the chick to the egg's own
+                        // yaw (`snapTo(pos, getYRot(), 0)`), so it faces the
+                        // way the egg flew, with no level-random yaw draw.
                         let Some(mut c) = self.create_mob_reason(
                             "minecraft:chicken",
                             atp,
                             false,
                             SpawnSite::Raw,
-                            None,
+                            Some(p.yaw),
                         ) else {
                             continue;
                         };
@@ -7274,8 +7279,10 @@ impl Game<'_> {
                 });
                 if p.owner == Some(Who::Player) && taken && !cancel {
                     // ThrownEnderpearl: 5% endermite where the player was
-                    // (when monsters spawn), teleport, 5 damage.
-                    if self.world.random.next_float() < 0.05
+                    // (when monsters spawn), teleport, 5 damage. The roll is
+                    // the pearl's own random after the particle burst above
+                    // (`this.random.nextFloat()`), not the level's.
+                    if random.next_float() < 0.05
                         && self
                             .ui
                             .rules
@@ -7284,7 +7291,61 @@ impl Game<'_> {
                         && let Some(pl) = self.player.as_ref()
                     {
                         let from = pl.position;
-                        self.spawn_mob_raw("minecraft:endermite", [from.x, from.y, from.z], false);
+                        // ThrownEnderpearl snaps the mite to its owner:
+                        // `snapTo(owner pos, owner yRot, owner xRot)`.
+                        if let Some(mut mite) = self.create_mob_reason(
+                            "minecraft:endermite",
+                            [from.x, from.y, from.z],
+                            false,
+                            SpawnSite::Raw,
+                            Some(self.yaw),
+                        ) {
+                            mite.head_pitch = self.pitch.clamp(-90.0, 90.0);
+                            mite.previous_head_pitch = mite.head_pitch;
+                            self.insert_spawned_mob(mite);
+                        }
+                    }
+                    // ThrownEnderpearl: a pearl still on its own portal
+                    // cooldown leaves it on its owner
+                    // (`owner.setPortalCooldown()`, the player's delay).
+                    let pearl_on_cooldown = self.end.gateways.get(&p.id).map_or_else(
+                        || {
+                            self.portals
+                                .entities
+                                .get(&p.id)
+                                .is_some_and(|state| state.cooldown > 0)
+                        },
+                        |traveller| traveller.cooldown() > 0,
+                    );
+                    if pearl_on_cooldown {
+                        // A pearl lands in the level tick, outside any guest
+                        // turn, where `portals.player` is only the transit
+                        // copy guest turns swap in and out: write the
+                        // owner's stored slot (the one the server travel
+                        // pass reads) and the transit copy too, so the
+                        // cooldown is there whichever side reads it next.
+                        // The paired turn swaps restore the transit copy,
+                        // so no other guest keeps it. Without a hosted
+                        // owner (a dedicated or local game) the transit
+                        // copy is the player's own.
+                        let own_id = self.own_entity_id();
+                        if let Some(host) = self.lan.as_mut()
+                            && let Some(conn) = host
+                                .hub
+                                .guests
+                                .iter()
+                                .find(|g| {
+                                    (own_id != 0 && g.entity_id == own_id)
+                                        || host
+                                            .hub
+                                            .singleplayer_owner
+                                            .is_some_and(|o| o == g.uuid)
+                                })
+                                .map(|g| g.conn)
+                        {
+                            host.play.entry(conn).or_default().portal.cooldown = 10;
+                        }
+                        self.portals.player.cooldown = 10;
                     }
                     self.pearl_takes_owner(to, damage);
                 }
@@ -12425,6 +12486,9 @@ mod pickable_projectile_tests {
 mod mob_milk_hook_tests;
 #[cfg(test)]
 mod mob_pearl_hook_tests;
+
+#[cfg(test)]
+mod projectile_spawn_rotation_tests;
 
 #[cfg(test)]
 mod breeding_orb_tests;
