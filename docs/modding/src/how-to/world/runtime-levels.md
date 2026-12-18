@@ -1,8 +1,9 @@
 # Runtime levels
 
 A mod opens a level of its own while the server runs and closes it again: an instanced dungeon, a
-minigame arena, a pocket dimension per player. `host.runtime_levels()` has `open`, `unload`, `delete`
-and `is_open`, the same on a native and a wasm mod.
+minigame arena, a pocket dimension per player. `host.runtime_levels()` has `open`, `unload`, `delete`,
+and `is_open` for native and Wasm mods. Only native mods can call `unload_world` and `reset_vanilla`.
+They require the respective `level_unload` and `level_reset` permissions in the manifest's `[native]` section.
 
 ```rust,ignore
 fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>) -> Flow {
@@ -121,6 +122,18 @@ behind the delete is dropped with a log line instead of starting from the files 
 A second `delete` of the id finishes the removal, and only then can it be opened.
 
 A handle from before the delete reads as stale, as after an `unload`.
+
+## Unloading a world level
+
+`unload_world(id)` saves and closes a level the open world already had at startup: the Overworld, the Nether, the End,
+a dimension registered at startup or a data pack's. Its files stay on disk, and it is not disabled: anything that
+enters it opens it again from those files (`level_load` fires), so the unload only drops it from memory until then.
+It needs `level_unload` in the manifest's `[native]` section ([manifest](../../reference/manifest.md)), a runtime level
+of the mod open to hold the server's active level meanwhile (`NoHoldingLevel`), and nobody in the level
+(`PlayersInside`); the request is checked when called and again when applied after the server tick's levels have
+ticked. `level_unload` fires when the level closes. A level that is not loaded is already unloaded and the request
+changes nothing. A runtime level is still closed with `unload`; any other id is `NotWorldLevel`. Deleting the files of
+a vanilla or startup level is not part of the mod API: `reset_vanilla` regenerates the vanilla three instead.
 
 ## Resetting the vanilla levels
 

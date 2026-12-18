@@ -291,6 +291,10 @@ impl RuntimeLevels for Game<'_> {
         );
         self.queue_level_reset(seed)
     }
+    fn unload_world(&mut self, id: &str) -> Result<(), LevelUnloadError> {
+        mod_api::__private::check_access("unload_world", mod_api::__private::LoadAccess::WorldOnly);
+        self.queue_world_unload(id)
+    }
 }
 impl RenderAssets for Game<'_> {
     fn model(&self, id: &Identifier) -> Result<ModelRef, ModelError> {

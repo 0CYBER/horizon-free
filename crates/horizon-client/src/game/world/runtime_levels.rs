@@ -17,7 +17,9 @@ use horizon_world::{
         overrides::{DIMENSION_TYPES, DIMENSIONS, WorldgenOverrides, mod_dimensions},
     },
 };
-use mod_api::{LevelRef, LevelResetError, RuntimeGenerator, RuntimeLevel, RuntimeLevelError};
+use mod_api::{
+    LevelRef, LevelResetError, LevelUnloadError, RuntimeGenerator, RuntimeLevel, RuntimeLevelError,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
@@ -49,6 +51,8 @@ enum Request {
     Delete(&'static str, String),
     /// Regenerate the vanilla levels from this seed: the mod that asked, and the seed.
     Reset(&'static str, i64),
+    /// Save and close a level the world had at startup: the mod that asked, and the level's id.
+    UnloadWorld(&'static str, String),
 }
 
 /// The runtime levels of one world open: pure bookkeeping, which the game applies.
@@ -174,8 +178,23 @@ impl RuntimeTable {
         Ok(())
     }
 
+    /// Queue the save and close of the world level `id`, one request per level at a time.
+    pub(in crate::game) fn queue_world_unload(
+        &mut self,
+        owner: &'static str,
+        id: &str,
+    ) -> Result<(), LevelUnloadError> {
+        if self.queue.iter().any(
+            |request| matches!(request, Request::UnloadWorld(_, queued) if queued.as_str() == id),
+        ) {
+            return Err(LevelUnloadError::Busy);
+        }
+        self.queue.push(Request::UnloadWorld(owner, id.to_owned()));
+        Ok(())
+    }
+
     /// The id of a level `owner` opened that is open now, which can hold the place of the level in use
-    /// while the vanilla levels are rebuilt.
+    /// while the vanilla levels are rebuilt or a world level is unloaded.
     pub(in crate::game) fn holding_level_of(&self, owner: &str) -> Option<String> {
         self.entries
             .iter()
@@ -825,6 +844,7 @@ impl Game<'_> {
                 }
                 Request::Delete(owner, id) => self.apply_runtime_delete(owner, &id),
                 Request::Reset(owner, seed) => self.apply_level_reset(owner, seed),
+                Request::UnloadWorld(owner, id) => self.apply_world_unload(owner, &id),
             }
         }
     }

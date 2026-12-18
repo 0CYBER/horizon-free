@@ -625,6 +625,27 @@ pub trait RuntimeLevels {
             crate::world::phase::LoadAccess::WorldOnly,
         )
     }
+    /// Side: server.
+    /// Save and close a level the open world had at startup (the Overworld, the Nether, the End, a
+    /// dimension registered at startup or a data pack's), keeping its files, once this server tick's
+    /// levels have ticked: `level_unload` fires then and the level is dropped from memory. It is
+    /// not disabled: anything that enters it opens it again from its files (`level_load` fires).
+    /// Refused with [`LevelUnloadError::NotPermitted`] unless the mod's manifest declares
+    /// `[native] level_unload`, with [`LevelUnloadError::NotWorldLevel`] for any other id (runtime
+    /// levels use `unload`), with [`LevelUnloadError::NoHoldingLevel`] when the mod has no runtime
+    /// level open to hold the server's active level meanwhile, and with
+    /// [`LevelUnloadError::PlayersInside`] while a player or an arrival not yet landed is in the
+    /// level, now and again when the request is applied. A level that is not loaded is already
+    /// unloaded and the request changes nothing. Calling it again while a request for the same
+    /// level is queued is [`LevelUnloadError::Busy`]. Deleting a vanilla or startup level's files
+    /// stays out of the mod API: use `reset_vanilla` to regenerate them.
+    fn unload_world(&mut self, id: &str) -> Result<(), LevelUnloadError> {
+        crate::world::phase::unprovided(
+            "RuntimeLevels::unload_world",
+            "unload_world",
+            crate::world::phase::LoadAccess::WorldOnly,
+        )
+    }
 }
 /// The render_assets service, reached through its host.
 pub trait RenderAssets {

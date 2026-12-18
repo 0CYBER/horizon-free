@@ -1,3 +1,3 @@
 pub use world::runtime_levels::{
-    LevelResetError, RuntimeGenerator, RuntimeLevel, RuntimeLevelError,
+    LevelResetError, LevelUnloadError, RuntimeGenerator, RuntimeLevel, RuntimeLevelError,
 };

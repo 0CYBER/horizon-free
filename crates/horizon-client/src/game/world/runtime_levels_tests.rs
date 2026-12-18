@@ -1374,6 +1374,143 @@ fn reopening_one_id_with_any_seed_reuses_the_metadata_its_first_open_leaked() {
     });
 }
 
+/// A mod's unload of a world level is refused without permission, without a runtime level of its own to hold the
+/// place, while a player is in the level, or for an id that is not a world level, and a second queued request for
+/// the same level is busy.
+#[test]
+#[ignore = "daily"]
+fn a_world_level_unload_is_refused_until_the_mod_can_hold_the_place_and_nobody_is_inside() {
+    use mod_api::LevelUnloadError;
+    with_opener("uwl", "uwl:hold", flat(), |game, _| {
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:overworld", false),
+            Err(LevelUnloadError::NotPermitted)
+        );
+        assert_eq!(
+            game.check_world_unload(None, "minecraft:overworld", true),
+            Err(LevelUnloadError::NotPermitted)
+        );
+        // No runtime level of the mod is open yet, and unknown ids are not world levels.
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:overworld", true),
+            Err(LevelUnloadError::NoHoldingLevel)
+        );
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:nowhere", true),
+            Err(LevelUnloadError::NotWorldLevel)
+        );
+        tick_post(game);
+        game.apply_runtime_levels();
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "uwl:hold", true),
+            Err(LevelUnloadError::NotWorldLevel),
+            "a runtime level is closed with unload"
+        );
+        // A player in the Overworld.
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                horizon_core::geometry::Vec3::new(0.5, 80.0, 0.5),
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:overworld", true),
+            Err(LevelUnloadError::PlayersInside)
+        );
+        game.player = None;
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:overworld", true),
+            Ok(())
+        );
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:overworld", true),
+            Err(LevelUnloadError::Busy)
+        );
+        assert_eq!(
+            game.check_world_unload(Some("uwl"), "minecraft:the_nether", true),
+            Ok(()),
+            "another world level can be queued"
+        );
+    });
+}
+
+/// A world level unload saves and closes the level, fires `level_unload`, keeps its files and lets it open again;
+/// unloading the level in use moves to the mod's runtime level first, and an unloaded level is already unloaded.
+#[test]
+#[ignore = "daily"]
+fn a_world_level_unload_saves_closes_and_reopens_the_vanilla_level() {
+    with_opener("uwl2", "uwl2:hold", flat(), |game, seen| {
+        tick_post(game);
+        game.apply_runtime_levels();
+        let hold = super::Dim::extra("uwl2:hold").unwrap();
+        let overworld = super::Dim::Overworld;
+        let folder = game.world_root.join("dimensions/minecraft/overworld");
+        let file = folder.join("region/r.0.0.mca");
+        write_file(&file);
+        // The mod's level holds the active place; the Overworld is parked.
+        game.enter_level(hold).unwrap();
+        assert!(game.levels.parked.contains_key(&overworld));
+        let unloads_before = seen.unloads.lock().unwrap().len();
+        game.levels.request_save(overworld);
+        assert!(game.levels.save_pending(overworld));
+        assert_eq!(
+            game.check_world_unload(Some("uwl2"), "minecraft:overworld", true),
+            Ok(())
+        );
+        assert!(
+            game.levels.parked.contains_key(&overworld),
+            "still open until the queue is applied"
+        );
+        game.apply_runtime_levels();
+        assert!(
+            !game.levels.save_pending(overworld),
+            "saving and closing satisfies the queued save"
+        );
+        assert!(!game.levels.parked.contains_key(&overworld));
+        assert_eq!(game.dim, hold);
+        {
+            let unloads = seen.unloads.lock().unwrap();
+            assert_eq!(unloads.len(), unloads_before + 1);
+            assert_eq!(unloads.last().unwrap(), "minecraft:overworld");
+        }
+        assert!(file.is_file(), "the files are kept, not deleted");
+        // The Overworld opens again from its files and fires level_load.
+        let loads_before = seen.loads.lock().unwrap().len();
+        game.enter_level(overworld).unwrap();
+        assert_eq!(game.dim, overworld);
+        assert!(game.levels.parked.contains_key(&hold));
+        {
+            let loads = seen.loads.lock().unwrap();
+            assert_eq!(loads.len(), loads_before + 1);
+            assert_eq!(loads.last().unwrap(), "minecraft:overworld");
+        }
+        // Unloading the level in use moves to the mod's runtime level before closing it.
+        assert_eq!(
+            game.check_world_unload(Some("uwl2"), "minecraft:overworld", true),
+            Ok(())
+        );
+        game.apply_runtime_levels();
+        assert_eq!(game.dim, hold);
+        assert!(!game.levels.parked.contains_key(&overworld));
+        // A level that is not loaded is already unloaded: the request changes nothing.
+        let unloads_before = seen.unloads.lock().unwrap().len();
+        game.levels.request_save(overworld);
+        assert!(game.levels.save_pending(overworld));
+        assert_eq!(
+            game.check_world_unload(Some("uwl2"), "minecraft:overworld", true),
+            Ok(())
+        );
+        game.apply_runtime_levels();
+        assert!(
+            !game.levels.save_pending(overworld),
+            "a redundant unload does not leave a request that would reopen the level"
+        );
+        assert_eq!(game.dim, hold);
+        assert_eq!(seen.unloads.lock().unwrap().len(), unloads_before);
+    });
+}
+
 /// A mod's reset of the vanilla levels is refused when it has no permission, no level to hold the place of the one in
 /// use, or a player in one of the three levels, and queued once.
 #[test]

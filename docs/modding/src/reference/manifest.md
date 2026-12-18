@@ -95,6 +95,16 @@ level_reset = true
 
 Without it, `reset_vanilla` is refused with `NotPermitted`, whatever other mods declare.
 
+Set `level_unload` in the `[native]` section (default off) to let the mod save and close a vanilla or startup level
+with `RuntimeLevels::unload_world`, keeping its files:
+
+```toml
+[native]
+level_unload = true
+```
+
+Without it, `unload_world` is refused with `NotPermitted`, whatever other mods declare.
+
 Set `http` in the `[native]` section (default off) to let the mod fetch URLs with `host.http_get`. It is half of the
 permission: the server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also list each host, and by default none
 does. See [HTTP requests](../how-to/world/http-requests.md).

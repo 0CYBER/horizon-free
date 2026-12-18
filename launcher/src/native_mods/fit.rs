@@ -154,6 +154,7 @@ pub(super) fn judge_with_game_loader(
             r#loop: _,
             world_control: _,
             level_reset: _,
+            level_unload: _,
             http: _,
             microphone: _,
         } = native;
@@ -441,7 +442,11 @@ pub fn line(name: &str, verdict: &Verdict, build: &str) -> String {
             "{mod}'s package was made by an older tool and doesn't say what it uses, so it works on {made_for} only. Its author can rebuild it with the current mod tools.",
             &[("mod", name), ("made_for", &made(made_for))],
         ),
-        Verdict::DoesNotFit { made_for, misfits, age } => {
+        Verdict::DoesNotFit {
+            made_for,
+            misfits,
+            age,
+        } => {
             let made_for = made(made_for);
             let items = changes(misfits);
             let count = misfits.len().to_string();
