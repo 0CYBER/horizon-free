@@ -211,11 +211,55 @@ pub fn is_empty_map(tag: &Tag) -> bool {
 pub fn or_empty_map(tag: Option<&Tag>) -> Tag {
     tag.cloned().unwrap_or_else(empty_map)
 }
+/// The `Identifier.tryParse` character classes of
+/// [`crate::datafix::identifier`], checked without allocating.
+fn ns_ok(ns: &str) -> bool {
+    ns.bytes()
+        .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'))
+}
+fn path_ok(path: &str) -> bool {
+    path.bytes()
+        .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.' | b'/'))
+}
+
 /// `NamespacedSchema.ensureNamespaced`.
 pub fn namespaced(id: &str) -> String {
+    // Fast path (the common case): already a valid namespaced id, so the
+    // result is the input itself; `identifier` would allocate both parts
+    // and `format!` a third string.
+    if let Some((ns, path)) = id.split_once(':')
+        && !ns.is_empty()
+        && ns_ok(ns)
+        && path_ok(path)
+    {
+        return id.to_owned();
+    }
     match crate::datafix::identifier(id) {
         Some((ns, path)) => format!("{ns}:{path}"),
         None => id.to_owned(),
+    }
+}
+
+/// Whether `ensureNamespaced(id) == target`, without allocating (`id_is` and
+/// the renamer tables check this for every entity of every fix).
+pub fn namespaced_eq(id: &str, target: &str) -> bool {
+    let (ns, path) = match id.split_once(':') {
+        Some((given, rest)) => {
+            if !ns_ok(given) || !path_ok(rest) {
+                return id == target;
+            }
+            (if given.is_empty() { "minecraft" } else { given }, rest)
+        }
+        None => {
+            if !path_ok(id) {
+                return id == target;
+            }
+            ("minecraft", id)
+        }
+    };
+    match target.split_once(':') {
+        Some((tns, tpath)) => ns == tns && path == tpath,
+        None => false,
     }
 }
 
@@ -260,5 +304,48 @@ pub fn ceillog2(n: usize) -> u32 {
         0
     } else {
         usize::BITS - (n - 1).leading_zeros()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `namespaced_eq` must agree with `namespaced` (the allocation-light
+    /// check `id_is` uses instead of building the namespaced string).
+    #[test]
+    fn namespaced_eq_matches_namespaced() {
+        let ids = [
+            "minecraft:villager",
+            "villager",
+            ":villager",
+            "minecraft:",
+            "minecraft:UPPER",
+            "MineCraft:villager",
+            "mod:path/to",
+            "no colon UPPER",
+            "a:b:c",
+            "",
+            "minecraft:stone_bricks",
+        ];
+        let targets = [
+            "minecraft:villager",
+            "villager",
+            "minecraft:",
+            "minecraft:UPPER",
+            "mod:path/to",
+            "a:b:c",
+            "",
+            "minecraft:stone_bricks",
+        ];
+        for id in ids {
+            for target in targets {
+                assert_eq!(
+                    namespaced_eq(id, target),
+                    namespaced(id) == target,
+                    "{id:?} vs {target:?}"
+                );
+            }
+        }
     }
 }
