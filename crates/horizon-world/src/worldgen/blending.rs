@@ -445,11 +445,24 @@ pub struct BlendingOutput {
 }
 
 /// `Blender`: empty (`Blender.empty()`) when no old chunk is near.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Blender {
     height_and_biome: OpenMap<(ChunkPos, Arc<BlendingData>)>,
     density: OpenMap<(ChunkPos, Arc<BlendingData>)>,
     carving: Option<OldChunkDistance>,
+    /// Whether all three maps above are empty, decided once at construction:
+    /// `is_empty` is asked on every density sample in the noise stage.
+    empty: bool,
+}
+impl Default for Blender {
+    fn default() -> Self {
+        Self {
+            height_and_biome: OpenMap::default(),
+            density: OpenMap::default(),
+            carving: None,
+            empty: true,
+        }
+    }
 }
 
 fn shift_noise() -> &'static dyn Noise {
@@ -469,7 +482,7 @@ impl Blender {
         Self::default()
     }
     pub fn is_empty(&self) -> bool {
-        self.height_and_biome.is_empty() && self.density.is_empty() && self.carving.is_none()
+        self.empty
     }
     /// `Blender.of`: the blender of the chunk at `center`.
     pub fn of(world: &dyn OldWorld, center: ChunkPos) -> Self {
@@ -504,12 +517,15 @@ impl Blender {
             height_and_biome,
             density,
             carving,
+            empty: false,
         }
     }
 
     /// `Blender.blendOffsetAndFactor(x, z)` for a block column.
     pub fn blend_offset_and_factor(&self, block_x: i32, block_z: i32) -> BlendingOutput {
-        if self.is_empty() {
+        // With no height data the fixed lookup misses and the weighted loop
+        // is empty, so the result is the empty blender's, carving aside.
+        if self.is_empty() || self.height_and_biome.is_empty() {
             return BlendingOutput {
                 alpha: 1.0,
                 offset: 0.0,
@@ -656,6 +672,9 @@ impl Blender {
     /// `Blender.getBiomeResolver`: the old chunks' biome at a quart position,
     /// or None where the new generator's biome stands.
     pub fn blend_biome(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> Option<BiomeId> {
+        if self.height_and_biome.is_empty() {
+            return None;
+        }
         let mut closest = f32::INFINITY;
         let mut biome = None;
         for (pos, data) in self.height_and_biome.iter() {
@@ -704,15 +723,23 @@ impl Blender {
         let max_z = (volume.maximum()[2] >> 2) + 1;
         let count_x = max_x - min_x + 1;
         let count_z = max_z - min_z + 1;
-        let mut alphas = vec![0.0f32; (count_x * count_z) as usize];
-        let mut offsets = alphas.clone();
-        for z in 0..count_z {
-            for x in 0..count_x {
-                let output = self.blend_offset_and_factor((min_x + x) << 2, (min_z + z) << 2);
-                alphas[(x + z * count_x) as usize] = output.alpha;
-                offsets[(x + z * count_x) as usize] = output.offset;
+        let count = (count_x * count_z) as usize;
+        // No height data: every column answers the empty blender's (1, 0),
+        // so fill the fields directly instead of asking per column.
+        let (alphas, offsets) = if self.height_and_biome.is_empty() {
+            (vec![1.0f32; count], vec![0.0f32; count])
+        } else {
+            let mut alphas = vec![0.0f32; count];
+            let mut offsets = vec![0.0f32; count];
+            for z in 0..count_z {
+                for x in 0..count_x {
+                    let output = self.blend_offset_and_factor((min_x + x) << 2, (min_z + z) << 2);
+                    alphas[(x + z * count_x) as usize] = output.alpha;
+                    offsets[(x + z * count_x) as usize] = output.offset;
+                }
             }
-        }
+            (alphas, offsets)
+        };
         OutputBuffer {
             blender: self.clone(),
             min_cell_x: min_x,
@@ -1027,6 +1054,7 @@ mod tests {
     #[test]
     fn a_blender_without_old_chunks_changes_nothing() {
         let blender = Blender::empty();
+        assert!(blender.is_empty());
         assert_eq!(
             blender.blend_offset_and_factor(5, 9),
             BlendingOutput {
@@ -1060,6 +1088,7 @@ mod tests {
     #[test]
     fn blend_density_truncates_the_cell_y_toward_zero() {
         let blender = Blender::of(&OneOldChunk, ChunkPos::new(0, 0));
+        assert!(!blender.is_empty());
         // Vanilla's cell -4 / 8 = 0 is the old area's lowest cell (`getMinY`,
         // min section 0 * 2), whose density is fixed at 0.1.
         assert_eq!(blender.blend_density(5, -4, 5, 0.7), 0.1);
