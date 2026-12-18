@@ -6062,11 +6062,13 @@ pub(crate) fn uuid_from_tag(tag: Option<&Tag>) -> Option<[i32; 4]> {
 /// The players this process has seen join, by name as the user cache
 /// compares them (lower-cased): `PlayerList.placeNewPlayer`'s cache add, kept
 /// for the process. Vanilla checks its name-to-id cache before every other
-/// branch of `convertMobOwnerIfNecessary`, single player included; this is
-/// that cache where no usercache.json is loaded (single player loads none
-/// here, so a name known only from an earlier session's file still misses
-/// and converts offline). A dedicated server answers from its own cache
-/// instead (see `LEGACY_OWNER_RESOLVER`).
+/// branch of `convertMobOwnerIfNecessary`, single player included, and a
+/// join is added to that same cache; this list is the session's adds to it,
+/// ahead of the cache `LEGACY_OWNER_CACHE` reads (the integrated server's
+/// usercache.json, loaded before any chunk loads, so a name known only
+/// from an earlier session's file converts to its cached UUID). A
+/// dedicated server answers from its own cache instead (see
+/// `LEGACY_OWNER_RESOLVER`).
 static KNOWN_PLAYERS: Mutex<Vec<(String, u128)>> = Mutex::new(Vec::new());
 
 /// `PlayerList.placeNewPlayer`'s cache add for a joined player, remembered
@@ -6093,14 +6095,30 @@ fn known_player_uuid(name: &str) -> Option<u128> {
 }
 /// How a legacy owner name becomes its player's UUID when nothing installed
 /// knows better: the known player's UUID if one joined under this name,
-/// else the offline player — vanilla's cache-first order (this session's
-/// joins), then its singleplayer branch. The integrated server's
-/// usercache.json load and the profile-service lookup vanilla's cache
-/// makes are not consulted here (gaps: `rest-019`). A dedicated server
-/// installs its resolver at startup
+/// else the installed user cache's entry for it (the integrated server's
+/// usercache.json, `LEGACY_OWNER_CACHE`), else the offline player —
+/// vanilla's cache-first order (this session's joins are adds to that
+/// cache, so they stand ahead of the file's earlier entries), then its
+/// singleplayer branch. The profile-service lookup vanilla's cache makes
+/// on a miss is not consulted off a dedicated server (gap: `rest-019`).
+/// A dedicated server installs its resolver at startup
 /// (`OldUsersConverter.convertMobOwnerIfNecessary` over its user cache and
 /// the profile service).
 static LEGACY_OWNER_RESOLVER: Mutex<Option<fn(&str) -> Option<u128>>> = Mutex::new(None);
+
+/// The integrated server's name-to-id cache by name, for legacy owners:
+/// `convertMobOwnerIfNecessary`'s cache check, over the usercache.json
+/// `load_integrated_user_cache` loaded (and its joins keep filling).
+/// Read live, so an expired entry misses here as vanilla's cache drops
+/// it. Consulted only when no dedicated resolver is installed.
+static LEGACY_OWNER_CACHE: Mutex<Option<fn(&str) -> Option<u128>>> = Mutex::new(None);
+
+/// `Services.create`'s integrated name-to-id cache, for legacy owner names.
+pub fn install_legacy_owner_cache(cache: fn(&str) -> Option<u128>) {
+    *LEGACY_OWNER_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cache);
+}
 
 /// `DedicatedServer.initServer`'s installation of the legacy-owner resolver.
 pub fn install_legacy_owner_resolver(resolver: fn(&str) -> Option<u128>) {
@@ -6117,9 +6135,17 @@ fn legacy_owner_uuid(name: &str) -> Option<u128> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     match resolver {
         Some(resolve) => resolve(name),
-        None => Some(
-            known_player_uuid(name).unwrap_or_else(|| horizon_protocol::crypto::offline_uuid(name)),
-        ),
+        None => {
+            // Copied out like the resolver, for the same reason.
+            let cache = *LEGACY_OWNER_CACHE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Some(
+                known_player_uuid(name)
+                    .or_else(|| cache.and_then(|find| find(name)))
+                    .unwrap_or_else(|| horizon_protocol::crypto::offline_uuid(name)),
+            )
+        }
     }
 }
 /// `EntityReference.readWithOldOwnerConversion` for a `TamableAnimal` or

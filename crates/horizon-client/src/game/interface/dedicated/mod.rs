@@ -598,6 +598,26 @@ pub(super) fn load_integrated_user_cache(dir: &std::path::Path) {
         log_from("main", "WARN", &warning);
     }
     install_user_cache(cache);
+    // A legacy mob owner's name converts over this cache first
+    // (`convertMobOwnerIfNecessary`): a name known only from an earlier
+    // session's file converts to its cached UUID, not the offline one.
+    horizon_client::save::install_legacy_owner_cache(user_cache_legacy_owner_uuid);
+}
+
+/// The installed user cache's player by legacy owner name (any case),
+/// while their entry hasn't expired: the cache check of
+/// `convertMobOwnerIfNecessary` (`Services.nameToIdCache().get`).
+pub(crate) fn user_cache_legacy_owner_uuid(name: &str) -> Option<u128> {
+    let guard = USER_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard
+        .as_ref()
+        .and_then(|cache| user_cache_legacy_owner_uuid_in(cache, name))
+}
+
+fn user_cache_legacy_owner_uuid_in(cache: &UserCache, name: &str) -> Option<u128> {
+    cache.find_by_name(name).map(|user| user.id)
 }
 
 /// The integrated server stopped: its cache goes with it, so the next
@@ -628,10 +648,11 @@ pub(super) fn cached_user_by_name(name: &str) -> Option<NameAndId> {
 /// invalid one, on an online-mode server is nobody. Installed at startup
 /// (`install_legacy_owner_resolver`); single player resolves no name
 /// through here and takes its session's known players first, then the
-/// offline player, as vanilla's cache-then-singleplayer branches (the
-/// integrated usercache.json and the profile lookup are gaps there:
-/// `rest-019`). The caller has already taken a UUID spelling, as vanilla's
-/// codec read takes it first.
+/// installed user cache (the integrated usercache.json,
+/// `user_cache_legacy_owner_uuid`), then the offline player, as vanilla's
+/// cache-then-singleplayer branches (the profile lookup on a cache miss
+/// is still a gap there: `rest-019`). The caller has already taken a
+/// UUID spelling, as vanilla's codec read takes it first.
 pub(crate) fn legacy_mob_owner_uuid(name: &str) -> Option<u128> {
     let mut guard = USER_CACHE
         .lock()
@@ -4496,6 +4517,39 @@ mod tests {
         cache.resolve_offline_users = false;
         assert!(super::legacy_mob_owner_uuid_with(&mut cache, "NobodyHere", |_| None).is_none());
         assert!(cache.find_by_name("nobodyhere").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The integrated server's user cache answers a legacy owner name
+    /// (`convertMobOwnerIfNecessary`'s cache check) over the
+    /// usercache.json loaded at world open: a live entry, in any case.
+    /// An expired entry or an unknown name misses, and single player
+    /// then takes its offline branch.
+    #[test]
+    fn a_legacy_owner_name_in_the_user_cache_converts_to_the_cached_uuid() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-legacy-owner-usercache-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("usercache.json"),
+            r#"[{"uuid":"61699b2e-d327-4a01-9f1e-0ea8c3f06bc6","name":"CachedOwner","expiresOn":"2099-01-01 00:00:00 +0000"},
+                {"uuid":"853c80ef-3c37-49fd-aa49-938b674adae6","name":"ExpiredOwner","expiresOn":"2000-01-01 00:00:00 +0000"}]"#,
+        )
+        .unwrap();
+        let (cache, warnings) = super::UserCache::load(dir.join("usercache.json"));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let cached = 0x6169_9b2e_d327_4a01_9f1e_0ea8_c3f0_6bc6u128;
+        for owner in ["CachedOwner", "cachedowner", "CACHEDOWNER"] {
+            assert_eq!(
+                super::user_cache_legacy_owner_uuid_in(&cache, owner),
+                Some(cached),
+                "{owner}"
+            );
+        }
+        assert_eq!(super::user_cache_legacy_owner_uuid_in(&cache, "ExpiredOwner"), None);
+        assert_eq!(super::user_cache_legacy_owner_uuid_in(&cache, "NobodyHere"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

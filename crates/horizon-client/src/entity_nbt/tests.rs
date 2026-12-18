@@ -872,6 +872,62 @@ fn a_cached_owner_name_converts_to_the_cached_uuid_before_offline() {
     assert!(wolf.extra.tame);
 }
 
+/// The UUID `file_cached_owner` answers for its one name: the entry an
+/// earlier session left in usercache.json.
+const FILE_CACHED_OWNER: u128 = 0x6169_9b2e_d327_4a01_9f1e_0ea8_c3f0_6bc6;
+
+/// A usercache.json by name, as `UserCache::find_by_name` compares them
+/// (lower-cased): its one live entry, and nobody else.
+fn file_cached_owner(name: &str) -> Option<u128> {
+    (name.to_lowercase() == "filecachemike").then_some(FILE_CACHED_OWNER)
+}
+
+fn no_legacy_owner_cache(_name: &str) -> Option<u128> {
+    None
+}
+
+/// `convertMobOwnerIfNecessary` checks the name-to-id cache before its
+/// singleplayer branch, and the integrated server's cache is the
+/// usercache.json loaded at world open: a name known only there (nobody
+/// joined under it this session) converts to the cached UUID, in any
+/// case. A name a player did join under this session stands ahead of
+/// the file's entry for it, as vanilla adds the join to that same cache.
+#[test]
+fn a_usercache_owner_name_converts_to_the_cached_uuid_before_offline() {
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let ty = Arc::make_mut(&mut kind);
+    ty.id = "minecraft:wolf".into();
+    ty.species = crate::mobs::Species::Wolf;
+    let types = [("minecraft:wolf".into(), kind)].into();
+    let load = |owner: &str| {
+        let raw = Tag::compound([
+            ("id", string("minecraft:wolf")),
+            ("Pos", doubles(&[4.5, 220.0, 4.5])),
+            ("Owner", string(owner)),
+        ]);
+        mob_from_nbt(&raw, &types, 1, None).unwrap()
+    };
+    crate::save::install_legacy_owner_cache(file_cached_owner);
+    for owner in ["FileCacheMike", "filecachemike"] {
+        let wolf = load(owner);
+        assert_eq!(
+            wolf.extra.owner,
+            Some(crate::lan::playerdata::uuid_ints(FILE_CACHED_OWNER)),
+            "{owner}"
+        );
+        assert!(wolf.extra.tame, "{owner}");
+    }
+    let joined = 0x853c_80ef_3c37_49fd_aa49_938b_674a_dae6u128;
+    crate::save::note_known_player("FileCacheMike", joined);
+    let wolf = load("FileCacheMike");
+    assert_eq!(
+        wolf.extra.owner,
+        Some(crate::lan::playerdata::uuid_ints(joined))
+    );
+    assert!(wolf.extra.tame);
+    crate::save::install_legacy_owner_cache(no_legacy_owner_cache);
+}
+
 /// `AbstractHorse.readAdditionalSaveData` reads `Owner` with
 /// `EntityReference.readWithOldOwnerConversion`, like a tamable's: a legacy
 /// player name converts (here to the offline player, with no dedicated
