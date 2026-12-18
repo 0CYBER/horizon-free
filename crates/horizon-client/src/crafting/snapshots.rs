@@ -62,9 +62,20 @@ pub enum RecipeTrimPattern {
     },
 }
 
-/// The parsed rule of a stonecutting, smithing or special crafting recipe.
+/// A `PotionIngredient`: an item ingredient plus, when present, the potion
+/// ids its stacks' contents must be among (`PotionsPredicate.potions`).
+#[derive(Clone, Debug)]
+pub struct PotionIngredient {
+    /// Accepted items.
+    pub ingredient: Ingredient,
+    /// Potion ids a matching stack's contents must be one of; `None` accepts
+    /// any contents.
+    pub potions: Option<Vec<String>>,
+}
+
+/// The parsed rule of a stonecutting, smithing, brewing or special crafting recipe.
 /// These are the same resolved ingredients and rules the game uses, not a
-/// second recipe implementation. Only `Stonecutting` has a fixed output;
+/// second recipe implementation. Only `Stonecutting` and `Brewing` have fixed outputs;
 /// every other variant depends on the grid or smithing inputs (components,
 /// counts, dyes, trim material, damage or map state). Special crafting
 /// results are assembled by [`crate::LevelRef::craft`], not by treating the
@@ -223,6 +234,16 @@ pub enum RecipeRule {
     /// Repair two damaged items of the same kind; eligibility, damage and
     /// retained curses depend on the input stacks, not a fixed ingredient list.
     RepairItem,
+    /// Brew an input with a reagent (`BrewingRecipe`): the result is the
+    /// recipe's fixed output stack, whatever the input bottle was.
+    Brewing {
+        /// Bottle slot.
+        input: PotionIngredient,
+        /// Reagent slot.
+        reagent: PotionIngredient,
+        /// Exact output stack.
+        result: ItemStack,
+    },
 }
 
 /// A recipe in force (`RecipeManager.getAllRecipesFor`), whatever its type
@@ -236,7 +257,7 @@ pub enum RecipeRule {
 /// shaped, shapeless and cooking types: a shaped recipe's pattern cells row
 /// by row (empty cells left out), a shapeless recipe's list, a cooking
 /// recipe's `ingredient`, and the result as `results[0]`. Stonecutting,
-/// smithing and special crafting recipes instead expose their typed [`RecipeRule`]
+/// smithing, brewing and special crafting recipes instead expose their typed [`RecipeRule`]
 /// in `rule`, keeping these two lists empty. Dynamic outputs are rules/templates,
 /// not fixed stacks; use [`LevelRef::craft`] to assemble a crafting grid.
 /// A mod's own type leaves these fields empty and keeps its `json`.
@@ -258,7 +279,7 @@ pub struct RecipeSnapshot {
     pub cooking_time: Option<u32>,
     /// Experience a cooking recipe gives, `None` for any other type.
     pub experience: Option<f32>,
-    /// Parsed stonecutting, smithing or special crafting rule. `None` for
+    /// Parsed stonecutting, smithing, brewing or special crafting rule. `None` for
     /// shaped, shapeless, cooking and mod-defined types. The ingredient roles,
     /// bounds and templates come from the game's canonical parse.
     pub rule: Option<RecipeRule>,
@@ -303,6 +324,9 @@ impl RecipeSnapshot {
                 RecipeRule::Imbue {
                     source, material, ..
                 } => [source, material].into_iter().all(nonempty),
+                RecipeRule::Brewing { input, reagent, .. } => {
+                    nonempty(&input.ingredient) && nonempty(&reagent.ingredient)
+                }
                 // Vanilla's other special rules have no learnable book display.
                 _ => true,
             })

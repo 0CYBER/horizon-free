@@ -10,7 +10,10 @@ use crate::{
 use horizon_core::identifier::parse_or_keep;
 use horizon_world::loot::PackOverlay;
 use serde_json::Value;
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 pub use horizon_client_core::potions::{
     BASE_POTION_COLOR, Category, EFFECTS, EffectDef, EffectModifierDef, ModEffectModifier,
@@ -217,40 +220,237 @@ pub fn effect_lines<'a>(
 pub struct PotionIngredient {
     pub items: HashSet<String>,
     pub potions: Option<HashSet<String>>,
+    /// The walked tree the stand tests concrete stacks against, as the typed
+    /// snapshot's `Ingredient` does: shape children combine per shape, a
+    /// components rule must match the stack, and a mod kind matches by the
+    /// item list the load resolved for it. `None` only for hand-built
+    /// ingredients, which test by `items` alone.
+    ingredient: Option<BrewIngredient>,
+}
+/// The stand's matcher over one walked ingredient, mirroring the snapshot
+/// `Ingredient`'s `test` without its match-time custom hook (the stand tick
+/// holds no loop context to call it with): a custom leaf therefore matches
+/// by its resolved item list, as the load answered it.
+#[derive(Clone, Debug)]
+struct BrewIngredient {
+    items: HashSet<String>,
+    custom: bool,
+    children: Option<(mod_api::item::crafting::Shape, Vec<Self>)>,
+    rule: Option<BrewRule>,
+}
+impl BrewIngredient {
+    fn compile(walked: &mod_api::__private::WalkedIngredient, items: &Items) -> Option<Self> {
+        let children = match &walked.children {
+            Some((shape, kids)) => Some((
+                shape.clone(),
+                kids.iter()
+                    .map(|kid| Self::compile(kid, items))
+                    .collect::<Option<_>>()?,
+            )),
+            None => None,
+        };
+        let rule = walked
+            .rule
+            .as_ref()
+            .and_then(|rule| BrewRule::compile(rule, &walked.set, items));
+        Some(Self {
+            items: walked.set.clone(),
+            custom: walked.custom.is_some(),
+            children,
+            rule,
+        })
+    }
+    fn test(&self, stack: &ItemStack) -> bool {
+        use mod_api::item::crafting::Shape;
+        match &self.children {
+            Some((Shape::CustomDisplay, kids)) => kids.first().is_some_and(|base| base.test(stack)),
+            Some((Shape::Compound, kids)) => kids.iter().any(|kid| kid.test(stack)),
+            Some((Shape::Intersection, kids)) => kids.iter().all(|kid| kid.test(stack)),
+            Some((Shape::Difference, kids)) => kids.first().is_some_and(|first| {
+                first.test(stack)
+                    && match kids.get(1) {
+                        Some(second) => !second.test(stack),
+                        None => true,
+                    }
+            }),
+            None => {
+                if (!self.custom || !self.items.is_empty())
+                    && !self.items.contains(stack.item.as_ref())
+                {
+                    return false;
+                }
+                self.rule.as_ref().is_none_or(|rule| rule.matches(stack))
+            }
+        }
+    }
+}
+/// A decoded `neoforge:components` rule: the snapshot predicate
+/// (`ComponentPredicate`) recompiled against this load's items.
+#[derive(Clone, Debug)]
+struct BrewRule {
+    expected: ItemStack,
+    patched: HashSet<String>,
+    removed: Vec<String>,
+    strict: bool,
+    defaults: HashMap<String, (ItemStack, Vec<String>)>,
+}
+fn brew_component_id(id: &str) -> Option<String> {
+    horizon_core::identifier::Identifier::parse(id)
+        .ok()
+        .map(|id| id.to_string())
+}
+fn brew_decode(patch: horizon_core::nbt::Compound) -> ItemStack {
+    use horizon_core::nbt::Tag;
+    let (damage, extra) = crate::item_data::decode_components(Some(&Tag::Compound(patch)));
+    let mut stack = ItemStack::new("minecraft:air", 1);
+    stack.damage = damage;
+    stack.extra = extra;
+    stack
+}
+impl BrewRule {
+    fn compile(
+        rule: &mod_api::item::crafting::IngredientRule,
+        candidates: &HashSet<String>,
+        items: &Items,
+    ) -> Option<Self> {
+        let mod_api::item::crafting::IngredientRule::Components {
+            patch,
+            removed,
+            strict,
+        } = rule;
+        let mut decoded = horizon_core::nbt::Compound::default();
+        for (id, value) in patch.iter() {
+            let name = brew_component_id(&id.to_string_lossy())?;
+            let value = if name.starts_with("minecraft:") {
+                horizon_command::item::decoded_component_value(
+                    &name,
+                    value,
+                    &items.component_registry,
+                )
+                .ok()?
+            } else {
+                value.clone()
+            };
+            decoded.insert(name.as_str().into(), value);
+        }
+        let defaults = candidates
+            .iter()
+            .map(|id| {
+                let values = items
+                    .component_defaults
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_default();
+                let names = values.keys().map(|key| key.to_string_lossy()).collect();
+                (id.clone(), (brew_decode(values), names))
+            })
+            .collect();
+        Some(Self {
+            expected: brew_decode(decoded),
+            patched: patch
+                .keys()
+                .map(|key| brew_component_id(&key.to_string_lossy()))
+                .collect::<Option<_>>()?,
+            removed: removed
+                .iter()
+                .map(|id| brew_component_id(id))
+                .collect::<Option<_>>()?,
+            strict: *strict,
+            defaults,
+        })
+    }
+    fn matches(&self, stack: &ItemStack) -> bool {
+        use horizon_items::item_data::ingredient_components;
+        if stack.count == 0 || stack.item.as_ref() == "minecraft:air" {
+            return false;
+        }
+        let default = self.defaults.get(stack.item.as_ref());
+        let effective = |id: &str| {
+            if stack.carries_component(None, id) {
+                Some(stack)
+            } else if ingredient_components::removed(stack, id) {
+                None
+            } else {
+                default
+                    .filter(|(_, names)| names.iter().any(|name| name == id))
+                    .map(|(stack, _)| stack)
+            }
+        };
+        if !self.patched.iter().all(|id| {
+            effective(id).is_some_and(|actual| {
+                ingredient_components::component_equal(id, &self.expected, actual)
+            })
+        }) || self.removed.iter().any(|id| effective(id).is_some())
+        {
+            return false;
+        }
+        if self.strict {
+            let mut valid = true;
+            ingredient_components::visit_components(stack, |id| {
+                valid &= self.patched.contains(id);
+            });
+            if !valid
+                || default.is_some_and(|(_, names)| {
+                    names
+                        .iter()
+                        .any(|id| effective(id).is_some() && !self.patched.contains(id))
+                })
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 impl PotionIngredient {
     fn parse(v: &Value, items: &Items) -> Self {
-        let mut set = HashSet::new();
-        // `Ingredient.CODEC` reads each id through `HolderSetCodec` (`TagKey.hashedCodec`
-        // for tags, `Item.CODEC` for items): a bare id or `#tag` names `minecraft`'s.
-        let add = |s: &str, set: &mut HashSet<String>| match s.strip_prefix('#') {
-            Some(tag) => {
-                set.extend(
-                    items
-                        .item_tags
-                        .get(&parse_or_keep(tag))
-                        .into_iter()
-                        .flatten()
-                        .cloned(),
-                );
-            }
-            None => {
-                set.insert(parse_or_keep(s));
-            }
+        // The same walk the typed snapshot uses (`Ingredient::parse` over
+        // `WalkedIngredient`): strings, lists, tags and the NeoForge shapes,
+        // so a snapshot's nonempty ingredient is one the stand can match.
+        // The full walked tree is kept and compiled, so component rules and
+        // shape children test the concrete stack as the snapshot does, and a
+        // mod kind takes the load's resolved answer (`resolved_items`, the
+        // snapshot hook) instead of failing the walk. A walk or compile that
+        // fails (an unresolved tag or a malformed component patch) leaves an
+        // empty set, matching the snapshot parse failing the file.
+        let walked = mod_api::__private::WalkedIngredient::walk_resolved(
+            &v["item"],
+            &items.item_tag_order,
+            &|tag| {
+                items.block_tag_order.get(tag).map(|blocks| {
+                    blocks
+                        .iter()
+                        .filter_map(|block| {
+                            let item = items
+                                .block_items
+                                .get(block)
+                                .map(String::as_str)
+                                .unwrap_or(block);
+                            (item != "minecraft:air" && items.get(item).is_some())
+                                .then(|| item.to_owned())
+                        })
+                        .collect()
+                })
+            },
+            &mod_api::__private::resolved_items,
+            &|data| horizon_core::json_nbt::json_to_compound(data).ok(),
+            &|id| Some(parse_or_keep(id)),
+        );
+        let (set, ingredient) = match walked {
+            Some(walked) => match BrewIngredient::compile(&walked, items) {
+                Some(ingredient) => (walked.set, Some(ingredient)),
+                None => (HashSet::new(), None),
+            },
+            None => (HashSet::new(), None),
         };
-        match &v["item"] {
-            Value::String(s) => add(s, &mut set),
-            Value::Array(a) => a
-                .iter()
-                .filter_map(Value::as_str)
-                .for_each(|s| add(s, &mut set)),
-            _ => {}
-        }
+        // A bare potion id names `minecraft`'s (`Item.CODEC`'s reader, as the
+        // typed parser qualifies it), so it compares with the stack's
+        // qualified potion id.
         let potions = match &v["potion_contents"]["potions"] {
-            Value::String(s) => Some([s.clone()].into_iter().collect()),
+            Value::String(s) => Some([parse_or_keep(s)].into_iter().collect()),
             Value::Array(a) => Some(
                 a.iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .filter_map(|x| x.as_str().map(parse_or_keep))
                     .collect(),
             ),
             _ => None,
@@ -258,14 +458,23 @@ impl PotionIngredient {
         Self {
             items: set,
             potions,
+            ingredient,
         }
     }
     pub fn test(&self, stack: &ItemStack) -> bool {
-        self.items.contains(&*stack.item)
-            && self
-                .potions
-                .as_ref()
-                .is_none_or(|p| stack.potion().is_some_and(|x| p.contains(x)))
+        let potion_ok = self
+            .potions
+            .as_ref()
+            .is_none_or(|p| stack.potion().is_some_and(|x| p.contains(x)));
+        if !potion_ok {
+            return false;
+        }
+        match &self.ingredient {
+            // A parsed ingredient tests its concrete stack against the
+            // walked tree (component rules included), as the snapshot does.
+            Some(ingredient) => ingredient.test(stack),
+            None => self.items.contains(&*stack.item),
+        }
     }
 }
 #[derive(Clone, Debug)]
@@ -285,16 +494,19 @@ pub struct Brewing {
 }
 impl Brewing {
     pub fn load(root: &Path, items: &Items, overlay: &PackOverlay) -> Self {
-        let mut sources =
-            horizon_items::recipe_sources::sources(root, overlay).unwrap_or_else(|e| {
-                log::warn!("Horizon: brewing recipes not loaded: {e}");
-                Vec::new()
-            });
-        sources.retain(|(id, _)| {
-            let path = id.split_once(':').map_or(id.as_str(), |(_, path)| path);
-            path.strip_prefix("brewing/")
-                .is_some_and(|name| !name.contains('/'))
+        let sources = horizon_items::recipe_sources::sources(root, overlay).unwrap_or_else(|e| {
+            log::warn!("Horizon: brewing recipes not loaded: {e}");
+            Vec::new()
         });
+        Self::from_sources(sources, items)
+    }
+    /// The brewing table of `sources`, one load's recipe files (already
+    /// through the ingredient pass when the caller has one).
+    pub fn from_sources(mut sources: Vec<(String, Value)>, items: &Items) -> Self {
+        // Vanilla loads every file under `recipe/**` and the `type` field
+        // decides the recipe class (`BrewingRecipe`'s codec), so a brewing
+        // recipe outside `recipe/brewing/` brews too; the type check below
+        // keeps only `minecraft:brewing` files.
         for (id, _) in &mut sources {
             *id = horizon_items::recipe_sources::qualified(id);
         }
@@ -629,6 +841,121 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Vanilla loads every `recipe/**` file and the `type` field decides:
+    /// a brewing recipe outside `recipe/brewing/` brews, and its reagent is
+    /// accepted in the stand's slot.
+    #[test]
+    fn brewing_type_outside_the_brewing_directory_loads() {
+        let root = content_brewing_root("flat", "");
+        std::fs::write(
+            root.join("data/example/recipe/flat.json"),
+            br#"{"type":"minecraft:brewing","input":{"item":"minecraft:glass_bottle"},"reagent":{"item":"minecraft:sugar"},"output":{"id":"minecraft:emerald"}}"#,
+        )
+        .unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let flat = recipes
+            .recipes
+            .iter()
+            .find(|r| r.id == "example:flat")
+            .expect("brewing-typed file outside brewing/ is loaded");
+        assert_eq!(&*flat.output.item, "minecraft:emerald");
+        let found = recipes
+            .find(
+                &ItemStack::new("minecraft:glass_bottle", 1),
+                &ItemStack::new("minecraft:sugar", 1),
+            )
+            .expect("the flat recipe brews");
+        assert_eq!(found.id, "example:flat");
+        assert!(recipes.is_reagent(&ItemStack::new("minecraft:sugar", 1)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The live matcher walks the same ingredient shapes as the typed
+    /// snapshot (an intersection of two potion items) and qualifies a bare
+    /// potion id, so the recipe the snapshot describes is the one that brews.
+    #[test]
+    fn brewing_bare_potion_and_intersection_ingredient_match() {
+        let root = content_brewing_root("bare", "");
+        std::fs::write(
+            root.join("data/example/recipe/brewing/bare.json"),
+            br#"{"type":"minecraft:brewing","input":{"item":{"type":"neoforge:intersection","children":["minecraft:potion","minecraft:potion"]},"potion_contents":{"potions":"water"}},"reagent":{"item":"minecraft:nether_wart"},"output":{"id":"minecraft:potion","components":{"minecraft:potion_contents":{"potion":"minecraft:awkward"}}}}"#,
+        )
+        .unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let water = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
+        let wart = ItemStack::new("minecraft:nether_wart", 1);
+        let found = recipes
+            .find(&water, &wart)
+            .expect("the bare-potion intersection recipe brews");
+        assert_eq!(found.id, "example:brewing/bare");
+        assert_eq!(
+            found
+                .input
+                .potions
+                .as_ref()
+                .map(|p| p.contains("minecraft:water")),
+            Some(true)
+        );
+        let poison = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:poison");
+        assert_ne!(
+            recipes.find(&poison, &wart).map(|r| r.id.as_str()),
+            Some("example:brewing/bare")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A `neoforge:components` reagent brews only with a stack carrying the
+    /// named component, as the typed snapshot's ingredient tests it: a plain
+    /// stack of the named item is refused.
+    #[test]
+    fn brewing_components_reagent_needs_the_component() {
+        let root = content_brewing_root("components-reagent", "");
+        std::fs::write(
+            root.join("data/example/recipe/brewing/damaged.json"),
+            br#"{"type":"minecraft:brewing","input":{"item":"minecraft:potion"},"reagent":{"item":{"type":"neoforge:components","items":["minecraft:diamond_sword"],"components":{"minecraft:damage":5}}},"output":{"id":"minecraft:emerald"}}"#,
+        )
+        .unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let water = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
+        let plain = ItemStack::new("minecraft:diamond_sword", 1);
+        assert_ne!(
+            recipes.find(&water, &plain).map(|r| r.id.as_str()),
+            Some("example:brewing/damaged")
+        );
+        let mut damaged = plain.clone();
+        damaged.damage = 5;
+        let found = recipes
+            .find(&water, &damaged)
+            .expect("the damaged sword brews");
+        assert_eq!(found.id, "example:brewing/damaged");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A mod kind brews by the answer the load resolved for it, the same
+    /// list the typed snapshot carries, instead of failing to an empty set.
+    #[test]
+    fn brewing_custom_kind_uses_the_resolved_answer() {
+        let items = Items::for_tests(Default::default());
+        let sources = vec![(
+            "example:brewing/custom".to_owned(),
+            serde_json::json!({"type":"minecraft:brewing","input":{"item":"minecraft:glass_bottle"},"reagent":{"item":{"type":"fixture:thing","horizon:resolved_items":["minecraft:sugar"]}},"output":{"id":"minecraft:emerald"}}),
+        )];
+        let recipes = Brewing::from_sources(sources, &items);
+        let found = recipes
+            .find(
+                &ItemStack::new("minecraft:glass_bottle", 1),
+                &ItemStack::new("minecraft:sugar", 1),
+            )
+            .expect("the resolved custom kind brews");
+        assert_eq!(found.id, "example:brewing/custom");
+        let bottle = ItemStack::new("minecraft:glass_bottle", 1);
+        let stone = ItemStack::new("minecraft:stone", 1);
+        assert!(recipes.find(&bottle, &stone).is_none());
+    }
+
     #[test]
     fn content_brewing_recipe_condition_is_applied() {
         let root = content_brewing_root(
@@ -739,10 +1066,12 @@ mod tests {
                 input: PotionIngredient {
                     items: ["minecraft:potion".to_owned()].into_iter().collect(),
                     potions: Some(["minecraft:water".to_owned()].into_iter().collect()),
+                    ingredient: None,
                 },
                 reagent: PotionIngredient {
                     items: ["minecraft:nether_wart".to_owned()].into_iter().collect(),
                     potions: None,
+                    ingredient: None,
                 },
                 output: ItemStack::new("minecraft:potion", 1).with_potion("minecraft:awkward"),
             }],
@@ -859,10 +1188,12 @@ mod tests {
             input: PotionIngredient {
                 items: ["minecraft:potion".to_owned()].into_iter().collect(),
                 potions: Some(["minecraft:water".to_owned()].into_iter().collect()),
+                ingredient: None,
             },
             reagent: PotionIngredient {
                 items: ["minecraft:nether_wart".to_owned()].into_iter().collect(),
                 potions: None,
+                ingredient: None,
             },
             output: ItemStack::new("minecraft:potion", 1).with_potion("minecraft:awkward"),
         };
@@ -940,10 +1271,12 @@ mod tests {
                 input: PotionIngredient {
                     items: ["minecraft:potion".to_owned()].into_iter().collect(),
                     potions: Some(["minecraft:water".to_owned()].into_iter().collect()),
+                    ingredient: None,
                 },
                 reagent: PotionIngredient {
                     items: ["minecraft:nether_wart".to_owned()].into_iter().collect(),
                     potions: None,
+                    ingredient: None,
                 },
                 output: ItemStack::new("minecraft:potion", 1).with_potion("minecraft:awkward"),
             }],
@@ -1018,10 +1351,12 @@ mod tests {
                 input: PotionIngredient {
                     items: set(&["minecraft:potion"]),
                     potions: Some(set(&["minecraft:water"])),
+                    ingredient: None,
                 },
                 reagent: PotionIngredient {
                     items: set(&["minecraft:nether_wart"]),
                     potions: None,
+                    ingredient: None,
                 },
                 output: ItemStack::new("minecraft:potion", 1).with_potion("minecraft:awkward"),
             }],

@@ -136,7 +136,7 @@ impl Ingredient {
 /// shaped, shapeless and cooking types: a shaped recipe's pattern cells row
 /// by row (empty cells left out), a shapeless recipe's list, a cooking
 /// recipe's `ingredient`, and the result as `results[0]`. Stonecutting,
-/// smithing and special crafting recipes instead expose their typed [`RecipeRule`]
+/// smithing, brewing and special crafting recipes instead expose their typed [`RecipeRule`]
 /// in `rule`, keeping these two lists empty. Dynamic outputs are rules/templates,
 /// not fixed stacks; use [`LevelRef::recipe_for`] to match and assemble a crafting grid.
 /// A mod's own type leaves these fields empty and keeps its `json`.
@@ -160,7 +160,7 @@ pub struct Recipe {
     pub cooking_time: Option<u32>,
     /// Experience a cooking recipe gives, `None` for any other type.
     pub experience: Option<f32>,
-    /// Parsed stonecutting, smithing or special crafting rule. `None` for
+    /// Parsed stonecutting, smithing, brewing or special crafting rule. `None` for
     /// shaped, shapeless, cooking and mod-defined types. The ingredient roles,
     /// bounds and templates come from the game's canonical parse.
     pub rule: Option<RecipeRule>,
@@ -199,6 +199,13 @@ pub enum RecipeInput {
         template: Option<ItemStack>,
         base: Option<ItemStack>,
         addition: Option<ItemStack>,
+    },
+    /// `BrewingInput`: the bottle and the reagent in a brewing stand's slots.
+    Brewing {
+        /// The bottle slot's stack.
+        input: ItemStack,
+        /// The reagent slot's stack.
+        reagent: ItemStack,
     },
 }
 /// A refusal distinct from a valid input with no matching recipe.

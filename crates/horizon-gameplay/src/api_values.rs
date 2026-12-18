@@ -614,7 +614,27 @@ impl TryIntoApi for horizon_client::crafting::RecipeRule {
                 result: result.try_into_api()?,
             },
             Self::RepairItem => mod_api::RecipeRule::RepairItem,
+            Self::Brewing {
+                input,
+                reagent,
+                result,
+            } => mod_api::RecipeRule::Brewing {
+                input: input.try_into_api()?,
+                reagent: reagent.try_into_api()?,
+                result: result.try_into_api()?,
+            },
         })
+    }
+}
+
+impl TryIntoApi for horizon_client::crafting::PotionIngredient {
+    type Api = mod_api::PotionIngredient;
+    type Error = StackReadError;
+    fn try_into_api(&self) -> Result<Self::Api, Self::Error> {
+        Ok(mod_api::PotionIngredient::new(
+            self.ingredient.try_into_api()?,
+            self.potions.clone(),
+        ))
     }
 }
 

@@ -1,6 +1,7 @@
 package dev.horizonlab.parity;
 
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.*;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.*;
@@ -36,9 +37,15 @@ public final class ParityData {
     public static void init() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        var repo = ServerPacksSource.createVanillaTrustedRepository();
+        // HORIZON_DATAPACKS: a folder of packs, every pack in it enabled after
+        // vanilla in name order, as VanillaChunkGenerationOracle selects them.
+        String datapacks = System.getenv("HORIZON_DATAPACKS");
+        var repo = datapacks == null ? ServerPacksSource.createVanillaTrustedRepository()
+            : ServerPacksSource.createPackRepository(Path.of(datapacks), new net.minecraft.world.level.validation.DirectoryValidator(path -> true));
         repo.reload();
-        repo.setSelected(List.of("vanilla"));
+        var selected = new ArrayList<String>(List.of("vanilla"));
+        repo.getAvailableIds().stream().filter(id -> id.startsWith("file/")).sorted().forEach(selected::add);
+        repo.setSelected(selected);
         var resources = new MultiPackResourceManager(PackType.SERVER_DATA, repo.openAllSelected());
         var layers = RegistryLayer.createRegistryAccess();
         var staticTags = TagLoader.loadTagsForExistingRegistries(resources, layers.getLayer(RegistryLayer.STATIC));

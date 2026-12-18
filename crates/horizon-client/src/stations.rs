@@ -59,7 +59,15 @@ impl StationData {
             enchantments: std::sync::Arc::clone(&items.enchantments),
             recipes: StationRecipes::from_sources(root, items, sources),
             brewing: {
-                let mut brewing = crate::brewing::Brewing::load(root, items, overlay);
+                // The stand brews from the same resolved files as the typed
+                // snapshots, so a mod kind's load answer and component rules
+                // mean the same in both.
+                let resolved: Vec<(String, Value)> = sources
+                    .recipes
+                    .iter()
+                    .map(|recipe| (recipe.name.clone(), (*recipe.resolved).clone()))
+                    .collect();
+                let mut brewing = crate::brewing::Brewing::from_sources(resolved, items);
                 let added = |key| sources.property_additions.get(key).into_iter().flatten();
                 brewing.reagents.extend(added("brewing_reagent").cloned());
                 brewing.inputs.extend(added("brewing_input").cloned());
@@ -743,6 +751,28 @@ pub struct Stonecutting {
 pub(crate) enum ParsedStationRecipe {
     Smithing(Smithing),
     Stonecutting(Stonecutting),
+    Brewing {
+        input: crate::crafting::PotionIngredient,
+        reagent: crate::crafting::PotionIngredient,
+        result: ItemStack,
+    },
+}
+/// One `PotionIngredient` file object, as the brewing loader reads it: the
+/// `item` ingredient and the `potion_contents.potions` filter, if any.
+fn potion_ingredient(v: &Value, items: &Items) -> Option<crate::crafting::PotionIngredient> {
+    let potions = match &v["potion_contents"]["potions"] {
+        Value::String(s) => Some(vec![crate::crafting::qualified(s)]),
+        Value::Array(a) => Some(
+            a.iter()
+                .filter_map(|x| x.as_str().map(crate::crafting::qualified))
+                .collect(),
+        ),
+        _ => None,
+    };
+    Some(crate::crafting::PotionIngredient {
+        ingredient: Ingredient::parse(&v["item"], items)?,
+        potions,
+    })
 }
 impl ParsedStationRecipe {
     pub(crate) fn parse(id: String, v: &Value, items: &Items) -> Option<Self> {
@@ -791,6 +821,16 @@ impl ParsedStationRecipe {
                 result: crate::crafting::Template::parse(&v["result"])?.create(),
                 waiting: false,
             })),
+            // `BrewingRecipe`'s codec: `input`/`reagent` are
+            // `PotionIngredient`s (`item` plus an optional `potion_contents`
+            // predicate) and `output` an `ItemStackTemplate`.
+            "minecraft:brewing" => Some(Self::Brewing {
+                input: potion_ingredient(&v["input"], items)?,
+                reagent: potion_ingredient(&v["reagent"], items)?,
+                // `recipe_result` requires the template's item; an empty
+                // `output` fails the file instead of publishing an air result.
+                result: crate::crafting::recipe_result(&v["output"])?,
+            }),
             _ => None,
         }
     }
@@ -824,6 +864,15 @@ impl ParsedStationRecipe {
                 base: base.clone(),
                 addition: addition.clone(),
                 pattern: pattern.clone(),
+            },
+            Self::Brewing {
+                input,
+                reagent,
+                result,
+            } => crate::crafting::RecipeRule::Brewing {
+                input: input.clone(),
+                reagent: reagent.clone(),
+                result: result.clone(),
             },
         }
     }
@@ -867,6 +916,8 @@ impl StationRecipes {
                     stonecutting.push(recipe.clone())
                 }
                 ParsedStationRecipe::Stonecutting(_) => {}
+                // The brewing stand's table is `StationData::brewing`'s own load.
+                ParsedStationRecipe::Brewing { .. } => {}
             }
         }
         let mut trim_materials = Vec::new();
@@ -2327,6 +2378,23 @@ mod tests {
         assert_eq!(result.item.as_ref(), "minecraft:diamond");
         assert_eq!(result.count, 2);
         assert_eq!(result.damage, 7);
+    }
+
+    #[test]
+    fn brewing_empty_output_fails_the_parse() {
+        let items = Items::for_tests(Default::default());
+        let json = serde_json::json!({"type":"minecraft:brewing","input":{"item":"minecraft:potion"},"reagent":{"item":"minecraft:nether_wart"},"output":{}});
+        assert!(ParsedStationRecipe::parse("test:brew".into(), &json, &items).is_none());
+        let json = serde_json::json!({"type":"minecraft:brewing","input":{"item":"minecraft:potion"},"reagent":{"item":"minecraft:nether_wart"},"output":{"id":"minecraft:potion","count":2,"components":{"minecraft:potion_contents":{"potion":"minecraft:awkward"}}}});
+        let rule = ParsedStationRecipe::parse("test:brew".into(), &json, &items)
+            .unwrap()
+            .rule();
+        let crate::crafting::RecipeRule::Brewing { result, .. } = rule else {
+            panic!("wrong rule")
+        };
+        assert_eq!(result.item.as_ref(), "minecraft:potion");
+        assert_eq!(result.count, 2);
+        assert_eq!(result.potion(), Some("minecraft:awkward"));
     }
 
     #[test]

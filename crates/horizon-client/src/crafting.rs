@@ -14,7 +14,8 @@ use horizon_world::native_load_context::LoopContext;
 use horizon_world::{component_patch::Patch, loot::PackOverlay};
 mod snapshots;
 pub use snapshots::{
-    FireworkShapeIngredient, RecipeRule, RecipeSnapshot, RecipeTemplate, RecipeTrimPattern,
+    FireworkShapeIngredient, PotionIngredient, RecipeRule, RecipeSnapshot, RecipeTemplate,
+    RecipeTrimPattern,
 };
 mod cooking;
 mod dye_mix;
@@ -2157,7 +2158,8 @@ impl Recipes {
                 }
                 "minecraft:stonecutting"
                 | "minecraft:smithing_transform"
-                | "minecraft:smithing_trim" => None,
+                | "minecraft:smithing_trim"
+                | "minecraft:brewing" => None,
                 _ => {
                     parsed_by_game = false;
                     None
@@ -2260,6 +2262,14 @@ impl Recipes {
                     crate::stations::ParsedStationRecipe::Stonecutting(recipe) => {
                         (vec![&recipe.input], Some(recipe.result.item.as_ref()))
                     }
+                    crate::stations::ParsedStationRecipe::Brewing {
+                        input,
+                        reagent,
+                        result,
+                    } => (
+                        vec![&input.ingredient, &reagent.ingredient],
+                        Some(result.item.as_ref()),
+                    ),
                 };
                 warn_unknown_recipe_items(name, ingredients, result, items);
             }
@@ -2979,6 +2989,52 @@ pub(crate) mod tests {
             assert!(custom.rule.is_none());
             assert_eq!(custom.json["value"], 42);
         });
+    }
+
+    /// A brewing recipe's snapshot carries its typed rule: the bottle and
+    /// reagent potion ingredients and the fixed output stack.
+    #[test]
+    fn brewing_recipes_carry_a_typed_rule() {
+        let file = Arc::new(
+            serde_json::from_str::<Value>(
+                r#"{"type":"minecraft:brewing",
+                    "input":{"item":"minecraft:potion","potion_contents":{"potions":"minecraft:water"}},
+                    "reagent":{"item":"minecraft:nether_wart"},
+                    "output":{"id":"minecraft:potion","components":{"minecraft:potion_contents":{"potion":"minecraft:awkward"}}}}"#,
+            )
+            .unwrap(),
+        );
+        let sources = ResolvedSources {
+            recipes: vec![ResolvedRecipe {
+                name: "brewing/test".into(),
+                resolved: file.clone(),
+                file,
+            }],
+            ..ResolvedSources::default()
+        };
+        let items = registry(&["potion", "nether_wart"]);
+        let recipes =
+            Recipes::from_resolved(&std::env::temp_dir(), &items, &PackOverlay::NONE, &sources)
+                .unwrap();
+        let brews = &recipes.by_type["minecraft:brewing"];
+        assert_eq!(brews.len(), 1);
+        let Some(crate::crafting::RecipeRule::Brewing {
+            input,
+            reagent,
+            result,
+        }) = &brews[0].rule
+        else {
+            panic!("missing brewing rule");
+        };
+        assert_eq!(input.ingredient.order, ["minecraft:potion"]);
+        assert_eq!(
+            input.potions.as_deref(),
+            Some(&["minecraft:water".to_owned()][..])
+        );
+        assert_eq!(reagent.ingredient.order, ["minecraft:nether_wart"]);
+        assert_eq!(reagent.potions, None);
+        assert_eq!(result.item.as_ref(), "minecraft:potion");
+        assert_eq!(result.potion(), Some("minecraft:awkward"));
     }
 
     #[test]

@@ -14,8 +14,17 @@ blaze powder's 20 fuel uses, fuel loaded with nothing to brew, splash and
 lingering outputs, ingredient shrink and mismatch, the brew sound, and the
 bottle bits. `--no-tick` leaves the tick corpus out, and `--baseline` keeps
 only the exact recipe pairs.
+
+One case pair is a synthetic datapack recipe outside `recipe/brewing/`:
+`make_cases` writes a one-recipe pack under the build folder and points
+`HORIZON_DATAPACKS` at it, so the vanilla oracle loads it through its pack
+repository and the Rust probe as a `PackOverlay` over the vanilla recipes.
+The `type` field decides the recipe class on both sides, so the
+outside-directory recipe loads, matches and brews identically, and its
+input and reagent are accepted in the bottle and reagent slots.
 """
 import json
+import os
 from pathlib import Path
 import sys
 try:
@@ -127,6 +136,22 @@ def tick_cases():
 
 def make_cases(build):
     resources = lab.RESOURCES
+    # The outside-directory recipe's datapack: one brewing recipe at
+    # data/minecraft/recipe/outside_brewing_parity.json (not under
+    # recipe/brewing/), in a pack both sides select after vanilla via
+    # HORIZON_DATAPACKS. Glass bottle + sugar matches no bundled recipe, so
+    # the pair is decided by this recipe alone on both sides.
+    pack = build / 'outside-datapacks' / 'horizon_brewing_test'
+    (pack / 'data/minecraft/recipe').mkdir(parents=True, exist_ok=True)
+    (pack / 'pack.mcmeta').write_text(json.dumps({'pack': {
+        'description': 'Horizon brewing parity: one outside-directory brewing recipe',
+        'min_format': 121, 'max_format': 121}}))
+    (pack / 'data/minecraft/recipe/outside_brewing_parity.json').write_text(json.dumps({
+        'type': 'minecraft:brewing',
+        'input': {'item': 'minecraft:glass_bottle'},
+        'reagent': {'item': 'minecraft:sugar'},
+        'output': {'id': 'minecraft:emerald'}}))
+    os.environ['HORIZON_DATAPACKS'] = str(build / 'outside-datapacks')
     catalog = json.loads((resources / 'items.json').read_text())
     all_recipes = recipes(resources)
     potions = sorted({p for r in all_recipes
@@ -143,6 +168,14 @@ def make_cases(build):
         for candidate in (r['input'], r['reagent'], stack('minecraft:blaze_powder'),
                           stack('minecraft:stick')):
             cases.append(f"{r['input']} {r['reagent']} {candidate}")
+    # The outside-directory recipe's exact pair, probed from each slot: the
+    # glass bottle in the bottle slot, the sugar in the reagent slot. Both
+    # print the same matched id (minecraft:outside_brewing_parity) and the
+    # emerald output only if the recipe loaded on that side.
+    glass = stack('minecraft:glass_bottle')
+    sugar = stack('minecraft:sugar')
+    cases.append(f'{glass} {sugar} {glass}')
+    cases.append(f'{glass} {sugar} {sugar}')
     if '--baseline' not in sys.argv:
         # Every potion item and potion id against every reagent, plus a few
         # mismatches and empty sides.
@@ -181,7 +214,8 @@ if __name__ == '__main__':
         'BrewingRecipe matching and assemble over the vanilla brewing data, the brewing_input and '
         'brewing_reagent property sets and the potion, reagent and fuel slot filters, for every '
         'bundled recipe, potion type/id and item candidate, plus the brewing-stand tick: brew time and '
-        'speed multiplier, fuel uses and loading, ingredient shrink, outputs and bottle bits. --baseline '
+        'speed multiplier, fuel uses and loading, ingredient shrink, outputs and bottle bits, plus one '
+        'synthetic-datapack brewing recipe outside recipe/brewing/ loaded on both sides. --baseline '
         'leaves out the cross-product and whole-registry slot candidates; --no-tick leaves out the tick cases.',
         sources=[lab.ROOT / 'crates/horizon-client-render/src/brewing.rs',
                  lab.ROOT / 'crates/horizon-items/src/item_data.rs',

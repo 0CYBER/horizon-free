@@ -270,6 +270,19 @@ impl Game<'_> {
                 };
                 make(id, &output, vec![None; 3], 0.0, 0)
             }
+            "brewing" => {
+                let RecipeInput::Brewing { input, reagent } = inputs else {
+                    return Err(InvalidInput);
+                };
+                let input = read_stack(input)?;
+                let reagent = read_stack(reagent)?;
+                // `BrewingRecipe.matches(BrewingInput)`: both potion
+                // ingredients test their stack; `assemble` is the output.
+                let Some(recipe) = self.stations().brewing.find(&input, &reagent) else {
+                    return Ok(None);
+                };
+                make(&recipe.id, &recipe.output, vec![None; 2], 0.0, 0)
+            }
             _ => Err(NotMatchable),
         }
     }
@@ -1115,6 +1128,58 @@ mod tests {
                     mod_api::__private::item_key("minecraft:mossy_stone_brick_slab").unwrap()
                 );
                 assert_eq!(cut.output.count(), 2);
+                // Brewing: a water bottle and nether wart make an awkward potion.
+                let mut water = stack("potion").unwrap();
+                let mut contents = mod_api::Compound::default();
+                contents.insert(
+                    "potion".into(),
+                    mod_api::Tag::String("minecraft:water".into()),
+                );
+                let mut patch = mod_api::Compound::default();
+                patch.insert(
+                    "minecraft:potion_contents".into(),
+                    mod_api::Tag::Compound(contents),
+                );
+                water.set_components(patch).unwrap();
+                let brewed = level
+                    .recipe_for(
+                        game,
+                        &kind("minecraft:brewing"),
+                        &RecipeInput::Brewing {
+                            input: water,
+                            reagent: stack("nether_wart").unwrap(),
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(brewed.recipe, kind("minecraft:brewing/potion_water_nether_wart"));
+                assert_eq!(
+                    brewed.output.item(),
+                    mod_api::__private::item_key("minecraft:potion").unwrap()
+                );
+                assert_eq!(brewed.output.count(), 1);
+                assert_eq!(brewed.remainders, vec![None, None]);
+                // A bottle with no contents matches no brewing recipe, and
+                // the brewing kind refuses a single-slot input.
+                assert_eq!(
+                    level.recipe_for(
+                        game,
+                        &kind("minecraft:brewing"),
+                        &RecipeInput::Brewing {
+                            input: stack("potion").unwrap(),
+                            reagent: stack("nether_wart").unwrap(),
+                        },
+                    ),
+                    Ok(None)
+                );
+                assert_eq!(
+                    level.recipe_for(
+                        game,
+                        &kind("minecraft:brewing"),
+                        &RecipeInput::Single(stack("potion").unwrap()),
+                    ),
+                    Err(RecipeLookupError::InvalidInput)
+                );
                 // Same resolved source path as a world's merged data packs, with a vanilla type.
                 let recipes = horizon_client::crafting::Recipes::from_sources(
                     &game.options.resources,
