@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import unittest
 import sys
 
@@ -87,6 +88,7 @@ class WireEnumDiscoveryTests(unittest.TestCase):
         self.assertEqual(directory, Path("target/debug/deps"))
         self.assertEqual(externs, ["core=target/debug/deps/libcore-abc.rlib"])
 
+    @unittest.skipUnless(shutil.which("rustfmt"), "render() formats with rustfmt")
     def test_hook_id_guard_uses_same_source_reference_not_captured_constant(self):
         manifest = json.loads(MODULE.GOLDENS.read_text())
         hook = next(entry for entry in manifest["enums"] if entry["canonical_path"] == "crate::generated::HookId")
