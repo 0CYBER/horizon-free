@@ -29,6 +29,32 @@ pub fn climb_motion(vanilla: ClimbMotion) -> ClimbMotion {
     vanilla
 }
 
+/// The player's state a climbing rule reads (Better Climbing: descent by pitch, a sneak-only clamp,
+/// collisions climb only while pushing forward).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClimbContext {
+    /// `Entity.xRot`: positive looks down.
+    pub pitch: f32,
+    /// The vertical speed before the climbing rule.
+    pub velocity_y: f64,
+    pub on_ground: bool,
+    pub shift_key_down: bool,
+    /// `LocalPlayer.zza`: the forward input after `modifyInput` (positive pushes forward).
+    pub forward_impulse: f32,
+    /// `xxa`: the sideways input.
+    pub strafe_impulse: f32,
+    /// The client's own prediction of its player (false on a server).
+    pub client_side: bool,
+}
+
+/// [`climb_motion`] with the player's state: replace this one for a rule that reads it. By default
+/// it answers `climb_motion(vanilla)`, so a mod replacing that one keeps working.
+#[horizon_mod_api_macros::replaceable]
+pub fn climb_motion_in(vanilla: ClimbMotion, context: &ClimbContext) -> ClimbMotion {
+    let _ = context;
+    climb_motion(vanilla)
+}
+
 /// A villager's food value of `item` (`Villager.FOOD_POINTS`): the `villager_food` component's, 0 for a non-food. Smarter Farmers
 /// widens it to every non-meat food.
 #[horizon_mod_api_macros::replaceable]
@@ -50,4 +76,23 @@ pub fn villager_wants_item(m: &Mob, items: &Items, item: &str, vanilla: bool) ->
 pub fn berry_bush_pricks(m: &Mob) -> bool {
     let _ = m;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_context_knob_answers_the_plain_one_by_default() {
+        let context = ClimbContext {
+            pitch: 60.0,
+            forward_impulse: 1.0,
+            client_side: true,
+            ..ClimbContext::default()
+        };
+        assert_eq!(
+            climb_motion_in(ClimbMotion::VANILLA, &context),
+            climb_motion(ClimbMotion::VANILLA)
+        );
+    }
 }
