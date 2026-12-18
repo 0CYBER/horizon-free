@@ -898,6 +898,24 @@ impl Game<'_> {
                 .is_some_and(|host| vehicle_driver(&host.hub.guests, vehicle) == Some(conn))
     }
 
+    /// `AbstractBoat.onAboveBubbleColumn`'s splash source when a guest drives
+    /// the boat: `Entity.gameEvent(SPLASH, getControllingPassenger())` names
+    /// the controlling player, guest or window player alike. `None` when no
+    /// guest drives it (the window player, a mob, or nobody: the caller
+    /// answers those itself).
+    pub(super) fn boat_guest_driver_context(
+        &self,
+        vehicle: u32,
+    ) -> Option<horizon_client::sculk::Context> {
+        let conn = self
+            .lan
+            .as_ref()
+            .and_then(|host| vehicle_driver(&host.hub.guests, vehicle))?;
+        self.guest_controls_vehicle(conn, vehicle)
+            .then(|| self.guest_player_context(conn, None))
+            .flatten()
+    }
+
     /// `handlePaddleBoat`: the paddles of the boat the player controls
     /// (`player.getControlledVehicle()`); a passenger in the second seat moves
     /// no paddle.

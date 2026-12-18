@@ -1,0 +1,2 @@
+# Boat bubble-column splash game-event source (guest/host/no driver).
+horizon-client game::boats::tests::a_bubble_column_splash_names_whoever_drives_the_boat lib daily resources

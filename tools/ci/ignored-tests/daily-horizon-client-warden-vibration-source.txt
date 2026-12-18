@@ -1,0 +1,2 @@
+# Warden vibration anger names its source player by UUID (guest U, not the guest it sees).
+horizon-client-lib mobs::warden::digging_tests::a_vibration_from_another_player_does_not_anger_the_guest_it_sees lib daily resources

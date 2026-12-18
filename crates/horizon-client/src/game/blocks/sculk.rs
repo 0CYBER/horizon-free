@@ -765,6 +765,36 @@ impl Game<'_> {
             player: true,
         }
     }
+    /// `GameEvent.Context.of(guest, state)`: a server player other than the
+    /// window's own, read from its guest record (while it acts, its own turn
+    /// swaps it into the player slot and [`Self::player_context`] reads it).
+    /// Its UUID is known here, so the context names it as vanilla's does.
+    pub(in crate::game) fn guest_player_context(
+        &self,
+        conn: u32,
+        state: Option<BlockStateId>,
+    ) -> Option<Context> {
+        let g = self.lan.as_ref()?.hub.guest(conn)?;
+        let dead = g.dead || g.health <= 0.0;
+        let hidden = self
+            .lan
+            .as_ref()
+            .is_some_and(|host| host.hub.hidden.contains_key(&g.uuid));
+        Some(Context {
+            source: Some(Who::Player.into()),
+            owner: None,
+            affected_state: state,
+            source_uuid: Some(horizon_client::lan::playerdata::uuid_ints(g.uuid)),
+            owner_uuid: None,
+            dampening_state: self.state_dampens(state),
+            spectator: g.spectator(),
+            stepping_carefully: g.sneaking,
+            dampens: false,
+            targetable: !dead && !g.creative() && !g.spectator() && !hidden,
+            living: true,
+            player: true,
+        })
+    }
     /// `GameEvent.Context.of(mob, state)`.
     pub(super) fn mob_context(&mut self, id: u32, state: Option<BlockStateId>) -> Context {
         let mob = self.mob_slot(id).map(|i| &self.mobs[i]);
@@ -929,7 +959,16 @@ impl Game<'_> {
         }
         let ctx = if mod_api::__private::listened(mod_api::HookId::VanillaGameEvent) {
             let ctx = make_ctx(self);
-            let cause = event_cause(ctx.source, self.lan_acting_entity);
+            // A player source outside any guest's turn (a guest boat
+            // driver's splash on the common server tick) names its guest by
+            // UUID in the context: the hook's cause is that guest.
+            let named_player = match ctx.source {
+                Some(EventSource::Player) => ctx
+                    .source_uuid
+                    .and_then(|uuid| self.guest_entity_by_uuid(uuid)),
+                _ => None,
+            };
+            let cause = event_cause(ctx.source, self.lan_acting_entity, named_player);
             let mut cancel = false;
             self.native_vanilla_game_event(
                 self.dim.id(),
@@ -3637,9 +3676,15 @@ fn flaps(species: Species, resting: bool, on_ground: bool, age: u32) -> bool {
     }
 }
 
-fn event_cause(source: Option<EventSource>, acting_player: Option<u32>) -> Option<u32> {
+fn event_cause(
+    source: Option<EventSource>,
+    acting_player: Option<u32>,
+    named_player: Option<u32>,
+) -> Option<u32> {
     match source {
-        Some(EventSource::Player) => acting_player,
+        // The acting player while a turn runs; else the player the context
+        // names by UUID (a guest outside any turn).
+        Some(EventSource::Player) => acting_player.or(named_player),
         Some(EventSource::Mob(id) | EventSource::Entity(id)) => Some(id),
         None => None,
     }
@@ -3651,14 +3696,19 @@ mod tests {
 
     #[test]
     fn game_event_cause_uses_acting_guest() {
-        assert_eq!(event_cause(Some(Who::Player.into()), Some(42)), Some(42));
-        assert_eq!(event_cause(Some(Who::Player.into()), None), None);
-        assert_eq!(event_cause(Some(Who::Mob(7).into()), Some(42)), Some(7));
+        assert_eq!(event_cause(Some(Who::Player.into()), Some(42), None), Some(42));
+        assert_eq!(event_cause(Some(Who::Player.into()), None, None), None);
+        // Nobody acting, but the context names the player by UUID (a guest
+        // boat driver's splash): that guest is the cause.
+        assert_eq!(event_cause(Some(Who::Player.into()), None, Some(42)), Some(42));
+        // An acting guest still wins over the named one.
+        assert_eq!(event_cause(Some(Who::Player.into()), Some(7), Some(42)), Some(7));
+        assert_eq!(event_cause(Some(Who::Mob(7).into()), Some(42), None), Some(7));
         assert_eq!(
-            event_cause(Some(EventSource::Entity(99)), Some(42)),
+            event_cause(Some(EventSource::Entity(99)), Some(42), None),
             Some(99)
         );
-        assert_eq!(event_cause(None, Some(42)), None);
+        assert_eq!(event_cause(None, Some(42), Some(42)), None);
     }
 
     /// `RedStoneOreBlock.useItemOn`: the interact runs unconditionally —

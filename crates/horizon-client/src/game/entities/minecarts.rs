@@ -98,12 +98,12 @@ impl Game<'_> {
             [x, y, z]
         }
     }
-    /// `AbstractMinecart.isRedstoneConductor`: the block state's own flag
-    /// (soul sand conducts without a full collision shape).
+    /// `BlockState.isRedstoneConductor(level, pos)`: the position-aware
+    /// query, so a block whose conductivity changes with its lid (an opening
+    /// shulker box) answers as the redstone engine reads it, not by its
+    /// state's static flag alone.
     fn conductor(&self, x: i32, y: i32, z: i32) -> bool {
-        self.res.behaviours().facts(self.world.block(x, y, z)).flags
-            & horizon_world::level::data::state_flags::CONDUCTOR
-            != 0
+        self.own_block_conducts_redstone([x, y, z])
     }
     /// `OldMinecartBehavior.getPos`: the point on the rail under (x, y, z), on the track the
     /// rail lays for `cart`.
@@ -476,8 +476,8 @@ impl Game<'_> {
         ) * if c.in_water { 0.5 } else { 1.0 }
             / 20.0
     }
-    /// `AbstractMinecart.getRedstoneDirection` (over the old port's
-    /// conductor proxy): which way a powered rail pushes a resting cart.
+    /// `AbstractMinecart.getRedstoneDirection`: which way a powered rail
+    /// pushes a resting cart.
     fn redstone_direction(&self, pos: [i32; 3], shape: Shape) -> Vec3 {
         let (dx, dz) = match shape {
             Shape::NorthSouth => (0, 1),
@@ -2927,6 +2927,23 @@ mod tnt_impact_tests {
             let push = game.redstone_direction([5, 64, 8], super::Shape::EastWest);
             assert_eq!(push.x == 1.0, pushed, "{block}");
         }
+        // `isRedstoneConductor(level, pos)`, not the state's static flag: a
+        // shulker box whose lid is moving no longer conducts, so it pushes
+        // nothing; closed, it conducts like any full block.
+        let shulker = registry.default_state("minecraft:shulker_box").unwrap();
+        game.world.set(4, 64, 8, shulker).unwrap();
+        game.be_anims.shulkers.insert(
+            [4, 64, 8],
+            horizon_client::block_entity_anim::Shulker {
+                progress: 0.5,
+                ..Default::default()
+            },
+        );
+        let push = game.redstone_direction([5, 64, 8], super::Shape::EastWest);
+        assert_eq!(push.x, 0.0, "an opening shulker box pushes nothing");
+        game.be_anims.shulkers.get_mut(&[4, 64, 8]).unwrap().progress = 0.0;
+        let push = game.redstone_direction([5, 64, 8], super::Shape::EastWest);
+        assert_eq!(push.x, 1.0, "a closed shulker box conducts");
     }
 
     #[test]
