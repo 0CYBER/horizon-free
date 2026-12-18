@@ -1,0 +1,2 @@
+# Mob block-contact scans across section and chunk edges, with the per-section hazard skip.
+horizon-client-lib mobs::ai::contact_scan_tests::contact_scans_find_blocks_across_section_and_chunk_edges lib daily resources

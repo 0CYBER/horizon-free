@@ -62,7 +62,7 @@ impl Game<'_> {
             let bounds = c.bounds();
             cauldrons = horizon_client::entities::swept_lava_cauldrons(
                 &self.world,
-                self.pack.assets.registry,
+                facts,
                 |p| bounds.move_by(p.subtract(at)),
                 from,
                 at,

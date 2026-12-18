@@ -1074,7 +1074,7 @@ impl Game<'_> {
             // old-to-current segment, even for a player-driven boat.
             let cauldrons = horizon_client::entities::swept_lava_cauldrons(
                 &self.world,
-                self.pack.assets.registry,
+                self.res.facts(),
                 Boat::bounds_at,
                 from,
                 at,

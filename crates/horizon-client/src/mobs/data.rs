@@ -673,6 +673,7 @@ mod adjacent_flags_tests {
                 make_fact("minecraft:redstone_torch", false, 7, Fluid::None),
                 make_fact("minecraft:rail", false, 0, Fluid::None),
             ],
+            contacts: Default::default(),
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),

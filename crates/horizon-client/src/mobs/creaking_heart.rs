@@ -980,6 +980,7 @@ mod tests {
                 .iter()
                 .map(|&(name, _, full)| state_facts(name, full))
                 .collect(),
+            contacts: Default::default(),
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),

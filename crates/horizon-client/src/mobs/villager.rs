@@ -1591,6 +1591,7 @@ mod tests {
                 woods: Default::default(),
                 sign_texts: Default::default(),
                 experience: Default::default(),
+                contacts: Default::default(),
             };
             let data = crate::mobs::data::MobData::fallback(&facts);
             Self { facts, data }

@@ -305,6 +305,7 @@ impl Snapshot {
         let fresh = |id: u32| string(id).map(|text| Arc::<str>::from(&*text));
         Ok(BlockFacts {
             states,
+            contacts: Default::default(),
             air: BlockStateId(self.air),
             woods: self
                 .woods

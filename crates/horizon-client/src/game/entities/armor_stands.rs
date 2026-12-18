@@ -1958,8 +1958,7 @@ impl Game<'_> {
         if !in_snow && frozen == 0 {
             return false;
         }
-        let cleared =
-            a.freeze_cleared_by_blocks(&self.world, self.res.facts(), self.pack.assets.registry);
+        let cleared = a.freeze_cleared_by_blocks(&self.world, self.res.facts());
         // ArmorStand inherits LivingEntity.canFreeze: not a spectator, not a
         // `#freeze_immune_entity_types` type (armor_stand is not), and no
         // `#freeze_immune_wearables` piece in an armor slot (the body's too).

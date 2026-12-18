@@ -218,6 +218,7 @@ fn validation(iters: u32) -> (u64, u64, u64) {
         woods: Default::default(),
         sign_texts: Default::default(),
         experience: Default::default(),
+        contacts: Default::default(),
     };
     let data = MobData::fallback(&facts);
     let level = Level {

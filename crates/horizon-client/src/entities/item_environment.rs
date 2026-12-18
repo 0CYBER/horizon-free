@@ -10,25 +10,16 @@ impl ItemEntity {
         &mut self,
         mut world: &World,
         facts: &BlockFacts,
-        registry: &horizon_world::registry::BlockRegistry,
         can_be_hurt_by: &dyn Fn(&ItemStack, &str) -> bool,
         in_rain: bool,
     ) -> ItemEnvironmentTick {
-        self.environment_tick_inner(
-            &mut world,
-            facts,
-            registry,
-            can_be_hurt_by,
-            in_rain,
-            |_, _| false,
-        )
+        self.environment_tick_inner(&mut world, facts, can_be_hurt_by, in_rain, |_, _| false)
     }
     /// As `environment_tick`, allowing the caller to decide each actual damage attempt.
     pub fn environment_tick_with_hook(
         &mut self,
         mut world: &mut World,
         facts: &BlockFacts,
-        registry: &horizon_world::registry::BlockRegistry,
         can_be_hurt_by: &dyn Fn(&ItemStack, &str) -> bool,
         in_rain: bool,
         mut invulnerable: impl FnMut(&mut World, &str) -> bool,
@@ -36,7 +27,6 @@ impl ItemEntity {
         self.environment_tick_inner(
             &mut world,
             facts,
-            registry,
             can_be_hurt_by,
             in_rain,
             |world, damage| invulnerable(world, damage),
@@ -46,7 +36,6 @@ impl ItemEntity {
         &mut self,
         world: &mut W,
         facts: &BlockFacts,
-        registry: &horizon_world::registry::BlockRegistry,
         can_be_hurt_by: &dyn Fn(&ItemStack, &str) -> bool,
         in_rain: bool,
         mut invulnerable: impl FnMut(&mut W, &str) -> bool,
@@ -92,27 +81,31 @@ impl ItemEntity {
         let (fire_lo, fire_hi) = range(fire_box);
         let (cauldron_lo, cauldron_hi) = range(cauldron_box);
         let (mut fire_damage, mut cactus, mut cauldron_contacts) = (0.0f32, false, 0usize);
+        // The sections around the box hold none of those blocks: no cell to read.
+        use horizon_items::blocks::contact::{CACTUS, FIRE, LAVA_CAULDRON, SOUL_FIRE};
+        let wanted = FIRE | SOUL_FIRE | CACTUS | LAVA_CAULDRON;
+        let near = crate::block_contact::contacts_around(world, facts, bounds) & wanted != 0;
         for x in fire_lo.0.min(cauldron_lo.0)..=fire_hi.0.max(cauldron_hi.0) {
+            if !near {
+                break;
+            }
             for y in fire_lo.1.min(cauldron_lo.1)..=fire_hi.1.max(cauldron_hi.1) {
                 for z in fire_lo.2.min(cauldron_lo.2)..=fire_hi.2.max(cauldron_hi.2) {
-                    let Some(state) = registry.state(world.block(x, y, z)) else {
+                    let bits = facts.contact(world.block(x, y, z)) & wanted;
+                    if bits == 0 {
                         continue;
-                    };
+                    }
                     let in_fire_range = (fire_lo.0..=fire_hi.0).contains(&x)
                         && (fire_lo.1..=fire_hi.1).contains(&y)
                         && (fire_lo.2..=fire_hi.2).contains(&z);
                     let in_cauldron_range = (cauldron_lo.0..=cauldron_hi.0).contains(&x)
                         && (cauldron_lo.1..=cauldron_hi.1).contains(&y)
                         && (cauldron_lo.2..=cauldron_hi.2).contains(&z);
-                    match state.name.as_str() {
-                        "minecraft:fire" if in_fire_range => {
-                            fire_damage = fire_damage.max(1.0);
-                        }
-                        "minecraft:soul_fire" if in_fire_range => {
-                            fire_damage = fire_damage.max(2.0);
-                        }
-                        "minecraft:cactus" if in_fire_range => cactus = true,
-                        "minecraft:lava_cauldron"
+                    match bits {
+                        FIRE if in_fire_range => fire_damage = fire_damage.max(1.0),
+                        SOUL_FIRE if in_fire_range => fire_damage = fire_damage.max(2.0),
+                        CACTUS if in_fire_range => cactus = true,
+                        LAVA_CAULDRON
                             if in_cauldron_range && lava_cauldron_contact(bounds, x, y, z) =>
                         {
                             cauldron_contacts += 1;

@@ -506,7 +506,6 @@ impl Game<'_> {
                     item.environment_tick_with_hook(
                         &mut self.world,
                         self.res.facts(),
-                        self.pack.assets.registry,
                         &|stack: &ItemStack, damage: &str| {
                             if damage == "minecraft:in_fire"
                                 && in_fire_unpatched

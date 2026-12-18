@@ -240,6 +240,7 @@ fn with_terrain_level<R>(f: impl FnOnce(&ParticleLevel) -> R) -> R {
         woods: HashMap::new(),
         sign_texts: HashMap::new(),
         experience: Default::default(),
+        contacts: Default::default(),
     };
     let stone = BlockStateId(1);
     let mut world = World::new(BlockStateId(0), 0);

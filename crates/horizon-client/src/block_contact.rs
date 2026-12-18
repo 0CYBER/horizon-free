@@ -29,6 +29,176 @@ pub fn template_suppressed(
     }
 }
 
+/// The most sections [`contacts_near`] folds: a longer box (a teleport's sweep)
+/// may hold anything, and is scanned without asking.
+const GATED_SECTIONS: i64 = 64;
+
+/// One section's contact bits, kept by its block container's stamp and the id
+/// of the contact table they were read from.
+#[derive(Clone, Copy, Default)]
+struct SectionContacts {
+    uid: u64,
+    edits: u32,
+    table: u64,
+    bits: u16,
+}
+
+thread_local! {
+    /// The contact bits of the sections this thread asked about lately, by
+    /// container uid. Uids start at 1, so an empty slot matches none.
+    static SECTION_CONTACTS: RefCell<Box<[SectionContacts; 1024]>> =
+        RefCell::new(Box::new([SectionContacts::default(); 1024]));
+}
+
+/// The OR of the contact bits of every palette entry of `blocks` (every bit for
+/// the global palette, which may hold any state), kept until the container is
+/// written: a section's palette is read once, not once per entity a tick.
+fn section_contacts(
+    blocks: &horizon_core::paletted::PalettedContainer,
+    contact: &horizon_items::blocks::contact::Table,
+) -> u16 {
+    let table = &contact.bits;
+    if blocks.is_global() {
+        return u16::MAX;
+    }
+    let read = || {
+        let mut bits = 0;
+        blocks.maybe_has(|v| {
+            bits |= table.get(v as usize).copied().unwrap_or(0);
+            false
+        });
+        bits
+    };
+    let (uid, edits) = blocks.stamp();
+    let key = contact.id;
+    SECTION_CONTACTS.with(|cache| {
+        let Ok(mut cache) = cache.try_borrow_mut() else {
+            return read();
+        };
+        let slot = &mut cache[uid as usize % 1024];
+        if slot.uid != uid || slot.edits != edits || slot.table != key {
+            *slot = SectionContacts {
+                uid,
+                edits,
+                table: key,
+                bits: read(),
+            };
+        }
+        slot.bits
+    })
+}
+
+/// The [`horizon_items::blocks::contact`] bits the cells `lo..=hi` (block
+/// coordinates, inclusive) may hold, from the palettes of the sections they
+/// reach: a bit it lacks is in none of those cells, so a scan for it finds
+/// nothing and can be left out. Every bit for a box over more than
+/// [`GATED_SECTIONS`] sections.
+pub fn contacts_near(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    lo: [i32; 3],
+    hi: [i32; 3],
+) -> u16 {
+    if section_count(lo, hi) > GATED_SECTIONS {
+        return u16::MAX;
+    }
+    let table = facts.contact_table();
+    let state = |state: BlockStateId| table.bits.get(state.0 as usize).copied().unwrap_or(0);
+    world.palette_bits(lo, hi, |blocks| section_contacts(blocks, table), state)
+}
+
+/// [`contacts_near`] for the cells of `bounds` itself (`floor(min)..=floor(max)`),
+/// so one answer serves every scan of the box: they include the cells of
+/// `bounds` deflated by any inset up to [`MAX_INSET`] ([`around_cells`]).
+pub fn contacts_around(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    bounds: horizon_core::geometry::Aabb,
+) -> u16 {
+    let (lo, hi) = around_cells(bounds);
+    contacts_near(world, facts, lo, hi)
+}
+
+/// The largest inset a scan gated by [`contacts_around`] deflates its box by
+/// (`LivingEntity`'s 0.001; the others use 1.0E-5 or 1.0E-7).
+pub const MAX_INSET: f64 = 0.001;
+
+/// The cells [`contacts_around`] asks about: those of `bounds`, one wider on
+/// both sides of an axis where the box is thinner than twice [`MAX_INSET`].
+/// Deflating such a box turns it inside out, and `AABB.deflate` (like
+/// [`horizon_core::geometry::Aabb::new`]) sorts the corners, so a scan of a
+/// marker's point box on a whole coordinate reads the cell before
+/// `floor(min)` too.
+fn around_cells(bounds: horizon_core::geometry::Aabb) -> ([i32; 3], [i32; 3]) {
+    let (mut lo, mut hi) = cells(bounds, 0.0);
+    let (min, max) = (bounds.min_position(), bounds.max_position());
+    let extents = [max.x - min.x, max.y - min.y, max.z - min.z];
+    for (axis, extent) in extents.into_iter().enumerate() {
+        if extent < 2.0 * MAX_INSET {
+            lo[axis] = lo[axis].saturating_sub(1);
+            hi[axis] = hi[axis].saturating_add(1);
+        }
+    }
+    (lo, hi)
+}
+
+/// Whether the cells `lo..=hi` may hold a block whose contact bits meet `mask`
+/// ([`contacts_near`]).
+pub fn may_touch(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    lo: [i32; 3],
+    hi: [i32; 3],
+    mask: u16,
+) -> bool {
+    contacts_near(world, facts, lo, hi) & mask != 0
+}
+
+/// [`crate::world::World::may_hold`] for a box of at most [`GATED_SECTIONS`]
+/// sections; `true` for a longer one.
+pub fn may_hold_near(
+    world: &crate::world::World,
+    lo: [i32; 3],
+    hi: [i32; 3],
+    matches: impl FnMut(BlockStateId) -> bool,
+) -> bool {
+    section_count(lo, hi) > GATED_SECTIONS || world.may_hold(lo, hi, matches)
+}
+
+/// The sections (and missing columns) the box `lo..=hi` reaches, at most.
+fn section_count(lo: [i32; 3], hi: [i32; 3]) -> i64 {
+    let span = |axis: usize| (i64::from(hi[axis] >> 4) - i64::from(lo[axis] >> 4) + 1).max(0);
+    span(0).saturating_mul(span(1)).saturating_mul(span(2))
+}
+
+/// The cells of `bounds` deflated by `inset` on every side, as
+/// `Entity.checkInsideBlocks` and the contact scans after it enumerate them:
+/// `floor(min)..=floor(max)` on each axis.
+pub fn cells(bounds: horizon_core::geometry::Aabb, inset: f64) -> ([i32; 3], [i32; 3]) {
+    use horizon_core::jmath::Floor;
+    let b = bounds.deflate(horizon_core::geometry::Vec3::new(inset, inset, inset));
+    let (lo, hi) = (b.min_position(), b.max_position());
+    (
+        [lo.x.floor_i32(), lo.y.floor_i32(), lo.z.floor_i32()],
+        [hi.x.floor_i32(), hi.y.floor_i32(), hi.z.floor_i32()],
+    )
+}
+
+/// The cells a sweep of the box `from_box` to `to_box` can reach, one cell wider
+/// than their union on every side (`horizon_core::geometry::sweep_intersected_blocks`
+/// clamps its points inside the cells it crosses, and the walk's last step looks
+/// at the target box alone).
+pub fn swept_cells(
+    from_box: horizon_core::geometry::Aabb,
+    to_box: horizon_core::geometry::Aabb,
+) -> ([i32; 3], [i32; 3]) {
+    let (lo, hi) = cells(from_box.union_bounds(to_box), 0.0);
+    (
+        lo.map(|v| v.saturating_sub(1)),
+        hi.map(|v| v.saturating_add(1)),
+    )
+}
+
 /// `getEntityInsideCollisionShape` as the shared walk sees it: the whole block, boxes
 /// to sweep the move against, or nothing. This is the one point arismoko/horizon#1011 adds the Part's
 /// own shape at.
@@ -1513,5 +1683,64 @@ mod tests {
         // A box that is not a number is never kept.
         let nan = Aabb::new(Vec3::new(f64::NAN, 64.0, 5.7), Vec3::new(6.3, 65.8, 6.3));
         assert!(super::QuietBox::learn(&w, nan, key, facts).is_none());
+    }
+}
+
+#[cfg(test)]
+mod around_cells_tests {
+    use super::{MAX_INSET, around_cells, cells};
+    use horizon_core::geometry::{Aabb, Vec3};
+
+    /// The gate's cells hold every cell a scan of the box deflated by an inset
+    /// up to `MAX_INSET` reads, for a marker's point box and thin boxes on and
+    /// off whole coordinates, at section and chunk edges.
+    #[test]
+    fn the_gate_covers_every_inset_scan_of_a_thin_box() {
+        let corners = [0.0, 16.0, -16.0, 15.9995, 0.5, -0.0004];
+        let sizes = [0.0, 1.0e-6, 0.0015, 0.6];
+        for &at in &corners {
+            for &size in &sizes {
+                let bounds = Aabb::new(
+                    Vec3::new(at, at + 64.0, at),
+                    Vec3::new(at + size, at + 64.0 + size, at + size),
+                );
+                let (lo, hi) = around_cells(bounds);
+                for inset in [0.0, 1.0e-7, 1.0e-5, MAX_INSET] {
+                    let (scan_lo, scan_hi) = cells(bounds, inset);
+                    for axis in 0..3 {
+                        assert!(
+                            lo[axis] <= scan_lo[axis] && scan_hi[axis] <= hi[axis],
+                            "box at {at} size {size} inset {inset}: gate {lo:?}..={hi:?} misses scan {scan_lo:?}..={scan_hi:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod section_contacts_tests {
+    use super::section_contacts;
+    use horizon_core::paletted::{PalettedContainer, Strategy};
+    use horizon_items::blocks::contact::Table;
+
+    /// A section's kept bits follow a block written into it after a scan, and a
+    /// new contact table (a reload) is asked again instead of reusing them.
+    #[test]
+    fn a_kept_answer_follows_a_write_and_a_new_table() {
+        let fire = Table {
+            id: u64::MAX - 1,
+            bits: vec![0, 0b10, 0].into_boxed_slice(),
+        };
+        let mut blocks = PalettedContainer::new(Strategy::blocks(15), 0);
+        assert_eq!(section_contacts(&blocks, &fire), 0);
+        blocks.set(5, 1);
+        assert_eq!(section_contacts(&blocks, &fire), 0b10);
+        let reloaded = Table {
+            id: u64::MAX,
+            bits: vec![0, 0b100, 0].into_boxed_slice(),
+        };
+        assert_eq!(section_contacts(&blocks, &reloaded), 0b100);
     }
 }

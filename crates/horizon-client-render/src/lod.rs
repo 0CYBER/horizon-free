@@ -5735,6 +5735,7 @@ mod tests {
     fn no_block_facts() -> BlockFacts {
         BlockFacts {
             states: Vec::new(),
+            contacts: Default::default(),
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),

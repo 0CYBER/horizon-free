@@ -1013,6 +1013,7 @@ mod mod_spawn_rule_tests {
                     state("minecraft:stone", true),
                     state("minecraft:redstone_torch", false),
                 ],
+                contacts: Default::default(),
                 air: AIR,
                 woods: Default::default(),
                 sign_texts: Default::default(),

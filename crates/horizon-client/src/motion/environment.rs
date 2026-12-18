@@ -217,55 +217,88 @@ impl MotionWorld<'_, '_, '_> {
         Ok(())
     }
 }
+/// `BaseFireBlock.entityInside` for the player's box (deflated by `1.0E-5`, as in
+/// `Entity.checkInsideBlocks`): the most fire damage of the cells it touches,
+/// 1 for fire and 2 for soul fire. The player's tick has no block facts, so this
+/// reads the names; a mob and an item use [`fire_contact_gated`].
 pub(crate) fn fire_contact(
     world: &World,
     registry: &horizon_world::registry::BlockRegistry,
     bounds: Aabb,
 ) -> f32 {
-    let b = bounds.deflate(Vec3::new(1e-5, 1e-5, 1e-5));
-    // Most boxes are in sections without fire: their palettes say so without
-    // reading a cell (a missing chunk reads as air there too).
-    let cells = (
-        [
-            b.min_position().x.floor_i32(),
-            b.min_position().y.floor_i32(),
-            b.min_position().z.floor_i32(),
-        ],
-        [
-            b.max_position().x.floor_i32(),
-            b.max_position().y.floor_i32(),
-            b.max_position().z.floor_i32(),
-        ],
-    );
-    if (0..3)
-        .all(|i| cells.0[i] <= cells.1[i] && i64::from(cells.1[i]) - i64::from(cells.0[i]) <= 64)
-        && !world.may_hold(cells.0, cells.1, |s| {
-            matches!(
-                registry.state(s).map(|d| d.name.as_str()),
-                Some("minecraft:fire") | Some("minecraft:soul_fire")
-            )
-        })
-    {
+    let (lo, hi) = crate::block_contact::cells(bounds, 1e-5);
+    fire_damage(world, lo, hi, |state| {
+        match registry.state(state).map(|s| s.name.as_str()) {
+            Some("minecraft:fire") => 1.0,
+            Some("minecraft:soul_fire") => 2.0,
+            _ => 0.0,
+        }
+    })
+}
+/// [`fire_contact`] from the block facts' contact bits, reading no cell when
+/// `near` (the box's [`crate::block_contact::contacts_around`]) holds no fire.
+pub(crate) fn fire_contact_gated(
+    world: &World,
+    facts: &crate::blocks::BlockFacts,
+    bounds: Aabb,
+    near: u16,
+) -> f32 {
+    use horizon_items::blocks::contact::{FIRE, SOUL_FIRE};
+    if near & (FIRE | SOUL_FIRE) == 0 {
         return 0.0;
     }
+    let (lo, hi) = crate::block_contact::cells(bounds, 1e-5);
+    let contacts = facts.contacts();
+    fire_damage(world, lo, hi, |state| {
+        match contacts.get(state.0 as usize).copied().unwrap_or(0) {
+            bits if bits & FIRE != 0 => 1.0,
+            bits if bits & SOUL_FIRE != 0 => 2.0,
+            _ => 0.0,
+        }
+    })
+}
+fn fire_damage(
+    world: &World,
+    lo: [i32; 3],
+    hi: [i32; 3],
+    damage_of: impl Fn(BlockStateId) -> f32,
+) -> f32 {
     let mut damage = 0.0f32;
-    for x in b.min_position().x.floor_i32()..=b.max_position().x.floor_i32() {
-        for y in b.min_position().y.floor_i32()..=b.max_position().y.floor_i32() {
-            for z in b.min_position().z.floor_i32()..=b.max_position().z.floor_i32() {
-                damage = damage.max(
-                    match registry
-                        .state(world.block(x, y, z))
-                        .map(|s| s.name.as_str())
-                    {
-                        Some("minecraft:fire") => 1.0,
-                        Some("minecraft:soul_fire") => 2.0,
-                        _ => 0.0,
-                    },
-                );
+    for x in lo[0]..=hi[0] {
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                damage = damage.max(damage_of(world.block(x, y, z)));
             }
         }
     }
     damage
+}
+/// `CactusBlock.entityInside`: the box (deflated by `1.0E-5`, as in
+/// `Entity.checkInsideBlocks`) touches a cactus; its inside shape is the
+/// whole block. No cell is read when `near` (the box's
+/// [`crate::block_contact::contacts_around`]) holds no cactus.
+#[cfg(test)]
+pub(crate) fn cactus_contact(
+    world: &World,
+    facts: &crate::blocks::BlockFacts,
+    bounds: Aabb,
+    near: u16,
+) -> bool {
+    use horizon_items::blocks::contact::CACTUS;
+    if near & CACTUS == 0 {
+        return false;
+    }
+    let (lo, hi) = crate::block_contact::cells(bounds, 1e-5);
+    for x in lo[0]..=hi[0] {
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                if facts.contact(world.block(x, y, z)) & CACTUS != 0 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 impl LivingFluidWorld for MotionWorld<'_, '_, '_> {
     fn in_water(&mut self) -> Result<bool> {

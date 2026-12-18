@@ -1,15 +1,29 @@
 //! `LivingEntity.canFreeze` and the powder-snow test behind it.
 use super::{Mob, MobWorld};
-use horizon_core::geometry::Vec3;
-use horizon_core::jmath::Floor;
 
+/// `Entity.isInPowderSnow`: the mob's box, shrunk by `1.0E-5` as in
+/// `checkInsideBlocks`, touches powder snow.
 pub(crate) fn in_powder_snow(m: &Mob, w: &MobWorld) -> bool {
-    let b = m.bounds().deflate(Vec3::new(1e-5, 1e-5, 1e-5));
-    let (min, max) = (b.min_position(), b.max_position());
-    for x in min.x.floor_i32()..=max.x.floor_i32() {
-        for y in min.y.floor_i32()..=max.y.floor_i32() {
-            for z in min.z.floor_i32()..=max.z.floor_i32() {
-                if &*w.facts.get(w.world.block(x, y, z)).name == "minecraft:powder_snow" {
+    touches(m, w, horizon_items::blocks::contact::POWDER_SNOW)
+}
+
+/// Whether a cell of the mob's box, shrunk by `1.0E-5`, holds a block whose
+/// contact bits meet `mask`; a box whose sections hold none reads no cell.
+pub(crate) fn touches(m: &Mob, w: &MobWorld, mask: u16) -> bool {
+    let near = crate::block_contact::contacts_around(w.world, w.facts, m.bounds());
+    touches_in(m, w, mask, near)
+}
+
+/// [`touches`] with the box's [`crate::block_contact::contacts_around`] known.
+pub(crate) fn touches_in(m: &Mob, w: &MobWorld, mask: u16, near: u16) -> bool {
+    if near & mask == 0 {
+        return false;
+    }
+    let (lo, hi) = crate::block_contact::cells(m.bounds(), 1e-5);
+    for x in lo[0]..=hi[0] {
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                if w.facts.contact(w.world.block(x, y, z)) & mask != 0 {
                     return true;
                 }
             }

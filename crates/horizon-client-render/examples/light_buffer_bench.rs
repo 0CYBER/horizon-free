@@ -188,6 +188,7 @@ fn build_facts(n_states: usize) -> BlockFacts {
         woods: HashMap::new(),
         sign_texts: HashMap::new(),
         experience: HashMap::new(),
+        contacts: Default::default(),
     }
 }
 

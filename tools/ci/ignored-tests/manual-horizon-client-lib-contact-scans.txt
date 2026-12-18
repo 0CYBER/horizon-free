@@ -1,0 +1,2 @@
+# Opt-in measurement, never selected by daily shards; exact reason/rationale in ../ignored-test-exceptions.json.
+horizon-client-lib mobs::ai::contact_scan_tests::hazard_scan_bench by-hand manual # performance measurement; requires HORIZON_CONTACT_SCAN_BENCH=1 on an idle machine

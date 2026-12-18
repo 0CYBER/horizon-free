@@ -1080,6 +1080,7 @@ mod tests {
                     woods: Default::default(),
                     sign_texts: Default::default(),
                     experience: Default::default(),
+                    contacts: Default::default(),
                 };
 
                 let encode_shape = |shape: &VoxelShape| {

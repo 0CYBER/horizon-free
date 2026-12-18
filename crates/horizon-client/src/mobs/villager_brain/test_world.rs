@@ -147,6 +147,7 @@ fn shared() -> &'static Shared {
             woods: Default::default(),
             sign_texts: Default::default(),
             experience: Default::default(),
+            contacts: Default::default(),
         };
         let empty_shape = shape_tag(&VoxelShape::empty());
         let full_shape = shape_tag(&VoxelShape::block());
