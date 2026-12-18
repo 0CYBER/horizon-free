@@ -11039,8 +11039,10 @@ impl Game<'_> {
                         self.death_key(key)?;
                     }
                 }
-                WindowEvent::KeyboardInput { event, .. } if self.title_input_active() => {
-                    if event.state == ElementState::Pressed {
+                WindowEvent::KeyboardInput { event, .. } => {
+                    let title_press =
+                        self.dispatch_window_key(event.physical_key, event.state, event.repeat)?;
+                    if title_press {
                         if let Some(shortcut) = self.edit_shortcut(&event) {
                             self.title_shortcut(shortcut);
                             return Ok(());
@@ -11131,53 +11133,6 @@ impl Game<'_> {
                             _ => self.title_edit(event.text.as_deref(), false),
                         }
                     }
-                }
-                WindowEvent::KeyboardInput { event, .. } => {
-                    let PhysicalKey::Code(key) = event.physical_key else {
-                        return Ok(());
-                    };
-                    let pressed = event.state == ElementState::Pressed;
-                    if self.key_press_canceled(key, pressed, event.repeat) {
-                        return Ok(());
-                    }
-                    self.native_panel_key_event(
-                        key,
-                        event.state == ElementState::Pressed,
-                        event.repeat,
-                    );
-                    // Screen.keyPressed sees the physical key, repeats included.
-                    if event.state == ElementState::Pressed
-                        && self.screen == Screen::Inventory
-                        && (self.merchant_key(key) || self.recipe_book_key(key))
-                    {
-                        return Ok(());
-                    }
-                    // `Minecraft.handleKeybinds`: key.smoothCamera is clicked on a repeat too.
-                    if event.state == ElementState::Pressed
-                        && horizon_client::keybinds::key_name(key)
-                            .is_some_and(|n| self.settings.keys.get("key.smoothCamera") == n)
-                    {
-                        self.smooth_camera_action();
-                    }
-                    // `key.fullbright` is Horizon's, unbound by default: no vanilla mapping
-                    // translates it, so its press is taken here. It is not swallowed: a key it
-                    // shares with a mapping still drives that mapping, as vanilla runs every
-                    // mapping bound to a key.
-                    if event.state == ElementState::Pressed
-                        && !event.repeat
-                        && let Some(name) = horizon_client::keybinds::key_name(key)
-                    {
-                        self.fullbright_key_press(name);
-                    }
-                    // ScreenEvent.KeyPressed.Post / KeyReleased.Post: no screen arm
-                    // took the key, so the open screen's `keyPressed` returned
-                    // false; a cancel marks it handled and the game's own key
-                    // handling never sees it.
-                    if self.screen_key_post(key, event.state == ElementState::Pressed, event.repeat)
-                    {
-                        return Ok(());
-                    }
-                    self.mapped_key_event(key, event.state == ElementState::Pressed, event.repeat)?;
                 }
                 WindowEvent::RedrawRequested => {
                     horizon_client::spans::time("recover_device", || self.recover_device())?;
@@ -11497,6 +11452,61 @@ impl Game<'_> {
             self.error = Some(e.into());
             self.exit_on_error(event_loop);
         }
+    }
+
+    /// Dispatch a window key left by the screen-specific handlers. Return true
+    /// when the title needs the full event for text and edit shortcuts. A release
+    /// over the title is consumed without reaching the mappings.
+    fn dispatch_window_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        state: ElementState,
+        repeat: bool,
+    ) -> Result<bool> {
+        let pressed = state == ElementState::Pressed;
+        if self.title_input_active() {
+            return Ok(pressed);
+        }
+        let PhysicalKey::Code(key) = physical_key else {
+            return Ok(false);
+        };
+        if self.key_press_canceled(key, pressed, repeat) {
+            return Ok(false);
+        }
+        self.native_panel_key_event(key, pressed, repeat);
+        // Screen.keyPressed sees the physical key, repeats included.
+        if pressed
+            && self.screen == Screen::Inventory
+            && (self.merchant_key(key) || self.recipe_book_key(key))
+        {
+            return Ok(false);
+        }
+        // `Minecraft.handleKeybinds`: key.smoothCamera is clicked on a repeat too.
+        if pressed
+            && horizon_client::keybinds::key_name(key)
+                .is_some_and(|n| self.settings.keys.get("key.smoothCamera") == n)
+        {
+            self.smooth_camera_action();
+        }
+        // `key.fullbright` is Horizon's, unbound by default: no vanilla mapping
+        // translates it, so its press is taken here. It is not swallowed: a key it
+        // shares with a mapping still drives that mapping, as vanilla runs every
+        // mapping bound to a key.
+        if pressed
+            && !repeat
+            && let Some(name) = horizon_client::keybinds::key_name(key)
+        {
+            self.fullbright_key_press(name);
+        }
+        // ScreenEvent.KeyPressed.Post / KeyReleased.Post: no screen arm
+        // took the key, so the open screen's `keyPressed` returned
+        // false; a cancel marks it handled and the game's own key
+        // handling never sees it.
+        if self.screen_key_post(key, pressed, repeat) {
+            return Ok(false);
+        }
+        self.mapped_key_event(key, pressed, repeat)?;
+        Ok(false)
     }
 }
 /// clouds.png as filled cells (`CloudRenderer.prepare`: alpha 10 or more).
