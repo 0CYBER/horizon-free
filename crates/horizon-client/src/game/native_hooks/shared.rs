@@ -215,6 +215,8 @@ impl Game<'_> {
     fn screen_hooks_heard(&self) -> bool {
         (mod_api::__private::listened(mod_api::HookId::ScreenOpening)
             || mod_api::__private::listened(mod_api::HookId::ScreenClosing)
+            || mod_api::__private::listened(mod_api::HookId::ScreenInitPre)
+            || mod_api::__private::listened(mod_api::HookId::ScreenInitPost)
             || mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2))
             && self.options.execution_role.is_client()
             && self.lan_acting.is_none()
@@ -817,9 +819,11 @@ impl Game<'_> {
         self.run_screen_init_post(&observed.view());
     }
 
-    /// Fires `screen_init_post` with the screen's built controls in
-    /// registration order, applying any removals until the next re-init.
+    /// Fires `screen_init_pre`, then `screen_init_post` with the screen's
+    /// built controls in registration order, applying any removals until
+    /// the next re-init.
     pub(super) fn run_screen_init_post(&mut self, screen: &ScreenView<'_>) {
+        self.native_screen_init_pre(screen);
         self.native_screen_init_post(screen);
         if !mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2) {
             return;

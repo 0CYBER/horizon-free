@@ -1,0 +1,3 @@
+ids = ["hook:screen_init_pre", "method:Hooks::screen_init_pre", "type:ScreenInitPreEvent"]
+why = "Adds a client screen_init_pre hook (ScreenEvent.Init.Pre) fired with the screen view before screen_init_post and screen_init_post_v2 for the same open or resize, after screen_opening and screen_closing, so screen-modifying mods can fill their own widget group before first draw and draw it from a render-stage hook instead of patching per frame. It cannot cancel or replace the screen; that stays screen_opening."
+migrate = "Additive. Implement screen_init_pre to react before the post hooks; match on event.screen.id. Keep using screen_init_post_v2 to remove built-in controls."

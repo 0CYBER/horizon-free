@@ -644,6 +644,54 @@ fn an_overlay_fires_init_post_after_it_opens() {
     });
 }
 
+/// `screen_init_pre` fires after Opening and before `screen_init_post`.
+#[test]
+#[ignore = "daily"]
+fn an_overlay_fires_init_pre_before_init_post() {
+    use mod_api::{ScreenInitPostEvent, ScreenInitPreEvent};
+    /// Hears Opening, Init.Pre and Init.Post, in one log.
+    struct Ordered(Arc<Mutex<Vec<String>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Ordered {
+        fn screen_opening(
+            &self,
+            _host: &dyn ClientHost,
+            event: &mut ScreenOpeningEvent<'_>,
+        ) -> Option<ScreenOpening> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("opening {}", event.new.id));
+            None
+        }
+        fn screen_init_pre(&self, _host: &dyn ClientHost, event: &mut ScreenInitPreEvent<'_>) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("pre {}", event.screen.id));
+        }
+        fn screen_init_post(&self, _host: &dyn ClientHost, event: &mut ScreenInitPostEvent<'_>) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("post {}", event.screen.id));
+        }
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![ModEntry::new("ordered", Box::new(Ordered(log.clone())))].into();
+    with_game_of(mods, |game| {
+        game.open_sign_editor((0, 64, 0), true);
+        assert_eq!(
+            take(&log),
+            [
+                "opening sign_editor",
+                "pre sign_editor",
+                "post sign_editor"
+            ]
+        );
+    });
+}
+
 /// The read and the hook see the same live screen, including overlays.
 #[test]
 #[ignore = "daily"]
