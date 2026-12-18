@@ -468,6 +468,9 @@ pub fn loot_entity(m: &Mob, vehicle: Option<LootEntity>) -> LootEntity {
         e.chicken_variant = super::finalize::variant_component(m).map(|(_, id)| id);
     }
     e.powered = s == S::Creeper && m.extra.charged;
+    // `CopyNameFunction`'s entity source: the mob's custom name as its
+    // saved component tag.
+    e.custom_name = m.custom_name_tag();
     e.equipment = SLOTS
         .iter()
         .filter_map(|slot| slot_item(m, slot).map(|i| (slot.to_string(), i)))

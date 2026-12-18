@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Empty command loot positions through real summon/get commands; complete declared records."""
+"""Empty command loot positions through real summon/get commands; complete declared records.
+
+The `contents-` cases (PR #23980) roll `set_contents`/`modify_contents` into a
+chest slot and read the whole block afterwards, so the container/bundle
+component payload is compared whole. Each syncs both engines' level random
+(`sync_randoms`) immediately before its `/loot`, and a trailing uniform-count
+stick makes the post-expansion draw observable: the cases are
+`alternatives([empty, apple])`, `alternatives([sequence(failed conditional),
+apple])`, and a group holding an expanded tag, plus the direct
+set/modify-contents starting case from the Rust unit tests.
+"""
 import hashlib
 import json
 from pathlib import Path
@@ -21,6 +31,51 @@ TABLES=[('zero',table([0])),('zero_next',table([0,1])),
 CASES=[(name+'_'+mode,mode,t) for name,t in TABLES for mode in ['implicit','explicit2','insert']]
 CASES += [('empty_entry','implicit',json.dumps({'pools':[{'rolls':1,'entries':[{'type':'minecraft:empty'}]}]},separators=(',',':'))),
           ('named_positive','implicit','minecraft:blocks/diamond_block')]
+
+def contents_table(holder,modifier):
+    entry={'type':'minecraft:item','name':holder,'modifier':modifier}
+    return json.dumps({'pools':[{'rolls':1,'entries':[entry]}]},separators=(',',':'))
+
+def set_contents(component,entries):
+    return {'type':'minecraft:set_contents','component':component,'entries':entries}
+
+def item(name,count=None):
+    entry={'type':'minecraft:item','name':name}
+    if count is not None:
+        entry['modifier']={'type':'minecraft:set_count','count':count}
+    return entry
+
+# The trailing stick's uniform count is drawn after the expansion under test,
+# so a differing number of draws before it changes the count in the payload.
+UNIFORM_STICK=item('minecraft:stick',{'type':'minecraft:uniform','min':1,'max':100})
+FAILED_CONDITION={'type':'minecraft:random_chance','chance':0.0}
+CONTENTS=[
+    ('contents-set',contents_table('minecraft:shulker_box',
+        set_contents('minecraft:container',[item('minecraft:stick',3),item('minecraft:apple')]))),
+    ('contents-modify',contents_table('minecraft:bundle',[
+        set_contents('minecraft:bundle_contents',[item('minecraft:stick',2)]),
+        {'type':'minecraft:modify_contents','component':'minecraft:bundle_contents',
+         'modifier':{'type':'minecraft:set_count','count':5}}])),
+    ('contents-alt-empty',contents_table('minecraft:shulker_box',
+        set_contents('minecraft:container',[
+            {'type':'minecraft:alternatives','children':[{'type':'minecraft:empty'},item('minecraft:apple')]},
+            UNIFORM_STICK]))),
+    ('contents-alt-sequence',contents_table('minecraft:shulker_box',
+        set_contents('minecraft:container',[
+            {'type':'minecraft:alternatives','children':[
+                {'type':'minecraft:sequence','children':[
+                    dict(item('minecraft:stick'),condition=FAILED_CONDITION),
+                    item('minecraft:emerald')]},
+                item('minecraft:apple')]},
+            UNIFORM_STICK]))),
+    ('contents-group-tag',contents_table('minecraft:shulker_box',
+        set_contents('minecraft:container',[
+            {'type':'minecraft:group','children':[
+                {'type':'minecraft:tag','items':'#minecraft:wool','expand':True},
+                item('minecraft:apple')]},
+            UNIFORM_STICK]))),
+]
+CASES += [(name,'implicit',t) for name,t in CONTENTS]
 
 
 def program():
@@ -61,7 +116,11 @@ def program():
         cmd('/data get block '+at+' Items',name+'-initial-inventory',3)
         cmd('/execute if data block '+at+' {Items:[{Slot:0b,id:"minecraft:diamond",count:3},{Slot:1b,id:"minecraft:emerald",count:4},{Slot:2b,id:"minecraft:gold_ingot",count:5}]}',name+'-initial-types',1)
         dest='insert '+at if mode=='insert' else 'replace block '+at+' container.0'+(' 2' if mode=='explicit2' else '')
-        control=name.startswith('positive') or name in ['empty_entry','named_positive']
+        control=name.startswith('positive') or name.startswith('contents-') or name in ['empty_entry','named_positive']
+        if name.startswith('contents-'):
+            # Both engines' level randoms restart here, after this case's setup
+            # draws; the `/loot` below is the level random's next consumer.
+            ops.append({'op':'sync_randoms','uniquifier':39137+i,'entity_id':39137000+1000*i,'level_seed':39137+i})
         stored('loot '+dest+' loot '+source,name+'-loot',control)
         stored('data get block '+at+' Items',name+'-post-inventory',control)
         cmd('/execute if data block '+at+' {Items:[{Slot:2b,id:"minecraft:gold_ingot",count:5}]}',name+'-unaffected-slot',1)
