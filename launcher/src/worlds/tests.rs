@@ -423,6 +423,19 @@ fn mods_recorded_only_in_the_backup_level_file_are_listed() {
 }
 
 #[test]
+fn a_gzip_level_with_a_corrupt_trailer_falls_back_to_stored_bytes() {
+    let home = scratch("bad-gzip-trailer");
+    let dir = world(&home, "World", vec![("LevelName", name("World"))]);
+    let file = dir.join("level.dat");
+    let mut stored = fs::read(&file).unwrap();
+    let crc = stored.len() - 8;
+    stored[crc] ^= 1;
+    fs::write(&file, &stored).unwrap();
+    assert_eq!(level_bytes(&file).unwrap(), stored);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn a_level_dat_over_the_cap_is_not_read() {
     let home = scratch("huge-level");
     let path = home.join("level.dat");

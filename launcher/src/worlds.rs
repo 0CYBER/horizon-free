@@ -122,7 +122,7 @@ pub fn list(home: &Path) -> Vec<World> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| read(&e.path()))
+        .filter_map(|e| read(e.path()))
         .collect();
     worlds.sort_by_key(|w| std::cmp::Reverse(w.last_played));
     worlds
@@ -136,35 +136,80 @@ const MAX_ICON_FILE: u64 = 4 << 20;
 /// it: PNG made small ([`crate::pictures::list_picture`]). None when there is none, or it isn't
 /// a picture within those limits.
 pub fn icon_picture(world: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    fs::File::open(world.join("icon.png"))
-        .ok()?
-        .take(MAX_ICON_FILE + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    let file = fs::File::open(world.join("icon.png")).ok()?;
+    // Reserve the file's size (within the cap) up front: reading into an
+    // empty Vec reallocates by doubling for every growth step.
+    let capacity = file
+        .metadata()
+        .map_or(0, |m| m.len().min(MAX_ICON_FILE + 1));
+    let mut bytes = Vec::with_capacity(capacity as usize);
+    file.take(MAX_ICON_FILE + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > MAX_ICON_FILE {
         return None;
     }
     crate::pictures::list_picture(bytes)
 }
 
-/// level.dat's bytes, inflated when gzip (as vanilla writes it), plain otherwise.
-fn level_bytes(path: &Path) -> Option<Vec<u8>> {
-    let bytes = crate::instances::read_capped(path, crate::instances::MAX_LEVEL_DAT).ok()?;
-    // Plain NBT starts with a tag id (0..=12), never the gzip magic, so only
-    // gzip data pays for trying the decoder (which then falls back to the
-    // stored bytes on error, as before).
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut raw = Vec::new();
-        return match flate2::read::GzDecoder::new(&bytes[..])
-            .take(64 << 20)
-            .read_to_end(&mut raw)
-        {
-            Ok(_) => Some(raw),
-            Err(_) => Some(bytes),
-        };
+/// The capacity to reserve for a gzip level.dat's inflated bytes: the
+/// trailer's ISIZE is the inflated size (mod 2^32), trusted only up to a
+/// small multiple of the stored size (and a bound far under the 64 MiB
+/// read cap) so a corrupt trailer cannot force a huge reservation; a
+/// valid file whose ratio beats the bound simply regrows as it reads.
+fn inflate_reserve(file: &mut fs::File, stored_len: u64) -> usize {
+    use std::io::{Read, Seek, SeekFrom};
+    if stored_len < 18 {
+        return 0;
     }
-    Some(bytes)
+    let mut trailer = [0u8; 4];
+    if file.seek(SeekFrom::Start(stored_len - 4)).is_err() || file.read_exact(&mut trailer).is_err()
+    {
+        return 0;
+    }
+    let inflated = u64::from(u32::from_le_bytes(trailer));
+    let bound = (stored_len * 4 + 8192).min(8 << 20);
+    inflated.min(bound) as usize
+}
+
+/// level.dat's bytes, inflated when gzip (as vanilla writes it), plain otherwise.
+/// The stored bytes are never held beside the inflated form: gzip data is
+/// decoded straight from the file (through an 8 KiB buffer, not the read
+/// decoder's 32 KiB one) and a decoder refusal falls back to the stored
+/// bytes, read plain then, as before. The caps are as
+/// [`crate::instances::read_capped`] applied them: stored over the cap is
+/// unread, and the plain fallback is still bounded by it.
+fn level_bytes(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    fn read_plain(file: &fs::File, stored_len: u64) -> Option<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(stored_len as usize);
+        file.take(crate::instances::MAX_LEVEL_DAT + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() as u64 <= crate::instances::MAX_LEVEL_DAT).then_some(bytes)
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let stored_len = file.metadata().ok()?.len();
+    if stored_len > crate::instances::MAX_LEVEL_DAT {
+        return None;
+    }
+    // Plain NBT starts with a tag id (0..=12), never the gzip magic, so only
+    // gzip data pays for trying the decoder.
+    let mut magic = [0u8; 2];
+    if file.read_exact(&mut magic).is_err() || magic != [0x1f, 0x8b] {
+        file.seek(SeekFrom::Start(0)).ok()?;
+        return read_plain(&file, stored_len);
+    }
+    let reserve = inflate_reserve(&mut file, stored_len);
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let stored = file.take(crate::instances::MAX_LEVEL_DAT + 1);
+    let decoder = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(8192, stored));
+    let mut raw = Vec::with_capacity(reserve);
+    match decoder.take(64 << 20).read_to_end(&mut raw) {
+        Ok(_) => Some(raw),
+        Err(_) => {
+            let file = fs::File::open(path).ok()?;
+            read_plain(&file, stored_len)
+        }
+    }
 }
 
 /// level.dat: gzip, as vanilla writes it, or plain.
@@ -272,11 +317,79 @@ fn scan_data(cursor: &mut nbt::Cursor, id: u8) -> Result<LevelFields, nbt::Error
     Ok(fields)
 }
 
+/// Whether `tag` is a string naming one of `ids`, compared as UTF-16
+/// units so a duplicate needs no string of its own to be recognised:
+/// the units of a valid id are exactly its lossy text's, and a tag with
+/// lone surrogates matches nothing here and is converted as before.
+fn names_any(tag: &Tag, ids: &[String]) -> bool {
+    match tag {
+        Tag::String(s) => ids
+            .iter()
+            .any(|id| id.encode_utf16().eq(s.0.iter().copied())),
+        _ => false,
+    }
+}
+
+/// One mod-list element's `ModId`, walked key by key instead of built as
+/// a tag tree (`cursor.element` would allocate a map and a string per
+/// key): the cursor's checks are the tree reader's, at the same depths.
+/// A compound of one empty-named member unwraps to that member, as
+/// `element` unwraps it. A `ModId` already in `skip` (the backup file's
+/// ids the main list already has) reads as `None` without allocating
+/// its string, which the caller would only have dropped.
+fn scan_mod_id(
+    cursor: &mut nbt::Cursor,
+    id: u8,
+    skip: &[String],
+) -> Result<Option<String>, nbt::Error> {
+    if id != 10 {
+        cursor.tag(id, 3)?;
+        return Ok(None);
+    }
+    cursor.compound(3)?;
+    let mut found: Option<Option<String>> = None;
+    let mut wrapped: Option<Tag> = None;
+    let mut seen_other = false;
+    while let Some((key, id)) = cursor.next_key()? {
+        if key.is("ModId") {
+            seen_other = true;
+            let tag = cursor.tag(id, 4)?;
+            found = Some(if names_any(&tag, skip) {
+                None
+            } else {
+                text_of(&tag)
+            });
+        } else if key.is("") {
+            wrapped = Some(cursor.tag(id, 4)?);
+        } else {
+            seen_other = true;
+            cursor.tag(id, 4)?;
+        }
+    }
+    // The tree's map holds one entry per key, so the unwrap applies
+    // exactly when the empty key is the only kind present.
+    if !seen_other {
+        if let Some(tag) = &wrapped {
+            return Ok(match tag.get("ModId") {
+                Some(id) if names_any(id, skip) => None,
+                Some(id) => text_of(id),
+                None => None,
+            });
+        }
+    }
+    Ok(found.flatten())
+}
+
 /// One mod-list (`fml.LoadingModList` / `horizon.ContentModList`): the
 /// non-empty `ModId`s of its elements, in order, as [`LevelFields::mods`]
 /// collects them. A repeated list key keeps only its last list, and a
 /// non-list under the key reads as none.
-fn scan_mods(cursor: &mut nbt::Cursor, id: u8, list_key: &str) -> Result<Vec<String>, nbt::Error> {
+fn scan_mods(
+    cursor: &mut nbt::Cursor,
+    id: u8,
+    list_key: &str,
+    skip: &[String],
+) -> Result<Vec<String>, nbt::Error> {
     if id != 10 {
         cursor.tag(id, 1)?;
         return Ok(Vec::new());
@@ -290,12 +403,9 @@ fn scan_mods(cursor: &mut nbt::Cursor, id: u8, list_key: &str) -> Result<Vec<Str
             mods.clear();
             let (element_id, len) = cursor.list(2)?;
             for _ in 0..len {
-                let entry = cursor.element(element_id, 3)?;
-                if let Some(tag) = entry.get("ModId") {
-                    if let Some(id) = text_of(tag) {
-                        if !id.is_empty() {
-                            mods.push(id);
-                        }
+                if let Some(id) = scan_mod_id(cursor, element_id, skip)? {
+                    if !id.is_empty() {
+                        mods.push(id);
                     }
                 }
             }
@@ -307,8 +417,12 @@ fn scan_mods(cursor: &mut nbt::Cursor, id: u8, list_key: &str) -> Result<Vec<Str
     Ok(mods)
 }
 
-fn scan_level(bytes: &[u8], want_data: bool) -> Option<LevelFields> {
-    fn walk(cursor: &mut nbt::Cursor, want_data: bool) -> Result<LevelFields, nbt::Error> {
+fn scan_level(bytes: &[u8], want_data: bool, skip_mods: &[String]) -> Option<LevelFields> {
+    fn walk(
+        cursor: &mut nbt::Cursor,
+        want_data: bool,
+        skip_mods: &[String],
+    ) -> Result<LevelFields, nbt::Error> {
         let mut fields = LevelFields::default();
         let mut fml_mods = Vec::new();
         let mut horizon_mods = Vec::new();
@@ -321,9 +435,9 @@ fn scan_level(bytes: &[u8], want_data: bool) -> Option<LevelFields> {
                     LevelFields::default()
                 };
             } else if key.is("fml") {
-                fml_mods = scan_mods(cursor, id, "LoadingModList")?;
+                fml_mods = scan_mods(cursor, id, "LoadingModList", skip_mods)?;
             } else if key.is("horizon") {
-                horizon_mods = scan_mods(cursor, id, "ContentModList")?;
+                horizon_mods = scan_mods(cursor, id, "ContentModList", skip_mods)?;
             } else {
                 cursor.tag(id, 1)?;
             }
@@ -334,7 +448,7 @@ fn scan_level(bytes: &[u8], want_data: bool) -> Option<LevelFields> {
     }
     match nbt::Cursor::file(bytes, Limits::default()) {
         // Not a compound: no Data and no mod lists, as the tree read gives.
-        Ok(Some(mut cursor)) => walk(&mut cursor, want_data).ok(),
+        Ok(Some(mut cursor)) => walk(&mut cursor, want_data, skip_mods).ok(),
         Ok(None) => Some(LevelFields::default()),
         Err(_) => None,
     }
@@ -351,26 +465,34 @@ fn played_at(millis: i64) -> Option<SystemTime> {
         .then(|| UNIX_EPOCH + Duration::from_millis(millis as u64))
 }
 
-fn read(path: &Path) -> Option<World> {
+fn read(path: PathBuf) -> Option<World> {
     let folder = path.file_name()?.to_string_lossy().into_owned();
     // One walk of the world's own folder gives level.dat's change time, the
     // icon's presence and the size — but eligibility comes first: only a
-    // folder with a level.dat pays for the recursive size, as before. The
-    // named files are asked about by path, following links as
-    // `fs::metadata` and `is_file` did (an entry's own metadata describes
-    // a link itself); a folder that cannot be walked at all falls back to
+    // folder with a level.dat pays for the recursive size, as before, so
+    // the walk sums files as it goes and holds only subdirectory paths
+    // (sized after level.dat resolves) instead of every entry. The named
+    // files are asked about by path, following links as `fs::metadata`
+    // and `is_file` did (an entry's own metadata describes a link
+    // itself); a folder that cannot be walked at all falls back to
     // asking for level.dat by name, as before.
-    let (changed, has_icon, world_size) = match fs::read_dir(path) {
+    let (changed, has_icon, world_size) = match fs::read_dir(&path) {
         Ok(entries) => {
-            let entries: Vec<_> = entries.flatten().collect();
             let mut changed = None;
             let mut has_icon = false;
-            for entry in &entries {
+            let mut total = 0u64;
+            let mut dirs: Vec<PathBuf> = Vec::new();
+            for entry in entries.flatten() {
                 let name = entry.file_name();
                 if name == "level.dat" {
                     changed = fs::metadata(entry.path()).and_then(|m| m.modified()).ok();
                 } else if name == "icon.png" {
                     has_icon = entry.path().is_file();
+                }
+                match entry.file_type() {
+                    Ok(t) if t.is_dir() => dirs.push(entry.path()),
+                    Ok(_) => total += entry.metadata().map_or(0, |m| m.len()),
+                    Err(_) => {}
                 }
             }
             // No exact level.dat that resolves: ask by name, which also
@@ -386,13 +508,8 @@ fn read(path: &Path) -> Option<World> {
             if !has_icon {
                 has_icon = path.join("icon.png").is_file();
             }
-            let mut total = 0u64;
-            for entry in &entries {
-                match entry.file_type() {
-                    Ok(t) if t.is_dir() => total += size(&entry.path()),
-                    Ok(_) => total += entry.metadata().map_or(0, |m| m.len()),
-                    Err(_) => {}
-                }
+            for dir in &dirs {
+                total += size(dir);
             }
             (changed?, has_icon, total)
         }
@@ -401,11 +518,11 @@ fn read(path: &Path) -> Option<World> {
                 .and_then(|m| m.modified())
                 .ok()?;
             let has_icon = path.join("icon.png").is_file();
-            (changed, has_icon, size(path))
+            (changed, has_icon, size(&path))
         }
     };
     let fields = level_bytes(&path.join("level.dat"))
-        .and_then(|bytes| scan_level(&bytes, true))
+        .and_then(|bytes| scan_level(&bytes, true, &[]))
         .unwrap_or_default();
     // 26.3 keeps hardcore with the difficulty; older saves at the top of Data.
     let hardcore = fields.hardcore || fields.ds_hardcore;
@@ -421,27 +538,28 @@ fn read(path: &Path) -> Option<World> {
     // Mods recorded only in the backup level file still count: a world last saved with them was
     // saved with them however the current save has moved on. Display fields above keep coming
     // from `level.dat`; a missing or unreadable backup reads as none.
-    if let Some(backup) =
-        level_bytes(&path.join("level.dat_old")).and_then(|bytes| scan_level(&bytes, false))
-    {
+    let backup =
+        level_bytes(&path.join("level.dat_old")).and_then(|bytes| scan_level(&bytes, false, &mods));
+    if let Some(backup) = backup {
         for id in backup.mods {
             if !mods.contains(&id) {
                 mods.push(id);
             }
         }
     }
+    let icon = has_icon.then(|| path.join("icon.png"));
     Some(World {
         name: fields
             .name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| folder.clone()),
         folder,
-        path: path.to_path_buf(),
+        path,
         mode,
         last_played,
         version: fields.version,
         size: world_size,
-        icon: has_icon.then(|| path.join("icon.png")),
+        icon,
         mods,
     })
 }
@@ -565,7 +683,7 @@ pub fn copy(world: &World) -> Result<World, String> {
         let _ = fs::remove_dir_all(&to);
         return Err(format!("Could not copy {}: {e}", world.name));
     }
-    read(&to).ok_or_else(|| format!("{} has no level.dat", to.display()))
+    read(to.clone()).ok_or_else(|| format!("{} has no level.dat", to.display()))
 }
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
