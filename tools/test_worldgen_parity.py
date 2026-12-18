@@ -85,6 +85,19 @@ def tag_corpus(resources):
         yield command([file("a",[{"id":"#b","required":mandatory},"a"]),file("b",[{"id":"#a","required":mandatory},"b"])],elements)
     # Required dependencies are processed globally before optional ones.
     yield command([file("a",[{"id":"#b","required":False},"a"]),file("b",["#a","b"])],elements)
+    def layers_command(files):
+        layer_elements={f"minecraft:{name}":f"minecraft:{name}" for name in "abcd"}
+        return "tag_layers "+json.dumps({"files":files,"elements":layer_elements},separators=(",",":"))
+    # TagLayers::resolve_all against actual vanilla TagLoader. Every case
+    # pins the dropped cycle edge through the required-first admission, so
+    # published members compare exactly regardless of HashMap order.
+    yield layers_command([file("a",["#b","a"]),file("b",[{"id":"#a","required":False},"b"])])
+    yield layers_command([file("a",[{"id":"#b","required":False},"a"]),file("b",["#a","b"])])
+    yield layers_command([file("a",["#b","a"]),file("b",["#c","b"]),file("c",["#a","c"])])
+    yield layers_command([file("a",["#b","a"]),file("b",["#c","b"]),file("c",[{"id":"#a","required":False},"c"])])
+    yield layers_command([file("a",[{"id":"#b","required":False},"a"]),file("b",["#a",{"id":"#c","required":False},"b"]),file("c",[{"id":"#a","required":False},"c"])])
+    yield layers_command([file("a",[{"id":"#missing","required":False},"a"]),file("b",["#a","b"]),file("c",["#missing","c"])])
+    yield layers_command([file("a",["b","a"]),file("a",["a"],True)])
     # Canonicalize unordered missing-tag output by full string, not Identifier's
     # path-first comparator; lookup/dependency iteration remains observable.
     yield command([file("z:first",["missing"]),file("a:last",["#z:first"]),file("example:child",[{"id":"#z:first","required":False},"a"])],elements)

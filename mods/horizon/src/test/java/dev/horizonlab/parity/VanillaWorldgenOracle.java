@@ -307,6 +307,24 @@ public final class VanillaWorldgenOracle {
         for(var entry:sorted.entrySet()){out.println("tag members "+entry.getKey()+" "+entry.getValue().size());for(var value:entry.getValue())out.println("tag member "+value);}
         definitions.keySet().stream().filter(name->!result.containsKey(name)).map(Object::toString).sorted().forEach(name->out.println("tag missing "+name));
     }
+    private static void tagLayersProbe(com.google.gson.JsonObject fixture,PrintWriter out)throws Exception {
+        var definitions=new java.util.HashMap<net.minecraft.resources.Identifier,java.util.List<net.minecraft.tags.TagLoader.EntryWithSource>>();
+        for(var raw:fixture.getAsJsonArray("files")){
+            var row=raw.getAsJsonArray();var name=net.minecraft.resources.Identifier.parse(row.get(0).getAsString());String source=row.get(1).getAsString();
+            var json=JsonParser.parseString(row.get(2).getAsString());var entries=definitions.computeIfAbsent(name,ignored->new java.util.ArrayList<>());
+            var decoded=net.minecraft.tags.TagFile.CODEC.parse(JsonOps.INSTANCE,json).result();
+            if(decoded.isEmpty()){out.println("tag_layers resource error "+name+" "+source);continue;}
+            var file=decoded.get();if(file.replace())entries.clear();
+            for(var entry:file.entries())entries.add(new net.minecraft.tags.TagLoader.EntryWithSource(entry,source));
+        }
+        var elements=fixture.getAsJsonObject("elements");
+        var loader=new net.minecraft.tags.TagLoader<String>((id,required)->elements.has(id.toString())?java.util.Optional.of(elements.get(id.toString()).getAsString()):java.util.Optional.empty(),"tags/block");
+        var result=loader.build(definitions);
+        var sorted=new java.util.TreeMap<String,java.util.List<String>>();result.forEach((key,value)->sorted.put(key.toString(),value));
+        out.println("tag_layers built "+sorted.size());
+        for(var entry:sorted.entrySet()){out.println("tag_layers members "+entry.getKey()+" "+entry.getValue().size());for(var value:entry.getValue())out.println("tag_layers member "+value);}
+        definitions.keySet().stream().filter(name->!result.containsKey(name)).map(Object::toString).sorted().forEach(name->out.println("tag_layers missing "+name));
+    }
     private static void tagRegistryProbe(String path,PrintWriter out)throws Exception {
         var bundle=JsonParser.parseString(Files.readString(Path.of(path))).getAsJsonObject();
         var fixture=new com.google.gson.JsonObject();var files=new com.google.gson.JsonArray();
@@ -332,6 +350,7 @@ public final class VanillaWorldgenOracle {
                 if(line.startsWith("tag_entry ")){tagEntryProbe(line.substring(10),out);continue;}
                 if(line.startsWith("tag_file ")){tagFileProbe(line.substring(9),out);continue;}
                 if(line.startsWith("tag_registry ")){tagRegistryProbe(line.substring(13),out);continue;}
+                if(line.startsWith("tag_layers ")){tagLayersProbe(JsonParser.parseString(line.substring(11)).getAsJsonObject(),out);continue;}
                 if(line.startsWith("tags ")){tagsProbe(JsonParser.parseString(line.substring(5)).getAsJsonObject(),out);continue;}
                 if(line.startsWith("noise_aquifer ")){var fields=line.split(" ",6);registryProbe(fields[3],Long.parseLong(fields[1]),fields[2].equals("1"),true,fields[4],fields[5],out);continue;}
                 if(line.startsWith("aquifer ")){aquiferProbe(line,out);continue;}
