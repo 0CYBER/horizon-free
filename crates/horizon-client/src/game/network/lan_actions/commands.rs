@@ -232,6 +232,27 @@ impl Game<'_> {
         }
         // What the command earned is announced before its feedback.
         self.announce_guest_advancements();
+        // A guest that killed itself with this command dies before its
+        // feedback, as vanilla's `die` inside `kill` (#20506 remainder):
+        // applied here, from the host side, before the captured lines are
+        // sent below. `leave_guest` has put the command's death cause on
+        // the guest's play record (and restored the host's `ui`); the
+        // tick's own check stays as the backstop (a mod-cancelled death
+        // keeps its cause there for the retry).
+        if let Some(gi) = self.guest_index(c.conn) {
+            let dying = self.lan.as_ref().is_some_and(|host| {
+                let g = &host.hub.guests[gi];
+                g.health <= 0.0 && !g.dead
+            });
+            let caused = self
+                .lan
+                .as_ref()
+                .and_then(|host| host.play.get(&c.conn))
+                .is_some_and(|p| p.death_cause.is_some());
+            if dying && caused {
+                self.guest_die(gi, c.conn);
+            }
+        }
         if !scattered.is_empty() {
             // A command given whole to another game did nothing here: what that game says is what is told.
             let local = crate::game::region_tasks::Outcome {
@@ -714,3 +735,7 @@ mod merge_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/kill_order_tests.rs"]
+mod kill_order_tests;

@@ -1,2 +1,3 @@
 # Kill death order (#20506 remainder): /kill applies a player's death inside the command, before its feedback.
 horizon-client game::commands::players::game_tests::killing_a_guest_applies_its_death_inside_the_command lib daily resources
+horizon-client game::lan_actions::commands::kill_order_tests::a_guests_self_kill_applies_its_death_before_the_kill_feedback lib daily resources
