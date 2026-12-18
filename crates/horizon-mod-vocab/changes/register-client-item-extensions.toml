@@ -1,0 +1,3 @@
+ids = ["method:Hooks::register_client_item_extensions"]
+why = "Worn equipment item extensions had no client registration surface: a ported item mod could not bind its equipment models, textures or item providers at resource load. register_client_item_extensions is the registration-context listen hook carrying the registrar."
+migrate = "Additive. Implement the hook to register models, textures and providers per resource load; existing hooks are unchanged."
