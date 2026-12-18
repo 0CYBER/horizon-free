@@ -1,5 +1,43 @@
 # Find the next bottleneck
 
+## Count Linux CPU time by thread
+
+Use the scheduler probe for repeated runs with the same workload, affinity and
+sampling interval. It reads Linux `/proc` without root and writes JSON to
+standard output. A spawned command's output goes to standard error.
+
+```sh
+mkdir -p .local/profiles
+python3 tools/thread_probe.py inventory
+python3 tools/thread_probe.py run --pid 12345 --duration 30 > .local/profiles/attached.json
+python3 tools/thread_probe.py run -- ./target/fast/horizon-client --offscreen --frames 600 > .local/profiles/spawned.json
+python3 tools/thread_probe.py summarize --comm tick-helper-0 .local/profiles/attached.json
+python3 tools/thread_probe.py compare --before .local/profiles/base-*.json --after .local/profiles/head-*.json
+```
+
+Use `summarize --check-thread-names` to flag non-leader threads still named
+like the process. The parallel tick pool names its workers `tick-helper-0`,
+`tick-helper-1` and so on. The example selects the first worker by exact
+name. Omit `--comm` to see every name in the capture, or repeat it to
+include multiple workers. The machine passport records kernel and CPU-affinity information,
+and whether CPU steal, pressure and RAPL counters are present.
+
+Thread rows retain the last observation when a thread exits. A thread that
+starts and exits between samples can still be missed. Attached captures
+start from observed counters, and a spawned capture also includes the
+child's final CPU time from `wait4` as a cross-check. Runnable wait time and
+timeslices depend on kernel scheduler accounting. CPU runtime falls back
+to task CPU ticks when the higher-resolution counters are unavailable.
+See the [Linux scheduler counters](https://docs.kernel.org/scheduler/sched-stats.html),
+[process stat fields](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html)
+and [CPU pressure counters](https://docs.kernel.org/accounting/psi.html).
+
+Compare at least five samples per series. The report flags a series with
+median absolute deviation above 5% of its median. Treat per-thread changes
+below 10% as noise. Keep captures out of Git under `.local/profiles/`.
+
+## Capture Java Flight Recorder data
+
 For Java comparison runs, a private Java Flight Recorder capture helps identify
 the code doing work or allocating objects. Use
 native Java 25, with `jcmd` and `java` from a JDK. Keep normal benchmark runs separate
