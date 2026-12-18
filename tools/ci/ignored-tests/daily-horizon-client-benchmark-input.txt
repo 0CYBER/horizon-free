@@ -1,0 +1,2 @@
+# The benchmark input regression constructs a client with prepared resources.
+horizon-client game::window_handler::tests::benchmark_locks_local_input_without_taking_over_frame_pacing lib daily resources
