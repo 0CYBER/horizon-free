@@ -10,7 +10,7 @@ use horizon_client::{
     containers::BlockEntity,
     effects::{EffectInstance, PlayerEffects},
     fast_hash::{FxHashMap, FxHashSet},
-    mobs::{Mob, Species, Who, allay, equine, warden},
+    mobs::{Mob, Species, Who, allay, equine, warden, warden_brain},
     particles::{ParticleOptions, ParticleType},
     sculk::{self, Context, Info, SculkEntity, SculkKind, WardenSpawnTracker},
     text::Text,
@@ -206,7 +206,7 @@ fn dist_sqr_f(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// The source of a blast's `minecraft:explode` (`ServerExplosion.source`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(in crate::game) struct BlastEventSource {
     /// The entity `level.explode` was given: a creeper, a primed TNT, a wind
     /// charge, a fireball; none for a bed or a respawn anchor.
@@ -219,6 +219,10 @@ pub(in crate::game) struct BlastEventSource {
     /// in vanilla's level while its blast goes off (`Creeper.explodeCreeper`
     /// discards it after), though it may have left the mob list already.
     pub exploding: bool,
+    /// The exploding source's bounds, captured while it was still in the mob
+    /// list: `Warden.canTargetEntity`'s border check reads them after the
+    /// source has gone (`None` keeps the captured verdict).
+    pub source_bounds: Option<Aabb>,
 }
 impl BlastEventSource {
     /// A blast set off by `source` itself.
@@ -236,6 +240,7 @@ impl BlastEventSource {
             owner,
             guest: guest.filter(|_| owner == Some(Who::Player)),
             exploding: false,
+            source_bounds: None,
         }
     }
 }
@@ -1268,14 +1273,46 @@ impl Game<'_> {
             return;
         }
         let now = self.world.game_time;
-        let ctx = warden::heard_by(*ctx, &self.mob_teams(), self.mobs[index].id);
+        // `Warden.canTargetEntity` on the source: its box within the border
+        // (an armor stand has no player or mob actor, so it is refused in
+        // `heard_by` itself).
+        let geometry = self.border.geometry();
+        let source_in_border = match ctx.source.and_then(|s| s.actor()) {
+            Some(Who::Player) => self
+                .player
+                .as_ref()
+                .is_some_and(|p| warden_brain::box_within_border(Some(geometry), p.bounds())),
+            // A mob out of the list (an exploding creeper) has no box to
+            // look up here: `explode_event` already applied this border
+            // half to the carried bounds, in the `targetable` it restored.
+            Some(Who::Mob(id)) => self
+                .mobs
+                .iter()
+                .find(|m| m.id == id)
+                .is_none_or(|m| warden_brain::box_within_border(Some(geometry), m.bounds())),
+            None => true,
+        };
+        let ctx = warden_brain::heard_by(
+            *ctx,
+            &self.mob_teams(),
+            self.mobs[index].id,
+            source_in_border,
+        );
         let (occludes, world) = (&self.sculk.tables.occludes, &self.world);
-        let avoided = warden::listen(&mut self.mobs[index], now, event, pos, &ctx, |a, b| {
-            sculk::is_occluded(a, b, |p| {
-                let state = world.block(p.x, p.y, p.z);
-                occludes.get(state.0 as usize).copied().unwrap_or(false)
-            })
-        });
+        let avoided = warden::listen(
+            &mut self.mobs[index],
+            now,
+            event,
+            pos,
+            &ctx,
+            Some(geometry),
+            |a, b| {
+                sculk::is_occluded(a, b, |p| {
+                    let state = world.block(p.x, p.y, p.z);
+                    occludes.get(state.0 as usize).copied().unwrap_or(false)
+                })
+            },
+        );
         if avoided {
             self.trigger_player("minecraft:avoid_vibration");
         }
@@ -2682,12 +2719,16 @@ impl Game<'_> {
         let ctx = self.event_source_context(blast.source, None);
         let mut ctx = self.with_projectile_owner(ctx, blast.owner);
         // A creeper out of the list is still a living source a warden may
-        // target (`Warden.canTargetEntity` while it explodes).
+        // target (`Warden.canTargetEntity` while it explodes), with the
+        // source bounds it carried winning the border half of that check
+        // (`warden_listen` cannot look the mob up any more).
         if blast.exploding
             && let Some(EventSource::Mob(id)) = blast.source
             && self.mob_slot(id).is_none()
         {
-            ctx.targetable = true;
+            ctx.targetable = blast.source_bounds.is_none_or(|b| {
+                warden_brain::box_within_border(Some(self.border.geometry()), b)
+            });
         }
         self.post_game_event("minecraft:explode", at, ctx);
     }

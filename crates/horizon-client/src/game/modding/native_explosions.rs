@@ -378,6 +378,7 @@ impl Game<'_> {
             blast_guest: c.blast_guest.take(),
             explicit_direct: c.explicit_explosion_direct.take(),
             source: c.explosion_source.take(),
+            source_bounds: c.explosion_source_bounds.take(),
             direct: c.explosion_direct.take(),
             cause: c.explosion_cause.take(),
             source_named: std::mem::take(&mut c.explosion_source_named),
@@ -399,6 +400,7 @@ impl Game<'_> {
         c.blast_guest = s.blast_guest;
         c.explicit_explosion_direct = s.explicit_direct;
         c.explosion_source = s.source;
+        c.explosion_source_bounds = s.source_bounds;
         c.explosion_direct = s.direct;
         c.explosion_cause = s.cause;
         c.explosion_source_named = s.source_named;
@@ -419,6 +421,7 @@ pub(super) struct BlastState {
     blast_guest: Option<u32>,
     explicit_direct: Option<horizon_client::text::Text>,
     source: Option<u32>,
+    source_bounds: Option<horizon_core::geometry::Aabb>,
     direct: Option<u32>,
     cause: Option<horizon_client::advancements::EntityView>,
     source_named: bool,

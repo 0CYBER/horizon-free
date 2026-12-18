@@ -3201,8 +3201,10 @@ impl Game<'_> {
                     name,
                     in_water,
                     kind,
+                    bounds,
                 } => {
                     self.combat.explosion_source = Some(mob);
+                    self.combat.explosion_source_bounds = Some(bounds);
                     self.combat.explosion_in_water = in_water;
                     // The creeper causes the blast's damage, but it is out of
                     // the mob list already: its name comes with the event.
@@ -3261,8 +3263,17 @@ impl Game<'_> {
                         super::explosion::ExplosionSource::default().with_silence(silent);
                     // `level.explode(this, ...)`: the mob is the explode event's source.
                     if let Some(id) = source_mob {
+                        // The bounds its `ExplosionSource` carried (the mob
+                        // itself may be out of the list by now); a source
+                        // found among the mobs still standing lends its own.
+                        let source_bounds = self
+                            .combat
+                            .explosion_source_bounds
+                            .take()
+                            .or_else(|| self.mobs.iter().find(|m| m.id == id).map(|m| m.bounds()));
                         source = source.with_event(crate::game::sculk::BlastEventSource {
                             exploding: noted,
+                            source_bounds,
                             ..crate::game::sculk::BlastEventSource::of(
                                 horizon_client_core::who::EventSource::Mob(id),
                             )
@@ -3290,6 +3301,7 @@ impl Game<'_> {
                         _ => self.explode(source_mob, at, radius, source),
                     };
                     self.combat.explosion_source = None;
+                    self.combat.explosion_source_bounds = None;
                     self.combat.explosion_source_named = false;
                     self.combat.explosion_in_water = false;
                     self.combat.explosion_cause = None;

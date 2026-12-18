@@ -15,7 +15,7 @@ use horizon_client::{
     particles::{ParticleOptions, ParticleType},
     text::{ClickEvent, Style, Text},
 };
-use horizon_core::random::RandomSource;
+use horizon_core::{geometry::Aabb, random::RandomSource};
 
 /// `EntityEvent.DROWN_PARTICLES`: broadcast with the drowning damage.
 pub(super) const DROWN_EVENT: i8 = 67;
@@ -211,6 +211,10 @@ pub(super) struct CombatTracker {
     /// blast leaves it out (`getEntities(source, box)`). A source guessed
     /// from the mobs near the centre is still hurt: it may be a bystander.
     pub(super) explosion_source_named: bool,
+    /// `explosion_source`'s bounds, carried from its `ExplosionSource`
+    /// event: the mob may be out of the list by blast time, and the blast
+    /// event's border check (`Warden.canTargetEntity`) still reads them.
+    pub(super) explosion_source_bounds: Option<Aabb>,
     /// The entity list a listening `explosion_detonate` left behind, in the
     /// order the blast visits it: the listeners took the spared entities out
     /// and may have added others. `None` when no mod listened, and the walks

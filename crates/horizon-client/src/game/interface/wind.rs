@@ -155,6 +155,7 @@ impl Source {
                 owner: None,
                 guest: None,
                 exploding: false,
+                source_bounds: None,
             },
         }
     }
@@ -177,6 +178,7 @@ impl Source {
                 owner: None,
                 guest: None,
                 exploding: false,
+                source_bounds: None,
             },
         }
     }
@@ -197,6 +199,7 @@ impl Source {
             owner: None,
             guest: None,
             exploding: false,
+            source_bounds: None,
         },
     };
 }

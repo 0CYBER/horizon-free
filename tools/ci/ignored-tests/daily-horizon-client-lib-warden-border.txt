@@ -1,0 +1,2 @@
+# The warden refuses vibrations and targets outside the world border.
+horizon-client-lib mobs::warden::warden_target_tests::the_warden_ignores_what_lies_outside_the_border lib daily resources

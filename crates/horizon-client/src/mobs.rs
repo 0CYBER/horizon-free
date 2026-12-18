@@ -2322,6 +2322,10 @@ pub enum MobEvent {
         /// Its entity type: a player the blast kills is still credited to it
         /// (`getKillCredit` finds the source during its own explosion).
         kind: String,
+        /// Its bounds while it still stands: the source may be out of the
+        /// mob list when the blast is applied, and the blast event's
+        /// `canTargetEntity` border check still reads them.
+        bounds: Aabb,
     },
     /// The centre, the radius and the kind of the mob blowing up (it may be
     /// gone from the list by the time the blast is handled), and its `Silent`.

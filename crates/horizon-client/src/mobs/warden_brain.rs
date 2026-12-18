@@ -21,10 +21,56 @@ use super::{
     warden::{self, Pose},
 };
 use crate::health::DamageLevel;
+use crate::sculk::Context;
 use horizon_core::{
-    geometry::Vec3,
+    geometry::{Aabb, Axis, Vec3, border::BorderGeometry},
     random::{EntityRandom, LegacyRandom, RandomSource},
 };
+
+/// `Entity.isAlliedTo`: `source` on `warden`'s team (`Team.isAlliedTo`).
+pub(crate) fn allied(teams: &super::Teams<'_>, warden: u32, source: Option<Who>) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    crate::scoreboard::teams_allied(teams.of(Who::Mob(warden)), teams.of(source))
+}
+/// `WorldBorder.isWithinBounds(BlockPos)`: the block's own x/z, no margin;
+/// no border in this world view counts as within.
+pub fn block_within_border(border: Option<&BorderGeometry>, pos: [i32; 3]) -> bool {
+    border.is_none_or(|b| b.is_within_bounds(f64::from(pos[0]), f64::from(pos[2]), 0.0))
+}
+/// `WorldBorder.isWithinBounds(AABB)`: both corners, the far one pulled in
+/// by `1.0E-5F`; no border in this world view counts as within.
+pub fn box_within_border(border: Option<&BorderGeometry>, bounds: Aabb) -> bool {
+    let Some(border) = border else { return true };
+    let inset = f64::from(1.0e-5_f32);
+    border.is_within_bounds(bounds.min(Axis::X), bounds.min(Axis::Z), 0.0)
+        && border.is_within_bounds(
+            bounds.max(Axis::X) - inset,
+            bounds.max(Axis::Z) - inset,
+            0.0,
+        )
+}
+/// A `GameEvent.Context` as this warden reads it: `canReceiveVibration`
+/// refuses a living source its `canTargetEntity` rejects, allies included.
+/// `source_in_border` is that rejection's border half
+/// (`isWithinBounds` of the source's box), by caller, which holds the
+/// source; a living source with no player or mob actor is an armor stand,
+/// which `canTargetEntity` excludes outright.
+pub fn heard_by(
+    ctx: Context,
+    teams: &super::Teams<'_>,
+    warden: u32,
+    source_in_border: bool,
+) -> Context {
+    Context {
+        targetable: ctx.targetable
+            && source_in_border
+            && !(ctx.living && ctx.source.and_then(|source| source.actor()).is_none())
+            && !allied(teams, warden, ctx.source.and_then(|source| source.actor())),
+        ..ctx
+    }
+}
 
 /// `WardenAi` timings.
 pub const EMERGE_DURATION: i32 = 134;
@@ -586,8 +632,12 @@ pub(super) fn set_dig_cooldown(m: &mut Mob) {
         mm.dig_cooldown.set_ttl((), DIGGING_COOLDOWN);
     }
 }
-/// `WardenAi.setDisturbanceLocation`.
+/// `WardenAi.setDisturbanceLocation`: a disturbance outside the world
+/// border sets no memories.
 pub(super) fn set_disturbance(m: &mut Mob, w: &MobWorld, position: [i32; 3]) {
+    if !block_within_border(w.border, position) {
+        return;
+    }
     if warden::entity_angry_at(m, w).is_some() || mem(m).attack_target.present() {
         return;
     }

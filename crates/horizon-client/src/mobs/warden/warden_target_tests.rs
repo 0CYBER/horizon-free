@@ -139,18 +139,92 @@ fn an_allied_vibration_is_not_heard() {
             targetable: true,
             ..Context::default()
         };
-        let ally = heard_by(ctx, &teams, m.id);
+        let ally = warden_brain::heard_by(ctx, &teams, m.id, true);
         assert!(!ally.targetable, "the team mate is not one it may target");
-        assert!(!can_receive_vibration(&m, 0, &ally), "an ally is unheard");
-        let stranger = heard_by(ctx, &w.teams, m.id);
+        assert!(
+            !can_receive_vibration(&m, None, [0, 64, 0], &ally),
+            "an ally is unheard"
+        );
+        let stranger = warden_brain::heard_by(ctx, &w.teams, m.id, true);
         assert!(stranger.targetable);
         assert!(
-            can_receive_vibration(&m, 0, &stranger),
+            can_receive_vibration(&m, None, [0, 64, 0], &stranger),
             "a stranger is heard"
         );
         // A source on no team at all: `teams_allied` needs both sides.
-        let none = heard_by(ctx, &Teams::default(), m.id);
-        assert!(can_receive_vibration(&m, 0, &none));
+        let none = warden_brain::heard_by(ctx, &Teams::default(), m.id, true);
+        assert!(can_receive_vibration(&m, None, [0, 64, 0], &none));
+    });
+    assert!(ran, "vanilla data is missing");
+}
+
+/// The border halves of `Warden.canTargetEntity` and
+/// `Warden.VibrationUser.canReceiveVibration`, and of
+/// `WardenAi.setDisturbanceLocation`: a size-4 border at the origin holds
+/// x/z in [-2, 2), so the player at x=10 is outside it and the one at the
+/// origin inside. A living source with no player or mob actor (an armor
+/// stand) is never targetable.
+#[test]
+#[ignore = "daily"]
+fn the_warden_ignores_what_lies_outside_the_border() {
+    let border = horizon_core::geometry::border::BorderGeometry::new([0.0, 0.0], 4.0, 100)
+        .expect("a stationary border");
+    let ran = with_test_world(&[], |w, types| {
+        let mut m = warden_mob(types, 1);
+        let mut w = w.clone();
+        w.border = Some(&border);
+        // Inside: targetable, heard, and a disturbance is remembered.
+        w.player = Some(test_player(Vec3::new(0.5, 64.0, 0.5)));
+        assert!(can_target(&w, m.id, Who::Player), "inside the border");
+        let ctx = Context::default();
+        assert!(
+            can_receive_vibration(&m, Some(&border), [0, 64, 0], &ctx),
+            "a vibration inside the border"
+        );
+        warden_brain::set_disturbance(&mut m, &w, [0, 64, 0]);
+        assert!(
+            warden_brain::mem(&mut m).disturbance_location.present(),
+            "an inside disturbance is remembered"
+        );
+        warden_brain::mem(&mut m).disturbance_location.clear();
+        // Outside: none of the three.
+        w.player = Some(test_player(Vec3::new(10.5, 64.0, 0.5)));
+        assert!(!can_target(&w, m.id, Who::Player), "outside the border");
+        assert!(
+            !can_receive_vibration(&m, Some(&border), [10, 64, 0], &ctx),
+            "a vibration outside the border"
+        );
+        warden_brain::set_disturbance(&mut m, &w, [10, 64, 0]);
+        assert!(
+            !warden_brain::mem(&mut m).disturbance_location.present(),
+            "an outside disturbance is forgotten"
+        );
+        // `canTargetEntity` on the source, as `heard_by` reads it: a box
+        // outside the border, and a stand (no actor), are unheard.
+        let living = Context {
+            source: Some(Who::Mob(2).into()),
+            living: true,
+            targetable: true,
+            ..Context::default()
+        };
+        assert!(
+            !warden_brain::heard_by(living, &w.teams, m.id, false).targetable,
+            "a source outside the border"
+        );
+        let stand = Context {
+            source: Some(horizon_client_core::who::EventSource::Entity(9)),
+            living: true,
+            targetable: true,
+            ..Context::default()
+        };
+        assert!(
+            !warden_brain::heard_by(stand, &w.teams, m.id, true).targetable,
+            "an armor stand"
+        );
+        assert!(
+            warden_brain::heard_by(living, &w.teams, m.id, true).targetable,
+            "a stranger inside the border"
+        );
     });
     assert!(ran, "vanilla data is missing");
 }

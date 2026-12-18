@@ -1,0 +1,4 @@
+# Drowned target and swim probes read the target's fluid interaction box and the bright-outside daylight test.
+horizon-client-lib mobs::undead::drowned_target_tests::a_drowned_is_not_refused_by_daylight_in_a_fixed_time_dimension lib daily resources
+horizon-client-lib mobs::undead::drowned_target_tests::a_drowned_targets_a_player_whose_box_touches_water lib daily resources
+horizon-client-lib mobs::undead::drowned_target_tests::the_drowned_water_test_uses_the_fluid_interaction_box lib daily resources

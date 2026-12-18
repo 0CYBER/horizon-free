@@ -1078,6 +1078,7 @@ impl Game<'_> {
                 owner: None,
                 guest: self.lan_acting.filter(|_| attributed),
                 exploding: false,
+                source_bounds: None,
             };
             let _ = self.wind_burst(
                 feet,

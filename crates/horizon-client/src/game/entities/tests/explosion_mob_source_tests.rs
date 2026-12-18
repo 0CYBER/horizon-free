@@ -83,6 +83,12 @@ fn a_creeper_blast_primes_tnt_with_the_creeper_as_its_owner() {
         .unwrap();
     game.world.set(9, 64, 8, tnt).unwrap();
     let name = Text::translate("entity.minecraft.creeper", &[]);
+    let bounds = game
+        .mobs
+        .iter()
+        .find(|m| m.id == creeper)
+        .map(|m| m.bounds())
+        .expect("the creeper stands in the mob list");
     game.handle_mob_events(vec![
         MobEvent::ExplosionSource {
             mob: creeper,
@@ -90,6 +96,7 @@ fn a_creeper_blast_primes_tnt_with_the_creeper_as_its_owner() {
             name,
             in_water: false,
             kind: "minecraft:creeper".into(),
+            bounds,
         },
         MobEvent::Explode([8.5, 64.0, 8.5], 3.0, Species::Creeper, false),
     ])

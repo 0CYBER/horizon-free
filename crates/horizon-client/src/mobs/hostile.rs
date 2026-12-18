@@ -397,6 +397,7 @@ pub fn creeper_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
             name,
             in_water: m.fluids.in_water,
             kind: m.kind.id.clone(),
+            bounds: m.bounds(),
         });
         events.push(MobEvent::Explode(
             [m.position.x, m.position.y, m.position.z],
