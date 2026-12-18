@@ -42,6 +42,7 @@ fn index_of(versions: &[(&str, &str, &Path)]) -> Index {
             capabilities: vec![horizon_platform::mod_package::Capability::Registries].into(),
             game: (*game).into(),
             requires: Vec::new(),
+            dependencies: Vec::new(),
             file: index::File {
                 name: path.file_name().unwrap().to_string_lossy().into_owned(),
                 url: format!("file://{}", path.display()),
@@ -81,6 +82,7 @@ fn entry(version: &str) -> installed::Entry {
         verdict: None,
         skipped: Vec::new(),
         namespaces: Vec::new(),
+        required_deps: Vec::new(),
     }
 }
 

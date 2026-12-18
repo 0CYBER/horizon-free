@@ -4,17 +4,24 @@
 //! built (the release workflow passes the repository secret). Files carry SHA-1 and MD5; the
 //! download is checked against the SHA-1.
 use super::{
-    modrinth::encode, FileRef, Kind, Project, Query, SearchPage, Source, SourceId, Version, GAME,
+    details::{self, Dependency, DependencyKind},
+    modrinth::encode,
+    FileRef, Kind, Project, Query, SearchPage, Source, SourceId, Version, GAME,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 
 const API: &str = "https://api.curseforge.com/v1";
 /// Minecraft's game id on CurseForge.
 const MINECRAFT: u64 = 432;
 /// `HashAlgo` in CurseForge's schema.
 const SHA1: u64 = 1;
+/// `FileRelationType::OptionalDependency`.
+const OPTIONAL: u64 = 2;
 /// `FileRelationType::RequiredDependency`.
 const REQUIRED: u64 = 3;
+/// `FileRelationType::Incompatible`.
+const INCOMPATIBLE: u64 = 5;
 
 pub struct CurseForge {
     key: String,
@@ -72,6 +79,59 @@ impl CurseForge {
             .into_json()
             .map_err(|e| format!("CurseForge's answer wasn't readable: {e}"))
     }
+
+    fn post(&self, url: &str, body: Value) -> Result<Value, String> {
+        let response = super::download::agent(url)
+            .post(url)
+            .set("x-api-key", &self.key)
+            .set("Accept", "application/json")
+            .send_json(body)
+            .map_err(|e| match e {
+                ureq::Error::Status(403, _) => "CurseForge refused the launcher's API key.".into(),
+                ureq::Error::Status(code, _) => format!("CurseForge answered {code}."),
+                ureq::Error::Transport(t) => format!("No connection to CurseForge: {t}"),
+            })?;
+        response
+            .into_json()
+            .map_err(|e| format!("CurseForge's answer wasn't readable: {e}"))
+    }
+
+    /// Resolves CurseForge numeric mod IDs to their display titles in one batch call.
+    fn mod_titles(&self, ids: &[u64]) -> HashMap<String, String> {
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        let mut unique = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        let Ok(v) = self.post(
+            &format!("{API}/mods"),
+            serde_json::json!({ "modIds": unique }),
+        ) else {
+            return HashMap::new();
+        };
+        parse_mod_titles(&v)
+    }
+}
+
+pub(super) fn parse_mod_titles(v: &Value) -> HashMap<String, String> {
+    v["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            let id = m["id"].as_u64()?.to_string();
+            let name = m["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| m["slug"].as_str().filter(|s| !s.is_empty()))?
+                .to_owned();
+            Some((id, name))
+        })
+        .collect()
 }
 
 pub(super) fn search_url(query: &Query) -> String {
@@ -157,6 +217,34 @@ pub(super) fn parse_mod(m: &Value) -> Option<Project> {
     })
 }
 
+pub(super) fn parse_dependencies(list: &Value) -> Vec<Dependency> {
+    let mut out = Vec::new();
+    for d in list.as_array().into_iter().flatten() {
+        let kind = match d["relationType"].as_u64() {
+            Some(REQUIRED) => DependencyKind::Required,
+            Some(OPTIONAL) => DependencyKind::Optional,
+            Some(INCOMPATIBLE) => DependencyKind::Incompatible,
+            _ => continue,
+        };
+        let Some(mod_id) = d["modId"].as_u64() else {
+            continue;
+        };
+        let id = mod_id.to_string();
+        if !out
+            .iter()
+            .any(|existing: &Dependency| existing.id == id && existing.kind == kind)
+        {
+            out.push(Dependency {
+                id,
+                name: None,
+                kind,
+                version_req: None,
+            });
+        }
+    }
+    out
+}
+
 pub(super) fn parse_file(f: &Value) -> Option<Version> {
     let (game_versions, loaders) = split_versions(&f["gameVersions"]);
     let name = f["fileName"].as_str()?.to_owned();
@@ -181,6 +269,12 @@ pub(super) fn parse_file(f: &Value) -> Option<Version> {
             }]
         })
         .unwrap_or_default();
+    let dependencies = parse_dependencies(&f["dependencies"]);
+    let required = dependencies
+        .iter()
+        .filter(|d| d.kind == DependencyKind::Required)
+        .map(|d| d.id.clone())
+        .collect();
     Some(Version {
         id: f["id"].as_u64()?.to_string(),
         number: f["displayName"].as_str().unwrap_or(&name).to_owned(),
@@ -189,13 +283,8 @@ pub(super) fn parse_file(f: &Value) -> Option<Version> {
         loaders,
         files,
         optional: Vec::new(),
-        required: f["dependencies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|d| d["relationType"].as_u64() == Some(REQUIRED))
-            .filter_map(|d| d["modId"].as_u64().map(|id| id.to_string()))
-            .collect(),
+        required,
+        dependencies,
         blocked: url
             .is_none()
             .then(|| "Its author allows downloads from CurseForge's own site only.".to_owned()),
@@ -256,6 +345,87 @@ impl Source for CurseForge {
             .collect();
         all.sort_by(|a, b| b.published.cmp(&a.published));
         Ok(all)
+    }
+
+    fn details(&self, project: &Project) -> Result<details::Details, String> {
+        let mut out = details::Details {
+            body: project.summary.clone(),
+            ..details::Details::default()
+        };
+        if let Ok(versions) = self.versions(project) {
+            let picked = super::pick(project.kind, &versions, true).or_else(|| versions.first());
+            if let Some(version) = picked {
+                let mut deps = version.dependencies.clone();
+                let dep_ids: Vec<u64> = deps
+                    .iter()
+                    .filter(|d| d.name.is_none())
+                    .filter_map(|d| d.id.parse::<u64>().ok())
+                    .collect();
+                let titles = self.mod_titles(&dep_ids);
+                for dep in &mut deps {
+                    if dep.name.is_none() {
+                        dep.name = titles.get(&dep.id).cloned();
+                    }
+                }
+                out.dependencies = deps;
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod dependency_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_required_optional_and_incompatible_relation_types() {
+        let deps = parse_dependencies(&json!([
+            {"modId": 100, "relationType": 3},
+            {"modId": 200, "relationType": 2},
+            {"modId": 300, "relationType": 5},
+            {"modId": 400, "relationType": 1},
+            {"modId": 500, "relationType": 4},
+            {"modId": 100, "relationType": 3}
+        ]));
+        assert_eq!(
+            deps,
+            vec![
+                Dependency {
+                    id: "100".into(),
+                    name: None,
+                    kind: DependencyKind::Required,
+                    version_req: None,
+                },
+                Dependency {
+                    id: "200".into(),
+                    name: None,
+                    kind: DependencyKind::Optional,
+                    version_req: None,
+                },
+                Dependency {
+                    id: "300".into(),
+                    name: None,
+                    kind: DependencyKind::Incompatible,
+                    version_req: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_batch_mod_titles() {
+        let titles = parse_mod_titles(&json!({
+            "data": [
+                {"id": 100, "name": "Fabric API", "slug": "fabric-api"},
+                {"id": 200, "name": "", "slug": "cloth-config"},
+                {"id": 300}
+            ]
+        }));
+        assert_eq!(titles.get("100").map(String::as_str), Some("Fabric API"));
+        assert_eq!(titles.get("200").map(String::as_str), Some("cloth-config"));
+        assert!(!titles.contains_key("300"));
     }
 }
 

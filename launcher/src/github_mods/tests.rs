@@ -796,6 +796,7 @@ fn install_planned_rolls_back_registry_enable_and_first_mod_when_second_fails() 
                 verdict: None,
                 skipped: Vec::new(),
                 namespaces: Vec::new(),
+                required_deps: Vec::new(),
             };
             let mut list = crate::browser::installed::Installed::load(home)?;
             list.entries.push(entry.clone());

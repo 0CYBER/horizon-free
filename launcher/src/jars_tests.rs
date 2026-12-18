@@ -764,6 +764,7 @@ fn launch_registry_owners_comes_only_from_present_horizon_mod_entries() {
         verdict: None,
         skipped: Vec::new(),
         namespaces: Vec::new(),
+        required_deps: Vec::new(),
     };
     installed::Installed {
         entries: vec![

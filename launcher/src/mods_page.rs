@@ -247,6 +247,9 @@ pub(super) struct Mods {
     /// Whether any tracked file asks for a native build, by the same key as `native_files`:
     /// telling an old-format `.hmod` apart reads the archive, never on each draw.
     tracked_native: std::cell::RefCell<Option<(String, bool)>>,
+    /// Dependency statuses of the installed entries, by a key of the entries themselves:
+    /// computing them reads each mod's `.hmod`, never on each draw.
+    dep_statuses: std::cell::RefCell<Option<(String, Vec<installed::DependencyStatus>)>>,
     /// Java mods' checks, by source and project.
     pub(super) checks: HashMap<(SourceId, String), Checking>,
     /// Horizon registry projects' trust and capabilities, by id ([`horizon::trust_and_capabilities`]).
@@ -262,6 +265,56 @@ impl Mods {
         self.results_list.reset();
         self.installed_list.reset();
         self.report_list.reset();
+    }
+
+    /// Dependency statuses of the installed entries, recomputed only when the entries
+    /// (or the instance) change: reading each entry's `.hmod` for its manifest
+    /// dependencies must not happen on each draw.
+    pub(super) fn dep_statuses(&self) -> Vec<installed::DependencyStatus> {
+        let home = self.home();
+        let java_instance = self.java.is_some();
+        let mods_list = (!java_instance).then(|| java::mods_list(&home));
+        let key = format!(
+            "{}|{}|{}",
+            home.display(),
+            java_instance,
+            self.installed
+                .iter()
+                .map(|e| {
+                    let missing = installed::file_missing(&home, e);
+                    let on = if e.kind != browser::Kind::Mod {
+                        true
+                    } else if java_instance {
+                        java_instance::is_on(&home, e)
+                    } else {
+                        horizon::mod_id(e).is_some_and(|id| {
+                            java::is_enabled_in(mods_list.as_deref().unwrap_or(""), id)
+                        })
+                    };
+                    format!(
+                        "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                        e.source,
+                        e.project,
+                        e.slug,
+                        e.kind.label(),
+                        e.version,
+                        e.file,
+                        e.checksum,
+                        e.required_deps.join(","),
+                        on,
+                        missing,
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let mut memo = self.dep_statuses.borrow_mut();
+        if memo.as_ref().is_none_or(|(k, _)| *k != key) {
+            let statuses =
+                installed::entries_dependency_status(&home, &self.installed, java_instance);
+            *memo = Some((key, statuses));
+        }
+        memo.as_ref().unwrap().1.clone()
     }
 
     /// The game folder installs go into: the selected instance's, once the page has read it.
@@ -363,6 +416,7 @@ impl Mods {
             unbuilt: None,
             native_files: Default::default(),
             tracked_native: Default::default(),
+            dep_statuses: Default::default(),
             updates: HashMap::new(),
             update_check: 0,
             reload_gen: 0,
@@ -1610,14 +1664,17 @@ impl Launcher {
                     }
                     if let Some(target) = java.as_ref().filter(|t| t.takes(p.kind)) {
                         let done = java_instance::install(&*source, target, &p, &home, &progress)?;
-                        let names: Vec<String> = done
-                            .iter()
-                            .map(|e| format!("{} {}", e.title, e.number))
-                            .collect();
-                        return Ok(trf(
-                            "Installed {mods}, checksums checked.",
-                            &[("mods", &names.join(", "))],
-                        ));
+                        let (main, deps) = split_installed_names(&done, &p.id);
+                        return Ok(match deps {
+                            Some(deps) => trf(
+                                "Installed {main} and dependencies ({deps}), checksums checked.",
+                                &[("main", &main), ("deps", &deps)],
+                            ),
+                            None => trf(
+                                "Installed {mods}, checksums checked.",
+                                &[("mods", &main)],
+                            ),
+                        });
                     }
                     if p.kind == PackKind::DataPack {
                         let (world, name) = world.ok_or_else(|| {
@@ -1708,31 +1765,50 @@ impl Launcher {
                         }
                         None => installed::install(&*source, &p, everything, &home, &progress),
                     }?;
-                    let names: Vec<String> = done
+                    let (main, deps) = split_installed_names(&done, &p.id);
+                    let mods = done
                         .iter()
                         .map(|e| format!("{} {}", e.title, e.number))
-                        .collect();
-                    let mods = names.join(", ");
+                        .collect::<Vec<_>>()
+                        .join(", ");
                     if done.iter().any(|e| native_status::is_native_file(&e.file)) {
-                        return Ok(trf(
-                            "Installed {mods} into {instance}. Build to play with it.",
-                            &[("mods", &mods), ("instance", &instance)],
-                        ));
+                        return Ok(match deps {
+                            Some(deps) => trf(
+                                "Installed {main} and dependencies ({deps}) into {instance}. Build to play with it.",
+                                &[("main", &main), ("deps", &deps), ("instance", &instance)],
+                            ),
+                            None => trf(
+                                "Installed {mods} into {instance}. Build to play with it.",
+                                &[("mods", &mods), ("instance", &instance)],
+                            ),
+                        });
                     }
                     if p.source == SourceId::Horizon && p.kind == PackKind::Mod {
-                        return Ok(trf(
-                            "Installed {mods} into horizon-mods and turned it on, checksum \
-                             checked (Options > Mods in the game).",
-                            &[("mods", &mods)],
-                        ));
+                        return Ok(match deps {
+                            Some(deps) => trf(
+                                "Installed {main} and dependencies ({deps}) into horizon-mods and turned them on, checksum checked (Options > Mods in the game).",
+                                &[("main", &main), ("deps", &deps)],
+                            ),
+                            None => trf(
+                                "Installed {mods} into horizon-mods and turned it on, checksum \
+                                 checked (Options > Mods in the game).",
+                                &[("mods", &mods)],
+                            ),
+                        });
                     }
                     if p.kind == PackKind::Mod {
                         let skipped = done.last().map_or(0, |e| e.skipped.len());
-                        let ported = trf(
-                            "Ported {mods} into horizon-mods and turned on (Options > Mods in \
-                             the game).",
-                            &[("mods", &mods)],
-                        );
+                        let ported = match deps {
+                            Some(deps) => trf(
+                                "Ported {main} and dependencies ({deps}) into horizon-mods and turned on (Options > Mods in the game).",
+                                &[("main", &main), ("deps", &deps)],
+                            ),
+                            None => trf(
+                                "Ported {mods} into horizon-mods and turned on (Options > Mods in \
+                                 the game).",
+                                &[("mods", &mods)],
+                            ),
+                        };
                         return Ok(if skipped > 0 {
                             format!(
                                 "{ported} {}",
@@ -2305,12 +2381,17 @@ impl Launcher {
             .into_iter()
             .map(|url| url.and_then(|url| self.mods_image(&url, browser::images::ROW)))
             .collect();
-        let entries: Vec<&installed::Entry> = self
+        let all_dep_statuses = self.mods.dep_statuses();
+        let entries_with_deps: Vec<(&installed::Entry, installed::DependencyStatus)> = self
             .mods
             .installed
             .iter()
-            .filter(|e| e.kind == kind)
+            .zip(all_dep_statuses)
+            .filter(|(e, _)| e.kind == kind)
             .collect();
+        let entries: Vec<&installed::Entry> = entries_with_deps.iter().map(|(e, _)| *e).collect();
+        let dep_statuses: Vec<installed::DependencyStatus> =
+            entries_with_deps.into_iter().map(|(_, s)| s).collect();
         let native_entries = if kind == PackKind::Mod && self.mods.java.is_none() {
             self.native_files()
         } else {
@@ -2340,6 +2421,7 @@ impl Launcher {
                 );
             }
             let e = entries[i];
+            let dep_status = &dep_statuses[i];
             let key = (e.source, e.project.clone());
             let is_native = self.mods.java.is_none() && native_status::is_native_file(&e.file);
             let mut right = div().flex().items_center().gap(px(8.));
@@ -2482,6 +2564,9 @@ impl Launcher {
                     }),
                 );
             }
+            if !dep_status.missing_deps.is_empty() {
+                right = right.child(blocks::badge(tr("Missing dependency"), t.warn, &t));
+            }
             right = right.child(remove);
             let detail = div()
                 .flex()
@@ -2491,9 +2576,15 @@ impl Launcher {
                         .source
                         .shown_for(&e.project)
                         .map(|s| trf("from {source}", &[("source", s)]));
-                    let needed = e
-                        .dependency
-                        .then(|| tr("needed by another pack").to_string());
+                    let needed = if !dep_status.required_by.is_empty() {
+                        Some(trf(
+                            "Needed by {mods}",
+                            &[("mods", &dep_status.required_by.join(", "))],
+                        ))
+                    } else {
+                        e.dependency
+                            .then(|| tr("needed by another pack").to_string())
+                    };
                     let part = (e.source == SourceId::Horizon)
                         .then(|| horizon::primary_title(&e.project))
                         .flatten()
@@ -2527,6 +2618,18 @@ impl Launcher {
                         .collect::<Vec<_>>()
                         .join(" · ")
                 })
+                .children((!dep_status.missing_deps.is_empty()).then(|| {
+                    div().text_color(t.warn).child(trf(
+                        "Missing required dependencies: {deps}",
+                        &[("deps", &dep_status.missing_deps.join(", "))],
+                    ))
+                }))
+                .children((confirming && !dep_status.required_by.is_empty()).then(|| {
+                    div().text_color(t.danger).child(trf(
+                        "Required by {mods}. Click Remove for good to remove anyway.",
+                        &[("mods", &dep_status.required_by.join(", "))],
+                    ))
+                }))
                 .children(instance.as_ref().filter(|_| is_native).map(|name| {
                     div()
                         .text_color(t.ink)
@@ -2858,6 +2961,31 @@ impl Launcher {
         );
         out
     }
+}
+
+/// Splits installed entries into the requested project (`main_id`) and any auto-installed
+/// dependencies so the install notice can name both clearly.
+fn split_installed_names(done: &[installed::Entry], main_id: &str) -> (String, Option<String>) {
+    let mut main = Vec::new();
+    let mut deps = Vec::new();
+    for e in done {
+        let label = format!("{} {}", e.title, e.number);
+        if e.project == main_id {
+            main.push(label);
+        } else {
+            deps.push(label);
+        }
+    }
+    if main.is_empty() {
+        let all = done
+            .iter()
+            .map(|e| format!("{} {}", e.title, e.number))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return (all, None);
+    }
+    let deps = (!deps.is_empty()).then(|| deps.join(", "));
+    (main.join(", "), deps)
 }
 
 fn pack_install_notice(kind: PackKind, source: SourceId, mods: &str) -> String {

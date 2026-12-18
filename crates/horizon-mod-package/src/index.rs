@@ -219,9 +219,14 @@ pub struct Version {
     pub capabilities: Capabilities,
     /// The Minecraft version it is for.
     pub game: String,
-    /// A modpack's mods, as its manifest lists them.
+    /// A modpack's mods, as its manifest lists them (exact version and SHA-256 pins).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<Requirement>,
+    /// A mod or native mod's required manifest dependencies (unpinned, carrying the manifest's
+    /// semver requirement). Stored separately from `requires` so older launchers that ignore
+    /// unknown fields do not reject mods whose dependencies are backfilled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<Requirement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_binaries: Vec<NativeBinary>,
     pub file: File,
@@ -250,6 +255,16 @@ impl Version {
             .iter()
             .find(|b| b.build == build && b.target == target)
             .ok_or(NativeBinaryAbsent)
+    }
+
+    /// Required dependencies for this version: `dependencies` for mods/native mods when present,
+    /// otherwise `requires` (pinned modpack mods or legacy entries).
+    pub fn requirements(&self) -> &[Requirement] {
+        if !self.dependencies.is_empty() {
+            &self.dependencies
+        } else {
+            &self.requires
+        }
     }
 }
 
@@ -318,6 +333,10 @@ impl From<Capabilities> for Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Requirement {
     pub id: String,
+    /// The exact version named, with its file's hash. A mod or native mod's own
+    /// requirement instead carries the manifest's version requirement here
+    /// (empty for any version) and leaves `sha256` empty: it asks for a version
+    /// satisfying it, not one particular file.
     pub version: String,
     pub sha256: String,
 }
@@ -518,7 +537,7 @@ impl Index {
         self.left_out = left_out;
     }
 
-    /// Each mod a modpack version names is in the index, with the same file.
+    /// Each mod a modpack or mod version names is in the index, with the same file when pinned.
     fn check_requires(&self, p: &Project, v: &Version) -> Result<(), String> {
         let at = |e: String| format!("{} {}: {e}", p.id, v.version);
         for r in &v.requires {
@@ -536,6 +555,27 @@ impl Index {
                 None => {
                     return Err(at(format!(
                         "needs {} {}, which is not in the index",
+                        r.id, r.version
+                    )));
+                }
+            }
+        }
+        for r in &v.dependencies {
+            let Some(q) = self.project(&r.id).filter(|q| !q.versions.is_empty()) else {
+                return Err(at(format!("{}: not in the index", r.id)));
+            };
+            if !r.version.is_empty() {
+                let req = semver::VersionReq::parse(&r.version).map_err(|_| {
+                    at(format!("{}: bad version requirement {:?}", r.id, r.version))
+                })?;
+                if req != semver::VersionReq::STAR
+                    && !q.versions.iter().any(|w| {
+                        crate::dependencies::parse_version(&w.version)
+                            .is_ok_and(|ver| req.matches(&ver))
+                    })
+                {
+                    return Err(at(format!(
+                        "needs {} {}, which no version in the index satisfies",
                         r.id, r.version
                     )));
                 }
@@ -946,6 +986,8 @@ pub struct Facts {
     /// The Minecraft version, when the file names one (a modpack does).
     pub game: Option<String>,
     pub requires: Vec<Requirement>,
+    /// Required (non-optional) dependencies from a mod's `horizon-mod.toml`.
+    pub dependencies: Vec<Requirement>,
     /// The licence the bundle's own manifest declares; empty when it declares none (a
     /// modpack or a zip pack declares none, so there the registry entry's licence is the
     /// declared one: [`license_notice_warning`] takes whichever the caller has).
@@ -963,6 +1005,23 @@ impl Facts {
         );
         caps.sort();
         listed.sort();
+        let deps_differ = if matches!(project.kind, Kind::Mod | Kind::NativeMod) {
+            // Legacy index entries published before `dependencies` existed leave it empty;
+            // tolerate those so already-published mods still pass `check_file`.
+            if version.dependencies.is_empty() {
+                false
+            } else {
+                let mut manifest_ids: Vec<&str> =
+                    self.dependencies.iter().map(|r| r.id.as_str()).collect();
+                let mut index_ids: Vec<&str> =
+                    version.dependencies.iter().map(|r| r.id.as_str()).collect();
+                manifest_ids.sort_unstable();
+                index_ids.sort_unstable();
+                manifest_ids != index_ids
+            }
+        } else {
+            self.requires != version.requires
+        };
         let differs = self.id.as_ref().is_some_and(|id| *id != project.id)
             || self.version.as_ref().is_some_and(|v| *v != version.version)
             || self.api != version.api
@@ -970,7 +1029,7 @@ impl Facts {
             || caps != listed
             || !version.capabilities.unknown().is_empty()
             || self.game.as_ref().is_some_and(|g| *g != version.game)
-            || self.requires != version.requires;
+            || deps_differ;
         if !differs {
             return Ok(());
         }
@@ -996,6 +1055,21 @@ impl Facts {
     }
 }
 
+/// Required (non-optional) dependencies from a mod's `horizon-mod.toml`, in sorted key order:
+/// each one's declared version requirement, unpinned (no file hash).
+pub(crate) fn manifest_requirements(manifest: &crate::manifest::Manifest) -> Vec<Requirement> {
+    manifest
+        .dependencies
+        .iter()
+        .filter(|(_, dep)| !dep.details().optional)
+        .map(|(id, dep)| Requirement {
+            id: id.clone(),
+            version: dep.details().version.to_string(),
+            sha256: String::new(),
+        })
+        .collect()
+}
+
 /// Reads and checks a file as its kind: a mod's manifest and content, a
 /// modpack's manifest and overrides, a resource pack's `pack.mcmeta` and
 /// paths, a shader pack's `horizon_shader_api::check` (the game's own). Kinds
@@ -1016,6 +1090,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
             }
             let m = package.manifest;
             crate::Content::read(path, &m)?;
+            let dependencies = manifest_requirements(&m);
             Ok(Facts {
                 capabilities: m.capabilities,
                 id: Some(m.id),
@@ -1023,6 +1098,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 api: m.api,
                 side: Some(m.side),
                 license: m.license,
+                dependencies,
                 jars: m.jar,
                 ..Facts::default()
             })

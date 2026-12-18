@@ -101,6 +101,7 @@ impl Fake {
             files: vec![file],
             required: needs.iter().map(|s| s.to_string()).collect(),
             optional: Vec::new(),
+            dependencies: Vec::new(),
             blocked: None,
         };
         let mut served = body.to_vec();
@@ -1244,6 +1245,82 @@ fn tampered_or_oversized_journal_is_refused_without_touching_outside_files() {
 }
 
 #[test]
+fn computes_required_by_and_missing_deps_including_disabled_mods() {
+    let mods = vec![
+        InstalledModDeps {
+            source: SourceId::Horizon,
+            ids: vec!["core".into(), "core-slug".into()],
+            title: "Core".into(),
+            active: true,
+            requires: vec![],
+        },
+        InstalledModDeps {
+            source: SourceId::Horizon,
+            ids: vec!["disabled_lib".into()],
+            title: "Disabled Lib".into(),
+            active: false,
+            requires: vec![],
+        },
+        InstalledModDeps {
+            source: SourceId::Horizon,
+            ids: vec!["app".into()],
+            title: "App".into(),
+            active: true,
+            requires: vec!["core".into(), "disabled_lib".into(), "absent_lib".into()],
+        },
+        InstalledModDeps {
+            source: SourceId::Horizon,
+            ids: vec!["plugin".into()],
+            title: "Plugin".into(),
+            active: true,
+            requires: vec!["core-slug".into()],
+        },
+    ];
+    let statuses = compute_dependency_status(&mods, &|source, id| {
+        (source == SourceId::Horizon && id == "absent_lib").then(|| "Absent Lib".into())
+    });
+    assert_eq!(statuses[0].required_by, ["App", "Plugin"]);
+    assert!(statuses[0].missing_deps.is_empty());
+    assert_eq!(statuses[1].required_by, ["App"]);
+    assert!(statuses[1].missing_deps.is_empty());
+    assert!(statuses[2].required_by.is_empty());
+    assert_eq!(statuses[2].missing_deps, ["Absent Lib", "Disabled Lib"]);
+    assert!(statuses[3].required_by.is_empty());
+    assert!(statuses[3].missing_deps.is_empty());
+}
+
+#[test]
+fn compute_dependency_status_scopes_ids_by_source() {
+    let mods = vec![
+        InstalledModDeps {
+            source: SourceId::Modrinth,
+            ids: vec!["mr-zoom".into(), "zoom".into()],
+            title: "Modrinth Zoom".into(),
+            active: true,
+            requires: vec![],
+        },
+        InstalledModDeps {
+            source: SourceId::Horizon,
+            ids: vec!["zoom".into()],
+            title: "Horizon Zoom".into(),
+            active: false,
+            requires: vec![],
+        },
+        InstalledModDeps {
+            source: SourceId::Horizon,
+            ids: vec!["app".into()],
+            title: "Horizon App".into(),
+            active: true,
+            requires: vec!["zoom".into()],
+        },
+    ];
+    let statuses = compute_dependency_status(&mods, &|_, _| None);
+    assert!(statuses[0].required_by.is_empty());
+    assert_eq!(statuses[1].required_by, ["Horizon App"]);
+    assert_eq!(statuses[2].missing_deps, ["Horizon Zoom"]);
+}
+
+#[test]
 fn removing_last_jar_owner_deletes_cached_jar_while_shared_owner_keeps_it() {
     use horizon_platform::mod_package::{manifest::JarRef, Package};
 
@@ -1293,6 +1370,7 @@ fn removing_last_jar_owner_deletes_cached_jar_while_shared_owner_keeps_it() {
         verdict: None,
         skipped: Vec::new(),
         namespaces: Vec::new(),
+        required_deps: Vec::new(),
     };
     Installed {
         entries: vec![entry("alpha"), entry("beta")],
