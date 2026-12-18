@@ -31,12 +31,7 @@ pub fn packs_override_leaves(packs: &[Pack]) -> bool {
 }
 
 fn pack_overrides_leaves(pack: &Pack) -> bool {
-    if filter_blocks_leaves(&pack.filter) {
-        return true;
-    }
-    if let Source::Dir(root) = &pack.source
-        && verify_dir_readable(root, &pack.overlays).is_err()
-    {
+    if pack_header_overrides_leaves(pack) {
         return true;
     }
     let Ok(source) = pack.source.open() else {
@@ -45,15 +40,42 @@ fn pack_overrides_leaves(pack: &Pack) -> bool {
     let Ok(files) = pack_files(pack, &source) else {
         return true;
     };
-    for (name, (_, file_source, inner)) in files {
-        if is_leaf_asset_path(&name) {
+    listed_files_override_leaves(
+        files
+            .iter()
+            .map(|(name, (_, source, inner))| (name.as_str(), source, inner.as_str())),
+    )
+}
+
+/// The leaf checks that need no file listing: a filter hiding leaf assets, or
+/// a folder pack whose overlays cannot be read (fail-safe).
+pub fn pack_header_overrides_leaves(pack: &Pack) -> bool {
+    if filter_blocks_leaves(&pack.filter) {
+        return true;
+    }
+    if let Source::Dir(root) = &pack.source
+        && verify_dir_readable(root, &pack.overlays).is_err()
+    {
+        return true;
+    }
+    false
+}
+
+/// Whether one pack's listed files override leaves: a leaf blockstate, model,
+/// texture or `.mcmeta`, or a CTM rule that targets them (or cannot be read).
+/// `files` are resource names with the source and name that supply each.
+pub fn listed_files_override_leaves<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a crate::resource_source::ResourceSource, &'a str)>,
+) -> bool {
+    for (name, file_source, inner) in files {
+        if is_leaf_asset_path(name) {
             return true;
         }
-        if is_ctm_properties_path(&name) {
-            let Ok(bytes) = file_source.read(&inner) else {
+        if is_ctm_properties_path(name) {
+            let Ok(bytes) = file_source.read(inner) else {
                 return true;
             };
-            if ctm_properties_targets_leaves(&name, &bytes) {
+            if ctm_properties_targets_leaves(name, &bytes) {
                 return true;
             }
         }
@@ -363,6 +385,57 @@ mod tests {
         corrupt_zip.source = Source::Zip(bad_zip);
         assert!(packs_override_leaves(&[corrupt_zip]));
 
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn combined_resolution_agrees_with_separate_leaf_and_resource_queries() {
+        use crate::packs::{resources, resources_with_leaf_overrides};
+        use crate::resource_source::ResourceSource;
+
+        let base =
+            std::env::temp_dir().join(format!("horizon-combined-packs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let vanilla = base.join("vanilla");
+        fs::create_dir_all(&vanilla).unwrap();
+        let packs_dir = base.join("packs");
+        fs::create_dir_all(&packs_dir).unwrap();
+        let mcmeta = br#"{"pack":{"description":"test","pack_format":97}}"#;
+        let write_pack = |name: &str, files: &[(&str, &[u8])]| -> Pack {
+            let dir = packs_dir.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("pack.mcmeta"), mcmeta).unwrap();
+            for (rel, data) in files {
+                let path = dir.join(rel);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, data).unwrap();
+            }
+            discover(&vanilla, &packs_dir)
+                .into_iter()
+                .find(|p| p.id == format!("file/{name}"))
+                .unwrap()
+        };
+        let grass = write_pack(
+            "grass",
+            &[("assets/minecraft/textures/block/grass_block_top.png", b"g")],
+        );
+        let leaves = write_pack(
+            "leaves",
+            &[("assets/minecraft/blockstates/oak_leaves.json", b"{}")],
+        );
+        for packs in [
+            vec![grass.clone()],
+            vec![leaves.clone()],
+            vec![grass, leaves],
+        ] {
+            let base_source = ResourceSource::directory(vanilla.clone());
+            let expected_source = resources(base_source.clone(), &packs).unwrap();
+            let expected_leaves = packs_override_leaves(&packs);
+            let (source, overrides_leaves) =
+                resources_with_leaf_overrides(base_source, &packs).unwrap();
+            assert_eq!(source.list(""), expected_source.list(""));
+            assert_eq!(overrides_leaves, expected_leaves);
+        }
         let _ = fs::remove_dir_all(base);
     }
 }

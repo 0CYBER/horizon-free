@@ -72,8 +72,8 @@ fn compose_root(
     base: horizon_assets::resource_source::ResourceRoot,
     enabled: &[Pack],
 ) -> horizon_client::Result<horizon_assets::resource_source::ResourceRoot> {
-    let overrides_leaves = packs::packs_override_leaves(enabled);
-    let source = packs::resources(base.source().clone(), enabled)?;
+    let (source, overrides_leaves) =
+        packs::resources_with_leaf_overrides(base.source().clone(), enabled)?;
     Ok(horizon_assets::resource_source::ResourceRoot::new(
         base.prepared().to_path_buf(),
         cache_dir(),
