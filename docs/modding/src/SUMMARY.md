@@ -10,6 +10,24 @@
 - [Your first WebAssembly mod](start/first-wasm-mod.md)
 - [Writing hooks](start/writing-hooks.md)
 
+# Tutorials
+
+- [Tutorials: a guided tour](tutorials/index.md)
+- [Lesson 1: Set up the mod tool](tutorials/01-setup.md)
+- [Lesson 2: Make a content mod](tutorials/02-content-mod.md)
+- [Lesson 3: Make a native mod](tutorials/03-native-mod.md)
+- [Lesson 4: Build the same mod for WebAssembly](tutorials/04-wasm-mod.md)
+- [Lesson 5: Hooks, events and hosts](tutorials/05-hooks.md)
+- [Lesson 6: Parts: behaviour for one object](tutorials/06-parts.md)
+- [Lesson 7: The manifest: capabilities and dependencies](tutorials/07-manifest.md)
+- [Lesson 8: Registry keys](tutorials/08-keys.md)
+- [Lesson 9: Capabilities, item storage and transactions](tutorials/09-storage.md)
+- [Lesson 10: Settings and config files](tutorials/10-settings.md)
+- [Lesson 11: Attachments: save data on the world](tutorials/11-attachments.md)
+- [Lesson 12: Test your mod with FakeHost](tutorials/12-testing.md)
+- [Lesson 13: Check and publish your mod](tutorials/13-publish.md)
+- [Lesson 14: When a mod misbehaves](tutorials/14-troubleshoot.md)
+
 # Concepts
 
 <!-- A page X.md with a folder X/ beside it gets the folder's pages as its sub-chapters, in file name order.

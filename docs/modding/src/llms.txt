@@ -12,6 +12,14 @@ Rules for code: implement `mod_api::Hooks` at the crate root with `#[mod_api::ho
 - [Your first WebAssembly mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/first-wasm-mod.md)
 - [Writing hooks](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/start/writing-hooks.md): the crate root, events, hosts and listener order.
 
+## Tutorials
+
+- [Tutorials: a guided tour](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/index.md): fourteen lessons from nothing to a published mod.
+- [Lesson 1: Set up the mod tool](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/01-setup.md), [Lesson 2: Make a content mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/02-content-mod.md), [Lesson 3: Make a native mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/03-native-mod.md), [Lesson 4: Build the same mod for WebAssembly](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/04-wasm-mod.md)
+- [Lesson 5: Hooks, events and hosts](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/05-hooks.md), [Lesson 6: Parts](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/06-parts.md), [Lesson 7: The manifest](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/07-manifest.md), [Lesson 8: Registry keys](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/08-keys.md)
+- [Lesson 9: Capabilities, item storage and transactions](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/09-storage.md), [Lesson 10: Settings and config files](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/10-settings.md), [Lesson 11: Attachments](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/11-attachments.md), [Lesson 12: Test your mod with FakeHost](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/12-testing.md)
+- [Lesson 13: Check and publish your mod](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/13-publish.md), [Lesson 14: When a mod misbehaves](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/14-troubleshoot.md)
+
 ## Concepts
 
 - [Hooks and the Host](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/concepts/hooks-and-the-host.md)

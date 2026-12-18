@@ -39,11 +39,15 @@ A Rust mod that answers a hook, built and run by the launcher.
 [**Make a WebAssembly mod**](start/first-wasm-mod.md)
 The same Rust, built to `mod.wasm` and run in the game's sandbox.
 
+[**Follow the guided lessons**](tutorials/index.md)
+Fourteen lessons that take you from nothing to a published mod, one small step at a time.
+
 </div>
 
 ## How this book is organised
 
 - **Getting started** walks you from nothing to a running mod.
+- **Tutorials** expands the walk into fourteen guided lessons, from your first block to publishing.
 - **Concepts** explains how the pieces fit: hooks and the `Host`, Parts, capabilities, attachments,
   transactions, and the routes a mod has into the game's own code.
 - **How-to** pages each solve one task, grouped by what you are changing.
