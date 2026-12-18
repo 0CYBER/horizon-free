@@ -103,6 +103,11 @@ pub fn trimmed(m: &Mob, slot: usize) -> bool {
 /// Replace the enchantments of a slot; an empty list removes them. The slot's
 /// item is new, so its trim goes too (`set_trim` puts one back).
 pub fn set(m: &mut Mob, slot: usize, levels: Levels) {
+    // Clearing a slot of a mob with no gear side table at all (every
+    // `set_item` of a fresh spawn) leaves it without one, as it was.
+    if m.extra.gear.is_none() && levels.is_empty() {
+        return;
+    }
     let g = m.extra.gear.get_or_insert_with(Box::default);
     g.slots[slot] = levels;
     g.trims[slot] = None;
@@ -112,6 +117,9 @@ pub fn set(m: &mut Mob, slot: usize, levels: Levels) {
 }
 /// Set (None removes) the trim of a slot's item.
 pub fn set_trim(m: &mut Mob, slot: usize, trim: Option<Trim>) {
+    if m.extra.gear.is_none() && trim.is_none() {
+        return;
+    }
     let g = m.extra.gear.get_or_insert_with(Box::default);
     g.trims[slot] = trim;
     if g.is_empty() {

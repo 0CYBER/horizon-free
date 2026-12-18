@@ -127,6 +127,12 @@ impl GoalSelector {
             running: false,
         });
     }
+    /// Room for `additional` more goals in one allocation, for a selector a
+    /// registration is about to fill (a mob's construction): the pushes that
+    /// follow then neither reallocate nor copy what is already there.
+    pub fn reserve(&mut self, additional: usize) {
+        self.goals.reserve(additional);
+    }
     /// `Goal::set_start_delay` of the goal of this name.
     pub fn set_start_delay(&mut self, name: &str, ticks: i32) {
         for g in &mut self.goals {

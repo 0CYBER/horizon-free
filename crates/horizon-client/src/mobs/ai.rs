@@ -859,6 +859,10 @@ pub fn set_brain_target(mob: &mut Mob, target: Option<Who>) -> bool {
 }
 
 pub fn register(m: &mut Mob) {
+    // Room for a species' goals and targets in one allocation each, instead
+    // of the doubling growth of the pushes below.
+    m.ai.goals.reserve(16);
+    m.ai.targets.reserve(4);
     constructor_maluses(m);
     // Raider subclasses call super.registerGoals() first.
     super::raider::register(m);

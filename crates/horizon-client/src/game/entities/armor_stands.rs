@@ -3625,6 +3625,7 @@ mod worn_equipment_tests {
             armor_toughness: 0.0,
             knockback_resistance: 0.0,
             jump_strength: 0.42,
+            spawn_reinforcements: 0.0,
             attributes: Default::default(),
             item_stack_limits: Default::default(),
             attribute_bounds: Default::default(),

@@ -780,6 +780,17 @@ impl ItemStack {
             stack_id: horizon_core::provenance::StackId::NONE,
         }
     }
+    /// [`Self::new`] for an id already held as an `Arc` (a mob's worn item):
+    /// the stack takes the very allocation instead of copying the id again.
+    pub fn new_arc(item: Arc<str>, count: u32) -> Self {
+        Self {
+            item,
+            count,
+            damage: 0,
+            extra: None,
+            stack_id: horizon_core::provenance::StackId::NONE,
+        }
+    }
     /// `ItemStack.isEmpty`: the air stack, or a stack whose count has reached
     /// zero (a save or a mod can leave one).
     pub fn is_empty(&self) -> bool {

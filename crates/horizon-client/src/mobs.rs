@@ -258,6 +258,11 @@ pub struct MobType {
     pub armor_toughness: f32,
     pub knockback_resistance: f64,
     pub jump_strength: f64,
+    /// The type's `spawn_reinforcements` default, as its attribute row gives
+    /// it (0 where the row has none): the value a fresh mob's cached
+    /// attribute starts from, read here instead of hashing into
+    /// [`Self::attributes`] on every construction.
+    pub spawn_reinforcements: f64,
     /// Every default attribute value of the type (`entity-types.json`).
     pub attributes: Arc<HashMap<String, f64>>,
     /// Item defaults used when loading inventory-bearing mobs before a Game exists.
@@ -569,6 +574,10 @@ impl MobTypes {
                     armor_toughness: fields.armor_toughness,
                     knockback_resistance: fields.knockback_resistance,
                     jump_strength: fields.jump_strength,
+                    spawn_reinforcements: defaults
+                        .get("minecraft:spawn_reinforcements")
+                        .copied()
+                        .unwrap_or(0.0),
                     attributes: Arc::new(defaults.clone()),
                     gravity: fields.gravity,
                     safe_fall_distance: fields.safe_fall_distance,
@@ -1597,7 +1606,7 @@ impl Extra {
     }
     /// Wears a plain body item of this id.
     pub fn set_body(&mut self, item: Option<Arc<str>>) {
-        self.set_body_stack(item.map(|id| crate::items::ItemStack::new(&id, 1)));
+        self.set_body_stack(item.map(|id| crate::items::ItemStack::new_arc(id, 1)));
     }
     /// The durability the body armour has lost.
     pub fn body_damage(&self) -> i32 {
@@ -1634,7 +1643,7 @@ impl Extra {
     }
     /// Puts one plain item of this id in `slot`.
     pub fn set_slot_id(&mut self, slot: usize, item: Option<Arc<str>>) {
-        self.set_slot_stack(slot, item.map(|id| crate::items::ItemStack::new(&id, 1)));
+        self.set_slot_stack(slot, item.map(|id| crate::items::ItemStack::new_arc(id, 1)));
     }
     pub fn main_hand_id(&self) -> Option<&str> {
         self.slot_id(horizon_items::equipment::MAINHAND)
@@ -4415,11 +4424,7 @@ impl Mob {
                 max_health: kind.max_health,
                 follow_range: kind.follow_range,
                 knockback_resistance: kind.knockback_resistance,
-                spawn_reinforcements: kind
-                    .attributes
-                    .get("minecraft:spawn_reinforcements")
-                    .copied()
-                    .unwrap_or(0.0),
+                spawn_reinforcements: kind.spawn_reinforcements,
                 jump_strength: kind.jump_strength,
             },
             kind,
@@ -6184,6 +6189,7 @@ pub(crate) mod sensor_scan_tests {
             armor_toughness: 0.0,
             knockback_resistance: 0.0,
             jump_strength: 0.42,
+            spawn_reinforcements: 0.0,
             attributes: Arc::default(),
             item_stack_limits: Default::default(),
             attribute_bounds: Default::default(),

@@ -74,6 +74,11 @@ impl MobType {
     /// sanitizer before narrowing.
     pub fn take_attribute_row(&mut self, attributes: Arc<HashMap<String, f64>>, catalog: &Catalog) {
         let fields = Self::catalog_fields(&attributes, catalog);
+        // The raw row value, as the map lookup it replaces read it.
+        self.spawn_reinforcements = attributes
+            .get("minecraft:spawn_reinforcements")
+            .copied()
+            .unwrap_or(0.0);
         self.attributes = attributes;
         self.attribute_bounds = AttrBounds::of(catalog);
         self.max_health = fields.max_health;

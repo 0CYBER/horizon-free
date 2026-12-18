@@ -28,6 +28,7 @@ fn kind() -> Arc<MobType> {
         armor_toughness: 0.0,
         knockback_resistance: 0.0,
         jump_strength: 0.42,
+        spawn_reinforcements: 0.0,
         attributes: Arc::default(),
         item_stack_limits: Arc::default(),
         attribute_bounds: Default::default(),
