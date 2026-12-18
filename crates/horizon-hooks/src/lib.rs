@@ -31,6 +31,7 @@ pub mod perf;
 pub mod players;
 mod registry;
 pub mod screens;
+pub mod server_rules;
 pub mod settings;
 pub mod sound;
 pub mod title;

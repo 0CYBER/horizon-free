@@ -2900,6 +2900,8 @@ impl Game<'_> {
         let anticheat = load_anticheat();
         let anticheat_on = anticheat.enabled;
         let chat_filter = load_chat_filter();
+        // The server's rule, kept on the server side: the window's own PvP option stays the
+        // player's and is never overwritten by server.toml.
         self.set_pvp_legacy_rules(load_combat());
         self.exploits = load_exploits();
         self.read_runtime_level_cap(|key| props.raw.get(key));

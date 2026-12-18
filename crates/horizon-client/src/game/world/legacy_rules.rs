@@ -5,10 +5,19 @@ use super::Game;
 use horizon_client::legacy_combat;
 
 impl Game<'_> {
-    /// Whether the hits this game resolves follow 1.8.9: legacy rules are on and this game
-    /// is the server (its own server thread, a LAN host, a dedicated server).
+    /// Whether the hits this game resolves follow 1.8.9: the server's legacy rules are on and
+    /// this game is the server (its own server thread, a LAN host, a dedicated server). The rule
+    /// is the server's (`horizon_hooks::server_rules`), not this window's option: a client of a
+    /// server never resolves hits, it only shows them. A server latches it once per tick
+    /// (`tick_server_body`), so a rule toggled mid-attack cannot split one hit between 1.8.9's
+    /// damage and 26.3's sweep or knockback.
     pub(super) fn legacy_rules(&self) -> bool {
-        self.remote.is_none() && self.pvp_legacy_rules()
+        self.remote.is_none()
+            && if self.is_logical_server() {
+                self.legacy_combat.get()
+            } else {
+                self.pvp_legacy_rules()
+            }
     }
 
     /// `melee_damage_with_admission` under legacy rules: (damage, attack strength, critical, enchanted).

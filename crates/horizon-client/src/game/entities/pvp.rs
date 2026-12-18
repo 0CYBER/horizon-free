@@ -239,13 +239,21 @@ impl Game<'_> {
     pub(in crate::game) fn pvp_hides_attack_indicator(&self) -> bool {
         self.attack_indicator_hidden()
     }
-    /// Legacy rules: the hits a server resolves follow 1.8.9 (`legacy_rules.rs`).
+    /// The PvP & HUD option for legacy rules: what this window asks its server to play by.
     pub(in crate::game) fn pvp_legacy_rules(&self) -> bool {
         self.settings.extras.pvp.combat.rules
     }
-    /// The server's legacy rules, from server.toml or the window's options.
-    pub(in crate::game) fn set_pvp_legacy_rules(&mut self, on: bool) {
-        self.settings.extras.pvp.combat.rules = on;
+    /// The server's legacy rules (`horizon_hooks::server_rules`), the hits it resolves follow
+    /// 1.8.9 (`legacy_rules.rs`). A server reads it again at its tick's start, so the new
+    /// rule applies from the next tick: one hit keeps one rule.
+    pub(in crate::game) fn set_pvp_legacy_rules(&self, on: bool) {
+        horizon_hooks::server_rules::set_legacy_combat(on);
+        self.legacy_combat.set(on);
+    }
+    /// Sets the server's legacy rules from this window's option: only the window that hosts the
+    /// world does, so a LAN guest or a splitscreen player never changes its host's rules.
+    pub(in crate::game) fn apply_pvp_legacy_rules(&self) {
+        self.set_pvp_legacy_rules(self.pvp_legacy_rules());
     }
     /// A sound Combat feel Legacy keeps quiet.
     pub(in crate::game) fn pvp_mutes_sound(&self, name: &str) -> bool {

@@ -479,6 +479,8 @@ horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #
 horizon_client::game::saving::Game<'_>::collect_unloaded_chunk_provenance  kind=method  #24001
 horizon_client::game::saving::provenance_pot_in_chunk  kind=fn  #24001
 horizon_client::game::lan_mobs::Game<'_>::lan_hook_triggers  #24494
+horizon_client::game::integrated::Flags::legacy_rules  #15382
+horizon_client::game::integrated::Integrated::set_legacy_rules  #15382
 # The PvP HUD widgets' model moved out of horizon-client-render into horizon-pvp-hud (#15381).
 horizon_client_render::pvp_hud::Clicks  #15381
 horizon_client_render::pvp_hud::Combo  #15381
