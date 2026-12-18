@@ -107,7 +107,9 @@ struct Data<G> {
     catalog: Arc<Catalog>,
     bases: Arc<[Option<f64>]>,
     keys: Vec<Key>,
-    by_id: Vec<Option<usize>>,
+    /// Node index per attribute id (`u32::MAX` when no instance was made):
+    /// four bytes a slot, not sixteen for an `Option<usize>`, on every entity.
+    by_id: Vec<u32>,
     owner: Arc<()>,
     nodes: Vec<Node>,
     next_identity: G,
@@ -127,8 +129,12 @@ impl<G: FnMut() -> i32> Data<G> {
             ValueKind::Computed => self.catalog.attribute(id).definition.sanitize(base),
         })
     }
+    fn node_index(&self, id: AttributeId) -> Option<usize> {
+        let idx = self.by_id[id.index()];
+        (idx != u32::MAX).then_some(idx as usize)
+    }
     fn read_by_id(&self, id: AttributeId, kind: ValueKind) -> Result<f64, Error> {
-        if let Some(node_idx) = self.by_id[id.index()] {
+        if let Some(node_idx) = self.node_index(id) {
             let value = &self.nodes[node_idx].value;
             return Ok(match kind {
                 ValueKind::Computed => value.value(),
@@ -204,7 +210,8 @@ impl<G: FnMut() -> i32> Data<G> {
             handle: handle.clone(),
             value,
         });
-        self.by_id[id_index] = Some(idx);
+        debug_assert!(idx < u32::MAX as usize, "node count fits the by_id slot");
+        self.by_id[id_index] = idx as u32;
         Ok(Some(handle))
     }
     fn edit<R>(
@@ -360,7 +367,7 @@ impl<G: FnMut() -> i32> LiveAttributes<G> {
                 hash: holder_hashes[id.index()],
             })
             .collect();
-        let by_id = vec![None; bases.len()];
+        let by_id = vec![u32::MAX; bases.len()];
         Ok(Self {
             map: AttributeMap::default(),
             data: Data {
@@ -429,7 +436,7 @@ impl<G: FnMut() -> i32> LiveAttributes<G> {
     /// a dirty instance, which the caller leaves to `value_of`.
     pub fn clean_value_of(&self, name: &str) -> Option<f64> {
         let id = self.data.catalog.id(name)?;
-        match self.data.by_id[id.index()] {
+        match self.data.node_index(id) {
             Some(node_idx) => {
                 let value = &self.data.nodes[node_idx].value;
                 (!value.is_dirty()).then(|| value.cached_value())
@@ -438,13 +445,13 @@ impl<G: FnMut() -> i32> LiveAttributes<G> {
         }
     }
     fn cached_value_by_id(&self, id: AttributeId) -> Result<f64, Error> {
-        if let Some(node_idx) = self.data.by_id[id.index()] {
+        if let Some(node_idx) = self.data.node_index(id) {
             return Ok(self.data.nodes[node_idx].value.cached_value());
         }
         self.data.supplier_by_id(id, ValueKind::Computed)
     }
     fn computed_value_by_id(&self, id: AttributeId) -> Result<f64, Error> {
-        if let Some(node_idx) = self.data.by_id[id.index()] {
+        if let Some(node_idx) = self.data.node_index(id) {
             return Ok(self.data.nodes[node_idx].value.compute_value());
         }
         self.data.supplier_by_id(id, ValueKind::Computed)
