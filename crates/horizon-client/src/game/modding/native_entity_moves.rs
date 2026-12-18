@@ -883,9 +883,13 @@ impl Game<'_> {
                 });
                 // The acting guest's record is what other players' flags and the guest's own
                 // tick read, so it moves with the swapped-in body.
-                if set && let Some(conn) = self.lan_acting
-                    && let Some(host) = self.lan.as_mut() {
-                    let _ = host.hub.update_guest(conn, |guest| guest.sneaking = sneaking);
+                if set
+                    && let Some(conn) = self.lan_acting
+                    && let Some(host) = self.lan.as_mut()
+                {
+                    let _ = host
+                        .hub
+                        .update_guest(conn, |guest| guest.sneaking = sneaking);
                 }
                 set
             }

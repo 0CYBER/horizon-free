@@ -18,8 +18,8 @@ impl Hooks for MilkProbe {
     }
 }
 
-/// A bucket on a cow and on a goat is heard once each, with the species; a bowl on a mooshroom
-/// is not milking and is not heard.
+/// A bucket on a cow, a goat and a mooshroom is heard once each, with the species; a bucket on a
+/// calf and a bowl on a mooshroom are not milking and are not heard.
 #[test]
 #[ignore = "daily"]
 fn milking_with_a_bucket_is_heard_with_the_species() {
@@ -42,11 +42,14 @@ fn milking_with_a_bucket_is_heard_with_the_species() {
             crate::game::native_entity_refs::tests::bind_acting_guest(game);
             game.selected = 0;
             game.set_mode_id(0);
-            let milk = |game: &mut Game<'_>, kind: &str, item: &str| {
+            let milk = |game: &mut Game<'_>, kind: &str, item: &str, baby: bool| {
                 game.mobs.clear();
                 let kind = game.res.mob_types().get(kind).unwrap().clone();
                 game.mobs
                     .push(Mob::new(31, kind, Vec3::new(2.5, 64.0, 2.5), 0.0));
+                if baby {
+                    game.mobs[0].extra.age = -24000;
+                }
                 game.inventory[0] = Some(ItemStack::new(item, 1));
                 let target = Some(InteractTarget {
                     id: 31,
@@ -54,12 +57,15 @@ fn milking_with_a_bucket_is_heard_with_the_species() {
                 });
                 game.interact_mob(target).unwrap();
             };
-            milk(game, "minecraft:cow", "minecraft:bucket");
-            milk(game, "minecraft:goat", "minecraft:bucket");
-            milk(game, "minecraft:mooshroom", "minecraft:bowl");
+            milk(game, "minecraft:cow", "minecraft:bucket", false);
+            milk(game, "minecraft:goat", "minecraft:bucket", false);
+            milk(game, "minecraft:mooshroom", "minecraft:bucket", false);
+            milk(game, "minecraft:cow", "minecraft:bucket", true);
+            milk(game, "minecraft:mooshroom", "minecraft:bowl", false);
             let expected = [
                 (7, "Milker".to_owned(), 31, "minecraft:cow".to_owned()),
                 (7, "Milker".to_owned(), 31, "minecraft:goat".to_owned()),
+                (7, "Milker".to_owned(), 31, "minecraft:mooshroom".to_owned()),
             ];
             assert_eq!(*heard.lock().unwrap(), expected);
         });

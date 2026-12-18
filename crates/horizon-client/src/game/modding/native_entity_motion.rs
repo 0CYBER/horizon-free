@@ -921,7 +921,10 @@ mod tests {
                 })
                 .unwrap()
             );
-            assert!(guest_sneaking(game), "the record keeps the acting guest's sneak");
+            assert!(
+                guest_sneaking(game),
+                "the record keeps the acting guest's sneak"
+            );
         });
     }
 

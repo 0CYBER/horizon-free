@@ -43,9 +43,8 @@ impl Game<'_> {
     ) -> Option<horizon_client::motion::SpawnProtection> {
         let radius = radius?;
         let spawn = self.level.world_spawn?;
-        (self.dim.id() == self.level.spawn_dimension()).then_some(
-            horizon_client::motion::SpawnProtection { spawn, radius },
-        )
+        (self.dim.id() == self.level.spawn_dimension())
+            .then_some(horizon_client::motion::SpawnProtection { spawn, radius })
     }
 
     pub(in crate::game) fn spawn_protects(
@@ -702,18 +701,25 @@ impl Game<'_> {
                     } else {
                         g.inventory.get(g.selected).and_then(Option::as_ref)
                     };
-                    let item = held.map_or_else(|| "minecraft:air".to_owned(), |s| s.item.to_string());
+                    let item =
+                        held.map_or_else(|| "minecraft:air".to_owned(), |s| s.item.to_string());
                     (g.uuid, g.name.clone(), item)
                 };
-                let hand_name = if hand == Hand::Off { "offhand" } else { "mainhand" };
-                // Inside the guest's turn, as documented: listeners see the guest swapped in.
-                let _ = self.as_guest(conn, |g| {
-                    g.native_player_air_right_click(mod_api::__private::PlayerAirRightClickCall {
-                        player,
-                        name: &name,
-                        hand: hand_name,
-                        item: &item,
-                    });
+                let hand_name = if hand == Hand::Off {
+                    "offhand"
+                } else {
+                    "mainhand"
+                };
+                // Inside the guest's turn, so a listener's `acting_player()` is the guest.
+                let _ = self.as_guest_at(gi, conn, |game| {
+                    game.native_player_air_right_click(
+                        mod_api::__private::PlayerAirRightClickCall {
+                            player,
+                            name: &name,
+                            hand: hand_name,
+                            item: &item,
+                        },
+                    );
                 });
                 let _ = self.guest_use_item(conn, gi, hand, Some((p.yaw, p.pitch)));
                 // What the use slows, for the prediction's replay of the tick it came in.

@@ -287,6 +287,8 @@ impl Game<'_> {
             if game.spectator() {
                 return;
             }
+            // Journaled first, as the sibling writes are: an aborted transaction puts the hands back.
+            game.journaled_actor();
             let selected = game.selected;
             let (old_main, old_off) = (game.inventory[selected].clone(), game.offhand.clone());
             std::mem::swap(&mut game.offhand, &mut game.inventory[selected]);
@@ -320,7 +322,11 @@ mod swap_hands_call_tests {
     use horizon_client::items::ItemStack;
 
     /// Sets guest 13's selected slot and off hand, as a parked guest keeps them.
-    fn set_hands(game: &mut super::super::Game<'_>, main: Option<ItemStack>, off: Option<ItemStack>) {
+    fn set_hands(
+        game: &mut super::super::Game<'_>,
+        main: Option<ItemStack>,
+        off: Option<ItemStack>,
+    ) {
         let host = game.lan.as_mut().unwrap();
         let index = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
         host.hub.guests.update(index, |g| {
@@ -334,7 +340,9 @@ mod swap_hands_call_tests {
     fn hands(game: &super::super::Game<'_>) -> (Option<String>, Option<String>) {
         let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
         (
-            guest.inventory[guest.selected].as_ref().map(|s| s.item.to_string()),
+            guest.inventory[guest.selected]
+                .as_ref()
+                .map(|s| s.item.to_string()),
             guest.offhand.as_ref().map(|s| s.item.to_string()),
         )
     }
@@ -354,14 +362,24 @@ mod swap_hands_call_tests {
             assert!(player.swap_hands(game));
             assert_eq!(
                 hands(game),
-                (Some("minecraft:torch".into()), Some("minecraft:diamond_sword".into()))
+                (
+                    Some("minecraft:torch".into()),
+                    Some("minecraft:diamond_sword".into())
+                )
             );
             assert!(player.swap_hands(game));
             assert_eq!(
                 hands(game),
-                (Some("minecraft:diamond_sword".into()), Some("minecraft:torch".into()))
+                (
+                    Some("minecraft:diamond_sword".into()),
+                    Some("minecraft:torch".into())
+                )
             );
-            set_hands(game, Some(ItemStack::new("minecraft:diamond_sword", 1)), None);
+            set_hands(
+                game,
+                Some(ItemStack::new("minecraft:diamond_sword", 1)),
+                None,
+            );
             assert!(player.swap_hands(game));
             assert_eq!(hands(game), (None, Some("minecraft:diamond_sword".into())));
         });
@@ -403,7 +421,10 @@ mod drop_selected_tests {
             assert!(player.drop_selected(game, true));
             assert!(held(game).is_none());
             assert_eq!(game.dropped.len(), before + 2);
-            assert!(!player.drop_selected(game, true), "an empty hand throws nothing");
+            assert!(
+                !player.drop_selected(game, true),
+                "an empty hand throws nothing"
+            );
             assert_eq!(game.dropped.len(), before + 2);
         });
     }

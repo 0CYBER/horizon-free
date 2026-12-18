@@ -273,6 +273,91 @@ fn server_use_item_packet_fires_once_after_use_item_on_with_block_crosshair() {
     });
 }
 
+/// Each `player_air_right_click`: the packet's player, name, hand and held item id, and the
+/// `acting_player()` the listener runs as.
+type AirHeard = Arc<Mutex<Vec<(u128, String, String, String, Option<u128>)>>>;
+
+#[derive(Clone, Default)]
+struct AirProbe(AirHeard);
+
+#[mod_api::__subscriptions]
+impl Hooks for AirProbe {
+    fn player_air_right_click(
+        &self,
+        host: &mut dyn ServerHost,
+        event: &mut mod_api::PlayerAirRightClickEvent<'_>,
+    ) {
+        self.0.lock().unwrap().push((
+            event.player,
+            event.name.to_owned(),
+            event.hand.to_owned(),
+            event.item.to_owned(),
+            host.players().acting_player().map(|player| player.uuid()),
+        ));
+    }
+}
+
+/// A guest's `UseItem` packet is heard once, with the hand and the held item (`minecraft:air`
+/// for an empty hand), inside the guest's turn, before the item is used: a single snowball in
+/// the off hand is still named when the hook hears it, and the throw has taken it by the time
+/// the packet is done.
+#[test]
+#[ignore = "daily"]
+fn a_guests_use_item_packet_is_heard_before_the_item_is_used() {
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+    let heard = AirHeard::default();
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "air_right_click_probe",
+        Box::new(AirProbe(heard.clone())),
+    )]
+    .into();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    mod_platform::testing::with_mods(mods, || {
+        with_packet_game(|game| {
+            let use_item = |game: &mut Game<'_>, hand: i32, sequence: i32| {
+                game.lan_guest_packet(
+                    12,
+                    S::UseItem(play::UseItem {
+                        hand,
+                        sequence,
+                        yaw: 0.0,
+                        pitch: 0.0,
+                    }),
+                );
+            };
+            use_item(game, 0, 1);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.game_mode = 0;
+                g.offhand = Some(ItemStack::new("minecraft:snowball", 1));
+            });
+            use_item(game, 1, 2);
+            assert!(
+                game.lan.as_ref().unwrap().hub.guests[0].offhand.is_none(),
+                "the throw took the snowball after the hook heard it"
+            );
+            assert_eq!(
+                *heard.lock().unwrap(),
+                [
+                    (
+                        12,
+                        "interaction_guest".to_owned(),
+                        "mainhand".to_owned(),
+                        "minecraft:air".to_owned(),
+                        Some(12),
+                    ),
+                    (
+                        12,
+                        "interaction_guest".to_owned(),
+                        "offhand".to_owned(),
+                        "minecraft:snowball".to_owned(),
+                        Some(12),
+                    ),
+                ]
+            );
+        });
+    });
+}
+
 fn assert_block_item_before_fallthrough(
     item: &str,
     block: &str,

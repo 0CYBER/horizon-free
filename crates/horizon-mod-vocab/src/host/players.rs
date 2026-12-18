@@ -2468,10 +2468,11 @@ pub trait PlayersBackendMut {
     /// Side: server.
     /// Sets whether a server player or guest is sneaking (`Player#setSneaking`): the shift-key
     /// state the crouching pose and hitbox follow, as a guest's own sneak key sets it. A fake
-    /// player takes it too, which is how a bot is shown crouched. False for a stale handle, a
+    /// player takes it too, which is how a fake player is shown crouched. False for a stale handle, a
     /// client, or a player the server does not hold in place.
     #[access(WorldOnly)]
     fn player_set_sneaking(&mut self, player: PlayerRef, sneaking: bool) -> bool;
+    /// Side: server.
     /// Runs every mod's `anvil_update` listeners for `player` at `pos` with `update`'s inputs,
     /// vanilla result and starting edits, in that player's turn (`CommonHooks.onAnvilUpdate`).
     /// Returns `Some(updated)` with the listeners' edits, or `None` when a listener cancelled,
