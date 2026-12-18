@@ -1526,6 +1526,35 @@ fn mix_channel(
     }
     match (source_channels > 1, channels >= 2) {
         (false, true) => {
+            // Stereo out: fixed-size frames and a source slice bounded by `frames`, with the
+            // position kept in a local across the buffer. Same interpolation arithmetic and
+            // the same sequence of `position += step` updates as the general loop below.
+            if channels == 2
+                && out.len() == buffer_frames * 2
+                && let Some(src) = samples.get(..frames)
+            {
+                let mut pos = *position;
+                for frame in out.as_chunks_mut::<2>().0 {
+                    let mut i = pos as usize;
+                    if i + 1 >= frames {
+                        if looping && frames > 1 {
+                            pos = 0.0;
+                            i = 0;
+                        } else {
+                            *state = State::Stopped;
+                            *position = pos;
+                            return;
+                        }
+                    }
+                    let t = (pos - i as f64) as f32;
+                    let s = src[i] + (src[i + 1] - src[i]) * t;
+                    frame[0] += s * left;
+                    frame[1] += s * right;
+                    pos += step;
+                }
+                *position = pos;
+                return;
+            }
             for frame in out.chunks_mut(channels) {
                 let mut i = *position as usize;
                 if i + 1 >= frames {
@@ -1545,6 +1574,33 @@ fn mix_channel(
             }
         }
         (true, true) => {
+            if channels == 2
+                && out.len() == buffer_frames * 2
+                && let Some(src) = frames.checked_mul(2).and_then(|n| samples.get(..n))
+            {
+                let mut pos = *position;
+                for frame in out.as_chunks_mut::<2>().0 {
+                    let mut i = pos as usize;
+                    if i + 1 >= frames {
+                        if looping && frames > 1 {
+                            pos = 0.0;
+                            i = 0;
+                        } else {
+                            *state = State::Stopped;
+                            *position = pos;
+                            return;
+                        }
+                    }
+                    let t = (pos - i as f64) as f32;
+                    let l = src[i * 2] + (src[(i + 1) * 2] - src[i * 2]) * t;
+                    let r = src[i * 2 + 1] + (src[(i + 1) * 2 + 1] - src[i * 2 + 1]) * t;
+                    frame[0] += l * left;
+                    frame[1] += r * right;
+                    pos += step;
+                }
+                *position = pos;
+                return;
+            }
             for frame in out.chunks_mut(channels) {
                 let mut i = *position as usize;
                 if i + 1 >= frames {
@@ -1565,6 +1621,31 @@ fn mix_channel(
             }
         }
         (false, false) => {
+            if channels == 1
+                && let Some(src) = samples.get(..frames)
+            {
+                let mut pos = *position;
+                for frame in out.iter_mut() {
+                    let mut i = pos as usize;
+                    if i + 1 >= frames {
+                        if looping && frames > 1 {
+                            pos = 0.0;
+                            i = 0;
+                        } else {
+                            *state = State::Stopped;
+                            *position = pos;
+                            return;
+                        }
+                    }
+                    let t = (pos - i as f64) as f32;
+                    let s = src[i] + (src[i + 1] - src[i]) * t;
+                    // A mono output has no panning: the source's own gain.
+                    *frame += s * gain;
+                    pos += step;
+                }
+                *position = pos;
+                return;
+            }
             for frame in out.chunks_mut(channels) {
                 let mut i = *position as usize;
                 if i + 1 >= frames {
@@ -1584,6 +1665,31 @@ fn mix_channel(
             }
         }
         (true, false) => {
+            if channels == 1
+                && let Some(src) = frames.checked_mul(2).and_then(|n| samples.get(..n))
+            {
+                let mut pos = *position;
+                for frame in out.iter_mut() {
+                    let mut i = pos as usize;
+                    if i + 1 >= frames {
+                        if looping && frames > 1 {
+                            pos = 0.0;
+                            i = 0;
+                        } else {
+                            *state = State::Stopped;
+                            *position = pos;
+                            return;
+                        }
+                    }
+                    let t = (pos - i as f64) as f32;
+                    let l = src[i * 2] + (src[(i + 1) * 2] - src[i * 2]) * t;
+                    let r = src[i * 2 + 1] + (src[(i + 1) * 2 + 1] - src[i * 2 + 1]) * t;
+                    *frame += (l + r) * 0.5 * gain;
+                    pos += step;
+                }
+                *position = pos;
+                return;
+            }
             for frame in out.chunks_mut(channels) {
                 let mut i = *position as usize;
                 if i + 1 >= frames {

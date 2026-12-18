@@ -92,10 +92,15 @@ fn main() {
     // 3. Benchmark mix_buffer (5000 buffers of 1024 stereo frames @ 48kHz = ~106 seconds of audio mixing)
     let mut buffer = vec![0.0f32; 1024 * 2];
     let mix_iterations = 5_000;
+    let mut mix_hash = 0xcbf2_9ce4_8422_2325u64;
     let start = Instant::now();
     for _ in 0..mix_iterations {
         audio.mix_buffer(&mut buffer, 2, 48_000);
+        for &sample in &buffer {
+            mix_hash = (mix_hash ^ u64::from(sample.to_bits())).wrapping_mul(0x100_0000_01b3);
+        }
     }
+    println!("mix_hash={mix_hash:016x}");
     let mix_elapsed = start.elapsed();
     println!(
         "2. mix_buffer (128 active channels, 1024 stereo frames): {:?} for {} buffers ({:.2} µs/buffer)",
