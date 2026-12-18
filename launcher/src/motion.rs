@@ -138,6 +138,56 @@ pub fn enter(key: impl Into<ElementId>, order: usize, el: Div) -> AnyElement {
         .into_any_element()
 }
 
+/// The current transition between a button's resting and pressed looks.
+#[derive(Clone, Copy)]
+pub(crate) struct PressState {
+    down: bool,
+    from: f32,
+    pub(crate) changed: Instant,
+}
+
+impl PressState {
+    /// Ignore repeated events, including a release for a button with no press.
+    pub(crate) fn transition(
+        previous: Option<Self>,
+        down: bool,
+        now: Instant,
+        still: bool,
+    ) -> Option<Self> {
+        if previous.is_some_and(|state| state.down) == down {
+            return None;
+        }
+        Some(Self {
+            down,
+            from: previous.map_or(0., |state| state.strength_at(now, still)),
+            changed: now,
+        })
+    }
+
+    fn target(self) -> f32 {
+        if self.down {
+            1.
+        } else {
+            0.
+        }
+    }
+
+    pub(crate) fn is_animating(self, now: Instant) -> bool {
+        self.from != self.target()
+            && now.saturating_duration_since(self.changed) < tokens::QUICK.duration()
+    }
+
+    pub(crate) fn strength_at(self, now: Instant, still: bool) -> f32 {
+        let target = self.target();
+        if still || !self.is_animating(now) {
+            return target;
+        }
+        let elapsed = now.saturating_duration_since(self.changed);
+        let progress = elapsed.as_secs_f32() / tokens::QUICK.duration().as_secs_f32();
+        self.from + (target - self.from) * tokens::QUICK.ease(progress)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +200,48 @@ mod tests {
         let moving = eased_as(PAGE, false);
         assert_eq!((moving.easing)(0.), 0.);
         assert!(((moving.easing)(1.) - 1.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_release_without_a_press_does_not_start_an_animation() {
+        let now = Instant::now();
+        assert!(PressState::transition(None, false, now, false).is_none());
+        let press = PressState::transition(None, true, now, false).unwrap();
+        assert!(PressState::transition(Some(press), true, now, false).is_none());
+        let release = PressState::transition(Some(press), false, now, false).unwrap();
+        assert!(PressState::transition(Some(release), false, now, false).is_none());
+    }
+
+    #[test]
+    fn a_button_press_reverses_from_its_current_strength() {
+        let start = Instant::now();
+        let quick = tokens::QUICK.duration();
+        let press = PressState::transition(None, true, start, false).unwrap();
+        assert_eq!(press.strength_at(start, false), 0.);
+        assert_eq!(press.strength_at(start + quick, false), 1.);
+
+        let release_at = start + Duration::from_millis(20);
+        let releasing_from = press.strength_at(release_at, false);
+        assert!(releasing_from > 0. && releasing_from < 1.);
+        let release = PressState::transition(Some(press), false, release_at, false).unwrap();
+        assert_eq!(release.strength_at(release_at, false), releasing_from);
+        assert_eq!(release.strength_at(release_at + quick, false), 0.);
+
+        let re_press_at = release_at + Duration::from_millis(40);
+        let pressing_from = release.strength_at(re_press_at, false);
+        assert!(pressing_from > 0. && pressing_from < releasing_from);
+        let re_press = PressState::transition(Some(release), true, re_press_at, false).unwrap();
+        assert_eq!(re_press.strength_at(re_press_at, false), pressing_from);
+        assert_eq!(re_press.strength_at(re_press_at + quick, false), 1.);
+    }
+
+    #[test]
+    fn a_button_paints_the_endpoint_immediately_under_reduced_motion() {
+        let now = Instant::now();
+        let press = PressState::transition(None, true, now, true).unwrap();
+        assert_eq!(press.strength_at(now, true), 1.);
+        let release = PressState::transition(Some(press), false, now, true).unwrap();
+        assert_eq!(release.strength_at(now, true), 0.);
     }
 
     #[test]
