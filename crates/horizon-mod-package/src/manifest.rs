@@ -257,10 +257,15 @@ pub struct Native {
     /// Whether the mod may save and close a vanilla or startup level with `RuntimeLevels::unload_world`; default off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub level_unload: bool,
-    /// Whether the mod may start HTTP GETs with `http_get`; default off. It is only half of the permission: the
-    /// server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also name each host, and by default none does.
+    /// Whether the mod may start HTTP GETs with `http_get`; default off. On a server it is only half of the
+    /// permission: the server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also name each host, and
+    /// by default none does. On a client it reaches public hosts only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub http: bool,
+    /// Whether the mod may open WebSockets with `websocket_open` on a client; default off. Only public hosts are
+    /// reached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub websocket: bool,
     /// Lets the mod use microphone capture (`microphone_permission`, `open_microphone_capture`);
     /// default off. Declaring it grants nothing by itself: the runtime permission state still
     /// decides, and capture refuses until a platform backend lands.

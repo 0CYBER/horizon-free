@@ -1,8 +1,9 @@
 # HTTP requests
 
-`host.http_get(url, token)` fetches a URL for a server mod without making the tick wait: it returns a ticket at once,
-and `Hooks::http_response` brings the answer on a later tick. A mod that checks a ban list, posts a status or reads a
-web API uses it. Nothing is allowed by default: both the mod and the server's admin have to say yes.
+`host.http_get(url, token)` fetches a URL without making the tick wait: it returns a ticket at once, and
+`Hooks::http_response` on a server or `Hooks::client_http_response` on a client brings the answer on a later tick. A mod
+that checks a ban list, posts a status or reads a web API uses it. Nothing is allowed by default: the mod declares
+`[native] http = true`, and on a server the admin must also allow the host.
 
 ## Allowing it
 
@@ -16,8 +17,13 @@ at load.
 http = true
 ```
 
-The admin lists the hosts in `server.toml`, one table per mod id. A mod with no table, or with both `hosts` and
-`local_hosts` empty, reaches nothing; either list alone grants what it names.
+On a **client**, the declaration alone allows any public `http`/`https` host: a request to a local address, or to a
+name that resolves to a local address, fails without connecting. Redirects are not followed, the body limit is 1 MiB, the
+deadline is 10 seconds, and answers arrive at the start of a later client tick through `client_http_response` with the
+same `HttpTicket`, token and `HttpOutcome` fields. A client mod cannot reach a local service.
+
+On a **server**, the admin lists the hosts in `server.toml`, one table per mod id. A mod with no table, or with both
+`hosts` and `local_hosts` empty, reaches nothing; either list alone grants what it names.
 
 ```toml
 [mod_http.my_mod]
@@ -75,14 +81,16 @@ impl Hooks for MyMod {
 | Call | Meaning |
 | --- | --- |
 | `host.http_get(url, token) -> Result<HttpTicket, HttpRefusal>` | Starts a GET and returns at once. |
-| `Hooks::http_response(host, event)` | `event.owner`, `event.ticket`, `event.token`, `event.outcome`; only the asking mod hears it. |
+| `Hooks::http_response(host, event)` | Server-side answer; `event.owner`, `event.ticket`, `event.token`, `event.outcome`; only the asking mod hears it. |
+| `Hooks::client_http_response(host, event)` | Client-side answer with the same fields at the start of a later client tick. |
 
 **Refusals.** `NotInMod` outside a mod's hook; `NotPermitted` without `[native] http` in the native package loaded
 for the calling mod (another mod's declaration, or another file with the same id, does not count) and on a client;
 `InvalidUrl` for anything but an absolute `http` or `https` URL, or one with a user name or password; `HostNotAllowed`
 for a host and port the admin did not list; `TooMany` with `MAX_PENDING_HTTP` (8) requests of the mod still waiting, or
 with the server's 32 requests in flight across all mods. A request keeps its place, and counts toward the mod's 8,
-until its threads end, so one mod cannot hold more than 8 of the 32. A refused call sends nothing.
+until its threads end, so one mod cannot hold more than 8 of the 32. A refused call sends nothing. A client mod's
+request needs `[native] http = true` and reaches public addresses only.
 
 **Timing.** The request runs on a thread of its own. Finished requests are answered at the start of a server tick, right
 after `server_tick`'s start phase and after the due tasks, in the order they finished. An answer is never handed over in

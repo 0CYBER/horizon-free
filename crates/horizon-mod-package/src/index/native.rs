@@ -181,6 +181,7 @@ pub fn changes_game(
             level_reset: _,
             level_unload: _,
             http: _,
+            websocket: _,
             microphone: _,
         } = native;
         for (empty, table) in [

@@ -195,6 +195,42 @@ impl Allowed {
     }
 }
 
+/// A client mod's HTTP URL: any public `http`/`https` host, no local address.
+pub fn allow_public(url: &str) -> Result<Allowed, UrlRefusal> {
+    allow_public_scheme(url, &["http", "https"])
+}
+
+/// A client mod's WebSocket URL: any public `ws`/`wss` host, no local address.
+pub fn allow_public_websocket(url: &str) -> Result<Allowed, UrlRefusal> {
+    allow_public_scheme(url, &["ws", "wss"])
+}
+
+fn allow_public_scheme(url: &str, schemes: &[&str]) -> Result<Allowed, UrlRefusal> {
+    let url = url::Url::parse(url).map_err(|_| UrlRefusal::Invalid)?;
+    if !schemes.contains(&url.scheme()) || !url.username().is_empty() || url.password().is_some() {
+        return Err(UrlRefusal::Invalid);
+    }
+    let host = match url.host().ok_or(UrlRefusal::Invalid)? {
+        url::Host::Domain(name) => Target::Name(name.to_ascii_lowercase()),
+        url::Host::Ipv4(ip) => Target::Address(ip.into()),
+        url::Host::Ipv6(ip) => Target::Address(ip.into()),
+    };
+    let port = url
+        .port()
+        .or_else(|| match url.scheme() {
+            "http" | "ws" => Some(80),
+            "https" | "wss" => Some(443),
+            _ => None,
+        })
+        .ok_or(UrlRefusal::Invalid)?;
+    Ok(Allowed {
+        url: url.into(),
+        host,
+        port,
+        local: false,
+    })
+}
+
 impl ModHttpRule {
     /// The URL and where it may connect when it is an `http` or `https` URL to a listed host. Only the mod's own
     /// `hosts` and `local_hosts` count; a URL with a user name or password, another scheme or no host is `Invalid`.
@@ -559,6 +595,33 @@ mod tests {
         r.timeout_seconds = u32::MAX;
         assert_eq!(r.max_body_bytes(), 8 << 20);
         assert_eq!(r.timeout().as_secs(), 30);
+    }
+
+    #[test]
+    fn client_urls_reach_public_hosts_only_by_scheme() {
+        assert!(allow_public("https://example.com/path").is_ok());
+        assert!(allow_public("http://example.com").is_ok());
+        assert!(allow_public_websocket("wss://example.com/socket").is_ok());
+        assert!(allow_public_websocket("ws://example.com/socket").is_ok());
+        assert_eq!(allow_public("wss://example.com/"), Err(UrlRefusal::Invalid));
+        assert_eq!(
+            allow_public_websocket("https://example.com/"),
+            Err(UrlRefusal::Invalid)
+        );
+        assert_eq!(allow_public("ftp://example.com/"), Err(UrlRefusal::Invalid));
+        assert_eq!(
+            allow_public("https://user:pw@example.com/"),
+            Err(UrlRefusal::Invalid)
+        );
+        assert_eq!(
+            allow_public("https://[::1]/"),
+            Ok(Allowed {
+                url: "https://[::1]/".into(),
+                host: Target::Address("::1".parse().unwrap()),
+                port: 443,
+                local: false,
+            })
+        );
     }
 
     #[test]

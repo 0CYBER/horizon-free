@@ -14,6 +14,7 @@ pub(in crate::game) use fire::{
 };
 use mod_api::{
     BlockEntityDataSource, BlockEntityRef, BlockSoundCause, BlockSoundType, ClockAdjustment,
+    WebSocketEvent, WebSocketTicket,
 };
 
 use super::native_data_maps::DataMapType;

@@ -105,14 +105,18 @@ level_unload = true
 
 Without it, `unload_world` is refused with `NotPermitted`, whatever other mods declare.
 
-Set `http` in the `[native]` section (default off) to let the mod fetch URLs with `host.http_get`. It is half of the
-permission: the server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also list each host, and by default none
-does. See [HTTP requests](../how-to/world/http-requests.md).
+Set `http` in the `[native]` section (default off) to let the mod fetch URLs with `host.http_get`. On a server it is
+half of the permission: the server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also list each host, and
+by default none does. On a client it reaches public hosts only. See
+[HTTP requests](../how-to/world/http-requests.md) and [WebSockets](../how-to/world/websockets.md).
 
 ```toml
 [native]
 http = true
+websocket = true
 ```
+
+`websocket` (default off) allows `host.websocket_open` on a client; it reaches public `ws`/`wss` hosts only.
 
 A wasm mod adds `[wasm]` instead, written by `cargo horizon-mod build --wasm`
 ([Building to `mod.wasm`](../how-to/wasm-mods.md)):
