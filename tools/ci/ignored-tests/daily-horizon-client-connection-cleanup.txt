@@ -1,0 +1,2 @@
+# Connection cleanup tests need prepared resources.
+horizon-client game::remote::connection::tests::leaving_server_clears_changed_pending_and_respects_split_guest_guard lib daily resources

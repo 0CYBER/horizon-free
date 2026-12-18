@@ -404,6 +404,32 @@ pub fn set_block_states(states: usize) {
     *shared = None;
 }
 
+/// Clears the shared uniform section table so closed worlds do not pin sections at the
+/// title screen, and advances [`SHARED_GENERATION`] so in-flight decodes cannot re-insert
+/// stale entries (#19332).
+pub fn clear_shared_uniform() {
+    let mut shared = SHARED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    SHARED_GENERATION.fetch_add(1, Ordering::AcqRel);
+    *shared = None;
+}
+
+/// Drops uniform sections only referenced by the shared table (`strong_count == 1`) and
+/// shrinks the table when its capacity is far above its live count (#19332).
+pub fn prune_shared_uniform() {
+    let mut shared = SHARED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(map) = shared.as_mut() else {
+        return;
+    };
+    map.retain(|_, section| Arc::strong_count(section) > 1);
+    if map.capacity() > map.len().saturating_mul(2).max(64) {
+        map.shrink_to_fit();
+    }
+}
+
 /// One allocation per kind of uniform section (a single block, a single
 /// biome, one light value and the block palette's global bit width), shared
 /// by every column that has it. A tall column is mostly such sections: air
@@ -2216,8 +2242,14 @@ mod tests {
         assert_eq!(chunk.biome(0, 5000, 0), 9);
     }
 
+    #[cfg(test)]
+    static SHARED_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn shared_uniform_sections_reject_stale_palette_width_and_generation() {
+        let _guard = SHARED_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let layout = ColumnLayout::new(0, 32).unwrap();
         let current_bits = block_state_bits();
         let stale_bits = current_bits + 1;
@@ -2302,5 +2334,75 @@ mod tests {
             &fresh_chunk_a.sections[0],
             &fresh_chunk_b.sections[0]
         ));
+    }
+
+    #[test]
+    fn prune_and_clear_shared_uniform_manage_entries_and_generation() {
+        let _guard = SHARED_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_shared_uniform();
+        let current_bits = block_state_bits();
+        let live_key = (0x7FFF_3001, 2, 0xF0, current_bits);
+        let live_section = Section {
+            blocks: PalettedContainer::new(block_strategy(), live_key.0),
+            biomes: PalettedContainer::new(BIOME_STRATEGY, live_key.1),
+            light: Light::Uniform(live_key.2),
+        };
+        let mut live_holder = [Arc::new(live_section)];
+        share_uniform(&mut live_holder);
+
+        // Insert many short-lived uniform sections so capacity grows well above 64, then drop them.
+        for offset in 0..200u32 {
+            let dead_block = 0x7FFF_4000 + offset;
+            let dead_section = Section {
+                blocks: PalettedContainer::new(block_strategy(), dead_block),
+                biomes: PalettedContainer::new(BIOME_STRATEGY, 1),
+                light: Light::Uniform(0xF0),
+            };
+            let mut single = [Arc::new(dead_section)];
+            share_uniform(&mut single);
+        }
+        let capacity_before = SHARED
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .expect("SHARED populated")
+            .capacity();
+        assert!(capacity_before >= 201);
+
+        prune_shared_uniform();
+        {
+            let guard = SHARED
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let map = guard.as_ref().expect("SHARED remains initialized");
+            assert!(map.contains_key(&live_key));
+            assert!(Arc::ptr_eq(&map[&live_key], &live_holder[0]));
+            for offset in 0..200u32 {
+                assert!(
+                    !map.contains_key(&(0x7FFF_4000 + offset, 1, 0xF0, current_bits)),
+                    "dead uniform section {offset} should have been pruned"
+                );
+            }
+            assert!(
+                map.capacity() < capacity_before,
+                "expected shrink: {} -> {}",
+                capacity_before,
+                map.capacity()
+            );
+        }
+
+        let gen_before = shared_generation();
+        clear_shared_uniform();
+        assert!(shared_generation() > gen_before);
+        let cleared = SHARED
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            cleared
+                .as_ref()
+                .is_none_or(|map| !map.contains_key(&live_key))
+        );
     }
 }

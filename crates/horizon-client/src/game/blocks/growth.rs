@@ -206,6 +206,19 @@ pub(super) fn install_live_features(
     }
 }
 
+fn clear_last_built() {
+    *LAST_BUILT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
+/// Drop the cached feature registry on world close so its `Arc<LiveFeatures>`
+/// (and the `Arc<GeneratorData>` it holds) is not pinned on the title screen (#19332).
+pub(in crate::game) fn forget_live_features(res: &super::Resources) {
+    clear_last_built();
+    res.behaviours().clear_live_features();
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Arc, Game, build_live_features, install_live_features};
@@ -437,6 +450,120 @@ mod tests {
             ));
             open(game, &WorldgenOverrides::default());
             assert!(!has_tree(game));
+            let weak = Arc::downgrade(&game.res.behaviours().live_features().unwrap());
+            super::forget_live_features(&game.res);
+            assert!(game.res.behaviours().live_features().is_none());
+            assert!(
+                super::LAST_BUILT
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .is_none()
+            );
+            assert!(weak.upgrade().is_none());
         });
+    }
+
+    #[test]
+    fn forget_live_features_clears_last_built() {
+        let dir = tempfile::tempdir().unwrap();
+        let worldgen = dir.path().join("worldgen");
+        std::fs::create_dir_all(&worldgen).unwrap();
+        let blocks = [
+            ("minecraft:air", true),
+            ("minecraft:cave_air", true),
+            ("minecraft:void_air", true),
+            ("minecraft:grass_block", false),
+            ("minecraft:mycelium", false),
+            ("minecraft:dirt", false),
+            ("minecraft:stone", false),
+            ("minecraft:cobblestone", false),
+            ("minecraft:end_stone", false),
+            ("minecraft:obsidian", false),
+        ];
+        let states: Vec<_> = blocks
+            .iter()
+            .map(|&(name, air)| serde_json::json!([name, air, false, null, name]))
+            .collect();
+        let defaults: std::collections::BTreeMap<_, _> = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, _))| (name, i))
+            .collect();
+        let facts = serde_json::to_vec(&serde_json::json!({
+            "states": states,
+            "defaults": defaults,
+        }))
+        .unwrap();
+        let (registry, flags) =
+            horizon_world::registry::BlockRegistry::from_facts_json_bytes(&facts).unwrap();
+        let registry: &'static horizon_world::registry::BlockRegistry =
+            Box::leak(Box::new(registry));
+        std::fs::write(
+            worldgen.join("block_flags.json"),
+            serde_json::to_string(&flags).unwrap(),
+        )
+        .unwrap();
+        let empty_tag = r#"{"values":[]}"#;
+        let block_tags = serde_json::json!({
+            "minecraft:blocks_motion_in_heightmap": empty_tag,
+            "minecraft:blocks_motion_in_heightmap_no_leaves": empty_tag,
+            "minecraft:uncarvable": empty_tag,
+        });
+        std::fs::write(
+            worldgen.join("block_tags.json"),
+            serde_json::to_string(&block_tags).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            worldgen.join("biomes.json"),
+            r#"{"minecraft:plains":"{\"temperature\":0.8,\"downfall\":0.4,\"has_precipitation\":true,\"carvers\":[]}"}"#,
+        )
+        .unwrap();
+        for bundle in [
+            "biome_tags",
+            "conditions",
+            "carvers",
+            "noises",
+            "densities",
+            "rules",
+            "settings",
+            "world_presets",
+            "features",
+            "placed_features",
+        ] {
+            std::fs::write(worldgen.join(format!("{bundle}.json")), "{}").unwrap();
+        }
+        let data = horizon_world::worldgen::generator::GeneratorData::load(&worldgen, registry)
+            .expect("minimal worldgen data");
+        let features = Arc::new(
+            super::LiveFeatures::new(&data)
+                .expect("live features")
+                .expect("feature bundle"),
+        );
+        let weak = Arc::downgrade(&features);
+        {
+            let mut last = super::LAST_BUILT
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *last = Some((
+                dir.path().to_path_buf(),
+                horizon_world::worldgen::overrides::WorldgenOverrides::default(),
+                features,
+            ));
+        }
+        assert!(weak.upgrade().is_some());
+
+        super::clear_last_built();
+
+        assert!(
+            super::LAST_BUILT
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+        );
+        assert!(
+            weak.upgrade().is_none(),
+            "Arc<LiveFeatures> strong_count must drop to 0"
+        );
     }
 }

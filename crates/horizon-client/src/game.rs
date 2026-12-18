@@ -6583,10 +6583,16 @@ impl Game<'_> {
         self.applied_far_distance = 0;
         // Dropped before forgetting the cache, or the bundle outlives the world.
         self.end.set_locator(None);
-        horizon_client::vanillagen::forget_shared_data();
-        horizon_client::structure_blocks::forget_loot_data();
-        world_loading::world_data_released();
-        horizon_client::light::release_scratch();
+        if !self.options.split_guest {
+            growth::forget_live_features(&self.res);
+            horizon_client::vanillagen::forget_shared_data();
+            horizon_client::structure_blocks::forget_loot_data();
+            world_loading::world_data_released();
+            horizon_client::light::release_scratch();
+            if self.integrated.is_none() && self.remote.is_none() && self.world.chunks.is_empty() {
+                horizon_client::chunk::clear_shared_uniform();
+            }
+        }
         horizon_threads::release_everywhere();
     }
     fn finish_close_world(&mut self) -> Result<()> {
