@@ -183,8 +183,11 @@ impl Game<'_> {
         };
         let outcome = accepted.map_or("control", |hit| if hit { "accepted" } else { "unchanged" });
         let player = self.player.take().ok_or("special attack player missing")?;
+        let durability = self.inventory[self.selected]
+            .as_ref()
+            .map_or(-1, |s| s.damage as i64);
         Ok(vec![format!(
-            "special {outcome} {:08x} {:016x} {:016x} {} {} {memory}",
+            "special {outcome} {:08x} {:016x} {:016x} {} {} {memory} {durability}",
             player.health.food.exhaustion.to_bits(),
             player.velocity.x.to_bits(),
             player.velocity.z.to_bits(),

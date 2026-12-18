@@ -511,9 +511,11 @@ impl Game<'_> {
     /// the weapon in the acting hand.
     pub(super) fn weapon_wear(&mut self, stack: &ItemStack) {
         let items = self.res.items();
+        // `ItemStack.getMaxDamage`: the stack's own `minecraft:max_damage`
+        // component when it carries one, else the prototype's.
         let weapon = items
             .weapon_damage(stack)
-            .map(|damage| (damage, items.get(&stack.item).map_or(0, |i| i.max_damage)));
+            .map(|damage| (damage, items.stack_max_damage(stack)));
         if let Some((per_attack, max)) = weapon
             && max > 0
             && !self.creative

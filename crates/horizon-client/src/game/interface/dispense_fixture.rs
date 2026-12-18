@@ -371,6 +371,12 @@ impl Game<'_> {
             used = self.fixture_shield_hit(op)?;
         } else if let Some(op) = case.get("special_attack") {
             used = self.fixture_special_attack(op)?;
+        } else if let Some(op) = case.get("spear_stab") {
+            used = self.fixture_spear_stab(op)?;
+        } else if case.get("reach").is_some() {
+            // The guest reach probe runs on the lan side (guest.rs's
+            // fixture test); the game has nothing to do for these cases.
+            used = Vec::new();
         } else if let Some(op) = case.get("wind_burst") {
             let center = [
                 op["center"][0].as_f64().ok_or("wind center x")?,

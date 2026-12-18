@@ -562,6 +562,14 @@
   {
     "package": "horizon-client-lib",
     "target": "lib",
+    "test": "lan::guest::tests::reach_cases_without_world_startup",
+    "path": "crates/horizon-client/src/lan/guest.rs",
+    "reason": "needs prepared resources and HORIZON_REACH_CASES=INPUT,OUTPUT",
+    "rationale": "Existing separately supplied input HORIZON_REACH_CASES in tools/ci/ignored-tests/harness-inputs.txt; tools/test_special_attack_parity.py supplies its independent vanilla oracle and drives it separately, not as a prepared-resource daily test. needs prepared resources and HORIZON_REACH_CASES=INPUT,OUTPUT"
+  },
+  {
+    "package": "horizon-client-lib",
+    "target": "lib",
     "test": "mobs::dragon_contacts::parity::contact_transcript",
     "path": "crates/horizon-client/src/mobs/dragon_contacts.rs",
     "reason": "writes the vanilla parity transcript",

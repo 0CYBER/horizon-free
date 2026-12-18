@@ -342,7 +342,9 @@ impl Game<'_> {
                         true,
                     );
                 }
-                self.stop_sprint_after_extra_knockback();
+                // causeExtraKnockback cuts the attacker's horizontal speed
+                // to 0.6 and stops its sprint.
+                self.special_attack_slowdown(knockback);
             }
             let mob = &self.mobs[index];
             let actual = old_health - mob.health; // Player.damageStatsAndHearts

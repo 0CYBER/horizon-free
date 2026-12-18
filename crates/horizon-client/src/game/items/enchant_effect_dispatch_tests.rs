@@ -267,7 +267,14 @@ fn a_queued_stab_keeps_the_spear_after_a_hand_swap() {
                 g.stab_players = targets;
                 g.attack_ticks = 40;
                 *g.held_mut() = Some(enchanted_weapon("minecraft:iron_spear"));
-                let stab = g.queue_player_stab(0, 4.0, true, false, false).unwrap();
+                let stab = g.queue_player_stab(
+                    0,
+                    4.0,
+                    true,
+                    false,
+                    false,
+                    horizon_client::first_person::Hand::Main,
+                ).unwrap();
                 let kinetic = horizon_client::spear::Kinetic::of("minecraft:iron_spear").unwrap();
                 g.keep_player_stabs(kinetic, false, true, vec![stab]);
                 *g.held_mut() = Some(ItemStack::new("minecraft:stick", 1));
