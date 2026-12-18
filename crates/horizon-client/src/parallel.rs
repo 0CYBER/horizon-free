@@ -348,12 +348,16 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
                 .thread_name(|i| format!("tick-helper-{i}"))
                 .start_handler(|_| {
                     horizon_threads::behind_server();
+                    horizon_threads::release_if_asked();
                 })
                 .build()
                 .inspect_err(|e| log::warn!("Horizon: the tick's helper threads didn't start: {e}"))
                 .ok()
         })
         .as_ref();
+    if pool.is_some() && made {
+        horizon_threads::register_release_helper(release_helpers);
+    }
     // A change `follow_frames` made while the pool was being made found no pool to tell.
     if let Some(pool) = pool.filter(|_| made)
         && *RAISE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -367,6 +371,18 @@ fn try_pool() -> Option<&'static rayon::ThreadPool> {
 /// always did; a frame keeps to the render thread instead ([`frame_pool`]).
 fn pool() -> &'static rayon::ThreadPool {
     try_pool().expect("the tick's helper threads start")
+}
+
+/// Broadcasts [`horizon_threads::release_if_asked`] to every parked `tick-helper-*` worker
+/// when [`horizon_threads::release_everywhere`] runs from outside the pool (#19332).
+fn release_helpers() {
+    if let Some(Some(pool)) = POOL.get()
+        && pool.current_thread_index().is_none()
+    {
+        pool.spawn_broadcast(|_| {
+            horizon_threads::release_if_asked();
+        });
+    }
 }
 
 /// How many tick phases have parts in the pool now, queued or running. A frame shares the
@@ -1028,5 +1044,28 @@ mod tests {
         let limit =
             horizon_threads::sizing::for_pool(horizon_threads::sizing::Pool::TickHelper) + 1;
         assert!(seen.lock().unwrap().len() <= limit);
+    }
+
+    #[test]
+    fn release_helpers_answers_asks_on_all_workers_without_deadlock() {
+        use std::time::{Duration, Instant};
+        let pool = pool();
+        let expected = pool.current_num_threads();
+        // Calling from inside a worker thread is a guarded no-op and never deadlocks.
+        pool.install(release_helpers);
+
+        horizon_threads::release_everywhere();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let (total, answered) = horizon_threads::release_answered_count("tick-helper-");
+            if total == expected && answered == expected {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "tick-helper-* workers did not all answer release_everywhere: {answered}/{total} (expected {expected})"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }

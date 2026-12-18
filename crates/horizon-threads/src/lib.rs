@@ -874,6 +874,21 @@ static RELEASED_BY: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 
 static RELEASE_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+static RELEASE_HELPERS: std::sync::Mutex<Vec<fn()>> = std::sync::Mutex::new(Vec::new());
+
+/// Register a callback to run at the end of [`release_everywhere`] (for thread pools whose
+/// workers stay parked without a poll timeout, such as rayon's `tick-helper-*`).
+/// Duplicate function pointers are ignored.
+pub fn register_release_helper(helper: fn()) {
+    let mut helpers = RELEASE_HELPERS.lock().unwrap_or_else(|e| e.into_inner());
+    if !helpers
+        .iter()
+        .any(|&existing| std::ptr::fn_addr_eq(existing, helper))
+    {
+        helpers.push(helper);
+    }
+}
+
 /// How often a pool thread with nothing to do looks at [`release_asked`].
 pub const RELEASE_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -886,6 +901,13 @@ pub const RELEASE_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 pub fn release_everywhere() {
     RELEASE_ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     release_free_memory();
+    let helpers = RELEASE_HELPERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for helper in helpers {
+        helper();
+    }
 }
 
 /// [`RELEASE_ASKED`] for a pool thread to start from: a release asked before
@@ -1040,6 +1062,24 @@ pub fn release_summary() -> String {
         commit as f64 / MB,
         peak as f64 / MB,
     )
+}
+
+/// Returns `(watchers, answered_latest)` for registered watchers whose thread name starts with
+/// `name_prefix`.
+pub fn release_answered_count(name_prefix: &str) -> (usize, usize) {
+    let ask = release_seen();
+    let answers = ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut total = 0;
+    let mut answered = 0;
+    for entry in answers.iter() {
+        if entry.name.starts_with(name_prefix) {
+            total += 1;
+            if entry.answered == ask {
+                answered += 1;
+            }
+        }
+    }
+    (total, answered)
 }
 
 /// Give back to the OS the memory the allocator holds free, after something
@@ -1239,6 +1279,23 @@ mod tests {
             !summary.contains("test-exited-watcher"),
             "an exited thread is forgotten and not reported as silent: {summary}"
         );
+    }
+
+    #[test]
+    fn register_release_helper_deduplicates_and_runs_on_release_everywhere() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn test_helper() {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+        }
+
+        let before = CALLS.load(Ordering::SeqCst);
+        super::register_release_helper(test_helper);
+        super::register_release_helper(test_helper);
+        super::release_everywhere();
+        assert_eq!(CALLS.load(Ordering::SeqCst) - before, 1);
+        super::release_everywhere();
+        assert_eq!(CALLS.load(Ordering::SeqCst) - before, 2);
     }
 
     /// Without `HORIZON_WORKER_THREADS`, the count is the machine's.
