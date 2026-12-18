@@ -157,6 +157,10 @@ pub(in crate::gfx) fn mesh_frame_allowed(inputs: &MeshGateInputs) -> bool {
         || inputs.external_caps.is_some_and(|caps| {
             (!caps.material || caps.mesh_terrain) && !caps.displacement && !caps.looks
         });
+    // A `shaders/` pack's shadow pass draws the flat lists and needs flat-frame programs, but
+    // one of Horizon's own packs with `[shadow]` draws the CPU section lists, which mesh frames
+    // still build (`NativeShadow::draw_shadow`).
+    let shadow_ok = !inputs.has_shadow_view || inputs.external_caps.is_some_and(|caps| caps.shadow);
     inputs.has_mesh_terrain
         && !inputs.mesh_oom_backing_off
         && inputs.has_flat
@@ -171,7 +175,7 @@ pub(in crate::gfx) fn mesh_frame_allowed(inputs: &MeshGateInputs) -> bool {
         && external_ok
         // Non-flat water mirror draws `self.draws[..solid_draws]`, which mesh frames leave empty.
         && !inputs.has_mirror_plane
-        && !inputs.has_shadow_view
+        && shadow_ok
         // Far-terrain LOD draws on mesh frames use vanilla `solid_opaque`/`solid_cutout`
         // (single color target, no pack `surface` MRT), so keep `has_lods` gating off
         // `mesh_frame` when a v0.2 `[material]` pack is active while allowing LODs on
@@ -2539,6 +2543,36 @@ mod tests {
             "v0.2 [material] pack with mesh_terrain=true must be allowed on mesh path"
         );
 
+        // v0.2 [shadow] pack: its shadow pass draws the CPU shadow list, not flat frames.
+        let native_shadow_pack = MeshGateInputs {
+            has_external: true,
+            external_caps: Some(Capabilities {
+                shadow: true,
+                ..Default::default()
+            }),
+            has_shadow_view: true,
+            ..base
+        };
+        assert!(
+            mesh_frame_allowed(&native_shadow_pack),
+            "v0.2 [shadow] pack must be allowed on mesh path"
+        );
+        let material_shadow_pack = MeshGateInputs {
+            has_external: true,
+            external_caps: Some(Capabilities {
+                shadow: true,
+                material: true,
+                mesh_terrain: true,
+                ..Default::default()
+            }),
+            has_shadow_view: true,
+            ..base
+        };
+        assert!(
+            mesh_frame_allowed(&material_shadow_pack),
+            "v0.2 [material]+[shadow] pack with mesh_terrain=true must be allowed on mesh path"
+        );
+
         let blocked_cases: &[(&str, fn(&mut MeshGateInputs))] = &[
             ("no mesh_terrain", |g| g.has_mesh_terrain = false),
             ("oom backoff", |g| g.mesh_oom_backing_off = true),
@@ -2623,7 +2657,7 @@ mod tests {
                 });
                 g.has_mirror_plane = true;
             }),
-            ("shadow_view", |g| g.has_shadow_view = true),
+            ("shaders/ pack shadow_view", |g| g.has_shadow_view = true),
             ("v0.2 material pack with lods present", |g| {
                 g.has_external = true;
                 g.external_caps = Some(Capabilities {
