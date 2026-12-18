@@ -474,6 +474,14 @@
   {
     "package": "horizon-client",
     "target": "lib",
+    "test": "game::server_travel::tests::end_portal_vehicle_credits_gate_matches_vanilla_can_teleport",
+    "path": "crates/horizon-client/src/game/world/server_travel.rs",
+    "reason": "needs explicit HORIZON_TEST_RESOURCES and HORIZON_CAN_TELEPORT_REFERENCE",
+    "rationale": "Existing separately supplied input HORIZON_CAN_TELEPORT_REFERENCE in tools/ci/ignored-tests/harness-inputs.txt; its dedicated workflow/harness must supply this input, which ordinary prepared resources do not contain. needs explicit HORIZON_TEST_RESOURCES and HORIZON_CAN_TELEPORT_REFERENCE"
+  },
+  {
+    "package": "horizon-client",
+    "target": "lib",
     "test": "game::stats::stat_award_tests::wasm_real_break_and_jump_rewrite_awards",
     "path": "crates/horizon-client/src/game/interface/tests/stat_award_tests.rs",
     "reason": "needs HORIZON_TEST_RESOURCES, HORIZON_WASM_FIXTURE and HORIZON_WASM_STD; build with horizon-mod-wasm/listener-fixture",

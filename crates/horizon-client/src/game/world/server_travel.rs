@@ -1055,13 +1055,18 @@ impl Game<'_> {
                 })
                 .map(|g| g.conn)
                 .collect();
-            // Entity.canTeleport: out of the End, every rider has seen the
-            // credits.
-            if plan.end
-                && self.dim == Dim::End
-                && riders
+            // Entity.canTeleport: out of the End into the Overworld, a
+            // direct ServerPlayer passenger who has not seen the credits
+            // blocks the whole vehicle (`getPassengers`, not the indirect
+            // riders who travel with it anyway).
+            if self.dim == Dim::End
+                && plan.dim == Dim::Overworld
+                && host
+                    .hub
+                    .guests
                     .iter()
-                    .any(|c| !host.hub.guest(*c).is_some_and(|g| g.seen_credits))
+                    .filter(|g| g.vehicle == Some(vehicle))
+                    .any(|g| !g.seen_credits)
             {
                 continue;
             }
@@ -2794,6 +2799,135 @@ mod tests {
             assert_eq!(game.mob_object(held).unwrap().extra.mount, Some(root));
             assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].vehicle, Some(held));
         });
+    }
+
+    /// One `Entity.canTeleport` vehicle case through a real End portal: a
+    /// pig carrying a cow, the guest rider on the pig (`direct`) or on the
+    /// cow, out of the End to the shared spawn's level (`spawn_dimension`,
+    /// the Overworld when unset). Returns whether a trip started, and its
+    /// dimension.
+    fn end_portal_vehicle_case(
+        direct: bool,
+        seen: bool,
+        spawn_dimension: Option<&str>,
+    ) -> (bool, Option<Dim>) {
+        let mut outcome = None;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            super::super::native_player_death::tests::add_guest(game);
+            game.enter_level(Dim::End).unwrap();
+            if let Some(spawn_dimension) = spawn_dimension {
+                game.level.world_spawn_dimension = Some(spawn_dimension.to_owned());
+            }
+            let tag = horizon_core::nbt::parse_snbt(
+                r#"{
+                    id:"minecraft:pig",UUID:[I;731,0,0,1],Pos:[1.0d,80.0d,2.0d],NoAI:1b,
+                    Passengers:[{id:"minecraft:cow",UUID:[I;731,0,0,1],Pos:[1.0d,81.0d,2.0d],NoAI:1b}]
+                }"#,
+            )
+            .unwrap()
+            .0;
+            let root = game.load_mob(tag, None).unwrap();
+            let held = game.mob_passenger_ids(root)[0];
+            let mount = if direct { root } else { held };
+            game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+                guest.vehicle = Some(mount);
+                guest.seen_credits = seen;
+            });
+            super::super::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+                game,
+                horizon_core::position::ChunkPos::new(0, 0),
+            );
+            assert!(
+                game.set_state_named([1, 80, 2], "minecraft:end_portal", &[])
+                    .unwrap()
+            );
+            game.tickets.add_portal((0, 0));
+            game.update_chunk_tickets();
+            assert!(game.entity_ticking_area()(1, 2));
+            // Supply the block's real inside notification, then exercise
+            // the entity portal processor and the carrier path.
+            let delay = horizon_client::nether_portal::ENTITY_DELAY;
+            game.portals
+                .entities
+                .entry(root)
+                .or_default()
+                .set_inside(BlockPos::new(1, 80, 2), delay);
+            game.handle_entity_portals();
+            assert!(game.mob_object(root).is_some());
+            game.carry_riders_through_portals();
+            outcome = Some((
+                !game.server_trips.is_empty(),
+                game.server_trips.first().map(|trip| trip.dim),
+            ));
+        });
+        outcome.unwrap()
+    }
+
+    /// `Entity.canTeleport` for a vehicle through an End portal: out of the
+    /// End into the Overworld, only a direct player passenger who has not
+    /// seen the credits holds the vehicle; a rider on a passenger mob
+    /// travels with it, a direct rider who has seen them does too, and so
+    /// does a direct unseen rider when the exit is not the Overworld.
+    #[test]
+    #[ignore = "daily"]
+    fn an_end_portal_vehicle_credits_gate_only_blocks_direct_unseen_riders() {
+        // (rides the vehicle directly, has seen the credits, the shared
+        // spawn's dimension, travels, and the trip's dimension)
+        for (direct, seen, spawn_dimension, travels, dim) in [
+            (true, false, None, false, None),
+            (true, true, None, true, Some(Dim::Overworld)),
+            (false, false, None, true, Some(Dim::Overworld)),
+            (
+                true,
+                false,
+                Some("minecraft:the_nether"),
+                true,
+                Some(Dim::Nether),
+            ),
+        ] {
+            assert_eq!(
+                end_portal_vehicle_case(direct, seen, spawn_dimension),
+                (travels, dim),
+                "direct={direct} seen={seen} spawn={spawn_dimension:?}"
+            );
+        }
+    }
+
+    /// The same cases against the pinned vanilla `Entity.canTeleport`
+    /// (`tools/test_can_teleport_parity.py`): Horizon travels exactly where
+    /// vanilla's `canTeleport` returns true.
+    #[test]
+    #[ignore = "needs explicit HORIZON_TEST_RESOURCES and HORIZON_CAN_TELEPORT_REFERENCE"]
+    fn end_portal_vehicle_credits_gate_matches_vanilla_can_teleport() {
+        let reference: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var_os("HORIZON_CAN_TELEPORT_REFERENCE").unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let mut report = serde_json::Map::new();
+        for (name, direct, seen, spawn_dimension) in [
+            ("direct_unseen_overworld", true, false, None),
+            ("direct_seen_overworld", true, true, None),
+            ("indirect_unseen_overworld", false, false, None),
+            (
+                "direct_unseen_nether",
+                true,
+                false,
+                Some("minecraft:the_nether"),
+            ),
+        ] {
+            let (travels, _) = end_portal_vehicle_case(direct, seen, spawn_dimension);
+            assert_eq!(travels, reference[name].as_bool().unwrap(), "{name}");
+            report.insert(name.to_owned(), travels.into());
+        }
+        if let Some(path) = std::env::var_os("HORIZON_CAN_TELEPORT_REPORT") {
+            std::fs::write(
+                path,
+                serde_json::to_vec_pretty(&serde_json::Value::Object(report)).unwrap(),
+            )
+            .unwrap();
+        }
     }
 
     /// A minecart a player rides through a portal rolls on at the motion it
