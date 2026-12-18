@@ -188,10 +188,12 @@ impl FlatSettings {
             return None;
         }
         // `Identifier.tryParse`, then the biome registry; plains otherwise.
+        // An empty registry (it failed to load) contains no biome, so the
+        // biome is plains, as vanilla's empty registry get finds nothing.
         let biome = parts
             .next()
             .and_then(horizon_client_core::identifier::parse_identifier)
-            .filter(|id| !id.ends_with(':') && (biomes.is_empty() || biomes.contains(id)))
+            .filter(|id| !id.ends_with(':') && biomes.contains(id))
             .unwrap_or_else(|| "minecraft:plains".into());
         Some(Self {
             biome,
@@ -236,8 +238,10 @@ fn parse_layer(blocks: &BTreeSet<String>, text: &str, first_free: i32) -> Option
     };
     let height = height.min(Y_SIZE - first_free);
     let block = horizon_client_core::identifier::parse_identifier(block)?;
-    // No block has an empty name (`minecraft:`).
-    if block.ends_with(':') || (!blocks.is_empty() && !blocks.contains(&block)) {
+    // No block has an empty name (`minecraft:`). An empty registry (the
+    // registry file failed to load) contains no block either, so every id
+    // is rejected, as vanilla's registry get finds nothing for it.
+    if block.ends_with(':') || !blocks.contains(&block) {
         return None;
     }
     Some(FlatLayer { block, height })
@@ -1214,6 +1218,34 @@ mod tests {
             parse("4064*stone,Stone"),
             None,
             "a dropped layer is still checked"
+        );
+    }
+
+    /// An empty registry id set (the registry file failed to load) rejects
+    /// every block, voiding the layer list, and finds no biome, so the
+    /// biome is plains: vanilla's registry get returns nothing for an id
+    /// it does not hold, loaded or not.
+    #[test]
+    fn an_empty_registry_rejects_blocks_and_defaults_the_biome_to_plains() {
+        let none: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let base = FlatSettings::default();
+        assert_eq!(
+            FlatSettings::parse("minecraft:stone;minecraft:plains", &none, &none, &base),
+            None,
+            "no block is in an empty registry"
+        );
+        let blocks: std::collections::BTreeSet<String> =
+            ["minecraft:stone".to_owned()].into_iter().collect();
+        let settings =
+            FlatSettings::parse("minecraft:stone;minecraft:desert", &blocks, &none, &base)
+                .expect("a registered block parses");
+        assert_eq!(
+            settings.biome, "minecraft:plains",
+            "no biome is in an empty registry"
+        );
+        assert_eq!(
+            settings.layers[0].block, "minecraft:stone",
+            "the registered block itself still parses"
         );
     }
 

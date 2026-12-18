@@ -10,18 +10,43 @@ use horizon_client::{
 };
 
 impl Game<'_> {
-    /// `Minecraft.tick` -> `MusicManager.tick`, once per client tick.
+    /// `Minecraft.tick` -> `MusicManager.tick`, once per client tick. This
+    /// is the pass that asks the native music hooks, which are documented
+    /// once a client tick; `WinScreen.tick`'s own earlier pass
+    /// (`tick_music_from_win_screen`) ticks only the vanilla manager, so
+    /// on the credits the manager runs twice but the hooks and the layers
+    /// they feed run once.
     pub(super) fn tick_music(&mut self) {
+        self.tick_music_inner(true);
+    }
+    /// `WinScreen.tick` -> `MusicManager.tick`: the vanilla manager only,
+    /// using the last global choice on this screen but never re-running its hooks or layers.
+    pub(super) fn tick_music_from_win_screen(&mut self) {
+        self.tick_music_inner(false);
+    }
+    fn tick_music_inner(&mut self, native: bool) {
         // Splitscreen: one music, P1's.
         if self.options.split_guest {
             return;
         }
-        let (mut music, mut volume) = self.situational_music();
-        // A native mod's own choice of track and volume, then its layers.
-        self.native_music(&mut music, &mut volume);
-        let mut layers = Vec::new();
-        self.native_music_layers(&mut layers);
-        self.music_layers.tick(&layers, &mut self.audio);
+        let (mut music, mut volume) = if native {
+            self.situational_music()
+        } else {
+            self.win
+                .as_ref()
+                .and_then(|win| win.resolved_music.clone())
+                .unwrap_or_else(|| self.situational_music())
+        };
+        if native {
+            // A native mod's own choice of track and volume, then its layers.
+            self.native_music(&mut music, &mut volume);
+            if let Some(win) = self.win.as_mut() {
+                win.resolved_music = Some((music.clone(), volume));
+            }
+            let mut layers = Vec::new();
+            self.native_music_layers(&mut layers);
+            self.music_layers.tick(&layers, &mut self.audio);
+        }
         // Options.musicFrequency's listener: MusicManager.setMinutesBetweenSongs.
         let frequency = MusicFrequency::parse(&self.settings.file.name("musicFrequency"));
         if frequency != self.music.frequency {
@@ -171,15 +196,32 @@ impl Game<'_> {
     /// closes that return to play), so swapping a pausing screen for a
     /// non-pausing one leaves the paused channels paused.
     pub(super) fn tick_sound_engine(&mut self) {
+        self.tick_sound_engine_inner(self.pause, true);
+    }
+    /// `WinScreen.tick` -> `SoundManager.tick(false)`: the credits tick
+    /// the sound manager unpaused even when the credits without the poem
+    /// pause the game; the global pass right after ticks it with the
+    /// client's pause again (`client_tick_steps`). Only the
+    /// `audio.tick(false, ..)` argument differs from that pass: this one
+    /// must not run the pause edge or mutate `sound_paused`, or the
+    /// global pass would see a fresh mismatch and re-fire
+    /// `pauseAllExcept(MUSIC, UI)` every client tick, pausing sounds
+    /// started in this pass — vanilla fires it only on the pause
+    /// transition. The bundled starts in the shared body are
+    /// guarded/drained, so this second pass in a tick starts nothing new.
+    pub(super) fn tick_sound_engine_from_win_screen(&mut self) {
+        self.tick_sound_engine_inner(false, false);
+    }
+    fn tick_sound_engine_inner(&mut self, paused: bool, pause_edge: bool) {
         update_bound_entities(self.audio.engine.bound_entities(), |id| {
             self.sound_entity_state(id)
         });
 
-        if self.pause != self.sound_paused {
-            if self.pause {
+        if pause_edge && paused != self.sound_paused {
+            if paused {
                 self.audio.pause();
             }
-            self.sound_paused = self.pause;
+            self.sound_paused = paused;
         }
         if self.mod_sounds_paused != self.audio.engine.all_paused() {
             self.audio.set_all_paused(self.mod_sounds_paused);
@@ -221,7 +263,7 @@ impl Game<'_> {
         // Client mods' sounds asked for since the last update start with it, then their stops
         // and fades apply.
         self.apply_mod_sounds();
-        self.audio.tick(self.pause, &ctx);
+        self.audio.tick(paused, &ctx);
     }
     /// `Minecraft.setLevel` -> `updateLevelInEngines`: `SoundManager.stop()`.
     /// The music manager keeps its stopped track and, on its next tick, waits

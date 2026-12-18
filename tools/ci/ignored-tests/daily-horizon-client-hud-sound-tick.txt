@@ -1,7 +1,8 @@
 # Client-game fixtures for the HUD/sound tick parity fixes: delta ticks into
-# the win scroll and recipe book, sound resume on screen close, and the
-# paused Hud tick freeze.
+# the win scroll and recipe book, sound resume on screen close, the paused
+# Hud tick freeze, and the win screen ticking the music and sound managers.
 horizon-client game::music::resume_tests::resume_waits_for_no_screen_not_for_the_pause_flag lib daily resources
 horizon-client game::recipe_book::animation_draw_tests::recipe_book_time_advances_by_the_clocks_delta_ticks lib daily resources
 horizon-client game::titles::tests::hud_timers_freeze_while_paused lib daily resources
+horizon-client game::win::tests::the_win_screen_ticks_the_music_and_sound_managers lib daily resources
 horizon-client game::win::tests::win_scroll_advances_by_the_clocks_delta_ticks lib daily resources
