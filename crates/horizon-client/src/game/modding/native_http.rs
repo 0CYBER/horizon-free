@@ -1052,9 +1052,10 @@ mod tests {
             HttpOutcome::Failed(HttpFailure::Timeout)
         );
         server.join().unwrap();
-        // The listener is gone: nothing accepts there.
+        // Windows can take just over two seconds to refuse a closed loopback
+        // port. Let the refusal arrive before the request deadline.
         assert_eq!(
-            fetch_now(&url, 1024, Duration::from_secs(2)),
+            fetch_now(&url, 1024, Duration::from_secs(5)),
             HttpOutcome::Failed(HttpFailure::Connection)
         );
     }
