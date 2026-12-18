@@ -1912,7 +1912,7 @@ fn saved_far_surface_reads_builds_and_water_without_gameplay_chunks() {
     let mut cave_light = Box::new([0x03; 4096]);
     cave_light[crate::chunk::index(12, 125, 11)] = 0xa7;
     Arc::make_mut(&mut chunk.sections[((121 - MIN_Y) >> 4) as usize]).light =
-        Light::Full(cave_light);
+        Light::full(&cave_light);
     chunk.set(7, 90, 9, sand.0);
     chunk.set(7, 98, 9, leaves.0);
     let forest = biomes.id("minecraft:forest");
@@ -4133,7 +4133,7 @@ fn light_nibbles_use_vanilla_order() {
     let mut a = Box::new([0u8; 4096]);
     a[0] = 0xF3; // sky 15, block 3 at x=0
     a[1] = 0x52; // sky 5, block 2 at x=1
-    let light = Light::Full(a);
+    let light = Light::full(&a);
     assert_eq!(nibbles(&light, false)[0], 0x23);
     assert_eq!(nibbles(&light, true)[0], 0x5F);
 }
@@ -4234,7 +4234,7 @@ fn saved_light_matches_reference_for_layers_and_metadata() {
         for sky_light in [false, true] {
             let mut expected = Chunk::empty(-3, 5);
             let s = Arc::make_mut(&mut expected.sections[0]);
-            s.light = Light::Full(Box::new([0xab; 4096]));
+            s.light = Light::full(&[0xab; 4096]);
             s.blocks.set(0, 1);
             s.blocks.set(0, 0);
             s.biomes.set(0, 1);
@@ -4353,9 +4353,10 @@ fn a_varying_sky_layer_is_adopted_without_expansion() {
     for i in 0..4096 {
         assert_eq!(chunk.sections[7].light(i), expected.sections[7].light(i));
     }
-    let Light::Sky(layer, 0) = &chunk.sections[7].light else {
+    let Light::Sky(rows, 0) = &chunk.sections[7].light else {
         panic!("varying sky with no block light is Light::Sky(_, 0)");
     };
+    let layer = rows.to_layer();
     assert_eq!(
         &layer[..],
         &saved[..],

@@ -1298,7 +1298,7 @@ mod supplied_path_tests {
                     light[crate::chunk::index(x, 64, 0)] = 0xF0;
                 }
                 std::sync::Arc::make_mut(&mut chunk.sections[section]).light =
-                    crate::chunk::Light::Full(light);
+                    crate::chunk::Light::full(&light);
                 world.chunks.insert((0, 0), std::sync::Arc::new(chunk));
             },
             |w, types| {

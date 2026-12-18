@@ -13,6 +13,8 @@ rng-trace = []
 [dependencies]
 horizon-simd = { path = "../horizon-simd" }
 libm = "=0.2.16"
+# Warm terrain sections' block words (paletted.rs `compress_words`); already in the tree for region files.
+lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 serde = { version = "1", features = ["derive"] }
 unicode_names2 = "=2.0.0"

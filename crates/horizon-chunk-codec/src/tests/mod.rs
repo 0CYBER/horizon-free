@@ -4,7 +4,7 @@ use horizon_client_lib::{
     assets::{Assets, Properties},
     biome::Biomes,
     block_entities::BlockEntities,
-    chunk::{BIOME_STRATEGY, Chunk, ChunkExtras, LevelShape, Light, SavedProto},
+    chunk::{BIOME_STRATEGY, Chunk, ChunkExtras, LevelShape, Light, NibbleRows, SavedProto},
     containers::BlockEntity,
     items::ItemStack,
     save::{self, BackendChunk, BackendContext, SaveTables},
@@ -158,10 +158,12 @@ fn native_round_trip_keeps_vanilla_export() {
                 .biomes
                 .set(63, u32::from(context().biomes.id("minecraft:plains")));
             Arc::make_mut(&mut chunk.sections[0]).light = Light::Uniform(0x4a);
-            Arc::make_mut(&mut chunk.sections[1]).light = Light::Sky(Box::new([0x39; 2048]), 6);
-            Arc::make_mut(&mut chunk.sections[2]).light = Light::Block(Box::new([0xb4; 2048]), 8);
+            Arc::make_mut(&mut chunk.sections[1]).light =
+                Light::Sky(NibbleRows::from_layer(&[0x39; 2048]), 6);
+            Arc::make_mut(&mut chunk.sections[2]).light =
+                Light::Block(NibbleRows::from_layer(&[0xb4; 2048]), 8);
             Arc::make_mut(&mut chunk.sections[top]).light =
-                Light::Full(Box::new(std::array::from_fn(|index| index as u8)));
+                Light::full(&std::array::from_fn(|index| index as u8));
             let encoded = writer.encode_chunk(&chunk, None, &context()).unwrap();
             assert_eq!(encoded[0], format);
             let rest = read_tag(&encoded).unwrap();

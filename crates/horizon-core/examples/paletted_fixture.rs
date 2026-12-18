@@ -31,7 +31,7 @@ fn write(c: &PalettedContainer) -> Vec<u8> {
             varint(&mut out, p);
         }
     }
-    for w in words {
+    for w in words.iter() {
         out.extend(w.to_be_bytes());
     }
     out

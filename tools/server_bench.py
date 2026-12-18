@@ -469,8 +469,8 @@ def pumpkin_config(text, port, args):
     sections = {
         'logging': {'color': 'false'},
         'networking.java': {'address': f'"127.0.0.1:{port}"', 'online_mode': 'false', 'encryption': 'false',
-                            'max_players': '200', 'view_distance': PROPERTIES['view-distance'],
-                            'simulation_distance': PROPERTIES['simulation-distance']},
+                            'max_players': '200', 'view_distance': str(getattr(args, 'view_distance', 10)),
+                            'simulation_distance': str(getattr(args, 'simulation_distance', 10))},
         'networking.java.authentication': {'enabled': 'false'},
         'networking.java.authentication.textures': {'enabled': 'false'},
         'networking.query': {'enabled': 'false', 'address': f'"127.0.0.1:{port + 1}"'},
@@ -890,6 +890,29 @@ def populate(server, spec, seed):
             server.console(f'execute at @r run summon {kind} ~{dx} ~3 ~{dz} {data}'.rstrip())
 
 
+def horizon_memory(directory):
+    """The game's `memory` report (`horizon-ctl memory`), asked on its control endpoint
+    (`.horizon/engine.json`: a port and a token), cut to what a benchmark compares; None if it can't be asked."""
+    import socket
+    try:
+        endpoint = json.loads((directory / '.horizon' / 'engine.json').read_text())
+        with socket.create_connection(('127.0.0.1', int(endpoint['port'])), timeout=60) as sock:
+            lines = sock.makefile('rw', encoding='utf-8')
+            replies = []
+            for line in (f'auth {endpoint["token"]}', 'memory'):
+                lines.write(line + '\n')
+                lines.flush()
+                replies.append(json.loads(lines.readline()))
+    except (OSError, ValueError, KeyError) as e:
+        return {'error': str(e)}
+    report = replies[1]
+    keep = ('process', 'allocator', 'columns', 'terrain_storage', 'light_queue', 'generation_queue')
+    out = {k: report.get(k) for k in keep if k in report}
+    generation = report.get('server_generation') or {}
+    out['generation_mb'] = {k: v for k, v in generation.items() if k.endswith('_mb')}
+    return out
+
+
 def stopped_lines(lines):
     """The lines that say the game stopped and the supervisor started it again, with the error before each."""
     out = []
@@ -969,7 +992,7 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
     port = args.port = lab.free_port()
-    view = str(args.view or PROPERTIES['view-distance'])
+    view = str(args.view or args.view_distance or PROPERTIES['view-distance'])
     props = dict(PROPERTIES, **{'server-port': str(port), 'level-seed': str(args.seed),
                                 'view-distance': view, 'simulation-distance': str(args.simulation_distance or view)})
     if args.difficulty:
@@ -1128,6 +1151,10 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
             elif now >= next_query:
                 pending_query = tick_query_start(server)
                 next_query = now + 5
+        if kind == 'horizon':
+            # What holds the server's memory as the window ends (memory.rs): the columns by part, the
+            # generation caches and the process, from the game's own census on its control endpoint.
+            result['memory'] = horizon_memory(directory)
         # Only a snapshot taken while the bots are still connected is loaded memory: the sampling
         # loop's tick queries can run past the end of the bot run, and the bots can also disconnect
         # while the snapshot request itself is in progress, so check again after it returns.
@@ -1355,6 +1382,8 @@ def parse_args(argv=None):
                         help='every bot says a line in chat every N ticks (Horizon bots); 0, the default, never')
     parser.add_argument('--capture', type=Path, help='capture first bot play packets for protocol replay (overwritten each run)')
     parser.add_argument('--warmup', type=int, default=60)
+    parser.add_argument('--view-distance', type=int, default=int(PROPERTIES['view-distance']),
+                        help='server.properties view-distance (every server)')
     parser.add_argument('--save-every', type=int, default=0,
                         help='run `save-all flush` every N seconds of the measure window and report how long each takes; '
                              'the Horizon save-palette counters in the report also need HORIZON_SAVE_STATS=1 in the environment')
@@ -1477,6 +1506,15 @@ def main():
               f'{r["mspt"]["p95"]!s:>6} {r["mspt"]["p99"]!s:>6} {r["rss_mb"]["mean"]!s:>7} {r["cpu_percent"]!s:>6} '
               f'{r["chunks_per_second"]!s:>8} {per_bot!s:>6} {r["resent"]!s:>6} {r["pulled_back"]!s:>6} '
               f'{r["bots_joined"]!s:>6} {(r.get("join_ms") or {}).get("p50_ms")!s:>7}')
+    measured = [r for r in runs if (r.get('memory') or {}).get('columns')]
+    if measured:
+        print('\nColumns as the window ended (the game\'s census, MiB): total, blocks, light, biomes, sections, '
+              'light arrays; terrain storage if reported:')
+        for r in measured:
+            c = r['memory']['columns']
+            print(f'{r["server"]:8} {r["behaviour"]:8} {r["bots"]:>4}  {c["total_mb"]:>8} {c["blocks_mb"]:>8} '
+                  f'{c["light_mb"]:>7} {c["biomes_mb"]:>6} {c["sections"]:>8} {c["light_arrays"]:>8}  '
+                  f'{json.dumps(r["memory"].get("terrain_storage"))}')
     summary = regions_summary(runs)
     if summary:
         print('\nLoading and regions (split ticks count server-thread work, splits and merges count individual events):')

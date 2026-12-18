@@ -1594,13 +1594,8 @@ fn unpack_section_light<'a>(
     light: &'a crate::chunk::Light,
     buf: &'a mut [u8; 4096],
 ) -> &'a [u8; 4096] {
-    match light {
-        crate::chunk::Light::Full(a) => a,
-        other => {
-            other.copy_run(0, buf);
-            buf
-        }
-    }
+    light.copy_run(0, buf);
+    buf
 }
 
 #[inline]
@@ -1614,7 +1609,6 @@ fn below_boundary<'a>(
     } else {
         match &sections[sy - 1].light {
             crate::chunk::Light::Uniform(v) => BoundaryLight::Uniform(*v),
-            crate::chunk::Light::Full(a) => BoundaryLight::Slice(&a.as_chunks::<256>().0[15]),
             light => {
                 light.copy_run(15 << 8, buf);
                 BoundaryLight::Slice(buf)
@@ -1634,7 +1628,6 @@ fn above_boundary<'a>(
     } else {
         match &sections[sy + 1].light {
             crate::chunk::Light::Uniform(v) => BoundaryLight::Uniform(*v),
-            crate::chunk::Light::Full(a) => BoundaryLight::Slice(&a.as_chunks::<256>().0[0]),
             light => {
                 light.copy_run(0, buf);
                 BoundaryLight::Slice(buf)
@@ -1653,13 +1646,8 @@ fn below_light_slice<'a>(
         buf.fill(0);
         buf
     } else {
-        match &sections[sy - 1].light {
-            crate::chunk::Light::Full(a) => &a.as_chunks::<256>().0[15],
-            light => {
-                light.copy_run(15 << 8, buf);
-                buf
-            }
-        }
+        sections[sy - 1].light.copy_run(15 << 8, buf);
+        buf
     }
 }
 
@@ -1673,13 +1661,8 @@ fn above_light_slice<'a>(
         buf.fill(0xF0);
         buf
     } else {
-        match &sections[sy + 1].light {
-            crate::chunk::Light::Full(a) => &a.as_chunks::<256>().0[0],
-            light => {
-                light.copy_run(0, buf);
-                buf
-            }
-        }
+        sections[sy + 1].light.copy_run(0, buf);
+        buf
     }
 }
 

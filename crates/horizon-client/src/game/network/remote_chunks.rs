@@ -5,8 +5,8 @@
 use super::Game;
 use horizon_client::{
     chunk::{
-        BIOME_STRATEGY, Chunk, ColumnLayout, Light, Section, block_strategy, known_block_state,
-        known_blocks_only, shared_generation,
+        BIOME_STRATEGY, Chunk, ColumnLayout, FullLight, Light, NibbleRows, Section, block_strategy,
+        known_block_state, known_blocks_only, shared_generation,
     },
     streaming::Streaming,
 };
@@ -208,10 +208,8 @@ fn uniform_nibble_layer(slice: &[u8]) -> Option<u8> {
 }
 
 #[inline]
-fn copy_nibble_layer(slice: &[u8]) -> Box<[u8; 2048]> {
-    let mut out = Box::new([0u8; 2048]);
-    out.copy_from_slice(slice);
-    out
+fn copy_nibble_layer(slice: &[u8]) -> NibbleRows {
+    NibbleRows::from_layer(slice.try_into().expect("a 2048-byte layer"))
 }
 
 #[inline]
@@ -231,16 +229,6 @@ fn unpack_bottom_row(slice: &[u8], above: &mut [u8; 256]) -> Option<u8> {
 #[inline]
 fn nibble_slice(slice: &[u8], i: usize) -> u8 {
     (slice[i >> 1] >> ((i & 1) << 2)) & 15
-}
-
-fn combine_sky_and_block(sky: &[u8], block: &[u8]) -> Box<[u8; 4096]> {
-    let mut out = Box::new([0u8; 4096]);
-    let (pairs, _) = out.as_chunks_mut::<2>();
-    for (pair, (&s, &b)) in pairs.iter_mut().zip(sky.iter().zip(block)) {
-        pair[0] = ((s & 0x0F) << 4) | (b & 0x0F);
-        pair[1] = (s & 0xF0) | (b >> 4);
-    }
-    out
 }
 
 /// Map wire ids to local biome ids when a recording lacks registry data.
@@ -477,7 +465,10 @@ impl ChunkFormat {
                         }
                         (None, None) => {
                             above_uniform = unpack_bottom_row(sl, &mut above);
-                            Light::Full(combine_sky_and_block(sl, bl))
+                            Light::Full(Box::new(FullLight {
+                                sky: copy_nibble_layer(sl),
+                                block: copy_nibble_layer(bl),
+                            }))
                         }
                     }
                 }

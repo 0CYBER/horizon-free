@@ -333,6 +333,18 @@ impl ChunkMap {
         self.mutate_chunk_with(key, true, f)
     }
 
+    /// [`Self::mutate_chunk`] for a change of how a column is stored, never of what it holds
+    /// (`terrain_tiers`' packing and unpacking): the consumers that keep what they read
+    /// (`touched_since`) are not told, as nothing they read changed.
+    #[inline]
+    pub fn mutate_storage<R>(
+        &mut self,
+        key: Key,
+        f: impl FnOnce(&mut Arc<Chunk>) -> R,
+    ) -> Option<R> {
+        self.mutate_chunk_with(key, false, f)
+    }
+
     #[inline]
     fn mutate_chunk_with<R>(
         &mut self,

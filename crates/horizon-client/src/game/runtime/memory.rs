@@ -66,6 +66,9 @@ struct Columns {
     blocks_mb: f64,
     biomes_mb: f64,
     light_mb: f64,
+    /// `light_mb` as `DataLayer`s, the form before rows.
+    light_as_layers_mb: f64,
+    packed_block_sections: usize,
     heightmaps_mb: f64,
     section_records_mb: f64,
     column_records_mb: f64,
@@ -85,6 +88,8 @@ impl Columns {
             blocks_mb: mb(c.block_bytes),
             biomes_mb: mb(c.biome_bytes),
             light_mb: mb(c.light_bytes),
+            light_as_layers_mb: mb(c.light_layer_bytes),
+            packed_block_sections: c.packed_block_sections,
             heightmaps_mb: mb(c.heightmap_bytes),
             section_records_mb: mb(c.section_record_bytes),
             column_records_mb: mb(c.column_bytes),
@@ -323,6 +328,9 @@ pub(super) struct MemoryReport {
     generation_queue: Option<Queue>,
     far_tiles: Option<FarTiles>,
     renderer: Option<Renderer>,
+    /// The warm tier of block words (horizon-core `paletted/warm.rs`) and the sweep that fills it
+    /// (`terrain_tiers`).
+    terrain_storage: Value,
     /// A build with the `alloc-census` feature: the live heap by the
     /// startup step, span or pool job that allocated it, else its thread.
     heap_by_tag_mb: Option<Vec<(String, f64)>>,
@@ -781,6 +789,7 @@ impl Game<'_> {
             generation_queue: None,
             far_tiles: far.map(|f| f.0),
             renderer: renderer.map(|r| r.0),
+            terrain_storage: self.terrain_storage(),
             heap_by_tag_mb: horizon_threads::HEAP_CENSUS
                 .then(|| heap_tag_rows(horizon_threads::heap_census::census())),
             heaps: horizon_threads::HEAP_OWNER.then(heaps),
@@ -802,6 +811,27 @@ impl Game<'_> {
             report.generation_queue = Some(s.generation_queue);
         }
         report
+    }
+
+    fn terrain_storage(&self) -> Value {
+        let w = horizon_core::paletted::warm_stats();
+        let reads = w.hits + w.misses;
+        serde_json::json!({
+            "packed_containers": w.live,
+            "packed_mb": mb(w.packed_bytes),
+            "unpacked_equivalent_mb": mb(w.unpacked_bytes),
+            "ratio": (w.unpacked_bytes > 0).then(|| (w.packed_bytes as f64 / w.unpacked_bytes as f64 * 1000.0).round() / 1000.0),
+            "compressed": w.compressed,
+            "skipped": w.skipped,
+            "promoted": w.promoted,
+            "cache_hits": w.hits,
+            "decodes": w.misses,
+            "hit_rate": (reads > 0).then(|| (w.hits as f64 / reads as f64 * 1000.0).round() / 1000.0),
+            "decode_mean_us": (w.misses > 0).then(|| (w.decode_ns as f64 / w.misses as f64 / 10.0).round() / 100.0),
+            "decode_max_us": (w.decode_max_ns as f64 / 10.0).round() / 100.0,
+            "compress_mean_us": (w.compressed + w.skipped > 0).then(|| (w.compress_ns as f64 / (w.compressed + w.skipped) as f64 / 10.0).round() / 100.0),
+            "sweep": self.terrain_tiers.stats,
+        })
     }
 
     /// The report as JSON, for the control socket and the capture's rows.

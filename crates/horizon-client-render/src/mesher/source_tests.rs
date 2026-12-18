@@ -724,7 +724,7 @@ fn smooth_lighting_compact_ao_and_precomputed_cull_match_fallback_byte_for_byte(
         let block = ((idx * 5 + 1) % 16) as u8;
         *cell = (sky << 4) | block;
     }
-    std::sync::Arc::make_mut(&mut chunk.sections[0]).light = crate::chunk::Light::Full(light);
+    std::sync::Arc::make_mut(&mut chunk.sections[0]).light = crate::chunk::Light::full(&light);
 
     let region = [
         [None, None, None],

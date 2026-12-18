@@ -4,7 +4,7 @@ use crate::{
     tables::{TableCache, TableHashes},
 };
 use horizon_client_lib::{
-    chunk::{BIOME_STRATEGY, Chunk, Light, Section, block_strategy},
+    chunk::{BIOME_STRATEGY, Chunk, Light, NibbleRows, Section, block_strategy},
     save::{self, BackendChunk, BackendContext, BlockEntityCache},
 };
 use horizon_core::{
@@ -425,7 +425,7 @@ fn put_container(
         put_varint(out, id);
     }
     put_varint(out, words.len() as u32);
-    for word in words {
+    for word in words.iter() {
         out.extend(word.to_le_bytes());
     }
     Ok(())
@@ -441,19 +441,19 @@ fn nibble(value: u8) -> io::Result<u8> {
 fn put_light(out: &mut Vec<u8>, light: &Light) -> io::Result<()> {
     match light {
         Light::Uniform(value) => out.extend([0, *value]),
-        Light::Sky(layer, block) => {
+        Light::Sky(rows, block) => {
             out.push(1);
-            out.extend_from_slice(layer.as_slice());
+            rows.extend_layer(out);
             out.push(nibble(*block)?);
         }
-        Light::Block(layer, sky) => {
+        Light::Block(rows, sky) => {
             out.push(2);
-            out.extend_from_slice(layer.as_slice());
+            rows.extend_layer(out);
             out.push(nibble(*sky)?);
         }
-        Light::Full(data) => {
+        Light::Full(_) => {
             out.push(3);
-            out.extend_from_slice(data.as_slice());
+            out.extend_from_slice(light.to_array().as_slice());
         }
     }
     Ok(())
@@ -561,9 +561,15 @@ impl<'a> Reader<'a> {
     fn light(&mut self) -> io::Result<Light> {
         Ok(match self.byte()? {
             0 => Light::Uniform(self.byte()?),
-            1 => Light::Sky(Box::new(self.array()?), nibble(self.byte()?)?),
-            2 => Light::Block(Box::new(self.array()?), nibble(self.byte()?)?),
-            3 => Light::Full(Box::new(self.array()?)),
+            1 => Light::Sky(
+                NibbleRows::from_layer(&self.array()?),
+                nibble(self.byte()?)?,
+            ),
+            2 => Light::Block(
+                NibbleRows::from_layer(&self.array()?),
+                nibble(self.byte()?)?,
+            ),
+            3 => Light::full(&self.array()?),
             _ => return Err(invalid("unknown native light tag")),
         })
     }

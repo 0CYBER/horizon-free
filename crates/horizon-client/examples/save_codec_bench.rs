@@ -349,9 +349,9 @@ fn wire(chunk: &Chunk) -> Vec<u8> {
         put(&mut out, &section.biomes);
         match &section.light {
             Light::Uniform(v) => out.extend([0, *v]),
-            Light::Sky(layer, v) => (out.extend([1, *v]), out.extend_from_slice(&layer[..])).1,
-            Light::Block(layer, v) => (out.extend([2, *v]), out.extend_from_slice(&layer[..])).1,
-            Light::Full(all) => (out.push(3), out.extend_from_slice(&all[..])).1,
+            Light::Sky(rows, v) => (out.extend([1, *v]), rows.extend_layer(&mut out)).1,
+            Light::Block(rows, v) => (out.extend([2, *v]), rows.extend_layer(&mut out)).1,
+            light @ Light::Full(_) => (out.push(3), out.extend_from_slice(&light.to_array()[..])).1,
         }
     }
     out
@@ -380,7 +380,11 @@ fn unwire(mut bytes: &[u8]) -> Option<Vec<Section>> {
                     .collect();
                 PalettedContainer::from_wire(strategy, bits, palette, words).ok()
             });
-        let layer = |b: &[u8]| -> Option<Box<[u8; 2048]>> { Some(Box::new(b.try_into().ok()?)) };
+        let layer = |b: &[u8]| -> Option<horizon_client::chunk::NibbleRows> {
+            Some(horizon_client::chunk::NibbleRows::from_layer(
+                b.try_into().ok()?,
+            ))
+        };
         let head = take(1)?[0];
         let light = match head {
             0 => Light::Uniform(take(1)?[0]),
@@ -393,7 +397,7 @@ fn unwire(mut bytes: &[u8]) -> Option<Vec<Section>> {
                     Light::Block(l, v)
                 }
             }
-            _ => Light::Full(Box::new(take(4096)?.try_into().ok()?)),
+            _ => Light::full(take(4096)?.try_into().ok()?),
         };
         let [blocks, biomes] = [containers[0].take()?, containers[1].take()?];
         sections.push(Section {

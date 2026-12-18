@@ -571,6 +571,7 @@ version = "0.1.0"
 dependencies = [
  "horizon-simd",
  "libm",
+ "lz4_flex",
  "rustix",
  "serde",
  "serde_json",

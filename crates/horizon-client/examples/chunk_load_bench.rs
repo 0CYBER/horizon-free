@@ -361,7 +361,7 @@ fn decode_phase(
                 let expected = expected_of(&values);
                 let (bits, palette, words) = section.blocks.to_wire();
                 let mut be = Vec::with_capacity(words.len() * 8);
-                for w in words {
+                for w in words.iter() {
                     be.extend_from_slice(&w.to_be_bytes());
                 }
                 shapes[0].1.push(WireSection {

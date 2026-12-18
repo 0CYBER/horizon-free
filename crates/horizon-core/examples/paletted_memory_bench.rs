@@ -84,7 +84,7 @@ fn hash_container(h: u64, c: &PalettedContainer) -> u64 {
             h = fnv(h, b);
         }
     }
-    for w in words {
+    for &w in words.iter() {
         for b in w.to_le_bytes() {
             h = fnv(h, b);
         }

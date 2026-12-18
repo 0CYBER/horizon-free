@@ -2320,27 +2320,27 @@ mod consume_tests {
         use crate::mobs::sensor_scan_tests::kind;
         use crate::mobs::world::with_built_test_world;
         use std::sync::Arc;
-        let shade = |world: &mut crate::world::World,
-                     registry: &horizon_world::registry::BlockRegistry| {
-            for cx in -1..=1 {
-                for cz in -1..=1 {
-                    world
-                        .chunks
-                        .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
+        let shade =
+            |world: &mut crate::world::World, registry: &horizon_world::registry::BlockRegistry| {
+                for cx in -1..=1 {
+                    for cz in -1..=1 {
+                        world
+                            .chunks
+                            .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
+                    }
                 }
-            }
-            let stone = registry.default_state("minecraft:stone").unwrap();
-            world.set(0, 0, 0, stone).unwrap();
-            // Skylight 14 at the fox's head block (0, 2, 0): not the full
-            // sky `canSeeSky` asks for, but bright enough that the animal
-            // walk-target value (magic brightness - 0.5) is not negative.
-            let chunk = Arc::make_mut(world.chunks.get_mut(&(0, 0)).unwrap());
-            let section = Arc::make_mut(&mut chunk.sections[4]);
-            let head = crate::chunk::index(0, 2, 0);
-            section.light = crate::chunk::Light::Full(Box::new(std::array::from_fn(|i| {
-                if i == head { 0xE0 } else { 0 }
-            })));
-        };
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                world.set(0, 0, 0, stone).unwrap();
+                // Skylight 14 at the fox's head block (0, 2, 0): not the full
+                // sky `canSeeSky` asks for, but bright enough that the animal
+                // walk-target value (magic brightness - 0.5) is not negative.
+                let chunk = Arc::make_mut(world.chunks.get_mut(&(0, 0)).unwrap());
+                let section = Arc::make_mut(&mut chunk.sections[4]);
+                let head = crate::chunk::index(0, 2, 0);
+                section.light = crate::chunk::Light::full(&std::array::from_fn(|i| {
+                    if i == head { 0xE0 } else { 0 }
+                }));
+            };
         let mut outcomes = Vec::new();
         if !with_built_test_world(&[], shade, |w, _| {
             for end in [false, true] {
@@ -2393,9 +2393,8 @@ mod seek_shelter_tests {
         // Section 4 is y 0..16: the one the fox stands in.
         let section = Arc::make_mut(&mut chunk.sections[4]);
         let lit = crate::chunk::index(0, 1, 0);
-        section.light = crate::chunk::Light::Full(Box::new(std::array::from_fn(|i| {
-            if i == lit { 0xF0 } else { 0 }
-        })));
+        section.light =
+            crate::chunk::Light::full(&std::array::from_fn(|i| if i == lit { 0xF0 } else { 0 }));
     }
 
     /// A villager of a village whose bell is at (5, 1, 5): the fox's section.
@@ -2468,8 +2467,14 @@ mod seek_shelter_tests {
         if let crate::chunk::Light::Full(lit) = &mut section.light {
             // The shelter test reads at the fox's head block; light both
             // rows it can name from a fox standing at y 1.
-            lit[crate::chunk::index(1, 1, 0)] = 0xE0;
-            lit[crate::chunk::index(1, 2, 0)] = 0xE0;
+            let mut packed = [0u8; 4096];
+            for (i, v) in packed.iter_mut().enumerate() {
+                *v = lit.sky.get(i) << 4 | lit.block.get(i);
+            }
+            packed[crate::chunk::index(1, 1, 0)] = 0xE0;
+            packed[crate::chunk::index(1, 2, 0)] = 0xE0;
+            lit.sky = crate::chunk::NibbleRows::from_high(&packed);
+            lit.block = crate::chunk::NibbleRows::from_low(&packed);
         }
     }
 

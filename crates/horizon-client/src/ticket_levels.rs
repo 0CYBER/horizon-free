@@ -554,6 +554,11 @@ impl Levels {
     pub fn loaded_ticking(&self, x: i32, z: i32) -> bool {
         self.get(x, z).is_none_or(|(l, _)| l <= BLOCK_TICKING)
     }
+    /// The simulation level (`inEntityTickingRange` and `inBlockTickingRange` read it): 0 with no
+    /// tickets, where everything ticks.
+    pub fn simulation_level(&self, x: i32, z: i32) -> u8 {
+        self.get(x, z).map_or(0, |(_, s)| s)
+    }
     /// The same as [`Self::entity_ticking`] at a block position.
     pub fn entity_ticking_at(&self, x: i32, z: i32) -> bool {
         self.entity_ticking(x >> 4, z >> 4)

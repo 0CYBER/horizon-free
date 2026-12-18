@@ -111,7 +111,7 @@ fn padded_fill_reads_every_neighbour_and_its_light_like_chunk_reads() {
                     let mut light = Box::new([0u8; 4096]);
                     light.iter_mut().for_each(|l| *l = next() as u8);
                     std::sync::Arc::make_mut(&mut c.sections[s as usize]).light =
-                        Light::Full(light);
+                        Light::full(&light);
                 }
                 c
             })

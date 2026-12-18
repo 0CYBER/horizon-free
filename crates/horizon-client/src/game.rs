@@ -1784,6 +1784,8 @@ struct Game<'a> {
     tick_scratch: TickScratch,
     tick_chunks: horizon_client::tick_chunk_membership::TickChunkMembership,
     tickets: horizon_client::ticket_levels::ChunkTickets,
+    /// The warm tier of a dedicated server's terrain (`tier_terrain`).
+    terrain_tiers: horizon_client::terrain_tiers::TerrainTiers,
     random_tick_sections: horizon_client::random_tick_sections::RandomTickSections,
     /// The chunks `postprocess_chunks` runs generation's marks on, kept per level.
     postprocess_ready: horizon_client::postprocess_ready::PostprocessReady,
@@ -3686,6 +3688,29 @@ impl Game<'_> {
     /// rule skips holds none), its forced chunks and its portal tickets. A game
     /// with neither a server nor a player (the headless fixtures) ticks
     /// everywhere.
+    /// A dedicated server's terrain in two tiers (terrain_tiers.rs): the columns of its level
+    /// that simulation can't reach (no chunk within one of them is `FULL` or better on the
+    /// simulation track) pack their block words, a few a tick, and unpack when it can again.
+    /// `HORIZON_TERRAIN_TIERS=0` keeps every column as it is.
+    fn tier_terrain(&mut self) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !self.is_dedicated_server()
+            || !*ON.get_or_init(|| std::env::var("HORIZON_TERRAIN_TIERS").as_deref() != Ok("0"))
+        {
+            return;
+        }
+        let levels = self.tickets.levels();
+        let reach = |x: i32, z: i32| {
+            (-1..=1).any(|dz| {
+                (-1..=1).any(|dx| {
+                    levels.simulation_level(x.saturating_add(dx), z.saturating_add(dz))
+                        <= horizon_client::ticket_levels::FULL
+                })
+            })
+        };
+        self.terrain_tiers
+            .tick(self.ticks, &mut self.world.chunks, reach);
+    }
     fn update_chunk_tickets(&mut self) {
         let rule = self
             .ui
@@ -5230,6 +5255,7 @@ impl Game<'_> {
                 .bool_at(horizon_client::gamerules::vanilla::TNT_EXPLODES),
         );
         self.update_chunk_tickets();
+        horizon_client::spans::time("tier_terrain", || self.tier_terrain());
         self.score_destroyed_entities();
         // Prime sculk trackers before any entity moves this tick (see
         // `sculk_prime_if_listening`): a listener that arrived between
@@ -11983,6 +12009,7 @@ impl<'a> Game<'a> {
             tick_scratch: TickScratch::default(),
             tick_chunks: Default::default(),
             tickets: Default::default(),
+            terrain_tiers: Default::default(),
             random_tick_sections: Default::default(),
             postprocess_ready: Default::default(),
             level_events: Vec::new(),

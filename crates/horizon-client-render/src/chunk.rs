@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicI16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub mod block_entity;
+mod light_rows;
+pub use light_rows::NibbleRows;
 
 /// The vanilla Overworld's column, which every dimension's chunks hold for
 /// now (`LevelShape::column`).
@@ -541,49 +543,54 @@ pub fn share_uniform(sections: &mut [Arc<Section>]) {
 /// Packed light per block: sky light in the high nibble, block light in the
 /// low one. A section keeps only the kind of light that varies in it
 /// (`Light::packed`): most sections have no block light and only sky light
-/// that changes, or the reverse below ground.
+/// that changes, or the reverse below ground. A kind that varies is kept as
+/// a palette of rows ([`NibbleRows`]): a fifth of a `DataLayer` on average,
+/// read without decompressing.
 #[derive(Clone)]
 pub enum Light {
     Uniform(u8),
-    /// Sky light per block, as nibbles (block `i` in byte `i / 2`, the even
-    /// one in the low nibble, as a vanilla DataLayer), and one block light.
-    Sky(Box<[u8; 2048]>, u8),
-    /// Block light per block, as nibbles, and one sky light.
-    Block(Box<[u8; 2048]>, u8),
-    Full(Box<[u8; 4096]>),
+    /// Sky light per block, and one block light.
+    Sky(NibbleRows, u8),
+    /// Block light per block, and one sky light.
+    Block(NibbleRows, u8),
+    /// Both kinds per block (a twentieth of the sections with light per block).
+    Full(Box<FullLight>),
 }
-#[inline(always)]
-fn nibble(layer: &[u8; 2048], i: usize) -> u8 {
-    (layer[i >> 1] >> ((i & 1) << 2)) & 15
+/// Both kinds of light of a section, per block.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FullLight {
+    pub sky: NibbleRows,
+    pub block: NibbleRows,
 }
 impl Light {
     #[inline(always)]
     pub fn get(&self, i: usize) -> u8 {
         match self {
             Self::Uniform(v) => *v,
-            Self::Sky(layer, block) => nibble(layer, i) << 4 | block,
-            Self::Block(layer, sky) => sky << 4 | nibble(layer, i),
-            Self::Full(a) => a[i],
+            Self::Sky(rows, block) => rows.get(i) << 4 | block,
+            Self::Block(rows, sky) => sky << 4 | rows.get(i),
+            Self::Full(full) => full.sky.get(i) << 4 | full.block.get(i),
         }
     }
     /// The smallest form of packed light per block.
     pub fn packed(light: Box<[u8; 4096]>) -> Self {
-        match Self::classify(&light) {
-            (false, false, first) => Self::Uniform(first),
-            (true, false, first) => Self::Sky(Self::pack_sky(&light), first & 15),
-            (false, true, first) => Self::Block(Self::pack_block(&light), first >> 4),
-            (true, true, _) => Self::Full(light),
-        }
+        Self::from_slice(&light)
     }
-    /// The smallest form of packed light per block, allocating a 4 KiB box only
-    /// when both sky and block light vary within the section.
+    /// The smallest form of packed light per block.
     pub fn from_slice(light: &[u8; 4096]) -> Self {
         match Self::classify(light) {
             (false, false, first) => Self::Uniform(first),
-            (true, false, first) => Self::Sky(Self::pack_sky(light), first & 15),
-            (false, true, first) => Self::Block(Self::pack_block(light), first >> 4),
-            (true, true, _) => Self::Full(Box::new(*light)),
+            (true, false, first) => Self::Sky(NibbleRows::from_high(light), first & 15),
+            (false, true, first) => Self::Block(NibbleRows::from_low(light), first >> 4),
+            (true, true, _) => Self::full(light),
         }
+    }
+    /// Both kinds kept per block, whether or not they vary (tests and fixtures that need the form).
+    pub fn full(light: &[u8; 4096]) -> Self {
+        Self::Full(Box::new(FullLight {
+            sky: NibbleRows::from_high(light),
+            block: NibbleRows::from_low(light),
+        }))
     }
     fn classify(light: &[u8; 4096]) -> (bool, bool, u8) {
         let first = light[0];
@@ -606,88 +613,22 @@ impl Light {
             first,
         )
     }
-    fn pack_sky(light: &[u8; 4096]) -> Box<[u8; 2048]> {
-        let mut layer = Box::new([0u8; 2048]);
-        for (out, src) in layer
-            .as_chunks_mut::<8>()
-            .0
-            .iter_mut()
-            .zip(light.as_chunks::<16>().0)
-        {
-            for k in 0..8 {
-                out[k] = (src[k * 2] >> 4) | (src[k * 2 + 1] & 0xF0);
-            }
-        }
-        layer
-    }
-    fn pack_block(light: &[u8; 4096]) -> Box<[u8; 2048]> {
-        let mut layer = Box::new([0u8; 2048]);
-        for (out, src) in layer
-            .as_chunks_mut::<8>()
-            .0
-            .iter_mut()
-            .zip(light.as_chunks::<16>().0)
-        {
-            for k in 0..8 {
-                out[k] = (src[k * 2] & 0x0F) | (src[k * 2 + 1] << 4);
-            }
-        }
-        layer
-    }
     /// The packed light of blocks `at..at + out.len()`, into `out`.
     #[inline]
     pub fn copy_run(&self, at: usize, out: &mut [u8]) {
         match self {
             Self::Uniform(v) => out.fill(*v),
-            Self::Full(a) => out.copy_from_slice(&a[at..at + out.len()]),
-            Self::Sky(layer, block) => {
-                let block = *block;
-                let mut dst = out;
-                let mut idx = at;
-                if idx & 1 != 0 && !dst.is_empty() {
-                    let (first, rest) = dst.split_first_mut().unwrap();
-                    *first = (layer[idx >> 1] & 0xF0) | block;
-                    idx += 1;
-                    dst = rest;
-                }
-                let (pairs, rem) = dst.as_chunks_mut::<2>();
-                let start = idx >> 1;
-                let n = pairs.len();
-                for (pair, &byte) in pairs.iter_mut().zip(&layer[start..start + n]) {
-                    pair[0] = (byte << 4) | block;
-                    pair[1] = (byte & 0xF0) | block;
-                }
-                if let Some(last) = rem.first_mut() {
-                    *last = (layer[start + n] << 4) | block;
-                }
-            }
-            Self::Block(layer, sky) => {
-                let sky_hi = *sky << 4;
-                let mut dst = out;
-                let mut idx = at;
-                if idx & 1 != 0 && !dst.is_empty() {
-                    let (first, rest) = dst.split_first_mut().unwrap();
-                    *first = sky_hi | (layer[idx >> 1] >> 4);
-                    idx += 1;
-                    dst = rest;
-                }
-                let (pairs, rem) = dst.as_chunks_mut::<2>();
-                let start = idx >> 1;
-                let n = pairs.len();
-                for (pair, &byte) in pairs.iter_mut().zip(&layer[start..start + n]) {
-                    pair[0] = sky_hi | (byte & 0x0F);
-                    pair[1] = sky_hi | (byte >> 4);
-                }
-                if let Some(last) = rem.first_mut() {
-                    *last = sky_hi | (layer[start + n] & 0x0F);
-                }
+            Self::Sky(rows, block) => rows.copy_run(at, out, 4, *block, false),
+            Self::Block(rows, sky) => rows.copy_run(at, out, 0, *sky << 4, false),
+            Self::Full(full) => {
+                full.sky.copy_run(at, out, 4, 0, false);
+                full.block.copy_run(at, out, 0, 0, true);
             }
         }
     }
     /// The packed light of every block, in index order.
     pub fn to_array(&self) -> Box<[u8; 4096]> {
         match self {
-            Self::Full(a) => a.clone(),
             Self::Uniform(v) => Box::new([*v; 4096]),
             _ => {
                 let mut out = Box::new([0u8; 4096]);
@@ -696,65 +637,71 @@ impl Light {
             }
         }
     }
+    /// One kind of light as `DataLayer` bytes appended to `out` (2,048 of them).
+    pub fn extend_layer(&self, sky: bool, out: &mut Vec<u8>) {
+        let rows = match (self, sky) {
+            (Self::Sky(rows, _), true) | (Self::Block(rows, _), false) => rows,
+            (Self::Full(full), true) => &full.sky,
+            (Self::Full(full), false) => &full.block,
+            (Self::Uniform(v), _) => {
+                let v = if sky { v >> 4 } else { v & 15 };
+                out.resize(out.len() + 2048, v | v << 4);
+                return;
+            }
+            (Self::Sky(_, v), false) | (Self::Block(_, v), true) => {
+                out.resize(out.len() + 2048, v | v << 4);
+                return;
+            }
+        };
+        rows.extend_layer(out);
+    }
     /// Whether any block's packed light has a bit of `mask` set.
     pub fn any(&self, mask: u8) -> bool {
-        let layer_any = |layer: &[u8; 2048]| {
-            layer
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .any(|w| u64::from_ne_bytes(*w) != 0)
-        };
         match self {
             Self::Uniform(v) => v & mask != 0,
-            Self::Sky(layer, block) => block & mask != 0 || (mask & 0xF0 != 0 && layer_any(layer)),
-            Self::Block(layer, sky) => {
-                (sky << 4) & mask != 0 || (mask & 15 != 0 && layer_any(layer))
+            Self::Sky(rows, block) => {
+                block & mask != 0 || (mask & 0xF0 != 0 && rows.any_not(mask >> 4, 0))
             }
-            Self::Full(a) => {
-                let mask64 = u64::from_ne_bytes([mask; 8]);
-                a.as_chunks::<8>()
-                    .0
-                    .iter()
-                    .any(|w| u64::from_ne_bytes(*w) & mask64 != 0)
+            Self::Block(rows, sky) => {
+                (sky << 4) & mask != 0 || (mask & 15 != 0 && rows.any_not(mask & 15, 0))
+            }
+            Self::Full(full) => {
+                (mask & 0xF0 != 0 && full.sky.any_not(mask >> 4, 0))
+                    || (mask & 15 != 0 && full.block.any_not(mask & 15, 0))
             }
         }
     }
     /// Whether any block's packed light differs from `v` in the bits of `mask`.
     pub fn any_not(&self, mask: u8, v: u8) -> bool {
-        let layer_any_not = |layer: &[u8; 2048], nibble_mask: u8, nibble_v: u8| {
-            let bm = nibble_mask | (nibble_mask << 4);
-            let bv = nibble_v | (nibble_v << 4);
-            let bm64 = u64::from_ne_bytes([bm; 8]);
-            let bv64 = u64::from_ne_bytes([bv; 8]);
-            layer
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .any(|w| (u64::from_ne_bytes(*w) ^ bv64) & bm64 != 0)
-        };
         match self {
             Self::Uniform(u) => (u ^ v) & mask != 0,
-            Self::Sky(layer, block) => {
+            Self::Sky(rows, block) => {
                 (*block ^ v) & (mask & 0x0F) != 0
-                    || (mask & 0xF0 != 0 && layer_any_not(layer, mask >> 4, v >> 4))
+                    || (mask & 0xF0 != 0 && rows.any_not(mask >> 4, v >> 4))
             }
-            Self::Block(layer, sky) => {
+            Self::Block(rows, sky) => {
                 ((*sky << 4) ^ v) & (mask & 0xF0) != 0
-                    || (mask & 0x0F != 0 && layer_any_not(layer, mask & 0x0F, v & 0x0F))
+                    || (mask & 0x0F != 0 && rows.any_not(mask & 0x0F, v & 0x0F))
             }
-            Self::Full(a) => {
-                let mask64 = u64::from_ne_bytes([mask; 8]);
-                let v64 = u64::from_ne_bytes([v; 8]);
-                a.as_chunks::<8>()
-                    .0
-                    .iter()
-                    .any(|w| (u64::from_ne_bytes(*w) ^ v64) & mask64 != 0)
+            Self::Full(full) => {
+                (mask & 0xF0 != 0 && full.sky.any_not(mask >> 4, v >> 4))
+                    || (mask & 0x0F != 0 && full.block.any_not(mask & 0x0F, v & 0x0F))
             }
         }
     }
     /// Heap bytes it holds.
     pub fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Uniform(_) => 0,
+            Self::Sky(rows, _) | Self::Block(rows, _) => rows.heap_bytes(),
+            Self::Full(full) => {
+                std::mem::size_of::<FullLight>() + full.sky.heap_bytes() + full.block.heap_bytes()
+            }
+        }
+    }
+    /// What a `DataLayer` per varying kind would hold: the form this replaced
+    /// (`horizon-ctl memory`'s light savings).
+    pub fn layer_bytes(&self) -> usize {
         match self {
             Self::Uniform(_) => 0,
             Self::Sky(..) | Self::Block(..) => 2048,
@@ -764,6 +711,7 @@ impl Light {
     /// Whether every block's light is the same as in `other`.
     pub fn same_as(&self, other: &Self) -> bool {
         match (self, other) {
+            // The forms are canonical: equal storage is equal light.
             (Self::Uniform(a), Self::Uniform(b)) => a == b,
             (Self::Full(a), Self::Full(b)) => a == b,
             (Self::Sky(a, x), Self::Sky(b, y)) | (Self::Block(a, x), Self::Block(b, y)) => {
@@ -775,7 +723,7 @@ impl Light {
                 let v = sky << 4 | block;
                 !self.any_not(0xFF, v) && !other.any_not(0xFF, v)
             }
-            _ => (0..4096).all(|i| self.get(i) == other.get(i)),
+            _ => self.to_array() == other.to_array(),
         }
     }
 }
@@ -965,11 +913,10 @@ impl Section {
             }
         }
         // Only the kind of light that varies is kept.
-        if matches!(self.light, Light::Full(_)) {
-            let Light::Full(a) = std::mem::replace(&mut self.light, Light::Uniform(0)) else {
-                unreachable!()
-            };
-            self.light = Light::packed(a);
+        if let Light::Full(full) = &self.light
+            && (full.sky.uniform().is_some() || full.block.uniform().is_some())
+        {
+            self.light = Light::from_slice(&self.light.to_array());
         }
     }
 }
@@ -989,6 +936,10 @@ pub struct ColumnCensus {
     pub block_bytes: usize,
     pub biome_bytes: usize,
     pub light_bytes: usize,
+    /// What the light arrays would hold as `DataLayer`s, the form before rows (`Light::layer_bytes`).
+    pub light_layer_bytes: usize,
+    /// Distinct sections whose block words are packed (the warm tier, `terrain_tiers`).
+    pub packed_block_sections: usize,
     pub heightmap_bytes: usize,
     /// The section records themselves (`Arc<Section>`).
     pub section_record_bytes: usize,
@@ -1581,6 +1532,10 @@ impl Chunk {
             if section.light.heap_bytes() != 0 {
                 census.light_arrays += 1;
                 census.light_bytes += section.light.heap_bytes();
+                census.light_layer_bytes += section.light.layer_bytes();
+            }
+            if section.blocks.is_compressed() {
+                census.packed_block_sections += 1;
             }
         }
     }

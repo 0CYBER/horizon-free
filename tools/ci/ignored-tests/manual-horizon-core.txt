@@ -3,6 +3,7 @@ horizon-core paletted::tests::benchmark_pack by-hand manual # microbenchmark; ru
 horizon-core paletted::tests::benchmark_pack_and_unpack_widths by-hand manual # microbenchmark; run with --ignored --nocapture
 horizon-core paletted::tests::benchmark_palette_ids by-hand manual # microbenchmark; run with --ignored --nocapture
 horizon-core paletted::tests::benchmark_unpack by-hand manual # microbenchmark; run with --ignored --nocapture
+horizon-core paletted::tests::benchmark_warm_reads by-hand manual # microbenchmark; run with --ignored --nocapture
 horizon-core random::positional::tests::benchmark_legacy_positional_at by-hand manual # benchmark
 horizon-core storage::tests::benchmark_unpack by-hand manual # microbenchmark; run with --ignored --nocapture
 horizon-core ticks::tests::benchmark_future_only_deadline_scans by-hand manual # microbenchmark; run with --ignored --nocapture

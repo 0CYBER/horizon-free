@@ -1064,18 +1064,10 @@ pub fn apply_relighting(chunk: &mut Chunk, lights: Vec<Light>, changed: &mut Lig
         let old = &section.light;
         let classes = match (old, &light) {
             (Light::Uniform(a), Light::Uniform(b)) if a == b => continue,
-            // (most sections of a chunk relit for a neighbour's edit keep their light: one comparison of the whole)
-            (Light::Full(a), Light::Full(b)) => LightChanges::classes_differing(a, b),
-            _ => {
-                let mut classes = 0;
-                for i in 0..4096 {
-                    if old.get(i) != light.get(i) {
-                        let (x, y, z) = (i as i32 & 15, (i >> 8) as i32, (i >> 4) as i32 & 15);
-                        classes |= 1 << LightChanges::class(x, y, z);
-                    }
-                }
-                classes
-            }
+            // (most sections of a chunk relit for a neighbour's edit keep their light: the forms are
+            // canonical, so one comparison of the storage)
+            _ if old.same_as(&light) => continue,
+            _ => LightChanges::classes_differing(&old.to_array(), &light.to_array()),
         };
         if classes != 0 {
             changed.add((chunk.x, sy as i32, chunk.z), classes);
@@ -1159,16 +1151,18 @@ pub fn light_from_layers<L: AsRef<[u8]>>(
                 section.light = Light::Uniform(target);
                 section.compact();
             } else {
+                let layer: &[u8; 2048] = slice.try_into().expect("checked 2048 bytes");
                 let current = &chunk.sections[si];
-                if matches!(&current.light, Light::Sky(layer, 0) if layer.as_slice() == slice)
-                    && !section_needs_compact(current)
+                if matches!(&current.light, Light::Sky(rows, 0) if {
+                    let mut buf = [0u8; 2048];
+                    rows.write_layer(&mut buf);
+                    &buf[..] == slice
+                }) && !section_needs_compact(current)
                 {
                     continue;
                 }
-                let mut layer = Box::new([0u8; 2048]);
-                layer.copy_from_slice(slice);
                 let section = Arc::make_mut(&mut chunk.sections[si]);
-                section.light = Light::Sky(layer, 0);
+                section.light = Light::Sky(crate::chunk::NibbleRows::from_layer(layer), 0);
                 section.compact();
             }
             continue;
@@ -1564,18 +1558,13 @@ fn classes_differing_light(old: &Light, new: &[u8; 4096]) -> u32 {
     let mut classes = 0u32;
     let rows_new = new.as_chunks::<16>().0;
     match old {
-        Light::Full(a) => {
-            for (row, (ra, rb)) in a.as_chunks::<16>().0.iter().zip(rows_new).enumerate() {
-                classes |= row_diff_classes(row, ra, rb);
-            }
-        }
         Light::Uniform(v) => {
             let uniform = [*v; 16];
             for (row, rb) in rows_new.iter().enumerate() {
                 classes |= row_diff_classes(row, &uniform, rb);
             }
         }
-        Light::Sky(..) | Light::Block(..) => {
+        Light::Sky(..) | Light::Block(..) | Light::Full(..) => {
             let mut old_row = [0u8; 16];
             for (row, rb) in rows_new.iter().enumerate() {
                 old.copy_run(row << 4, &mut old_row);
@@ -1753,10 +1742,10 @@ fn relight_region(
                                     sky_seeds.push((x, y, z));
                                 }
                             }
-                            Light::Sky(layer, _) => {
+                            Light::Sky(rows, _) => {
                                 for y in y_lo..=y_hi {
                                     let i = (((y & 15) as usize) << 8) | col_i;
-                                    if nibble(&layer[..], i) != 15 {
+                                    if rows.get(i) != 15 {
                                         sky_seeds.push((x, y, z));
                                     }
                                 }
@@ -1764,7 +1753,7 @@ fn relight_region(
                             Light::Full(a) => {
                                 for y in y_lo..=y_hi {
                                     let i = (((y & 15) as usize) << 8) | col_i;
-                                    if (a[i] >> 4) != 15 {
+                                    if a.sky.get(i) != 15 {
                                         sky_seeds.push((x, y, z));
                                     }
                                 }
@@ -1786,11 +1775,11 @@ fn relight_region(
                                     y -= 1;
                                 }
                             }
-                            Light::Sky(layer, _) => {
+                            Light::Sky(rows, _) => {
                                 let mut stopped = false;
                                 while y >= sec_y {
                                     let i = (((y & 15) as usize) << 8) | col_i;
-                                    if nibble(&layer[..], i) == 15 {
+                                    if rows.get(i) == 15 {
                                         sky_seeds.push((x, y, z));
                                         y -= 1;
                                     } else {
@@ -1806,7 +1795,7 @@ fn relight_region(
                                 let mut stopped = false;
                                 while y >= sec_y {
                                     let i = (((y & 15) as usize) << 8) | col_i;
-                                    if (a[i] >> 4) == 15 {
+                                    if a.sky.get(i) == 15 {
                                         sky_seeds.push((x, y, z));
                                         y -= 1;
                                     } else {
@@ -2702,8 +2691,8 @@ pub(crate) mod tests {
         let region = [[None; 3], [None, Some(&current), None], [None; 3]];
         let lights = light_chunk(&region, &tables(), true);
         let storage = |light: &Light| match light {
-            Light::Full(data) => data.as_ptr(),
-            Light::Sky(layer, _) | Light::Block(layer, _) => layer.as_ptr(),
+            Light::Full(full) => full.sky.storage_ptr(),
+            Light::Sky(rows, _) | Light::Block(rows, _) => rows.storage_ptr(),
             Light::Uniform(_) => panic!("torch light varies"),
         };
         let result_storage = storage(&lights[0]);
@@ -2896,7 +2885,7 @@ pub(crate) mod tests {
         light_from_layers(&mut chunk, &layers, [15; 256], true);
 
         match &chunk.sections[10].light {
-            Light::Sky(layer, 0) => assert_eq!(layer.as_slice(), varying_sky.as_slice()),
+            Light::Sky(rows, 0) => assert_eq!(rows.to_layer().as_slice(), varying_sky.as_slice()),
             _ => panic!("expected direct Light::Sky(_, 0) for varying sky-only layer"),
         }
         for i in 0..4096 {
@@ -2912,7 +2901,9 @@ pub(crate) mod tests {
         assert!(matches!(chunk.sections[8].light, Light::Uniform(0x90)));
         assert!(matches!(chunk.sections[7].light, Light::Uniform(0x90)));
         match &chunk.sections[6].light {
-            Light::Sky(layer, 0) => assert_eq!(layer.as_slice(), alternating_sky.as_slice()),
+            Light::Sky(rows, 0) => {
+                assert_eq!(rows.to_layer().as_slice(), alternating_sky.as_slice())
+            }
             _ => panic!("expected Light::Sky(_, 0) for alternating-nibble sky layer"),
         }
         assert_eq!(chunk.sections[6].light(0), 0x70);
@@ -2981,7 +2972,7 @@ pub(crate) mod tests {
                         }
                     }
                 }
-                out.light = Light::Full(data);
+                out.light = Light::full(&data);
             }
             out.compact();
             sections.push(Arc::new(out));
@@ -3009,7 +3000,7 @@ pub(crate) mod tests {
             for i in 0..64 {
                 section.biomes.set(i, (i % 4) as u32);
             }
-            section.light = Light::Full(Box::new([0x87; 4096]));
+            section.light = Light::full(&[0x87; 4096]);
         }
         let h = HEIGHT as usize;
         let sky: Vec<_> = (0..W * W * h).map(|i| (i % 16) as u8).collect();
