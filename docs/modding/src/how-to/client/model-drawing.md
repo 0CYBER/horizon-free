@@ -132,6 +132,32 @@ draw.terrain_model(self.belt, options)?;
   `Model`, a missing sprite, a pose that flattens the model, a ratio out of range, and a shift
   whose numbers aren't finite, whose sprites are unknown or whose source sprite no face uses.
 
+## Faces lit as text is
+
+What a block entity, mob or player submit hook draws is shaded by the way each face points, as
+an entity's model is (`Lighting`'s two level lights): a face towards north or south keeps about
+0.74 of its colour, east or west about 0.5, down 0.4, up all of it. An icon drawn in the world,
+such as a value box's frame, is drawn instead as vanilla draws text (`RenderTypes.text`): lit by
+its light and tint alone, the same from every side. `draw.set_shade(false)` draws so until
+`draw.set_shade(true)`:
+
+```rust,ignore
+draw.set_shade(false);
+draw.quad("mymod:icon/frame", corners, [0.0, 0.0, 16.0, 16.0], 0xFFFFFF);
+draw.set_shade(true);
+```
+
+- It covers `quad`, `cube`, `block`, `model` and `model_part`. `text` and `fluid_box` are never
+  shaded by direction, `terrain_model` has its own `shade` option, and items keep their own lighting.
+- `unlit(true)` overrides both shading and light. You can still change either setting while
+  unlit. For example, after `set_shade(false)` and `unlit(false)`, faces use the current light
+  without directional shading.
+- Each call of the hook starts shaded. Kept geometry (`keep`) stays as it was drawn.
+- An unshaded `model` is drawn on the CPU, never as a prepared GPU copy, which the shader shades
+  by its normals.
+- Under a shader pack the faces reach the pack with their unshaded colour and their normal, and
+  the pack lights them as it lights the rest of the block entity or mob they are drawn on.
+
 ## Persistent groups
 
 - `host.create_group(model, capacity)` reserves up to 16,384 copies of a resolved standalone

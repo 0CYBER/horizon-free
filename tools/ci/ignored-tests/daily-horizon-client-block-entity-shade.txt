@@ -1,0 +1,2 @@
+# Block entity parts drawn unshaded (BlockEntityDrawContext::set_shade, horizon-rust/horizon#21418).
+horizon-client game::native_block_entity_draw::tests::unshaded_faces_draw_the_texel_and_shaded_ones_vanillas_entity_shading lib daily resources # Software Vulkan required.
