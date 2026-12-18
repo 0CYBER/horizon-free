@@ -220,7 +220,9 @@ impl Game<'_> {
             }
             return;
         }
-        self.click_inventory(right);
+        // The book already saw this press above; a second dispatch could
+        // place the recipe under a just-refused overlay click.
+        self.click_inventory_after_book(right);
     }
     /// Mouse movement while a quick craft drag is running.
     pub(super) fn inventory_drag_move(&mut self) {

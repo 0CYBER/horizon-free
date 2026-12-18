@@ -1,5 +1,5 @@
 //! Inventory animation hooks on real Game frames and the software Vulkan HUD painter.
-use super::{BookType, Game, HudBatch, ItemStack, Screen};
+use super::{BookType, Game, HudBatch, ItemStack, Overlay, Screen};
 use crate::game::native_entity_refs::tests::with_client_game;
 use horizon_client::{command::args::GameMode, gfx::entity_pixel_test::render_hud};
 use mod_api::{
@@ -24,6 +24,16 @@ const HOTBAR: &str = "minecraft:hotbar";
 
 fn render(game: &Game<'_>, batch: &HudBatch, size: [u32; 2]) -> Vec<u8> {
     render_hud(batch, &game.gui.atlas, size).expect("software Vulkan inventory draw")
+}
+
+/// Whether the crafting book's entry can be crafted from what the menu holds now.
+fn craftable(game: &mut Game<'_>, entry_index: usize) -> bool {
+    let available = game.pad_recipe_stock();
+    game.recipe_ui.book.as_ref().is_some_and(|book| {
+        book.entries
+            .get(entry_index)
+            .is_some_and(|entry| book.can_craft(entry, &available))
+    })
 }
 
 fn frame(game: &mut Game<'_>, size: [u32; 2]) -> Vec<u8> {
@@ -388,5 +398,271 @@ fn recipe_book_time_advances_by_the_clocks_delta_ticks() {
         game.frame_ticks = 99.0;
         game.hud_layers(SIZE);
         assert_eq!(game.recipe_ui.time, 1.25);
+    });
+}
+
+/// `RecipeBookComponent.tryPlaceRecipe`: clicking the recipe placed last
+/// again is refused once it can no longer be crafted — nothing is placed,
+/// the book stays open and the click is not claimed — while another
+/// uncraftable recipe still places (here, as a ghost).
+#[test]
+#[ignore = "daily"]
+fn repeat_click_on_the_last_placed_recipe_is_refused_once_it_cannot_be_crafted() {
+    with_client_game(|game| {
+        game.title = None;
+        game.screen = Screen::Inventory;
+        game.container = None;
+        game.craft_size = 2;
+        game.settings.gui_scale = 1;
+        game.level.recipe_book.open = [false; 4];
+        game.level.recipe_book.filtering = [false; 4];
+        game.ui.hide_gui = true;
+        game.inventory.fill(None);
+        game.inventory[0] = Some(ItemStack::new("minecraft:oak_planks", 4));
+        game.level
+            .recipe_book
+            .recipes
+            .insert("minecraft:crafting_table".to_owned());
+        game.level
+            .recipe_book
+            .recipes
+            .insert("minecraft:stick".to_owned());
+        game.level.recipe_book.open[BookType::Crafting.index()] = true;
+        let size = [500, 240];
+        game.recipe_ui.test_viewport = Some(size);
+        let batch = HudBatch::scratch(size);
+        let book_type = BookType::Crafting;
+        game.refresh_book_view(book_type);
+        let target = game
+            .recipe_ui
+            .book
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.id == "minecraft:crafting_table")
+            .expect("the book lists the crafting table");
+        let click_button_of = |game: &Game<'_>, entry: usize| {
+            let (n, at) = game
+                .recipe_ui
+                .view
+                .buttons
+                .iter()
+                .enumerate()
+                .find_map(|(n, b)| {
+                    b.entries
+                        .iter()
+                        .position(|&(i, _)| i == entry)
+                        .map(|at| (n, at))
+                })
+                .expect("the entry has a button");
+            (n, at)
+        };
+        let (xo, yo) = game.book_origin(&batch);
+        let (n, at) = click_button_of(game, target);
+        let (x, y) = Game::button_pos(xo, yo, n);
+        game.recipe_ui.time = at as f32 * 30.0;
+        game.cursor = (x + 2.0, y + 2.0).into();
+        assert!(game.recipe_book_click(false), "the first click places");
+        assert!(
+            (100..104).all(|s| game.slot_mut(s).is_some()),
+            "the recipe's ingredients fill the grid"
+        );
+
+        // The ingredients go away without a crafting-slot click (thrown,
+        // moved into a chest…): the recipe placed last cannot be crafted.
+        game.inventory.fill(None);
+        for s in 100..104 {
+            *game.slot_mut(s) = None;
+        }
+        assert!(!craftable(game, target));
+        assert!(
+            !game.recipe_book_click(false),
+            "the repeat click is refused and not claimed"
+        );
+        assert!(game.book_open(book_type), "the book stays open");
+        assert!(
+            (100..104).all(|s| game.slot_mut(s).is_none()),
+            "nothing is placed again"
+        );
+        assert!(game.recipe_ui.ghost.is_empty(), "no ghost recipe either");
+
+        // A different recipe the player cannot craft is not refused: it
+        // places, and locally that shows as a ghost recipe.
+        let stick = game
+            .recipe_ui
+            .book
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.id == "minecraft:stick")
+            .expect("the book lists the stick");
+        let (xo, yo) = game.book_origin(&batch);
+        let (n, at) = click_button_of(game, stick);
+        let (x, y) = Game::button_pos(xo, yo, n);
+        game.recipe_ui.time = at as f32 * 30.0;
+        game.cursor = (x + 2.0, y + 2.0).into();
+        assert!(game.recipe_book_click(false), "the other recipe places");
+        assert!(
+            !game.recipe_ui.ghost.is_empty(),
+            "the uncraftable other recipe ghosts into the grid"
+        );
+    });
+}
+
+/// The press that reaches the book first (`inventory_press`) must not offer
+/// the same press to the book again through its container fallback: a refused
+/// overlay click on the last placed recipe consumes the overlay, so a second
+/// dispatch would place the recipe on the button underneath instead.
+#[test]
+#[ignore = "daily"]
+fn refused_overlay_click_is_not_redispatched_to_the_button_underneath() {
+    with_client_game(|game| {
+        game.title = None;
+        game.screen = Screen::Inventory;
+        game.container = None;
+        game.craft_size = 2;
+        game.settings.gui_scale = 1;
+        game.level.recipe_book.open = [false; 4];
+        game.level.recipe_book.filtering = [false; 4];
+        game.ui.hide_gui = true;
+        game.inventory.fill(None);
+        game.inventory[0] = Some(ItemStack::new("minecraft:oak_planks", 4));
+        game.level
+            .recipe_book
+            .recipes
+            .insert("minecraft:crafting_table".to_owned());
+        game.level
+            .recipe_book
+            .recipes
+            .insert("minecraft:stick".to_owned());
+        game.level.recipe_book.open[BookType::Crafting.index()] = true;
+        let size = [500, 240];
+        game.recipe_ui.test_viewport = Some(size);
+        let batch = HudBatch::scratch(size);
+        let book_type = BookType::Crafting;
+        game.refresh_book_view(book_type);
+        let entry_of = |game: &Game<'_>, id: &str| {
+            game.recipe_ui
+                .book
+                .as_ref()
+                .unwrap()
+                .entries
+                .iter()
+                .position(|e| e.id == id)
+                .unwrap_or_else(|| panic!("the book lists {id}"))
+        };
+        let button_of = |game: &Game<'_>, entry: usize| {
+            let (n, at) = game
+                .recipe_ui
+                .view
+                .buttons
+                .iter()
+                .enumerate()
+                .find_map(|(n, b)| {
+                    b.entries
+                        .iter()
+                        .position(|&(i, _)| i == entry)
+                        .map(|at| (n, at))
+                })
+                .expect("the entry has a button");
+            (n, at)
+        };
+        // Place the crafting table recipe once, then take its ingredients
+        // away from elsewhere: it is the last placed and no longer craftable.
+        let placed = entry_of(game, "minecraft:crafting_table");
+        let (xo, yo) = game.book_origin(&batch);
+        let (n, at) = button_of(game, placed);
+        let (x, y) = Game::button_pos(xo, yo, n);
+        game.recipe_ui.time = at as f32 * 30.0;
+        game.cursor = (x + 2.0, y + 2.0).into();
+        assert!(game.recipe_book_click(false), "the first click places");
+        game.inventory.fill(None);
+        for s in 100..104 {
+            *game.slot_mut(s) = None;
+        }
+        assert!(!craftable(game, placed));
+        // An alternatives overlay of the placed recipe sits over the stick
+        // button: its first cell is the refused repeat click, and the stick
+        // button underneath is what a second dispatch would place.
+        let stick = entry_of(game, "minecraft:stick");
+        let (xo, yo) = game.book_origin(&batch);
+        let (bn, _) = button_of(game, stick);
+        let (bx, by) = Game::button_pos(xo, yo, bn);
+        game.recipe_ui.overlay = Some(Overlay {
+            x: bx - 4.0,
+            y: by - 5.0,
+            entries: vec![(placed, false), (stick, false)],
+        });
+        game.recipe_ui.time = 0.0;
+        game.cursor = (bx + 2.0, by + 2.0).into();
+        game.inventory_press(false);
+        assert!(game.book_open(book_type), "the book stays open");
+        assert!(
+            (100..104).all(|s| game.slot_mut(s).is_none()),
+            "nothing is placed by the refused click"
+        );
+        assert!(
+            game.recipe_ui.ghost.is_empty(),
+            "the button underneath must not place its recipe on the same press"
+        );
+    });
+}
+
+/// A server's furnace menu has a furnace book: `remote_open_screen_body`
+/// gives it a furnace container, so `active_book` is the furnace book while
+/// `remote` is set. The book must count the furnace input (slot 300), not a
+/// crafting grid the server never sent, or a craftable smelting recipe looks
+/// uncraftable and the repeat-click guard refuses it.
+#[test]
+#[ignore = "daily"]
+fn remote_furnace_book_counts_the_furnace_input() {
+    use horizon_client::containers::{BlockEntity, Furnace, FurnaceKind};
+    with_client_game(|game| {
+        let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(pipe, "RecipeFurnace").unwrap();
+        game.screen = Screen::Inventory;
+        game.station = None;
+        game.craft_size = 2;
+        game.remote
+            .as_mut()
+            .unwrap()
+            .menu
+            .set(Some((7, "minecraft:furnace".into())));
+        let pos = (0, 64, 0);
+        game.world.block_entities.insert(
+            pos,
+            BlockEntity::Furnace(Furnace {
+                kind: FurnaceKind::Furnace,
+                items: [None, None, None],
+                lit_remaining: 0,
+                lit_total: 0,
+                cooking_timer: 0,
+                cooking_total: 0,
+                speed: 1.0,
+                recipes_used: std::collections::HashMap::new(),
+            }),
+        );
+        game.container = Some(pos);
+        assert_eq!(game.active_book(), Some(BookType::Furnace));
+        game.inventory.fill(None);
+        *game.slot_mut(300) = Some(ItemStack::new("minecraft:cobblestone", 1));
+        assert!(
+            game.book_available(BookType::Furnace)
+                .keys()
+                .iter()
+                .any(|key| &**key == "minecraft:cobblestone"),
+            "the furnace input is counted"
+        );
+        *game.slot_mut(300) = None;
+        assert!(
+            !game
+                .book_available(BookType::Furnace)
+                .keys()
+                .iter()
+                .any(|key| &**key == "minecraft:cobblestone"),
+            "an empty furnace input counts nothing"
+        );
     });
 }

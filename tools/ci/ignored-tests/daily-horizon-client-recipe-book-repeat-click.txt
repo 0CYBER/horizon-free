@@ -1,0 +1,3 @@
+horizon-client game::recipe_book::animation_draw_tests::repeat_click_on_the_last_placed_recipe_is_refused_once_it_cannot_be_crafted lib daily resources
+horizon-client game::recipe_book::animation_draw_tests::refused_overlay_click_is_not_redispatched_to_the_button_underneath lib daily resources
+horizon-client game::recipe_book::animation_draw_tests::remote_furnace_book_counts_the_furnace_input lib daily resources

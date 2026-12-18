@@ -910,10 +910,21 @@ impl Game<'_> {
         }
     }
     pub(super) fn click_inventory(&mut self, right: bool) {
+        self.click_inventory_inner(right, true);
+    }
+    /// `click_inventory` for `inventory_press`, which already offered this
+    /// press to the recipe book: a refused repeat click on the last placed
+    /// recipe is unclaimed (`recipe_book_click` false), and dispatching to
+    /// the book again would reach the button underneath the alternatives
+    /// overlay it just consumed and place a different recipe instead.
+    pub(super) fn click_inventory_after_book(&mut self, right: bool) {
+        self.click_inventory_inner(right, false);
+    }
+    fn click_inventory_inner(&mut self, right: bool, try_book: bool) {
         if self.mod_browser_press(right) || self.mount_click(right) {
             return;
         }
-        if self.recipe_book_click(right) {
+        if try_book && self.recipe_book_click(right) {
             return;
         }
         if self.station_click(right) {
