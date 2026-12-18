@@ -2506,6 +2506,8 @@ horizon-client game::shield::durability_tests::a_damage_item_part_changes_the_we
 horizon-client game::shield::durability_tests::shield_break_clears_the_active_use lib daily resources
 horizon-client game::shield::ram_tests::a_shield_halves_the_push_of_a_ram lib daily resources
 horizon-client game::shoulders::mod_parrot_tests::a_mod_parrot_type_rides_a_shoulder_as_itself lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::switching_to_spectator_puts_the_shoulder_parrot_back_in_the_world lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::switching_to_spectator_within_twenty_ticks_keeps_the_shoulder_parrot lib daily resources
 horizon-client game::sign_edit::sign_edit_tests::a_dye_is_refused_while_another_player_edits_the_sign lib daily resources
 horizon-client game::sign_edit::sign_edit_tests::a_placed_sign_with_a_translated_line_opens_no_editor lib daily resources
 horizon-client game::sign_edit::sign_edit_tests::a_sign_lets_its_editor_go_when_they_walk_away_or_leave lib daily resources

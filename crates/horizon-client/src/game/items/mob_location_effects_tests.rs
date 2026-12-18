@@ -105,9 +105,9 @@ fn broken_frost_walker_boots_newly_worn_freeze_nothing() {
     boots.damage = max_damage;
     game.armor[3] = Some(boots);
     // Newly worn (changed) but standing still: only the change run applies.
-    game.location_changed_effects([8.5, 100.0, 8.5], true);
+    game.location_changed_effects([8.5, 100.0, 8.5], true, false);
     assert!(game.run_command("execute if block 8 99 8 minecraft:water"));
     game.armor[3].as_mut().unwrap().damage = 0;
-    game.location_changed_effects([8.5, 100.0, 8.5], true);
+    game.location_changed_effects([8.5, 100.0, 8.5], true, false);
     assert!(game.run_command("execute if block 8 99 8 minecraft:frosted_ice"));
 }

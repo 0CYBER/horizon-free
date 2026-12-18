@@ -389,15 +389,22 @@ impl Game<'_> {
                 game.movement_stats(Vec3::new(d[0], d[1], d[2]));
             }
             // LivingEntity.baseTick: a new block position runs the worn
-            // enchantments' location_changed effects (frost walker).
-            game.location_changed_effects([start.x, start.y, start.z], from_ground);
+            // enchantments' location_changed effects (frost walker). A
+            // spectator exit since the last tick forces the run in both
+            // location paths below, taken once here.
+            let force_location_effects = std::mem::take(&mut game.force_location_effects);
+            game.location_changed_effects(
+                [start.x, start.y, start.z],
+                from_ground,
+                force_location_effects,
+            );
             // LivingEntity.baseTick: outside the world border (the `else` of
             // the in-wall hurt above), then tickEffects.
             game.border_damage(in_wall);
             game.tick_mob_effects();
             // Soul Speed's effects (LivingEntity.baseTick's location_changed
             // and tick effects); its particle goes to the players around.
-            soul = game.tick_soul_speed();
+            soul = game.tick_soul_speed(force_location_effects);
             game.handle_shoulder_entities();
             let Some(player) = game.player.as_mut() else {
                 return (Vec::new(), None);

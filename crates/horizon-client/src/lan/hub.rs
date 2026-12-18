@@ -7032,7 +7032,14 @@ impl Hub {
     ) {
         let Some(uuid) = self
             .update_guest(conn, |g| {
+                let was_spectator = g.spectator();
                 g.change_game_mode(mode);
+                // Leaving spectator (`ServerPlayer.setGameMode`): the worn
+                // armor's location-changed effects run on the next tick even
+                // in the same block on the ground.
+                if was_spectator && !g.spectator() {
+                    g.force_location_effects = true;
+                }
                 // GameType.updatePlayerAbilities: the mode's flags, on the abilities
                 // the fork keeps them in (spectator flies, creative keeps what it had).
                 g.abilities.update_for_mode(mode);
