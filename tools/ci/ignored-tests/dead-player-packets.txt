@@ -1,3 +1,4 @@
 # A dead guest's sign text, held slot and menu click, and its gated drop: the test game reads the prepared 26.3 data.
 # PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::packets::dead_player_packets_tests::a_dead_creative_guest_throws_a_stack_out_of_the_creative_screen lib daily resources
 horizon-client game::lan_actions::packets::dead_player_packets_tests::a_dead_guests_sign_slot_and_menu_click_follow_vanilla lib daily resources
