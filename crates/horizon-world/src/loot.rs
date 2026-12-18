@@ -15,7 +15,7 @@ mod query_context;
 pub use fill::ContainerLootContext;
 #[path = "loot/tags.rs"]
 mod loot_tags;
-use horizon_core::random::{LegacyRandom, RandomSource};
+use horizon_core::random::{InvalidBound, LegacyRandom, RandomSource};
 pub use loot_tags::LootTags;
 use serde_json::Value;
 use std::{
@@ -2034,6 +2034,7 @@ impl LootData {
             enchanted_level: None,
             origin,
             enchant_level: 0,
+            thrown: false,
         };
         let mut chance = chance;
         c.equipment_drops(&params.this, "victim", &mut chance);
@@ -2137,6 +2138,7 @@ impl LootData {
             enchanted_level,
             origin: params.origin,
             enchant_level: 0,
+            thrown: false,
         };
         let mut items = Vec::new();
         c.table_raw(table, json, &mut |c, stack| c.data.split(stack, &mut items));
@@ -2215,37 +2217,35 @@ fn shuffle<T>(list: &mut [T], random: &mut impl RandomSource) {
         list.swap(i - 1, j);
     }
 }
-/// EnchantmentHelper's weighted selection over the eligible registry entries.
+/// EnchantmentHelper's weighted selection over the eligible registry
+/// entries (`WeightedRandom.getRandomItem`): the long total is checked
+/// before any draw -- over `i32::MAX` `getTotalWeight` throws, and a
+/// negative total throws in `getRandomItem`. Horizon has no exception to
+/// propagate, so those cases return `Err(InvalidBound)` with zero draws
+/// consumed and the caller aborts the roll (see `Context::thrown`).
 fn weighted_enchantment(
     data: &LootData,
     random: &mut impl RandomSource,
     list: &[(usize, i32)],
-) -> Option<(usize, i32)> {
+) -> Result<Option<(usize, i32)>, InvalidBound> {
     let total: i64 = list
         .iter()
         .map(|&(i, _)| i64::from(data.enchantments[i].weight))
         .sum();
-    if total <= 0 {
-        return None;
+    if total < 0 || total > i64::from(i32::MAX) {
+        return Err(InvalidBound);
     }
-    let mut selection = weight_draw(random, total);
+    if total == 0 {
+        return Ok(None);
+    }
+    let mut selection = i64::from(random.next_int_bound(total as i32)?);
     for &entry in list {
         selection -= i64::from(data.enchantments[entry.0].weight);
         if selection < 0 {
-            return Some(entry);
+            return Ok(Some(entry));
         }
     }
-    None
-}
-
-// Preserve vanilla's int draw. Oversized pack totals use one unsigned long
-// modulo the total, a bounded, slightly biased fallback.
-fn weight_draw(random: &mut impl RandomSource, total: i64) -> i64 {
-    if total <= i64::from(i32::MAX) {
-        i64::from(random.next_int_bound(total as i32).unwrap_or(0))
-    } else {
-        ((random.next_long() as u64) % total as u64) as i64
-    }
+    Ok(None)
 }
 
 /// Whether a codec's id names `full`: identical strings match, and a bare path
@@ -2361,6 +2361,16 @@ struct Context<'a, R> {
     /// whose effect this roll is evaluating (0 outside one), read by the
     /// `enchantment_level` number provider.
     enchant_level: i32,
+    /// A vanilla throw out of the roll (`RandomSource.nextInt` on a
+    /// non-positive wrapped weight total, `WeightedRandom` on an
+    /// out-of-range enchantment total). Vanilla propagates the exception
+    /// out of `getRandomItemsRaw`, so no further draws happen and stacks
+    /// already handed to the consumer stay handed over. Horizon returns
+    /// those partial stacks instead of unwinding: once set, every loop
+    /// below stops, no further stack is emitted, and the random is left
+    /// exactly where the throw point left it (zero draws consumed by the
+    /// throwing draw itself).
+    thrown: bool,
 }
 type Sink<'s, R> = dyn FnMut(&mut Context<'_, R>, LootStack) + 's;
 
@@ -2874,7 +2884,13 @@ impl<R: RandomSource> Context<'_, R> {
         }
     }
     /// An item modifier (typed object, inline list or registry reference).
+    /// Once the roll has thrown (`Context::thrown`), no further modifier
+    /// in the chain draws: vanilla's exception unwinds straight out, so
+    /// the random stays exactly where the throw left it.
     fn modify(&mut self, m: &Value, stack: LootStack) -> LootStack {
+        if self.thrown {
+            return stack;
+        }
         let data = self.data;
         match m {
             Value::Null => stack,
@@ -2897,6 +2913,9 @@ impl<R: RandomSource> Context<'_, R> {
         match f["type"].as_str().unwrap_or("") {
             "minecraft:sequence" => {
                 for function in f["functions"].as_array().into_iter().flatten() {
+                    if self.thrown {
+                        break;
+                    }
                     stack = self.modify(function, stack);
                 }
             }
@@ -3524,6 +3543,9 @@ impl<R: RandomSource> Context<'_, R> {
                     let mut contents: Vec<LootStack> = Vec::new();
                     for entry in f["entries"].as_array().into_iter().flatten() {
                         self.contents_entry(entry, &mut contents);
+                        if self.thrown {
+                            break;
+                        }
                     }
                     contents.retain(|s| !s.is_empty());
                     let tag = container_contents_tag(&component, &contents, loot_stack_template);
@@ -3922,7 +3944,15 @@ impl<R: RandomSource> Context<'_, R> {
             return results;
         }
         let pick = |random: &mut R, list: &[(usize, i32)]| weighted_enchantment(data, random, list);
-        results.extend(pick(&mut self.random, &available));
+        // A `WeightedRandom` throw discards the picks made so far and
+        // propagates out of the roll (see `Context::thrown`).
+        match pick(&mut self.random, &available) {
+            Ok(one) => results.extend(one),
+            Err(_) => {
+                self.thrown = true;
+                return Vec::new();
+            }
+        }
         while self.random.next_int_bound(50).unwrap_or(0) <= cost {
             if let Some(&(last, _)) = results.last() {
                 available.retain(|&(i, _)| data.compatible_enchantments(last, i));
@@ -3930,22 +3960,33 @@ impl<R: RandomSource> Context<'_, R> {
             if available.is_empty() {
                 break;
             }
-            results.extend(pick(&mut self.random, &available));
+            match pick(&mut self.random, &available) {
+                Ok(one) => results.extend(one),
+                Err(_) => {
+                    self.thrown = true;
+                    return Vec::new();
+                }
+            }
             cost /= 2;
         }
         results
     }
     /// LootTable.getRandomItemsRaw.
     fn table_raw(&mut self, name: &str, table: &Value, sink: &mut Sink<'_, R>) {
-        if self.visited.iter().any(|v| v == name) {
+        if self.thrown || self.visited.iter().any(|v| v == name) {
             return;
         }
         self.visited.push(name.to_owned());
         let table_modifier = &table["modifier"];
         for pool in table["pools"].as_array().into_iter().flatten() {
+            if self.thrown {
+                break;
+            }
             if !pool["condition"].is_null() && !self.condition(&pool["condition"]) {
                 continue;
             }
+            // LootPool.addRandomItems: `rolls.getInt` draws before
+            // `bonusRolls.getFloat`.
             let base = self.int(&pool["rolls"]);
             let bonus = if pool["bonus_rolls"].is_null() {
                 0.0
@@ -3954,9 +3995,18 @@ impl<R: RandomSource> Context<'_, R> {
             };
             let rolls = base + (bonus * self.luck).floor() as i32;
             for _ in 0..rolls {
+                if self.thrown {
+                    break;
+                }
                 self.add_random_item(pool, &mut |c, stack| {
                     let stack = c.modify(&pool["modifier"], stack);
+                    if c.thrown {
+                        return;
+                    }
                     let stack = c.modify(table_modifier, stack);
+                    if c.thrown {
+                        return;
+                    }
                     sink(c, stack);
                 });
             }
@@ -3969,24 +4019,28 @@ impl<R: RandomSource> Context<'_, R> {
         for entry in pool["entries"].as_array().into_iter().flatten() {
             self.expand(entry, &mut valid);
         }
-        // EntryBase.getWeight: max(floor(weight + quality * luck), 0).
+        // The pool consumer keeps an entry iff its effective weight is
+        // positive (see `expand`) and totals those weights in a Java
+        // `int` (`MutableInt`), so the sum wraps.
         let luck = self.luck;
-        let weight = |c: &Choice<'_>| {
-            let e = c.entry;
-            let w = int_value(&e["weight"]).unwrap_or(1) as f32
-                + int_value(&e["quality"]).unwrap_or(0) as f32 * luck;
-            w.floor().max(0.0) as i32
-        };
-        let total: i64 = valid.iter().map(|e| i64::from(weight(e))).sum();
+        let weight = |c: &Choice<'_>| Self::effective_weight(c.entry, luck);
+        let total = valid
+            .iter()
+            .fold(0i32, |total, e| total.wrapping_add(weight(e)));
         if total == 0 || valid.is_empty() {
             return;
         }
         let chosen = if valid.len() == 1 {
             valid.swap_remove(0)
+        } else if total < 0 {
+            // `random.nextInt(total)` throws "Bound must be positive"
+            // before drawing; abort the roll with no draw consumed.
+            self.thrown = true;
+            return;
         } else {
-            let mut index = weight_draw(&mut self.random, total);
+            let mut index = self.random.next_int_bound(total).unwrap_or(0);
             let Some(at) = valid.iter().position(|e| {
-                index -= i64::from(weight(e));
+                index -= weight(e);
                 index < 0
             }) else {
                 return;
@@ -3994,6 +4048,13 @@ impl<R: RandomSource> Context<'_, R> {
             valid.swap_remove(at)
         };
         self.create(&chosen, sink);
+    }
+    /// `EntryBase.getWeight`: `max(floor(weight + quality * luck), 0)`, the
+    /// float-to-int conversion saturating as Java's does.
+    fn effective_weight(entry: &Value, luck: f32) -> i32 {
+        let w = int_value(&entry["weight"]).unwrap_or(1) as f32
+            + int_value(&entry["quality"]).unwrap_or(0) as f32 * luck;
+        w.floor().max(0.0) as i32
     }
     /// LootPoolEntryContainer.expand: the singleton entries that can run.
     /// One `set_contents` entry expanded the way
@@ -4003,6 +4064,9 @@ impl<R: RandomSource> Context<'_, R> {
     /// produces nothing. Returns whether the entry produced, for
     /// `alternatives`. `dynamic` and `slots` entries are not expanded.
     fn contents_entry(&mut self, entry: &Value, out: &mut Vec<LootStack>) -> bool {
+        if self.thrown {
+            return false;
+        }
         if !entry["condition"].is_null() && !self.condition(&entry["condition"]) {
             return false;
         }
@@ -4100,8 +4164,12 @@ impl<R: RandomSource> Context<'_, R> {
                 }
                 true
             }
+            // The pool consumer keeps a singleton iff its effective weight
+            // (`EntryBase.getWeight`, with luck) is positive, so the raw
+            // weight must not pre-filter here: a raw-positive entry can be
+            // lucked to zero, and a raw-zero entry can be lucked positive.
             "minecraft:item" | "minecraft:empty" | "minecraft:loot_table" => {
-                if int_value(&entry["weight"]).unwrap_or(1) > 0 {
+                if Self::effective_weight(entry, self.luck) > 0 {
                     out.push(Choice { entry, item: None });
                 }
                 true
@@ -4110,8 +4178,8 @@ impl<R: RandomSource> Context<'_, R> {
             "minecraft:tag" => {
                 if entry["expand"].as_bool().unwrap_or(false) {
                     let items = self.data.holder_set("item", &entry["items"]);
-                    for item in items {
-                        if int_value(&entry["weight"]).unwrap_or(1) > 0 {
+                    if Self::effective_weight(entry, self.luck) > 0 {
+                        for item in items {
                             out.push(Choice {
                                 entry,
                                 item: Some(item),
@@ -4120,7 +4188,7 @@ impl<R: RandomSource> Context<'_, R> {
                     }
                     true
                 } else {
-                    if int_value(&entry["weight"]).unwrap_or(1) > 0 {
+                    if Self::effective_weight(entry, self.luck) > 0 {
                         out.push(Choice { entry, item: None });
                     }
                     true
@@ -4134,8 +4202,13 @@ impl<R: RandomSource> Context<'_, R> {
         let entry = choice.entry;
         let modifier = &entry["modifier"];
         let mut out = |c: &mut Context<'_, R>, stack: LootStack| {
+            if c.thrown {
+                return;
+            }
             let stack = c.modify(modifier, stack);
-            sink(c, stack);
+            if !c.thrown {
+                sink(c, stack);
+            }
         };
         match entry["type"].as_str().unwrap_or("") {
             "minecraft:item" => {
@@ -5180,6 +5253,10 @@ mod native_kinds_tests {
             [7, 0, 11],
             // Exactly i32::MAX, with weights representable by loot's f32 calculation.
             [1_073_741_760, 1_073_741_760, 127],
+            // Pool: effective weights saturate at i32::MAX and the MutableInt
+            // total wraps to 2_147_483_645 (still positive: one bound draw,
+            // always the first entry). Enchantments: `WeightedRandom`
+            // rejects a long total over i32::MAX before drawing.
             [i32::MAX; 3],
         ] {
             let entries: Vec<_> = weights.iter().enumerate().map(|(i,w)| serde_json::json!({"type":"minecraft:item", "name":format!("minecraft:item{i}"), "weight":w})).collect();
@@ -5203,46 +5280,346 @@ mod native_kinds_tests {
                     effects: Value::Null,
                 })
                 .collect();
+            // Pool oracle (`LootPool.addRandomItem` at luck 0, quality 0):
+            // keep effective-positive entries, wrap the total in an i32,
+            // no draw for a zero total or a single survivor, else one
+            // `nextInt(total)` and subtract in order. (A negative wrapped
+            // total is the throwing case, pinned separately below.)
+            let valid: Vec<(usize, i32)> = weights
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| (i, (w as f32).floor().max(0.0) as i32))
+                .filter(|&(_, w)| w > 0)
+                .collect();
+            let wrapped_total = valid
+                .iter()
+                .fold(0i32, |total, &(_, w)| total.wrapping_add(w));
+            // Enchantment oracle (`WeightedRandom.getRandomItem`): a long
+            // total over i32::MAX throws before drawing; zero is empty.
             let total: i64 = weights.iter().map(|&w| i64::from(w)).sum();
             for seed in 0..64 {
                 let mut expected = LegacyRandom::new(seed);
-                let expected_pick = if total == 0 {
-                    None
+                let ench_expected = if total < 0 || total > i64::from(i32::MAX) {
+                    Err(InvalidBound)
+                } else if total == 0 {
+                    Ok(None)
                 } else {
-                    let mut at = if total <= i64::from(i32::MAX) {
-                        i64::from(expected.next_int_bound(total as i32).unwrap())
-                    } else {
-                        ((expected.next_long() as u64) % total as u64) as i64
-                    };
-                    weights.iter().position(|&w| {
+                    let mut at = i64::from(expected.next_int_bound(total as i32).unwrap());
+                    Ok(weights.iter().position(|&w| {
                         at -= i64::from(w);
                         at < 0
-                    })
+                    }))
                 };
                 let mut random = LegacyRandom::new(seed);
                 assert_eq!(
                     weighted_enchantment(&data, &mut random, &[(0, 1), (1, 1), (2, 1)])
-                        .map(|e| e.0),
-                    expected_pick
+                        .map(|pick| pick.map(|e| e.0)),
+                    ench_expected,
+                    "enchantments {weights:?} seed {seed}"
                 );
-                assert_eq!(random.next_long(), expected.next_long());
+                assert_eq!(
+                    random.next_long(),
+                    expected.next_long(),
+                    "enchantments {weights:?} seed {seed}"
+                );
+                let mut expected = LegacyRandom::new(seed);
+                let pool_expected = if wrapped_total == 0 || valid.is_empty() {
+                    None
+                } else if valid.len() == 1 {
+                    Some(valid[0].0)
+                } else {
+                    let mut at = expected.next_int_bound(wrapped_total).unwrap();
+                    valid
+                        .iter()
+                        .find(|&&(_, w)| {
+                            at -= w;
+                            at < 0
+                        })
+                        .map(|&(i, _)| i)
+                };
                 let mut random = LegacyRandom::new(seed);
                 let drops = data.roll("minecraft:test", &mut random, 0.0, None, None);
                 assert_eq!(
                     drops.first().map(|s| s.item.clone()),
-                    expected_pick.map(|i| format!("minecraft:item{i}"))
+                    pool_expected.map(|i| format!("minecraft:item{i}")),
+                    "pool {weights:?} seed {seed}"
                 );
-                let mut expected = LegacyRandom::new(seed);
-                if total > 0 {
-                    if total <= i64::from(i32::MAX) {
-                        expected.next_int_bound(total as i32).unwrap();
-                    } else {
-                        expected.next_long();
-                    }
-                }
-                assert_eq!(random.next_long(), expected.next_long());
+                assert_eq!(
+                    random.next_long(),
+                    expected.next_long(),
+                    "pool {weights:?} seed {seed}"
+                );
             }
-            assert!(weighted_enchantment(&data, &mut LegacyRandom::new(1), &[]).is_none());
+            assert_eq!(
+                weighted_enchantment(&data, &mut LegacyRandom::new(1), &[]),
+                Ok(None)
+            );
+        }
+    }
+
+    /// `LootPool.addRandomItems`: `rolls.getInt` draws before
+    /// `bonusRolls.getFloat`. Seed 1 (re-derived from the `LegacyRandom`
+    /// stream): rolls-first draws bound(3)=0 then float~0.100, totalling
+    /// 1 + floor(0.201 * 1) = 1 roll; bonus-first would total 3.
+    #[test]
+    fn pool_draws_rolls_before_bonus_rolls() {
+        let data = table(
+            "rolls_before_bonus",
+            r#"{"pools":[{"rolls":{"type":"minecraft:uniform","min":1,"max":3},"bonus_rolls":{"type":"minecraft:uniform","min":0.0,"max":2.0},"entries":[{"type":"minecraft:item","name":"minecraft:stone"}]}]}"#,
+        );
+        let mut saw_order_difference = false;
+        for seed in 0..20_i64 {
+            let mut expected = LegacyRandom::new(seed);
+            let rolls = 1 + expected.next_int_bound(3).unwrap();
+            let bonus = expected.next_float() * 2.0;
+            let want = rolls + (bonus * 1.0).floor() as i32;
+            let mut reversed = LegacyRandom::new(seed);
+            let rev_bonus = reversed.next_float() * 2.0;
+            let rev_rolls = 1 + reversed.next_int_bound(3).unwrap();
+            if want != rev_rolls + (rev_bonus * 1.0).floor() as i32 {
+                saw_order_difference = true;
+            }
+            let mut random = LegacyRandom::new(seed);
+            let drops = data.roll("minecraft:test", &mut random, 1.0, None, None);
+            assert_eq!(drops.len(), want.max(0) as usize, "seed {seed}");
+            assert_eq!(random.next_long(), expected.next_long(), "seed {seed}");
+        }
+        assert!(saw_order_difference, "seeds must distinguish the orders");
+        let mut random = LegacyRandom::new(1);
+        assert_eq!(
+            data.roll("minecraft:test", &mut random, 1.0, None, None)
+                .len(),
+            1
+        );
+    }
+
+    /// The pool consumer keeps entries by effective weight
+    /// (`floor(weight + quality * luck)` clamped at 0), not raw weight:
+    /// a lucked-to-zero entry must not defeat the single-survivor
+    /// no-draw shortcut, and a raw-zero entry lucked positive must drop.
+    #[test]
+    fn pool_filters_by_effective_weight() {
+        // (weight, quality) entries; names a, b, c.
+        let names = ["minecraft:a", "minecraft:b", "minecraft:c"];
+        // Distinct roots per table: `shared_tables` keys its cache on the
+        // root's file sizes and mtimes, which same-length rewrites share.
+        let mk = |label: &str, entries: &[(i32, i32)], rolls: i32| {
+            let entries: Vec<_> = entries
+                .iter()
+                .enumerate()
+                .map(|(i, &(weight, quality))| {
+                    serde_json::json!({"type": "minecraft:item", "name": names[i], "weight": weight, "quality": quality})
+                })
+                .collect();
+            table(
+                label,
+                &serde_json::json!({"pools": [{"rolls": rolls, "entries": entries}]}).to_string(),
+            )
+        };
+        let items = |drops: &[LootStack]| drops.iter().map(|s| s.item.clone()).collect::<Vec<_>>();
+        // A(1,-1) is lucked to 0 at luck 1: B is the sole survivor, so
+        // every roll is B with no weight draw at all.
+        let data = mk("effective_weight_survivor", &[(1, -1), (1, 0)], 3);
+        for seed in 0..8 {
+            let mut random = LegacyRandom::new(seed);
+            let drops = data.roll("minecraft:test", &mut random, 1.0, None, None);
+            assert_eq!(items(&drops), ["minecraft:b", "minecraft:b", "minecraft:b"]);
+            assert_eq!(
+                random.next_long(),
+                LegacyRandom::new(seed).next_long(),
+                "seed {seed}: the sole survivor draws nothing"
+            );
+        }
+        // Sole A(0,2) at luck 1 has effective weight 2: it drops, no draw.
+        let data = mk("effective_weight_sole_positive", &[(0, 2)], 1);
+        let mut random = LegacyRandom::new(5);
+        assert_eq!(
+            items(&data.roll("minecraft:test", &mut random, 1.0, None, None)),
+            ["minecraft:a"]
+        );
+        assert_eq!(random.next_long(), LegacyRandom::new(5).next_long());
+        // Sole A(0,0) has effective weight 0: nothing drops, no draw.
+        let data = mk("effective_weight_sole_zero", &[(0, 0)], 1);
+        let mut random = LegacyRandom::new(5);
+        assert!(
+            data.roll("minecraft:test", &mut random, 1.0, None, None)
+                .is_empty()
+        );
+        assert_eq!(random.next_long(), LegacyRandom::new(5).next_long());
+        // A(0,2)=2 against B(1,0)=1 at luck 1: one bound(3) draw per roll,
+        // A below 2, B otherwise.
+        let data = mk("effective_weight_pick", &[(0, 2), (1, 0)], 1);
+        for seed in 0..32 {
+            let mut expected = LegacyRandom::new(seed);
+            let want = if expected.next_int_bound(3).unwrap() < 2 {
+                "minecraft:a"
+            } else {
+                "minecraft:b"
+            };
+            let mut random = LegacyRandom::new(seed);
+            assert_eq!(
+                items(&data.roll("minecraft:test", &mut random, 1.0, None, None)),
+                [want],
+                "seed {seed}"
+            );
+            assert_eq!(random.next_long(), expected.next_long(), "seed {seed}");
+        }
+    }
+
+    /// Two i32::MAX entries wrap the pool total to -2: vanilla's
+    /// `nextInt(-2)` throws before drawing and the exception propagates
+    /// out of the roll. Horizon returns the stacks emitted before the
+    /// throw, draws nothing for the throwing pick, and rolls no later
+    /// pool (see `Context::thrown`).
+    #[test]
+    fn negative_wrapped_total_aborts_roll_without_draw() {
+        let entry = |name: &str| serde_json::json!({"type": "minecraft:item", "name": name});
+        let big = |name: &str| serde_json::json!({"type": "minecraft:item", "name": name, "weight": i32::MAX});
+        let data = table(
+            "negative_total",
+            &serde_json::json!({"pools": [
+                {"rolls": 1, "entries": [entry("minecraft:stone")]},
+                {"rolls": 1, "entries": [big("minecraft:a"), big("minecraft:b")]},
+                {"rolls": 1, "entries": [entry("minecraft:diamond")]},
+            ]})
+            .to_string(),
+        );
+        let mut random = LegacyRandom::new(3);
+        let drops = data.roll("minecraft:test", &mut random, 0.0, None, None);
+        assert_eq!(
+            drops.iter().map(|s| s.item.clone()).collect::<Vec<_>>(),
+            ["minecraft:stone"]
+        );
+        // Every rolls provider here is constant and no pick drew: the
+        // stream is exactly where the throw left it, at the seed.
+        assert_eq!(random.next_long(), LegacyRandom::new(3).next_long());
+    }
+
+    /// Once a modifier throws (here `enchant_with_levels` over
+    /// i32::MAX-weight enchantments), the rest of the modifier chain --
+    /// the rest of the sequence, the next pool-modifier function, and
+    /// the table modifier -- draws nothing, and the stack is not
+    /// emitted. The stream ends where the throw left it: two bound(3)
+    /// cost draws and two span floats from `select_enchantments`.
+    #[test]
+    fn thrown_modifier_stops_the_chain_without_drawing() {
+        let drawing = serde_json::json!({
+            "type": "minecraft:set_count",
+            "count": {"type": "minecraft:uniform", "min": 1, "max": 100}
+        });
+        let mut data = table(
+            "thrown_modifier_chain",
+            &serde_json::json!({"pools": [{
+                "rolls": 1,
+                "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}],
+                "modifier": [
+                    {"type": "minecraft:sequence", "functions": [
+                        {"type": "minecraft:enchant_with_levels", "levels": 30},
+                        drawing.clone(),
+                    ]},
+                    drawing.clone(),
+                ],
+            }], "modifier": [drawing]})
+            .to_string(),
+        );
+        data.enchantments = (0..3)
+            .map(|i| Enchantment {
+                name: format!("test:{i}"),
+                supported: serde_json::json!(["minecraft:stone"]),
+                primary: None,
+                exclusive: Value::Null,
+                max_level: 1,
+                weight: i32::MAX,
+                min_cost: (0, 0),
+                max_cost: (100, 0),
+                slots: vec![],
+                effects: Value::Null,
+            })
+            .collect();
+        data.items.insert(
+            "minecraft:stone".into(),
+            ItemFacts {
+                max_stack: 64,
+                max_damage: 0,
+                has_max_damage: false,
+                has_damage: false,
+                has_unbreakable: false,
+                enchantable: Some(8),
+            },
+        );
+        for seed in 0..8 {
+            let mut expected = LegacyRandom::new(seed);
+            expected.next_int_bound(3).unwrap();
+            expected.next_int_bound(3).unwrap();
+            expected.next_float();
+            expected.next_float();
+            let mut random = LegacyRandom::new(seed);
+            let drops = data.roll("minecraft:test", &mut random, 0.0, None, None);
+            assert!(
+                drops.is_empty(),
+                "seed {seed}: the throwing stack is not emitted"
+            );
+            assert_eq!(random.next_long(), expected.next_long(), "seed {seed}");
+        }
+    }
+
+    /// A throw inside one `set_contents` entry stops the entries loop:
+    /// the following entry's `random_chance` condition draws nothing, so
+    /// the stream ends where the throw left it.
+    #[test]
+    fn thrown_set_contents_entry_stops_later_entries() {
+        let mut data = table(
+            "thrown_set_contents",
+            &serde_json::json!({"pools": [{
+                "rolls": 1,
+                "entries": [{"type": "minecraft:item", "name": "minecraft:stone"}],
+                "modifier": [{
+                    "type": "minecraft:set_contents",
+                    "component": "minecraft:container",
+                    "entries": [
+                        {"type": "minecraft:item", "name": "minecraft:stone",
+                         "modifier": [{"type": "minecraft:enchant_with_levels", "levels": 30}]},
+                        {"type": "minecraft:item", "name": "minecraft:stone",
+                         "condition": {"condition": "minecraft:random_chance", "chance": 0.5}},
+                    ],
+                }],
+            }]})
+            .to_string(),
+        );
+        data.enchantments = (0..3)
+            .map(|i| Enchantment {
+                name: format!("test:{i}"),
+                supported: serde_json::json!(["minecraft:stone"]),
+                primary: None,
+                exclusive: Value::Null,
+                max_level: 1,
+                weight: i32::MAX,
+                min_cost: (0, 0),
+                max_cost: (100, 0),
+                slots: vec![],
+                effects: Value::Null,
+            })
+            .collect();
+        data.items.insert(
+            "minecraft:stone".into(),
+            ItemFacts {
+                max_stack: 64,
+                max_damage: 0,
+                has_max_damage: false,
+                has_damage: false,
+                has_unbreakable: false,
+                enchantable: Some(8),
+            },
+        );
+        for seed in 0..8 {
+            let mut expected = LegacyRandom::new(seed);
+            expected.next_int_bound(3).unwrap();
+            expected.next_int_bound(3).unwrap();
+            expected.next_float();
+            expected.next_float();
+            let mut random = LegacyRandom::new(seed);
+            data.roll("minecraft:test", &mut random, 0.0, None, None);
+            assert_eq!(random.next_long(), expected.next_long(), "seed {seed}");
         }
     }
 

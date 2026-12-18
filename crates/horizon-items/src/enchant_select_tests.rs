@@ -29,6 +29,48 @@ fn loot_removed_enchantable_preserves_random() {
     assert_eq!(random.next_long(), expected.next_long());
 }
 
+/// A `WeightedRandom` throw from `enchant_with_levels` mid-chain aborts
+/// the roll: later functions on the throwing stack draw nothing, the
+/// stack is discarded (vanilla never accepts it), stacks emitted before
+/// it stay, later pools do not roll, and the stream ends at the throw
+/// point (the selection's two bound(3) cost draws and two span floats;
+/// diamond_sword enchantable 10 -> bound 10/4+1 = 3).
+#[test]
+fn thrown_enchantment_modifier_stops_the_chain_without_drawing() {
+    let mut items = crate::enchant::tests::sample_items();
+    let mut enchantments = crate::enchant::tests::sample();
+    for e in &mut enchantments.list {
+        e.weight = u32::MAX;
+    }
+    items.enchantments = enchantments.into();
+    let props = horizon_world::chunk::BlockProperties::new();
+    let drawing = json!({"type": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 1, "max": 100}});
+    let table = json!({"pools": [
+        {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:diamond_sword"}]},
+        {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:diamond_sword", "modifier": [
+            {"type": "minecraft:enchant_with_levels", "levels": 30},
+            drawing.clone(),
+        ]}], "modifier": [drawing.clone()]},
+        {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:diamond_sword"}]},
+    ]});
+    for seed in 0..8 {
+        let mut expected = LegacyRandom::new(seed);
+        expected.next_int_bound(3).unwrap();
+        expected.next_int_bound(3).unwrap();
+        expected.next_float();
+        expected.next_float();
+        let mut random = LegacyRandom::new(seed);
+        let drops = ctx(&items, None, &props, "").evaluate(&table, &mut random);
+        assert_eq!(
+            drops.iter().map(|d| &*d.item).collect::<Vec<_>>(),
+            ["minecraft:diamond_sword"],
+            "seed {seed}: only the pre-throw pool's sword is emitted"
+        );
+        assert!(drops[0].enchantments().is_empty(), "seed {seed}");
+        assert_eq!(random.next_long(), expected.next_long(), "seed {seed}");
+    }
+}
+
 #[test]
 fn plain_sword_control() {
     let mut items = crate::enchant::tests::sample_items();

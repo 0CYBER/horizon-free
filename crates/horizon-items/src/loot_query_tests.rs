@@ -481,3 +481,208 @@ fn pool_draws_base_rolls_before_bonus_rolls() {
             .is_empty()
     );
 }
+
+fn luck_context<'a>(
+    items: &'a Items,
+    props: &'a horizon_world::chunk::BlockProperties,
+    luck: f32,
+) -> LootContext<'a, LegacyRandom> {
+    LootContext {
+        query: query::current_query(),
+        items,
+        block: "",
+        properties: props,
+        held: None,
+        killed_by_player: false,
+        luck,
+        explosion_radius: None,
+        this_entity: false,
+        entity_levels: None,
+        block_levels: None,
+        target: None,
+        interact_target: None,
+        interact_actor: None,
+        location: None,
+        keep_empty: false,
+    }
+}
+
+/// The pool consumer keeps entries by effective weight
+/// (`floor(weight + quality * luck)` clamped at 0), not raw weight.
+#[test]
+fn pool_filters_by_effective_weight() {
+    let items = Items::for_tests(HashMap::new());
+    let props = horizon_world::chunk::BlockProperties::new();
+    let ctx = luck_context(&items, &props, 1.0);
+    let table =
+        |entries: Value, rolls: i32| json!({"pools": [{"rolls": rolls, "entries": entries}]});
+    let entry = |name: &str, weight: i32, quality: i32| json!({"type": "minecraft:item", "name": name, "weight": weight, "quality": quality});
+    fn names(drops: &[ItemStack]) -> Vec<&str> {
+        drops.iter().map(|d| &*d.item).collect()
+    }
+    // A(1,-1) is lucked to 0: B is the sole survivor, no weight draw.
+    let t = table(
+        json!([entry("minecraft:a", 1, -1), entry("minecraft:b", 1, 0)]),
+        3,
+    );
+    for seed in 0..8 {
+        let mut rng = LegacyRandom::new(seed);
+        let drops = ctx.evaluate(&t, &mut rng);
+        assert_eq!(names(&drops), ["minecraft:b", "minecraft:b", "minecraft:b"]);
+        assert_eq!(
+            rng.next_long(),
+            LegacyRandom::new(seed).next_long(),
+            "seed {seed}"
+        );
+    }
+    // Sole A(0,2) at luck 1 drops (effective 2), with no draw.
+    let t = table(json!([entry("minecraft:a", 0, 2)]), 1);
+    let mut rng = LegacyRandom::new(5);
+    assert_eq!(names(&ctx.evaluate(&t, &mut rng)), ["minecraft:a"]);
+    assert_eq!(rng.next_long(), LegacyRandom::new(5).next_long());
+    // Sole A(0,0) drops nothing (effective 0), with no draw.
+    let t = table(json!([entry("minecraft:a", 0, 0)]), 1);
+    let mut rng = LegacyRandom::new(5);
+    assert!(ctx.evaluate(&t, &mut rng).is_empty());
+    assert_eq!(rng.next_long(), LegacyRandom::new(5).next_long());
+    // A(0,2)=2 against B(1,0)=1: one bound(3) draw, A below 2.
+    let t = table(
+        json!([entry("minecraft:a", 0, 2), entry("minecraft:b", 1, 0)]),
+        1,
+    );
+    for seed in 0..32 {
+        let mut expected = LegacyRandom::new(seed);
+        let want = if expected.next_int_bound(3).unwrap() < 2 {
+            "minecraft:a"
+        } else {
+            "minecraft:b"
+        };
+        let mut rng = LegacyRandom::new(seed);
+        assert_eq!(names(&ctx.evaluate(&t, &mut rng)), [want], "seed {seed}");
+        assert_eq!(rng.next_long(), expected.next_long(), "seed {seed}");
+    }
+}
+
+/// The pool total is a wrapping Java `int`: two i32::MAX entries wrap it
+/// to -2 and `nextInt(-2)` throws before drawing, aborting the roll with
+/// the stacks already emitted kept; three wrap it to a positive total
+/// that draws once and always picks the first entry.
+#[test]
+fn pool_total_wraps_and_negative_aborts() {
+    let items = Items::for_tests(HashMap::new());
+    let props = horizon_world::chunk::BlockProperties::new();
+    let ctx = luck_context(&items, &props, 0.0);
+    let big = |name: &str| json!({"type": "minecraft:item", "name": name, "weight": i32::MAX});
+    let plain = |name: &str| json!({"type": "minecraft:item", "name": name});
+    let t = json!({"pools": [
+        {"rolls": 1, "entries": [plain("minecraft:stone")]},
+        {"rolls": 1, "entries": [big("minecraft:a"), big("minecraft:b")]},
+        {"rolls": 1, "entries": [plain("minecraft:diamond")]},
+    ]});
+    let mut rng = LegacyRandom::new(3);
+    let drops = ctx.evaluate(&t, &mut rng);
+    assert_eq!(
+        drops.iter().map(|d| &*d.item).collect::<Vec<_>>(),
+        ["minecraft:stone"]
+    );
+    assert_eq!(rng.next_long(), LegacyRandom::new(3).next_long());
+    let t = json!({"pools": [{"rolls": 1, "entries": [
+        big("minecraft:a"), big("minecraft:b"), big("minecraft:c"),
+    ]}]});
+    for seed in 0..8 {
+        let mut expected = LegacyRandom::new(seed);
+        expected.next_int_bound(2_147_483_645).unwrap();
+        let mut rng = LegacyRandom::new(seed);
+        let drops = ctx.evaluate(&t, &mut rng);
+        assert_eq!(
+            drops.iter().map(|d| &*d.item).collect::<Vec<_>>(),
+            ["minecraft:a"],
+            "seed {seed}"
+        );
+        assert_eq!(rng.next_long(), expected.next_long(), "seed {seed}");
+    }
+}
+
+/// A nested table that throws mid-roll keeps the stacks it already
+/// emitted (with their modifiers), the outer roll aborts without rolling
+/// later pools, and nothing draws for the throwing pick. Every rolls
+/// provider here is constant, so the stream ends exactly at the seed.
+#[test]
+fn nested_table_abort_keeps_pre_throw_stacks() {
+    let big = |name: &str| json!({"type": "minecraft:item", "name": name, "weight": i32::MAX});
+    let plain = |name: &str| json!({"type": "minecraft:item", "name": name});
+    let inner = json!({"pools": [
+        {"rolls": 1, "entries": [plain("minecraft:stone")]},
+        {"rolls": 1, "entries": [big("minecraft:a"), big("minecraft:b")]},
+    ]});
+    let items = data(vec![("minecraft:inner", inner)]);
+    let props = horizon_world::chunk::BlockProperties::new();
+    let ctx = luck_context(&items, &props, 0.0);
+    let outer = json!({"pools": [
+        {"rolls": 1, "entries": [{"type": "minecraft:loot_table", "value": "minecraft:inner"}]},
+        {"rolls": 1, "entries": [plain("minecraft:diamond")]},
+    ]});
+    let mut rng = LegacyRandom::new(3);
+    let drops = ctx.evaluate(&outer, &mut rng);
+    assert_eq!(
+        drops.iter().map(|d| &*d.item).collect::<Vec<_>>(),
+        ["minecraft:stone"]
+    );
+    assert_eq!(rng.next_long(), LegacyRandom::new(3).next_long());
+}
+
+/// Vanilla streams each nested stack through the outer entry's and pool's
+/// functions before creating the next stack, so their draws interleave
+/// per stack: entry, pool, entry, pool. Buffering the inner roll first
+/// would draw entry, entry, pool, pool and assign different counts.
+#[test]
+fn nested_stacks_stream_through_outer_modifiers_in_order() {
+    let uniform = json!({"type": "minecraft:uniform", "min": 1, "max": 100});
+    let inner = json!({"pools": [{"rolls": 2, "entries": [
+        {"type": "minecraft:item", "name": "minecraft:stone"},
+    ]}]});
+    let items = data(vec![("minecraft:inner_stream", inner)]);
+    let props = horizon_world::chunk::BlockProperties::new();
+    let ctx = luck_context(&items, &props, 0.0);
+    let outer = json!({"pools": [{
+        "rolls": 1,
+        "modifier": [{"type": "minecraft:set_count", "count": uniform, "add": true}],
+        "entries": [{
+            "type": "minecraft:loot_table",
+            "value": "minecraft:inner_stream",
+            "modifier": [{"type": "minecraft:set_count", "count": uniform}],
+        }],
+    }]});
+    let mut saw_buffered_difference = false;
+    for seed in 0..16_i64 {
+        let mut expected = LegacyRandom::new(seed);
+        let mut want = Vec::new();
+        let mut buffered = Vec::new();
+        let mut draws = Vec::new();
+        for _ in 0..4 {
+            draws.push(1 + expected.next_int_bound(100).unwrap());
+        }
+        for pair in draws.chunks(2) {
+            want.push(pair[0] + pair[1]);
+        }
+        // The buffered order pairs the first entry draw with the first
+        // pool draw drawn after both entry draws.
+        buffered.push(draws[0] + draws[2]);
+        buffered.push(draws[1] + draws[3]);
+        if want != buffered {
+            saw_buffered_difference = true;
+        }
+        let mut rng = LegacyRandom::new(seed);
+        let drops = ctx.evaluate(&outer, &mut rng);
+        assert_eq!(
+            drops.iter().map(|d| d.count).collect::<Vec<_>>(),
+            want.iter().map(|n| *n as u32).collect::<Vec<_>>(),
+            "seed {seed}"
+        );
+        assert_eq!(rng.next_long(), expected.next_long(), "seed {seed}");
+    }
+    assert!(
+        saw_buffered_difference,
+        "test seeds must distinguish streamed from buffered modifier order"
+    );
+}

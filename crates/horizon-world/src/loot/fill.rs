@@ -80,6 +80,7 @@ impl LootData {
             enchanted_level: None,
             origin,
             enchant_level: 0,
+            thrown: false,
         };
         let mut items = Vec::new();
         match context.place {
