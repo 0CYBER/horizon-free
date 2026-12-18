@@ -560,6 +560,34 @@ class CompareTests(unittest.TestCase):
             "held-Existing::stop#cd", "held-Existing::stop#ef")
         self.assertEqual(self.run_compare(base, head, allow_added=True)[0], 1)
 
+    def test_a_newly_registered_handler_trait_without_a_call_passes(self):
+        # A new capability's handler (a Create-style kinetic one): no host call takes it, but the
+        # vocabulary registers it with handler!, which explains its view line, held impl and arm.
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        vocab = root / "crates/horizon-mod-vocab/src/wire/wire_handlers.rs"
+        vocab.parent.mkdir(parents=True)
+        vocab.write_text('handler!(dyn SkinProcessor, "SkinProcessor");\n', encoding="utf-8")
+        base = {"wire_guest_generated.rs": (
+            self.handler_view("Existing") + self.handler_load("Existing", "Box")
+            + self.handler_load("Existing", "std::sync::Arc")
+            + self.held_handler_impl("Existing") + self.guest_dispatch((857, 858, 862, 861)))}
+        head = {"wire_guest_generated.rs": (
+            self.handler_view("Existing") + self.handler_load("Existing", "Box")
+            + self.handler_load("Existing", "std::sync::Arc")
+            + self.held_handler_impl("Existing")
+            + self.handler_view("SkinProcessor") + self.handler_load("SkinProcessor", "Box")
+            + self.handler_load("SkinProcessor", "std::sync::Arc")
+            + self.held_handler_impl("SkinProcessor")
+            + self.guest_dispatch((857, 859, 863, 862), self.handler_arm("SkinProcessor")))}
+        status, text = self.run_compare(base, head, allow_added=True, head_root=root)
+        self.assertEqual(status, 0, text)
+        self.assertIn("Handler traits added with them (accepted): SkinProcessor", text)
+        # A stored snapshot's marker names the root it was made from, which on another run is the
+        # head's own checkout; reading the base's registration there must not hide the new one.
+        status, text = self.run_compare(base, head, allow_added=True, base_root=root, head_root=root)
+        self.assertEqual(status, 0, text)
+
     def test_an_added_handler_trait_with_the_call_that_takes_it_passes(self):
         # register_skin_processors: SkinProcessors::register takes an `Arc<dyn SkinProcessor>`, which brings the
         # trait's view line and its method's dispatch arm.

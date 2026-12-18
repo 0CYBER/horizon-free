@@ -125,6 +125,9 @@ GUEST_HELD_HANDLER_HEADER = re.compile(
 )
 # A handler a host call takes, in its forwarder's parameters.
 GUEST_HANDLER_PARAM = re.compile(r"std\s*::\s*sync\s*::\s*Arc\s*<\s*dyn\s+crate\s*::\s*(\w+)\s*>")
+# A plain handler trait registered in the vocab with handler!(dyn Trait, ..); generic forms
+# (ResourceHandler<ItemResource>) are followed by <, not matched here.
+HANDLER_REGISTRATION = re.compile(r"handler!\(\s*dyn\s+([A-Za-z_]\w*)\s*[,)]")
 
 
 def read_text(path, root_marks):
@@ -543,12 +546,29 @@ def handlers_taken_by_calls(guest, calls):
             for handler in GUEST_HANDLER_PARAM.findall(line.partition("host_import!")[0])}
 
 
+def registered_handler_traits(root):
+    """Plain handler traits the vocab registers with handler! under root.
+
+    Only the head's root is read: a base built in a worktree has its source, but a stored snapshot's
+    marker names the path it was generated from, which on another run is the head's own checkout.
+    The generated wire already says what the base had (its view lines), so the traits new there are
+    the ones to explain."""
+    if root is None:
+        return set()
+    path = Path(root) / "crates/horizon-mod-vocab/src/wire/wire_handlers.rs"
+    if not path.is_file():
+        return set()
+    return set(HANDLER_REGISTRATION.findall(path.read_text(encoding="utf-8", errors="replace")))
+
+
 def guest_wire_without_handlers(guest, base, taken):
     """The head's guest wire with the handler traits it adds removed, and the names of those traits.
 
     A handler is a mod's object the game calls back (`Arc<dyn Trait>`, `handler!` in the vocab); a mod hands one over
     through a host call, so a trait the base has no handler line for is removed only when it is in `taken`, the traits
-    the added calls take. Any other added trait stays and fails the comparison. Its view line, held impl and method
+    the added calls take (or a plain trait newly registered with handler! in the vocab: a new capability's handler,
+    whose provider-generic codec lines go with it). Any other added trait stays and fails the comparison.
+    Its view line, held impl and method
     dispatch arms go; an existing trait's lines stay and have to match the base, so a method added to or changed in an
     existing handler still fails. Each method's arm id is a hash of its name and
     signature, not a position, so no other arm moves; the records an arm names go with it, and the caller compares the
@@ -564,7 +584,8 @@ def guest_wire_without_handlers(guest, base, taken):
         kept, index = [], 0
         while index < len(lines):
             header = GUEST_HELD_HANDLER_HEADER.match(lines[index])
-            if not header or header[1] not in added:
+            removed = names_added_provider(lines[index]) or (header is not None and header[1] in added)
+            if not removed:
                 kept.append(lines[index])
                 index += 1
                 continue
@@ -575,11 +596,20 @@ def guest_wire_without_handlers(guest, base, taken):
                 index += 1
         return "".join(kept)
 
-    guest = remove_added_held_impls(guest)
+    def names_added_provider(text):
+        # The provider-generic form of an added trait, as the generator spaces it.
+        compact = text.replace(" ", "")
+        return any(f"crate::BlockCapabilityProvider<dyncrate::{trait}>" in compact
+                   for trait in added)
+
     arms = [arm for arm in GUEST_ARM.finditer(guest, max(guest.find(GUEST_DISPATCH), 0))
-            if (handler := GUEST_HANDLER_ARM.match(arm[0])) and handler[1] in added]
+            if ((handler := GUEST_HANDLER_ARM.match(arm[0])) and handler[1] in added)
+            or names_added_provider(arm[0])]
     for arm in reversed(arms):
         guest = guest[:arm.start()] + guest[arm.end():]
+    guest = remove_added_held_impls(guest)
+    guest = "".join(line for line in guest.splitlines(keepends=True)
+                    if not names_added_provider(line))
     return guest, added
 
 
@@ -725,10 +755,19 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
         head, held_calls = guest_wire_without_held_additions(head, base)
         if head is None:
             return nothing
+        # Find the added calls first: a handler an added call takes is removed with it, and a
+        # newly registered handler trait explains its own lines. Then remove the handlers while
+        # their held impls are still whole, and the calls after, so neither removal eats the
+        # other's lines.
+        stripped, _, calls = guest_wire_without_calls(head, base)
+        if stripped is None:
+            return nothing
+        taken = handlers_taken_by_calls(full, calls)
+        taken |= registered_handler_traits(head_root)
+        head, handlers = guest_wire_without_handlers(head, base, taken)
         head, base, calls = guest_wire_without_calls(head, base)
         if head is None:
             return nothing
-        head, handlers = guest_wire_without_handlers(head, base, handlers_taken_by_calls(full, calls))
         head, shared = guest_wire_without_shared_items(head, base)
         calls.update(held_calls)
         if hooks:
@@ -740,7 +779,7 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
                 head, hooks, base, added_calls=bool(calls), native_records=native_records)
             if calls:
                 base = records_in_order(base)
-        elif calls:
+        elif calls or handlers:
             head, base = records_in_order(head), records_in_order(base)
             explained = head
         elif bumped:
@@ -999,7 +1038,8 @@ def compare(base_dir, head_dir, allow_added=False, base_root=None, head_root=Non
         if notes_revised:
             print(f"Hook notes revised under a listed exact revision (accepted): {NOTE_UPDATES}")
         explained = bool(
-            hook_additions or bumped_hooks or call_additions or parts_additions or shared or notes_revised
+            hook_additions or bumped_hooks or call_additions or handler_additions or parts_additions
+            or shared or notes_revised
         )
     status = verdict(files_added, files_removed, diffs, explained, allow_added, internals, failing + ambiguous, stale)
     lines = summary(files_added, files_removed, diffs, internals=internals, accepted=accepted, stale=stale,
