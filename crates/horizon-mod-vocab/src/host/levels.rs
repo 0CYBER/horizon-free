@@ -834,8 +834,10 @@ pub trait LevelsBackend {
     /// None for a stale handle, an unavailable level or a client not logged in.
     #[access(WorldOnly)]
     fn level_weather(&self, level: LevelRef) -> Option<(f32, f32)>;
-    /// Side: server.
-    /// Whether it rains (`Level.isRaining`: a rain level above 0.2).
+    /// Side: both.
+    /// Whether it rains (`Level.isRaining`: a rain level above 0.2). Reads
+    /// any open server level or the client's current synchronized level;
+    /// None for a stale handle, an unavailable level or a client not logged in.
     #[access(WorldOnly)]
     fn level_is_raining(&self, level: LevelRef) -> Option<bool>;
     /// Side: server.
@@ -850,8 +852,11 @@ pub trait LevelsBackend {
     /// the world's flags. None for a stale handle and on a client.
     #[access(WorldOnly)]
     fn level_enabled_features(&self, level: LevelRef) -> Option<FeatureFlags>;
-    /// Side: server.
+    /// Side: both.
     /// Whether it thunders (`Level.isThundering`: a thunder level above 0.9).
+    /// Reads any open server level or the client's current synchronized
+    /// level; None for a stale handle, an unavailable level or a client not
+    /// logged in.
     #[access(WorldOnly)]
     fn level_is_thundering(&self, level: LevelRef) -> Option<bool>;
     /// Side: server.
