@@ -443,7 +443,9 @@ impl SpanSink for Spans {
 }
 
 /// Sweep-line reduction of a `width x width` footprint starting at `(x, z)`,
-/// appending merged spans directly into `out`.
+/// appending merged spans directly into `out`. `sorted` is scratch for the
+/// counting sort below; it swaps buffers with `events`, so both stay reused
+/// across cells just as `events`/`votes` are.
 ///
 /// A height is drawn in two cases: most of the footprint holds a block there,
 /// or most of the columns that hold one are rooted in the ground. A run is
@@ -470,6 +472,7 @@ fn reduce_spans_into<'a>(
     z: usize,
     width: usize,
     events: &mut Vec<ReduceEvent>,
+    sorted: &mut Vec<ReduceEvent>,
     votes: &mut Vec<ReduceVote>,
     rooted_votes: &mut Vec<ReduceVote>,
     coverage: &mut Vec<(i16, i32)>,
@@ -531,6 +534,8 @@ fn reduce_spans_into<'a>(
         };
         occupied * 2 > columns
     };
+    let mut lo = i16::MAX;
+    let mut hi = i16::MIN;
     for dz in z..z + width {
         for dx in x..x + width {
             let mut previous: Option<(i16, bool)> = None;
@@ -556,11 +561,50 @@ fn reduce_spans_into<'a>(
                     y: span.max,
                     rooted,
                 });
+                lo = lo.min(span.min).min(span.max);
+                hi = hi.max(span.min).max(span.max);
                 previous = Some((span.max, rooted));
             }
         }
     }
-    events.sort_unstable_by_key(|event| event.y);
+    // The sweep only reads events grouped by y in ascending order: a segment
+    // is emitted before any event at its top y is applied, and the vote,
+    // light and rooted updates within one y commute (all are additive), so
+    // any intra-y order yields the same spans. Terrain spans live in a few
+    // hundred y values, so for a large footprint a counting sort over that
+    // range replaces the unstable sort's comparisons and moves; small
+    // footprints keep the sort.
+    let range = (i32::from(hi) - i32::from(lo) + 1) as usize;
+    if events.len() >= 128 && (1..=512).contains(&range) {
+        let mut starts = [0u32; 512];
+        for event in events.iter() {
+            starts[(i32::from(event.y) - i32::from(lo)) as usize] += 1;
+        }
+        let mut next = 0u32;
+        for slot in &mut starts[..range] {
+            let count = *slot;
+            *slot = next;
+            next += count;
+        }
+        sorted.clear();
+        sorted.resize(
+            events.len(),
+            ReduceEvent {
+                material: (BlockStateId(0), 0, 0),
+                change: 0,
+                y: 0,
+                rooted: false,
+            },
+        );
+        for &event in events.iter() {
+            let slot = &mut starts[(i32::from(event.y) - i32::from(lo)) as usize];
+            sorted[*slot as usize] = event;
+            *slot += 1;
+        }
+        std::mem::swap(events, sorted);
+    } else {
+        events.sort_unstable_by_key(|event| event.y);
+    }
     let mut emitted = false;
     let mut sky = [0i32; 16];
     let mut block = [0i32; 16];
@@ -1295,13 +1339,22 @@ impl Column {
             return columns[z * 16 + x].clone();
         }
         let mut spans = Spans::new();
+        // Size the sweep buffers once from the footprint's span count
+        // instead of paying realloc-and-copy growth on every cell.
+        let mut total = 0usize;
+        for dz in z..z + width {
+            for dx in x..x + width {
+                total += columns[dz * 16 + dx].spans.len();
+            }
+        }
         reduce_spans_into(
             |dx, dz| columns[dz * 16 + dx].spans.as_slice(),
             x,
             z,
             width,
+            &mut Vec::with_capacity(total * 2),
             &mut Vec::new(),
-            &mut Vec::new(),
+            &mut Vec::with_capacity(8),
             &mut Vec::new(),
             &mut Vec::new(),
             &mut spans,
@@ -2732,6 +2785,7 @@ impl ReducedColumns {
                 let mut offsets = Vec::with_capacity(count + 1);
                 offsets.push(0u32);
                 let mut events = Vec::new();
+                let mut sorted = Vec::new();
                 let mut votes = Vec::new();
                 let mut rooted_votes = Vec::new();
                 let mut coverage = Vec::new();
@@ -2743,6 +2797,7 @@ impl ReducedColumns {
                             z * width,
                             width,
                             &mut events,
+                            &mut sorted,
                             &mut votes,
                             &mut rooted_votes,
                             &mut coverage,
