@@ -46,6 +46,10 @@ pub(crate) fn instance_descriptor(
             .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
     }
     descriptor.backend_options.dx12.shader_compiler = dx12_compiler;
+    descriptor.backend_options.vulkan.swapchain_kind = vulkan_swapchain_kind(
+        descriptor.backends,
+        std::env::var("HORIZON_VULKAN_DXGI_SWAPCHAIN").as_deref() == Ok("1"),
+    );
     let mut descriptor = descriptor.with_env();
     if allow_nonconformant {
         descriptor
@@ -53,6 +57,17 @@ pub(crate) fn instance_descriptor(
             .insert(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
     }
     descriptor
+}
+
+/// Selects the Windows Vulkan DXGI swapchain mode when explicitly opted in via
+/// `HORIZON_VULKAN_DXGI_SWAPCHAIN=1`, keeping `Native` as the default (and letting
+/// `WGPU_VULKAN_SWAPCHAIN_KIND` override via `InstanceDescriptor::with_env`).
+fn vulkan_swapchain_kind(backends: wgpu::Backends, dxgi_opt_in: bool) -> wgpu::VulkanSwapchainKind {
+    if cfg!(windows) && backends.contains(wgpu::Backends::VULKAN) && dxgi_opt_in {
+        wgpu::VulkanSwapchainKind::DxgiFromHwnd
+    } else {
+        wgpu::VulkanSwapchainKind::Native
+    }
 }
 /// Where DX12 keeps the shaders it compiled, inside a game folder.
 pub fn dx12_shader_cache(home: &std::path::Path) -> std::path::PathBuf {
@@ -1049,5 +1064,26 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid diag JSON");
         assert!(parsed.get("system").is_some());
         assert!(parsed["adapters"].is_array());
+    }
+
+    #[test]
+    fn vulkan_dxgi_swapchain_opt_in_is_windows_only_and_default_native() {
+        assert_eq!(
+            super::vulkan_swapchain_kind(wgpu::Backends::VULKAN, false),
+            wgpu::VulkanSwapchainKind::Native
+        );
+        assert_eq!(
+            super::vulkan_swapchain_kind(wgpu::Backends::DX12, true),
+            wgpu::VulkanSwapchainKind::Native
+        );
+        let expected = if cfg!(windows) {
+            wgpu::VulkanSwapchainKind::DxgiFromHwnd
+        } else {
+            wgpu::VulkanSwapchainKind::Native
+        };
+        assert_eq!(
+            super::vulkan_swapchain_kind(wgpu::Backends::VULKAN, true),
+            expected
+        );
     }
 }
