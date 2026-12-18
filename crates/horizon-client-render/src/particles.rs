@@ -1185,8 +1185,10 @@ pub struct ParticleEngine {
     /// Local sounds requested by particles (dripstone drips, firework bursts):
     /// (event, position, volume, pitch, distanceDelay).
     pub sounds: Vec<(&'static str, [f64; 3], f32, f32, bool)>,
-    /// How many of each type were made, for `horizon-ctl status`.
-    made: std::collections::BTreeMap<&'static str, u64>,
+    /// How many of each type were made (indexed by `ParticleType` discriminant,
+    /// in `ALL` order), for `horizon-ctl status`: `made` builds the by-name map
+    /// on demand, so a spawn's cost is one array increment, not a tree search.
+    made_counts: [u64; ParticleType::ALL.len()],
     /// The item particles' sprites (`BreakingItemParticle`'s slime ball, snowball
     /// and cobweb models, resolved for the ground), one per model layer.
     pub item_sprites: HashMap<ParticleType, Vec<String>>,
@@ -1399,7 +1401,7 @@ impl ParticleEngine {
             camera: [0.0; 3],
             particle_level: 0,
             sounds: Vec::new(),
-            made: Default::default(),
+            made_counts: [0; ParticleType::ALL.len()],
             item_sprites: HashMap::new(),
             loop_context: None,
         };
@@ -1889,9 +1891,14 @@ impl ParticleEngine {
             (eye[0] - pos[0]).powi(2) + (eye[1] - pos[1]).powi(2) + (eye[2] - pos[2]).powi(2) <= 9.0
         })
     }
-    /// How many particles of each type were made so far.
-    pub fn made(&self) -> &std::collections::BTreeMap<&'static str, u64> {
-        &self.made
+    /// How many particles of each type were made so far, by registry name.
+    pub fn made(&self) -> std::collections::BTreeMap<&'static str, u64> {
+        ParticleType::ALL
+            .iter()
+            .zip(&self.made_counts)
+            .filter(|&(_, &count)| count > 0)
+            .map(|(ty, &count)| (ty.name(), count))
+            .collect()
     }
     /// Parity probes: seed the provider (`ParticleEngine.random`), level and
     /// `SpellParticle.RANDOM` generators.
