@@ -443,6 +443,9 @@ impl SectionMap {
             e.release(bytes, why);
             false
         });
+        if self.map.capacity() > self.map.len().saturating_mul(2).max(1024) {
+            self.map.shrink_to_fit();
+        }
     }
 
     /// Drop the wires, keeping the entries' `non_air`.
@@ -478,6 +481,7 @@ impl SectionMap {
         }
         if self.seen.len() > 1 << 16 {
             self.seen.clear();
+            self.seen.shrink_to_fit();
         }
     }
 
@@ -1512,8 +1516,37 @@ impl ChunkEncoder {
             for (key, why) in gone {
                 forget_heights(&mut heights, key, why);
             }
+            if heights.capacity() > heights.len().saturating_mul(2).max(1024) {
+                heights.shrink_to_fit();
+            }
         }
         self.enforce_budget();
+    }
+
+    /// Drops dead section/heightmap cache entries and shrinks oversized backing
+    /// tables after a view-distance shrink settles (#19332).
+    pub fn shrink_to_fit(&self) {
+        {
+            let mut cache = self.cache.lock().unwrap();
+            cache.retain_live(Why::Dead);
+            if cache.seen.capacity() > cache.seen.len().saturating_mul(2).max(1024) {
+                cache.seen.shrink_to_fit();
+            }
+        }
+        let mut heights = self.heights.lock().unwrap();
+        let dead: Vec<_> = heights
+            .iter()
+            .filter_map(|(k, h)| {
+                h.sections
+                    .iter()
+                    .any(|w| w.strong_count() == 0)
+                    .then_some(*k)
+            })
+            .collect();
+        for key in dead {
+            forget_heights(&mut heights, key, Why::Dead);
+        }
+        heights.shrink_to_fit();
     }
 
     /// Drop the sections and heightmaps read longest ago while the three caches hold more
@@ -3877,5 +3910,28 @@ mod tests {
                     .all(|e| e.wire.is_none())
             );
         }
+    }
+
+    #[test]
+    fn section_map_retain_live_shrinks_capacity_after_mass_section_drop() {
+        let encoder = encoder();
+        let mut map = SectionMap::default();
+        let mut sections: Vec<Arc<Section>> =
+            (0..3000).map(|_| Arc::new(Section::default())).collect();
+        for section in &sections {
+            map.entry(&encoder.coder, section);
+        }
+        assert_eq!(map.len(), 3000);
+        let cap_before = map.capacity();
+        assert!(cap_before >= 3000);
+
+        sections.truncate(100);
+        map.retain_live(Why::Dead);
+        assert_eq!(map.len(), 100);
+        assert!(
+            map.capacity() * 2 <= cap_before,
+            "expected capacity to shrink by >=2x after dropping 2900/3000 sections: before={cap_before}, after={}",
+            map.capacity()
+        );
     }
 }

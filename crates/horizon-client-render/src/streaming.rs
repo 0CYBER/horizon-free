@@ -1319,6 +1319,15 @@ impl GenerationScan {
         self.band = ranges.band.copied();
         self.chunk_revision = world.chunks.membership_revision();
     }
+    fn shrink_to_fit(&mut self) {
+        if self.exhausted {
+            self.plan.clear();
+            self.next = 0;
+        }
+        self.plan.shrink_to_fit();
+        self.extra.shrink_to_fit();
+        self.forced.shrink_to_fit();
+    }
 }
 struct GenerationInputs<'a> {
     ranges: Ranges<'a>,
@@ -3614,7 +3623,12 @@ impl Streaming {
         self.gone_scratch.shrink_to_fit();
         self.mesh_candidates_scratch.shrink_to_fit();
         self.mesh_columns_scratch.shrink_to_fit();
+        self.mesh_jobs_scratch.shrink_to_fit();
         self.light_log.shrink_to_fit();
+        self.foreign.shrink_to_fit();
+        self.failed.shrink_to_fit();
+        self.generation_scan.shrink_to_fit();
+        self.decoration_order.shrink_to_fit();
     }
     /// Save what generation holds outside the world: the proto chunks
     /// decoration wrote to. With `wait`, the decorations, columns and saves
@@ -8847,5 +8861,60 @@ mod reload_tests {
         );
         assert!(!streaming.light_views.contains_key(&(1, 0)));
         assert!(!streaming.generating.contains(&(1, 0)));
+    }
+
+    #[test]
+    fn shrink_to_fit_releases_generation_plan_foreign_and_failed() {
+        struct NoopGen;
+        impl ChunkGenerator for NoopGen {
+            type Worker = ();
+            fn worker(&self) {}
+            fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+                Box::new((x, z))
+            }
+            fn finish(&self, proto: Proto) -> Chunk {
+                let (x, z) = *proto.downcast::<(i32, i32)>().unwrap();
+                Chunk::empty(x, z)
+            }
+        }
+
+        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
+        let context = Arc::new(WorkerContext {
+            assets: Arc::new(assets),
+            render: Arc::new(render),
+            tables: Arc::new(tables),
+            biomes: Arc::new(biomes),
+            light: Arc::new(crate::light::tests::tables()),
+            hidden_states: Arc::from([]),
+            part_tables: Default::default(),
+        });
+        let mut streaming = Streaming::new(Arc::new(NoopGen), context, 1);
+
+        for i in 0..1024 {
+            streaming.generation_scan.plan.push((i64::from(i), i, 0));
+            streaming.foreign.insert((i, 0));
+            streaming.failed.insert((i, 1));
+        }
+        streaming.generation_scan.exhausted = true;
+        streaming.foreign.clear();
+        streaming.failed.clear();
+        streaming
+            .decoration_order
+            .reassign((0, 0), 16, |_, _| false);
+        streaming.decoration_order.retain(|_, _| false);
+
+        let plan_cap = streaming.generation_scan.plan.capacity();
+        let foreign_cap = streaming.foreign.capacity();
+        let failed_cap = streaming.failed.capacity();
+        assert!(plan_cap >= 1024);
+        assert!(foreign_cap >= 1024);
+        assert!(failed_cap >= 1024);
+
+        streaming.shrink_to_fit();
+
+        assert_eq!(streaming.generation_scan.plan.capacity(), 0);
+        assert_eq!(streaming.generation_scan.next, 0);
+        assert!(streaming.foreign.capacity() < foreign_cap);
+        assert!(streaming.failed.capacity() < failed_cap);
     }
 }

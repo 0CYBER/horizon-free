@@ -262,7 +262,42 @@ impl<G: ChunkGenerator> crate::streaming::LodSampler for SavedLodSampler<G> {
 /// A saved chunk whose record couldn't be read or decoded.
 struct Unread;
 
+fn prune_lod_decoded(decoded: &mut LodDecoded) -> bool {
+    decoded
+        .chunks
+        .retain(|_, (at, _)| at.elapsed() < LOD_DECODED_TTL);
+    decoded.order.retain(|k| decoded.chunks.contains_key(k));
+    if decoded.chunks.capacity() > decoded.chunks.len().saturating_mul(2) {
+        decoded.chunks.shrink_to_fit();
+    }
+    if decoded.order.capacity() > decoded.order.len().saturating_mul(2) {
+        decoded.order.shrink_to_fit();
+    }
+    !decoded.chunks.is_empty()
+}
+
 impl SaveDir {
+    /// Evicts decoded far-LOD chunks older than `LOD_DECODED_TTL`, drops stale
+    /// queue keys left by `far_saved`, and shrinks oversized backing storage.
+    /// Returns whether any entries remain.
+    pub fn prune_expired_lod_decoded(&self) -> bool {
+        let mut decoded = self.lod_decoded.lock().unwrap();
+        prune_lod_decoded(&mut decoded)
+    }
+
+    /// Clears `lod_decoded` and kept `far_regions` headers, shrinking their
+    /// backing storage.
+    pub fn clear_lod_caches(&self) {
+        {
+            let mut decoded = self.lod_decoded.lock().unwrap();
+            decoded.chunks.clear();
+            decoded.chunks.shrink_to_fit();
+            decoded.order.clear();
+            decoded.order.shrink_to_fit();
+        }
+        self.far_regions.clear();
+    }
+
     /// The chunks queued to this level's region files (`queue`).
     pub fn far_changes(&self) -> &far_changes::FarChanges {
         &self.outstanding.far
@@ -310,6 +345,15 @@ impl SaveDir {
         // lock).
         if self.far_changes().changed_since(before, (x, z)) {
             return Some(columns);
+        }
+        let needs_prune = decoded.order.front().is_some_and(|k| {
+            decoded
+                .chunks
+                .get(k)
+                .is_none_or(|(at, _)| at.elapsed() >= LOD_DECODED_TTL)
+        });
+        if needs_prune {
+            prune_lod_decoded(&mut decoded);
         }
         let fresh = (std::time::Instant::now(), columns.clone());
         if decoded.chunks.insert((x, z), fresh).is_none() {
@@ -590,6 +634,69 @@ mod tests {
         assert_eq!(after[0], before[0]);
         save.flush().unwrap();
         drop(sampler);
+        drop(save);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prune_expired_lod_decoded_evicts_expired_cleans_stale_order_and_shrinks() {
+        let dir = std::env::temp_dir().join(format!("horizon-far-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let save = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
+
+        let empty: LodSurfaces = Arc::new(std::array::from_fn(|_| Default::default()));
+        let expired_at = std::time::Instant::now()
+            .checked_sub(LOD_DECODED_TTL + std::time::Duration::from_secs(5))
+            .expect("system uptime exceeds LOD_DECODED_TTL + 5s");
+        let fresh_at = std::time::Instant::now();
+
+        let (chunks_cap_before, order_cap_before) = {
+            let mut decoded = save.lod_decoded.lock().unwrap();
+            for i in 0..200 {
+                let key = (i, 0);
+                decoded
+                    .chunks
+                    .insert(key, (expired_at, SavedFar::Columns(empty.clone())));
+                decoded.order.push_back(key);
+            }
+            for i in 0..4 {
+                let key = (1000 + i, 0);
+                decoded
+                    .chunks
+                    .insert(key, (fresh_at, SavedFar::Columns(empty.clone())));
+                decoded.order.push_back(key);
+            }
+            (decoded.chunks.capacity(), decoded.order.capacity())
+        };
+
+        // Simulate `far_saved` removing two fresh keys from `chunks` without touching `order`.
+        save.far_saved([(1000, 0), (1001, 0)].into_iter());
+        assert_eq!(save.lod_decoded.lock().unwrap().order.len(), 204);
+
+        assert!(save.prune_expired_lod_decoded());
+        {
+            let decoded = save.lod_decoded.lock().unwrap();
+            assert_eq!(decoded.chunks.len(), 2);
+            assert!(decoded.chunks.contains_key(&(1002, 0)));
+            assert!(decoded.chunks.contains_key(&(1003, 0)));
+            assert_eq!(decoded.order.len(), 2);
+            assert!(decoded.order.iter().all(|k| decoded.chunks.contains_key(k)));
+            assert!(decoded.chunks.capacity() < chunks_cap_before);
+            assert!(decoded.order.capacity() < order_cap_before);
+        }
+
+        // Clearing empties and shrinks `lod_decoded` completely.
+        save.clear_lod_caches();
+        {
+            let decoded = save.lod_decoded.lock().unwrap();
+            assert!(decoded.chunks.is_empty());
+            assert!(decoded.order.is_empty());
+            assert_eq!(decoded.chunks.capacity(), 0);
+            assert_eq!(decoded.order.capacity(), 0);
+        }
+        assert!(!save.prune_expired_lod_decoded());
+
         drop(save);
         let _ = fs::remove_dir_all(&dir);
     }

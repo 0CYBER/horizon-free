@@ -95,6 +95,14 @@ impl DecorationOrder {
         self.rank.retain(|&(x, z), _| keep(x, z));
     }
 
+    /// Shrinks backing storage after a large view settles.
+    pub fn shrink_to_fit(&mut self) {
+        if self.rank.is_empty() || self.rank.capacity() > self.rank.len().saturating_mul(2).max(256)
+        {
+            self.rank.shrink_to_fit();
+        }
+    }
+
     /// Every ranked chunk, lowest rank first.
     pub fn ordered(&self) -> Vec<(i32, i32)> {
         let mut all: Vec<_> = self.rank.iter().map(|(&k, &r)| (r, k)).collect();
@@ -460,5 +468,19 @@ mod tests {
         order.reassign((10, 0), 1, |x, _| x < 5);
         assert_eq!(order.rank(0, 0), before);
         assert!(order.rank(10, 0) > order.rank(2, 2));
+    }
+
+    #[test]
+    fn shrink_to_fit_releases_excess_rank_capacity() {
+        let mut order = DecorationOrder::default();
+        order.reassign((0, 0), 20, |_, _| false);
+        let cap_before = order.rank.capacity();
+        assert!(cap_before >= 1600);
+        order.retain(|x, z| x.abs() <= 2 && z.abs() <= 2);
+        order.shrink_to_fit();
+        assert!(order.rank.capacity() < cap_before);
+        order.retain(|_, _| false);
+        order.shrink_to_fit();
+        assert_eq!(order.rank.capacity(), 0);
     }
 }

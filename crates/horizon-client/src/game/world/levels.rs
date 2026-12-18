@@ -660,6 +660,20 @@ impl Levels {
         }
     }
 
+    /// Clears far-LOD decoded chunk and region-header caches in every parked level.
+    pub(super) fn clear_lod_caches(&self) {
+        for level in self.parked.values() {
+            level.save.clear_lod_caches();
+        }
+    }
+
+    /// Evicts expired far-LOD decoded chunks in every parked level.
+    pub(super) fn prune_expired_lod_decoded(&self) {
+        for level in self.parked.values() {
+            level.save.prune_expired_lod_decoded();
+        }
+    }
+
     /// Clear every parked level and dimensions recorded as heard open.
     pub(super) fn clear(&mut self) {
         self.parked.clear();

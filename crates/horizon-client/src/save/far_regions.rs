@@ -59,6 +59,14 @@ impl Drop for Writing<'_> {
 }
 
 impl FarRegions {
+    /// Drops all kept 8 KiB region headers and shrinks backing storage.
+    pub(super) fn clear(&self) {
+        if let Ok(mut regions) = self.0.lock() {
+            regions.clear();
+            regions.shrink_to_fit();
+        }
+    }
+
     /// The chunk's record at the place the region's kept header gives it. The
     /// header is read from `path` where none is kept, or the kept one is
     /// older than `HEADER_TTL` or was read under another stamp than `written`.
@@ -334,5 +342,28 @@ mod tests {
         assert_eq!(far(&save, a), Some((-7, 40, 200)));
         assert_eq!(far(&save, b), Some((-6, 40, 200)));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_empties_and_shrinks_kept_headers() {
+        let regions = FarRegions::default();
+        {
+            let mut guard = regions.0.lock().unwrap();
+            for i in 0..64 {
+                guard.insert(
+                    (i, 0),
+                    FarRegion {
+                        checked: Instant::now(),
+                        written: 0,
+                        header: None,
+                    },
+                );
+            }
+            assert!(guard.capacity() >= 64);
+        }
+        regions.clear();
+        let guard = regions.0.lock().unwrap();
+        assert!(guard.is_empty());
+        assert_eq!(guard.capacity(), 0);
     }
 }
