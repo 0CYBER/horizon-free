@@ -182,6 +182,47 @@ fn heap_bytes_counts_a_shared_cached_palette_once_across_clones() {
 }
 
 #[test]
+fn resident_palettes_stay_exact_or_within_one_growth_block_of_their_len() {
+    let capacity = |c: &PalettedContainer| match &c.palette {
+        Palette::List(list) => (list.len(), list.capacity()),
+        _ => panic!("expected a list palette"),
+    };
+
+    // Bulk builds store the palette exact: 200 distinct values at 8 bits are
+    // 512 words (4096 B) plus 200 palette entries (800 B), not the doubling
+    // capacity push-growth would leave behind.
+    let values: Vec<u32> = (0..4096).map(|i| 1000 + (i as u32 * 37) % 200).collect();
+    let bulk = PalettedContainer::from_values(BLOCKS, &values);
+    assert_eq!(capacity(&bulk), (200, 200));
+    assert_eq!(bulk.heap_bytes(), 4896);
+
+    // Growth under `set` reserves one block at a time, so the slack stays
+    // under one block instead of doubling up to the palette length.
+    let mut built = PalettedContainer::new(BLOCKS, 7);
+    for i in 0..200u32 {
+        built.set(i as usize, 1000 + i);
+    }
+    let (len, cap) = capacity(&built);
+    assert_eq!(len, 201);
+    assert!(
+        cap - len < PALETTE_GROWTH_BLOCK,
+        "{len} entries in {cap} capacity"
+    );
+
+    // A resize that drops stale palette entries stores the rebuilt palette
+    // exact, not at the reserved bound.
+    let mut stale = PalettedContainer::new(BLOCKS, 0);
+    stale.set(1, 1);
+    stale.set(2, 2);
+    stale.set(2, 0);
+    for i in 0..13u32 {
+        stale.set(3 + i as usize, 10 + i);
+    }
+    stale.set(0, 999);
+    assert_eq!(capacity(&stale), (16, 16));
+}
+
+#[test]
 fn pack_nbt_uniform_and_collapsed_sections_bypass_cache() {
     let budget = Arc::new(SavedPaletteBudget::new(1 << 20));
     let name = |id| Tag::Int(id as i32);

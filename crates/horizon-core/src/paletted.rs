@@ -151,6 +151,11 @@ fn first_bad(word: u64, count: usize, bits: usize, len: usize) -> PaletteError {
 /// Values below this are looked up in a table indexed by value once a
 /// palette outgrows the scan: every block state and biome id of 26.3.
 const DENSE_VALUES: u32 = 1 << 16;
+/// Entries added at a time when a stored palette grows under `set`: capacity
+/// slack stays under one block (16 entries, 64 bytes) instead of doubling
+/// slack up to the palette length, at one allocation per block of new
+/// distinct values. Bulk construction (`resize`, `build`) sizes exactly.
+const PALETTE_GROWTH_BLOCK: usize = 16;
 thread_local! {
     /// `palette_ids`' table: 1 + the id of each value seen, 0 for the others.
     /// Only the entries of the palette being built are set, and they are
@@ -702,6 +707,10 @@ impl PalettedContainer {
                 if let Some(id) = list.iter().position(|&v| v == value) {
                     id
                 } else if list.len() < 1 << self.bits {
+                    if list.len() == list.capacity() {
+                        let headroom = (1 << self.bits) - list.len();
+                        list.reserve_exact(headroom.min(PALETTE_GROWTH_BLOCK));
+                    }
                     list.push(value);
                     list.len() - 1
                 } else {
@@ -718,9 +727,17 @@ impl PalettedContainer {
         let config = strategy.config(bits);
         let storage_bits = strategy.storage_bits(config);
         let entries = strategy.entries();
+        // The new palette holds each distinct old value still in use plus
+        // `last`, so the old palette length (plus one) bounds its size.
+        // `resize` is reached only from single/list palettes (`id_for`).
+        let palette_capacity = match &self.palette {
+            Palette::List(list) => list.len() + 1,
+            Palette::Single(_) => 2,
+            Palette::Global => 0,
+        };
         let mut palette = match config {
             Config::Single => Palette::Single(last),
-            Config::List(_) => Palette::List(Vec::new()),
+            Config::List(_) => Palette::List(Vec::with_capacity(palette_capacity)),
             Config::Global => Palette::Global,
         };
         let mut words = vec![0u64; storage_len(storage_bits, entries)];
@@ -762,6 +779,11 @@ impl PalettedContainer {
             }
         }
         let id = id_in(&mut palette, last);
+        // Old palette entries no entry uses any more do not carry over, so
+        // the reserved bound can exceed the rebuilt palette: store it exact.
+        if let Palette::List(list) = &mut palette {
+            list.shrink_to_fit();
+        }
         self.palette = palette;
         self.bits = storage_bits;
         self.words = words;
@@ -960,15 +982,20 @@ impl PalettedContainer {
         let config = strategy.config(ceil_log2(palette.len()));
         match config {
             Config::Single => Self::new(strategy, palette[0]),
-            Config::List(bits) => Self {
-                strategy,
-                bits,
-                words: pack_words(bits, ids.len(), ids.iter().copied()),
-                identity: Identity::default(),
-                palette: Palette::List(palette),
-                saved_nbt: OnceLock::new(),
-                packed_once: Seen::default(),
-            },
+            Config::List(bits) => {
+                // `palette_ids` grew this by pushes; a resident stores it exact.
+                let mut palette = palette;
+                palette.shrink_to_fit();
+                Self {
+                    strategy,
+                    bits,
+                    words: pack_words(bits, ids.len(), ids.iter().copied()),
+                    identity: Identity::default(),
+                    palette: Palette::List(palette),
+                    saved_nbt: OnceLock::new(),
+                    packed_once: Seen::default(),
+                }
+            }
             Config::Global => {
                 let bits = strategy.global_bits;
                 Self {
