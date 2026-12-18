@@ -1097,7 +1097,13 @@ impl horizon_client::mobs::finalize::FinalizeLevel for PassLevel<'_, '_, '_> {
         let Some(b) = self.l.biome(pos[0], pos[1], pos[2]) else {
             return false;
         };
-        self.l.game.res.mob_data().biome_has(tag, &b.name)
+        // The world's tags with its packs' over the game's own, as
+        // `FinalizeGame` reads them; the resource table is the fall-back.
+        self.l
+            .host
+            .registries
+            .biome_has(tag, &b.name)
+            .unwrap_or_else(|| self.l.game.res.mob_data().biome_has(tag, &b.name))
     }
     fn structures_with_piece_at(&self, pos: [i32; 3]) -> Vec<String> {
         self.l.game.structures_at(pos)

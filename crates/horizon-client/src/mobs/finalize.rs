@@ -283,9 +283,15 @@ pub struct SpawnRegistries {
     /// Each registry's entry names, which a saved name must be among
     /// ([`SpawnRegistries::install_sounds`]).
     world_names: Vec<(&'static str, std::collections::HashSet<String>)>,
-    /// The world's biome tags (its packs' over the game's own), which a `#tag`
-    /// biome condition reads during world generation; None for the game's own.
-    biome_tags: Option<std::collections::HashMap<String, std::collections::HashSet<String>>>,
+    /// The world's `worldgen/biome` tags with its packs' over the game's own
+    /// (`TagLoader.loadTagsForExistingRegistries`), by tag id: a variant's
+    /// `#tag` biome condition reads these, as the server's tags read. The
+    /// variant entries themselves freeze when the server starts, but a
+    /// `/reload` rebuilds the tags, so they sit behind a lock the reload
+    /// refreshes ([`SpawnRegistries::refresh_biome_tags`]); every holder of
+    /// this `Arc` (the game's finalizers, the structures') sees the refresh.
+    biome_tags:
+        std::sync::RwLock<std::collections::HashMap<String, std::collections::HashSet<String>>>,
 }
 impl SpawnRegistries {
     /// The variant registries of a resources directory alone (every namespace
@@ -297,18 +303,32 @@ impl SpawnRegistries {
             &horizon_world::loot::PackOverlay::NONE,
         )
         .unwrap_or_default();
-        Self::load_with(root, &horizon_world::loot::PackOverlay::NONE, &tags)
+        let biome_tags = crate::items::load_tags(
+            root,
+            "worldgen/biome",
+            &horizon_world::loot::PackOverlay::NONE,
+        )
+        .unwrap_or_default();
+        Self::load_with(
+            root,
+            &horizon_world::loot::PackOverlay::NONE,
+            &tags,
+            &biome_tags,
+        )
     }
     /// `RegistryDataLoader.WORLDGEN_REGISTRIES`' variant registries of a world:
     /// the resource root's entries with the world's packs' over them (a pack's
     /// entry is added, and the same id in a higher pack replaces the game's).
     /// `structure_tags` are the world's structure tags, which a `structure`
-    /// spawn condition's `#tag` names. Each entry beyond the game's own gets
-    /// the index its mobs keep (`pack_variants::add`).
+    /// spawn condition's `#tag` names, and `biome_tags` its biome tags, which
+    /// a `biome` condition's `#tag` names ([`SpawnRegistries::biome_has`]).
+    /// Each entry beyond the game's own gets the index its mobs keep
+    /// (`pack_variants::add`).
     pub fn load_with(
         root: &Path,
         overlay: &horizon_world::loot::PackOverlay,
         structure_tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+        biome_tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
     ) -> Self {
         let structure_tag = |tag: &str| -> Vec<String> {
             let id = super::pack_variants::qualified(tag);
@@ -324,12 +344,7 @@ impl SpawnRegistries {
         let mut sound_sets = Vec::new();
         let mut world_names: Vec<(&'static str, std::collections::HashSet<String>)> = Vec::new();
         let mut r = |dir: &'static str| {
-            // An entry left without an index (its registry is full) could not be
-            // kept by a mob: it is left out rather than spawned as the default.
-            let entries: Vec<(String, Value)> = super::pack_variants::entries(root, dir, overlay)
-                .into_iter()
-                .filter(|(id, _)| add_variant_entry(dir, id))
-                .collect();
+            let entries = super::pack_variants::entries(root, dir, overlay);
             world_names.push((
                 dir,
                 entries
@@ -337,13 +352,13 @@ impl SpawnRegistries {
                     .map(|(id, _)| super::pack_variants::short(id).to_owned())
                     .collect(),
             ));
-            let packed: std::collections::HashSet<&str> =
-                overlay.kind(dir).map(|(id, _)| id).collect();
             let mut sounds = std::collections::HashMap::new();
             for (id, value) in &entries {
-                if dir.ends_with("_sound_variant")
-                    && (packed.contains(id.as_str()) || !id.starts_with("minecraft:"))
-                {
+                add_variant_entry(dir, id);
+                // Every winning entry file's sounds, the game's own included:
+                // a mod may replace a game file in the resource root, and the
+                // game's files name the sounds derived from the entry's name.
+                if dir.ends_with("_sound_variant") {
                     sounds.insert(
                         super::pack_variants::short(id).to_owned(),
                         super::pack_variants::SoundSet::from_json(value),
@@ -380,25 +395,11 @@ impl SpawnRegistries {
             wolf_sound: r("wolf_sound_variant"),
             sound_sets: Vec::new(),
             world_names: Vec::new(),
-            biome_tags: None,
+            biome_tags: std::sync::RwLock::new(biome_tags.clone()),
         };
         registries.sound_sets = sound_sets;
         registries.world_names = world_names;
         registries
-    }
-    /// These registries with the world's biome tags ([`Self::biome_tags`]).
-    pub fn with_biome_tags(
-        mut self,
-        tags: Option<std::collections::HashMap<String, std::collections::HashSet<String>>>,
-    ) -> Self {
-        self.biome_tags = tags;
-        self
-    }
-    /// The world's biome tags, its packs' over the game's own, when it gave them.
-    pub fn biome_tags(
-        &self,
-    ) -> Option<&std::collections::HashMap<String, std::collections::HashSet<String>>> {
-        self.biome_tags.as_ref()
     }
     /// Makes this world's sound variants the ones mobs play and breed: the
     /// sound sets a pack or a mod gave (`variant_sound`) and the registries'
@@ -411,6 +412,30 @@ impl SpawnRegistries {
         for (dir, names) in &self.world_names {
             super::pack_variants::install_world_names(dir, names.clone());
         }
+    }
+    /// Whether `biome` is in the world's `worldgen/biome` tag `tag` (a
+    /// condition's `#tag`, with or without its namespace): Some when the
+    /// world's tags define the tag, None when they don't, so a caller with
+    /// its own tag table keeps the fall-back.
+    pub fn biome_has(&self, tag: &str, biome: &str) -> Option<bool> {
+        self.biome_tags
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&super::pack_variants::qualified(tag))
+            .map(|members| members.contains(biome))
+    }
+    /// Replaces the biome tags with a reload's (`/reload` keeps the variant
+    /// entries but rebuilds `WorldTables.pack_tags`): spawn finalization then
+    /// reads the packs' current membership, structure finalizers included,
+    /// since they hold this same registries value.
+    pub fn refresh_biome_tags(
+        &self,
+        biome_tags: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    ) {
+        *self
+            .biome_tags
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = biome_tags.clone();
     }
 }
 
@@ -2901,14 +2926,28 @@ pub fn sound_index(s: Species, name: &str) -> Option<u8> {
 /// `Registry.getRandom` of the open world's sound variant registry of a species
 /// (`WolfSoundVariants.pickRandomSoundVariant`): one draw over all its entries,
 /// as the game's index. The game's own entries before a world installs its own.
+/// A completed draw whose entry has no index (the registry filled past what a
+/// byte holds) is drawn as the species' default, as `pack_variants::add`
+/// promises: the draw happened, so the answer is Some, never a second draw.
 pub fn random_sound_variant(s: Species, random: &mut impl RandomSource) -> Option<u8> {
     let names = sound_registry(s).and_then(super::pack_variants::sound_names);
     let count = names.as_ref().map_or(sound_variants(s).len(), Vec::len);
     let i = random.next_int_bound(count as i32).ok()? as usize;
     match names {
-        Some(names) => sound_index(s, &names[i]),
+        Some(names) => Some(picked_sound_index(s, &names[i])),
         None => Some(i as u8),
     }
+}
+/// The index of a completed sound-variant selection: its entry's, or the
+/// species' `classic` (index 0 where a species has none) when the entry's
+/// index is unrepresentable.
+fn picked_sound_index(s: Species, name: &str) -> u8 {
+    sound_index(s, name).unwrap_or_else(|| {
+        sound_variants(s)
+            .iter()
+            .position(|v| *v == "classic")
+            .map_or(0, |i| i as u8)
+    })
 }
 /// The sound variant entry at the game's index (without `minecraft:`).
 pub fn sound_name(s: Species, index: u8) -> Option<&'static str> {
@@ -2963,6 +3002,23 @@ pub fn variant_sound(m: &Mob, kind: &str) -> Option<&'static str> {
         *ids.entry(id)
             .or_insert_with_key(|k| Box::leak(k.clone().into_boxed_str())),
     )
+}
+/// The look its variant registry entry gives `m` (`PigRenderer.extractRenderState`
+/// reads `entity.getVariant().value()`): the textures and model the server's
+/// registry names for it, None before a server sent the registry or for a
+/// species without one.
+pub fn variant_look(m: &Mob) -> Option<super::pack_variants::VariantLook> {
+    let (registry, builtin) = variant_registry(m.species())?;
+    let i = m.extra.variant as usize;
+    // Only an index the registry actually has (a builtin or an added entry)
+    // resolves to a name; an out-of-range index names no entry, so it draws
+    // with the fallback tables' clamp instead of the default entry's look.
+    let name = if i < builtin {
+        variant_name(m.species(), m.extra.variant)
+    } else {
+        super::pack_variants::added_name(registry, i - builtin)?
+    };
+    super::pack_variants::look(registry, name)
 }
 /// The registry name of the game's variant index.
 pub fn variant_name(s: Species, index: u8) -> &'static str {
@@ -3053,6 +3109,106 @@ pub fn villager_type(biome: &str) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A mod's replacement of a game sound file in the resource root is the
+    /// winning file, so its sounds are the entry's; the game's own files
+    /// still give the sounds their names derive.
+    #[test]
+    fn a_root_replacement_of_a_game_sound_file_supplies_its_sounds() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-sound-variant-root-{}", std::process::id()));
+        let cow = root.join("data/minecraft/cow_sound_variant");
+        let pig = root.join("data/minecraft/pig_sound_variant");
+        std::fs::create_dir_all(&cow).unwrap();
+        std::fs::create_dir_all(&pig).unwrap();
+        std::fs::write(
+            cow.join("classic.json"),
+            r#"{"ambient_sound": "test:moo", "death_sound": "test:moo_death"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pig.join("classic.json"),
+            r#"{"adult_sounds": {"ambient_sound": "minecraft:entity.pig.ambient"},
+                "baby_sounds": {"ambient_sound": "minecraft:entity.baby_pig.ambient"}}"#,
+        )
+        .unwrap();
+        let registries = SpawnRegistries::load(&root);
+        std::fs::remove_dir_all(&root).ok();
+        let set = |dir: &'static str, name: &str, kind: &str, baby: bool| {
+            registries
+                .sound_sets
+                .iter()
+                .find(|(d, _)| *d == dir)
+                .and_then(|(_, sounds)| sounds.sets.get(name))
+                .and_then(|sounds| sounds.sound(kind, baby))
+                .map(str::to_owned)
+        };
+        assert_eq!(
+            set("cow_sound_variant", "classic", "ambient", false).as_deref(),
+            Some("test:moo")
+        );
+        assert_eq!(
+            set("pig_sound_variant", "classic", "ambient", false).as_deref(),
+            Some("entity.pig.ambient")
+        );
+        assert_eq!(
+            set("pig_sound_variant", "classic", "ambient", true).as_deref(),
+            Some("entity.baby_pig.ambient")
+        );
+    }
+
+    /// A reload keeps the variant entries but rebuilds the biome tags: the
+    /// refreshed membership is what conditions then read.
+    #[test]
+    fn refreshed_biome_tags_replace_the_loaded_ones() {
+        use std::collections::{HashMap, HashSet};
+        let root = std::env::temp_dir().join(format!(
+            "horizon-biome-tags-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let tags = |members: &[&str]| -> HashMap<String, HashSet<String>> {
+            HashMap::from([(
+                "mypack:test".to_owned(),
+                members.iter().map(|m| (*m).to_owned()).collect(),
+            )])
+        };
+        let registries = SpawnRegistries::load_with(
+            &root,
+            &horizon_world::loot::PackOverlay::NONE,
+            &HashMap::new(),
+            &tags(&["minecraft:plains"]),
+        );
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(
+            registries.biome_has("mypack:test", "minecraft:plains"),
+            Some(true)
+        );
+        registries.refresh_biome_tags(&tags(&["minecraft:desert"]));
+        assert_eq!(
+            registries.biome_has("mypack:test", "minecraft:plains"),
+            Some(false)
+        );
+        assert_eq!(
+            registries.biome_has("mypack:test", "minecraft:desert"),
+            Some(true)
+        );
+        assert_eq!(
+            registries.biome_has("mypack:other", "minecraft:desert"),
+            None
+        );
+    }
+
+    /// A completed sound-variant draw keeps its voice: an entry with no
+    /// representable index draws as the species' default, not as a deferred
+    /// selection a caller would draw again.
+    #[test]
+    fn picked_sound_index_falls_back_to_classic() {
+        assert_eq!(picked_sound_index(Species::Wolf, "classic"), 2);
+        assert_eq!(picked_sound_index(Species::Wolf, "mypack:never_added"), 2);
+        assert_eq!(picked_sound_index(Species::Pig, "mypack:never_added"), 1);
+    }
 
     #[test]
     fn wolves_refresh_health_boost_with_default_and_stored_bases() {

@@ -101,7 +101,13 @@ impl FinalizeLevel for LaneFinalize<'_, '_> {
         let Some(b) = self.l.biome(pos[0], pos[1], pos[2]) else {
             return false;
         };
-        self.l.w.data.biome_has(tag, &b.name)
+        // The world's tags with its packs' over the game's own, as the serial
+        // pass reads them; the resource table is the fall-back.
+        self.l
+            .host
+            .registries
+            .biome_has(tag, &b.name)
+            .unwrap_or_else(|| self.l.w.data.biome_has(tag, &b.name))
     }
     fn structures_with_piece_at(&self, pos: [i32; 3]) -> Vec<String> {
         structures_reaching_in(
@@ -491,6 +497,57 @@ mod tests {
                 |id| taken.push(id),
             );
             assert_eq!(taken, [1]);
+        });
+    }
+
+    /// A lane finalizes with the world's biome tags over the resource table,
+    /// as the serial pass does: a pack tag the resource files never define
+    /// still holds at the plain.
+    #[test]
+    #[ignore = "needs the upstream-parallel-mobs feature and prepared resources"]
+    fn a_lane_reads_the_worlds_biome_tags() {
+        use std::collections::{HashMap, HashSet};
+        with_game(|game| {
+            plain(game);
+            let level = game.natural_level();
+            let biome = level.biome(8, 64, 8).expect("the plain's biome").name.clone();
+            let biome_tags = HashMap::from([("mypack:test".to_owned(), HashSet::from([biome]))]);
+            let registries = horizon_client::mobs::finalize::SpawnRegistries::load_with(
+                &std::env::temp_dir().join("horizon-lane-biome-tags-nonexistent"),
+                &horizon_world::loot::PackOverlay::NONE,
+                &HashMap::new(),
+                &biome_tags,
+            );
+            let mut host = level.host.clone();
+            host.registries = &registries;
+            let lane_level = Level {
+                game: NoGame,
+                host,
+                shared_boxes: None,
+                shared_squares: None,
+                shared_chickens: None,
+                w: crate::game::creatures::prep::hookless(&level.w)(),
+                players: super::super::ready_list(Vec::new()),
+                nearest: super::super::ready_list(Vec::new()),
+                player_squares: Default::default(),
+                pending: Default::default(),
+                pending_ids: Default::default(),
+                spawned: Default::default(),
+                rides: Default::default(),
+                provisional: Default::default(),
+                boxes: Default::default(),
+                box_queries: Default::default(),
+                group: Default::default(),
+                costed: Vec::new(),
+                spawner: None,
+                checked: Default::default(),
+            };
+            let lane = LaneFinalize {
+                l: &lane_level,
+                rides: Vec::new(),
+            };
+            assert!(lane.biome_tag("mypack:test", [8, 64, 8]));
+            assert!(!lane.biome_tag("mypack:absent", [8, 64, 8]));
         });
     }
 

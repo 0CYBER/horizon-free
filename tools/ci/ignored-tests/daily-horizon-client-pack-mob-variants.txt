@@ -1,2 +1,4 @@
 # A world data pack's mob variants spawn and replace the game's (#20849), with prepared vanilla resources.
 horizon-client game::cat_spawner::pack_variant_tests::a_world_packs_variants_spawn_and_replace_the_games lib daily resources
+# A reload that never installs keeps the live variant registries on the old biome tags, with prepared vanilla resources.
+horizon-client game::cat_spawner::pack_variant_tests::a_reload_that_never_installs_keeps_the_old_biome_tags lib daily resources

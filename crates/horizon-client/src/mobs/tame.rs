@@ -1185,7 +1185,7 @@ pub fn tint(m: &Mob, partial: f32) -> u32 {
     let c = (shade * 255.0) as u32;
     0xFF00_0000 | c << 16 | c << 8 | c
 }
-/// `Wolf.getTexture`.
+/// `Wolf.getTexture`: the variant's baby or adult assets, tame, angry or wild.
 pub fn texture(m: &Mob) -> &'static str {
     const WILD: [&str; 9] = [
         "entity/wolf/wolf",
@@ -1253,6 +1253,18 @@ pub fn texture(m: &Mob) -> &'static str {
         "entity/wolf/wolf_chestnut_angry_baby",
         "entity/wolf/wolf_striped_angry_baby",
     ];
+    // The server's entry: a pack's wolf draws its own textures.
+    if let Some(look) = super::finalize::variant_look(m) {
+        use super::pack_variants::VariantLook;
+        let kind = if m.extra.tame {
+            VariantLook::TAME
+        } else if angry(m) {
+            VariantLook::ANGRY
+        } else {
+            VariantLook::WILD
+        };
+        return look.texture(m.is_baby(), kind);
+    }
     let i = (m.extra.variant as usize).min(8);
     match (m.extra.tame, angry(m), m.is_baby()) {
         (true, _, true) => TAME_BABY[i],
@@ -1932,7 +1944,12 @@ pub fn cat_variant(w_moon_full: bool, r: &mut impl RandomSource) -> u8 {
     let n = if w_moon_full { 11 } else { 10 };
     r.next_int_bound(n).unwrap_or(0) as u8
 }
+/// `CatVariant.assetInfo`: the server's entry's texture, else the game's own
+/// entry's.
 pub fn cat_texture(m: &Mob) -> &'static str {
+    if let Some(look) = super::finalize::variant_look(m) {
+        return look.texture(m.is_baby(), 0);
+    }
     const ADULT: [&str; 11] = [
         "entity/cat/cat_tabby",
         "entity/cat/cat_black",
@@ -3415,6 +3432,13 @@ mod texture_table_tests {
 
     #[test]
     fn wolf_texture_table_matches_every_variant_mood_and_age() {
+        // The built-in tables are the fallback when no variant registry has
+        // been synced: keep a parallel test's installed looks (process-global)
+        // out, and clear any a finished one left behind.
+        let _looks = crate::mobs::pack_variants::looks_test_guard();
+        crate::mobs::pack_variants::install_synced_looks(
+            &horizon_protocol::registry::Dynamic::default(),
+        );
         const EXPECTED_BASES: [&str; 9] = [
             "wolf",
             "wolf_spotted",
@@ -3430,7 +3454,9 @@ mod texture_table_tests {
         let mut wolf = kind();
         Arc::make_mut(&mut wolf).species = Species::Wolf;
         let mut m = Mob::new(1, wolf, Vec3::ZERO, 0.0);
-        for variant in (0u8..=10).chain([255]) {
+        // Past the game's own entries only 255: the indices after them are the
+        // entries packs add (`pack_variants`), which draw with their own textures.
+        for variant in (0u8..=8).chain([255]) {
             m.extra.variant = variant;
             let base = EXPECTED_BASES[usize::from(variant).min(EXPECTED_BASES.len() - 1)];
             for (tame, anger, mood) in [
@@ -3458,6 +3484,11 @@ mod texture_table_tests {
 
     #[test]
     fn cat_texture_table_matches_every_variant_and_age() {
+        // As the wolf table above: no synced looks may stand.
+        let _looks = crate::mobs::pack_variants::looks_test_guard();
+        crate::mobs::pack_variants::install_synced_looks(
+            &horizon_protocol::registry::Dynamic::default(),
+        );
         const EXPECTED_STEMS: [&str; 11] = [
             "tabby",
             "black",
@@ -3475,7 +3506,9 @@ mod texture_table_tests {
         let mut cat = kind();
         Arc::make_mut(&mut cat).species = Species::Cat;
         let mut m = Mob::new(1, cat, Vec3::ZERO, 0.0);
-        for variant in (0u8..=12).chain([255]) {
+        // Past the game's own entries only 255: the indices after them are the
+        // entries packs add (`pack_variants`), which draw with their own textures.
+        for variant in (0u8..=10).chain([255]) {
             m.extra.variant = variant;
             let stem = EXPECTED_STEMS[usize::from(variant).min(EXPECTED_STEMS.len() - 1)];
             for baby in [false, true] {

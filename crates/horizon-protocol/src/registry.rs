@@ -368,6 +368,10 @@ impl Dynamic {
         let i = usize::try_from(id).ok()?;
         self.registries.get(registry)?.get(i)?.1.as_ref()
     }
+    /// The data of entry `id` as the JSON a data pack writes it (see [`Self::dimension_json`]).
+    pub fn entry_json(&self, registry: &str, id: i32) -> Option<serde_json::Value> {
+        self.data(registry, id).map(tag_json)
+    }
     pub fn len(&self, registry: &str) -> usize {
         self.registries.get(registry).map_or(0, Vec::len)
     }
