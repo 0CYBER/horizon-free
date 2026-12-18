@@ -2275,7 +2275,17 @@ pub fn register_piglin(m: &mut Mob) {
     // `PiglinAi.createIdleMovementBehaviors`: `InteractWith.of(PIGLIN, 8,
     // INTERACTION_TARGET, 0.6, 2)` ahead of the plain stroll.
     g.add(5, NotRiding(BruteVisit::new(Species::Piglin)));
-    g.add(5, NotRiding(Stroll::avoiding_water(0.6)));
+    // The idle movement behaviours are one weighted `RunOne` in vanilla
+    // (stroll 2 / look-target walk 2 / do nothing 1, plus the InteractWith
+    // visit): modelled by `IdleMovement`, not a fixed goal order.
+    g.add(
+        5,
+        NotRiding(IdleMovement::new(
+            Stroll::avoiding_water(0.6),
+            WalkToLookTarget::new(0.6, true),
+            i64::from(m.id),
+        )),
+    );
     g.add(5, LookAtLoved);
     g.add(6, LookAtPlayer::new(8.0));
     g.add(7, RandomLookAround::default());
@@ -2432,6 +2442,251 @@ pub fn register_brute(m: &mut Mob) {
 const HOME_CLOSE_ENOUGH: i32 = 2;
 /// `PiglinBruteAi.HOME_TOO_FAR_DISTANCE`: past this the memory is no help.
 const HOME_TOO_FAR: f64 = 100.0;
+/// One candidate of the idle movement `RunOne`.
+#[derive(Clone, Debug)]
+enum IdleKid {
+    Stroll(Stroll),
+    Walk(WalkToLookTarget),
+    /// `DoNothing(30, 60)`: a pause the shuffle can pick like any behaviour.
+    Pause,
+}
+
+/// The piglin/hoglin idle movement behaviours as one goal: `RunOne` shuffles
+/// its candidates by weight (stroll 2, look-target walk 2, do nothing 1)
+/// every time the mob is idle and the first that may start runs â€” so the
+/// look-walk does not crowd out strolling and pauses the way a fixed goal
+/// order ahead of the stroll would.
+#[derive(Clone, Debug)]
+struct IdleMovement {
+    kids: Vec<(IdleKid, i32, f64)>,
+    running: Option<usize>,
+    pause_until: i64,
+    random: horizon_core::random::LegacyRandom,
+}
+impl IdleMovement {
+    fn new(stroll: Stroll, walk: WalkToLookTarget, seed: i64) -> Self {
+        Self {
+            kids: vec![
+                (IdleKid::Stroll(stroll), 2, 0.0),
+                (IdleKid::Walk(walk), 2, 0.0),
+                (IdleKid::Pause, 1, 0.0),
+            ],
+            running: None,
+            pause_until: 0,
+            random: horizon_core::random::LegacyRandom::new(seed),
+        }
+    }
+}
+impl Goal for IdleMovement {
+    goal_clone!();
+    fn flags(&self) -> u8 {
+        MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        // `ShufflingList.shuffle`: a fresh weight per entry, stable-sorted.
+        for k in &mut self.kids {
+            let r = self.random.next_float();
+            k.2 = -horizon_core::jmath::pow(f64::from(r), f64::from(1.0_f32 / k.1 as f32));
+        }
+        self.kids.sort_by(|a, b| a.2.total_cmp(&b.2));
+        for (i, kid) in self.kids.iter_mut().enumerate() {
+            let ok = match &mut kid.0 {
+                IdleKid::Stroll(s) => s.can_use(m, cx),
+                IdleKid::Walk(w) => w.can_use(m, cx),
+                IdleKid::Pause => true,
+            };
+            if ok {
+                self.running = Some(i);
+                return true;
+            }
+        }
+        false
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        match self.running.and_then(|i| self.kids.get_mut(i)) {
+            Some((IdleKid::Stroll(s), _, _)) => s.can_continue(m, cx),
+            Some((IdleKid::Walk(w), _, _)) => w.can_continue(m, cx),
+            Some((IdleKid::Pause, _, _)) => i64::from(m.age) < self.pause_until,
+            None => false,
+        }
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        match self.running.and_then(|i| self.kids.get_mut(i)) {
+            Some((IdleKid::Stroll(s), _, _)) => s.start(m, cx),
+            Some((IdleKid::Walk(w), _, _)) => w.start(m, cx),
+            Some((IdleKid::Pause, _, _)) => {
+                self.pause_until = i64::from(m.age)
+                    + 30
+                    + i64::from(cx.level.random().next_int_bound(31).unwrap_or(0));
+            }
+            None => {}
+        }
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        match self.running.and_then(|i| self.kids.get_mut(i)) {
+            Some((IdleKid::Stroll(s), _, _)) => s.tick(m, cx),
+            Some((IdleKid::Walk(w), _, _)) => w.tick(m, cx),
+            _ => {}
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, cx: &mut Cx) {
+        match self.running.and_then(|i| self.kids.get_mut(i)) {
+            Some((IdleKid::Stroll(s), _, _)) => s.stop(m, cx),
+            Some((IdleKid::Walk(w), _, _)) => w.stop(m, cx),
+            _ => {}
+        }
+        self.running = None;
+    }
+}
+
+/// `SetWalkTargetFromLookTarget.create(speed, 3)` of the piglin and hoglin
+/// idle movement behaviours: walk toward the nearest visible entity within
+/// 8 blocks (the look target `SetEntityLookTarget` / `...Sometimes` picks),
+/// unless already within 3 of it. The piglin form is gated on not seeing a
+/// player holding a loved item; the hoglin form is not.
+#[derive(Clone, Debug)]
+struct WalkToLookTarget {
+    speed: f64,
+    loved_gate: bool,
+    target: Option<Who>,
+    /// The block the current walk targets (the look target's, refreshed in
+    /// `tick` when it moves more than 2 blocks, as `MoveToTargetSink` does).
+    target_block: Option<[i32; 3]>,
+    /// `CANT_REACH_WALK_TARGET_SINCE` back-off: the game time before which a
+    /// failed path search is not retried (by a random 0..39 ticks).
+    next_ok: i64,
+}
+impl WalkToLookTarget {
+    fn new(speed: f64, loved_gate: bool) -> Self {
+        Self {
+            speed,
+            loved_gate,
+            target: None,
+            target_block: None,
+            next_ok: 0,
+        }
+    }
+    fn block_of(at: Vec3) -> [i32; 3] {
+        [
+            at.x.floor() as i32,
+            at.y.floor() as i32,
+            at.z.floor() as i32,
+        ]
+    }
+    fn manhattan(a: [i32; 3], b: [i32; 3]) -> i32 {
+        (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
+    }
+    fn at(who: Who, cx: &Cx) -> Option<Vec3> {
+        match who {
+            Who::Player => cx.w.selected_player().map(|p| p.position),
+            Who::Mob(id) => cx.w.seen(id).map(|s| s.position),
+        }
+    }
+}
+impl Goal for WalkToLookTarget {
+    goal_clone!();
+    fn flags(&self) -> u8 {
+        MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        let (idle, sees_loved) = {
+            let b = &m.extra.piglin;
+            (b.activity == Activity::Idle, b.sees_loved)
+        };
+        if !idle || (self.loved_gate && sees_loved) {
+            self.target = None;
+            return false;
+        }
+        if cx.w.game_time < self.next_ok {
+            return false;
+        }
+        // `living_near` is nearest-first, as the look behaviour's search is:
+        // the nearest visible entity within 8 blocks is the look target, and
+        // the close-enough gate below applies to it alone.
+        let mut nearest = None;
+        for who in living_near(m, cx.w) {
+            let at = match who {
+                Who::Player => cx.w.selected_player().map(|p| p.position),
+                Who::Mob(id) => cx.w.seen(id).map(|s| s.position),
+            };
+            let Some(at) = at else { continue };
+            if m.distance_sqr(at) > 8.0 * 8.0 {
+                continue;
+            }
+            if visible(m, cx.w, who) {
+                nearest = Some((who, at));
+                break;
+            }
+        }
+        let Some((who, at)) = nearest else {
+            self.target = None;
+            return false;
+        };
+        if m.distance_sqr(at) <= 3.0 * 3.0 {
+            self.target = None;
+            return false;
+        }
+        let block = Self::block_of(at);
+        // Within the path's arrival tolerance (block-Manhattan) the path
+        // would be just the current node: refuse it up front.
+        if Self::manhattan(Self::block_of(m.position), block) <= 3 {
+            self.target = None;
+            return false;
+        }
+        m.ai.pending_path = m.create_path_to(cx.w, block, 3);
+        match &m.ai.pending_path {
+            Some(path) if path.nodes.len() > 1 => {
+                self.target = Some(who);
+                self.target_block = Some(block);
+                true
+            }
+            // No path, or only the starting node: back off a random 0..39
+            // ticks instead of re-searching every selector tick.
+            _ => {
+                self.next_ok =
+                    cx.w.game_time + i64::from(cx.level.random().next_int_bound(40).unwrap_or(0));
+                m.ai.pending_path = None;
+                false
+            }
+        }
+    }
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        // `MoveToTargetSink.reachedTarget`: Manhattan blocks to the walk
+        // target, with no cap on how far the target may meanwhile be.
+        !m.ai.nav.is_done()
+            && self
+                .target_block
+                .is_some_and(|pos| !super::brain::WalkTarget::new(pos, self.speed, 3).reached(m))
+            && self.target.is_some_and(|who| Self::at(who, cx).is_some())
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        let path = m.ai.pending_path.take();
+        m.nav_move_to_path(cx.w, path, self.speed);
+    }
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        // `MoveToTargetSink` re-paths when the target moved more than 2
+        // blocks from the walk target it is following.
+        let Some(who) = self.target else { return };
+        let Some(at) = Self::at(who, cx) else {
+            return;
+        };
+        let block = Self::block_of(at);
+        if self
+            .target_block
+            .is_some_and(|from| Self::manhattan(from, block) > 2)
+            && let Some(path) = m.create_path_to(cx.w, block, 3)
+        {
+            m.nav_move_to_path(cx.w, Some(path), self.speed);
+            self.target_block = Some(block);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _: &mut Cx) {
+        self.target = None;
+        self.target_block = None;
+        m.nav_stop();
+    }
+}
+
 /// `InteractWith.of(type, 8, INTERACTION_TARGET, 0.6, 2)` of
 /// `PiglinBruteAi.createIdleMovementBehaviors`: the brute walks over to the
 /// nearest visible mob of the given kind within 8 blocks, at speed 0.6, and
@@ -2589,7 +2844,16 @@ pub fn register_hoglin(m: &mut Mob) {
     // piglin it sees, `SetWalkTargetAwayFrom.entity(NEAREST_VISIBLE_ADULT_PIGLIN, 0.4, 8, false)`.
     g.add(3, WalkAway::adult_piglin(0.4, 8.0, false));
     g.add(4, NotRetreating(super::goals::FollowParent::new(1.1)));
-    g.add(5, Stroll::avoiding_water(0.4));
+    // `HoglinAi.createIdleMovementBehaviors` is one weighted `RunOne`
+    // (stroll 2 / look-target walk 2 / do nothing 1): `IdleMovement`.
+    g.add(
+        5,
+        IdleMovement::new(
+            Stroll::avoiding_water(0.4),
+            WalkToLookTarget::new(0.4, false),
+            i64::from(m.id),
+        ),
+    );
     g.add(6, LookAtPlayer::new(8.0));
     // The retaliation's broadcast is `hoglin_hurt`'s (`HoglinAi.broadcastAttackTarget`), not an alert.
     m.ai.targets.add(1, HurtByTarget::new());
@@ -5683,6 +5947,169 @@ mod brute_home_tests {
             "vanilla data is missing"
         );
     }
+    /// `SetWalkTargetFromLookTarget.create(speed, 3)`: a hoglin walks toward
+    /// what it looks at within 8, a piglin does the same unless it sees a
+    /// loved item, and neither walks to what is already within 3 or past 8.
+    #[test]
+    #[ignore = "daily"]
+    fn a_piglin_and_hoglin_walk_toward_what_they_look_at() {
+        let items = crate::items::Items::empty();
+        let other = |id: u32, species: Species, x: f64| {
+            let mut kind = kind();
+            Arc::make_mut(&mut kind).species = species;
+            Mob::new(id, kind, Vec3::new(x, 0.0, 0.5), 0.0).seen(None, &items)
+        };
+        let walker = |species: Species, sees_loved: bool| {
+            let mut kind = kind();
+            Arc::make_mut(&mut kind).species = species;
+            let mut m = Mob::new(1, kind, Vec3::new(0.5, 0.0, 0.5), 0.0);
+            m.on_ground = true;
+            m.extra.piglin.activity = Activity::Idle;
+            m.extra.piglin.sees_loved = sees_loved;
+            m
+        };
+        let near = [other(2, Species::Piglin, 5.5)];
+        assert!(
+            with_built_test_world(&near, build, |w, _| {
+                let mut test_level = crate::health::TestLevel::new(3);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                let mut hoglin_goal = WalkToLookTarget::new(0.4, false);
+                let mut hoglin = walker(Species::Hoglin, false);
+                assert!(hoglin_goal.can_use(&mut hoglin, &mut cx), "hoglin at 5");
+                hoglin_goal.start(&mut hoglin, &mut cx);
+                assert_eq!(hoglin.ai.nav.speed_modifier, 0.4);
+                hoglin.position = Vec3::new(4.5, 0.0, 0.5);
+                assert!(
+                    !hoglin_goal.can_continue(&mut hoglin, &mut cx),
+                    "the target came within 3 blocks: the approach stops"
+                );
+                // Manhattan, not Euclidean: 2.95 blocks away diagonally is
+                // still 4 blocks off, so the approach has not arrived.
+                hoglin.position = Vec3::new(2.9, 0.0, 1.9);
+                assert!(
+                    hoglin_goal.can_continue(&mut hoglin, &mut cx),
+                    "diagonal 4 blocks off: not reached yet"
+                );
+                hoglin.position = Vec3::new(0.5, 0.0, 0.5);
+                assert!(
+                    hoglin_goal.can_continue(&mut hoglin, &mut cx),
+                    "still approaching from 5 blocks away"
+                );
+                let mut piglin_goal = WalkToLookTarget::new(0.6, true);
+                let mut piglin = walker(Species::Piglin, false);
+                assert!(piglin_goal.can_use(&mut piglin, &mut cx), "piglin at 5");
+                let mut admiring = walker(Species::Piglin, true);
+                let mut loved_goal = WalkToLookTarget::new(0.6, true);
+                assert!(
+                    !loved_goal.can_use(&mut admiring, &mut cx),
+                    "seeing a loved item gates the walk off"
+                );
+            }),
+            "vanilla data is missing"
+        );
+        let close = [other(2, Species::Piglin, 2.0)];
+        assert!(
+            with_built_test_world(&close, build, |w, _| {
+                let mut test_level = crate::health::TestLevel::new(3);
+                let mut events = Vec::new();
+                let mut m = walker(Species::Hoglin, false);
+                let mut cx = Cx {
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                let mut goal = WalkToLookTarget::new(0.4, false);
+                assert!(
+                    !goal.can_use(&mut m, &mut cx),
+                    "already within the close-enough distance"
+                );
+            }),
+            "vanilla data is missing"
+        );
+        let far = [other(2, Species::Piglin, 20.5)];
+        assert!(
+            with_built_test_world(&far, build, |w, _| {
+                let mut test_level = crate::health::TestLevel::new(3);
+                let mut events = Vec::new();
+                let mut m = walker(Species::Hoglin, false);
+                let mut cx = Cx {
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                let mut goal = WalkToLookTarget::new(0.4, false);
+                assert!(!goal.can_use(&mut m, &mut cx), "past the look range");
+            }),
+            "vanilla data is missing"
+        );
+        // The nearest visible entity is already within 3: it blocks the
+        // approach instead of the hoglin picking a farther one.
+        let blocked = [
+            other(2, Species::Piglin, 2.0),
+            other(3, Species::Piglin, 5.5),
+        ];
+        assert!(
+            with_built_test_world(&blocked, build, |w, _| {
+                let mut test_level = crate::health::TestLevel::new(3);
+                let mut events = Vec::new();
+                let mut m = walker(Species::Hoglin, false);
+                let mut cx = Cx {
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                let mut goal = WalkToLookTarget::new(0.4, false);
+                assert!(
+                    !goal.can_use(&mut m, &mut cx),
+                    "the nearest entity is already within 3 blocks"
+                );
+            }),
+            "vanilla data is missing"
+        );
+        // A visible but unreachable target (walled off): no path is forced,
+        // and the search backs off instead of re-running every tick.
+        fn walled(
+            world: &mut crate::world::World,
+            registry: &horizon_world::registry::BlockRegistry,
+        ) {
+            build(world, registry);
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for z in -3..=3 {
+                for y in 0..=3 {
+                    world.set(2, y, z, stone).unwrap();
+                }
+            }
+        }
+        let walled_off = [other(2, Species::Piglin, 5.5)];
+        assert!(
+            with_built_test_world(&walled_off, walled, |w, _| {
+                let mut test_level = crate::health::TestLevel::new(3);
+                let mut events = Vec::new();
+                let mut m = walker(Species::Hoglin, false);
+                let mut cx = Cx {
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                let mut goal = WalkToLookTarget::new(0.4, false);
+                assert!(
+                    !goal.can_use(&mut m, &mut cx),
+                    "the target cannot be reached"
+                );
+                assert!(
+                    !goal.can_use(&mut m, &mut cx),
+                    "and the failed search backs off"
+                );
+            }),
+            "vanilla data is missing"
+        );
+    }
+
     /// `InteractWith.of(PIGLIN, 8, ..., 0.6, 2)` and its `PIGLIN_BRUTE` twin:
     /// a brute walks to the nearest visible piglin or brute within 8 blocks
     /// at 0.6, and goes to neither one already within 2 nor one past 8.
