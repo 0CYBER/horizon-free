@@ -1,0 +1,4 @@
+# A sleeping villager's head pitch zeroed per tick: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client-lib mobs::ai::bed_wake_tests::a_sleeping_villagers_head_pitch_is_zeroed_each_tick lib daily resources
+horizon-client-lib mobs::ai::bed_wake_tests::an_ai_sleepers_head_pitch_stays_zero_under_a_look_target lib daily resources

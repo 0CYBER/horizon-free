@@ -1633,13 +1633,28 @@ impl Game<'_> {
             a.push_by_fluid(&self.world, &self.res.motion().fluids, &self.loop_context);
         let in_water = water_height > 0.0;
         let medium = horizon_client::entities::StandMedium::from_heights(water_height, lava_height);
-        // Entity.collide asks for the entities meeting the box stretched
-        // by this tick's movement (the fluid push is already in it).
-        pass.nearby.clear();
-        if let Some(grid) = pass.obstacles.as_mut().filter(|_| travels) {
-            let area = a.bounds().expand_towards(a.velocity);
-            let area = area.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
-            grid.near_except(area, Some(a.id), &mut pass.nearby);
+        // `LivingEntity.aiStep` -> `updateFallFlying`, before travel: a
+        // fall-flying stand that cannot glide (on the ground, a passenger,
+        // levitating, or wearing no working glider) stops this tick.
+        // It runs before the collider query below, so the planned delta
+        // the query expands by is the one travel will move by.
+        if a.fall_flying {
+            let items = self.res.items();
+            let glides = !a.on_ground
+                && a.vehicle.is_none()
+                && !a.effects.iter().any(|e| e.id == "minecraft:levitation")
+                && (0..horizon_items::equipment::SLOT_NAMES.len()).any(|s| {
+                    a.equipment[s].as_ref().is_some_and(|stack| {
+                        horizon_client::item_sync::can_glide_using(
+                            stack,
+                            horizon_items::equipment::SLOT_NAMES[s],
+                            items,
+                        )
+                    })
+                });
+            if !glides {
+                a.fall_flying = false;
+            }
         }
         let (world, registry, facts, collision, climbing) = (
             &self.world,
@@ -1653,6 +1668,17 @@ impl Game<'_> {
             binding: collision,
             subject: None,
         };
+        // Entity.collide asks for the entities meeting the box stretched
+        // by this tick's movement (the fluid push is already in it): the
+        // planned delta, fall-flying shaping included, not the velocity
+        // travel starts from.
+        pass.nearby.clear();
+        if let Some(grid) = pass.obstacles.as_mut().filter(|_| travels) {
+            let planned = a.planned_move_velocity(world, climbing, medium);
+            let area = a.bounds().expand_towards(planned);
+            let area = area.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
+            grid.near_except(area, Some(a.id), &mut pass.nearby);
+        }
         let mut tops: Vec<BlockPos> = Vec::new();
         // Entity.checkFallDamage: a stand not yet in water looks again after its move
         // (`updateInWaterStateAndDoWaterCurrentPushing`, water alone), so the move that
@@ -1673,31 +1699,11 @@ impl Game<'_> {
                 entered = water > 0.0;
             }
         };
-        // `LivingEntity.aiStep` -> `updateFallFlying`, before travel: a
-        // fall-flying stand that cannot glide (on the ground, a passenger,
-        // or wearing no glider in the slot it equips to) stops this tick.
-        if a.fall_flying {
-            let items = self.res.items();
-            let glides = !a.on_ground
-                && a.vehicle.is_none()
-                && (0..horizon_items::equipment::SLOT_NAMES.len()).any(|s| {
-                    a.equipment[s].as_ref().is_some_and(|stack| {
-                        horizon_client::item_sync::can_glide_using(
-                            stack,
-                            horizon_items::equipment::SLOT_NAMES[s],
-                            items,
-                        )
-                    })
-                });
-            if !glides {
-                a.fall_flying = false;
-            }
-        }
         if let Some(step) = a.tick_move_looking(
             &mut scene,
             facts,
             climbing,
-            in_water,
+            medium,
             Some(self.border.geometry()),
             &pass.nearby,
             &self.loop_context,

@@ -18,6 +18,46 @@ fn spectator_stops_use_at_player_feet() {
     );
 }
 
+/// `LivingEntity.startUsingItem` starts a new `recentKineticEnemies` for a
+/// stack carrying a kinetic weapon, by component: a patched stick resets
+/// the actor's map, a plain stick leaves it.
+#[test]
+#[ignore = "daily"]
+fn a_kinetic_patch_starts_a_new_recent_kinetic_enemies() {
+    use horizon_core::nbt::Tag;
+    with_game("minecraft:stick", |game| {
+        game.stabbed.insert((None, 7), 10);
+        assert!(game.start_using_item());
+        assert!(
+            game.stabbed.contains_key(&(None, 7)),
+            "no kinetic weapon, no new map"
+        );
+    })
+    .expect("prepared resources");
+    with_game("minecraft:stick", |game| {
+        game.held_mut()
+            .as_mut()
+            .expect("the held stick")
+            .data_mut()
+            .set_other(
+                "minecraft:kinetic_weapon",
+                Some(Tag::Compound(horizon_core::nbt::Compound::new())),
+            );
+        game.stabbed.insert((None, 7), 10);
+        game.stabbed.insert((Some(1), 7), 10);
+        assert!(game.start_using_item());
+        assert!(
+            !game.stabbed.contains_key(&(None, 7)),
+            "the actor's map starts new"
+        );
+        assert!(
+            game.stabbed.contains_key(&(Some(1), 7)),
+            "another player's map is untouched"
+        );
+    })
+    .expect("prepared resources");
+}
+
 #[test]
 #[ignore = "daily"]
 fn stopping_spear_use_is_silent() {

@@ -1318,7 +1318,13 @@ fn after_base_tick(
             was_on_fire,
         };
     }
-    TickProgress::Complete(ai_and_finish_tick(m, w, level, was_on_fire, events))
+    let kept = ai_and_finish_tick(m, w, level, was_on_fire, events);
+    // LivingEntity.tick, after aiStep: a sleeper's xRot is 0 — whatever
+    // the tick's look control turned its head toward.
+    if super::villager::sleeping(m) {
+        m.head_pitch = 0.0;
+    }
+    TickProgress::Complete(kept)
 }
 
 /// Resume a fox after its item effect, before the living AI/movement step.
@@ -6717,6 +6723,125 @@ mod bed_wake_tests {
             out = Some(m);
         });
         out
+    }
+
+    /// `LivingEntity.tick`: a sleeper's xRot is 0, every tick it stays
+    /// asleep — a pitch held when it lay down does not ride into the bed.
+    #[test]
+    #[ignore = "daily"]
+    fn a_sleeping_villagers_head_pitch_is_zeroed_each_tick() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(crate::chunk::Chunk::empty(0, 0)),
+            );
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for x in 0..12 {
+                for z in 0..12 {
+                    world.set(x, 63, z, stone).unwrap();
+                }
+            }
+            let mut bed = registry
+                .state(registry.default_state("minecraft:red_bed").unwrap())
+                .unwrap()
+                .clone();
+            bed.properties.insert("facing".into(), "north".into());
+            bed.properties.insert("occupied".into(), "false".into());
+            for (part, z) in [("head", 0), ("foot", 1)] {
+                bed.properties.insert("part".into(), part.into());
+                world.set(0, 64, z, registry.id(&bed).unwrap()).unwrap();
+            }
+        };
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let types = [(
+                "minecraft:villager".to_owned(),
+                std::sync::Arc::new(types.types["minecraft:villager"].clone()),
+            )]
+            .into_iter()
+            .collect();
+            let input = horizon_core::nbt::parse_snbt(
+                r#"{id:"minecraft:villager",Pos:[0.5d,64.5625d,0.5d],Rotation:[0f,23f],Health:20f,NoAI:1b,NoGravity:1b,PersistenceRequired:1b,sleeping_pos:[I;0,64,0],Motion:[0d,0d,0d]}"#,
+            )
+            .unwrap()
+            .0;
+            let mut m =
+                crate::entity_nbt::mob_from_nbt(&input, &types, 241, Some(w.registry)).unwrap();
+            assert!(super::super::villager::sleeping(&m));
+            assert_eq!(m.head_pitch, 23.0, "loaded looking down");
+            let mut fixture = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            assert!(m.tick(w, &mut fixture.level(), &mut events));
+            assert!(
+                super::super::villager::sleeping(&m),
+                "still asleep in its bed"
+            );
+            assert_eq!(m.head_pitch, 0.0, "the sleeper's xRot is 0");
+        });
+        assert!(ran, "prepared Mob/bed world must actually run");
+    }
+
+    /// `LivingEntity.tick` zeroes the sleeper's xRot after `aiStep`, so a
+    /// look target the tick's look control pitched the sleeping head
+    /// toward does not hold the pitch either.
+    #[test]
+    #[ignore = "daily"]
+    fn an_ai_sleepers_head_pitch_stays_zero_under_a_look_target() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(crate::chunk::Chunk::empty(0, 0)),
+            );
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for x in 0..12 {
+                for z in 0..12 {
+                    world.set(x, 63, z, stone).unwrap();
+                }
+            }
+            let mut bed = registry
+                .state(registry.default_state("minecraft:red_bed").unwrap())
+                .unwrap()
+                .clone();
+            bed.properties.insert("facing".into(), "north".into());
+            bed.properties.insert("occupied".into(), "false".into());
+            for (part, z) in [("head", 0), ("foot", 1)] {
+                bed.properties.insert("part".into(), part.into());
+                world.set(0, 64, z, registry.id(&bed).unwrap()).unwrap();
+            }
+        };
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let types = [(
+                "minecraft:villager".to_owned(),
+                std::sync::Arc::new(types.types["minecraft:villager"].clone()),
+            )]
+            .into_iter()
+            .collect();
+            let input = horizon_core::nbt::parse_snbt(
+                r#"{id:"minecraft:villager",Pos:[0.5d,64.5625d,0.5d],Rotation:[0f,0f],Health:20f,NoGravity:1b,PersistenceRequired:1b,sleeping_pos:[I;0,64,0],Motion:[0d,0d,0d]}"#,
+            )
+            .unwrap()
+            .0;
+            let mut m =
+                crate::entity_nbt::mob_from_nbt(&input, &types, 242, Some(w.registry)).unwrap();
+            assert!(super::super::villager::sleeping(&m));
+            assert!(!m.no_ai, "an AI sleeper: its brain and look control run");
+            // A target below and ahead: the tick's look control pitches
+            // the head down toward it.
+            m.look_at([0.5, 60.0, 5.5]);
+            let mut fixture = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            assert!(m.tick(w, &mut fixture.level(), &mut events));
+            assert!(
+                super::super::villager::sleeping(&m),
+                "still asleep in its bed"
+            );
+            assert_eq!(
+                m.head_pitch, 0.0,
+                "the post-aiStep zero wins over the look control"
+            );
+        });
+        assert!(ran, "prepared Mob/bed world must actually run");
     }
 
     #[test]

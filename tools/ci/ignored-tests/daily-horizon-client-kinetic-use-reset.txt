@@ -1,0 +1,3 @@
+# recentKineticEnemies reset by component presence at use start: prepared resources.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::use_stop_tests::a_kinetic_patch_starts_a_new_recent_kinetic_enemies lib daily resources

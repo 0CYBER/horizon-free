@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loaded villager first-tick sleep position, normal sleep and awake controls."""
+"""Loaded villager first-tick sleep position and head pitch, normal sleep and awake controls."""
 import json,sys,hashlib,tempfile
 from pathlib import Path
 import test_command_exec_parity as driver
@@ -21,15 +21,15 @@ def program(full=False,wake=False):
  normal=ACTORS[3];c('/summon villager 10.5 200.5625 6.5 {UUID:[I;233,0,0,4],Tags:[h233_normal],Health:20f,PersistenceRequired:1b,Motion:[0d,0d,0d],Brain:{memories:{"minecraft:home":{value:{dimension:"minecraft:overworld",pos:[I;10,200,6]}}}}}','normal-summon',1);c('/tick step 20','normal-setup-step');ops.append(dict(op='tick',n=20))
  c('/execute as '+uuid(4)+' if entity @s[type=villager,tag=h233_normal,nbt={Health:20f,sleeping_pos:[I;10,200,6],Pos:[10.5d,200.5625d,6.5d]}]','normal-start-admission',1);c('/execute if block 10 200 6 red_bed[facing=north,part=head,occupied=true]','normal-bed-admission',1)
  for a in ACTORS[:3]:
-  y=200.5625 if a['bed'] else 200.0;sleep='' if not a['bed'] else ',sleeping_pos:[I;'+','.join(map(str,a['bed']))+']'
-  c(f'/summon villager {a["x"]} {y} {a["z"]} {{UUID:[I;233,0,0,{a["n"]}],Tags:[h233_{a["name"]}],Health:20f,NoAI:1b,NoGravity:1b,PersistenceRequired:1b,Motion:[0d,0d,0d]{sleep}}}',a['name']+'-summon',1)
+  y=200.5625 if a['bed'] else 200.0;sleep='' if not a['bed'] else ',sleeping_pos:[I;'+','.join(map(str,a['bed']))+']';rot=',Rotation:[0f,23f]' if a['name'].startswith('loaded') else ''
+  c(f'/summon villager {a["x"]} {y} {a["z"]} {{UUID:[I;233,0,0,{a["n"]}],Tags:[h233_{a["name"]}],Health:20f,NoAI:1b,NoGravity:1b,PersistenceRequired:1b,Motion:[0d,0d,0d]{sleep}{rot}}}',a['name']+'-summon',1)
  c('/scoreboard objectives add h233 dummy','objective');c('/execute store result score start h233 run time query gametime','clock-start',raw=True)
  for tick in [0,1,2]:
   if tick:c('/tick step 1',f't{tick}-step');ops.append(dict(op='tick',n=1))
   c('/execute store result score now h233 run time query gametime',f't{tick}-clock-raw',raw=True);c('/scoreboard players operation now h233 -= start h233',f't{tick}-clock-delta',tick)
   for a in ACTORS:
    name=f't{tick}-{a["name"]}';target=uuid(a['n']);tag='h233_'+a['name'];extra=',NoAI:1b,NoGravity:1b' if a['noai'] else ''
-   c(f'/execute as {target} if entity @s[type=villager,tag={tag},nbt={{Health:20f,PersistenceRequired:1b{extra}}}]',name+'-body',1);c(f'/data get entity {target} UUID',name+'-uuid',4);c(f'/data get entity {target} Motion',name+'-motion',3)
+   c(f'/execute as {target} if entity @s[type=villager,tag={tag},nbt={{Health:20f,PersistenceRequired:1b{extra}}}]',name+'-body',1);c(f'/data get entity {target} UUID',name+'-uuid',4);c(f'/data get entity {target} Motion',name+'-motion',3);c(f'/data get entity {target} Rotation',name+'-rotation',2) if a['name'].startswith('loaded') else None
    for k in ['result','success']:c(f'/scoreboard players set {k} h233 -99',name+'-reset-'+k,-99)
    c(f'/execute store result score result h233 store success score success h233 run data get entity {target} Pos',name+'-pos',admission=not(a['name'].startswith('loaded') and tick>0),java_results=[[True,3]])
    c('/scoreboard players get result h233',name+'-result',3);c('/scoreboard players get success h233',name+'-success',1)

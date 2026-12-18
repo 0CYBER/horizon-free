@@ -1678,6 +1678,10 @@ struct Game<'a> {
     /// The arm swing (`LivingEntity.SwingState`) and how many swings started.
     swing: horizon_client::first_person::SwingState,
     swings_started: u32,
+    /// The host's own swings already broadcast to the LAN guests
+    /// (`LivingEntity.swing` to the tracking players): `swings_started`
+    /// minus this is what the next flush sends.
+    host_swings_sent: u32,
     /// Swings of uses whose client predicts them (`SwingSource.PREDICTED`):
     /// a server does not send these back to the player who swung.
     predicted_swings: u32,
@@ -11858,6 +11862,7 @@ impl<'a> Game<'a> {
             level_up_sound: Default::default(),
             swing: Default::default(),
             swings_started: 0,
+            host_swings_sent: 0,
             predicted_swings: 0,
             heights: Default::default(),
             sway: Default::default(),

@@ -60,19 +60,18 @@ enum Target {
 }
 
 impl Game<'_> {
-    /// `Item.use` of a kinetic weapon: `startUsingItem` with a new
-    /// `recentKineticEnemies`, and `KineticWeapon.makeSound` at the user.
+    /// `Item.use` of a kinetic weapon: `startUsingItem` (which starts with
+    /// a new `recentKineticEnemies` for a stack carrying one), and
+    /// `KineticWeapon.makeSound` at the user.
     pub(super) fn use_spear(&mut self, stack: &ItemStack) -> bool {
         let Some(kinetic) = Kinetic::of(&stack.item) else {
             return false;
         };
-        if self.start_using_item() {
-            let actor = self.lan_acting;
-            self.stabbed.retain(|(who, _), _| *who != actor);
-            if let Some(p) = &self.player {
-                let at = [p.position.x, p.position.y, p.position.z];
-                self.audio.play(kinetic.sound, Some(at), 1.0, 1.0);
-            }
+        if self.start_using_item()
+            && let Some(p) = &self.player
+        {
+            let at = [p.position.x, p.position.y, p.position.z];
+            self.audio.play(kinetic.sound, Some(at), 1.0, 1.0);
         }
         true
     }

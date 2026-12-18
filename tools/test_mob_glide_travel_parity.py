@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Strict actual Game/Java dry-air Husk glide travel proof (H169)."""
+"""Strict actual Game/Java dry-air Husk and armor-stand glide travel proof (H169).
+
+Equipped FallFlying armor stands glide in air and stop on a climbable,
+checked like the husks: position, motion and FallFlying flag each tick.
+"""
 import sys,json,hashlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools'))
@@ -16,9 +20,14 @@ cmd('/forceload add 0 0','force',1);ops.append(dict(op='settle',required_chunks=
 cmd('/fill 0 199 0 15 199 15 stone','floor',256)
 cmd('/tp @s 8.5 200 8.5 0 0','owner-pos',1);cmd('/gamemode creative @s','creative')
 cmd('/scoreboard objectives add h169 dummy','objective')
-actors=[('glide',1,0,1,4.5),('still',2,1,1,8.5),('air',3,0,0,12.5)]
-for name,n,noai,glide,x in actors:
- cmd(f'/summon husk {x} 300 8.5 {{UUID:[I;169,0,0,{n}],Tags:["h169_{name}"],NoAI:{noai}b,PersistenceRequired:1b,FallFlying:{glide}b,Rotation:[0f,0f],Motion:[0d,0d,0d],equipment:{{chest:{{id:"minecraft:elytra",count:1}}}}}}',name+'-summon',1)
+actors=[('glide',1,0,1,4.5,'husk'),('still',2,1,1,8.5,'husk'),('air',3,0,0,12.5,'husk'),('stand_glide',4,0,1,0.5,'armor_stand'),('stand_ladder',5,0,1,1.5,'armor_stand')]
+cmd('/setblock 1 300 8 ladder[facing=east]','ladder-block',1)
+for name,n,noai,glide,x,kind in actors:
+ if kind=='husk':
+  cmd(f'/summon husk {x} 300 8.5 {{UUID:[I;169,0,0,{n}],Tags:["h169_{name}"],NoAI:{noai}b,PersistenceRequired:1b,FallFlying:{glide}b,Rotation:[0f,0f],Motion:[0d,0d,0d],equipment:{{chest:{{id:"minecraft:elytra",count:1}}}}}}',name+'-summon',1)
+ else:
+  cmd(f'/summon armor_stand {x} 300 8.5 {{UUID:[I;169,0,0,{n}],Tags:["h169_{name}"],PersistenceRequired:1b,FallFlying:{glide}b,Rotation:[0f,0f],Motion:[0d,0d,0d],Health:20f}}',name+'-summon',1)
+  cmd(f'/item replace entity 000000a9-0000-0000-0000-{n:012} armor.chest with minecraft:elytra',name+'-equip',1)
 cmd('/execute store result score start h169 run time query gametime','start',trace=True)
 for tick in [0,1,2]:
  if tick:cmd('/tick step 1',f'{tick}-step');ops.append(dict(op='tick',n=1))
@@ -27,12 +36,12 @@ for tick in [0,1,2]:
  cmd('/execute if loaded 8 300 8',f'{tick}-load',1)
  cmd('/execute if block 8 199 8 stone',f'{tick}-floor',1)
  cmd('/execute if entity @s[type=player,name=Player]',f'{tick}-owner',1)
- for name,n,noai,glide,x in actors:
+ for name,n,noai,glide,x,kind in actors:
   u=f'000000a9-0000-0000-0000-{n:012}';label=f'{tick}-{name}'
-  cmd(f'/execute as {u} if entity @s[type=husk,tag=h169_{name}]',label+'-type',1)
+  cmd(f'/execute as {u} if entity @s[type={kind},tag=h169_{name}]',label+'-type',1)
   for key,val in [('UUID',4),('Health',20),('equipment.chest.count',1)]:cmd(f'/data get entity {u} {key}',label+'-'+key,val)
   cmd(f'/execute if data entity {u} equipment.chest{{id:"minecraft:elytra",count:1}}',label+'-gear',1)
-  cmd(f'/execute if data entity {u} {{FallFlying:{glide}b}}',label+'-flag',1)
+  cmd(f'/execute if data entity {u} {{FallFlying:{glide}b}}',label+'-flag',1 if tick==0 or name!='stand_ladder' else None)
   if noai:cmd(f'/execute if data entity {u} {{NoAI:1b,Pos:[{x}d,300d,8.5d],Motion:[0d,0d,0d]}}',label+'-stationary',1)
   for field in ['Pos','Motion']:
    cmd(f'/data get entity {u} {field}',label+'-'+field,3,admission=(tick==0 or noai==1))

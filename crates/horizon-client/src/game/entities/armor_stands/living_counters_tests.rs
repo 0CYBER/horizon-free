@@ -129,6 +129,16 @@ fn a_fall_flying_stand_counts_glide_ticks_until_it_cannot_glide() {
         stopped_saved.get("FallFlying"),
         Some(&horizon_core::nbt::Tag::Byte(0))
     );
+    game.armor_stands[0]
+        .effects
+        .push(horizon_client::mobs::StoredEffect::new(
+            "minecraft:levitation",
+            100,
+            0,
+        ));
+    game.tick_armor_stands().unwrap();
+    assert!(!game.armor_stands[0].fall_flying);
+    assert_eq!(game.armor_stands[0].fall_fly_ticks, 0);
 }
 
 /// `LivingEntity.baseTick` refills air only while alive (`isAlive`): a

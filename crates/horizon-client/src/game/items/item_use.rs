@@ -135,6 +135,14 @@ impl Game<'_> {
             ticks_set,
             item: Some(stack.clone()),
         };
+        // `LivingEntity.startUsingItem`: a stack carrying a kinetic weapon
+        // starts with a new `recentKineticEnemies`, whatever item it patches
+        // onto (the spear caller is only its usual carrier).
+        let info = self.items().get(&stack.item);
+        if stack.carries_component(info, "minecraft:kinetic_weapon") {
+            let actor = self.lan_acting;
+            self.stabbed.retain(|(who, _), _| *who != actor);
+        }
         // `LivingEntity.startUsingItem`: `causeUseVibration(ITEM_INTERACT_START)`
         // when the use effects of the stack ask for interaction vibrations.
         self.use_vibration(&stack, "minecraft:item_interact_start");
