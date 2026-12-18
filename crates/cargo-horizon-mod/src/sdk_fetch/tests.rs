@@ -506,7 +506,6 @@ fn prepared_sdk_reads_verified_sdk_offline_without_writing() {
     let project = tempfile::tempdir().unwrap();
     let trust = prepare_project_with_surface(project.path(), br#"{"schema":2,"hash":"ab"}"#);
     let sdk_dir = project.path().join(DIR);
-    let horizon_dir = project.path().join(".horizon");
 
     // Trust::read_stored does not create missing records directories or contact the network.
     let missing_records = project.path().join("no-such-dist-records");
@@ -538,9 +537,10 @@ fn prepared_sdk_reads_verified_sdk_offline_without_writing() {
                 }
             }
         }
+        let horizon_dir = project.path().join(".horizon");
         fs::set_permissions(&sdk_dir, fs::Permissions::from_mode(0o555)).unwrap();
         fs::set_permissions(&horizon_dir, fs::Permissions::from_mode(0o555)).unwrap();
-        Restore(vec![(horizon_dir.clone(), 0o755), (sdk_dir.clone(), 0o755)])
+        Restore(vec![(horizon_dir, 0o755), (sdk_dir.clone(), 0o755)])
     };
 
     let pinned = prepared_sdk_with(&trust, project.path()).unwrap();

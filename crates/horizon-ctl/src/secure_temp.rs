@@ -27,11 +27,11 @@ pub fn random_hex() -> io::Result<String> {
 /// A fresh directory under `parent`, private to this user on Unix (mode 0700,
 /// set at creation so there is no window in which others can enter it).
 pub fn create_private_dir(parent: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let builder = &mut DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
     for _ in 0..32 {
         let dir = parent.join(format!("{prefix}-{}-{}", std::process::id(), random_hex()?));
-        let mut builder = DirBuilder::new();
-        #[cfg(unix)]
-        builder.mode(0o700);
         match builder.create(&dir) {
             Ok(()) => return Ok(dir),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

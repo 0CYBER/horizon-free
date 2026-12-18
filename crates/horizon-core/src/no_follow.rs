@@ -148,7 +148,7 @@ fn link_error(path: &Path, error: io::Error) -> io::Error {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::Write;
@@ -161,13 +161,11 @@ mod tests {
         dir
     }
 
-    #[cfg(unix)]
     fn link(target: &Path, link: &Path) {
         std::os::unix::fs::symlink(target, link).unwrap();
     }
 
     /// A link at the name is refused, and what it names keeps its bytes.
-    #[cfg(unix)]
     #[test]
     fn open_refuses_a_link_and_leaves_its_target() {
         let dir = scratch("open");
@@ -187,7 +185,6 @@ mod tests {
 
     /// A link or stale file at a temporary's name is replaced by a new file; a link's target and a
     /// dangling link's missing target are untouched.
-    #[cfg(unix)]
     #[test]
     fn create_replaces_a_link_without_writing_through_it() {
         let dir = scratch("create");
@@ -207,7 +204,6 @@ mod tests {
     }
 
     /// A selected world or source tree may itself be a link, while links inside it are refused.
-    #[cfg(unix)]
     #[test]
     fn create_allows_a_trusted_linked_root() {
         let real = scratch("root-real");

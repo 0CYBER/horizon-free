@@ -1170,6 +1170,7 @@ mod tests {
         let mut first = Anticheat::new(config.clone());
         assert_eq!(first.strike(1, Check::Ground), (1, false));
         let before = std::fs::read(&path).unwrap();
+        assert!(!before.is_empty());
 
         // Pointing at a directory fails to read; in-memory counts still advance
         // and the existing path is left intact rather than overwritten.
