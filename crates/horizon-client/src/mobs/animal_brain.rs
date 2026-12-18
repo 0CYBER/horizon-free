@@ -2148,17 +2148,26 @@ fn can_dig(m: &mut Mob, w: &MobWorld) -> bool {
     can_dig_at(m, w, [head[0], head[1] - 1, head[2]])
 }
 /// `Sniffer.calculateDigPosition`: the first of five ever wider land
-/// positions whose block below can be dug.
+/// positions inside the world border whose block below can be dug.
 fn dig_position(m: &mut Mob, w: &MobWorld) -> Option<[i32; 3]> {
     for idx in 0..5 {
         let Some(p) = m.land_random_pos(w, 10 + 2 * idx, 3) else {
             continue;
         };
-        let below = [
+        let at = [
             p[0].floor() as i32,
-            p[1].floor() as i32 - 1,
+            p[1].floor() as i32,
             p[2].floor() as i32,
         ];
+        // The stream's border filter runs on the candidate itself, before
+        // the block below it is dug: `WorldBorder.isWithinBounds(BlockPos)`
+        // reads the block's corner, no margin.
+        if w.border
+            .is_some_and(|b| !b.is_within_bounds(f64::from(at[0]), f64::from(at[2]), 0.0))
+        {
+            continue;
+        }
+        let below = [at[0], at[1] - 1, at[2]];
         if can_dig_at(m, w, below) {
             return Some(below);
         }
@@ -3359,4 +3368,62 @@ fn close_doors(m: &mut Mob, cx: &mut Bx, from: [i32; 3], to: [i32; 3]) {
         });
     }
     mem(m).doors_to_close.set(kept);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Sniffer.calculateDigPosition` filters its candidates by
+    /// `getWorldBorder().isWithinBounds` before the block below is dug: a
+    /// sniffer standing well outside a small border finds no dig spot,
+    /// however diggable and reachable the ground is, while the same
+    /// sniffer and seed without the border finds one.
+    #[test]
+    #[ignore = "daily"]
+    fn a_sniffer_dig_spot_stays_inside_the_world_border() {
+        let border =
+            horizon_core::geometry::border::BorderGeometry::new([0.0, 0.0], 10.0, 29_999_984)
+                .unwrap();
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            for cx in -2..=3 {
+                for cz in -2..=1 {
+                    world.chunks.insert(
+                        (cx, cz),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(cx, cz)),
+                    );
+                }
+            }
+            let dirt = registry.default_state("minecraft:dirt").unwrap();
+            for x in -20..=54 {
+                for z in -20..=21 {
+                    world.set(x, 63, z, dirt).unwrap();
+                }
+            }
+        };
+        crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let kind = std::sync::Arc::new(types.types["minecraft:sniffer"].clone());
+            // East of the border (its in-bounds blocks are -5..5 on both
+            // axes): every candidate within 18 blocks is outside it.
+            let at = Vec3::new(34.5, 64.0, 0.5);
+            let mut bordered = Mob::new(1, kind.clone(), at, 0.0);
+            bordered.on_ground = true;
+            let walled = MobWorld {
+                border: Some(&border),
+                ..w.clone()
+            };
+            assert_eq!(
+                dig_position(&mut bordered, &walled),
+                None,
+                "no dig spot outside the world border"
+            );
+            let mut free = Mob::new(1, kind, at, 0.0);
+            free.on_ground = true;
+            assert!(
+                dig_position(&mut free, w).is_some(),
+                "without the border the same ground gives a dig spot"
+            );
+        });
+    }
 }

@@ -4073,6 +4073,11 @@ impl Game<'_> {
         if event == 45 && self.options.execution_role.is_client() {
             self.fox_eat_particles(id as u32);
         }
+        // Rabbit.handleEntityEvent 1: the same window draws the hop's dust
+        // crumb its own copy of the rabbit throws up.
+        if event == 1 && self.options.execution_role.is_client() {
+            self.rabbit_hop_particles(id as u32);
+        }
         // Entity event 35: a mob's death protection fired
         // (`LivingEntity.checkTotemDeathProtection`); the clients draw the
         // totem particles and play its sound.

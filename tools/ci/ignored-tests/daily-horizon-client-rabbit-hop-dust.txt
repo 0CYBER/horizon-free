@@ -1,0 +1,2 @@
+# Rabbit hop-dust test boots a Game with prepared resources (loaded_game), like its sprint-dust siblings.
+horizon-client game::client_ambient::sprint_dust_tests::a_rabbit_hop_event_leaves_a_crumb_on_the_local_window lib daily game-boot

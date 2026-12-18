@@ -2671,10 +2671,11 @@ fn mob_from_nbt_at(
         }
         crate::mobs::Species::Rabbit => {
             // Rabbit.Variant.byId: an unknown id is brown.
-            m.extra.variant = match number(tag.get("RabbitType")).unwrap_or(0) {
+            let variant = match number(tag.get("RabbitType")).unwrap_or(0) {
                 v @ (0..=5 | 99) => v as u8,
                 _ => 0,
             };
+            crate::mobs::rabbit::set_variant(&mut m, variant);
         }
         crate::mobs::Species::Goat => crate::mobs::goat::read_nbt(&mut m, tag),
         _ => {}
@@ -4889,10 +4890,11 @@ fn read_variant(m: &mut Mob, tag: &Tag) {
         S::Axolotl => m.extra.variant = ((int("Variant") as u32).min(5) % 5) as u8, // ZERO: lucy
         // Rabbit.Variant.LEGACY_CODEC: an unknown id is brown.
         S::Rabbit => {
-            m.extra.variant = match int("RabbitType") {
+            let variant = match int("RabbitType") {
                 v @ (0..=5 | 99) => v as u8,
                 _ => 0,
-            }
+            };
+            crate::mobs::rabbit::set_variant(m, variant);
         }
         S::Salmon => {
             m.extra.variant = text(tag.get("type"))
@@ -5084,7 +5086,11 @@ pub fn apply_item_components(m: &mut Mob, stack: &crate::items::ItemStack) {
         }
         // Keep old Horizon buckets readable; the modern component below takes precedence.
         if let Some(v) = number(data.get("Variant")) {
-            m.extra.variant = v as u8;
+            if m.species() == crate::mobs::Species::Rabbit {
+                crate::mobs::rabbit::set_variant(m, v as u8);
+            } else {
+                m.extra.variant = v as u8;
+            }
         }
         if let Some(v) = float(data.get("Health")) {
             m.health = v as f32;
@@ -5195,10 +5201,17 @@ pub fn apply_item_components(m: &mut Mob, stack: &crate::items::ItemStack) {
         _ => (None, None),
     };
     if let Some(name) = variant.and_then(|id| text(components.other(id))) {
-        // As the network path (`remote_mob_data`): an entry this process has
-        // not added yet (a server's pack variant on a spawn egg's component)
-        // takes its index instead of falling back to the default.
-        m.extra.variant = crate::mobs::finalize::add_variant(species, &name);
+        if species == crate::mobs::Species::Rabbit {
+            // Rabbit.applyImplicitComponents: `setVariant` from the component,
+            // so an evil egg hatches the killer bunny kitted.
+            let variant = crate::mobs::finalize::variant_index(species, &name);
+            crate::mobs::rabbit::set_variant(m, variant);
+        } else {
+            // As the network path (`remote_mob_data`): an entry this process has
+            // not added yet (a server's pack variant on a spawn egg's component)
+            // takes its index instead of falling back to the default.
+            m.extra.variant = crate::mobs::finalize::add_variant(species, &name);
+        }
     }
     // Cat and Wolf.applyImplicitComponent also read the collar colour.
     if matches!(

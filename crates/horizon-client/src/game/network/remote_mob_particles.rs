@@ -57,6 +57,27 @@ impl Game<'_> {
             self.particles.add(&options, p, v);
         }
     }
+    /// `Rabbit.handleEntityEvent(1)` on the window that runs the world:
+    /// `spawnSprintParticle`'s one block-dust crumb, from the rabbit's own
+    /// random. The hop clocks were already reset on this same mob when it
+    /// jumped (`Rabbit.jumpFromGround` broadcasts the event only off the
+    /// client side), so only the crumb is drawn here; the remote client's
+    /// copy resets its clocks in `apply_packet` with the crumb.
+    pub(super) fn rabbit_hop_particles(&mut self, id: u32) {
+        let hop = {
+            let m = self.mobs.iter().find(|m| m.id == id && m.species() == Species::Rabbit);
+            m.map(|m| (m.position, m.velocity, f64::from(m.width()), m.supporting))
+        };
+        if let Some((position, movement, width, support)) = hop {
+            self.sprint_particle(position, movement, support, width, |game| {
+                // this.random: the rabbit's own, x then z.
+                game.mobs
+                    .iter_mut()
+                    .find(|m| m.id == id)
+                    .map(|m| (m.random.next_double(), m.random.next_double()))
+            });
+        }
+    }
     /// `Witch.handleEntityEvent(15)`: `nextInt(35) + 10` purple puffs about
     /// half a block over its head; the count is drawn again every pass, as
     /// the Java loop condition does.

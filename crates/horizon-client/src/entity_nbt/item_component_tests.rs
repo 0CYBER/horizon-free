@@ -243,3 +243,32 @@ fn a_villager_spawn_egg_sets_its_villager_type() {
         assert!(crate::mobs::villager::ext(&m).is_some_and(|e| e.data_finalized));
     }
 }
+
+/// `Rabbit.applyImplicitComponents`: the variant component goes through
+/// `setVariant`, so an evil spawn egg hatches the killer bunny with its
+/// armor, goals, name and transient attack bonus, before any tick.
+#[test]
+fn a_rabbit_spawn_egg_with_the_evil_variant_component_kits_the_killer_immediately() {
+    use crate::mobs::finalize::{Attr, base_value, has_transient_modifier, value};
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let data = Arc::make_mut(&mut kind);
+    data.id = "minecraft:rabbit".into();
+    data.species = crate::mobs::Species::Rabbit;
+    data.attack_damage = 0.0;
+    let mut rabbit = Mob::new(1, kind, Vec3::new(0.0, 4.0, 0.0), 0.0);
+    assert!(!rabbit.ai.goals.has("MeleeAttack"));
+    let mut egg = crate::items::ItemStack::new("minecraft:rabbit_spawn_egg", 1);
+    egg.data_mut()
+        .set_other("minecraft:rabbit/variant", Some(string("minecraft:evil")));
+    apply_item_components(&mut rabbit, &egg);
+    assert_eq!(rabbit.extra.variant, crate::mobs::rabbit::EVIL);
+    assert_eq!(base_value(&rabbit, Attr::Armor), 8.0);
+    assert_eq!(value(&rabbit, Attr::AttackDamage), 5.0);
+    assert!(has_transient_modifier(
+        &rabbit,
+        Attr::AttackDamage,
+        "minecraft:evil"
+    ));
+    assert!(rabbit.ai.goals.has("MeleeAttack"));
+    assert!(rabbit.custom_name.is_some(), "{:?}", rabbit.custom_name);
+}

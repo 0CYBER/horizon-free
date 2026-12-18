@@ -1,0 +1,2 @@
+# Sniffer dig-border test boots a mob test world with prepared resources.
+horizon-client-lib mobs::animal_brain::tests::a_sniffer_dig_spot_stays_inside_the_world_border lib daily resources

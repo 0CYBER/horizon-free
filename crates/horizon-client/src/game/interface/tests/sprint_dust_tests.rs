@@ -98,6 +98,44 @@ fn crumbs(game: &mut Game<'_>) -> Vec<([f64; 3], [f64; 3])> {
         .collect()
 }
 
+/// `Rabbit.handleEntityEvent(1)` on the window that runs the world: the hop
+/// throws up `spawnSprintParticle`'s one crumb (its travel-time call is
+/// suppressed by `canSpawnSprintParticle` returning false, tested above),
+/// from the rabbit's own random, while another mob's event 1 leaves none.
+#[test]
+#[ignore = "daily"]
+fn a_rabbit_hop_event_leaves_a_crumb_on_the_local_window() {
+    let mut resources = None;
+    let Some(mut game) = game(&mut resources) else {
+        return;
+    };
+    let rabbit = runner(&mut game, 13006, "minecraft:rabbit", 6.5, 6.5);
+    let cat = runner(&mut game, 13007, "minecraft:cat", 10.5, 10.5);
+    let m = &game.mobs[rabbit];
+    // `spawnSprintParticle` throws the crumb back against the delta
+    // movement, not the last tick's travel.
+    let expected = crumb(
+        m.position,
+        m.velocity,
+        f64::from(m.width()),
+        &mut m.random.clone(),
+    );
+    let at = {
+        let m = &game.mobs[rabbit];
+        [m.position.x, m.position.y, m.position.z]
+    };
+    game.particles.created_requests = Some(Vec::new());
+    game.lan_entity_event(game.mobs[cat].id as i32, 1, at);
+    assert!(
+        crumbs(&mut game).is_empty(),
+        "event 1 is the rabbit's: a cat's hop event throws up no dust"
+    );
+    game.particles.created_requests = Some(Vec::new());
+    game.lan_entity_event(game.mobs[rabbit].id as i32, 1, at);
+    let made = crumbs(&mut game);
+    assert_eq!(made, vec![expected], "the hop's crumb, from the rabbit's random");
+}
+
 /// `LocalPlayer.canSpawnSprintParticle` is `!getAbilities().flying &&
 /// super.canSpawnSprintParticle()`: a creative player skimming a block with
 /// the fly toggle on trails nothing, and the same player walking on it

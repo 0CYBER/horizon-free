@@ -1339,7 +1339,11 @@ pub fn spawn_egg_offspring(
     villager_type: Option<Arc<str>>,
 ) {
     set_baby(child, true);
-    child.extra.variant = variant;
+    if species == Species::Rabbit {
+        super::rabbit::set_variant(child, variant);
+    } else {
+        child.extra.variant = variant;
+    }
     // Only a villager breeds its type into the egg's offspring
     // (`Villager.getBreedOffspring`): a zombie villager is no `AgeableMob`,
     // so its egg offspring is fresh-created (`initializeZombieVillagerData`)
@@ -2338,7 +2342,7 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
                     }
                     _ => Group::Rabbit(Ageable::chance(1.0), variant),
                 };
-                m.extra.variant = variant;
+                super::rabbit::set_variant(m, variant);
                 self.ageable(m, Some(g))
             }
             S::Horse => {

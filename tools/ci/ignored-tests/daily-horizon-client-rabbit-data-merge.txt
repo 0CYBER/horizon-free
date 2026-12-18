@@ -1,0 +1,2 @@
+# Rabbit /data merge test boots a Game with prepared resources (with_game).
+horizon-client game::commands::data::residency_tests::merging_an_ordinary_rabbit_to_evil_keeps_the_killer_goals lib daily resources
