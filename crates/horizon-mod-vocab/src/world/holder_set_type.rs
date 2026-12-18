@@ -6,10 +6,11 @@
 //! wherever the game decodes a holder set (loot, enchantments, biomes, blocks,
 //! fluids, structures).
 use crate::world::datapack_registry::DatapackValue;
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     any::Any,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
 };
 
 /// The synced registry identifier for mod-registered custom holder-set kinds
@@ -98,8 +99,10 @@ pub trait ErasedHolderSetKind: Send + Sync + 'static {
     ) -> Result<Vec<String>, HolderSetError>;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct TypedHolderSetKind<K>(K);
 
+#[cfg(not(target_arch = "wasm32"))]
 fn panic_message(payload: Box<dyn Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_owned()
@@ -110,6 +113,7 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<K: HolderSetKind> ErasedHolderSetKind for TypedHolderSetKind<K> {
     fn resolve_value(
         &self,
@@ -136,6 +140,7 @@ impl<K: HolderSetKind> ErasedHolderSetKind for TypedHolderSetKind<K> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn erase_holder_set_kind<K: HolderSetKind>(kind: K) -> Arc<dyn ErasedHolderSetKind> {
     Arc::new(TypedHolderSetKind(kind))
 }

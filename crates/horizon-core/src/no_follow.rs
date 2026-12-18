@@ -13,6 +13,7 @@ use std::path::Path;
 /// `options` opened at `path`, failing instead of following when `path` itself is a symbolic link
 /// (on Windows, any reparse point: a symlink or a junction). Folders above `path` are followed.
 pub fn open(options: &OpenOptions, path: &Path) -> io::Result<File> {
+    #[cfg(any(unix, windows))]
     let mut options = options.clone();
     #[cfg(unix)]
     {
