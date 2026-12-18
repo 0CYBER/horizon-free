@@ -261,6 +261,10 @@ name = "spawning_bench"
 path = "../horizon-client/examples/spawning_bench.rs"
 
 [[example]]
+name = "spawn_validation_bench"
+path = "../horizon-client/examples/spawn_validation_bench.rs"
+
+[[example]]
 name = "client_probe"
 path = "../horizon-client/examples/probe/main.rs"
 
