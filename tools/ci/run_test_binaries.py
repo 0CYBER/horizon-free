@@ -6,7 +6,9 @@
 --job-mib is the memory one concurrent test binary may need (1 GiB by default). An explicit --jobs is used as given.
 
 The cargo command (without anything after its own `--`) is run once more with `--no-run
---message-format=json-render-diagnostics` to list the test executables, already built, so nothing compiles. Each
+--message-format=json-render-diagnostics` to list the test executables, already built, so nothing compiles.
+`--from-messages FILE` skips that listing pass: FILE holds the build pass's own
+`--message-format=json-render-diagnostics` output (CI emits it there), so Cargo runs once (#24216). Each
 binary runs from its package's directory with the arguments after `--`, the package's main CARGO_* variables
 (manifest dir and path, package name and version, crate name), CARGO, and a library path with the target's and the
 toolchain's libraries; this is close to `cargo test`'s environment, not all of it. Output goes to a temporary file per
@@ -322,6 +324,24 @@ def confirm_slow_tests(times: list[tuple[float, str, str]], binaries: list[dict]
     return errors
 
 
+def listing_messages(args, command) -> tuple[int, str]:
+    """Cargo's listing output: the build pass's prebuilt messages, or a fresh listing pass.
+
+    A prebuilt file that cannot be read fails closed (status 1) rather than listing nothing."""
+    if args.from_messages is not None:
+        try:
+            return 0, Path(args.from_messages).read_text(errors="replace")
+        except OSError as error:
+            print(f"::error::reading the prebuilt cargo messages ({args.from_messages}) failed: {error}")
+            return 1, ""
+    listing = subprocess.run([*command, "--no-run", "--message-format=json-render-diagnostics"],
+                             stdout=subprocess.PIPE, text=True)
+    if listing.returncode:
+        print(f"::error::listing the test binaries failed (cargo exit {listing.returncode})")
+        return listing.returncode, ""
+    return 0, listing.stdout
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--network-guard", type=Path, help="Linux preload library; fail recorded inet and resolver calls, rerunning only a violating binary test by test")
@@ -331,6 +351,8 @@ def main(argv: list[str]) -> int:
                         "in MiB, for --jobs 0 (default: %(default)s)")
     parser.add_argument("--time-limits", metavar="WARN,FAIL", help="seconds: warn about a test over WARN, fail one "
                         "over FAIL (adds libtest's --report-time)")
+    parser.add_argument("--from-messages", type=Path, metavar="FILE", help="read the listing from FILE's prebuilt "
+                        "cargo --message-format=json-render-diagnostics output instead of running the listing pass")
     parser.add_argument("--no-data-skips", action="store_true", help="fail the run when a test prints the missing-"
                         "vanilla-data skip line: it returns early and counts as passed")
     parser.add_argument("cargo", nargs=argparse.REMAINDER,
@@ -362,12 +384,10 @@ def main(argv: list[str]) -> int:
         if any(not (value >= 0) for value in limits):
             parser.error("--time-limits needs non-negative WARN,FAIL (e.g. 2,5)")
         test_args = ["-Z", "unstable-options", "--report-time", *test_args]
-    listing = subprocess.run([*command, "--no-run", "--message-format=json-render-diagnostics"],
-                             stdout=subprocess.PIPE, text=True)
-    if listing.returncode:
-        print(f"::error::listing the test binaries failed (cargo exit {listing.returncode})")
-        return listing.returncode
-    binaries = sorted(test_binaries(listing.stdout), key=lambda b: os.path.getsize(b["executable"]) if os.path.exists(b["executable"]) else 0,
+    status, listing_text = listing_messages(args, command)
+    if status:
+        return status
+    binaries = sorted(test_binaries(listing_text), key=lambda b: os.path.getsize(b["executable"]) if os.path.exists(b["executable"]) else 0,
                       reverse=True)
     if not binaries:
         print("::error::cargo listed no test binaries: nothing would be tested")

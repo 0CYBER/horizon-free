@@ -323,6 +323,34 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
             self.assertIn("running 1 test binaries, 3 at a time", output)
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
+    def test_prebuilt_messages_feed_the_runner_without_relisting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "crates/horizon-world").mkdir(parents=True)
+            passing = root / "passing"
+            passing.write_text('#!/bin/sh\necho "cwd=$PWD pkg=$CARGO_PKG_NAME args=$*"\n')
+            passing.chmod(0o755)
+            cargo = self.fake_toolchain(root, [passing])
+            messages = root / "messages.json"
+            messages.write_text(artifact(str(passing)).replace("/repo", str(root)) + "\n")
+            code, output = self.run_main(
+                "--jobs", "1", "--from-messages", str(messages), "--", str(cargo), "test", "--workspace")
+            self.assertEqual(code, 0, output)
+            self.assertIn("cwd=", output)
+            self.assertFalse((root / "cargo-args").exists(), "the listing pass must not run")
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
+    def test_missing_prebuilt_messages_fails_closed_without_listing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cargo = self.fake_toolchain(root, [])
+            code, output = self.run_main(
+                "--jobs", "1", "--from-messages", str(root / "absent.json"), "--", str(cargo), "test")
+            self.assertEqual(code, 1)
+            self.assertIn("reading the prebuilt cargo messages", output)
+            self.assertFalse((root / "cargo-args").exists(), "the listing pass must not run")
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
     def test_a_listing_without_test_binaries_fails(self):
         with tempfile.TemporaryDirectory() as directory:
             cargo = self.fake_toolchain(Path(directory), [])
