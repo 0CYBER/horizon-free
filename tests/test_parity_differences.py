@@ -1,6 +1,8 @@
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -39,8 +41,8 @@ def entry(**overrides):
 class RegistryTests(unittest.TestCase):
     def test_the_registry_holds_one_entry_per_migrated_case_with_verbatim_reasons(self):
         entries = differences.load()
-        self.assertEqual(len(entries), 13)
-        self.assertEqual({e["kind"] for e in entries}, {"deliberate", "known-failing", "known-flaky"})
+        self.assertEqual(len(entries), 14)
+        self.assertEqual({e["kind"] for e in entries}, {"deliberate", "quarantine", "known-failing", "known-flaky"})
         self.assertEqual(differences.harness_reasons("known-failing", entries=entries), KNOWN_FAILING)
         self.assertEqual(differences.harness_reasons("known-flaky", entries=entries), KNOWN_FLAKY)
         self.assertEqual(parity.known_failing(parity.host_config()), KNOWN_FAILING)
@@ -193,15 +195,16 @@ class FlakyStaleTests(unittest.TestCase):
         flaky = parity.known_flaky(parity.host_config())
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary.md"
+            out = io.StringIO()
             with patched_environment({"GITHUB_STEP_SUMMARY": str(summary)}), \
-                    mock.patch("builtins.print") as shown:
+                    redirect_stdout(out):
                 passed = parity.report_flaky_passed(results, flaky)
             text = summary.read_text()
         self.assertEqual(passed, ["lunge_motion"])
         self.assertIn("KNOWN FLAKY lunge_motion passed here without a retry: stale", text)
         self.assertNotIn("world_reopen", text)
         self.assertNotIn("server_wool_vibration", text)
-        self.assertTrue(any("KNOWN FLAKY lunge_motion" in str(call) for call in shown.call_args_list))
+        self.assertIn("KNOWN FLAKY lunge_motion", out.getvalue())
 
     def test_a_flaky_harness_with_a_retried_shard_is_not_reported_as_passing_without_a_retry(self):
         # One shard passed outright, another only on its retry: the harness did need a retry.
@@ -232,7 +235,7 @@ class CliTests(unittest.TestCase):
                 code = differences.main(["--results", str(results)])
         text = out.getvalue()
         self.assertEqual(code, 0)
-        self.assertEqual(sum(line.startswith("ENTRY ") for line in text.splitlines()), 13)
+        self.assertEqual(sum(line.startswith("ENTRY ") for line in text.splitlines()), 14)
         self.assertIn("STALE known-failing-crafter:", text)
         self.assertNotIn("STALE known-failing-datafix:", text)
 

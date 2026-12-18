@@ -11,8 +11,10 @@ Kinds:
 
 - "deliberate": an allowed exception under CONTRIBUTING's "When it doesn't have to be 1:1". A differing case it
   matches (with its named predicate, where it has one) does not count as a divergence.
-- "quarantine": a case vanilla itself does not repeat (T7 adds these). Design only for now: it scores and
-  reports like the other excusing kinds, and nothing excuses a run outcome through it yet.
+- "quarantine": a case vanilla itself does not repeat, measured by tools/parity_repeatability.py (run the
+  same seeded scenario twice on vanilla and diff the runs). It scores and reports like the other excusing
+  kinds; the repeatability checker names the quarantine entry covering a difference, and a clean repeat
+  of a quarantined case is reported stale here. Nothing excuses a parity run outcome through it yet.
 - "known-failing" / "known-flaky": the former tools/parity_hosts.json lists, migrated one entry per harness.
   A known-failing case's failure doesn't fail the run; a known-flaky case that fails gets one retry.
 

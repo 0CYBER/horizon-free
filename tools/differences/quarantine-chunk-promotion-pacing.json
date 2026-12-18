@@ -1,0 +1,9 @@
+{
+ "id": "quarantine-chunk-promotion-pacing",
+ "kind": "quarantine",
+ "name": "chunk_promotion",
+ "harness": "chunk_promotion(#\\d+)?",
+ "reason": "vanilla does not repeat itself: an entity summoned into a fresh chunk only starts ticking once the chunk's asynchronous promotion to FULL completes (background completion polled on the main thread), so the step at which it first ticks is wall-clock dependent -- measured landing 16-26 steps out across identical back-to-back seeded runs when stepping at server speed, and converging to the first steps when stepping slowly; with the chunk pre-promoted while frozen it first ticks at the same step every run. Horizon's synchronous promotion cannot match a wall-clock delay. Re-measure with tools/parity_repeatability.py vanilla --scenario chunk_promotion",
+ "contributing": "Performance work (a multithreaded server tick, rendering, chunk loading, memory) doesn't have to keep vanilla's internal order or its exact random calls.",
+ "contributing_status": "closest-fit (pending the user's decision)"
+}
