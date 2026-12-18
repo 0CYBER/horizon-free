@@ -1176,7 +1176,11 @@ class InstallRustTests(unittest.TestCase):
                 path = Path(scratch) / name
                 path.write_text("#!/usr/bin/env bash\n" + body, newline="\n")
                 path.chmod(0o755)
-            env = {**os.environ, "HOSTED": "true", **env, "PATH": scratch + os.pathsep + os.environ["PATH"]}
+            # These tests cover apt beside rustup, not sccache: without the opt-out an inherited GITHUB_ENV on a
+            # hosted runner sends install_rust.sh into its real sccache download (120 s per attempt, 3 retries),
+            # past the 60 s cap below, instead of the warn-and-compile-uncached path.
+            env = {**os.environ, "HOSTED": "true", "HORIZON_NO_SCCACHE": "1", **env,
+                   "PATH": scratch + os.pathsep + os.environ["PATH"]}
             return subprocess.run([BASH, str(ROOT / "tools/ci/install_rust.sh"), *packages], env=env,
                                   capture_output=True, text=True, timeout=60)
 
