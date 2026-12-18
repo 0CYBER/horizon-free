@@ -580,6 +580,9 @@ pub(super) struct Levels {
     /// for the integrated server, whose borders keep the default. Kept by `clear`: it is the
     /// server's setting, not the world's.
     absolute_max_size: Option<i32>,
+    /// Optional dedicated-server salt mixed into placed-feature decoration seeding (`0` = vanilla).
+    /// Kept by `clear`: it is the server's setting, not the world's.
+    feature_seed_salt: i64,
     /// The levels a mod asked to have saved (`level_request_save`), each once, saved at the start
     /// of the next server tick.
     requested_saves: Vec<Dim>,
@@ -596,6 +599,16 @@ impl Levels {
     /// Set `max-world-size`, before the levels' borders are loaded.
     pub(super) fn set_absolute_max_size(&mut self, limit: i32) {
         self.absolute_max_size = Some(limit);
+    }
+
+    /// Set `horizon-feature-seed-salt`, before the levels' generators are created.
+    pub(super) fn set_feature_seed_salt(&mut self, salt: i64) {
+        self.feature_seed_salt = salt;
+    }
+
+    /// Active placed-feature decoration seed salt (`0` = vanilla).
+    pub(super) fn feature_seed_salt(&self) -> i64 {
+        self.feature_seed_salt
     }
 
     /// `MinecraftServer.createLevels`: each level's border, once its saved settings are read,
@@ -964,7 +977,10 @@ impl Game<'_> {
             &self.world_root,
             dim,
             self.level_shapes.get(dim.id()),
-            seed,
+            horizon_world::worldgen::decoration::DecorationSeeds::salted(
+                seed,
+                self.levels.feature_seed_salt(),
+            ),
             &self.level.enabled_features,
             biomes,
             generate.as_ref(),

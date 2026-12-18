@@ -1667,6 +1667,22 @@ pub(super) const SLOW_TICK_MS: f32 = 250.0;
 const OVERLOAD_WARNING_INTERVAL: Duration = Duration::from_secs(15);
 /// server.properties' line for `server.toml`'s `admin_feedback_to_ops` (horizon-server writes it).
 const ADMIN_FEEDBACK_PROPERTY: &str = "horizon-admin-feedback-to-ops";
+/// Optional 64-bit salt mixed into placed-feature decoration seeding (`0` / unset = vanilla).
+const FEATURE_SEED_SALT_PROPERTY: &str = "horizon-feature-seed-salt";
+
+fn parse_feature_seed_salt(raw: Option<&str>) -> std::result::Result<i64, &'static str> {
+    let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(0);
+    };
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        return u64::from_str_radix(hex, 16)
+            .map(|v| v as i64)
+            .map_err(|_| "invalid hex 64-bit integer");
+    }
+    text.parse::<i64>()
+        .or_else(|_| text.parse::<u64>().map(|v| v as i64))
+        .map_err(|_| "invalid 64-bit integer")
+}
 
 /// The saved stems use qualified registry ids, like `LevelStem.CODEC`'s output.
 fn preset_dimensions(json: &str) -> Result<Tag> {
@@ -2620,6 +2636,19 @@ impl Game<'_> {
         // `max-world-size` limits every level's border (`MinecraftServer.createLevels`): set before
         // the world's levels read their borders.
         self.levels.set_absolute_max_size(props.max_world_size);
+        let feature_seed_salt = parse_feature_seed_salt(props.raw.get(FEATURE_SEED_SALT_PROPERTY))
+            .map_err(|why| {
+                format!(
+                    "{FEATURE_SEED_SALT_PROPERTY}: {why}; use a decimal or 0x-prefixed hexadecimal 64-bit integer, or remove the line"
+                )
+            })?;
+        self.levels.set_feature_seed_salt(feature_seed_salt);
+        if feature_seed_salt != 0 {
+            log(
+                "INFO",
+                "Feature decoration seed salting enabled (horizon-feature-seed-salt)",
+            );
+        }
         // The registries the server sends are read on a helper thread while the world prepares, as
         // single player's server thread does (`integrated::serve`): they need only the item data.
         // `adopt` keeps them only for a world without data packs of its own.
@@ -2632,7 +2661,8 @@ impl Game<'_> {
             game_mode == 1,
             None,
             Arc::new(crate::game::api_values::game_rule_registry()),
-        )?;
+        )?
+        .with_feature_seed_salt(feature_seed_salt);
         request.initial_packs = initial_packs;
         let prepared = self.prepare_world_and_rules(request)?;
         *startup_began = true;
@@ -6057,5 +6087,22 @@ mod force_upgrade_tests {
             error.to_string().contains("native Horizon chunk storage"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn feature_seed_salt_property_parses_decimal_hex_and_rejects_garbage() {
+        use super::parse_feature_seed_salt;
+        assert_eq!(parse_feature_seed_salt(None), Ok(0));
+        assert_eq!(parse_feature_seed_salt(Some("   ")), Ok(0));
+        assert_eq!(parse_feature_seed_salt(Some("-42")), Ok(-42));
+        assert_eq!(
+            parse_feature_seed_salt(Some("0x5A17BEEF12345678")),
+            Ok(0x5A17_BEEF_1234_5678_u64 as i64)
+        );
+        assert_eq!(
+            parse_feature_seed_salt(Some("18446744073709551615")),
+            Ok(-1)
+        );
+        assert!(parse_feature_seed_salt(Some("not-a-salt")).is_err());
     }
 }

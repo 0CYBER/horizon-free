@@ -775,6 +775,10 @@ impl VanillaTerrain {
     pub fn set_old_world(&self, world: Arc<dyn horizon_world::worldgen::blending::OldWorld>) {
         self.generator.set_old_world(world);
     }
+    /// Mix a server-side salt into placed-feature decoration seeding (`0` = vanilla).
+    pub fn set_feature_seed_salt(&self, salt: i64) {
+        self.generator.set_feature_seed_salt(salt);
+    }
     /// The generator's resources, for what reads saved chunks the way it does.
     pub fn generator_data(&self) -> &Arc<GeneratorData> {
         self.generator.data()

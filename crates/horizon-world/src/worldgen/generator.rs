@@ -419,6 +419,8 @@ struct Pipeline<R: RandomSource> {
     spawn_target: Vec<SpawnTargetPoint>,
     /// The chunks an older version generated, which new chunks blend with.
     old_world: std::sync::OnceLock<Arc<dyn super::blending::OldWorld>>,
+    /// Optional server salt mixed into placed-feature decoration seeding (`0` = vanilla).
+    feature_seed_salt: std::sync::atomic::AtomicI64,
     /// The noise settings' `debug_functions`: label and sampler.
     debug_density: Vec<(String, Arc<dyn DensitySampler>)>,
     spawn_position: std::sync::OnceLock<[i32; 2]>,
@@ -798,6 +800,7 @@ where
             manual_structures: std::sync::OnceLock::new(),
             spawn_target,
             old_world: std::sync::OnceLock::new(),
+            feature_seed_salt: std::sync::atomic::AtomicI64::new(0),
             debug_density,
             spawn_position: std::sync::OnceLock::new(),
             flat: None,
@@ -2296,6 +2299,9 @@ trait SeededPipeline: Send + Sync {
     ) -> Option<(String, [i32; 3])>;
     /// The chunks an older version generated, for `Blender.of`.
     fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>);
+    /// Optional server salt mixed into placed-feature decoration seeding (`0` = vanilla).
+    fn set_feature_seed_salt(&self, salt: i64);
+    fn feature_seed_salt(&self) -> i64;
     /// `NoiseBasedChunkGenerator.addDebugScreenInfo`.
     fn debug_density_line(&self, feet: [i32; 3]) -> Option<String>;
     /// `BiomeSource.addDebugInfo`.
@@ -2347,6 +2353,8 @@ where
                 decoration.decorate(
                     &self.data,
                     self.seed,
+                    self.feature_seed_salt
+                        .load(std::sync::atomic::Ordering::Relaxed),
                     self.dimension.as_deref(),
                     self.generation(),
                     worker,
@@ -2397,7 +2405,11 @@ where
             self.router.get(RouterField::Erosion).as_ref(),
         );
         let mut context = SamplerContext::cached();
-        decoration.origins(self.seed, chunk, |position| {
+        let feature_seed = self.seed
+            ^ self
+                .feature_seed_salt
+                .load(std::sync::atomic::Ordering::Relaxed);
+        decoration.origins(feature_seed, chunk, |position| {
             let quart = [position[0] >> 2, position[1] >> 2, position[2] >> 2];
             resolver.sample(&mut context, quart).ok() == Some("minecraft:small_end_islands")
         })
@@ -2416,8 +2428,23 @@ where
             None,
             recipe.dimension.as_deref(),
         );
+        let salt = self
+            .feature_seed_salt
+            .load(std::sync::atomic::Ordering::Relaxed);
         Some(match (built, &recipe.dimension) {
-            (Ok(generator), Some(dimension)) => Ok(generator.with_chunk_shaper(dimension, seed)),
+            (Ok(generator), Some(dimension)) => {
+                let generator = generator.with_chunk_shaper(dimension, seed);
+                if salt != 0 {
+                    generator.set_feature_seed_salt(salt);
+                }
+                Ok(generator)
+            }
+            (Ok(generator), None) => {
+                if salt != 0 {
+                    generator.set_feature_seed_salt(salt);
+                }
+                Ok(generator)
+            }
             (built, _) => built,
         })
     }
@@ -2577,6 +2604,14 @@ where
     }
     fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>) {
         let _ = self.old_world.set(world);
+    }
+    fn set_feature_seed_salt(&self, salt: i64) {
+        self.feature_seed_salt
+            .store(salt, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn feature_seed_salt(&self) -> i64 {
+        self.feature_seed_salt
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
     /// `NoiseBasedChunkGenerator.addDebugScreenInfo`: the labelled values of
     /// the settings' `debug_functions` at `feet`, three decimals each.
@@ -3320,6 +3355,16 @@ impl OverworldGenerator {
     /// (`Blender.of`); set once, before chunks are generated.
     pub fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>) {
         self.pipeline.set_old_world(world);
+    }
+    /// Optional server salt mixed into placed-feature decoration seeding (`0` = vanilla).
+    /// Set once before chunks are generated so newly generated chunks use salted feature RNG
+    /// without altering terrain, biomes, or structures.
+    pub fn set_feature_seed_salt(&self, salt: i64) {
+        self.pipeline.set_feature_seed_salt(salt);
+    }
+    /// The active placed-feature decoration seed salt (`0` = vanilla).
+    pub fn feature_seed_salt(&self) -> i64 {
+        self.pipeline.feature_seed_salt()
     }
     /// The `minecraft:overworld` dimension of the `minecraft:normal` world preset.
     pub fn new(data: Arc<GeneratorData>, seed: i64) -> Result<Self, GeneratorError> {

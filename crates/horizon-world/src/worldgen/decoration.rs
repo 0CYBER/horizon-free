@@ -12,6 +12,33 @@ use std::collections::BTreeSet;
 
 pub use super::biome::BiomeId as DecorationBiome;
 
+/// Seeds used during chunk feature decoration.
+///
+/// `world_seed` always drives structure-piece decoration (keeping terrain and
+/// structures vanilla-compatible across chunk borders); `feature_seed_salt` is
+/// XORed into `world_seed` for placed-feature RNG (`0` = bit-for-bit vanilla).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecorationSeeds {
+    pub world_seed: i64,
+    pub feature_seed_salt: i64,
+}
+
+impl DecorationSeeds {
+    pub const fn vanilla(world_seed: i64) -> Self {
+        Self {
+            world_seed,
+            feature_seed_salt: 0,
+        }
+    }
+
+    pub const fn salted(world_seed: i64, feature_seed_salt: i64) -> Self {
+        Self {
+            world_seed,
+            feature_seed_salt,
+        }
+    }
+}
+
 /// Transport for resident section palettes and generation progress.
 pub trait DecorationWorld {
     type Error;
@@ -124,6 +151,40 @@ impl FeatureDecorationPlan {
         chunk: ChunkPos,
         world_seed: i64,
         structure_steps: usize,
+        structures: impl FnMut(
+            &mut W,
+            &mut WorldgenRandom<XoroshiroRandom>,
+            i64,
+            usize,
+        ) -> Result<(), W::Error>,
+        place: impl FnMut(
+            &mut W,
+            &mut FeaturePlacer,
+            &mut WorldgenRandom<XoroshiroRandom>,
+            FeatureIdentity,
+            [i32; 3],
+        ) -> Result<bool, W::Error>,
+    ) -> Result<(), DecorationError<W::Error>> {
+        self.decorate_salted(
+            world,
+            chunk,
+            DecorationSeeds::vanilla(world_seed),
+            structure_steps,
+            structures,
+            place,
+        )
+    }
+
+    /// Like [`Self::decorate`], but mixes `seeds.feature_seed_salt` into placed-feature
+    /// decoration seeding (`world_seed ^ feature_seed_salt`) while keeping the
+    /// unsalted `world_seed` for structure-piece placement. `feature_seed_salt == 0`
+    /// is bit-for-bit identical to vanilla.
+    pub fn decorate_salted<W: DecorationWorld>(
+        &self,
+        world: &mut W,
+        chunk: ChunkPos,
+        seeds: DecorationSeeds,
+        structure_steps: usize,
         mut structures: impl FnMut(
             &mut W,
             &mut WorldgenRandom<XoroshiroRandom>,
@@ -147,7 +208,17 @@ impl FeatureDecorationPlan {
             chunk.z.wrapping_shl(4),
         ];
         let mut random = WorldgenRandom::new(XoroshiroRandom::new(0));
-        let seed = random.set_decoration_seed(world_seed, origin[0], origin[2]);
+        let seed = random.set_decoration_seed(seeds.world_seed, origin[0], origin[2]);
+        let feature_seed = if seeds.feature_seed_salt == 0 {
+            seed
+        } else {
+            let mut salted = WorldgenRandom::new(XoroshiroRandom::new(0));
+            salted.set_decoration_seed(
+                seeds.world_seed ^ seeds.feature_seed_salt,
+                origin[0],
+                origin[2],
+            )
+        };
         // ChunkPos.rangeClosed overflows into a huge reversed traversal at the
         // extreme i32 chunk coordinates. Bound that unsupported work explicitly.
         if [chunk.x, chunk.z]
@@ -207,7 +278,7 @@ impl FeatureDecorationPlan {
                         w &= w - 1;
                         let index = word_idx * 64 + bit;
                         let feature = features[index];
-                        random.set_feature_seed(seed, index as i32, step as i32);
+                        random.set_feature_seed(feature_seed, index as i32, step as i32);
                         world
                             .set_currently_generating(Some(feature))
                             .map_err(|error| DecorationError::Feature { feature, error })?;
@@ -224,7 +295,7 @@ impl FeatureDecorationPlan {
                 }
                 for index in selected {
                     let feature = features[index];
-                    random.set_feature_seed(seed, index as i32, step as i32);
+                    random.set_feature_seed(feature_seed, index as i32, step as i32);
                     world
                         .set_currently_generating(Some(feature))
                         .map_err(|error| DecorationError::Feature { feature, error })?;
@@ -236,5 +307,67 @@ impl FeatureDecorationPlan {
         world
             .set_currently_generating(None)
             .map_err(DecorationError::World)
+    }
+}
+
+#[cfg(test)]
+mod salt_tests {
+    use super::*;
+    use horizon_core::random::RandomSource;
+
+    struct DummyWorld;
+
+    impl DecorationWorld for DummyWorld {
+        type Error = ();
+        fn min_section_y(&mut self) -> Result<i32, Self::Error> {
+            Ok(-4)
+        }
+        fn chunk_biomes(&mut self, _chunk: ChunkPos) -> Result<Vec<DecorationBiome>, Self::Error> {
+            Ok(vec![DecorationBiome(0)])
+        }
+        fn set_currently_generating(
+            &mut self,
+            _feature: Option<FeatureIdentity>,
+        ) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn decorate_salted_shifts_feature_rng_while_preserving_structure_seed_and_zero_parity() {
+        let plan =
+            FeatureDecorationPlan::new(vec![(DecorationBiome(0), vec![vec![FeatureIdentity(0)]])])
+                .expect("plan");
+
+        let run = |salt: i64| {
+            let mut world = DummyWorld;
+            let mut struct_seeds = Vec::new();
+            let mut feat_draws = Vec::new();
+            plan.decorate_salted(
+                &mut world,
+                ChunkPos::new(12, -34),
+                DecorationSeeds::salted(123_456_789, salt),
+                1,
+                |_w, _rng, dec_seed, _step| {
+                    struct_seeds.push(dec_seed);
+                    Ok(())
+                },
+                |_w, _placer, rng, _feat, _origin| {
+                    feat_draws.push(rng.next_long());
+                    Ok(true)
+                },
+            )
+            .expect("decorate");
+            (struct_seeds, feat_draws)
+        };
+
+        let (s_zero, f_zero) = run(0);
+        let (s_salted, f_salted) = run(0x5A17_BEEF_1234_5678_u64 as i64);
+        assert_eq!(
+            s_zero, s_salted,
+            "structure decoration seed must stay unsalted"
+        );
+        assert_ne!(f_zero, f_salted, "non-zero salt must shift feature RNG");
+        assert_eq!(f_zero.len(), 1);
     }
 }
