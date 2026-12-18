@@ -1282,6 +1282,10 @@ pub fn mob_to_nbt(
             map.insert("EatingHaystack".into(), Tag::Byte(i8::from(m.extra.flag)));
             if let Some(owner) = m.extra.owner {
                 map.insert("Owner".into(), Tag::IntArray(owner.to_vec()));
+            } else {
+                // `EntityReference.store` writes nothing for a null owner, so
+                // a cleared owner must not resurrect from the loaded compound.
+                map.remove(&"Owner".into());
             }
             if id == "minecraft:horse" {
                 let loaded = map.get(&"Variant".into()).and_then(int_value);

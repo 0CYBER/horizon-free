@@ -593,6 +593,10 @@ impl Game<'_> {
         if horizon_client::mobs::camel::is_camel(m.species()) {
             horizon_client::mobs::camel::finish_load(&mut m, self.world.game_time);
         }
+        if m.species() == horizon_client::mobs::Species::Bee {
+            // `NeutralMob.setTimeToRemainAngry` for a legacy `AngerTime`.
+            horizon_client::mobs::bee::finish_load(&mut m, self.world.game_time);
+        }
         // `NeutralMob.readPersistentAngerSaveData`: the anger runs until its
         // end time, and the mob is angry at the target again, through
         // `Mob.setTarget` -> `asValidTarget`: a player the golem cannot attack

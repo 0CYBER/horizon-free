@@ -872,6 +872,54 @@ fn a_cached_owner_name_converts_to_the_cached_uuid_before_offline() {
     assert!(wolf.extra.tame);
 }
 
+/// `AbstractHorse.readAdditionalSaveData` reads `Owner` with
+/// `EntityReference.readWithOldOwnerConversion`, like a tamable's: a legacy
+/// player name converts (here to the offline player, with no dedicated
+/// server's cache), an int-array reads as itself, and clearing the owner
+/// writes no `Owner` key back over the loaded compound
+/// (`EntityReference.store` of null).
+#[test]
+fn a_horses_legacy_owner_name_converts_and_a_cleared_owner_stays_cleared() {
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let ty = Arc::make_mut(&mut kind);
+    ty.id = "minecraft:horse".into();
+    ty.species = crate::mobs::Species::Horse;
+    let types = [("minecraft:horse".into(), kind)].into();
+    let raw = Tag::compound([
+        ("id", string("minecraft:horse")),
+        ("Pos", doubles(&[4.5, 220.0, 4.5])),
+        ("Owner", string("Alex")),
+    ]);
+    let horse = mob_from_nbt(&raw, &types, 1, None).unwrap();
+    assert_eq!(
+        horse.extra.owner,
+        Some(crate::lan::playerdata::uuid_ints(
+            horizon_protocol::crypto::offline_uuid("Alex")
+        )),
+        "the legacy name converts to its player"
+    );
+    let owned = Tag::compound([
+        ("id", string("minecraft:horse")),
+        ("Pos", doubles(&[4.5, 220.0, 4.5])),
+        ("Owner", Tag::IntArray([9, 8, 7, 6].to_vec())),
+    ]);
+    let mut horse = mob_from_nbt(&owned, &types, 1, None).unwrap();
+    assert_eq!(horse.extra.owner, Some([9, 8, 7, 6]));
+    let saved = mob_to_nbt(&horse, [1, 2, 3, 4], Some(&owned), None, |_| None);
+    assert_eq!(
+        saved.get("Owner"),
+        Some(&Tag::IntArray([9, 8, 7, 6].to_vec())),
+        "an owned horse writes its owner"
+    );
+    horse.extra.owner = None;
+    let saved = mob_to_nbt(&horse, [1, 2, 3, 4], Some(&owned), None, |_| None);
+    assert_eq!(
+        saved.get("Owner"),
+        None,
+        "a cleared owner writes no key, over the loaded compound too"
+    );
+}
+
 /// `Wolf` and `Cat` read `CollarColor` with `DyeColor.LEGACY_ID_CODEC`: a
 /// byte through `DyeColor.byId`, whose out-of-range answer is the first
 /// colour, white (`OutOfBoundsStrategy.ZERO`). Nothing wraps.

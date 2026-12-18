@@ -4,7 +4,9 @@ the item modifiers of LivingEntity.collectEquipmentChanges with vanilla.
 
 Each case loads an entity from NBT, equips it, runs the equipment pass (twice for a swap) and prints the
 attribute values and bases asked for plus the saved `attributes` list as exact double bits. The item
-modifiers are transient, so they show in the values and never in the saved list."""
+modifiers are transient, so they show in the values and never in the saved list. The bee cases instead
+print the saved bee and anger numbers (HasNectar, HasStung, the tick counters and anger_end_time) after
+loading crafted numeric tags at a case's game time."""
 import argparse
 import json
 import os
@@ -19,11 +21,14 @@ POS = 'Pos:[0.0d,64.0d,0.0d],Motion:[0.0d,0.0d,0.0d],Rotation:[0.0f,0.0f]'
 BONUS = '{id:"test:bonus",amount:0.5d,operation:"add_multiplied_base"}'
 
 
-def case(name, entity, attributes, equip=None, then=None, read=()):
+def case(name, entity, attributes, equip=None, then=None, read=(), extra='', game_time=0):
     snbt = f'{{id:"{entity}",{POS},Health:20.0f'
     if attributes:
         snbt += f',attributes:[{",".join(attributes)}]'
-    return dict(name=name, entity=entity, snbt=snbt + '}', equip=equip or {}, then=then or {}, read=list(read))
+    if extra:
+        snbt += f',{extra}'
+    return dict(name=name, entity=entity, snbt=snbt + '}', equip=equip or {}, then=then or {}, read=list(read),
+                game_time=game_time)
 
 
 ZOMBIE, STAND = 'minecraft:zombie', 'minecraft:armor_stand'
@@ -69,6 +74,28 @@ CASES = [
         f'{{id:"minecraft:max_health",base:30.0d,modifiers:[{BONUS}]}}',
         '{id:"minecraft:movement_speed",base:0.25d}',
     ], equip={'head': 'minecraft:diamond_helmet'}, read=['minecraft:max_health', 'minecraft:armor', 'minecraft:movement_speed']),
+    # Bee saved numbers, read back through the saved tags (see the `bee` tokens in the oracle and
+    # probe): Bee.readAdditionalSaveData and NeutralMob.readPersistentAngerSaveData read every
+    # number through TagValueInput's any-numeric getters, so a short, long, float or double tag
+    # converts by byteValue/intValue/longValue (floor or narrowing), and a legacy AngerTime
+    # (remaining ticks) anchors at the level's game time only when anger_end_time is absent.
+    case('bee_numeric_any_tag', 'minecraft:bee', [],
+         extra='HasNectar:1s,HasStung:2L,TicksSincePollination:5b,CannotEnterHiveTicks:7L,'
+               'CropsGrownSincePollination:9.9d,anger_end_time:123', game_time=1000),
+    case('bee_byte_value_narrowing', 'minecraft:bee', [],
+         extra='HasNectar:256,HasStung:1.9f,TicksSincePollination:4294967297L,'
+               'CannotEnterHiveTicks:-1.5d,CropsGrownSincePollination:7s,anger_end_time:300.9f', game_time=1000),
+    case('bee_long_value_floor', 'minecraft:bee', [],
+         extra='HasNectar:256.0d,HasStung:0.9f,TicksSincePollination:600.9f,'
+               'CannotEnterHiveTicks:3,anger_end_time:-1.5d', game_time=1000),
+    case('bee_anger_end_byte', 'minecraft:bee', [], extra='anger_end_time:-5b', game_time=1000),
+    case('bee_anger_end_short', 'minecraft:bee', [], extra='anger_end_time:12345s', game_time=1000),
+    case('bee_anger_time_int', 'minecraft:bee', [], extra='AngerTime:600', game_time=1000),
+    case('bee_anger_time_long', 'minecraft:bee', [], extra='AngerTime:600L', game_time=1000),
+    case('bee_anger_time_double', 'minecraft:bee', [], extra='AngerTime:600.9d', game_time=1000),
+    case('bee_anger_end_wins', 'minecraft:bee', [],
+         extra='anger_end_time:42L,AngerTime:600', game_time=1000),
+    case('bee_no_anger_tags', 'minecraft:bee', [], game_time=1000),
 ]
 
 

@@ -31,6 +31,12 @@ pub struct Bee {
     pub flags: u8,
     /// `DATA_ANGER_END_TIME`, -1 when calm.
     pub anger_end: i64,
+    /// A legacy `AngerTime` read from a save: ticks of anger left, not yet
+    /// turned into the absolute `anger_end`
+    /// (`NeutralMob.setTimeToRemainAngry` adds it to the level's game time).
+    /// `from_nbt` has no clock, so `finish_load` (and the first tick)
+    /// settles it once a game time is known.
+    pub anger_time: Option<i64>,
     /// `persistentAngerTarget`.
     pub angry_at: Option<Who>,
     /// The `angry_at` UUID read from a save naming a mob the level has not
@@ -79,6 +85,7 @@ impl Default for Bee {
         Self {
             flags: 0,
             anger_end: -1,
+            anger_time: None,
             angry_at: None,
             angry_at_ref: None,
             roll: 0.0,
@@ -147,6 +154,7 @@ pub fn set_synced(m: &mut Mob, flags: Option<u8>, anger_end: Option<i64>) {
     }
     if let Some(anger_end) = anger_end {
         b.anger_end = anger_end;
+        b.anger_time = None;
     }
 }
 /// `Bee.setHasNectar`: nectar resets the time without it.
@@ -252,6 +260,7 @@ fn stop_being_angry_with_world(m: &mut Mob, world: Option<&MobWorld>) {
     b.angry_at = None;
     b.angry_at_ref = None;
     b.anger_end = -1;
+    b.anger_time = None;
 }
 /// `NeutralMob.playerDied`: the anger at the player who died ends.
 pub fn forgive_dead_player(m: &mut Mob) {
@@ -262,7 +271,9 @@ pub fn forgive_dead_player(m: &mut Mob) {
 /// `Bee.startPersistentAngerTimer`: 20 to 39 seconds.
 fn start_anger_timer(m: &mut Mob, w: &MobWorld) {
     let ticks = next_int(m, 400, 780);
-    st(m).anger_end = w.game_time + i64::from(ticks);
+    let b = st(m);
+    b.anger_end = w.game_time + i64::from(ticks);
+    b.anger_time = None;
 }
 /// `NeutralMob.isValidPlayerTarget`: not creative or spectator, and not on
 /// Peaceful.
@@ -329,6 +340,8 @@ pub fn tick(m: &mut Mob, level_random: &mut LevelRandom) {
 }
 /// `Bee.aiStep` after `super.aiStep()`.
 pub fn ai_step(m: &mut Mob, w: &MobWorld) {
+    // A legacy `AngerTime` no load path settled yet anchors at this tick.
+    finish_load(m, w.game_time);
     let b = st(m);
     for c in [
         &mut b.stay_out_of_hive,
@@ -351,6 +364,7 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld) {
 /// `Bee.customServerAiStep`: drowning, the sting's slow death, the time
 /// without nectar and the anger.
 pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
+    finish_load(m, cx.w.game_time);
     let stung = has_stung(m);
     let in_water = m.fluids.in_water;
     let b = st(m);
@@ -373,7 +387,10 @@ pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
         }
     }
     if !has_nectar(m) {
-        st(m).ticks_without_nectar += 1;
+        // Vanilla `int` increments wrap; a save can load `i32::MAX` here
+        // (`TicksSincePollination` now reads any numeric tag).
+        let ticks = &mut st(m).ticks_without_nectar;
+        *ticks = ticks.wrapping_add(1);
     }
     update_persistent_anger(m, cx.w);
 }
@@ -1340,23 +1357,64 @@ pub fn to_nbt(
         },
     }
 }
+/// `TagValueInput.getBooleanOr`: any numeric tag, by its `byteValue`
+/// (integral tags keep their low byte; float and double floor first).
+fn numeric_flag(tag: Option<&horizon_core::nbt::Tag>) -> Option<bool> {
+    use horizon_core::nbt::Tag;
+    Some(match tag? {
+        Tag::Byte(v) => *v != 0,
+        Tag::Short(v) => *v & 0xFF != 0,
+        Tag::Int(v) => *v & 0xFF != 0,
+        Tag::Long(v) => *v & 0xFF != 0,
+        Tag::Float(b) => (f32::from_bits(*b).floor() as i32) & 0xFF != 0,
+        Tag::Double(b) => (f64::from_bits(*b).floor() as i32) & 0xFF != 0,
+        _ => return None,
+    })
+}
+/// `TagValueInput.getLong`: any numeric tag, by its `longValue`
+/// (`DoubleTag.longValue` floors; `FloatTag.longValue` truncates).
+fn numeric_long(tag: Option<&horizon_core::nbt::Tag>) -> Option<i64> {
+    use horizon_core::nbt::Tag;
+    Some(match tag? {
+        Tag::Byte(v) => i64::from(*v),
+        Tag::Short(v) => i64::from(*v),
+        Tag::Int(v) => i64::from(*v),
+        Tag::Long(v) => *v,
+        Tag::Float(b) => f32::from_bits(*b) as i64,
+        Tag::Double(b) => f64::from_bits(*b).floor() as i64,
+        _ => return None,
+    })
+}
+/// `NeutralMob.setTimeToRemainAngry` for a legacy `AngerTime` read at load:
+/// the remaining ticks become an absolute end at the level's game time.
+pub fn finish_load(m: &mut Mob, game_time: i64) {
+    let b = st(m);
+    if let Some(remaining) = b.anger_time.take() {
+        b.anger_end = game_time.wrapping_add(remaining);
+    }
+}
 /// `Bee.readAdditionalSaveData`.
 pub fn from_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
     use horizon_core::nbt::Tag;
-    let int = |k: &str| match tag.get(k) {
-        Some(Tag::Int(v)) => Some(*v),
-        Some(Tag::Byte(v)) => Some(i32::from(*v)),
-        _ => None,
-    };
+    // `getIntOr`: any numeric tag, by its `intValue` (`Mth.floor` for float
+    // and double, narrowing for long).
+    let int = |k: &str| tag.get(k).and_then(crate::nbt_path::int_value);
     let pos = |k: &str| match tag.get(k) {
         Some(Tag::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
         _ => None,
     };
-    set_has_nectar(m, int("HasNectar").unwrap_or(0) != 0);
-    set_has_stung(m, int("HasStung").unwrap_or(0) != 0);
-    let anger_end = match tag.get("anger_end_time") {
-        Some(Tag::Long(v)) => *v,
-        _ => -1,
+    set_has_nectar(m, numeric_flag(tag.get("HasNectar")).unwrap_or(false));
+    set_has_stung(m, numeric_flag(tag.get("HasStung")).unwrap_or(false));
+    // `NeutralMob.readPersistentAngerSaveData`: `anger_end_time` by
+    // `getLong`; absent, the legacy `AngerTime` by `getInt`, turned into an
+    // end time by `setTimeToRemainAngry` (see `finish_load`); both absent,
+    // -1.
+    let (anger_end, anger_time) = match numeric_long(tag.get("anger_end_time")) {
+        Some(end) => (end, None),
+        None => match int("AngerTime") {
+            Some(remaining) => (-1, Some(i64::from(remaining))),
+            None => (-1, None),
+        },
     };
     // `EntityReference.read`: the player's UUID is the player, any other one a
     // mob the level may not have resolved yet (kept as its UUID beside the
@@ -1378,6 +1436,7 @@ pub fn from_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
     b.hive = pos("hive_pos");
     b.flower = pos("flower_pos");
     b.anger_end = anger_end;
+    b.anger_time = anger_time;
     b.angry_at = angry_at;
     b.angry_at_ref = angry_at_ref;
 }
@@ -1593,6 +1652,77 @@ mod tests {
             Some(&Tag::IntArray(vec![9, 8, 7, 6])),
             "written back as read"
         );
+    }
+
+    /// `Bee.readAdditionalSaveData` and
+    /// `NeutralMob.readPersistentAngerSaveData` read every number through
+    /// `TagValueInput`'s any-numeric getters: a short, long, float or double
+    /// tag converts by `intValue`/`longValue`/`byteValue`, `anger_end_time`
+    /// absent falls back to the legacy `AngerTime` remaining ticks, and
+    /// `setTimeToRemainAngry` anchors that at the level's game time.
+    #[test]
+    fn a_bees_saved_numbers_read_as_any_numeric_tag() {
+        use horizon_core::nbt::Tag;
+        let load = |fields: Vec<(&str, Tag)>| {
+            let mut m = bee();
+            let tag = Tag::compound(fields);
+            super::from_nbt(&mut m, &tag);
+            m
+        };
+        let m = load(vec![
+            ("HasNectar", Tag::Short(1)),
+            ("HasStung", Tag::Long(2)),
+            ("TicksSincePollination", Tag::Short(5)),
+            ("CannotEnterHiveTicks", Tag::Long(7)),
+            ("CropsGrownSincePollination", Tag::Double(9.9_f64.to_bits())),
+            ("anger_end_time", Tag::Int(123)),
+        ]);
+        let b = super::get(&m).unwrap();
+        assert!(super::has_nectar(&m), "a short 1 is nectar");
+        assert!(super::has_stung(&m), "a long 2 has stung");
+        assert_eq!(b.ticks_without_nectar, 5);
+        assert_eq!(b.stay_out_of_hive, 7);
+        assert_eq!(b.crops_grown, 9, "a double floors to its intValue");
+        assert_eq!(b.anger_end, 123, "anger_end_time by getLong, any numeric");
+        assert_eq!(b.anger_time, None);
+
+        // `getBooleanOr` by byteValue: 256 keeps low byte 0, so no nectar.
+        let m = load(vec![("HasNectar", Tag::Double(256.0_f64.to_bits()))]);
+        assert!(!super::has_nectar(&m));
+        // `getLong` floors a double (`DoubleTag.longValue`).
+        let m = load(vec![("anger_end_time", Tag::Double((-1.5_f64).to_bits()))]);
+        assert_eq!(super::get(&m).unwrap().anger_end, -2);
+        let m = load(vec![("anger_end_time", Tag::Float(300.9_f32.to_bits()))]);
+        assert_eq!(super::get(&m).unwrap().anger_end, 300);
+
+        // No `anger_end_time`: the legacy `AngerTime` is ticks remaining,
+        // settled against the game time by `finish_load`.
+        for saved in [
+            Tag::Int(600),
+            Tag::Long(600),
+            Tag::Double(600.9_f64.to_bits()),
+        ] {
+            let mut m = load(vec![("AngerTime", saved)]);
+            let b = super::get(&m).unwrap();
+            assert_eq!(b.anger_end, -1, "unset until the clock is known");
+            assert_eq!(b.anger_time, Some(600));
+            super::finish_load(&mut m, 1000);
+            let b = super::get(&m).unwrap();
+            assert_eq!(b.anger_end, 1600, "setTimeToRemainAngry at load");
+            assert_eq!(b.anger_time, None);
+        }
+        // Both present: `anger_end_time` wins. Neither: -1, as vanilla.
+        let m = load(vec![
+            ("anger_end_time", Tag::Long(42)),
+            ("AngerTime", Tag::Int(600)),
+        ]);
+        let b = super::get(&m).unwrap();
+        assert_eq!(b.anger_end, 42);
+        assert_eq!(b.anger_time, None);
+        let m = load(vec![]);
+        let b = super::get(&m).unwrap();
+        assert_eq!(b.anger_end, -1);
+        assert_eq!(b.anger_time, None);
     }
 }
 
