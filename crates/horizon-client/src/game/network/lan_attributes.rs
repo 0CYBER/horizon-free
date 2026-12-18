@@ -7,7 +7,7 @@ use horizon_client::items::ItemStack;
 use horizon_client::{
     effects,
     items::Items,
-    lan::attributes::{add_modifier, instance, operation_named, syncable},
+    lan::attributes::{add_modifier, instance, operation_id, operation_named},
     mobs::{
         GearKnockback, Mob, Species,
         finalize::{self, Attr, Op},
@@ -68,6 +68,32 @@ fn gear_knockback(items: &Items, worn: &[Option<&ItemStack>; 6]) -> Vec<(f64, Op
         }
     }
     modifiers
+}
+
+/// The live map's client-syncable instances written into `out` in place:
+/// each snapshot takes the instance's base and modifiers, replacing any
+/// snapshot of the same attribute already there, exactly as assigning
+/// `syncable`'s snapshots over `instance(..)` did, without the Vec of
+/// snapshots (and the clone of the movement-speed one just built) per call.
+fn fill_syncable<G: FnMut() -> i32>(
+    live: &horizon_world::attributes::live::LiveAttributes<G>,
+    out: &mut Vec<AttributeSnapshot>,
+) {
+    let catalog = live.catalog();
+    for (_, key, value) in live.instances() {
+        if !catalog.attribute(key.attribute()).syncable {
+            continue;
+        }
+        let base = value.base_value();
+        let target = instance(out, key.attribute().registry_id(), base);
+        target.base = base;
+        target.modifiers.clear();
+        target.modifiers.extend(value.modifiers().iter().map(|m| AttributeModifier {
+            id: m.id().to_owned(),
+            amount: m.amount(),
+            operation: operation_id(m.operation()),
+        }));
+    }
 }
 
 /// `getAttributeValue(KNOCKBACK_RESISTANCE)` of a mob: its own value plus the
@@ -168,24 +194,27 @@ impl Game<'_> {
         // builds the map if this is its first use; the tick's equipment pass
         // keeps its stacks current. What the map holds is sent once, with the
         // base its instance has — never derived again beside it.
-        let catalog = self.motion.attributes.clone();
-        let _ = m.extra.live.read(
-            &catalog,
-            kind,
-            Attr::MovementSpeed.id(),
-            horizon_world::attribute_map::ValueKind::Computed,
-            || {
-                horizon_client::entity_nbt::attribute_entries(m)
-                    .into_iter()
-                    .map(|(_, e)| e)
-                    .collect()
-            },
-        );
+        // The read's value is not used: it only builds the map on its first
+        // use. An already-built map needs neither the name lookup and value
+        // computation the read does nor a clone of the catalog Arc, and the
+        // syncable instances are written into `out` in place instead of
+        // through a fresh Vec of snapshots per mob per tick.
+        if m.extra.live.built().is_none() {
+            let _ = m.extra.live.read(
+                &self.motion.attributes,
+                kind,
+                Attr::MovementSpeed.id(),
+                horizon_world::attribute_map::ValueKind::Computed,
+                || {
+                    horizon_client::entity_nbt::attribute_entries(m)
+                        .into_iter()
+                        .map(|(_, e)| e)
+                        .collect()
+                },
+            );
+        }
         if let Some(live) = m.extra.live.built() {
-            for s in syncable(live) {
-                let (attribute, base) = (s.attribute, s.base);
-                *instance(out, attribute, base) = s;
-            }
+            fill_syncable(live, out);
         }
         // AbstractHorse.randomizeAttributes rolls a horse's jump strength as
         // its base (kept in `vector[0]`), so the instance is synced: its
@@ -279,19 +308,18 @@ impl Game<'_> {
                 self.attribute_default(KIND, "minecraft:movement_speed"),
             );
         }
-        let catalog = self.motion.attributes.clone();
-        let _ = live.read(
-            &catalog,
-            KIND,
-            "minecraft:movement_speed",
-            horizon_world::attribute_map::ValueKind::Computed,
-            Vec::new,
-        );
+        // As in `mob_attributes`: the read only builds the map on first use.
+        if live.built().is_none() {
+            let _ = live.read(
+                &self.motion.attributes,
+                KIND,
+                "minecraft:movement_speed",
+                horizon_world::attribute_map::ValueKind::Computed,
+                Vec::new,
+            );
+        }
         if let Some(map) = live.built() {
-            for s in syncable(map) {
-                let (attribute, base) = (s.attribute, s.base);
-                *instance(&mut out, attribute, base) = s;
-            }
+            fill_syncable(map, &mut out);
         }
         out
     }
