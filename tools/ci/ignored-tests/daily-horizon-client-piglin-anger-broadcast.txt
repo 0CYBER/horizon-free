@@ -1,2 +1,6 @@
 # Piglin anger broadcasts to the sensed NEARBY_ADULT_PIGLINS list, using prepared vanilla resources.
 horizon-client-lib mobs::piglin::hurt_broadcast_tests::an_anger_broadcast_calls_the_sensed_list_not_who_is_near_now lib daily resources
+horizon-client-lib mobs::piglin::hurt_broadcast_tests::an_anger_broadcast_retargets_only_a_closer_attacker lib daily resources
+horizon-client-lib mobs::piglin::hurt_broadcast_tests::an_anger_broadcast_skips_recipients_that_cannot_hunt_the_hoglin lib daily resources
+horizon-client game::piglins::tests::a_second_broadcast_in_one_batch_is_rechecked_against_the_first lib daily resources
+horizon-client game::piglins::tests::a_broadcast_offer_compares_the_recipients_own_player lib daily resources

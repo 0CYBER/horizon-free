@@ -948,6 +948,7 @@ mod tests {
             alive: true,
             health: 20.0,
             invulnerable: false,
+            entity_invulnerable: false,
             creative,
             sneaking: false,
             swimming: false,

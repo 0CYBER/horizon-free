@@ -2504,6 +2504,19 @@ pub enum MobEvent {
         target: Who,
         player: Option<u32>,
     },
+    /// `PiglinAi.broadcastAngerTarget` for one recipient: `mob` is offered
+    /// `target`; for a `Who::Player` target, `player` is the connection the
+    /// alerting mob saw as it sent the event (its tick fills it in), as for
+    /// [`Self::SetTarget`]. Unlike that alert, delivery rechecks the offer
+    /// against the recipient's live `ANGRY_AT` (`setAngerTargetIfCloserThanCurrent`):
+    /// two broadcasts in one tick both pass the snapshot test against the
+    /// anger held then, and the farther second offer must not displace the
+    /// nearer first.
+    PiglinAngerTarget {
+        mob: u32,
+        target: Who,
+        player: Option<u32>,
+    },
     /// `StartHuntingHoglin`: nearby adult hunters first receive the anger
     /// target. The separate wait goes to visible adults after the broadcast.
     HuntHoglin {
@@ -3032,7 +3045,8 @@ impl MobEvent {
             | Self::IgniteIfHit(target, _)
             | Self::IronGolemHit { target, .. }
             | Self::HoglinAttackTarget { target, .. }
-            | Self::SetTarget { target, .. } => *target == Who::Player,
+            | Self::SetTarget { target, .. }
+            | Self::PiglinAngerTarget { target, .. } => *target == Who::Player,
             Self::Projectile(projectile) => matches!(
                 &projectile.kind,
                 crate::projectiles::ProjectileKind::ShulkerBullet {
@@ -3363,6 +3377,10 @@ impl Mob {
             hurt_recently: m.species() == Species::Piglin && m.extra.piglin.hurt,
             huntable: m.species() == Species::Hoglin && !m.is_baby() && !m.extra.cannot_be_hunted,
             cannot_hunt: m.extra.piglin.cannot_hunt,
+            angry_at: (matches!(m.species(), Species::Piglin | Species::PiglinBrute)
+                && m.extra.anger > 0)
+                .then_some(m.extra.piglin.angry_at)
+                .flatten(),
             follow_range: m.attrs.follow_range,
         }
     }
@@ -3770,6 +3788,11 @@ pub struct PlayerView {
     /// which `asValidTarget` refuses a target by (arismoko/horizon#1175, arismoko/horizon#916): a
     /// valid-target rule a goal tick's view asks.
     pub invulnerable: bool,
+    /// `Entity.isInvulnerable()`: the permanent flag or the temporary
+    /// window (`invulnerableTime > 0`), without the ability above. Vanilla
+    /// `Warden.canTargetEntity` asks this one; the `canBeSeenAsEnemy`
+    /// consumers ask the ability-inclusive `invulnerable`.
+    pub entity_invulnerable: bool,
     pub creative: bool,
     pub sneaking: bool,
     /// `Entity.isSwimming`.

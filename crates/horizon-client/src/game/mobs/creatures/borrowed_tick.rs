@@ -36,6 +36,11 @@ fn route_player_events(
             player,
             ..
         }
+        | MobEvent::PiglinAngerTarget {
+            target: Who::Player,
+            player,
+            ..
+        }
         | MobEvent::SetTarget {
             target: Who::Player,
             player,
@@ -1417,6 +1422,33 @@ mod hoglin_routing_tests {
             }];
             route_player_events(&mut events, 0, seen_guest, &[], &mut Vec::new(), 9000);
             assert!(matches!(events[0], MobEvent::HoglinAttackTarget {
+                player, ..
+            } if player == expected));
+        }
+    }
+
+    #[test]
+    fn piglin_anger_broadcast_keeps_source_player_connection() {
+        for (seen_guest, tag, expected) in [
+            (Some(12), None, Some(12)),
+            (None, None, None),
+            (Some(12), Some(Some(13)), Some(13)),
+            (Some(12), Some(None), None),
+        ] {
+            let event = MobEvent::PiglinAngerTarget {
+                mob: 9001,
+                target: Who::Player,
+                player: None,
+            };
+            let mut events = vec![match tag {
+                Some(conn) => MobEvent::ForPlayer {
+                    conn,
+                    event: Box::new(event),
+                },
+                None => event,
+            }];
+            route_player_events(&mut events, 0, seen_guest, &[], &mut Vec::new(), 9000);
+            assert!(matches!(events[0], MobEvent::PiglinAngerTarget {
                 player, ..
             } if player == expected));
         }

@@ -63,7 +63,7 @@ fn only_a_persistent_or_leashed_warden_keeps_its_dig_cooldown() {
 
 /// `Warden.canTargetEntity`: `!isAlliedTo(entity) && !entity.isInvulnerable()`.
 /// A warden on a player's team leaves that player and its other allies alone,
-/// and it never hunts an invulnerable mob.
+/// and it never hunts an invulnerable mob or an entity-invulnerable player.
 #[test]
 #[ignore = "daily"]
 fn the_warden_leaves_its_allies_and_invulnerable_mobs_alone() {
@@ -112,6 +112,29 @@ fn the_warden_leaves_its_allies_and_invulnerable_mobs_alone() {
             assert!(
                 !can_target(&w, warden.id, Who::Mob(3)),
                 "an invulnerable mob"
+            );
+        });
+    // `Entity.isInvulnerable()` is the permanent flag or the temporary
+    // window, not the player's invulnerable ability (`Player` does not
+    // override it): an ability-only invulnerable player stays targetable,
+    // an entity-invulnerable one is refused.
+    let ran = ran
+        && with_test_world(&[], |w, types| {
+            let warden = warden_mob(types, 1);
+            let mut w = w.clone();
+            let mut ability_only = test_player(Vec3::new(0.5, 64.0, 2.5));
+            ability_only.invulnerable = true;
+            w.player = Some(ability_only.clone());
+            assert!(
+                can_target(&w, warden.id, Who::Player),
+                "a player with only the invulnerable ability"
+            );
+            let mut entity_invulnerable = ability_only;
+            entity_invulnerable.entity_invulnerable = true;
+            w.player = Some(entity_invulnerable);
+            assert!(
+                !can_target(&w, warden.id, Who::Player),
+                "an entity-invulnerable player"
             );
         });
     assert!(ran, "vanilla data is missing");

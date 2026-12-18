@@ -1,0 +1,2 @@
+# Piglin, brute and hoglin updateActivity syncs the aggressive flag from the attack target, using prepared vanilla resources.
+horizon-client-lib mobs::piglin::brute_sound_tests::update_activity_syncs_aggressive_from_the_attack_target lib daily resources

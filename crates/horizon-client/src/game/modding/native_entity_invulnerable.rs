@@ -1227,12 +1227,27 @@ mod tests {
                 game.player_view().unwrap().invulnerable,
                 "the goal view agrees"
             );
+            assert!(
+                game.player_view().unwrap().entity_invulnerable,
+                "the permanent flag is Entity.isInvulnerable"
+            );
             // The window refuses it too, until it closes.
             assert!(game.entity_set_invulnerable(player, false));
             assert!(game.entity_set_invulnerable_time(player, 2));
             assert!(!game.native_mob_valid_target(&game.mobs[0], Target::Player));
             assert!(game.entity_set_invulnerable_time(player, 0));
             assert!(game.native_mob_valid_target(&game.mobs[0], Target::Player));
+            // The invulnerable ability alone is `canBeSeenAsEnemy`'s term,
+            // not `Entity.isInvulnerable`'s: the view splits the two, so a
+            // warden (which asks the entity one) still targets this player.
+            game.player.as_mut().unwrap().invulnerable = true;
+            let view = game.player_view().unwrap();
+            assert!(view.invulnerable, "the ability-inclusive view");
+            assert!(
+                !view.entity_invulnerable,
+                "no permanent flag and no window"
+            );
+            game.player.as_mut().unwrap().invulnerable = false;
         });
     }
 

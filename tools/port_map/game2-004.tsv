@@ -72,7 +72,7 @@ PiglinAi.maybeRetaliate	inline	crates/horizon-client/src/mobs/goals.rs::HurtByTa
 PiglinAi.getSoundForActivity	port	crates/horizon-client/src/mobs/piglin.rs::piglin_sound	angry, retreat, admiring, celebrate, jealous and plain grunts, activity by activity
 PiglinAi.isNearAvoidTarget	inline	crates/horizon-client/src/mobs/piglin.rs::piglin_sound	the avoid target within 12 blocks picks the retreat grunt
 PiglinAi.babySometimesRideBabyHoglin	port	crates/horizon-client/src/mobs/piglin.rs::baby_sometimes_ride_baby_hoglin	the idle activity copies NEAREST_VISIBLE_BABY_HOGLIN into RIDE_TARGET for 10 to 30 seconds
-PiglinAi.broadcastAngerTarget	inline	crates/horizon-client/src/mobs/goals.rs::HurtByTarget::start	gap: minor: alerts same-kind mobs nearby; no closer-target check and no hoglin rule
+PiglinAi.broadcastAngerTarget	inline	crates/horizon-client/src/mobs/goals.rs::HurtByTarget::start	gap: minor: alerts same-kind mobs nearby; no closer-target check and no hoglin rule; fixed: broadcast_anger offers the attacker to every sensed adult piglin/brute, retargeting only when it is nearer than the recipient's ANGRY_AT target, with the per-recipient hoglin canHunt/canBeHunted rule
 PiglinAi.broadcastUniversalAnger	missing		the rule reaches the mob world (`creatures.rs:788` sets `universal_anger`) and the wolf's target goal reads it (`tame.rs:81`, `NeutralMob.isAngryAt`), but nothing in `mobs/piglin.rs`: the piglin anger broadcast is `broadcast_anger` (`broadcastAngerTarget`) only, so no piglin is angered for a rule that is on
 PiglinAi.setAngerTarget	port	crates/horizon-client/src/game/mobs/piglins.rs::Game::anger_piglins	anger at a hoglin sets the hunt wait; the player paths are set_guarded_anger_target and set_universal_anger_target
 PiglinAi.setAngerTargetToNearestTargetablePlayerIfFound	missing		part of `broadcastUniversalAnger`, which the piglin AI does not run; `tame.rs:81` is the one place the rule picks a player, for the wolf
@@ -84,7 +84,7 @@ PiglinAi.retreatFromNearestTarget	port	crates/horizon-client/src/mobs/piglin.rs:
 PiglinAi.wantsToStopFleeing	port	crates/horizon-client/src/mobs/piglin.rs::wants_to_stop_fleeing	the avoid target is gone or nearby and no hoglin outnumbers the piglin
 PiglinAi.hoglinsOutnumberPiglins	port	crates/horizon-client/src/mobs/piglin.rs::hoglins_outnumber_piglins	a piglin counts itself and sees more adult hoglins than adult piglins
 PiglinAi.setAvoidTargetAndDontHuntForAWhile	port	crates/horizon-client/src/mobs/piglin.rs::set_avoid_target_and_dont_hunt	the hunt is pushed back by 30 to 120 seconds
-PiglinAi.dontKillAnyMoreHoglinsForAWhile	port	crates/horizon-client/src/mobs/piglin.rs::dont_hunt_for_a_while	set the remaining HUNTED_RECENTLY wait from the level random after anger, retreat or a hunt
+PiglinAi.dontKillAnyMoreHoglinsForAWhile	port	crates/horizon-client/src/mobs/piglin.rs::dont_hunt_for_a_while	set the remaining HUNTED_RECENTLY wait from the level random after anger, retreat or a hunt; a hoglin hit's victim and a broadcast recipient whose ANGRY_AT changes to the hoglin (`PiglinAngerTarget` delivery, `apply_piglin_anger_target`) start the wait too
 PiglinAi.getRandomNearbyPos	inline	crates/horizon-gameplay/src/piglins.rs::finish_admiring	gap: minor: a random spot within 4 blocks, not a land position
 PiglinAi.isPlayerHoldingLovedItem	port	crates/horizon-client/src/mobs/piglin.rs::holds_loved	gold in either hand of the nearest player
 PiglinAi.isNotHoldingLovedItemInOffHand	inline	crates/horizon-gameplay/src/piglins.rs::piglin_wants	the off hand holds no loved item test
