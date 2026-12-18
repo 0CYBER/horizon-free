@@ -245,6 +245,10 @@ name = "save_codec_bench"
 path = "../horizon-client/examples/save_codec_bench.rs"
 
 [[example]]
+name = "entity_save_bench"
+path = "../horizon-client/examples/entity_save_bench.rs"
+
+[[example]]
 name = "section_pack_bench"
 path = "../horizon-client/examples/section_pack_bench.rs"
 
