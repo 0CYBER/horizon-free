@@ -940,28 +940,24 @@ impl Signature {
                 horizon_shader_api::kept::switched(r, option_on(constants, r.option.as_ref()));
         }
         format!("{declaration:?}").hash(&mut hasher);
-        // Which conditional entries run is part of the declaration too: toggling a `option` option
-        // changes the chain and compute dispatches, so it must not carry the old passes over.
-        let whens = report
+        // An entry switching on or off starts a fresh store. A nonzero-to-nonzero
+        // change preserves compatible allocations and is handled by `resets`.
+        let gates = report
             .manifest
             .post
             .iter()
             .chain(&report.manifest.kept.before_world)
-            .filter_map(|s| s.option.as_deref())
+            .filter_map(|s| s.option.as_ref())
             .chain(
                 report
                     .manifest
                     .kept
                     .resources
                     .iter()
-                    .filter_map(|r| r.option.as_deref()),
+                    .filter_map(|r| r.option.as_ref()),
             );
-        for id in whens {
-            let value = constants
-                .iter()
-                .find(|(k, _)| k == id)
-                .map_or(1.0, |(_, v)| *v);
-            (id, value.to_bits()).hash(&mut hasher);
+        for id in gates {
+            (id, option_on(constants, Some(id))).hash(&mut hasher);
         }
         for s in &report.stages {
             (format!("{:?}", s.kind), &s.file, &s.source, &s.scene_source).hash(&mut hasher);

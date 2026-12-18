@@ -457,6 +457,101 @@ fn a_rebuild_carries_the_epochs_and_options_reset_what_they_name() {
     );
 }
 
+#[test]
+fn numeric_gate_changes_preserve_history_until_the_gate_switches() {
+    use horizon_shader_api::kept::{REASON_LOAD, REASON_OPTION};
+
+    let mut manifest = String::from(
+        r#"
+[[resource]]
+name = "cells"
+buffer = 16
+element = "u32"
+keep = "view"
+
+[[resource]]
+name = "trail"
+format = "rgba16float"
+size = [4, 4]
+keep = "view"
+option = "trail_gate"
+
+[[before_world]]
+file = "prep.wgsl"
+dispatch = [1, 1, 1]
+workgroup = [1, 1, 1]
+writes = ["cells"]
+option = "prep_gate"
+
+[[post]]
+file = "effect.wgsl"
+option = "post_gate"
+
+[[post]]
+file = "last.wgsl"
+"#,
+    );
+    let ids = ["prep_gate", "post_gate", "trail_gate"];
+    for id in ids {
+        use std::fmt::Write as _;
+        writeln!(
+            manifest,
+            "\n[[options]]\nid = \"{id}\"\nname = \"{id}\"\ntype = \"float\"\n\
+             min = 0.0\nmax = 4.0\ndefault = 1.0\nstep = 1.0"
+        )
+        .unwrap();
+        if id == "trail_gate" {
+            manifest.push_str("resets = \"view\"\n");
+        }
+    }
+    let pass = "fn post(input: PostInput) -> vec4<f32> { return input.color; }";
+    let files = [
+        (
+            "prep.wgsl",
+            "fn compute(input: ComputeInput) { cells[0] = 1u; }",
+        ),
+        ("effect.wgsl", pass),
+        ("last.wgsl", pass),
+    ];
+    let pack = report(&manifest, &files);
+    let signature = |pack: &Report, values| {
+        let constants = ids
+            .map(str::to_owned)
+            .into_iter()
+            .zip(values)
+            .collect::<Vec<_>>();
+        Signature::of(pack, &constants).unwrap()
+    };
+    let before = signature(&pack, [1.0; 3]);
+    let mut epochs = Epochs::new(None);
+    let next = |e: &mut Epochs| e.advance([4, 4], false, false, 0.0);
+    assert_eq!(next(&mut epochs), [1, 1, REASON_LOAD]);
+    assert!(signature(&pack, [2.0, 2.0, 1.0]).carry(&before, &mut epochs));
+    assert_eq!(next(&mut epochs), [1, 1, 0]);
+
+    // The third option requests a view reset even when its resource stays enabled.
+    assert!(signature(&pack, [2.0; 3]).carry(&before, &mut epochs));
+    assert_eq!(next(&mut epochs), [2, 1, REASON_OPTION]);
+
+    for (off, id) in ids.into_iter().enumerate() {
+        let mut values = [1.0; 3];
+        values[off] = 0.0;
+        let disabled = signature(&pack, values);
+        assert!(!disabled.carry(&before, &mut epochs), "gate {id} off");
+        assert!(!before.carry(&disabled, &mut epochs), "gate {id} on");
+    }
+
+    let resized = manifest.replace("size = [4, 4]", "size = [8, 4]");
+    let world_lifetime = manifest.replace(
+        "size = [4, 4]\nkeep = \"view\"",
+        "size = [4, 4]\nkeep = \"world\"",
+    ) + "\n[kept]\nreach = 16\n";
+    for altered in [resized, world_lifetime] {
+        let altered = report(&altered, &files);
+        assert!(!signature(&altered, [1.0; 3]).carry(&before, &mut epochs));
+    }
+}
+
 /// `begin` starts a real frame (`frame`) once, however often it is called: it swaps the
 /// versions then, records its clears of every shape validly (the view's when the view epoch
 /// moved, the world's when the world's did), and says when a new R remade textures. Run with
