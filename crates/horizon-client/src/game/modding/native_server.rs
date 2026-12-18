@@ -1179,9 +1179,10 @@ impl Game<'_> {
                 game.native_send_all(uuid, packets);
             });
         };
-        for packet in &packets {
-            host.hub.send_to(g.conn, packet);
-        }
+        // One ordered list, not packet by packet: a protected removal in it
+        // holds the whole list for the sound batch, so later packets in the
+        // list cannot overtake it on the wire.
+        host.hub.send_list_to(g.conn, packets);
         true
     }
     /// Shows `sidebar` on that player's screen, in place of the one shown

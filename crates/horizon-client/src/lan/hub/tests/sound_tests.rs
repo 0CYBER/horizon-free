@@ -397,6 +397,61 @@ fn direct_removals_split_the_sound_emitters_and_do_not_leak_into_the_next_batch(
 }
 
 #[test]
+fn an_ordered_list_with_a_protected_removal_waits_whole_for_the_sound_batch() {
+    let (hub, rx) = hub_with_a_guest();
+    let sound = crate::audio::CapturedSound {
+        event: "fixture:bound".into(),
+        position: [0.5, 64.0, 0.5],
+        volume: 1.0,
+        pitch: 1.0,
+        source: 6,
+        entity: Some(38),
+        except_entity: None,
+    };
+    let mut sounds = vec![
+        sound.clone(),
+        crate::audio::CapturedSound {
+            entity: Some(37),
+            ..sound
+        },
+    ];
+    let fresh = EntityState {
+        id: 38,
+        ..EntityState::default()
+    };
+    hub.prepare_captured_sounds(&mut sounds, std::slice::from_ref(&fresh));
+    // A bundled remove-then-replace list for the protected emitter: nothing
+    // in it may reach the client before the removal, delimiters included.
+    hub.send_list_to(
+        1,
+        vec![
+            C::BundleDelimiter(horizon_protocol::packets::Empty),
+            C::RemoveEntities(play::RemoveEntities { ids: vec![37] }),
+            C::RemoveEntities(play::RemoveEntities { ids: vec![99] }),
+            C::BundleDelimiter(horizon_protocol::packets::Empty),
+        ],
+    );
+    assert!(rx.try_recv().is_err(), "the whole list is held");
+    for sound in sounds {
+        hub.captured_sound(&sound, None);
+    }
+    assert!(matches!(next_sent_packet(&rx), C::SoundEntity(p) if p.id == 38));
+    assert!(matches!(next_sent_packet(&rx), C::SoundEntity(p) if p.id == 37));
+    hub.finish_captured_sounds();
+    assert!(matches!(next_sent_packet(&rx), C::BundleDelimiter(_)));
+    let C::RemoveEntities(packet) = next_sent_packet(&rx) else {
+        panic!("expected the protected removal first in the list")
+    };
+    assert_eq!(packet.ids, vec![37]);
+    let C::RemoveEntities(packet) = next_sent_packet(&rx) else {
+        panic!("expected the later removal after it")
+    };
+    assert_eq!(packet.ids, vec![99]);
+    assert!(matches!(next_sent_packet(&rx), C::BundleDelimiter(_)));
+    assert!(rx.try_recv().is_err(), "the held list is not sent twice");
+}
+
+#[test]
 fn captured_entity_sound_routes_by_player_dimension_range_and_exclusion() {
     let (mut hub, rx) = hub_with_a_guest();
     *hub.sound_seeds.lock().unwrap() = LegacyRandom::new(0);

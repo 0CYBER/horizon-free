@@ -10,7 +10,10 @@ use horizon_protocol::{
 #[derive(Default)]
 pub(super) struct SoundOrder {
     protected: FxHashSet<i32>,
-    removed: Vec<(u32, Vec<i32>)>,
+    /// Packets held until the sound batch finishes, in the order they were
+    /// held: single protected removals, and whole ordered lists that contain
+    /// one (see `send_list_to`).
+    held: Vec<(u32, Vec<C>)>,
 }
 
 impl Hub {
@@ -58,7 +61,7 @@ impl Hub {
         {
             let mut order = self.sound_order.lock().unwrap();
             debug_assert!(
-                order.removed.is_empty(),
+                order.held.is_empty(),
                 "finish the preceding sound batch first"
             );
             order.protected = sounds[early..]
@@ -85,7 +88,10 @@ impl Hub {
                 }
             }
             if !held.is_empty() {
-                order.removed.push((guest.conn, held));
+                order.held.push((
+                    guest.conn,
+                    vec![C::RemoveEntities(play::RemoveEntities { ids: held })],
+                ));
             }
         }
         if !now.is_empty() {
@@ -152,7 +158,10 @@ impl Hub {
             if held.is_empty() {
                 return true;
             }
-            order.removed.push((conn, held));
+            order.held.push((
+                conn,
+                vec![C::RemoveEntities(play::RemoveEntities { ids: held })],
+            ));
             if packet.ids.is_empty() {
                 return false;
             }
@@ -162,12 +171,37 @@ impl Hub {
         });
     }
 
+    /// Send an ordered list to one guest, keeping its order whole. When the
+    /// list removes a protected emitter, holding only that removal would let
+    /// the packets after it (an add of the same id, a bundle end) reach the
+    /// client first, so the whole list waits for the sound batch instead,
+    /// delimiters included. Lists with no protected removal go out at once,
+    /// packet by packet as before.
+    pub fn send_list_to(&self, conn: u32, packets: Vec<C>) {
+        {
+            let mut order = self.sound_order.lock().unwrap();
+            let removes_protected = packets.iter().any(|packet| {
+                matches!(packet, C::RemoveEntities(p)
+                    if p.ids.iter().any(|id| order.protected.contains(id)))
+            });
+            if removes_protected {
+                order.held.push((conn, packets));
+                return;
+            }
+        }
+        for packet in &packets {
+            self.send_to(conn, packet);
+        }
+    }
+
     /// Called after the rest of the captured sounds, before the level changes.
     pub fn finish_captured_sounds(&self) {
         let order = std::mem::take(&mut *self.sound_order.lock().unwrap());
-        for (conn, ids) in order.removed {
+        for (conn, packets) in order.held {
             if let Some(guest) = self.guest(conn) {
-                guest.send(&C::RemoveEntities(play::RemoveEntities { ids }));
+                for packet in &packets {
+                    guest.send(packet);
+                }
             }
         }
     }

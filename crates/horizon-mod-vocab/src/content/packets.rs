@@ -93,6 +93,33 @@ pub enum SendPacketError {
     },
 }
 
+/// Why sending a list of clientbound play packets failed.
+///
+/// The whole list is checked before anything is sent. When `bundle` is true,
+/// `BundleTooLong` is checked before per-packet validation. `Packet.index` is the
+/// first refused packet; no packet is sent when any packet is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum SendPacketsError {
+    /// There is no server connection or the player is not reachable.
+    NotConnected,
+    /// The bundled list is longer than vanilla's bundle limit.
+    BundleTooLong {
+        /// Number of packets submitted.
+        size: u64,
+        /// Maximum number of packets in a bundle.
+        limit: u64,
+    },
+    /// A packet in the list was refused; nothing was sent.
+    Packet {
+        /// Zero-based index of the first refused packet.
+        index: u64,
+        /// Why that packet was refused.
+        error: SendPacketError,
+    },
+}
+
 /// Why a client mod's `disconnect` was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

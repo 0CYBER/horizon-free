@@ -1,3 +1,4 @@
 pub use content::packets::{
-    ClientboundPlayPacket, DisconnectError, SendPacketError, ServerboundPlayPacket,
+    ClientboundPlayPacket, DisconnectError, SendPacketError, SendPacketsError,
+    ServerboundPlayPacket,
 };

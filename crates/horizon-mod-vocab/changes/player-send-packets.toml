@@ -1,0 +1,3 @@
+ids = ["call:ServerHost::player_send_packets", "type:SendPacketsError"]
+why = "Server mods can send one player a list of presentation packets in order, validated whole before anything is sent, optionally wrapped in bundle delimiters. Only allowlisted presentation packets are accepted; connection and gameplay transitions and custom payloads stay behind their existing APIs."
+migrate = "Additive. Match SendPacketsError when using player_send_packets: BundleTooLong is checked before per-packet validation, and Packet.index names the first refused packet, with none of the list sent. Bundle delimiters carry no same-frame promise."
