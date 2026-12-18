@@ -43,6 +43,38 @@ fn typed_fields_keep_defaults_duplicates_and_wrong_type_behavior() -> serde_json
 }
 
 #[test]
+fn wrong_type_containers_drain_to_permissive_defaults() -> serde_json::Result<()> {
+    let input = r#"{"states":[{"id":[2],"friction":[1,{"x":1}],"explosion_resistance":{"x":[2]},
+        "item":{"x":1},"pick_item":["seed"],"render_shape":{"x":1},
+        "skylight_down":[true],"offset":{"x":1},"map_color":{"x":2},
+        "outline_offset":[true],"sound":{"volume":[1],"pitch":{"x":1}}}]}"#;
+    let parsed: Gameplay<'_> = serde_json::from_str(input)?;
+    let entries = parsed.states.0.unwrap();
+    let e = &entries[0];
+    assert_eq!(e.id, None);
+    assert_eq!(e.friction, 0.0);
+    assert_eq!(e.explosion_resistance, 0.0);
+    assert_eq!(e.item, None);
+    assert_eq!(e.pick_item, None);
+    assert_eq!(e.render_shape, None);
+    assert!(!e.skylight_down && !e.offset);
+    assert_eq!(e.map_color, None);
+    assert_eq!(e.outline_offset, None);
+    assert_eq!((e.sound.volume, e.sound.pitch), (1.0, 1.0));
+    for input in [
+        r#"{"states":[{"friction":[1e400]}]}"#,
+        r#"{"states":[{"explosion_resistance":{"x":1e400}}]}"#,
+        r#"{"states":[{"item":[1e400]}]}"#,
+        r#"{"states":[{"pick_item":{"x":1e400}}]}"#,
+    ] {
+        let before = serde_json::from_str::<Value>(input).err().unwrap();
+        let after = serde_json::from_str::<Gameplay<'_>>(input).err().unwrap();
+        assert_eq!(before.classify(), after.classify());
+    }
+    Ok(())
+}
+
+#[test]
 fn raw_shape_capture_keeps_original_json_errors() {
     let deep = format!("{}0{}", "[".repeat(130), "]".repeat(130));
     let inputs = [
