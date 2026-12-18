@@ -377,6 +377,9 @@ impl GuestList {
         for g in self.rows.iter_mut() {
             let (spectator, horizon, negotiated_general) =
                 (g.spectator(), g.is_horizon(), g.negotiated_general_entity());
+            // The exact head yaw goes to a client in this level that negotiated it; a
+            // client viewing the level from another is not sent it.
+            let head_sync = visible(g) && g.negotiated_head_rotation_sync();
             let (chunks, sources, tracker, out, gone, moved) = if visible(g) {
                 let Some((out, gone)) = outputs.next() else {
                     continue;
@@ -406,6 +409,7 @@ impl GuestList {
                 spectator,
                 permission: g.permission,
                 horizon,
+                head_sync,
                 general_entity,
                 moved,
                 position: g.position,

@@ -57,6 +57,9 @@ impl Entities {
             /// by but nobody to send it to. Untracked and unseen entities are not encoded.
             tracked: bool,
             sees: bool,
+            /// The exact head yaw its changes carried as a byte (`RotateHead`), for a
+            /// client that negotiated the head rotation channel.
+            head: Option<f32>,
             /// Its changes' packets in the run chunks (marks in the Horizon and vanilla
             /// builders), set when the chunks are built.
             span: [(RunMark, RunMark); 2],
@@ -103,6 +106,7 @@ impl Entities {
                 synced: false,
                 tracked,
                 sees,
+                head: None,
                 span: [(RunMark::default(), RunMark::default()); 2],
             })
             .collect();
@@ -128,6 +132,11 @@ impl Entities {
                     }
                 }
                 s.added = false;
+                // The exact head yaw the byte-sized updates carry this tick.
+                m.head = packets.iter().find_map(|p| match p {
+                    play::Clientbound::RotateHead(h) if h.id == e.id => Some(e.head_yaw),
+                    _ => None,
+                });
                 // The state advanced above whatever anybody is sent; the packets are
                 // encoded only for a client that gets them (tracking, or seeing a
                 // synced entity's first changes).
@@ -172,6 +181,9 @@ impl Entities {
         let phase_two = |part: &mut [(&mut Viewer, &Vec<u8>)]| {
             for (v, flags) in part {
                 let out_start = v.out.len();
+                // The exact head yaws this client is sent, collected into one message
+                // after its other packets.
+                let mut heads: Vec<Head> = Vec::new();
                 for m in made {
                     let f = flags[m.index];
                     if f & TRACKS != 0 {
@@ -204,6 +216,14 @@ impl Entities {
                         } else {
                             v.out.extend(m.changes.to(v).iter().cloned());
                         }
+                        if v.head_sync
+                            && let Some(yaw) = m.head
+                        {
+                            heads.push(Head {
+                                id: entities[m.index].id,
+                                yaw,
+                            });
+                        }
                     } else if f & SEES != 0
                         && let Some(pairing) = &m.pairing
                     {
@@ -212,6 +232,12 @@ impl Entities {
                             v.out.extend(m.changes.to(v).iter().cloned());
                         }
                         let id = entities[m.index].id;
+                        if v.head_sync {
+                            heads.push(Head {
+                                id,
+                                yaw: entities[m.index].head_yaw,
+                            });
+                        }
                         if v.tracker
                             .seen
                             .insert(id, Arc::clone(&m.state.tracked))
@@ -223,6 +249,16 @@ impl Entities {
                                 tracked: Arc::clone(&m.state.tracked),
                             });
                         }
+                    }
+                }
+                if !heads.is_empty() {
+                    // The reader takes several messages: a batch past MAX_HEADS is split
+                    // rather than dropped, or its entities keep the quantized yaw until
+                    // each one turns again.
+                    for chunk in std::mem::take(&mut heads)
+                        .chunks(horizon_protocol::head_rotation_sync::MAX_HEADS)
+                    {
+                        v.out.extend(head_sync_body(chunk.to_vec()));
                     }
                 }
                 if runs && v.sources.is_none() {

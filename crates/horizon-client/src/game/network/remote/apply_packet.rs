@@ -44,6 +44,20 @@ impl Game<'_> {
             C::CustomPayload(p) if p.channel == horizon_protocol::attachment_sync::CHANNEL => {
                 self.remote_attachment_sync(&p.data);
             }
+            // The exact head yaw of entities, where the vanilla rotation packets carry
+            // a byte: applied as `RotateHead` applies its byte, but without the loss.
+            C::CustomPayload(p) if p.channel == horizon_protocol::head_rotation_sync::CHANNEL => {
+                match horizon_protocol::head_rotation_sync::decode(&p.data) {
+                    Ok(message) => {
+                        if let Some(r) = self.remote.as_mut() {
+                            for head in message.heads {
+                                r.head_lerps.insert(head.id, (head.yaw, 3));
+                            }
+                        }
+                    }
+                    Err(e) => log::debug!("Horizon: a bad head rotation sync: {e}"),
+                }
+            }
             // A mod-declared general entity paired by the server.
             C::CustomPayload(p) if p.channel == horizon_protocol::general_entity::CHANNEL => {
                 self.remote_general_entity(&p.data);

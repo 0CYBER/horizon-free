@@ -9,11 +9,16 @@ use super::tracking;
 use horizon_protocol::{
     buf::pack_degrees,
     entity_data::{Particle, Value, serializer},
+    head_rotation_sync::{self, Head},
     item::Stack,
-    packets::play::{
-        self, AddEntity, AttributeSnapshot, EntityPositionSync, MoveEntity, MoveEntityPos,
-        MoveEntityPosRot, MoveEntityRot, PositionPath, RotateHead, SetEntityData, SetEntityLink,
-        SetEntityMotion, SetEquipment, SetPassengers, UpdateAttributes, VecDelta,
+    packets::{
+        configuration::CustomPayload,
+        play::{
+            self, AddEntity, AttributeSnapshot, EntityPositionSync, MoveEntity, MoveEntityPos,
+            MoveEntityPosRot, MoveEntityRot, PositionPath, RotateHead, SetEntityData,
+            SetEntityLink, SetEntityMotion, SetEquipment, SetPassengers, UpdateAttributes,
+            VecDelta,
+        },
     },
 };
 use std::sync::Arc;
@@ -1251,6 +1256,9 @@ pub struct Viewer<'a> {
     pub permission: u8,
     /// Its client is Horizon's (`Guest::is_horizon`): it may receive Horizon-only data.
     pub horizon: bool,
+    /// Its connection negotiated head rotation sync (`Guest::negotiated_head_rotation_sync`):
+    /// the exact head yaw goes with the byte-sized rotation packets.
+    pub head_sync: bool,
     /// Its client negotiated both `horizon:general_entity` and
     /// `horizon:attachment_sync` (`Guest::negotiated_general_entity`): it may
     /// be paired with mod-declared general entities.
@@ -1513,6 +1521,20 @@ impl Bodies {
             _ => &self.all,
         }
     }
+}
+
+/// The exact head yaw of `heads` as one `horizon:head_rotation_sync` custom payload; None
+/// when it cannot be written (a yaw that is not finite), never for its count.
+fn head_sync_body(heads: Vec<Head>) -> Option<super::Body> {
+    let data = head_rotation_sync::encode(&head_rotation_sync::Message { heads }).ok()?;
+    Some(
+        play::Clientbound::CustomPayload(CustomPayload {
+            channel: head_rotation_sync::CHANNEL.into(),
+            data,
+        })
+        .encode()
+        .into(),
+    )
 }
 
 impl Entities {
@@ -2130,6 +2152,7 @@ impl Entities {
         viewers: &mut [Viewer],
         active: &[usize],
     ) {
+        let mut heads: Vec<Vec<Head>> = viewers.iter().map(|_| Vec::new()).collect();
         for &index in active {
             let e = entities[index];
             let s = self.states.at_mut(self.states.slot_of_index(index));
@@ -2160,9 +2183,15 @@ impl Entities {
             if self.packets.is_empty() && !self.pairs[index] {
                 continue;
             }
+            // The exact head yaw the byte-sized updates carry this tick, for a client
+            // that negotiated the channel.
+            let head = self.packets.iter().find_map(|p| match p {
+                play::Clientbound::RotateHead(h) if h.id == e.id => Some(e.head_yaw),
+                _ => None,
+            });
             let mut encoded = false;
             let mut pairing: Option<Option<Bodies>> = None;
-            for (v, flags) in viewers.iter_mut().zip(&self.flags) {
+            for (viewer_index, (v, flags)) in viewers.iter_mut().zip(&self.flags).enumerate() {
                 let f = flags[index];
                 if f & TRACKS != 0 {
                     if self.packets.is_empty() {
@@ -2173,6 +2202,11 @@ impl Entities {
                         encoded = true;
                     }
                     v.out.extend(self.bodies.to(v).iter().cloned());
+                    if v.head_sync
+                        && let Some(yaw) = head
+                    {
+                        heads[viewer_index].push(Head { id: e.id, yaw });
+                    }
                 } else if f & SEES != 0
                     && !e.bare
                     && let Some(bodies) =
@@ -2186,6 +2220,12 @@ impl Entities {
                         }
                         v.out.extend(self.bodies.to(v).iter().cloned());
                     }
+                    if v.head_sync {
+                        heads[viewer_index].push(Head {
+                            id: e.id,
+                            yaw: e.head_yaw,
+                        });
+                    }
                     if v.tracker
                         .seen
                         .insert(e.id, Arc::clone(&s.tracked))
@@ -2198,6 +2238,13 @@ impl Entities {
                         });
                     }
                 }
+            }
+        }
+        // One custom payload per client a tick, splitting only past MAX_HEADS: the
+        // same bytes as the parallel pass (`runs.rs`).
+        for (v, heads) in viewers.iter_mut().zip(heads) {
+            for chunk in heads.chunks(horizon_protocol::head_rotation_sync::MAX_HEADS) {
+                v.out.extend(head_sync_body(chunk.to_vec()));
             }
         }
     }
@@ -2358,6 +2405,7 @@ mod tests {
                         .map(|(k, (tracker, out))| Viewer {
                             entity_id: 1 + k as i32,
                             horizon: true,
+                            head_sync: false,
                             general_entity: false,
                             sources: None,
                             spectator: false,
@@ -2516,6 +2564,88 @@ mod tests {
         let mut out = Vec::new();
         s.send_changes(e, &Riding::default(), &mut out);
         out
+    }
+
+    /// The exact head yaw goes where the byte-sized `RotateHead` goes, but only to a
+    /// client that negotiated the channel.
+    #[test]
+    fn exact_head_yaw_goes_only_to_a_client_that_negotiated_it() {
+        use horizon_protocol::buf::Reader;
+        let chunks = [(0, 0)].into_iter().collect();
+        let mut all = vec![state(0.0)];
+        let mut trackers = [Tracker::default(), Tracker::default()];
+        let mut outs: [Vec<crate::lan::Body>; 2] = [Vec::new(), Vec::new()];
+        let mut level = Entities::default();
+        let mut viewers: Vec<Viewer> = trackers
+            .iter_mut()
+            .zip(outs.iter_mut())
+            .enumerate()
+            .map(|(k, (tracker, out))| Viewer {
+                entity_id: 100 + k as i32,
+                spectator: false,
+                permission: 0,
+                horizon: true,
+                head_sync: k == 0,
+                general_entity: false,
+                moved: true,
+                position: [0.0; 3],
+                view_distance: 10,
+                chunks: &chunks,
+                sources: None,
+                tracker,
+                out,
+                gone: None,
+            })
+            .collect();
+        let tick =
+            |all: &mut Vec<EntityState>, level: &mut Entities, viewers: &mut [Viewer<'_>]| {
+                let refs: Vec<&EntityState> = all.iter().collect();
+                level.tick(&refs, &Riding::default(), viewers, |_| Some(100));
+            };
+        // The first tick pairs both clients with the zombie.
+        tick(&mut all, &mut level, &mut viewers);
+        // A head turn no byte carries, sent at once rather than at its update interval.
+        all[0].head_yaw = 12.34;
+        all[0].needs_sync = true;
+        tick(&mut all, &mut level, &mut viewers);
+        drop(viewers);
+        let heads = |out: &[crate::lan::Body]| -> Vec<f32> {
+            let mut yaws = Vec::new();
+            for packet in out.iter().flat_map(crate::lan::Body::packets) {
+                let mut r = Reader::new(packet);
+                let Ok(id) = r.varint() else { continue };
+                if let Ok(play::Clientbound::CustomPayload(p)) =
+                    play::Clientbound::decode(id, r.rest())
+                    && p.channel == head_rotation_sync::CHANNEL
+                {
+                    yaws.extend(
+                        head_rotation_sync::decode(&p.data)
+                            .unwrap()
+                            .heads
+                            .iter()
+                            .map(|h| h.yaw),
+                    );
+                }
+            }
+            yaws
+        };
+        // The pairing's exact yaw, then the turn; none for the client without the channel.
+        assert_eq!(heads(&outs[0]), vec![0.0, 12.34]);
+        assert!(heads(&outs[1]).is_empty());
+        // Both got the vanilla byte-sized rotation.
+        let rotates = |out: &[crate::lan::Body]| {
+            out.iter()
+                .flat_map(crate::lan::Body::packets)
+                .any(|packet| {
+                    let mut r = Reader::new(packet);
+                    let Ok(id) = r.varint() else { return false };
+                    matches!(
+                        play::Clientbound::decode(id, r.rest()),
+                        Ok(play::Clientbound::RotateHead(_))
+                    )
+                })
+        };
+        assert!(rotates(&outs[0]) && rotates(&outs[1]));
     }
 
     #[test]
@@ -3157,6 +3287,7 @@ mod tests {
                     spectator: self.spectators[0],
                     permission: self.permissions[0],
                     horizon: true,
+                    head_sync: false,
                     general_entity: false,
                     moved: self.moved[0],
                     position: self.positions[0],
@@ -3172,6 +3303,7 @@ mod tests {
                     spectator: self.spectators[1],
                     permission: self.permissions[1],
                     horizon: true,
+                    head_sync: false,
                     general_entity: false,
                     moved: self.moved[1],
                     position: self.positions[1],
@@ -4069,6 +4201,7 @@ mod tests {
                 .map(|(k, ((tracker, out), chunks))| Viewer {
                     entity_id: 1 + k as i32,
                     horizon: true,
+                    head_sync: false,
                     general_entity: false,
                     sources: None,
                     spectator: false,
@@ -4139,6 +4272,7 @@ mod tests {
                 Viewer {
                     entity_id: 1,
                     horizon: true,
+                    head_sync: false,
                     general_entity: false,
                     sources: None,
                     spectator: false,
@@ -4154,6 +4288,7 @@ mod tests {
                 Viewer {
                     entity_id: 2,
                     horizon: true,
+                    head_sync: false,
                     general_entity: false,
                     sources: None,
                     spectator: false,
@@ -4188,6 +4323,7 @@ mod tests {
             let mut viewers = vec![Viewer {
                 entity_id: 2,
                 horizon: true,
+                head_sync: false,
                 general_entity: false,
                 sources: None,
                 spectator: false,

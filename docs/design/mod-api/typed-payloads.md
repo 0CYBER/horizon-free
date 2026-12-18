@@ -330,6 +330,11 @@ an un-negotiated one, or one in the wrong direction or protocol, is a session re
 | Refusals | Past the frame limits or unencodable: the typed `PayloadSendError` logged once per connection epoch, message not sent, player stays joined. `Backpressure` closes the connection, as a full queue did before |
 | Removed | The `brand == "horizon"` gate and the direct write to the connection |
 
+Head rotation sync is a second engine declaration under the same contract:
+`horizon:head_rotation_sync`, play, to-client, version `1`, optional. It carries the exact
+`f32` head yaw of tracked entities where the vanilla rotation packets carry a byte, and
+is sent only to a peer that offered it.
+
 Attachment sync keeps its message format. arismoko/horizon#796 stage 2 (tracked Part state) adds, on
 top of this route, scoped incarnation, schema and committed revision, authorised tracking
 snapshots, stale-update rejection, revision-gap handling and visibility-loss cleanup,

@@ -179,6 +179,7 @@ fn cells_against_every_entity_looked_at(hiding: bool) {
                     .map(|(k, (tracker, out))| Viewer {
                         entity_id: 1 + k as i32,
                         horizon: true,
+                        head_sync: false,
                         general_entity: false,
                         sources: None,
                         spectator: all[k].spectator,
@@ -251,6 +252,7 @@ fn hiding_run(
         let mut viewers = vec![Viewer {
             entity_id: 1,
             horizon: true,
+            head_sync: false,
             general_entity: false,
             sources: None,
             spectator: false,
