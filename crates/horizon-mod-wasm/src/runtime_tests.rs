@@ -377,7 +377,10 @@ fn an_oversized_guest_log_line_is_cut_before_it_is_copied() {
             Frame::default(),
             0,
             None,
-            |w| w.put(&format!("oversized-log-line {long}")),
+            |w| {
+                w.put(&3u8);
+                w.put(&format!("oversized-log-line {long}"));
+            },
             |r| r.take::<()>(),
         );
         assert_eq!(answer, Some(()));
@@ -2494,4 +2497,40 @@ fn looping_constructor_of_an_import_less_group_hits_the_load_deadline() {
             "{refusal:?}"
         );
     })
+}
+
+fn host_log_payload(level: Option<u8>, text: &str) -> Vec<u8> {
+    let mut writer = Writer::new();
+    if let Some(level) = level {
+        writer.put(&level);
+    }
+    writer.put_str(text);
+    writer.into_bytes()
+}
+
+#[test]
+fn host_log_line_keeps_the_level_it_carries_and_falls_back_for_a_bare_string() {
+    assert_eq!(
+        super::host_log_line(&host_log_payload(Some(3u8), "a levelled line"), false).unwrap(),
+        (log::Level::Info, "a levelled line".to_owned())
+    );
+    assert_eq!(
+        super::host_log_line(&host_log_payload(Some(2u8), "a warning"), false).unwrap(),
+        (log::Level::Warn, "a warning".to_owned())
+    );
+    assert_eq!(
+        super::host_log_line(&host_log_payload(None, "a legacy bare line"), false).unwrap(),
+        (log::Level::Error, "a legacy bare line".to_owned())
+    );
+}
+
+#[test]
+fn host_log_line_keeps_a_truncated_head_and_refuses_trailing_bytes() {
+    let payload = host_log_payload(Some(3u8), "a head that runs past the copy");
+    let truncated = super::host_log_line(&payload, true).unwrap();
+    assert_eq!(truncated.0, log::Level::Error);
+    assert!(truncated.1.ends_with("(truncated)"));
+    let mut trailing = host_log_payload(Some(3u8), "a line");
+    trailing.push(7);
+    assert!(super::host_log_line(&trailing, false).is_err());
 }

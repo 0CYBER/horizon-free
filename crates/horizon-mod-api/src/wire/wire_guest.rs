@@ -763,6 +763,26 @@ pub fn resource_scope() -> crate::wire::ResourceScope {
     generated::resource_scope()
 }
 
+/// Routes `log` records to the game's `HOST_LOG` import, carrying the level. On native the
+/// process logger hears guest code directly, so only wasm installs this.
+#[cfg(target_arch = "wasm32")]
+struct GuestLog;
+#[cfg(target_arch = "wasm32")]
+impl log::Log for GuestLog {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record<'_>) {
+        let mut args = Writer::new();
+        args.put(&(record.level() as u8));
+        args.put_str(&record.args().to_string());
+        let _ = transport::try_log(args.bytes());
+    }
+    fn flush(&self) {}
+}
+#[cfg(target_arch = "wasm32")]
+static GUEST_LOG: GuestLog = GuestLog;
+
 /// Runs export `id` on the input the game wrote and returns where its reply is: the pointer in
 /// the high half, the length in the low. A refused call answers `REFUSED` as the length and
 /// its reason, as a string, at the pointer.
@@ -770,12 +790,18 @@ pub fn run(id: u32) -> (*const u8, u32) {
     static HOOK: std::sync::Once = std::sync::Once::new();
     // A trap says nothing about why: the game gets the panic's text first.
     HOOK.call_once(|| {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = log::set_logger(&GUEST_LOG);
+            log::set_max_level(log::LevelFilter::Trace);
+        }
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             // A panic can originate while the pool is borrowed, outside a guest call in a
             // native harness, or in a native harness's game while it answers. Logging must not
             // borrow the pool, require a transport or re-enter the game's answer.
             let mut args = Writer::new();
+            args.put(&(log::Level::Error as u8));
             args.put_str(&info.to_string());
             if !transport::try_log(args.bytes()) {
                 previous(info);

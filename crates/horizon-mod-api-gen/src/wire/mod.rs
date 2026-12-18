@@ -720,7 +720,8 @@ pub(super) fn generate_with_index<'a>(
     let abis = prepared::describe(&surface.methods, &prepared)?;
     let (codecs, codec_sources) = codecs(root)?;
     // The transport's own payloads, by the aliases both sides use: no call's signature names
-    // them. `HOST_RELEASE` takes one `Id`; `HOST_LOG` and a refusal's reason are a `String`.
+    // them. `HOST_RELEASE` takes one `Id`; `HOST_LOG`'s text and a refusal's reason are a
+    // `String`, `HOST_LOG` leading with its level byte.
     let control = [
         "crate::wire::InitInput",
         "crate::wire::ReleaseInput",
