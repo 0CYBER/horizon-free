@@ -241,6 +241,10 @@ name = "save_batch_bench"
 path = "../horizon-client/examples/save_batch_bench.rs"
 
 [[example]]
+name = "compression_pool_bench"
+path = "../horizon-client/examples/compression_pool_bench.rs"
+
+[[example]]
 name = "save_codec_bench"
 path = "../horizon-client/examples/save_codec_bench.rs"
 
