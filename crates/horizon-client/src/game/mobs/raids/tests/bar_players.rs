@@ -105,3 +105,57 @@ fn the_raid_bar_keeps_a_viewer_until_the_next_twenty_tick_beat() {
     game.publish_boss_bars();
     assert_eq!(raid_bars(&game), 0);
 }
+
+/// `Raid.playSound` sends the horn to every `ServerBossEvent` member
+/// (`raidEvent.getPlayers()`), not only when the level's first player is in
+/// the raid: a member 100 blocks from the wave spawn still hears it, a
+/// non-member that far hears nothing, and a nearby non-member hears it by
+/// distance alone.
+#[test]
+#[ignore = "daily"]
+fn every_bar_member_hears_the_horn_from_beyond_64_blocks() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.level.player_uuid = Some([0, 0, 0, 7]);
+        let uuid = horizon_client::lan::playerdata::ints_uuid([0, 0, 0, 7]);
+        game.player = Some(
+            super::super::PlayerMotion::new(game.motion, Vec3::new(100.5, 64.0, 0.5)).unwrap(),
+        );
+        let (id, _) = game.raiding.raids.create_or_extend([0, 64, 0], 2, None, 3);
+        let heard = |g: &Game<'_>| {
+            g.audio
+                .heard
+                .get("minecraft:event.raid.horn")
+                .copied()
+                .unwrap_or(0)
+        };
+        // A member, with the first-player flag clear: membership alone sends it.
+        {
+            let raid = game.raiding.raids.get_mut(id).unwrap();
+            raid.bar.players = vec![uuid];
+            raid.bar.player = false;
+        }
+        let before = heard(game);
+        game.raid_horn(id, [0, 64, 0], 42);
+        assert_eq!(
+            heard(game),
+            before + 1,
+            "a member beyond reach hears the horn"
+        );
+        // Off the bar at the same distance: nothing.
+        game.raiding.raids.get_mut(id).unwrap().bar.players.clear();
+        game.raid_horn(id, [0, 64, 0], 42);
+        assert_eq!(
+            heard(game),
+            before + 1,
+            "a stranger beyond reach hears nothing"
+        );
+        // Within reach, membership is not needed.
+        game.player.as_mut().unwrap().position = Vec3::new(10.5, 64.0, 0.5);
+        game.raid_horn(id, [0, 64, 0], 42);
+        assert_eq!(
+            heard(game),
+            before + 2,
+            "a nearby stranger hears it by distance"
+        );
+    });
+}

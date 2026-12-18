@@ -789,17 +789,22 @@ impl Game<'_> {
     /// for everyone within 64 blocks or in the raid. One seed for every packet
     /// (`SoundSource.NEUTRAL`, volume 64, pitch 1).
     fn raid_horn(&mut self, id: i32, pos: [i32; 3], seed: i64) {
-        let in_raid = self.raiding.raids.get(id).is_some_and(|r| r.bar.player);
+        // `raidEvent.getPlayers()`: every member of the bar is sent the horn,
+        // however far they stand from the wave; everyone else by distance.
+        let members: Vec<u128> = self
+            .raiding
+            .raids
+            .get(id)
+            .map_or_else(Vec::new, |r| r.bar.players.clone());
+        let participating = |uuid: u128| members.contains(&uuid);
         let (rx, rz) = (f64::from(pos[0]) + 0.5, f64::from(pos[2]) + 0.5);
-        // The raid tracks one participant (`bar.player`): the first player in
-        // the level. Everyone else is heard by distance alone.
-        let local_first = self.player.is_some();
+        let local_uuid = horizon_client::lan::playerdata::ints_uuid(self.acting_uuid());
         if let Some(p) = self.player.as_ref()
             && let Some(at) = raid::horn_at(
                 [p.position.x, p.position.y, p.position.z],
                 rx,
                 rz,
-                in_raid && local_first,
+                participating(local_uuid),
             )
         {
             // This window only. A positioned `play` would be broadcast to
@@ -817,23 +822,21 @@ impl Game<'_> {
             return;
         };
         let dim = host.hub.config.dimension.clone();
-        let spotted: Vec<(u32, [f64; 3], bool)> = host
+        let spotted: Vec<(u32, u128, [f64; 3], bool)> = host
             .hub
             .guests
             .iter()
-            .map(|g| (g.conn, g.position, g.placed && g.dimension == dim))
+            .map(|g| (g.conn, g.uuid, g.position, g.placed && g.dimension == dim))
             .collect();
         let neutral = horizon_client::settings::SOUND_SOURCES
             .iter()
             .position(|s| *s == "neutral")
             .unwrap_or(0) as i32;
-        let mut first_guest = !local_first;
-        for (conn, position, here) in spotted {
+        for (conn, uuid, position, here) in spotted {
             if !here {
                 continue;
             }
-            let participating = std::mem::replace(&mut first_guest, false) && in_raid;
-            let Some(at) = raid::horn_at(position, rx, rz, participating) else {
+            let Some(at) = raid::horn_at(position, rx, rz, participating(uuid)) else {
                 continue;
             };
             let packet =
@@ -1021,7 +1024,10 @@ impl Game<'_> {
             let target_player = m.ai.target == Some(horizon_client::mobs::Who::Player);
             let (health, range) = (m.health, m.attrs.follow_range);
             let raids = &mut self.raiding.raids;
-            let wears_banner = m.extra.head_id() == Some(raider::BANNER);
+            // `ObtainRaidLeaderBannerGoal.cannotPickUpBanner`: the head
+            // matches the ominous banner instance (a plain white banner a
+            // raider was given does not block the pursuit).
+            let wears_banner = raider::wears_ominous_banner(m);
             let s = m.extra.raider.get_or_insert_with(Box::default);
             s.rider = has_rider;
             s.in_village = in_village;

@@ -122,12 +122,25 @@ pub fn in_raid(m: &Mob) -> bool {
 pub fn has_active_raid(m: &Mob) -> bool {
     state(m).is_some_and(|s| s.active_raid)
 }
-/// `Raider.isCaptain`: the banner on the head of a patrol leader.
-///
-/// The worn stack (`extra.equipment`'s head) carries the ominous components so a
-/// client that only got `SetEquipment` (no `PatrolLeader` NBT) still draws
-/// the patterned banner (#4567).
+/// `Raid.getOminousBannerInstance` matches the head stack: the same item,
+/// count and components (`ItemStack.matches` in the two places vanilla asks).
+pub fn wears_ominous_banner(m: &Mob) -> bool {
+    m.extra
+        .slot_stack(horizon_items::equipment::HEAD)
+        .is_some_and(|s| &*s.item == BANNER && s.matches(&ominous_banner()))
+}
+
+/// `Raider.isCaptain`: the head matches the ominous banner instance AND the
+/// mob is a patrol leader. This is the host predicate (captain loot).
 pub fn is_captain(m: &Mob) -> bool {
+    wears_ominous_banner(m) && state(m).is_some_and(|s| s.patrol_leader)
+}
+
+/// Client display approximation of `isCaptain`: a client that only got
+/// `SetEquipment` (no `PatrolLeader` state) still draws the patterned banner
+/// (#4567), and a patrol leader's plain banner still suppresses the plain
+/// head-item drawing. Rendering only; never the host predicate.
+pub fn is_captain_display(m: &Mob) -> bool {
     if m.extra.head_id() != Some(BANNER) {
         return false;
     }
@@ -400,8 +413,9 @@ pub struct ObtainBanner {
     path_to_banner: Option<super::path::Path>,
 }
 impl ObtainBanner {
-    /// `ObtainRaidLeaderBannerGoal.cannotPickUpBanner`, less the head-banner
-    /// and living-leader checks.
+    /// `ObtainRaidLeaderBannerGoal.cannotPickUpBanner`, less the head's
+    /// ominous-match and living-leader checks (the game supplies `banner_at`
+    /// only when both pass).
     fn can_pick_up_banner(m: &Mob) -> bool {
         state(m).is_some_and(|s| s.active_raid && !s.raid_over && can_be_leader(m.species()))
     }
@@ -844,7 +858,7 @@ mod tests {
                 .and_then(|s| s.data())
                 .is_some_and(|d| d.ominous_banner)
         );
-        assert!(is_captain(&m));
+        assert!(is_captain(&m) && wears_ominous_banner(&m) && is_captain_display(&m));
         let saved = crate::entity_nbt::mob_to_nbt(&m, [0; 4], None, None, |_| None);
         let chances = saved.get("drop_chances").unwrap();
         assert_eq!(
@@ -856,11 +870,34 @@ mod tests {
             Some(&horizon_core::nbt::Tag::Float(0.65_f32.to_bits())),
             "equipping the banner preserves other slots' explicit chances"
         );
-        // Client that only saw SetEquipment: no PatrolLeader, still a captain.
+        // Client that only saw SetEquipment: no PatrolLeader. The host
+        // predicate (`is_captain`, for loot) is false; the display
+        // approximation still draws the banner.
         state_mut(&mut m).patrol_leader = false;
-        assert!(is_captain(&m));
+        assert!(!is_captain(&m) && wears_ominous_banner(&m) && is_captain_display(&m));
+        // A patrol leader given a plain white banner (command/data) is no
+        // captain either: the head must match the ominous instance. The
+        // display approximation still treats the leader's banner as worn.
+        state_mut(&mut m).patrol_leader = true;
+        m.extra.set_slot_stack(
+            horizon_items::equipment::HEAD,
+            Some(crate::items::ItemStack::new(BANNER, 1)),
+        );
+        assert!(!is_captain(&m) && !wears_ominous_banner(&m) && is_captain_display(&m));
+        // Saving writes the stack as worn: the plain banner stays plain, so
+        // the leader does not become a captain across a save/reload.
+        let saved = crate::entity_nbt::mob_to_nbt(&m, [0; 4], None, None, |_| None);
+        let equipment = horizon_items::equipment::Equipment::read(saved.get("equipment").unwrap());
+        let head = equipment.get(horizon_items::equipment::HEAD).unwrap();
+        assert_eq!(&*head.item, BANNER);
+        assert!(
+            !head.matches(&ominous_banner()),
+            "the saved head is the plain banner the raider holds"
+        );
+        state_mut(&mut m).patrol_leader = false;
+        assert!(!is_captain_display(&m));
         m.extra.set_slot_stack(horizon_items::equipment::HEAD, None);
-        assert!(!is_captain(&m));
+        assert!(!is_captain(&m) && !is_captain_display(&m));
     }
     #[test]
     fn long_distance_patrol_turns_by_ninety_radians() {

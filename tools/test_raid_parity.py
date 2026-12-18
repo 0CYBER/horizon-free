@@ -5,7 +5,8 @@ Java (VanillaRaidOracle) runs vanilla's PatrolSpawner, Raids/Raid and
 Raids.CODEC on a stand-in ServerLevel built from each case: boxes of blocks and
 light, one biome, village sections (the point of interest distance tracker),
 village points of interest, unloaded and non-ticking chunks, the overworld
-clock, local difficulty inputs and at most one player. Rust (raid_fixture) runs
+clock, local difficulty inputs and up to three players (p0 triggers the omen;
+p1 and p2 join the horn cases). Rust (raid_fixture) runs
 horizon_client::patrol and horizon_client::raid on the same world. Modes:
 
 - patrol: PatrolSpawner.tick over many ticks (countdown, daylight, the one in
@@ -18,8 +19,9 @@ horizon_client::patrol and horizon_client::raid on the same world. Modes:
   stat), the countdown and its cached spawn position, wave composition by
   difficulty and bonus wave, findRandomSpawnPos, joining, leaders and riders,
   the boss bar (progress bits, title, visibility, the player), the horn with
-  its seed and position, raiders leaving (far, gone, removed, idle outside the
-  village), hurt, killed, joining and loaded raiders, victory with Hero of the
+  its seed and position per recipient (the horn cases below), raiders
+  leaving (far, gone, removed, idle outside the village), hurt, killed,
+  joining and loaded raiders, victory with Hero of the
   Village, loss when the village goes, the celebration, peaceful, the raids
   rule, unloaded and non-ticking chunks and the timeout;
 - codec: Raids.CODEC decoding generated and mutated raids.dat data (missing,
@@ -299,9 +301,39 @@ def codec_cases(rng, count):
     return out
 
 
+def horn_cases():
+    """Raid.playSound per recipient, against vanilla with several players.
+
+    The village is the section at the origin and the raid's centre is the
+    origin, so a player there is a bar member however far the wave's spawn
+    ring (about 98 blocks out when it is cached) stands from them, and a
+    player 300 blocks out is neither a member (the raid reaches 96) nor
+    within the horn's 64 blocks of any spawn on that ring. The omen event
+    moves p0 to the centre in both implementations, so ev1 moves p0 back
+    to its case position. horn0: the first player is the distant
+    non-member and p1, not the first player, is the member who hears the
+    horn. horn1: p0 and p2 are members and the middle player p1 is the
+    distant non-member, so delivery is p0 and p2 only.
+    """
+    out = []
+    for name, seed, difficulty, positions in [
+        ('horn0', 22139, 'normal', ['300.5,64,0.5', '0.5,64,0.5']),
+        ('horn1', 22140, 'hard', ['0.5,64,0.5', '-300.5,64,0.5', '90.5,64,0.5']),
+    ]:
+        w = {'mode': 'raid', 'rseed': seed, 'difficulty': difficulty, 'biome': 'minecraft:plains',
+             'k0': f'{box(-400, -64, -400, 400, 63, 400)}/minecraft:grass_block',
+             'vil': '0,4,0', 'poi': '0,64,0', 'ticks': 400}
+        for i, pos in enumerate(positions):
+            w[f'p{i}'] = pos
+        w['ev0'] = '0:omen:0:0,64,0'
+        w['ev1'] = f'1:pmove:0:{positions[0]}'
+        out.append(tokens(name, w))
+    return out
+
+
 def corpus(seed=26_3):
     rng = random.Random(seed)
-    return patrol_cases(rng, 1000) + raid_cases(rng, 400) + codec_cases(rng, 500)
+    return patrol_cases(rng, 1000) + raid_cases(rng, 400) + codec_cases(rng, 500) + horn_cases()
 
 
 def main():

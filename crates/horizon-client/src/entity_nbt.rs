@@ -1802,14 +1802,9 @@ pub fn mob_to_nbt(
         for slot in horizon_items::equipment::MAINHAND..=head {
             equipment[slot] = crate::mobs::finalize::item_stack(m, slot);
         }
-        // The captain's ominous banner keeps its patterns.
-        if equipment[head].as_ref().is_some_and(|banner| {
-            &*banner.item == crate::mobs::raider::BANNER
-                && banner.extra.is_none()
-                && crate::mobs::raider::is_raider(m.species())
-        }) {
-            equipment[head] = Some(crate::mobs::raider::ominous_banner());
-        }
+        // The head stack is saved as worn: a plain white banner a raider
+        // holds stays plain (a patrol leader wearing one is no captain, and
+        // saving must not make it one on reload).
         equipment.store(map);
         put_live_attributes(map, &m.extra.live);
     }

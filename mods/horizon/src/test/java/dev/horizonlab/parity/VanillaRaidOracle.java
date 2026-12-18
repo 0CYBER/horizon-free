@@ -58,7 +58,7 @@ import net.minecraft.world.phys.Vec3;
  * Original oracle: pillager patrols and raids as vanilla runs them, on a
  * stand-in ServerLevel built from boxes of blocks and light, one biome,
  * village sections (the POI distance tracker's answer), unloaded and
- * non-ticking chunks, and at most one player. Three modes:
+ * non-ticking chunks, and up to three players (p0, p1, p2). Three modes:
  *
  * - patrol: PatrolSpawner.tick for some ticks with the level random seeded;
  *   finalizeSpawn reads a fixed "neutral" random (nextInt 0, nextFloat 0.75)
@@ -253,9 +253,10 @@ public final class VanillaRaidOracle {
     static final class Conn extends ServerGamePacketListenerImpl {
         Conn() { super(null, null, null, null); }
         List<String> log;
+        int idx;
         @Override public void send(Packet<?> packet) {
             if (packet instanceof ClientboundSoundPacket p)
-                log.add("horn " + p.getSeed() + " " + bits(p.getX()) + " " + bits(p.getY()) + " " + bits(p.getZ()));
+                log.add("horn " + idx + " " + p.getSeed() + " " + bits(p.getX()) + " " + bits(p.getY()) + " " + bits(p.getZ()));
         }
     }
 
@@ -509,22 +510,24 @@ public final class VanillaRaidOracle {
                     Raids raids = new Raids();
                     put(level, ServerLevel.class, "raids", raids);
                     OraclePlayer player = null;
-                    Conn conn = (Conn) alloc(Conn.class);
-                    conn.log = log;
-                    if (c.containsKey("p0")) {
-                        String[] p = c.get("p0").split("/");
+                    for (int pi = 0; c.containsKey("p" + pi); pi++) {
+                        String[] p = c.get("p" + pi).split("/");
                         String[] v = p[0].split(",");
-                        player = (OraclePlayer) alloc(OraclePlayer.class);
-                        player.mode = GameType.byName(p.length > 1 ? p[1] : "survival");
-                        player.alive = true;
-                        player.log = log;
-                        player.adv = (PlayerAdvancements) alloc(Adv.class);
-                        player.connection = conn;
-                        entityId.setInt(player, 100000);
-                        uuidField.set(player, new UUID(0x1234L, 0x5678L));
-                        put(player, Entity.class, "level", level);
-                        setPosition(player, Double.parseDouble(v[0]), Double.parseDouble(v[1]), Double.parseDouble(v[2]));
-                        level.playerList.add(player);
+                        OraclePlayer pl = (OraclePlayer) alloc(OraclePlayer.class);
+                        pl.mode = GameType.byName(p.length > 1 ? p[1] : "survival");
+                        pl.alive = true;
+                        pl.log = log;
+                        pl.adv = (PlayerAdvancements) alloc(Adv.class);
+                        Conn conn = (Conn) alloc(Conn.class);
+                        conn.log = log;
+                        conn.idx = pi;
+                        pl.connection = conn;
+                        entityId.setInt(pl, 100000 + pi);
+                        uuidField.set(pl, new UUID(0x1234L, 0x5678L + pi));
+                        put(pl, Entity.class, "level", level);
+                        setPosition(pl, Double.parseDouble(v[0]), Double.parseDouble(v[1]), Double.parseDouble(v[2]));
+                        level.playerList.add(pl);
+                        if (pi == 0) player = pl;
                     }
                     int ticks = Integer.parseInt(c.getOrDefault("ticks", "1"));
                     if (mode.equals("patrol")) {
@@ -606,11 +609,17 @@ public final class VanillaRaidOracle {
                                     if (r != null) r.stop();
                                 }
                                 case "pmove" -> {
-                                    String[] v = a[1].split(",");
-                                    setPosition(player, Double.parseDouble(v[0]), Double.parseDouble(v[1]), Double.parseDouble(v[2]));
+                                    // pmove:<pos> (p0) or pmove:<player>:<pos>.
+                                    int pi = a.length > 2 ? Integer.parseInt(a[1]) : 0;
+                                    String[] v = (a.length > 2 ? a[2] : a[1]).split(",");
+                                    if (pi < level.playerList.size())
+                                        setPosition(level.playerList.get(pi), Double.parseDouble(v[0]), Double.parseDouble(v[1]), Double.parseDouble(v[2]));
                                 }
-                                case "pdead" -> player.alive = false;
-                                case "palive" -> player.alive = true;
+                                case "pdead", "palive" -> {
+                                    int pi = a.length > 1 ? Integer.parseInt(a[1]) : 0;
+                                    if (pi < level.playerList.size())
+                                        ((OraclePlayer) level.playerList.get(pi)).alive = a[0].equals("palive");
+                                }
                                 case "diff" -> level.difficulty = Difficulty.byName(a[1]);
                                 case "rules" -> level.rules.set(GameRules.RAIDS, a[1].equals("1"), null);
                                 case "unload" -> level.unloaded.add(chunk(a[1]));

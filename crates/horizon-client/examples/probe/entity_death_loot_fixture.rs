@@ -196,9 +196,11 @@ pub fn main() -> horizon_client::Result<()> {
                 raider::state_mut(&mut m).patrol_leader = true;
             }
             if get("captain", "0") == "1" {
-                m.extra.set_slot_id(
+                // The oracle equips `Raid.getOminousBannerInstance`: the head
+                // stack, not a plain banner id, is what `is_captain` reads.
+                m.extra.set_slot_stack(
                     horizon_items::equipment::HEAD,
-                    Some(Arc::from(raider::BANNER)),
+                    Some(raider::ominous_banner()),
                 );
             }
             let mut chances = [drops::DEFAULT_DROP_CHANCE; 8];

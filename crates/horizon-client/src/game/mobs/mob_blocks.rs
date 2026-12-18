@@ -209,7 +209,7 @@ impl Game<'_> {
         out: &mut Vec<Vertex>,
     ) {
         use horizon_client::mobs::anim::Poses;
-        if !horizon_client::mobs::raider::is_captain(mob) {
+        if !horizon_client::mobs::raider::is_captain_display(mob) {
             return;
         }
         // The entity drawn now, as a mod's `render_worn_equipment` and hidden stock layers let its
@@ -699,7 +699,7 @@ impl Game<'_> {
     ) {
         // The layer also draws on an invisible mob. A captain's banner is drawn by
         // `captain_banner_geometry`.
-        if horizon_client::mobs::raider::is_captain(mob) {
+        if horizon_client::mobs::raider::is_captain_display(mob) {
             return;
         }
         // The entity drawn now, as a mod's `render_worn_equipment` and hidden stock layers let its
