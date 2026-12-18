@@ -16,7 +16,7 @@ pub mod ingredient_components;
 use crate::items::{ItemInfo, ItemStack};
 use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_core::nbt::{JavaString, Tag};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -2445,15 +2445,29 @@ fn decode_component_patch(
             _ => Vec::new(),
         },
         container: match seen.container {
-            Some(Tag::List(list)) => list
-                .iter()
-                .filter_map(|e| {
-                    Some((
-                        e.get("slot").and_then(int)?.clamp(0, 255) as u8,
-                        template(e.get("item")?)?,
-                    ))
-                })
-                .collect(),
+            // `ItemContainerContents` is an indexed list: a repeated slot
+            // overwrites the earlier entry, and `asSlots` writes the result in
+            // slot order.
+            Some(Tag::List(list)) => {
+                let mut slots = BTreeMap::new();
+                for entry in list {
+                    let Some(slot) = entry.get("slot").and_then(int) else {
+                        continue;
+                    };
+                    let Some(item) = entry.get("item").and_then(&template) else {
+                        continue;
+                    };
+                    let slot = slot.clamp(0, 255) as u8;
+                    if item.is_empty() {
+                        // `container` holds non-empty slots only; an air
+                        // template clears the slot instead of being saved.
+                        slots.remove(&slot);
+                        continue;
+                    }
+                    slots.insert(slot, item);
+                }
+                slots.into_iter().collect()
+            }
             _ => Vec::new(),
         },
         ominous_banner: seen
@@ -2493,8 +2507,27 @@ fn decode_component_patch(
                 && key != "minecraft:damage"
                 && !data.sets_component(&key)
             {
-                data.other
-                    .push((key.clone(), canonical_other_component(&key, v)));
+                // An empty typed container keeps the raw list in `other` so
+                // an unrepresented or malformed patch round-trips. Drop the
+                // entries the decoder did represent, including air entries
+                // that cleared a slot, so the encoder cannot write them back.
+                let value = if key == "minecraft:container" {
+                    match v {
+                        Tag::List(list) => Tag::List(
+                            list.iter()
+                                .filter(|entry| {
+                                    entry.get("slot").and_then(int).is_none()
+                                        || entry.get("item").and_then(&template).is_none()
+                                })
+                                .cloned()
+                                .collect(),
+                        ),
+                        _ => canonical_other_component(&key, v),
+                    }
+                } else {
+                    canonical_other_component(&key, v)
+                };
+                data.other.push((key.clone(), value));
             }
             let ominous_part = data.ominous_banner
                 && (matches!(key.as_str(), "minecraft:item_name" | "minecraft:rarity")
@@ -3122,6 +3155,89 @@ mod tests {
             Tag::Compound(patch(
                 r#"{"minecraft:max_stack_size":1,"minecraft:custom_data":{max_stack_size:100}}"#
             )),
+        );
+    }
+
+    #[test]
+    fn container_slots_keep_the_last_entry_for_a_slot_in_slot_order() {
+        // `ItemContainerContents.fromSlots` treats the entries as an indexed
+        // list: a repeated slot replaces the earlier item, and `asSlots`
+        // writes the non-empty slots in slot order.
+        let stack = parse_stack(
+            r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:2,item:{id:"minecraft:dirt",count:2}},
+                {slot:0,item:{id:"minecraft:stone",count:1}},
+                {slot:0,item:{id:"minecraft:stone",count:3}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the chest stack");
+        let decoded: Vec<_> = stack
+            .data()
+            .unwrap()
+            .container
+            .iter()
+            .map(|(slot, item)| (*slot, item.count))
+            .collect();
+        assert_eq!(decoded, vec![(0, 3), (2, 2)]);
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(
+                r#"{"minecraft:container":[
+                    {slot:0,item:{id:"minecraft:stone",count:3}},
+                    {slot:2,item:{id:"minecraft:dirt",count:2}}
+                ]}"#
+            ))),
+        );
+    }
+
+    #[test]
+    fn container_air_entries_are_empty_slots() {
+        let stack = parse_stack(
+            r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:0,item:{id:"minecraft:stone",count:1}},
+                {slot:0,item:{id:"minecraft:air"}},
+                {slot:1,item:{id:"minecraft:air"}},
+                {slot:2,item:{id:"minecraft:dirt",count:2}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the chest stack");
+        assert_eq!(
+            stack
+                .data()
+                .unwrap()
+                .container
+                .iter()
+                .map(|(slot, item)| (*slot, item.count))
+                .collect::<Vec<_>>(),
+            vec![(2, 2)],
+        );
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(
+                r#"{"minecraft:container":[{slot:2,item:{id:"minecraft:dirt",count:2}}]}"#
+            ))),
+        );
+    }
+
+    #[test]
+    fn container_air_entries_that_empty_the_component_encode_an_empty_list() {
+        let stack = parse_stack(
+            r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:0,item:{id:"minecraft:stone",count:1}},
+                {slot:0,item:{id:"minecraft:air"}},
+                {slot:1,item:{id:"minecraft:air"}},
+                {slot:2,item:{id:"minecraft:dirt",count:2}},
+                {slot:2,item:{id:"minecraft:air"}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the chest stack");
+        assert!(stack.data().unwrap().container.is_empty());
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(r#"{"minecraft:container":[]}"#))),
         );
     }
 
