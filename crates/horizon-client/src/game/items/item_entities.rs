@@ -1249,9 +1249,29 @@ impl Game<'_> {
             all,
             spectator,
         ) else {
+            // `ServerPlayer.drop` ends `resetAttackStrengthTicker` whether
+            // or not the selected slot held anything to throw.
+            if !spectator {
+                self.reset_attack_strength();
+            }
             return false;
         };
+        // Dropping the whole stack the hand is using empties the use's
+        // slot: `split` shrinks the aliased stack to nothing, so vanilla's
+        // `ServerPlayer.drop` sees `useItem.isEmpty()` and stops the use
+        // itself, on that stack, before the entity spawns.
+        let stop_stack = self
+            .using
+            .is_some_and(|(slot, _)| {
+                slot == self.selected && self.inventory[self.selected].is_none()
+            })
+            .then(|| self.use_start.item.clone().unwrap_or_else(|| thrown.clone()));
+        if let Some(stack) = &stop_stack {
+            self.stop_using_item(stack);
+        }
         self.player_drop(thrown);
+        // `ServerPlayer.drop` ends `resetAttackStrengthTicker`.
+        self.reset_attack_strength();
         false
     }
 

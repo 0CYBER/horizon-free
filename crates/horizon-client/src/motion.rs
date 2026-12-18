@@ -1828,6 +1828,13 @@ impl MotionWorld<'_, '_, '_> {
         if self.player.no_jump_delay > 0 {
             self.player.no_jump_delay -= 1;
         }
+        // LivingEntity.aiStep: Slow Falling and Levitation reset the fall
+        // distance every tick, before travel, so landing under either does
+        // not hurt -- outside the move's fall check too, which an
+        // unloaded-chunk edge skips whole.
+        if self.player.status.slow_falling || self.player.status.levitation.is_some() {
+            self.player.fall_distance = 0.0;
+        }
         self.player.drop_tiny_velocity();
         let mut input = match input {
             TickInput::Living(v) => Vec3::new(
@@ -3252,6 +3259,22 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
     fn on_ground(&mut self) -> Result<bool> {
         Ok(self.player.ground.on_ground)
     }
+    /// `Entity.touchingUnloadedChunk`: the player's box inflated by one
+    /// block reaches a chunk with no resident column here.
+    fn touching_unloaded_chunk(&mut self) -> Result<bool> {
+        let half = f64::from(self.player.dimensions.width) / 2.0 + 1.0;
+        let at = self.player.position;
+        let section = |v: f64| (v as i32) >> 4;
+        let (x0, x1) = (
+            section((at.x - half).floor()),
+            section((at.x + half).ceil()),
+        );
+        let (z0, z1) = (
+            section((at.z - half).floor()),
+            section((at.z + half).ceil()),
+        );
+        Ok(!(x0..=x1).all(|x| (z0..=z1).all(|z| self.scene.chunks.contains_key(&(x, z)))))
+    }
     fn check_fall_damage(
         &mut self,
         dy: f64,
@@ -3259,12 +3282,9 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
         state: BlockStateId,
         position: BlockPos,
     ) -> Result<()> {
-        // LivingEntity.aiStep: Slow Falling and Levitation reset the fall
-        // distance every tick, so landing under either does not hurt.
-        if self.player.status.slow_falling || self.player.status.levitation.is_some() {
-            self.player.fall_distance = 0.0;
-        }
         // LivingEntity.checkFallDamage: a landing runs onChangedBlock.
+        // (Slow Falling and Levitation reset the fall distance in aiStep,
+        // before travel: `dry_tick`.)
         if grounded && self.player.fall_distance > 0.0 {
             self.player.location_effects.landed = true;
         }

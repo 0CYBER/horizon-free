@@ -105,7 +105,13 @@ fn a_part_keeps_the_stack_in_the_slot() {
                     )
                 })
                 .unwrap();
+            game.as_guest(12, |g| g.attack_ticks = 100).unwrap();
             game.guest_drop_held(gi, 12, true);
+            assert_eq!(
+                game.as_guest(12, |g| g.attack_ticks).unwrap(),
+                100,
+                "a refused drop never reaches ServerPlayer.drop's ticker reset"
+            );
             assert_eq!(held(game), (Some(5), (state + 1) & 0x7FFF));
             assert_eq!(game.dropped.len(), items);
             assert_eq!(
@@ -126,7 +132,13 @@ fn a_part_keeps_the_stack_in_the_slot() {
 
             // Allowed: one item is thrown and `item_toss` hears it.
             probe.0.lock().unwrap().refuse = false;
+            game.as_guest(12, |g| g.attack_ticks = 100).unwrap();
             game.guest_drop_held(gi, 12, false);
+            assert_eq!(
+                game.as_guest(12, |g| g.attack_ticks).unwrap(),
+                0,
+                "ServerPlayer.drop resets the guest's attack ticker"
+            );
             assert_eq!(held(game).0, Some(4));
             assert_eq!(game.dropped.len(), items + 1);
             {

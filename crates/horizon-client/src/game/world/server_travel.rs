@@ -1916,7 +1916,7 @@ impl Game<'_> {
                     }
                     Ok(at) => (at, yaw),
                     Err(chunk) => {
-                        self.spawn_wait.push(chunk);
+                        self.spawn_wait.push((trip.dim, chunk));
                         self.server_trips.insert(k, trip);
                         k += 1;
                         continue;

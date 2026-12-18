@@ -3216,7 +3216,12 @@ impl Game<'_> {
         // exit searches and landings can claim and load the sections they wait on.
         let mut anchors = self.level_anchors();
         anchors.extend(self.portal_ticket_areas());
-        anchors.extend(self.spawn_wait.iter().map(|&c| (c, 1)));
+        anchors.extend(
+            self.spawn_wait
+                .iter()
+                .filter(|&&(dim, _)| dim == self.dim)
+                .map(|&(_, chunk)| (chunk, 1)),
+        );
         anchors.extend(self.server_trip_anchors());
         for &((x, z), r) in &anchors {
             seen = seen.wrapping_add(mix(x, z).rotate_left(23) ^ u64::from(r as u32));

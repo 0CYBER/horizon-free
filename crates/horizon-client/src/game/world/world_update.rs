@@ -307,7 +307,18 @@ impl Game<'_> {
             self.streaming.mesh = self.renderer.is_some();
         }
         let areas = self.streaming.extra.len();
-        let waiting = std::mem::take(&mut self.spawn_wait);
+        // Only this level's waiting chunks load here; another level's stay
+        // queued for their own update, instead of being drained (and lost
+        // to their search) by this level's streamer.
+        let mut waiting = Vec::new();
+        self.spawn_wait.retain(|(dim, chunk)| {
+            if *dim == self.dim {
+                waiting.push(*chunk);
+                false
+            } else {
+                true
+            }
+        });
         self.streaming
             .extra
             .extend(waiting.into_iter().map(|chunk| (chunk, 0)));

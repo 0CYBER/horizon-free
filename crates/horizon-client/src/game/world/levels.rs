@@ -803,7 +803,10 @@ impl Levels {
 
     /// A parked level's world border, mutable. Cancels a queued close like
     /// `parked_mut` does.
-    pub(super) fn parked_border_mut(&mut self, dim: Dim) -> Option<&mut horizon_client::worldborder::WorldBorder> {
+    pub(super) fn parked_border_mut(
+        &mut self,
+        dim: Dim,
+    ) -> Option<&mut horizon_client::worldborder::WorldBorder> {
         let level = self.parked.get_mut(&dim)?;
         level.not_closing();
         Some(&mut level.border)
@@ -2014,6 +2017,8 @@ impl Game<'_> {
             || self.viewed_level(dim) == Some(true)
             // A reset's spawn search runs in the Overworld's turn, whoever else is playing.
             || (self.world_spawn_pending && dim == Dim::Overworld)
+            // A new player's waiting spawn search runs there too, until it places them.
+            || (!self.pending_spawns.is_empty() && dim == Dim::Overworld)
     }
 
     /// `ServerLevel.tick`'s `getWorldBorder().tick()` for the parked levels this server tick

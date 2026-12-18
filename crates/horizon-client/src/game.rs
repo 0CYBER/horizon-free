@@ -1542,9 +1542,25 @@ struct Game<'a> {
     spawn_spiral: horizon_client::world_spawn::ChunkSpiral,
     /// A new player's spawn search, while its candidates' chunks load.
     player_spawn: Option<horizon_client::world_spawn::PlayerSpawnFinder>,
-    /// Chunks a respawn search waits for this tick, kept loading beside the
-    /// player's own (taken by `update_world`).
-    spawn_wait: Vec<(i32, i32)>,
+    /// Joins waiting on a new player's spawn search
+    /// (`ServerPlayer.adjustSpawnLocation`): connection, the finder held
+    /// between tries, the entity snapshot for their placement, the world
+    /// spawn feet the search started from, the renamed-join note, the feet
+    /// once the search has chosen them (while the spawn area loads), and
+    /// whether the feet are a returning player's saved place.
+    pending_spawns: Vec<(
+        u32,
+        Option<horizon_client::world_spawn::PlayerSpawnFinder>,
+        Vec<horizon_client::lan::entity::EntityState>,
+        [f64; 3],
+        Option<String>,
+        Option<[f64; 3]>,
+        bool,
+    )>,
+    /// Chunks a spawn search waits for, by the level that must load them,
+    /// kept loading beside that level's own (taken by its `update_world`;
+    /// another level's update leaves them for their own).
+    spawn_wait: Vec<(Dim, (i32, i32))>,
     mobs: horizon_client::join_seq::JoinList<Mob>,
     /// The state each armor stand's network entry was last built as, for the stands nobody has
     /// touched since (`ArmorStand::sync_dirty`).
@@ -11783,6 +11799,7 @@ impl<'a> Game<'a> {
             world_spawn_pending: false,
             spawn_spiral: Default::default(),
             player_spawn: None,
+            pending_spawns: Vec::new(),
             spawn_wait: Vec::new(),
             mobs: Default::default(),
             stand_states: Default::default(),

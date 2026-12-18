@@ -38,6 +38,9 @@ pub(in crate::game) struct GuestPlay {
     /// The guest's `Player.getCooldowns()` (`Game::cooldowns` for its turn).
     pub(super) cooldowns: horizon_client::cooldowns::Cooldowns,
     attack_ticks: i32,
+    /// The guest's own attack-strength charge (`Game::hand_strength` for its
+    /// turn), so a guest's reset never clears the host's indicator.
+    hand_strength: horizon_client::attack_strength::AttackStrength,
     /// The main hand's item at the guest's last tick (`Game::attack_item`).
     attack_item: Option<std::sync::Arc<str>>,
     /// Whether that last-tick stack was broken at the tick: between turns the
@@ -200,6 +203,7 @@ pub(super) struct GuestSwap {
     /// The guest's `takeXpDelay` (`Game::xp_delay` for its turn).
     xp_delay: u32,
     attack_ticks: i32,
+    hand_strength: horizon_client::attack_strength::AttackStrength,
     attack_item: Option<std::sync::Arc<str>>,
     attack_item_broken: bool,
     swing: horizon_client::first_person::SwingState,

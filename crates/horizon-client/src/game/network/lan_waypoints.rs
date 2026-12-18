@@ -1,6 +1,8 @@
 //! The locator bar of the players on a served world (lan/waypoints.rs): what
-//! each player looks like to their level's waypoint manager this tick.
-use super::Game;
+//! each player looks like to their level's waypoint manager this tick, and
+//! the mobs of the level in play (`ServerLevel` tracks every
+//! `WaypointTransmitter` with a transmit range, not only players).
+use super::{Game, commands::Target};
 use horizon_client::{
     items::ItemStack,
     lan::waypoints::{self, HIDING_HEADS, PLAYER_RANGE},
@@ -97,6 +99,84 @@ impl Game<'_> {
                         )
                     }),
                     icon: g.waypoint_icon.clone(),
+                },
+            ));
+        }
+        // The level in play's mobs: a transmitter with no connection of its
+        // own (it receives nothing) while its transmit range is over 0, as
+        // `ServerLevel.EntityCallbacks` tracks it and an attribute write
+        // (`/attribute`, a mod) untracks it again. Only this level's mobs
+        // are in play here; other levels' are not loaded.
+        let level = self.dim.id();
+        for m in self.mobs.iter().filter(|m| !m.removed) {
+            // The common case first: no map built and a type default of 0
+            // cannot transmit, whatever wrote attributes would have built one.
+            let default = m
+                .kind
+                .attributes
+                .get("minecraft:waypoint_transmit_range")
+                .copied()
+                .unwrap_or(0.0);
+            if default <= 0.0
+                && m.extra.armor_attributes.is_none()
+                && m.extra.live.built().is_none()
+                && !m.extra
+                    .live
+                    .unbuilt_names("minecraft:waypoint_transmit_range")
+            {
+                continue;
+            }
+            if m.is_invisible()
+                || m.extra
+                    .effects
+                    .iter()
+                    .any(|e| e.id == "minecraft:invisibility")
+            {
+                continue;
+            }
+            let transmit =
+                horizon_client::mobs::armor::waypoint_transmit_range(m, &self.motion.attributes);
+            if transmit <= 0.0 {
+                continue;
+            }
+            let Some(uuid4) = self.persist.uuid_of(m.id) else {
+                continue;
+            };
+            let uuid = uuid4
+                .iter()
+                .fold(0u128, |acc, &i| acc << 32 | u128::from(i as u32));
+            players.push((
+                level,
+                waypoints::Player {
+                    uuid,
+                    conn: None,
+                    position: [m.position.x, m.position.y, m.position.z],
+                    spectator: false,
+                    transmit_range: transmit,
+                    receive_range: 0.0,
+                    ranges_known: true,
+                    first_tick: m.first_tick,
+                    view_distance: 0,
+                    team: self
+                        .score
+                        .board
+                        .players_team(&horizon_client::save::uuid_text(uuid4))
+                        .map(|team| {
+                            (
+                                team.name.clone(),
+                                team.color.as_deref().and_then(waypoints::team_rgb),
+                            )
+                        }),
+                    // `/waypoint modify` and a mod's writes, kept by mob id.
+                    icon: if self.cmds.waypoint_icons.is_empty() {
+                        waypoints::Icon::default()
+                    } else {
+                        self.cmds
+                            .waypoint_icons
+                            .get(&Target::Mob(m.id))
+                            .cloned()
+                            .unwrap_or_default()
+                    },
                 },
             ));
         }

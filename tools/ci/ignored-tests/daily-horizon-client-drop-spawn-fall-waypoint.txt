@@ -1,0 +1,10 @@
+# Attack-strength reset and use finish on drop, waiting server spawn searches,
+# fall checks at the edge of loaded chunks, and mob waypoint transmitters.
+horizon-client game::initial_spawn::server_spawn_tests::a_new_guest_waits_for_its_spawn_chunk lib daily resources
+horizon-client game::initial_spawn::server_spawn_tests::a_pending_spawn_survives_a_dimension_swap lib daily resources
+horizon-client game::initial_spawn::server_spawn_tests::a_returning_guest_waits_for_its_spawn_area lib daily resources
+horizon-client game::item_entities::thrown_items_tests::a_drop_resets_the_attack_strength lib daily resources
+horizon-client game::lan::tests::a_deferred_join_announces_its_login_once_when_placed lib daily resources
+horizon-client game::lan_actions::tick::fall_sound_tests::a_fall_touching_an_unloaded_chunk_is_not_checked lib daily resources
+horizon-client game::native_living_writes::tests::a_mobs_waypoint_reaches_the_guests_around_it lib daily resources
+horizon-client game::use_same_item_tests::dropping_the_apple_being_eaten_finishes_with_a_vibration lib daily resources

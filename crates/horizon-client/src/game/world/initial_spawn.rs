@@ -449,31 +449,38 @@ impl Game<'_> {
     /// ServerPlayer.adjustSpawnLocation for a server's new player: where
     /// PlayerSpawnFinder.findSpawn puts their feet around the world spawn
     /// (`spawn`, the feet there), so that players new to a world don't all
-    /// stand in one spot. Vanilla waits for each candidate's chunk; a server
-    /// tick can't, so a candidate in a chunk not loaded yet is passed over,
-    /// and `spawn` stays when the search never reaches a loaded column.
-    pub(super) fn server_player_spawn(&mut self, spawn: [f64; 3]) -> [f64; 3] {
-        let suggestion = spawn.map(|v| v.floor() as i32);
-        let mut finder = self.spawn_finder(suggestion);
-        while let Some(candidate) = finder.next_candidate() {
-            let (x, z) = match candidate {
-                SpawnCandidate::Column(x, z) => (x, z),
-                SpawnCandidate::Suggestion => (suggestion[0], suggestion[2]),
-            };
-            if !self.streaming.is_lit(x >> 4, z >> 4) {
-                continue;
-            }
-            let feet = match candidate {
-                SpawnCandidate::Column(x, z) => level_respawn_pos(&self.spawn_columns(), x, z)
-                    .filter(|&pos| self.player_fits(pos))
-                    .map(bottom_center),
-                SpawnCandidate::Suggestion => Some(self.fixup_spawn_height(suggestion)),
-            };
-            if let Some(feet) = feet {
-                return [feet.x, feet.y, feet.z];
+    /// stand in one spot. As in vanilla, each candidate's chunk is waited
+    /// for rather than passed over: `Err` is the chunk to load (kept in
+    /// `state`'s finder, retried by the caller), `Ok` the feet.
+    pub(super) fn server_player_spawn(
+        &mut self,
+        spawn: [f64; 3],
+        state: &mut Option<PlayerSpawnFinder>,
+    ) -> std::result::Result<[f64; 3], (i32, i32)> {
+        let suggestion = state.as_ref().map_or_else(
+            || spawn.map(|v| v.floor() as i32),
+            |finder| finder.suggestion,
+        );
+        self.search_spawn(suggestion, state)
+            .map(|feet| [feet.x, feet.y, feet.z])
+    }
+    /// The chunks of the 7x7 around `feet`'s chunk that are not there yet
+    /// (neither resident nor lit): `PrepareSpawnTask.Preparing` loads that
+    /// area (`addTicketAndLoadWithRadius(PLAYER_SPAWN, spawnChunk, 3)`) and
+    /// `Ready.spawn` waits for its entities before placing the player, so
+    /// quarters of it still loading hold the placement back.
+    pub(super) fn spawn_area_missing(&self, feet: [f64; 3]) -> Vec<(i32, i32)> {
+        let (cx, cz) = ((feet[0].floor() as i32) >> 4, (feet[2].floor() as i32) >> 4);
+        let mut missing = Vec::new();
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                let key = (cx + dx, cz + dz);
+                if !self.streaming.is_lit(key.0, key.1) && !self.world.chunks.contains_key(&key) {
+                    missing.push(key);
+                }
             }
         }
-        spawn
+        missing
     }
     /// PlayerSpawnFinder.noCollisionNoLiquid: a player's box standing at the
     /// block's bottom centre touches no block or liquid.
@@ -698,5 +705,166 @@ mod preset_spawn_tests {
         ] {
             assert!(install_parts(&[ModEntry::new("test", Box::new(Registers(names)))]).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod server_spawn_tests {
+    use crate::game::native_guest_turn_tests::with_guests;
+
+    /// `ServerPlayer.adjustSpawnLocation` waits for each candidate's chunk:
+    /// a new guest whose spawn columns are unloaded is not placed (passed
+    /// over) — the join waits, then places at the suggestion once the
+    /// chunks around it are in.
+    #[test]
+    #[ignore = "daily"]
+    fn a_new_guest_waits_for_its_spawn_chunk() {
+        with_guests(|game| {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| g.placed = false)
+                .unwrap();
+            game.lan_guest_joined(13, &[], [1000.5, 64.0, 1000.5]);
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(!guest.placed, "the join waits on the spawn search");
+            assert_eq!(game.pending_spawns.len(), 1);
+            assert!(
+                !game.spawn_wait.is_empty(),
+                "the candidate chunk is kept loading"
+            );
+            // `PrepareSpawnTask` after the candidate: the whole 7x7 around
+            // the spawn chunk (62, 62) loads before the placement, so the
+            // last corner still withheld holds it back.
+            for x in 59..=65 {
+                for z in 59..=65 {
+                    if (x, z) != (65, 65) {
+                        game.streaming.insert_remote(
+                            &mut game.world,
+                            horizon_client::chunk::Chunk::empty(x, z),
+                        );
+                    }
+                }
+            }
+            game.resume_pending_spawns();
+            assert_eq!(game.pending_spawns.len(), 1, "the spawn area still loads");
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(!guest.placed, "the placement waits for the last corner");
+            game.streaming.insert_remote(
+                &mut game.world,
+                horizon_client::chunk::Chunk::empty(65, 65),
+            );
+            game.resume_pending_spawns();
+            assert!(game.pending_spawns.is_empty());
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(guest.placed, "the finished search places the guest");
+            assert_eq!(guest.position[0], 1000.5);
+            assert_eq!(guest.position[2], 1000.5);
+        });
+    }
+
+    /// `spawn_wait` is tagged by level: a pending Overworld spawn's wait
+    /// is kept (not drained by another level's streaming) while another
+    /// dimension is in place, and the search completes after the swap back.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pending_spawn_survives_a_dimension_swap() {
+        with_guests(|game| {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| g.placed = false)
+                .unwrap();
+            game.lan_guest_joined(13, &[], [1000.5, 64.0, 1000.5]);
+            assert_eq!(game.pending_spawns.len(), 1);
+            assert!(
+                game
+                    .spawn_wait
+                    .iter()
+                    .all(|(d, _)| *d == crate::game::Dim::Overworld)
+                    && !game.spawn_wait.is_empty(),
+                "the candidate chunk is kept loading for its level"
+            );
+            game.enter_level(crate::game::Dim::Nether).unwrap();
+            assert!(
+                game
+                    .spawn_wait
+                    .iter()
+                    .all(|(d, _)| *d == crate::game::Dim::Overworld),
+                "the Overworld wait is kept for its own level, not drained here"
+            );
+            assert_eq!(game.pending_spawns.len(), 1, "the search itself survives");
+            game.enter_level(crate::game::Dim::Overworld).unwrap();
+            assert!(
+                !game.spawn_wait.is_empty(),
+                "the wait is still queued for the Overworld"
+            );
+            for x in 59..=65 {
+                for z in 59..=65 {
+                    game.streaming.insert_remote(
+                        &mut game.world,
+                        horizon_client::chunk::Chunk::empty(x, z),
+                    );
+                }
+            }
+            game.resume_pending_spawns();
+            assert!(game.pending_spawns.is_empty());
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(guest.placed, "the finished search places the guest");
+            assert_eq!(guest.position[0], 1000.5);
+            assert_eq!(guest.position[2], 1000.5);
+        });
+    }
+
+    /// `PrepareSpawnTask.Ready.spawn`'s wait covers a returning login too:
+    /// the saved place's 7x7 loads before the player is placed, corner
+    /// last.
+    #[test]
+    #[ignore = "daily"]
+    fn a_returning_guest_waits_for_its_spawn_area() {
+        with_guests(|game| {
+            let root = game.world_root.clone();
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| {
+                    g.placed = false;
+                    g.position = [1000.5, 64.0, 1000.5];
+                    g.dimension = crate::game::Dim::Overworld.id().into();
+                    horizon_client::lan::playerdata::save_now_disk(g, &root, true).unwrap();
+                })
+                .unwrap();
+            game.lan_guest_joined(13, &[], [1000.5, 64.0, 1000.5]);
+            assert_eq!(game.pending_spawns.len(), 1, "the spawn area loads first");
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(!guest.placed, "the returning login waits");
+            for x in 59..=65 {
+                for z in 59..=65 {
+                    if (x, z) != (65, 65) {
+                        game.streaming.insert_remote(
+                            &mut game.world,
+                            horizon_client::chunk::Chunk::empty(x, z),
+                        );
+                    }
+                }
+            }
+            game.resume_pending_spawns();
+            assert_eq!(game.pending_spawns.len(), 1, "the last corner still loads");
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(!guest.placed, "the placement waits for the last corner");
+            game.streaming.insert_remote(
+                &mut game.world,
+                horizon_client::chunk::Chunk::empty(65, 65),
+            );
+            game.resume_pending_spawns();
+            assert!(game.pending_spawns.is_empty());
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert!(guest.placed, "the loaded area places the returning guest");
+            assert_eq!(guest.position[0], 1000.5);
+            assert_eq!(guest.position[2], 1000.5);
+        });
     }
 }

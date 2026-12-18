@@ -1056,7 +1056,7 @@ impl Game<'_> {
             return Ok(match self.search_spawn(world, finder) {
                 Ok(at) => Some((at, None)),
                 Err(chunk) => {
-                    self.spawn_wait.push(chunk);
+                    self.spawn_wait.push((self.dim, chunk));
                     None
                 }
             });

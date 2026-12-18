@@ -163,7 +163,9 @@ impl Game<'_> {
             return;
         };
         // An emptied hand is a used-up stack (`/clear`, a broken shield): its
-        // `useItem` is empty too, so the use ends without a vibration.
+        // `useItem` is empty too, so the use ends without a vibration. (The
+        // drop key stops its use in `drop_held` itself: `split` empties the
+        // aliased stack, and `ServerPlayer.drop` stops the use there.)
         let Some(stack) = self.stack_in(slot).cloned() else {
             self.using = None;
             self.use_start = Default::default();

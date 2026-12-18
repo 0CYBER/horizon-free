@@ -845,6 +845,82 @@ mod tests {
         });
     }
 
+    /// A mob transmitting waypoints (its type's `waypoint_transmit_range`
+    /// default over 0, as a datapack type declares it) is tracked like any
+    /// player transmitter (`ServerLevel` tracks every
+    /// `WaypointTransmitter`): the guest around it gets the track, and the
+    /// range returning to 0 untracks it again.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mobs_waypoint_reaches_the_guests_around_it() {
+        use horizon_protocol::packets::play::{Clientbound as C, TrackedWaypoint, waypoint_operation};
+        with_game(|game| {
+            guest_server(game, false, true);
+            let (_, observer) = guest(game, 13);
+            floor_and_zombies(game);
+            // The fixture pushes its zombies bare; a spawned mob's uuid is
+            // remembered, and the waypoint manager names transmitters by it.
+            game.persist.uuids.insert(12, [7, 0, 0, 12]);
+            game.persist.uuids.insert(13, [7, 0, 0, 13]);
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| g.ticks = 5)
+                .unwrap();
+            for m in game.mobs.iter_mut() {
+                m.first_tick = false;
+            }
+            let tracked = |sent: &[C]| -> Vec<TrackedWaypoint> {
+                sent.iter()
+                    .filter_map(|p| match p {
+                        C::TrackedWaypoint(w) => Some(w.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            {
+                let m = game.mobs.iter_mut().find(|m| m.id == 13).unwrap();
+                let ty = Arc::make_mut(&mut m.kind);
+                Arc::make_mut(&mut ty.attributes)
+                    .insert("minecraft:waypoint_transmit_range".to_string(), 100.0);
+            }
+            game.lan_update_waypoints();
+            let sent = tracked(&packets(&observer));
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            let id = sent[0].id.clone();
+            assert_eq!(sent[0].operation, waypoint_operation::TRACK);
+            let mob_uuid = |game: &crate::game::Game<'_>| {
+                game.mobs
+                    .iter()
+                    .filter_map(|m| game.persist.uuid_of(m.id))
+                    .map(|u| {
+                        u.iter()
+                            .fold(0u128, |acc, &i| acc << 32 | u128::from(i as u32))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert!(
+                mob_uuid(game).contains(&match id {
+                    horizon_protocol::packets::play::WaypointId::Uuid(u) => u,
+                    other => panic!("a mob waypoint names its uuid, not {other:?}"),
+                }),
+                "the tracked waypoint is one of the zombies', not a player's"
+            );
+            {
+                let m = game.mobs.iter_mut().find(|m| m.id == 13).unwrap();
+                let ty = Arc::make_mut(&mut m.kind);
+                Arc::make_mut(&mut ty.attributes)
+                    .insert("minecraft:waypoint_transmit_range".to_string(), 0.0);
+            }
+            game.lan_update_waypoints();
+            let sent = tracked(&packets(&observer));
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(sent[0].operation, waypoint_operation::UNTRACK);
+            assert_eq!(sent[0].id, id);
+        });
+    }
+
     #[test]
     fn a_huge_stuck_count_ticks_without_overflow() {
         let mut stuck = Stuck {

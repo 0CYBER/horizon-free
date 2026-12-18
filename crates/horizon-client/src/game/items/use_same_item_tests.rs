@@ -72,6 +72,24 @@ fn clearing_the_apple_ends_the_use_silently() {
     assert!(lines.is_empty(), "{lines:?}");
 }
 
+/// Dropping the whole stack being eaten: `split` empties the stack the use
+/// aliases, so `ServerPlayer.drop` stops the use itself, in the drop — the
+/// finish vibration fires there, unlike `/clear` above.
+#[test]
+#[ignore = "daily"]
+fn dropping_the_apple_being_eaten_finishes_with_a_vibration() {
+    let lines = eating(5, |game| {
+        game.attack_ticks = 100;
+        game.drop_held(true);
+        assert!(game.held().is_none(), "the whole stack left the hand");
+        assert_eq!(game.attack_ticks, 0, "the drop resets the attack ticker");
+        assert!(game.using.is_none(), "the drop itself ends the use");
+        game.tick_using();
+        assert!(game.using.is_none());
+    });
+    assert_eq!(lines, [FINISH]);
+}
+
 #[test]
 #[ignore = "daily"]
 fn another_apple_stack_goes_on_with_the_use() {

@@ -1,6 +1,7 @@
 //! The locator bar for remote players: ServerWaypointManager and
-//! WaypointTransmitter's connections, for players (the transmitters vanilla has
-//! by default: `waypoint_transmit_range` is 0 for every other entity).
+//! WaypointTransmitter's connections, for players (the transmitters vanilla
+//! has by default: `waypoint_transmit_range` is 0 for every other entity
+//! until a write like `/attribute` raises it) and any tracked mob.
 //!
 //! Vanilla updates a player's connections each time the player's position
 //! changes (`Entity.setPosRaw`, then `ServerChunkCache.move`). The hub sees the

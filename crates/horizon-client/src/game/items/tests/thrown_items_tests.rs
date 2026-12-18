@@ -72,6 +72,24 @@ fn a_thrown_item_takes_the_throwers_random_not_the_levels() {
     assert_eq!(game.world.random.state(), level);
 }
 
+/// `ServerPlayer.drop` ends `resetAttackStrengthTicker`: a drop right after
+/// a full-strength swing leaves the next attack at no strength, and an
+/// empty selected slot (nothing to throw) resets it too.
+#[test]
+#[ignore = "daily"]
+fn a_drop_resets_the_attack_strength() {
+    let mut resources = None;
+    let mut game = standing_game(&mut resources);
+    game.inventory[game.selected] = Some(ItemStack::new("minecraft:stone", 4));
+    game.attack_ticks = 100;
+    game.drop_held(false);
+    assert_eq!(game.attack_ticks, 0, "the throw resets the ticker");
+    game.attack_ticks = 100;
+    game.inventory[game.selected] = None;
+    game.drop_held(false);
+    assert_eq!(game.attack_ticks, 0, "an empty slot resets it too");
+}
+
 /// `Player.dropEquipment` -> `Inventory.dropAll(randomly)`: each stack a dying
 /// player lets go rises 0.2, scattered by the thrower's own random.
 #[test]

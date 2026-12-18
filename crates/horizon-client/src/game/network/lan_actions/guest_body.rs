@@ -171,6 +171,26 @@ impl Game<'_> {
             self.as_guest(conn, |game| game.server_spin_attack());
         }
         let in_wall = !sleeping && self.in_wall(conn, at, dimensions);
+        // `Entity.doCheckFallDamage` per move, at that move's end
+        // (`handleMovePlayer`'s `setPos`): skipped whole — no fall distance
+        // gained, landed or reset — while the box touches an unloaded chunk.
+        let move_touching: Vec<bool> = {
+            let mut at = Vec3::new(end[0], end[1], end[2]);
+            for m in moves.iter().rev() {
+                let d = m.delta();
+                at = Vec3::new(at.x - d[0], at.y - d[1], at.z - d[2]);
+            }
+            moves
+                .iter()
+                .map(|m| {
+                    let d = m.delta();
+                    at = Vec3::new(at.x + d[0], at.y + d[1], at.z + d[2]);
+                    touching_unloaded_chunk([at.x, at.y, at.z], dimensions, |x, z| {
+                        self.world.chunks.contains_key(&(x, z))
+                    })
+                })
+                .collect()
+        };
         let mut soul = None;
         // What the guest's record says before its turn: a turn that leaves it so, in the blocks'
         // quiet, needs no turn of its own for what follows it.
@@ -223,6 +243,11 @@ impl Game<'_> {
             if w.player.flying && !riding {
                 w.player.fall_distance = 0.0;
             }
+            // LivingEntity.aiStep: Slow Falling and Levitation reset the fall
+            // distance every tick, outside the unloaded-chunk guard below.
+            if w.player.status.slow_falling || w.player.status.levitation.is_some() {
+                w.player.fall_distance = 0.0;
+            }
             let travelled: Vec<[f64; 3]> = moves.iter().map(|m| m.delta()).collect();
             // The tick's whole movement, for the delta movement a glide's wall
             // hit reads (`handleMovePlayer` gives the server copy the client's
@@ -257,7 +282,11 @@ impl Game<'_> {
             let mut rose = None;
             let mut at = start;
             let had_moves = !moves.is_empty();
-            for (queued, moved) in moves.into_iter().zip(travelled.iter().copied()) {
+            for ((queued, moved), touching) in moves
+                .into_iter()
+                .zip(travelled.iter().copied())
+                .zip(move_touching.iter().copied())
+            {
                 let on_ground = queued.on_ground;
                 let movement = Vec3::new(moved[0], moved[1], moved[2]);
                 at = at.add_vector(movement);
@@ -269,7 +298,9 @@ impl Game<'_> {
                     )?;
                     let pos = w.legacy_on_position()?;
                     let state = w.block_state(pos)?;
-                    w.check_fall_damage(moved[1], on_ground, state, pos)?;
+                    if !touching {
+                        w.check_fall_damage(moved[1], on_ground, state, pos)?;
+                    }
                     // handlePlayerPositionChange: a move that goes up ends the fall
                     // (`resetFallDistance`), after that move's own fall check.
                     if moved[1] > 0.0 {
