@@ -6648,7 +6648,11 @@ impl Game<'_> {
             // AbstractArrow.onHitEntity on an item frame: spent when the
             // frame took the hit, turned back when a fixed one refused it.
             let (cause, creative) = self.projectile_source(p.owner, p.guest);
-            let hurt = self.projectile_hurts_frame_from(id, cause, creative);
+            let damage_type = horizon_client::health::damage_type(
+                self.projectile_damage_kind(p),
+                cause.is_some(),
+            );
+            let hurt = self.projectile_hurts_frame_from(id, cause, creative, damage_type);
             let outcome = if hurt {
                 EntityHit::Hurt
             } else {

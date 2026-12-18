@@ -259,6 +259,7 @@ horizon_client::game::prediction::close  #21543
 horizon_client::game::prediction::entity_near  #21543
 horizon_client::game::prediction::excused  #21543
 horizon_client::game::prediction::player_near  #21543
+horizon_client::game::frames::Game<'_>::projectile_hurts_frame  kind=method  #22174
 # Piston movement now lasts the entire tick; only cactus damage is local to a run of pushes.
 horizon_client::game::piston_push::Game<'_>::end_piston_pushes  #22878
 horizon_client::game::piston_push::PistonDeltas::pricked  #22878

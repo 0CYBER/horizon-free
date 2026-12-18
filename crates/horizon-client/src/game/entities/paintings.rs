@@ -646,6 +646,13 @@ impl Game<'_> {
             {
                 continue;
             }
+            // `Entity.checkBelowWorld`: discarded silently every tick, before
+            // the 100-tick survival check below (no drop, no sound).
+            if (lo[1] + hi[1]) / 2.0 < self.world.below_world_y() {
+                let p = self.paintings.remove(i);
+                self.world.modified.insert((p.pos[0] >> 4, p.pos[2] >> 4));
+                continue;
+            }
             self.paintings[i].check_interval += 1;
             if self.paintings[i].check_interval >= 100 {
                 self.paintings[i].check_interval = 0;

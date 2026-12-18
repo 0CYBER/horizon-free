@@ -563,6 +563,16 @@ impl Game<'_> {
                 i += 1;
                 continue;
             }
+            // `Entity.checkBelowWorld`: discarded silently every tick, before
+            // the 100-tick check below (no drop, no sound, no game event).
+            if p.y < self.world.below_world_y() {
+                let c = self.cushions.remove(i);
+                self.world.modified.insert((c.pos[0] >> 4, c.pos[2] >> 4));
+                if self.riding == Some(c.id) {
+                    self.dismount_removed_vehicle(c.position.y);
+                }
+                continue;
+            }
             let previous = self.cushions[i].check_interval;
             self.cushions[i].check_interval += 1;
             if previous < 100 {
@@ -596,6 +606,9 @@ impl Game<'_> {
             if aabb(c.bounds())
                 .deflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7))
                 .intersects(fluid)
+                // `BlockAttachedEntity.hurtServer`: `isInvulnerableToBase`
+                // refuses the lava hurt of an invulnerable cushion.
+                && !self.saved_refuses_damage(c.id, "minecraft:lava", false)
             {
                 // LAVA_IGNITE's lavaHurt deals 4 damage, which breaks the cushion.
                 self.break_cushion(i, false);
@@ -604,8 +617,10 @@ impl Game<'_> {
             }
         }
         // `destroyIfInFire` hurts the cushion (`kill`), so it is removed before
-        // the survive check below.
-        if self.cushion_in_fire(&c) {
+        // the survive check below. `BlockAttachedEntity.hurtServer`:
+        // `isInvulnerableToBase` refuses an invulnerable cushion's fire hurt.
+        if self.cushion_in_fire(&c) && !self.saved_refuses_damage(c.id, "minecraft:in_fire", false)
+        {
             self.break_cushion(i, false);
             return true;
         }

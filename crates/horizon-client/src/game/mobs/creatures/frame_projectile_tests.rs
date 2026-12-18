@@ -95,3 +95,75 @@ fn a_fixed_frame_refuses_the_arrow() {
         "the arrow went through the frame"
     );
 }
+
+/// `BlockAttachedEntity.hurtServer`: `isInvulnerableToBase` refuses an
+/// arrow's hit of a saved-`Invulnerable` frame: its item stays in it. A
+/// plain frame beside it gives its item up to the same shot.
+#[test]
+#[ignore = "daily"]
+fn an_invulnerable_frame_refuses_an_arrow() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        "summon minecraft:item_frame 3.5 64.5 6.5 {Facing:4b,Invulnerable:1b,Item:{id:\"minecraft:diamond\",count:1}}"
+    ));
+    assert!(game.run_command(
+        "summon minecraft:item_frame 3.5 64.5 12.5 {Facing:4b,Item:{id:\"minecraft:diamond\",count:1}}"
+    ));
+    assert_eq!(game.item_frames.len(), 2);
+    shoot(&mut game, 6.5);
+    let kept = game
+        .item_frames
+        .iter()
+        .find(|f| f.pos == [3, 64, 6])
+        .expect("the invulnerable frame stays");
+    assert!(kept.item.is_some(), "its item stays in it");
+    assert_eq!(dropped(&game, "minecraft:diamond"), 0, "and nothing drops");
+    shoot(&mut game, 12.5);
+    let plain = game
+        .item_frames
+        .iter()
+        .find(|f| f.pos == [3, 64, 12])
+        .expect("the plain frame stays");
+    assert!(plain.item.is_none(), "the plain frame gives its item up");
+    assert_eq!(dropped(&game, "minecraft:diamond"), 1);
+}
+
+/// `BlockAttachedEntity.hurtServer` without `mobGriefing`: a mob's shot
+/// takes a filled frame's item out but does not break the frame itself;
+/// with the rule on it breaks whole.
+#[test]
+#[ignore = "daily"]
+fn a_mob_shot_without_mob_griefing_takes_the_item_but_not_the_frame() {
+    use crate::game::commands::Target;
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        "summon minecraft:item_frame 3.5 64.5 6.5 {Facing:4b,Item:{id:\"minecraft:diamond\",count:1}}"
+    ));
+    assert!(game.run_command("summon minecraft:item_frame 3.5 64.5 9.5 {Facing:4b}"));
+    assert_eq!(game.item_frames.len(), 2);
+    let filled = game.item_frames[0].id;
+    let empty = game.item_frames[1].id;
+    let mob = Some(Target::Mob(999));
+
+    assert!(game.run_command("gamerule mob_griefing false"));
+    assert!(
+        !game.projectile_hurts_frame_from(empty, mob, false, "minecraft:arrow"),
+        "the mob's hit does not break the empty frame"
+    );
+    assert_eq!(game.item_frames.len(), 2, "both frames stay");
+    assert!(
+        game.projectile_hurts_frame_from(filled, mob, false, "minecraft:arrow"),
+        "but its item comes out"
+    );
+    assert_eq!(game.item_frames.len(), 2, "the filled frame stays");
+    assert!(game.item_frames[0].item.is_none(), "emptied");
+    assert_eq!(dropped(&game, "minecraft:diamond"), 1);
+
+    // With `mobGriefing` on, the same hit breaks the now-empty frame whole.
+    assert!(game.run_command("gamerule mob_griefing true"));
+    assert!(game.projectile_hurts_frame_from(empty, mob, false, "minecraft:arrow"));
+    assert_eq!(game.item_frames.len(), 1, "the empty frame broke");
+    assert_eq!(dropped(&game, "minecraft:item_frame"), 1);
+}

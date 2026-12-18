@@ -1065,7 +1065,12 @@ impl Game<'_> {
                             self.command_damage_stand(id, "minecraft:trident", Some(by));
                         } else {
                             // ItemFrame.hurtServer: the item comes out, or the frame breaks.
-                            self.projectile_hurts_frame_from(id, cause, creative);
+                            self.projectile_hurts_frame_from(
+                                id,
+                                cause,
+                                creative,
+                                "minecraft:trident",
+                            );
                         }
                         // ThrownTrident.onHitEntity on another player.
                         if let Some(conn) = self.trident_guest_conn(id) {

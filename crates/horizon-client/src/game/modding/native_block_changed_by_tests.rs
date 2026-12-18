@@ -806,7 +806,12 @@ fn a_frame_a_player_breaks_is_heard_with_its_old_item() {
             });
             // A creative player's shot breaks a fixed frame whole, item and all.
             assert_eq!(
-                game.as_guest(12, |g| g.projectile_hurts_frame(951, true, true)),
+                game.as_guest(12, |g| g.projectile_hurts_frame_from(
+                    951,
+                    Some(crate::game::commands::Target::Player),
+                    true,
+                    "minecraft:arrow",
+                )),
                 Some(true)
             );
             assert!(game.item_frames.is_empty());

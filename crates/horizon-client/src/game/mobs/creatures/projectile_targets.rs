@@ -127,8 +127,11 @@ impl Game<'_> {
         if p.arrow.is_none() || !self.item_frames.iter().any(|f| f.id == id) {
             return false;
         }
-        let by_player = p.owner == Some(Who::Player);
-        let hurt = self.projectile_hurts_frame(id, by_player, by_player && self.creative);
+        let source = super::super::nonliving_hurt::projectile_by(p);
+        let creative = self.creative_source_of(source);
+        let damage_type =
+            horizon_client::health::damage_type(self.projectile_damage_kind(p), source.is_some());
+        let hurt = self.projectile_hurts_frame_from(id, source, creative, damage_type);
         let outcome = if hurt {
             EntityHit::Hurt
         } else {
