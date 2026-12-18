@@ -203,6 +203,8 @@ pub(super) fn claim_move(from: &Path, to: &Path) -> io::Result<()> {
     } else if meta.is_file() {
         fs::hard_link(from, to)?;
         if let Err(e) = fs::remove_file(from) {
+            // Nothing is claimed at `to` on failure, and `from` stays in place:
+            // removing it can fail where linking succeeded (a read-only folder).
             let _ = fs::remove_file(to);
             return Err(e);
         }

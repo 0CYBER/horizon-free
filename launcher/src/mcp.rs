@@ -129,7 +129,7 @@ impl Session {
                 }
                 let instance = instances::for_launch(arg_str(args, "instance"))?;
                 let tag = instance.resolve_version(arg_str(args, "version"))?;
-                let mut cmd = backend::client(&tag)?;
+                let (mut cmd, recheck) = backend::client_with_recheck(&tag)?;
                 instances::apply(&mut cmd, &instance)?;
                 cmd.args(game_tools::control_args());
                 if let Some(world) = arg_str(args, "world") {
@@ -159,6 +159,13 @@ impl Session {
                 )
                 .map_err(|error| error.to_string())?;
                 let client = Logged::start(Job::Client, cmd)?;
+                // The game started on a kept ownership answer: ask again beside it, as CLI
+                // Play does (`attached_with_recheck`), so a "no" blocks the next Play.
+                if let Some(uuid) = recheck {
+                    std::thread::spawn(move || {
+                        let _ = account::session::recheck_with_progress(&uuid, &|_| {});
+                    });
+                }
                 // Started once its control socket answers, as horizon-ctl launch waits.
                 let deadline = std::time::Instant::now() + Duration::from_secs(120);
                 while !game_tools::listening() {

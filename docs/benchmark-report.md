@@ -104,6 +104,8 @@ confidence interval of the mean, Student's t, null when `n` is 1). The unit is t
 | `launcher.install_ms`, `launcher.update_ms` | downloading and unpacking a version: a new one, an update |
 | `launcher.prepare_ms` | preparing a version's resources |
 | `launcher.play_to_game_frame_ms` | Play pressed to the game's first frame |
+| `launcher.play.assets_ms`, `.registry_ms`, `.sign_in_ms`, `.profile_ms`, `.jars_ms`, `.pre_launch_ms` | Play's steps before the game's process: the assets checked, registry mods updated, the owner gate and session, the instance's profile applied, the Java jars, the pre-launch command and wrapper |
+| `launcher.play.handoff_ms`, `launcher.play.spawn_to_frame_ms` | the start's thread handing the game to the window; the game's process started to its first frame |
 | `launcher.binary_bytes`, `game.binary_bytes` | size of the executables |
 
 New names can be added without a new version; the table lists the ones the tools write.

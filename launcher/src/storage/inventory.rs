@@ -1041,6 +1041,7 @@ fn unused_jars(entries: &mut Vec<Entry>, home: &Root) -> Result<(), Error> {
         let entry = entry?;
         if !crate::cache_cleanup::reserved(Path::new(&entry.file_name()))
             && !usage_stamp(Path::new(&entry.file_name()))
+            && entry.file_name() != crate::jars::HASHES
             && !referenced.contains(&entry.path())
         {
             entries.push(Entry::fixed(

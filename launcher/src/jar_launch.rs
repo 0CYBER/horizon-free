@@ -12,66 +12,54 @@ use std::{
     sync::mpsc::{self, Sender},
 };
 
-/// `profile` turns the command into the instance's first, on the thread too: a modpack's carried
-/// mods are read whole for it, tens of thousands of files in a large pack (#18074).
-pub fn client(
+/// The game's command made the instance's and launch-ready, on Play's start thread: `profile`
+/// turns the command into the instance's first (a modpack's carried mods are read whole for it,
+/// tens of thousands of files in a large pack, #18074), then the Java jars, then the pre-launch
+/// wrapper, each step said and timed.
+pub(crate) fn prepare(
     mut command: Command,
-    profile: impl FnOnce(&mut Command) -> Result<(), String> + Send + 'static,
-    launch: Launch,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    run: Option<String>,
-    tx: Sender<Msg>,
-) {
-    std::thread::spawn(move || {
-        let profile_step = crate::play_step::begin(
-            &tx,
-            "applying the instance's profile",
-            tr("Applying the instance's profile…").into(),
-        );
-        let prepared = match profile(&mut command) {
-            Ok(()) => {
-                profile_step.done();
-                let jars_step = crate::play_step::begin(
-                    &tx,
-                    "preparing Java jars",
-                    tr("Preparing Java jars…").into(),
-                );
-                match with_consent(&tx, |permission| {
-                    jars::prepare_launch(&mut command, &launch, permission)
-                }) {
-                    Ok(()) => {
-                        jars_step.done();
-                        let wrap_step = horizon_launcher::backend::PlayStepTimer::start(
-                            "wrapping launch command",
-                        );
-                        match launch::wrap_stoppable(command, &launch, &stop) {
-                            Ok(cmd) => {
-                                wrap_step.done();
-                                Ok(cmd)
-                            }
-                            Err(error) => {
-                                wrap_step
-                                    .failed(horizon_launcher::backend::PlayStepFailure::Failed);
-                                Err(error)
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        jars_step.failed(horizon_launcher::backend::PlayStepFailure::Failed);
-                        Err(error.to_string())
-                    }
-                }
-            }
-            Err(error) => {
-                profile_step.failed(horizon_launcher::backend::PlayStepFailure::Failed);
-                Err(error)
-            }
-        };
-        let _ = tx.send(Msg::JarClient {
-            run,
-            prepared: Box::new(prepared),
-        });
-    });
+    profile: impl FnOnce(&mut Command) -> Result<(), String>,
+    launch: &Launch,
+    stop: &std::sync::atomic::AtomicBool,
+    tx: &Sender<Msg>,
+    steps: &mut crate::play_step::Steps<'_>,
+) -> Result<Command, String> {
+    // Main's per-step stderr timers (#23001) ride on `steps` now: a failed sub-step fails its
+    // timer (category only) instead of logging a done line when the start ends.
+    steps.say(
+        "profile",
+        "applying the instance's profile",
+        tr("Applying the instance's profile…").into(),
+    );
+    if let Err(error) = profile(&mut command) {
+        steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
+        return Err(error);
+    }
+    steps.say(
+        "jars",
+        "preparing Java jars",
+        tr("Preparing Java jars…").into(),
+    );
+    let jars = with_consent(tx, |permission| {
+        jars::prepare_launch(&mut command, launch, permission)
+    })
+    .map_err(|error| error.to_string());
+    if let Err(error) = jars {
+        steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
+        return Err(error);
+    }
+    steps.say(
+        "pre_launch",
+        "starting the game",
+        tr("Starting the game…").into(),
+    );
+    match launch::wrap_stoppable(command, launch, stop) {
+        Ok(cmd) => Ok(cmd),
+        Err(error) => {
+            steps.fail(horizon_launcher::backend::PlayStepFailure::Failed);
+            Err(error)
+        }
+    }
 }
 
 /// Used only from background jobs: the UI owns the one complete-set prompt.
@@ -79,7 +67,8 @@ pub fn with_consent<T>(tx: &Sender<Msg>, prepare: impl FnOnce(Permission<'_>) ->
     let ask = |missing: &[&JarRef]| {
         let (reply, answer) = mpsc::channel();
         let jars = missing.iter().map(|jar| (*jar).clone()).collect();
-        tx.send(Msg::JarConsent { jars, reply }).is_ok() && answer.recv().unwrap_or(false)
+        crate::play_step::send_now(tx, Msg::JarConsent { jars, reply })
+            && answer.recv().unwrap_or(false)
     };
     prepare(Permission::Ask(&ask))
 }
@@ -130,38 +119,29 @@ pub fn consent(
 mod tests {
     use super::*;
 
-    /// Play turns the command into the instance's on the launch's thread, never the window's: a
-    /// modpack's carried mods are read whole there (#18074). Its error ends the start like any
-    /// other, as the message the window shows.
+    /// The profile comes first and its error ends the start like any other, as the message the
+    /// window shows, before any jar is looked at.
     #[test]
-    fn the_profile_is_applied_off_the_calling_thread() {
+    fn a_profile_error_ends_the_start_before_the_jars() {
         let (tx, rx) = mpsc::channel();
-        let window = std::thread::current().id();
-        let profile = move |_: &mut Command| -> Result<(), String> {
-            match std::thread::current().id() == window {
-                true => Err("on the window's thread".into()),
-                false => Err("port the pack first".into()),
-            }
-        };
-        let run = Some("port:big".to_owned());
-        client(
+        let profile = |_: &mut Command| -> Result<(), String> { Err("port the pack first".into()) };
+        let mut steps = crate::play_step::Steps::new(&tx);
+        let prepared = prepare(
             Command::new("game"),
             profile,
-            Launch::default(),
-            Default::default(),
-            run,
-            tx,
+            &Launch::default(),
+            &Default::default(),
+            &tx,
+            &mut steps,
         );
-        let wait = std::time::Duration::from_secs(30);
-        // It says its step first, then ends.
-        let Msg::PlayStep(step) = rx.recv_timeout(wait).unwrap() else {
-            panic!("no step said");
-        };
-        assert_eq!(step, tr("Applying the instance's profile…"));
-        let Msg::JarClient { run, prepared } = rx.recv_timeout(wait).unwrap() else {
-            panic!("not the start's end");
-        };
-        assert_eq!(run.as_deref(), Some("port:big"));
-        assert_eq!((*prepared).unwrap_err(), "port the pack first");
+        assert_eq!(prepared.unwrap_err(), "port the pack first");
+        let said: Vec<String> = rx
+            .try_iter()
+            .filter_map(|m| match m {
+                Msg::PlayStep(step) => Some(step),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [tr("Applying the instance's profile…")]);
     }
 }

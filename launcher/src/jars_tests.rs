@@ -40,6 +40,14 @@ fn source(seed: &[u8]) -> (JarRef, Vec<u8>) {
     (jar, bytes)
 }
 
+/// The jars in cache folder `dir`, not the list of their hashes beside them.
+fn cached_jars(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter(|e| e.as_ref().unwrap().path().extension() == Some("jar".as_ref()))
+        .count()
+}
+
 fn requirements(jars: &[JarRef]) -> Vec<JarRequirement> {
     collect_jar_requirements([("example", jars)]).unwrap()
 }
@@ -177,6 +185,46 @@ fn cache_hits_are_offline_and_corrupt_files_are_not_silently_replaced() {
     assert_eq!(fs::read(path).unwrap(), b"corrupt");
 }
 
+/// A cached jar is hashed once: while its size and time stay, Play reads the hash it remembered
+/// (here, of bytes since swapped behind its back with the time put back); a jar that changed is
+/// hashed again and refused when it no longer matches.
+#[test]
+fn cached_jars_are_hashed_once_until_they_change() {
+    let home = Scratch::new();
+    let (jar, bytes) = source(b"cache");
+    let cache = home.0.join("jars");
+    fs::create_dir_all(&cache).unwrap();
+    let path = jar.cache_path(&cache);
+    fs::write(&path, &bytes).unwrap();
+    let prepare = || {
+        prepare_with(
+            &home.0,
+            &requirements(std::slice::from_ref(&jar)),
+            &BTreeSet::new(),
+            Permission::Refuse,
+            |_| panic!("cache hit must not use the network"),
+            |_, _, _, _| panic!("download"),
+        )
+    };
+    prepare().unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let same_size = vec![b'x'; bytes.len()];
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    (&file).write_all(&same_size).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    prepare().expect("the remembered hash, not a new one");
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(modified + std::time::Duration::from_secs(5))
+        .unwrap();
+    drop(file);
+    let error = prepare().unwrap_err();
+    assert!(
+        matches!(&error, PrepareError::HashMismatch { actual, .. } if *actual == format!("{:x}", sha2::Sha512::digest(&same_size))),
+        "{error}"
+    );
+}
+
 #[test]
 fn all_missing_hashes_share_one_consent_and_each_download_once() {
     let home = Scratch::new();
@@ -235,7 +283,7 @@ fn all_missing_hashes_share_one_consent_and_each_download_once() {
     assert_eq!(prompts.get(), 1);
     assert_eq!(lookups.get(), 1);
     assert_eq!(downloads, 2);
-    assert_eq!(fs::read_dir(home.0.join("jars")).unwrap().count(), 2);
+    assert_eq!(cached_jars(&home.0.join("jars")), 2);
     fs::remove_file(a.cache_path(&home.0.join("jars"))).unwrap();
     let refusal = prepare_with(
         &home.0,
@@ -500,7 +548,7 @@ fn final_launch_combines_only_enabled_content_dev_and_adjacent_native_candidates
     )
     .unwrap();
     assert!(!root.0.join("wrong-cache").exists());
-    assert_eq!(fs::read_dir(root.0.join("cache/jars")).unwrap().count(), 2);
+    assert_eq!(cached_jars(&root.0.join("cache/jars")), 2);
 
     // Dedicated remainder and the wrapper's final environment use the very same cache policy.
     let mut server = Command::new(&program);

@@ -89,6 +89,8 @@ impl Launcher {
                     }
                     self.auth_busy.remove(&uuid);
                     self.auth_progress.remove(&uuid);
+                    // A recheck Play asked for behind this job runs now that it has ended.
+                    self.retry_pending_recheck();
                     if self.accounts.find(&uuid).is_some() {
                         if status.state == account::session::State::Ready {
                             self.owner = Some(true);
@@ -108,6 +110,7 @@ impl Launcher {
                     }
                     self.auth_busy.remove(&uuid);
                     self.auth_progress.remove(&uuid);
+                    self.retry_pending_recheck();
                     match result {
                         Ok(owns) => {
                             self.accounts = Accounts::load();
@@ -147,7 +150,6 @@ impl Launcher {
                         }
                     }
                 }
-                Msg::Session(session) => self.handle_game_session(session),
                 Msg::PlayStep(step) => {
                     if let Some(line) = self.play_step.said(self.starting_client.is_some(), step) {
                         console_page::keep_line(
@@ -158,16 +160,47 @@ impl Launcher {
                     }
                 }
                 Msg::JarConsent { jars, reply } => jar_launch::consent(window, jars, reply, cx),
-                Msg::JarClient { run, prepared } => {
+                Msg::PlayTime(name, took) => self.perf.record(
+                    &format!("launcher.play.{name}_ms"),
+                    took.as_secs_f64() * 1000.0,
+                ),
+                Msg::JarClient {
+                    run,
+                    prepared,
+                    found,
+                } => {
+                    self.perf
+                        .record_since("launcher.play.handoff_ms", found.sent);
                     self.starting_client = None;
                     self.starting_instance = None;
+                    self.starting_pack = None;
+                    self.joining = None;
+                    self.quick_play = None;
+                    let PlayFound {
+                        owner,
+                        notice,
+                        vars,
+                        recheck,
+                        registry_after_exit,
+                        ..
+                    } = *found;
+                    self.registry_after_exit |= registry_after_exit;
+                    if let Some(owner) = owner {
+                        self.owner = Some(owner);
+                        self.owner_screen_open |= !owner;
+                        self.accounts = Accounts::load();
+                    }
+                    self.client_error = notice;
+                    self.client_vars = vars;
                     let stop = self.pre_launch_stop.take();
                     match horizon_launcher::launch::unless_stopped(*prepared, stop.as_deref()) {
                         Ok(cmd) => {
                             self.client_home = cmd.get_current_dir().map(|d| d.to_path_buf());
+                            let spawning = Instant::now();
                             match backend::spawn(Job::Client, cmd, self.tx.clone()) {
                                 Ok(r) => {
                                     self.client = Some(r);
+                                    self.play_spawned = Some(spawning);
                                     self.client_run = run.map(|id| (id, Instant::now()));
                                     self.step_aside(cx);
                                 }
@@ -183,6 +216,17 @@ impl Launcher {
                             account::discard_unread_sessions();
                         }
                     }
+                    // No game started: the registry update it stopped runs now.
+                    if self.client.is_none() && std::mem::take(&mut self.registry_after_exit) {
+                        self.mods_auto_update();
+                    }
+                    // The account that played on its saved ownership answer is asked again now,
+                    // the game running: a no blocks the next Play, never this one. No game
+                    // started, nothing to ask yet (the next Play still has the saved answer).
+                    if let Some(uuid) = recheck.filter(|_| self.client.is_some()) {
+                        self.recheck_ownership(uuid);
+                    }
+                    self.load_auth_statuses(false);
                 }
                 Msg::Progress(tag, p) => {
                     self.bar = (self.bar.1, p);
@@ -517,6 +561,10 @@ impl Launcher {
                             self.perf
                                 .record_since("launcher.play_to_game_frame_ms", pressed);
                         }
+                        if let Some(spawned) = self.play_spawned.take() {
+                            self.perf
+                                .record_since("launcher.play.spawn_to_frame_ms", spawned);
+                        }
                     }
                     // The MCP server keeps its own server's log; the launcher's are the preparer's
                     // and the game's.
@@ -620,6 +668,12 @@ impl Launcher {
                                 .is_some_and(backend::native_crash_exit);
                             // Any session file the game didn't read (it crashed first).
                             account::discard_unread_sessions();
+                            self.play_spawned = None;
+                            // The registry update this start stopped, now that no game reads
+                            // the mods folders.
+                            if std::mem::take(&mut self.registry_after_exit) {
+                                self.mods_auto_update();
+                            }
                             self.come_back(cx);
                             // The game saved: last played, sizes and pictures changed.
                             self.worlds.stale();
@@ -779,6 +833,7 @@ impl Launcher {
             // the answer.
             changed = true;
         }
+        self.renew_ahead_of_play();
         // A Play that waited for its version, or for another start (a pre-launch command's
         // Stop among it) to finish, starts as soon as nothing else is starting.
         changed |= self.start_queued_play();

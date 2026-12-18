@@ -1,5 +1,38 @@
 use super::*;
 
+/// What Play's start thread found besides the game's command, for the window.
+#[derive(Debug)]
+pub struct PlayFound {
+    /// The owner gate's answer: true when an account passed it, false when none in the launcher
+    /// owns the game (the window opens its owner screen); none when it wasn't asked or the
+    /// keychain didn't answer.
+    pub owner: Option<bool>,
+    /// What the window says although the game starts (playing offline, a sign-in the keychain
+    /// didn't keep, an unsigned developer build, an invite that can't be read).
+    pub notice: Option<String>,
+    /// The instance's variables, for its after-exit command.
+    pub vars: crate::launch::Vars,
+    /// The account that played on its saved ownership answer: asked again once the game runs.
+    pub recheck: Option<String>,
+    /// A registry update was stopped for this start: it runs again once the game exits.
+    pub registry_after_exit: bool,
+    /// When the thread handed the start to the window.
+    pub sent: std::time::Instant,
+}
+
+impl Default for PlayFound {
+    fn default() -> Self {
+        Self {
+            owner: None,
+            notice: None,
+            vars: Vec::new(),
+            recheck: None,
+            registry_after_exit: false,
+            sent: std::time::Instant::now(),
+        }
+    }
+}
+
 pub enum Msg {
     Playing(Option<u64>),
     OfficialPlayers(Option<u64>),
@@ -37,18 +70,21 @@ pub enum Msg {
     AccountProgress(String, u64, crate::account::session::Phase),
     AccountHead(String, Option<String>, Option<Vec<[u8; 4]>>, bool),
     AccountRemoved(String, u64, Result<bool, String>),
-    /// The owner gate's answer for the game about to start: the selected account's session
-    /// file (none = offline) and why it plays offline, if it does.
-    Session(Result<Option<crate::account::GameSession>, crate::account::NoOwner>),
     JarConsent {
         jars: Vec<horizon_platform::mod_package::manifest::JarRef>,
         reply: std::sync::mpsc::Sender<bool>,
     },
     /// The step a start of the game is on (`play_step::say`), already in the launcher's language.
     PlayStep(String),
+    /// How long a step of Play took on the start's thread (`play_step::Steps`): recorded as
+    /// `launcher.play.<name>_ms`.
+    PlayTime(&'static str, std::time::Duration),
+    /// Play's start thread ended: the game's command or why it can't start, and what the window
+    /// shows and keeps besides.
     JarClient {
         run: Option<String>,
         prepared: Box<Result<Command, String>>,
+        found: Box<PlayFound>,
     },
     /// A modpack step's line (`modpacks`).
     PackLine(String),

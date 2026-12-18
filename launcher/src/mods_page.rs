@@ -1222,8 +1222,10 @@ impl Launcher {
             })
             .collect();
         let tx = self.mods.tx.clone();
+        // Begun here, before the thread: a Play pressed at once finds it to stop.
+        let batch = horizon::auto::Batch::start();
         std::thread::spawn(move || {
-            let lines = auto_update(&list, enabled, &|_| {});
+            let lines = auto_update(&list, enabled, &batch, &|_| {});
             if !lines.is_empty() {
                 let _ = tx.send(Event::AutoUpdated(lines));
             }
@@ -3007,30 +3009,58 @@ pub(super) struct AutoTarget {
     pub(super) instance: instances::Instance,
 }
 
-/// Updates the registry projects of `targets`: Horizon's own instances only, never a modpack's
-/// profile, whose pack pins its mods. Returns what happened for the page's notice.
-/// `progress` hears the project each update is downloading.
+/// The context of `instance`'s automatic updates: Horizon's own instances only, never a modpack's
+/// profile, whose pack pins its mods.
+fn auto_context(instance: &instances::Instance) -> Option<horizon::auto::Context> {
+    let pack = instance.id.starts_with("pack:") || instance.id.starts_with("port:");
+    let (false, None) = (pack, &instance.java) else {
+        return None;
+    };
+    Some(horizon::auto::Context {
+        in_pack: horizon::auto::in_pack(&instance.home),
+    })
+}
+
+/// Updates the registry projects of `targets` ([`auto_context`]) as `batch`, which a Play stops.
+/// Returns what happened for the page's notice. `progress` hears the project each update is
+/// downloading.
 pub(super) fn auto_update(
     targets: &[AutoTarget],
     enabled: bool,
+    batch: &horizon::auto::Batch,
     progress: &dyn Fn(&str),
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for t in targets {
-        let i = &t.instance;
-        let pack = i.id.starts_with("pack:") || i.id.starts_with("port:");
-        let (false, None) = (pack, &i.java) else {
+        let Some(ctx) = auto_context(&t.instance) else {
             continue;
         };
-        let ctx = horizon::auto::Context {
-            in_pack: horizon::auto::in_pack(&i.home),
-        };
-        if let Some(report) = horizon::auto::run(&i.home, &ctx, enabled, &|line, _| progress(line))
-        {
+        let report =
+            horizon::auto::run(&t.instance.home, &ctx, enabled, batch.stop(), &|line, _| {
+                progress(line)
+            });
+        if let Some(report) = report {
             lines.extend(report.lines());
         }
     }
     lines
+}
+
+/// The registry updates of `target` before its game starts ([`horizon::auto::at_play`]): the
+/// lines for the page's notice, and whether the updates run again once the game exits.
+pub(super) fn auto_update_at_play(
+    target: &AutoTarget,
+    enabled: bool,
+    progress: &dyn Fn(&str),
+) -> (Vec<String>, bool) {
+    let Some(ctx) = auto_context(&target.instance) else {
+        return (Vec::new(), false);
+    };
+    let (report, after_exit) =
+        horizon::auto::at_play(&target.instance.home, &ctx, enabled, &|line, _| {
+            progress(line)
+        });
+    (report.map(|r| r.lines()).unwrap_or_default(), after_exit)
 }
 
 fn source_for(kind: PackKind) -> SourceId {

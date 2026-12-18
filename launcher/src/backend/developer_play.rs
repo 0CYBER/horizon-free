@@ -3,6 +3,16 @@ use super::*;
 
 /// [`client`], playing as `who` for this launch only (`play --account`).
 pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
+    Ok(client_as_with_recheck(tag, who)?.0)
+}
+
+/// [`client_as`] with the account to recheck once the game runs (its kept ownership answer
+/// started it, [`account::GameSession::recheck`]): the caller runs it only after the command
+/// spawned, so a start that never happens asks nothing.
+pub fn client_as_with_recheck(
+    tag: &str,
+    who: Option<&str>,
+) -> Result<(Command, Option<String>), String> {
     if let Some(error) = game_architecture_launch_error(tag) {
         return Err(error);
     }
@@ -62,7 +72,9 @@ pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
     crate::browser::horizon::before_play(&game_home());
     index_step.done();
     let mut cmd = client_command(tag);
+    let mut recheck = None;
     if let Some(session) = session {
+        recheck = session.recheck;
         if let Some(file) = session.file {
             cmd.arg("--session-file").arg(file);
         }
@@ -78,5 +90,5 @@ pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
         eprintln!("{}", crate::i18n::tr(crate::developer_offline::NOTICE));
     }
     append_game_args(&mut cmd);
-    Ok(cmd)
+    Ok((cmd, recheck))
 }

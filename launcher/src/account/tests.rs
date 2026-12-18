@@ -364,6 +364,8 @@ fn secrets(token: &str, owns: bool) -> Secrets {
         minecraft_expires_at: now() + 7200,
         xuid: None,
         owns,
+        // Never answered: Play asks the services, as before the answer was kept.
+        owns_checked_at: 0,
     }
 }
 
@@ -700,7 +702,11 @@ fn a_renewed_sign_in_the_keychain_refuses_still_plays_and_says_so() {
     assert_eq!(take_unsaved().as_deref(), Some(said));
     assert_eq!(take_unsaved(), None, "said once");
     // Nothing to save, nothing to say.
-    let mut accounts = signed_in(&refusing.0, &secrets("mc-token", true));
+    let recent = Secrets {
+        owns_checked_at: now(),
+        ..secrets("mc-token", true)
+    };
+    let mut accounts = signed_in(&refusing.0, &recent);
     let pass = launch(&ep, Some("test-client"), &refusing, &mut accounts).unwrap();
     assert!(pass.unsaved.is_none());
 }
@@ -778,12 +784,23 @@ fn any_owner_opens_the_gate_and_the_one_who_plays_brings_the_session() {
         .unwrap()
         .starts_with("Alex is no longer signed in"));
     assert_eq!(pass.owner.unwrap().0.name, "Notch");
-    // Nobody selected (a download's gate): Notch is asked, and no session comes back.
+    // Nobody selected (a download's gate): the gate asks afresh even though Notch's answer
+    // of a moment ago is trusted for Play, and no session comes back.
     accounts.selected = None;
     m.lock().unwrap().log.clear();
-    let pass = launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
+    let pass = launch_fresh(&ep, Some("test-client"), &store, &mut accounts).unwrap();
     assert!(pass.session.is_none() && pass.offline.is_none());
-    assert_eq!(m.lock().unwrap().log.len(), 2);
+    assert_eq!(pass.owner.unwrap().0.name, "Notch");
+    assert_eq!(
+        m.lock()
+            .unwrap()
+            .log
+            .iter()
+            .map(|(_, p, _)| p.as_str())
+            .collect::<Vec<_>>(),
+        ["/mc/entitlements/mcstore", "/mc/minecraft/profile"],
+        "asked again now, as a download requires"
+    );
     // No account at all.
     assert!(launch(&ep, Some("test-client"), &store, &mut Accounts::default()).is_err());
 }
@@ -1003,6 +1020,7 @@ fn accounts_keep_secrets_in_the_store_only() {
         minecraft_expires_at: 1,
         xuid: None,
         owns: true,
+        owns_checked_at: 0,
     };
     accounts.add(&store, account.clone(), &secrets).unwrap();
     assert_eq!(accounts.selected(), Some(&account));
@@ -1305,6 +1323,7 @@ fn session_files_are_private_and_complete() {
         minecraft_expires_at: 1,
         xuid: Some("25".into()),
         owns: true,
+        owns_checked_at: 0,
     };
     let path = write_session_file(&dir, &account, &secrets).unwrap();
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -2559,6 +2578,7 @@ fn refresh_reports_real_service_steps_in_order() {
         &store,
         &notch(),
         &nowhere(),
+        true,
         &|phase| phases.borrow_mut().push(phase),
     );
     assert_eq!(status.state, session::State::Ready);
@@ -2796,6 +2816,262 @@ fn a_launch_saving_late_keeps_sign_ins_and_outs_made_meanwhile() {
         .collect();
     assert_eq!(names, [std::ffi::OsString::from("accounts.json")]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saving a launch's renewed profiles waits on the accounts lock only when a profile actually
+/// changed: a trusted Play beside a background renewal renews nothing, so it saves nothing and
+/// does not wait for that renewal; a changed name or skin is still saved under the lock.
+#[test]
+fn save_renewed_skips_the_lock_when_nothing_changed() {
+    let store = Arc::new(MemoryStore::default());
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-launcher-save-unchanged-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("accounts.json");
+    let accounts = signed_in(&store, &secrets("mc-token", true));
+    accounts.save_to(&file).unwrap();
+
+    let holding = session::lock(&*store).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let shared = store.clone();
+    let unchanged = accounts.clone();
+    let path = file.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(unchanged.save_renewed_to(&*shared, &path));
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10)),
+        Ok(Ok(())),
+        "nothing changed: no wait on the lock another operation holds"
+    );
+
+    let mut changed = accounts.clone();
+    changed.accounts[0].skin = Some(("https://textures.example/notch".into(), "classic".into()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let shared = store.clone();
+    let path = file.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(changed.save_renewed_to(&*shared, &path));
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(500)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        "a changed profile still waits for the synchronized save"
+    );
+    drop(holding);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(Ok(())));
+    assert!(
+        Accounts::load_from(&file).accounts[0].skin.is_some(),
+        "the changed profile was saved"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An "owns the game" answer younger than a day, with a token that needs no renewal, starts Play
+/// without asking the services, and the gate says to ask again once the game runs; an older one
+/// is asked again at Play. A "no" from that later check blocks the next Play.
+#[test]
+fn a_recent_ownership_answer_is_trusted_for_a_day() {
+    let (m, ep) = mock(|_| {});
+    let store = MemoryStore::default();
+    let paths = || -> Vec<String> {
+        let log = std::mem::take(&mut m.lock().unwrap().log);
+        log.into_iter().map(|(_, p, _)| p).collect()
+    };
+    let recent = Secrets {
+        owns_checked_at: now() - 3600,
+        ..secrets("mc-token", true)
+    };
+    let mut accounts = signed_in(&store, &recent);
+    let pass = launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
+    assert!(paths().is_empty(), "nothing asked");
+    assert_eq!(pass.recheck.as_deref(), Some(UUID));
+    assert!(
+        pass.owner.is_none(),
+        "a trusted answer plays, it does not download"
+    );
+    assert_eq!(pass.session.unwrap().1.minecraft_token, "mc-token");
+
+    let old = Secrets {
+        owns_checked_at: now() - 25 * 3600,
+        ..secrets("mc-token", true)
+    };
+    let mut accounts = signed_in(&store, &old);
+    let pass = launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
+    assert_eq!(
+        paths(),
+        ["/mc/entitlements/mcstore", "/mc/minecraft/profile"]
+    );
+    assert!(pass.recheck.is_none());
+    assert!(
+        kept(&store).owns_checked_at + 60 > now(),
+        "the answer's time kept"
+    );
+
+    // The check after the game started says no: the next Play is refused.
+    m.lock().unwrap().owns_game = false;
+    let status = session::refresh_account(
+        &ep,
+        Some("test-client"),
+        &store,
+        &notch(),
+        &nowhere(),
+        false,
+        &|_| {},
+    );
+    assert_eq!(status.state, session::State::OwnershipRequired);
+    assert_eq!(
+        paths(),
+        ["/mc/entitlements/mcstore"],
+        "no renewal it didn't need"
+    );
+    assert_eq!(
+        launch(&ep, Some("test-client"), &store, &mut accounts).unwrap_err(),
+        NoOwner::default()
+    );
+}
+
+/// A trusted kept "yes" lets Play start, but downloading Mojang's files needs the services'
+/// current yes: the fresh gate asks again, and a fresh "no" refuses the download (and is kept).
+#[test]
+fn a_trusted_answer_does_not_authorize_a_download() {
+    let (m, ep) = mock(|_| {});
+    let store = MemoryStore::default();
+    let recent = Secrets {
+        owns_checked_at: now() - 3600,
+        ..secrets("mc-token", true)
+    };
+    let mut accounts = signed_in(&store, &recent);
+    let pass = launch_fresh(&ep, Some("test-client"), &store, &mut accounts).unwrap();
+    assert_eq!(pass.owner.unwrap().0.name, "Notch");
+    assert!(
+        pass.recheck.is_none(),
+        "asked now, nothing to recheck later"
+    );
+    assert_eq!(
+        m.lock()
+            .unwrap()
+            .log
+            .iter()
+            .map(|(_, p, _)| p.as_str())
+            .collect::<Vec<_>>(),
+        ["/mc/entitlements/mcstore", "/mc/minecraft/profile"],
+        "the services were asked despite the trusted answer"
+    );
+
+    m.lock().unwrap().owns_game = false;
+    assert_eq!(
+        launch_fresh(&ep, Some("test-client"), &store, &mut accounts).unwrap_err(),
+        NoOwner::default(),
+        "a fresh no refuses the download"
+    );
+    assert!(!kept(&store).owns, "the fresh no was kept");
+}
+
+/// Play doesn't wait for another account operation (a renewal in the background) when its own
+/// token needs none: it reads the keychain beside it.
+#[test]
+fn play_does_not_wait_for_a_renewal_its_token_does_not_need() {
+    let store = Arc::new(MemoryStore::default());
+    let recent = Secrets {
+        owns_checked_at: now(),
+        ..secrets("mc-token", true)
+    };
+    let mut accounts = signed_in(&store, &recent);
+    let _renewal = session::lock(&*store).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let shared = store.clone();
+    std::thread::spawn(move || {
+        let pass = launch(&offline(), Some("test-client"), &*shared, &mut accounts);
+        let _ = tx.send(pass.map(|p| p.session.is_some()));
+    });
+    let played = rx.recv_timeout(Duration::from_secs(10));
+    assert_eq!(played, Ok(Ok(true)), "it played with its session at once");
+}
+
+/// But an answer too old to trust is not used beside another operation's lock: Play waits for
+/// it, asks the services under the lock, and saves the "no" over the kept "yes".
+#[test]
+fn play_waits_beside_a_renewal_when_its_ownership_answer_is_stale() {
+    let (m, ep) = mock(|m| m.owns_game = false);
+    let store = Arc::new(MemoryStore::default());
+    // Owns, with a fresh token, but the answer was never asked in the trust window.
+    let mut accounts = signed_in(&store, &secrets("mc-token", true));
+    let renewal = session::lock(&*store).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let shared = store.clone();
+    std::thread::spawn(move || {
+        let pass = launch(&ep, Some("test-client"), &*shared, &mut accounts);
+        let _ = tx.send(pass.map(|p| p.session.is_some()));
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(500)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        "it waits for the operation holding the keychain"
+    );
+    drop(renewal);
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10)),
+        Ok(Err(NoOwner::default())),
+        "the services' no refuses this Play"
+    );
+    assert!(!kept(&store).owns, "the no was saved over the kept yes");
+    let _ = m;
+}
+
+/// The launcher renews a usable token in the background once it has less than six hours left,
+/// not before, and never one that needs a new sign-in.
+#[test]
+fn tokens_renew_in_the_background_under_six_hours_left() {
+    let at = now();
+    let left = |secs: u64, state| session::Status {
+        state,
+        expires_at: Some(at + secs),
+        message: String::new(),
+    };
+    assert!(session::renew_ahead(
+        &left(5 * 3600, session::State::Ready),
+        at
+    ));
+    assert!(!session::renew_ahead(
+        &left(7 * 3600, session::State::Ready),
+        at
+    ));
+    assert!(session::renew_ahead(
+        &left(60, session::State::NeedsRefresh),
+        at
+    ));
+    assert!(!session::renew_ahead(
+        &left(60, session::State::SignInRequired),
+        at
+    ));
+    assert!(!session::renew_ahead(
+        &left(60, session::State::OwnershipRequired),
+        at
+    ));
+    // A transient failure kept its expiry: re-inspected on the periodic check while the
+    // token is inside the renewal window, so it can recover. With no expiry read the status
+    // came from a keychain/lock failure, not the network: never due, or the periodic check
+    // would re-read (and re-prompt to unlock) the keychain every `RENEW_CHECK_EVERY`.
+    assert!(session::renew_ahead(
+        &left(5 * 3600, session::State::Retry),
+        at
+    ));
+    assert!(!session::renew_ahead(
+        &session::Status {
+            state: session::State::Retry,
+            expires_at: None,
+            message: String::new(),
+        },
+        at
+    ));
+    assert!(!session::renew_ahead(
+        &left(7 * 3600, session::State::Retry),
+        at
+    ));
 }
 
 /// A listener that answers its one connection with `reply`, stops writing and waits for the
@@ -3266,6 +3542,7 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
         minecraft_expires_at: now() + 86_400,
         xuid: Some("xuid-1".into()),
         owns: true,
+        owns_checked_at: 0,
     };
     let Check::Owns(got, renewed) =
         check_with(&ep, Some("test-client"), &account, secrets, false, &|_| {})

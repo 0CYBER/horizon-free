@@ -117,7 +117,7 @@ pub(super) struct Operation<'a> {
 /// How long a status read waits behind another account operation (a refresh or a launch check
 /// can hold the lock for a network timeout) before it answers "busy" instead.
 const STATUS_WAIT: Duration = Duration::from_secs(3);
-const BUSY: &str = "Another account operation is running. Try again in a moment.";
+pub(super) const BUSY: &str = "Another account operation is running. Try again in a moment.";
 
 /// Serialize refresh with sign-in, sign-out and launch, before reading any credential.
 /// The file is a lock only: it never contains tokens. Fail closed if locking fails.
@@ -227,6 +227,49 @@ fn status_within(
     result.unwrap_or_else(|e| Status::failed(&e))
 }
 
+/// Whether a background renewal is due for an account whose last status is `status`, at `now`:
+/// a usable sign-in whose token has less than [`RENEW_AHEAD`] left. Play renews only below an
+/// hour; renewing earlier, while the launcher waits, keeps the renewal's round trips off Play.
+/// A `Retry` with its expiry kept (a transient network failure) is due on the same terms: the
+/// periodic check re-inspects it every `RENEW_CHECK_EVERY` (its bound), so a recovered network
+/// renews without a wake or an explicit action. A `Retry` with no expiry came from
+/// [`Status::failed`] (an unreadable or locked keychain, or the operations lock failing), not
+/// from the network; re-inspecting it on the periodic check would re-read the keychain every
+/// `RENEW_CHECK_EVERY` and on every wake, repeatedly prompting to unlock it while the launcher
+/// sits idle. `SignInRequired` is never due.
+pub fn renew_ahead(status: &Status, now: u64) -> bool {
+    match status.state {
+        State::Ready | State::NeedsRefresh | State::Retry => {
+            status.expires_at.is_some_and(|at| at <= now + RENEW_AHEAD)
+        }
+        State::SignInRequired | State::OwnershipRequired => false,
+    }
+}
+
+/// The Unix time now, for [`renew_ahead`].
+pub fn now_secs() -> u64 {
+    now()
+}
+
+/// Asks the services again whether `who` owns the game (and for its profile), renewing its token
+/// only when due: after a Play that started on the kept answer. A "no" is kept, and blocks the
+/// next Play.
+pub fn recheck_with_progress(who: &str, progress: &dyn Fn(Phase)) -> Result<Status, String> {
+    let account = Accounts::load()
+        .find(who)
+        .cloned()
+        .ok_or("That account isn't signed in.")?;
+    Ok(refresh_account(
+        &Endpoints::live(),
+        client_id().as_deref(),
+        store(),
+        &account,
+        &Accounts::path(),
+        false,
+        progress,
+    ))
+}
+
 /// Force a renewal even when the access token is fresh. Does not select an account, change
 /// the public account list, or return a token. A future IPC handler can call this same API,
 /// then use write_session_file for an explicit game-session handoff.
@@ -245,6 +288,7 @@ pub fn refresh_with_progress(who: &str, progress: &dyn Fn(Phase)) -> Result<Stat
         store(),
         &account,
         &Accounts::path(),
+        true,
         progress,
     ))
 }
@@ -257,16 +301,18 @@ pub(super) fn refresh_with(
     account: &Account,
     accounts: &Path,
 ) -> Status {
-    refresh_account(ep, client_id, store, account, accounts, &|_| {})
+    refresh_account(ep, client_id, store, account, accounts, true, &|_| {})
 }
 
 /// `accounts`: the accounts.json a renewed name or skin is saved to (`Accounts::path()`).
+/// `renew`: renew the token even when it has time left; else only when it is due.
 pub(super) fn refresh_account(
     ep: &Endpoints,
     client_id: Option<&str>,
     store: &dyn SecretStore,
     account: &Account,
     accounts: &Path,
+    renew: bool,
     progress: &dyn Fn(Phase),
 ) -> Status {
     let result = (|| {
@@ -279,8 +325,8 @@ pub(super) fn refresh_account(
         let before =
             serde_json::to_string(&secrets).map_err(|_| "Could not read the saved sign-in.")?;
         let (mut status, secrets) =
-            match check_with(ep, client_id, account, secrets, true, progress) {
-                Check::Owns(renewed, s) => {
+            match check_with(ep, client_id, account, secrets, renew, progress) {
+                Check::Owns(renewed, s) | Check::Trusted(renewed, s) => {
                     // A new name or skin goes to accounts.json, as launch() saves it, so the
                     // row and its profile head follow the refresh, not the next Play.
                     let mut saved = Accounts::load_from(accounts);
@@ -346,7 +392,7 @@ pub(super) fn renew_for_game_with(
     accounts: &Path,
     dir: &Path,
 ) -> Result<PathBuf, Status> {
-    let status = refresh_account(ep, client_id, store, account, accounts, &|_| {});
+    let status = refresh_account(ep, client_id, store, account, accounts, true, &|_| {});
     if status.state != State::Ready {
         return Err(status);
     }
@@ -390,7 +436,7 @@ pub(super) fn join_server_with(
     accounts: &Path,
     server_id: &str,
 ) -> Result<(), String> {
-    let status = refresh_account(ep, client_id, store, account, accounts, &|_| {});
+    let status = refresh_account(ep, client_id, store, account, accounts, true, &|_| {});
     if status.state != State::Ready {
         return Err(status.message);
     }

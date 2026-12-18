@@ -46,7 +46,7 @@ fn launcher_log_records_failures_without_arguments_and_reading_it_does_not_appen
     let (ok, out, err) = logs(root, &["--launcher", "--json", "--lines", "1"]);
     assert!(ok, "{err}");
     let json: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(json["path"], path.to_str().unwrap());
+    assert_eq!(std::path::Path::new(json["path"].as_str().unwrap()), path);
     assert_eq!(json["text"].as_str().unwrap().lines().count(), 1);
     assert!(json["text"]
         .as_str()
