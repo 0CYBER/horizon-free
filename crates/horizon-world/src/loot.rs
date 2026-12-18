@@ -1544,13 +1544,9 @@ fn loot_stack_from_template(tag: &Tag) -> Option<LootStack> {
 }
 
 /// An id as written in a table, with the `minecraft` namespace its codecs
-/// default a bare name to.
+/// default a bare or empty-namespace name to.
 fn loot_id(id: &str) -> String {
-    if id.contains(':') {
-        id.to_owned()
-    } else {
-        format!("minecraft:{id}")
-    }
+    crate::datafix::dynamic::namespaced(id)
 }
 
 /// Set one component of a generated stack, replacing the entries it
@@ -2071,7 +2067,7 @@ impl LootData {
     fn holder_set(&self, registry: &str, v: &Value) -> Vec<String> {
         match v {
             Value::String(s) => match s.strip_prefix('#') {
-                Some(tag) => self.tag(registry, tag),
+                Some(tag) => self.tag(registry, &crate::datafix::dynamic::namespaced(tag)),
                 None => vec![s.clone()],
             },
             Value::Array(a) => a
@@ -2252,9 +2248,10 @@ fn weight_draw(random: &mut impl RandomSource, total: i64) -> i64 {
     }
 }
 
-/// Whether a codec's id names `full`: a bare path is `minecraft:`'s.
+/// Whether a codec's id names `full`: identical strings match, and a bare path
+/// or an empty namespace is `minecraft:`'s.
 fn same_id(id: &str, full: &str) -> bool {
-    id == full || (!id.contains(':') && full.strip_prefix("minecraft:") == Some(id))
+    id == full || crate::datafix::dynamic::namespaced_eq(id, full)
 }
 
 /// `MinMaxBounds.Doubles.matches`: a bare number is an exact bound.
@@ -5307,7 +5304,7 @@ mod native_kinds_tests {
                         {"type": "minecraft:generic.step_height", "slot": "feet", "id": "minecraft:generic.step_height", "amount": 1.0, "operation": "add_value"},
                         {"type": "minecraft:generic.attack_damage", "slot": "mainhand", "id": "minecraft:generic.attack_damage", "amount": 3.0, "operation": "add_value"}]}},
                     {"type": "minecraft:set_attributes", "replace": replace, "modifiers": [
-                        {"id": "minecraft:generic.step_height", "attribute": "minecraft:generic.step_height", "operation": "add_multiplied_total", "amount": 2.5, "slot": "mainhand"}]}
+                        {"id": ":generic.step_height", "attribute": ":generic.step_height", "operation": "add_multiplied_total", "amount": 2.5, "slot": "mainhand"}]}
                 ]}]}]})
             .to_string()
         };
@@ -6332,7 +6329,7 @@ mod location_check_fields_tests {
     }
 
     /// `LocationPredicate.dimension` is a `ResourceKey<Level>`; a bare path
-    /// names the `minecraft:` dimension.
+    /// or an empty namespace names the `minecraft:` dimension.
     #[test]
     fn dimension_matches_the_place_level() {
         let data = table(
@@ -6347,6 +6344,18 @@ mod location_check_fields_tests {
             r#""predicate":{"dimension":"the_nether"}"#,
         );
         assert!(drops(&bare, with_dimension("minecraft:the_nether")));
+
+        let empty = table(
+            "dimension_empty",
+            r#""predicate":{"dimension":":the_nether"}"#,
+        );
+        assert!(drops(&empty, with_dimension("minecraft:the_nether")));
+
+        let both_bare = table(
+            "dimension_both_bare",
+            r#""predicate":{"dimension":"the_nether"}"#,
+        );
+        assert!(drops(&both_bare, with_dimension("the_nether")));
 
         // Without a level in the place there is nothing to compare.
         let missing = table(
@@ -6639,6 +6648,17 @@ mod location_check_fields_tests {
             r#""predicate":{"structures":"village_plains"}"#,
         );
         assert!(drops(&bare, p.clone()));
+        // A tag name defaults its namespace like an id does.
+        let bare_tag = table(
+            "structures_tag_bare",
+            r##""predicate":{"structures":"#village"}"##,
+        );
+        assert!(drops(&bare_tag, p.clone()));
+        let empty_tag = table(
+            "structures_tag_empty",
+            r##""predicate":{"structures":"#:village"}"##,
+        );
+        assert!(drops(&empty_tag, p.clone()));
         // The place captured only the origin, so an offset cannot be
         // answered.
         let offset = table(
