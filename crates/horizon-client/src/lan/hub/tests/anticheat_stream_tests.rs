@@ -35,8 +35,10 @@ const JUMP: u8 = 16;
 const SHIFT: u8 = 32;
 const SPRINT: u8 = 64;
 
-/// The checks a packet stream alone can fail, writing no log and no strikes file. `timer` needs
-/// the wall clock and `prediction` the game's replay: both are fuzzed where they live.
+/// The checks a packet stream alone can fail, writing no log. `timer` needs the wall clock and
+/// `prediction` the game's replay: both are fuzzed where they live. `ground` and `combat` restrict
+/// from their first flag, so every packet they judge false is dropped: these tests are about which
+/// packets are judged, and the thresholds before a restriction are the anticheat crate's to test.
 fn quiet() -> Config {
     let mut config = Config {
         log: String::new(),
@@ -44,6 +46,8 @@ fn quiet() -> Config {
     };
     config.timer.enabled = false;
     config.prediction.enabled = false;
+    (config.ground.restrict, config.ground.min_samples) = (1.0, 1);
+    (config.combat.restrict, config.combat.min_samples) = (1.0, 1);
     config
 }
 
@@ -1143,8 +1147,8 @@ fn attacks_as_a_vanilla_client_sends_them_are_never_flagged() {
 /// What `combat` makes of the attacks no vanilla client sends: an attack without its swing is
 /// flagged when its tick ends, or when the next attack comes in a tick that never ends
 /// (ServerboundClientTickEndPacket withheld, which was never counted), and a second entity in one
-/// tick at once, however the packets are ordered or batched. From its setback on, the attacks are
-/// dropped.
+/// tick at once, however the packets are ordered or batched. From its restriction on, the attacks
+/// are dropped; the anticheat never kicks.
 #[test]
 fn attacks_no_vanilla_client_sends_are_flagged_and_then_dropped() {
     let Some(f) = fixture() else {
@@ -1214,7 +1218,7 @@ fn attacks_no_vanilla_client_sends_are_flagged_and_then_dropped() {
             flagged_by.is_some_and(|tick| tick <= 1),
             "{aura}: {flagged_by:?}"
         );
-        assert!(bench.kicked().is_some(), "{aura}: level {level}");
+        assert_eq!(bench.kicked(), None, "{aura}: level {level}");
         assert!(hits <= 6, "{aura}: {hits} attacks landed");
     }
 }
