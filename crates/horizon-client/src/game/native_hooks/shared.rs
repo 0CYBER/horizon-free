@@ -1184,6 +1184,7 @@ impl Game<'_> {
         // joined first): its social properties apply from here too, not only
         // while a title exists to poll them.
         crate::title::apply_fetched_account_properties();
+        self.refresh_chat_abilities();
         let blocked = self.toasts_held() || self.toast_slots_used() & 1 != 0;
         let pending = self.title.as_mut().and_then(|title| {
             title.poll_backup();

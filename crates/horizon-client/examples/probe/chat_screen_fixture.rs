@@ -48,6 +48,19 @@ pub fn main() -> horizon_client::Result<()> {
             .filter_map(|s| s.as_str().map(str::to_owned))
             .collect();
         let (w, h) = (int(&case["width"]), int(&case["height"]));
+        // `Minecraft.computeChatAbilities`' inputs (defaults as the oracle's:
+        // single player, launcher and profile allow chat).
+        let visibility = match case["chatVisibility"].as_str().unwrap_or("full") {
+            "system" => ChatVisibility::System,
+            "hidden" => ChatVisibility::Hidden,
+            _ => ChatVisibility::Full,
+        };
+        let abilities = ChatAbilities::compute(
+            visibility,
+            case["multiplayer"] == true,
+            case["allowsChat"] != false,
+            case["chatAllowed"] != false,
+        );
         let mut screen = ChatScreen::new(
             &m,
             &c,
@@ -56,7 +69,7 @@ pub fn main() -> horizon_client::Result<()> {
             history.len(),
             w,
             h,
-            ChatAbilities::new(ChatVisibility::Full),
+            abilities,
         );
         screen.auto_suggestions = case["autoSuggest"] == true;
         let mut closed = false;
@@ -138,7 +151,10 @@ pub fn main() -> horizon_client::Result<()> {
         writeln!(
             out,
             "{}",
-            json!({"value": input.value, "cursor": input.cursor, "highlight": input.highlight, "display": input.display,
+            json!({"sendMessages": abilities.send_messages, "sendCommands": abilities.send_commands,
+                   "receivePlayerMessages": abilities.receive_player_messages,
+                   "receiveSystemMessages": abilities.receive_system_messages,
+                   "value": input.value, "cursor": input.cursor, "highlight": input.highlight, "display": input.display,
                    "draws": pack_screen_fixture::encode(&draws)})
         )?;
     }

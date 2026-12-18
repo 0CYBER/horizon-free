@@ -1015,8 +1015,9 @@ pub fn clear_account_status_for_test() {
 }
 
 /// Apply the fetched account's social properties (`Minecraft`'s constructor:
-/// the friends service and the `CHAT_FRIENDS_ONLY` user flag) whenever the
-/// fetch has landed, from owner code that runs during play too. Idempotent:
+/// the friends service and the `CHAT_FRIENDS_ONLY`/`CHAT_ALLOWED` user flags)
+/// whenever the fetch has landed, from owner code that runs during play too.
+/// Idempotent:
 /// `social::init` starts once and the flag is a plain store.
 pub fn apply_fetched_account_properties() {
     let Some(status) = account_status() else {
@@ -1027,6 +1028,7 @@ pub fn apply_fetched_account_properties() {
         status.properties.accept_friend_invites,
     );
     crate::social::set_chat_friends_only(status.properties.chat_friends_only);
+    crate::social::set_chat_allowed(status.properties.chat_allowed);
 }
 
 impl Title {

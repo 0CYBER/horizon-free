@@ -740,6 +740,9 @@ impl Game<'_> {
         handle.world_name = world_name;
         self.server_packs_world_pack(&folder);
         self.connect_local(pipe, &player)?;
+        // `Minecraft.doWorldLoad`'s join end: the friends presence status
+        // posts at the next tick instead of the long fallback interval.
+        horizon_client::social::try_update_presence();
         if let Some(r) = self.remote.as_mut() {
             // `new LevelLoadTracker(newWorld ? 500L : 0L)`.
             r.level_load = horizon_client::level_loading::LevelLoadTracker::new(if new_world {

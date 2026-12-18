@@ -924,6 +924,58 @@ fn the_chat_option_decides_what_may_be_sent() {
     }
 }
 
+/// `Minecraft.computeChatAbilities`: on a multiplayer server the launcher
+/// and profile restrictions take the messages and player messages (as
+/// Commands Only does) and leave the commands and system messages; off one
+/// they do not apply, whatever the launcher and profile say.
+#[test]
+fn the_launcher_and_profile_restrictions_take_only_the_chat() {
+    let fields = |a: &ChatAbilities| {
+        (
+            a.send_messages,
+            a.send_commands,
+            a.receive_player_messages,
+            a.receive_system_messages,
+        )
+    };
+    // Single player: the option alone, profile and launcher flags aside.
+    for (allows_chat, chat_allowed) in [(true, true), (false, true), (true, false), (false, false)]
+    {
+        let abilities =
+            ChatAbilities::compute(ChatVisibility::Full, false, allows_chat, chat_allowed);
+        assert_eq!(
+            fields(&abilities),
+            (true, true, true, true),
+            "single player"
+        );
+        assert!(!abilities.any_restriction());
+    }
+    // Multiplayer with chat allowed by both: the option alone.
+    let abilities = ChatAbilities::compute(ChatVisibility::Full, true, true, true);
+    assert_eq!(fields(&abilities), (true, true, true, true));
+    assert!(!abilities.any_restriction());
+    // Either restriction alone takes the chat and player messages only.
+    for (allows_chat, chat_allowed) in [(false, true), (true, false), (false, false)] {
+        let abilities =
+            ChatAbilities::compute(ChatVisibility::Full, true, allows_chat, chat_allowed);
+        assert_eq!(
+            fields(&abilities),
+            (false, true, false, true),
+            "launcher {allows_chat}, profile {chat_allowed}"
+        );
+        assert!(abilities.any_restriction());
+        assert!(!abilities.allows("hi"));
+        assert!(abilities.allows("/time set day"));
+        assert!(!abilities.shows(ChatSource::Player));
+        assert!(abilities.shows(ChatSource::Server));
+    }
+    // The option's stronger restrictions still take what they take on top.
+    let abilities = ChatAbilities::compute(ChatVisibility::Hidden, true, true, false);
+    assert_eq!(fields(&abilities), (false, false, false, false));
+    let abilities = ChatAbilities::compute(ChatVisibility::System, true, false, true);
+    assert_eq!(fields(&abilities), (false, true, false, true));
+}
+
 /// The restriction the option sets is a usage line: red, under the input, for
 /// a command the Chat option takes and for a message it takes.
 #[test]

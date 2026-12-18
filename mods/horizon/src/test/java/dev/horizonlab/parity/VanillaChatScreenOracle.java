@@ -1,6 +1,7 @@
 package dev.horizonlab.parity;
 
 import com.google.gson.*;
+import com.mojang.authlib.minecraft.UserApiService;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.context.CommandContext;
@@ -62,6 +63,7 @@ import net.minecraft.server.players.PlayerList;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.ArrayListDeque;
 import net.minecraft.util.Util;
+import net.minecraft.world.entity.player.ChatVisiblity;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.Level;
@@ -283,6 +285,27 @@ public final class VanillaChatScreenOracle {
         put(options, Options.class, "backgroundForChatOnly", option(c.get("chatOnly").getAsBoolean()));
         put(options, Options.class, "textBackgroundOpacity", option(c.get("opacity").getAsDouble()));
         put(options, Options.class, "saveChatDrafts", option(false));
+        put(options, Options.class, "chatVisibility", option(switch (c.has("chatVisibility") ? c.get("chatVisibility").getAsString() : "full") {
+            case "system" -> ChatVisiblity.SYSTEM;
+            case "hidden" -> ChatVisiblity.HIDDEN;
+            default -> ChatVisiblity.FULL;
+        }));
+        // Minecraft.computeChatAbilities' inputs, per case (defaults: a
+        // single-player session with chat allowed by launcher and profile):
+        // not a local server reads as a multiplayer server, and the profile
+        // flag is the CHAT_ALLOWED user flag.
+        boolean multiplayer = c.has("multiplayer") && c.get("multiplayer").getAsBoolean();
+        put(mc, Minecraft.class, "isLocalServer", !multiplayer);
+        put(mc, Minecraft.class, "allowsChat", !c.has("allowsChat") || c.get("allowsChat").getAsBoolean());
+        boolean chatAllowed = !c.has("chatAllowed") || c.get("chatAllowed").getAsBoolean();
+        put(mc, Minecraft.class, "userPropertiesFuture", CompletableFuture.completedFuture(
+            new UserApiService.UserProperties(
+                chatAllowed ? Set.<UserApiService.UserFlag>of(UserApiService.UserFlag.CHAT_ALLOWED) : Set.<UserApiService.UserFlag>of(),
+                Map.of())));
+        put(mc, Minecraft.class, "options", options);
+        var abilities = mc.computeChatAbilities();
+        var player = (LocalPlayer) get(mc, Minecraft.class, "player");
+        put(player, LocalPlayer.class, "chatAbilities", abilities);
         var window = alloc(com.mojang.blaze3d.platform.Window.class);
         put(window, com.mojang.blaze3d.platform.Window.class, "guiScaledWidth", width);
         put(window, com.mojang.blaze3d.platform.Window.class, "guiScaledHeight", height);
@@ -341,6 +364,10 @@ public final class VanillaChatScreenOracle {
         var renderables = (List<Renderable>) get(screen, Screen.class, "renderables");
         for (var r : renderables) r.extractRenderState(g, mx, my, 1.0F);
         ((CommandSuggestions) get(screen, ChatScreen.class, "commandSuggestions")).extractRenderState(g, mx, my);
+        result.addProperty("sendMessages", abilities.canSendMessages());
+        result.addProperty("sendCommands", abilities.canSendCommands());
+        result.addProperty("receivePlayerMessages", abilities.canReceivePlayerMessages());
+        result.addProperty("receiveSystemMessages", abilities.canReceiveSystemMessages());
         result.addProperty("value", input.getValue());
         result.addProperty("cursor", input.getCursorPosition());
         result.addProperty("highlight", (int) get(input, EditBox.class, "highlightPos"));

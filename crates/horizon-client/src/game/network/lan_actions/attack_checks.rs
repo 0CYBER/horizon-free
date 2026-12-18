@@ -95,7 +95,8 @@ impl Game<'_> {
         }
     }
 
-    /// The main-hand stack has `minecraft:piercing_weapon` (a spear's).
+    /// The main-hand stack has `minecraft:piercing_weapon`: its item
+    /// defaults merged with the stack's patch, a removal honored.
     pub(in crate::game) fn holds_piercing_weapon(&self) -> bool {
         self.held().is_some_and(|stack| {
             self.pack

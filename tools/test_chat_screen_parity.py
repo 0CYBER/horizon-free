@@ -14,7 +14,9 @@ horizon_client::chat::ChatScreen on Horizon's dispatcher. After the actions
 the input's value, cursor, selection and scroll and the screen's GUI calls
 (the input background, the EditBox with its argument colouring, cursor,
 selection and suggestion text, then the suggestion list or the usage lines)
-must agree.
+must agree. The grid cases at the end instead compare
+Minecraft.computeChatAbilities' four permissions across the Chat option,
+multiplayer status and the launcher/profile restrictions.
 
   test_chat_screen_parity.py [--count N] [--detail N]
 """
@@ -122,6 +124,19 @@ def cases(count):
                 'actions': [{'type': 'type', 'text': 'draft'}, {'type': 'key', 'key': 'up'},
                             {'type': 'key', 'key': 'up'}, {'type': 'key', 'key': 'home'},
                             {'type': 'key', 'key': 'down'}, {'type': 'key', 'key': 'down'}]})
+    # Minecraft.computeChatAbilities over its whole input grid: the Chat
+    # option's visibility, a multiplayer server or not, and the launcher
+    # (--disableChat) and profile (CHAT_ALLOWED) restrictions. The oracle
+    # computes the abilities with the real method and reports the four
+    # permissions; the fixture reports ChatAbilities::compute's.
+    for visibility in ('full', 'system', 'hidden'):
+        for multiplayer in (False, True):
+            for allows_chat in (False, True):
+                for chat_allowed in (False, True):
+                    out.append({'width': 640, 'height': 360, 'initial': '', 'history': [], 'autoSuggest': True,
+                                'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0], 'blink': 0,
+                                'chatVisibility': visibility, 'multiplayer': multiplayer,
+                                'allowsChat': allows_chat, 'chatAllowed': chat_allowed, 'actions': []})
     # MouseHandler supplies the double-click flag; executing two events quickly
     # must not silently turn the second single click into word selection.
     for double_click in (False, True):
@@ -204,7 +219,8 @@ def main():
         print('ORACLE ERROR', e[:1500])
     for c, v, r in bad[:args.detail]:
         print('MISMATCH', json.dumps({k: c[k] for k in c if k != 'history'})[:1500])
-        for k in ('closed', 'value', 'cursor', 'highlight', 'display'):
+        for k in ('closed', 'sendMessages', 'sendCommands', 'receivePlayerMessages',
+                  'receiveSystemMessages', 'value', 'cursor', 'highlight', 'display'):
             if v.get(k) != r.get(k):
                 print(f'   {k}: vanilla {v.get(k)!r} | horizon {r.get(k)!r}')
         a, b = v.get('draws', []), r.get('draws', [])

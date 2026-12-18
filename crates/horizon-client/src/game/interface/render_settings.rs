@@ -164,8 +164,7 @@ impl Game<'_> {
     pub(super) fn apply_settings(&mut self) {
         self.bind_mod_mappings();
         // LocalPlayer.refreshChatAbilities: the chat shows what the Chat option allows.
-        let abilities = self.chat_abilities();
-        self.ui.chat.set_abilities(&self.gui.atlas.font, abilities);
+        self.refresh_chat_abilities();
         let old_radius = self.streaming.radius;
         // The streaming sweep and LOD plan resize their views around resident terrain.
         // An empty dedicated-server level keeps no circle around `(0, 0)` (vanilla has

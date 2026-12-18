@@ -149,6 +149,20 @@ impl Game<'_> {
         self.acting_abilities
             .map_or(self.creative, |a| a.instabuild)
     }
+    /// `Abilities.mayfly`. The acting player's abilities when it acts;
+    /// otherwise the local player's, which the mode changes and a server's
+    /// abilities packet set (`player.may_fly`), or the mode's own setting
+    /// before a player exists.
+    pub(super) fn may_fly(&self) -> bool {
+        self.acting_abilities.map_or_else(
+            || {
+                self.player
+                    .as_ref()
+                    .map_or(self.creative || self.spectator(), |p| p.may_fly)
+            },
+            |a| a.may_fly,
+        )
+    }
     pub(super) fn mode_id(&self) -> i32 {
         self.mode.id()
     }

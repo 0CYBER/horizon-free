@@ -102,8 +102,9 @@ impl ChatVisibility {
     }
 }
 
-/// `ChatAbilities`: what the Chat option allows, as `Minecraft.computeChatAbilities`
-/// derives it from the visibility alone (`ChatRestriction`).
+/// `ChatAbilities`: what the chat allows, as `Minecraft.computeChatAbilities`
+/// derives it: the Chat option's restriction (`ChatRestriction`), plus the
+/// launcher and profile restrictions on a multiplayer server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChatAbilities {
     pub send_messages: bool,
@@ -137,6 +138,26 @@ impl ChatAbilities {
             },
         }
     }
+    /// `Minecraft.computeChatAbilities`: the Chat option's restriction, and
+    /// on a multiplayer server `DISABLED_BY_LAUNCHER` when the launcher
+    /// turned chat off (`allows_chat` false) or `DISABLED_BY_PROFILE` when
+    /// the profile lacks `CHAT_ALLOWED` (`chat_allowed` false). Each of
+    /// those takes the messages and the player messages
+    /// (`ChatRestriction.disablePlayerMessages`), leaving the commands
+    /// and system messages to the option's restriction.
+    pub fn compute(
+        visibility: ChatVisibility,
+        multiplayer_server: bool,
+        allows_chat: bool,
+        chat_allowed: bool,
+    ) -> Self {
+        let mut abilities = Self::new(visibility);
+        if multiplayer_server && (!allows_chat || !chat_allowed) {
+            abilities.send_messages = false;
+            abilities.receive_player_messages = false;
+        }
+        abilities
+    }
     /// `visibleMessagesFilter`: the client's own lines always show.
     pub fn shows(&self, source: ChatSource) -> bool {
         match source {
@@ -145,7 +166,7 @@ impl ChatAbilities {
             ChatSource::Client => true,
         }
     }
-    /// `ChatAbilities.hasAnyRestrictions`: the Chat option takes something.
+    /// `ChatAbilities.hasAnyRestrictions`: a restriction takes something.
     pub fn any_restriction(&self) -> bool {
         *self != Self::new(ChatVisibility::Full)
     }

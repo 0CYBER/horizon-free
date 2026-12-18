@@ -113,6 +113,9 @@ impl Game<'_> {
         // restriction must be in force before the first packet below shows,
         // whatever the active screen. Idempotent, like the title's own poll.
         crate::title::apply_fetched_account_properties();
+        // The widget's receiving filter caches the abilities, so a flag
+        // landing now refreshes it before the first packet below shows.
+        self.refresh_chat_abilities();
         let polled = self.poll_remote_events(phase);
         // The block events and block changes of a piston clock start and end
         // thousands of moves at once: the collision view and the renderer

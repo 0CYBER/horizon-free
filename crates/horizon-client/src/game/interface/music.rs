@@ -313,7 +313,8 @@ impl Game<'_> {
             boss_music: self.boss_music(),
             background: &background,
             probe_volume,
-            creative: self.creative,
+            // `getAbilities().instabuild && getAbilities().mayfly`.
+            creative: self.creative && self.may_fly(),
             underwater: self.ambience.was_underwater(),
         };
         (situation.music(), situation.volume())
@@ -548,6 +549,41 @@ mod resume_tests {
             assert!(
                 !game.audio.engine.game_paused(),
                 "still resumed once the pause flag falls"
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod situational_music_tests {
+    use super::*;
+
+    /// `Minecraft.getSituationalMusic`: the creative pool needs
+    /// `instabuild && mayfly` — a creative player whose mayfly a server
+    /// cleared keeps the default music.
+    #[test]
+    #[ignore = "daily"]
+    fn creative_music_waits_for_mayfly() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let mut player = horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+            )
+            .unwrap();
+            player.ground.on_ground = true;
+            game.player = Some(player);
+            game.set_mode(horizon_client::command::args::GameMode::Creative);
+            let sound = |game: &Game<'_>| game.situational_music().0.map(|m| m.sound);
+            assert_eq!(
+                sound(game).as_deref(),
+                Some("minecraft:music.creative"),
+                "instabuild and mayfly: the creative pool"
+            );
+            game.player.as_mut().unwrap().may_fly = false;
+            assert_ne!(
+                sound(game).as_deref(),
+                Some("minecraft:music.creative"),
+                "instabuild without mayfly: the default pool"
             );
         });
     }

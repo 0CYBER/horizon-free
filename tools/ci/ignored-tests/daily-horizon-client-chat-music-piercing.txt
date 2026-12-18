@@ -1,0 +1,7 @@
+# The profile chat restriction landing in the game's chat abilities, the
+# piercing guard reading the held stack's component, and creative music
+# waiting for mayfly: all three need the prepared resources (a client or
+# server game over them).
+horizon-client game::chat::tests::a_profile_without_chat_is_restricted_only_on_a_multiplayer_server lib daily resources
+horizon-client game::hand::tests::piercing_follows_the_component_not_the_spear_table lib daily resources
+horizon-client game::music::situational_music_tests::creative_music_waits_for_mayfly lib daily resources

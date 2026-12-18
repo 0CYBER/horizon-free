@@ -133,6 +133,60 @@ pub fn send_offline_presence() {
 mod tests {
     use super::*;
 
+    /// `PresenceHandler.tryUpdatePresence`: with the interval since the
+    /// last post already past, the next tick posts (clearing the flag and
+    /// the post time); without the flag the same tick waits for the long
+    /// fallback. The shared handler state is restored afterwards.
+    #[test]
+    fn try_update_presence_posts_at_the_next_interval() {
+        use super::super::{Friend, FriendData};
+        let saved = {
+            let inner = lock();
+            (
+                inner.manager.friend_list_enabled,
+                inner.handler.latest.clone(),
+                inner.presence.update,
+                inner.presence.last_post,
+            )
+        };
+        let restore = |enabled: bool, latest: FriendData, update: bool, last_post: Instant| {
+            let mut inner = lock();
+            inner.manager.friend_list_enabled = enabled;
+            inner.handler.latest = latest;
+            inner.presence.update = update;
+            inner.presence.last_post = last_post;
+        };
+        let past_interval = Instant::now() - Duration::from_secs(90);
+        {
+            let mut inner = lock();
+            inner.manager.friend_list_enabled = true;
+            inner.handler.latest = FriendData {
+                friends: vec![Friend {
+                    id: 1,
+                    name: "Alex".into(),
+                }],
+                incoming: Vec::new(),
+                outgoing: Vec::new(),
+            };
+            inner.presence.update = false;
+            inner.presence.last_post = past_interval;
+        }
+        // No flag: a tick one interval past the last post does not post.
+        tick();
+        assert_eq!(lock().presence.last_post, past_interval);
+        // The flag: the next tick posts, however long the fallback is.
+        try_update_presence();
+        tick();
+        let inner = lock();
+        assert!(!inner.presence.update, "the post cleared the flag");
+        assert!(
+            inner.presence.last_post > past_interval,
+            "the post was made"
+        );
+        drop(inner);
+        restore(saved.0, saved.1, saved.2, saved.3);
+    }
+
     #[test]
     fn the_share_presence_option_maps_to_its_levels() {
         assert_eq!(SharePresence::of(0), SharePresence::None);
