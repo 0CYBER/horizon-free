@@ -264,6 +264,16 @@ pub struct BlockCollisionScan<'w, 'c, W: BlockCollisionWorld> {
     index: usize,
     /// The cell at `index`, relative to `start` (x fastest, then y, then z).
     cursor: [usize; 3],
+    /// Block position of the `cursor` cell, advanced with it instead of
+    /// rebuilt from `start` at every cell.
+    pos: BlockPos,
+    /// Outer-layer count of the `cursor` cell's y and z coordinates: constant
+    /// along a row, so a cell's kind is this plus its x outer flag.
+    row_outer: usize,
+    /// `pos.y >> 4` and `pos.z >> 4` for the `cursor` row and plane: only a
+    /// row or plane change can move them, so they are not recomputed per cell.
+    section_y: i32,
+    chunk_z: i32,
     count: usize,
     budget: usize,
     /// The last cell's chunk and its section's facts: the cells of a row in one chunk share
@@ -308,6 +318,10 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
             sizes: sizes.map(|s| s as usize),
             index: 0,
             cursor: [0; 3],
+            pos: start,
+            row_outer: 2,
+            section_y: start.y >> 4,
+            chunk_z: start.z >> 4,
             count,
             budget: candidate_budget,
             here: None,
@@ -417,54 +431,67 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
         Ok(facts)
     }
 
+    /// Move to the next row (the cursor's x wrapped): y steps, and z when y
+    /// wraps, with `pos` and the row-cached facts following.
+    #[inline]
+    fn next_row(&mut self) {
+        let [_width, height, depth] = self.sizes;
+        self.cursor[0] = 0;
+        self.pos.x = self.start.x;
+        self.cursor[1] += 1;
+        self.pos.y = self.pos.y.wrapping_add(1);
+        if self.cursor[1] == height {
+            self.cursor[1] = 0;
+            self.pos.y = self.start.y;
+            self.cursor[2] += 1;
+            self.pos.z = self.pos.z.wrapping_add(1);
+            self.row_outer = 1 + usize::from(self.cursor[2] == depth - 1);
+            self.chunk_z = self.pos.z >> 4;
+        } else {
+            self.row_outer = usize::from(self.cursor[1] == height - 1)
+                + usize::from(self.cursor[2] == 0 || self.cursor[2] == depth - 1);
+        }
+        self.section_y = self.pos.y >> 4;
+    }
+
     /// Move the cursor `n` cells further along its row; `n` must not pass
     /// the row's end.
     fn skip(&mut self, n: usize) {
         if n == 0 {
             return;
         }
-        let [width, height, _] = self.sizes;
         self.index += n;
         self.cursor[0] += n;
-        if self.cursor[0] == width {
-            self.cursor[0] = 0;
-            self.cursor[1] += 1;
-            if self.cursor[1] == height {
-                self.cursor[1] = 0;
-                self.cursor[2] += 1;
-            }
+        self.pos.x = self.pos.x.wrapping_add(n as i32);
+        if self.cursor[0] == self.sizes[0] {
+            self.next_row();
         }
     }
 
     fn find_next(&mut self) -> Result<Option<BlockCollisionHit>, CollisionScanError<W::Error>> {
-        while self.index < self.count {
-            if self.index >= self.budget {
-                return Err(CollisionScanError::VisitBudget);
-            }
-            let [width, height, depth] = self.sizes;
-            let relative = self.cursor;
+        let width = self.sizes[0];
+        // Cells are visited while the budget lasts: running out is the same
+        // VisitBudget the per-cell check returned, now without asking twice
+        // (against count and budget) at every cell.
+        let limit = self.count.min(self.budget);
+        while self.index < limit {
+            let rel_x = self.cursor[0];
+            let p = self.pos;
+            let row_outer = self.row_outer;
+            let section_y = self.section_y;
+            let chunk_position = ChunkPos::new(p.x >> 4, self.chunk_z);
             self.index += 1;
             self.cursor[0] += 1;
+            self.pos.x = self.pos.x.wrapping_add(1);
             if self.cursor[0] == width {
-                self.cursor[0] = 0;
-                self.cursor[1] += 1;
-                if self.cursor[1] == height {
-                    self.cursor[1] = 0;
-                    self.cursor[2] += 1;
-                }
+                self.next_row();
             }
-            // How many of the cell's three coordinates lie on the box's outer layer.
-            let kind = usize::from(relative[0] == 0 || relative[0] == width - 1)
-                + usize::from(relative[1] == 0 || relative[1] == height - 1)
-                + usize::from(relative[2] == 0 || relative[2] == depth - 1);
+            // How many of the cell's three coordinates lie on the box's outer layer:
+            // the row's y/z count, cached at the row change, plus this cell's x.
+            let kind = row_outer + usize::from(rel_x == 0 || rel_x == width - 1);
             if kind == 3 {
                 continue;
             }
-            let p = self
-                .start
-                .offset(relative[0] as i32, relative[1] as i32, relative[2] as i32);
-            let chunk_position = p.chunk();
-            let section_y = p.y >> 4;
             let (chunk, facts) = match self.here {
                 Some((chunk, facts))
                     if facts.at == chunk_position && facts.section_y == section_y =>
@@ -477,7 +504,7 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
                         // A chunk that stays missing has nothing in the rest of the row's cells
                         // in it: they are passed at once, as a section without blocks is below.
                         if self.missing_stays {
-                            let rest = self.rest_in_chunk(relative[0], p.x);
+                            let rest = self.rest_in_chunk(rel_x, p.x);
                             self.skip(rest);
                         }
                         continue;
@@ -489,7 +516,7 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
             // budget, which still ends the scan where it would have). A far move's sweep is
             // mostly sky and chunks not loaded.
             if facts.empty {
-                let rest = self.rest_in_chunk(relative[0], p.x);
+                let rest = self.rest_in_chunk(rel_x, p.x);
                 self.skip(rest);
                 continue;
             }
@@ -502,12 +529,8 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
                 // cell is outer: the rest of it in this chunk is passed
                 // at once (never beyond the budget, which still ends the
                 // scan where it would have).
-                if relative[1] == 0
-                    || relative[1] == height - 1
-                    || relative[2] == 0
-                    || relative[2] == depth - 1
-                {
-                    let rest = self.rest_in_chunk(relative[0], p.x);
+                if row_outer != 0 {
+                    let rest = self.rest_in_chunk(rel_x, p.x);
                     self.skip(rest);
                 }
                 continue;
@@ -588,6 +611,9 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
                 position: p,
                 shape: moved,
             }));
+        }
+        if self.index < self.count {
+            return Err(CollisionScanError::VisitBudget);
         }
         Ok(None)
     }
