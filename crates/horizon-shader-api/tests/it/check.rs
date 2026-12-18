@@ -355,6 +355,53 @@ file = "post.wgsl"
 }
 
 #[test]
+fn a_pack_with_biomes_reads_frame_biome_key() {
+    let manifest = r#"
+schema = 1
+id = "biomes"
+name = "Biomes"
+version = "1"
+api = "0.2"
+[[biomes]]
+key = 1
+biomes = ["swamp", "mangrove_swamp"]
+[[post]]
+file = "post.wgsl"
+"#;
+    let post = "fn post(input: PostInput) -> vec4<f32> {\
+        return vec4<f32>(f32(frame.biome_key) / 255.0);\
+    }";
+    let files = [(MANIFEST, manifest), ("post.wgsl", post)]
+        .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+        .into();
+    let pack = Pack::from_files(files).unwrap();
+    check(&pack).unwrap();
+    let composed = horizon_shader_api::compose(&pack, StageKind::Post, "post.wgsl").text;
+    assert!(composed.contains("biome_key: u32"));
+}
+
+#[test]
+fn biome_key_is_the_first_entry_naming_the_biome() {
+    use horizon_shader_api::manifest::{BiomeEntry, biome_key};
+    let entries = [
+        BiomeEntry {
+            key: 2,
+            biomes: vec!["*_peaks".into(), "minecraft:cherry_grove".into()],
+        },
+        BiomeEntry {
+            key: 1,
+            biomes: vec!["swamp".into(), "minecraft:*".into()],
+        },
+    ];
+    // The first matching entry wins whichever patterns it lists, and a pattern without a
+    // namespace is in `minecraft`.
+    assert_eq!(biome_key(&entries, "minecraft:jagged_peaks"), 2);
+    assert_eq!(biome_key(&entries, "minecraft:cherry_grove"), 2);
+    assert_eq!(biome_key(&entries, "minecraft:mangrove_swamp"), 1);
+    assert_eq!(biome_key(&entries, "mod:custom"), 0);
+}
+
+#[test]
 fn naming_either_dynamic_light_field_declares_both() {
     let manifest = r#"
 schema = 1

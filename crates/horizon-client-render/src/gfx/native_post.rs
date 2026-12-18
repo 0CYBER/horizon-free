@@ -2146,6 +2146,8 @@ pub fn frame_inputs(
         }),
         selected_block_material: 0,
         selected_block_padding: [0; 3],
+        biome_key: pack.biome_key,
+        biome_key_padding: [0; 3],
     }
 }
 

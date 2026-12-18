@@ -144,6 +144,10 @@ particles = ["firefly"]    # names, `firefly` or `minecraft:firefly`; the first 
 color = [0.8, 0.9, 0.4]    # each channel 0 to 1; the particle's alpha is its intensity
 reach = 4.0                # blocks, 0.25 to 16; the 16 nearest lights shine, read by MaterialInput.colored_light
 
+[[biomes]]                 # frame.biome_key: the first entry naming the camera's biome wins
+key = 1                    # 1 to 65535; 0 when no entry names the biome or its chunk isn't loaded
+biomes = ["swamp", "*_peaks"]   # biome names (`minecraft:` by default), any number of * each
+
 [[tags]]                   # 32 at most: bit i of MaterialInput.tags (and RayHit.tags) is the i-th tag
 id = "glass"
 sprites = ["block/glass", "block/*_stained_glass"]   # sprite names, at most one * each
@@ -337,6 +341,10 @@ An overlay showing what each pass draws (F3 already shows what each costs).
   `[[entity_materials]]` ids of the items in the main hand (x) and off hand (y), 1..65535, from
   the pack's first entry whose `items` name them; 0 where a hand is empty or no entry names its
   item. Only a pack whose files name `held_item` has the field (#21385).
+- 2026-12-14: API 0.2 (addition, experimental): `[[biomes]]` tables give a pack `frame.biome_key`: the `key`
+  (1..65535) of the first entry naming the camera's biome (names default to the `minecraft` namespace, `*`
+  matches any run of characters), 0 when none matches or the camera's chunk isn't loaded. A pack without
+  `[[biomes]]` doesn't get the field.
 - 2026-12-14: API 0.2 (addition, experimental): `option = "<option>"` on `[[post]]`, `[[before_world]]` and `[[resource]]`
   entries skips the entry at build time while the option is 0: a raster post pass is left out of the chain (its
   `output` stays zeroed), compute and before-world passes create no pipeline, and disabled resources have no GPU

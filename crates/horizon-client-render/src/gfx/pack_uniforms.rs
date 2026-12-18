@@ -85,6 +85,9 @@ pub struct PackInputs {
     pub rainfall: f32,
     /// Whether the biome at the camera is known (its chunk is loaded).
     pub biome_known: bool,
+    /// The running native pack's `frame.biome_key` for the biome at the camera: the first
+    /// `[[biomes]]` entry naming it, 0 when none does or the chunk isn't loaded.
+    pub biome_key: u32,
     /// `heldItemId`, `heldItemId2` (item.properties, 5.3) and `heldBlockLightValue(2)`.
     pub held_items: [i32; 2],
     pub held_light: [i32; 2],

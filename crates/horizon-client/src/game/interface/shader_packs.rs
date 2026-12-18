@@ -1018,6 +1018,9 @@ impl Game<'_> {
         let status = self.pack_player_status();
         let (end_flash, end_flash_direction) = self.end_flash_for_pack(partial);
         let info = biome.map(|b| world_biomes!(self).get(b));
+        let biome_key = self.renderer.as_mut().map_or(0, |renderer| {
+            renderer.biome_key(info.map(|b| b.name.as_str()))
+        });
         let dimension = self.remote.as_ref().map(|r| &r.dimension);
         PackInputs {
             selected_block: None,
@@ -1045,6 +1048,7 @@ impl Game<'_> {
                 horizon_shaders::biome_pack_id(&b.name, names)
             }),
             biome_known: biome.is_some(),
+            biome_key,
             biome_category: info.map_or(0, |b| horizon_shaders::biome_category(&b.name)),
             biome_precipitation: info.map_or(0, |b| {
                 horizon_shaders::biome_precipitation(b.precipitation, b.temperature)

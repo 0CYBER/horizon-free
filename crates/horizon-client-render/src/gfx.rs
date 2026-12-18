@@ -6575,6 +6575,13 @@ impl Renderer {
     pub fn particle_lights(&self) -> Option<&[horizon_shader_api::manifest::ParticleLight]> {
         (self.pack_metadata.as_ref()).map(|n| n.particle_lights.as_slice())
     }
+    /// The running native pack's `frame.biome_key` for the biome `name`: the first
+    /// `[[biomes]]` entry naming it, or 0 when none does or no pack runs.
+    pub fn biome_key(&mut self, name: Option<&str>) -> u32 {
+        self.pack_metadata
+            .as_mut()
+            .map_or(0, |pack| pack.biome_key(name))
+    }
     /// Whether one of Horizon's own packs with `[shadow]` draws, whose shadow pass takes the
     /// frame's `shadow_only` quads.
     pub fn native_shadow(&self) -> bool {

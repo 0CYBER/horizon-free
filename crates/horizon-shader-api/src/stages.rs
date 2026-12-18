@@ -1845,7 +1845,8 @@ impl StageKind {
     /// bolt, when a file names it, the dynamic lights, when a file names either one, the
     /// boss bar field, when a file names `boss_battle`, the player state fields, when a file
     /// names any field in that group, the held item IDs, when a file names `held_item`,
-    /// and the selected block and its material, when a file names either one.
+    /// the selected block and its material, when a file names either one, and the biome key
+    /// for packs with `[[biomes]]`.
     /// `looks`: a terrain hit reads its quad's look (`RAY_LOOKS`), for a stage that
     /// reads one (`check::RAY_LOOK_FIELDS`). With `lights` (the pack's files name the light
     /// functions, `names_lights`) the light sources are there. With `step` (the pack has
@@ -2655,6 +2656,7 @@ pub(crate) fn compose_traced(
         ),
         held_item: files_name(pack, &["held_item"]),
         selection: files_name(pack, &["selected_block", "selected_block_material"]),
+        biome_key: !pack.manifest.biomes.is_empty(),
     };
     let lit = names_lit_tint(pack);
     // Only the stages whose own files name them: a pass that doesn't has no binding 80.
