@@ -1172,6 +1172,21 @@ impl Game<'_> {
                 self.restore_portal_cooldown(id, &tag);
             }
             self.persist.raw.insert(id, tag);
+            // `Entity.load` on a text display resolves its text
+            // (`TextDisplay.readAdditionalSaveData`), whichever path loaded
+            // it: a `/data merge`/`modify entity` lands here too, so the
+            // merged display's new text resolves against itself now, as a
+            // summoned or chunk-loaded one's does.
+            if let Target::Other(_) = t {
+                let kind = self
+                    .others
+                    .iter()
+                    .find(|o| o.id == id)
+                    .map(|o| o.kind.clone());
+                if let Some(kind) = kind {
+                    self.resolve_loaded_text_display(id, &kind);
+                }
+            }
         }
         Ok(())
     }

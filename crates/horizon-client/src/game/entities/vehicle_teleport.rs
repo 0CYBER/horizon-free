@@ -345,7 +345,7 @@ impl Game<'_> {
                 TeleportMotion::Stop => Vec3::ZERO,
             };
             let to = Vec3::new(at[0], at[1], at[2]);
-            super::nether_portal::set_arrival_pose(&mut tag, to, kept, [yaw, pitch], 0.0);
+            super::nether_portal::set_arrival_pose(&mut tag, to, kept, [yaw, pitch], [0.0, 0.0]);
             if matches!(
                 target,
                 Target::Frame(_) | Target::Painting(_) | Target::Cushion(_)

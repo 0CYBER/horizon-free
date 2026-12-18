@@ -200,8 +200,9 @@ pub(super) fn projectile_box(p: &horizon_client::projectiles::Projectile) -> (f3
 }
 /// `Entity.calculatePassengerTransition`: the riders under `tag`'s
 /// `Passengers`, and theirs, keep their place on the vehicle: they move by
-/// what it moved and turn by what it turned.
-fn move_passengers(tag: &mut Tag, by: Vec3, turn: f32) {
+/// what it moved and turn by what it turned, pitch included (leaving the End
+/// adds the world spawn's pitch to vehicle and riders alike).
+fn move_passengers(tag: &mut Tag, by: Vec3, turn: [f32; 2]) {
     let Tag::Compound(c) = tag else {
         return;
     };
@@ -221,8 +222,8 @@ fn move_passengers(tag: &mut Tag, by: Vec3, turn: f32) {
                 r.insert(
                     "Rotation".into(),
                     Tag::List(vec![
-                        Tag::Float((yaw + turn).to_bits()),
-                        Tag::Float(pitch.to_bits()),
+                        Tag::Float((yaw + turn[0]).to_bits()),
+                        Tag::Float((pitch + turn[1]).clamp(-90.0, 90.0).to_bits()),
                     ]),
                 );
             }
@@ -291,10 +292,10 @@ pub(super) fn set_arrival_pose(
     at: Vec3,
     motion: Vec3,
     [yaw, pitch]: [f32; 2],
-    yaw_turn: f32,
+    turn: [f32; 2],
 ) {
     if let Some(was) = horizon_client::entity_nbt::position(tag) {
-        move_passengers(tag, at.subtract(was), yaw_turn);
+        move_passengers(tag, at.subtract(was), turn);
     }
     if let Tag::Compound(c) = tag {
         c.insert("Pos".into(), doubles([at.x, at.y, at.z]));
@@ -2101,28 +2102,36 @@ impl Game<'_> {
             let motion = horizon_client::entity_nbt::motion(&tag);
             let [yaw, pitch] = horizon_client::entity_nbt::rotation(&tag);
             let was_yaw = yaw;
-            let (at, motion, [yaw, pitch]) = if plan.end {
+            let (at, motion, [yaw, pitch], pitch_turn) = if plan.end {
                 // Relative.DELTA: the motion is kept.
                 let at = self.end_portal_exit(&plan);
                 // EndPortalBlock.getPortalDestination: PLACE_PORTAL_TICKET.
                 self.place_portal_ticket(Self::chunk_of(at));
                 let turn =
                     end_portal_rotation(plan.end_entry, [yaw, pitch], self.level.world_spawn_angle);
-                (at, motion, turn)
+                // The riders turn by the spawn's pitch itself (`ROTATION`
+                // relatives), each clamped on its own result, not by what
+                // the vehicle's clamped pitch change was.
+                let pitch_turn = if plan.end_entry {
+                    0.0
+                } else {
+                    self.level.world_spawn_angle[1]
+                };
+                (at, motion, turn, pitch_turn)
             } else {
                 let exit =
                     horizon_client::spans::time("exit_portal", || self.resolve_exit_portal(&plan));
                 match exit {
                     Exit::Found(exit) => {
                         let (at, rotation) = self.arrival(&plan, exit);
-                        (at, rotate_y(motion, -rotation), [yaw + rotation, pitch])
+                        (at, rotate_y(motion, -rotation), [yaw + rotation, pitch], 0.0)
                     }
                     // A region's arrival whose exit has waited past `ARRIVAL_STUCK_TICKS` for ground the region
                     // does not hold lands at the portal closest to its approximate exit (or there) in the region's
                     // own ground, with its motion and rotation as they were: the region does not come home for it,
                     // as it once did to let the server's game search the whole level.
                     Exit::Waiting if self.region_arrivals_stuck() => {
-                        (self.arrival_centre(&plan), motion, [yaw, pitch])
+                        (self.arrival_centre(&plan), motion, [yaw, pitch], 0.0)
                     }
                     Exit::Waiting => {
                         // The exit's rectangle reaches a chunk that is not
@@ -2147,7 +2156,13 @@ impl Game<'_> {
                     }
                 }
             };
-            set_arrival_pose(&mut tag, at, motion, [yaw, pitch], yaw - was_yaw);
+            set_arrival_pose(
+                &mut tag,
+                at,
+                motion,
+                [yaw, pitch],
+                [yaw - was_yaw, pitch_turn],
+            );
             preserve_arrival_cooldown(&mut tag);
             if let Some(uuid) = horizon_client::entity_nbt::uuid(&tag) {
                 self.spectators_landed(uuid, at, yaw);
@@ -2804,11 +2819,67 @@ mod tests {
         assert_eq!(state.cooldown, expected - 1);
     }
 
+    /// Leaving the End turns riders by the spawn's pitch as well as yaw
+    /// (`Entity.calculatePassengerTransition` through
+    /// `PositionMoveRotation.calculateAbsolute`, clamped to ±90), like the
+    /// vehicle; a nether crossing turns neither.
+    #[test]
+    fn resolved_arrival_turns_passenger_pitch_with_the_vehicle() {
+        let rotation = |yaw: f32, pitch: f32| {
+            Tag::List(vec![Tag::Float(yaw.to_bits()), Tag::Float(pitch.to_bits())])
+        };
+        let rider = Tag::compound([
+            ("Pos", doubles([1.0, 2.0, 3.0])),
+            ("Rotation", rotation(10.0, 80.0)),
+            (
+                "Passengers",
+                Tag::List(vec![Tag::compound([
+                    ("Pos", doubles([1.0, 3.0, 3.0])),
+                    ("Rotation", rotation(-5.0, 5.0)),
+                ])]),
+            ),
+        ]);
+        let mut tag = Tag::compound([
+            ("Pos", doubles([0.0, 0.0, 0.0])),
+            ("Rotation", rotation(0.0, 0.0)),
+            ("Passengers", Tag::List(vec![rider])),
+        ]);
+        // Out of the End at a spawn pitched 20 degrees down: the rider at
+        // pitch 80 clamps to 90, the nested one takes the full turn.
+        set_arrival_pose(
+            &mut tag,
+            Vec3::new(64.0, 48.0, 64.0),
+            Vec3::ZERO,
+            [30.0, 20.0],
+            [30.0, 20.0],
+        );
+        let riders = match tag.get("Passengers") {
+            Some(Tag::List(riders)) => riders,
+            other => panic!("passengers lost: {other:?}"),
+        };
+        assert_eq!(horizon_client::entity_nbt::rotation(&riders[0]), [40.0, 90.0]);
+        let nested = match riders[0].get("Passengers") {
+            Some(Tag::List(nested)) => nested,
+            other => panic!("nested passenger lost: {other:?}"),
+        };
+        assert_eq!(horizon_client::entity_nbt::rotation(&nested[0]), [25.0, 25.0]);
+        assert_eq!(
+            horizon_client::entity_nbt::position(&riders[0]),
+            Some(Vec3::new(65.0, 50.0, 67.0))
+        );
+    }
+
     #[test]
     fn resolved_arrival_keeps_source_cooldown() {
         for cooldown in [2, 10, 300] {
             let mut tag = Tag::compound([("PortalCooldown", Tag::Int(cooldown))]);
-            set_arrival_pose(&mut tag, Vec3::ZERO, Vec3::ZERO, [90.0, 0.0], 90.0);
+            set_arrival_pose(
+                &mut tag,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                [90.0, 0.0],
+                [90.0, 0.0],
+            );
             assert_eq!(tag.get("PortalCooldown"), Some(&Tag::Int(cooldown)));
             assert_eq!(horizon_client::entity_nbt::position(&tag), Some(Vec3::ZERO));
         }

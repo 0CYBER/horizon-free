@@ -78,6 +78,60 @@ fn default_separator() -> Text {
     Text::literal(", ").with_color(horizon_client::text::GRAY)
 }
 
+/// The style fields of a component object, as `Style`'s codec writes them.
+const STYLE_KEYS: &[&str] = &[
+    "color",
+    "shadow_color",
+    "bold",
+    "italic",
+    "underlined",
+    "strikethrough",
+    "obfuscated",
+    "click_event",
+    "hover_event",
+    "insertion",
+    "font",
+];
+
+/// A resolved contents result as one component object: an array is an empty
+/// root over its elements, a string a plain literal.
+fn wrap_component(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Object(_) => v,
+        Value::Array(items) => serde_json::json!({ "text": "", "extra": items }),
+        Value::String(s) => serde_json::json!({ "text": s }),
+        _ => serde_json::json!({ "text": "" }),
+    }
+}
+
+/// Whether a JSON value decodes as a component at all (`ComponentSerialization`):
+/// a string, an object, or an array of components. An interpreted NBT element
+/// that does not (`NbtContents.resolve` drops a failed parse element) is
+/// dropped instead of becoming an empty piece.
+fn decodes_as_component(v: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match v {
+        Value::String(_) | Value::Object(_) => true,
+        Value::Array(items) => items.iter().all(decodes_as_component),
+        _ => false,
+    }
+}
+
+/// `MutableComponent.append`: one more sibling under the root contents.
+fn append_sibling(root: &mut serde_json::Value, sibling: serde_json::Value) {
+    if let serde_json::Value::Object(fields) = root {
+        if let Some(serde_json::Value::Array(extra)) = fields.get_mut("extra") {
+            extra.push(sibling);
+        } else {
+            fields.insert(
+                "extra".into(),
+                serde_json::Value::Array(vec![sibling]),
+            );
+        }
+    }
+}
+
 impl Game<'_> {
     /// `ComponentArgument.getResolvedComponent` for the source
     /// (`ResolutionContext.create(source)`), selectors joined by
@@ -158,7 +212,12 @@ impl Game<'_> {
                     };
                     self.resolve_selector_component(o, &mut lookup)
                 } else if (typed == Some("nbt") || typed.is_none()) && o.contains_key("nbt") {
-                    self.resolve_nbt_component(o)
+                    let mut lookup = |m: &serde_json::Map<String, serde_json::Value>| {
+                        out.iter()
+                            .find(|(k, _)| std::ptr::eq(*k, m))
+                            .map(|(_, t)| t.clone())
+                    };
+                    self.resolve_nbt_component(o, target, 0, &mut lookup)
                 } else {
                     return Ok(());
                 };
@@ -262,8 +321,62 @@ impl Game<'_> {
             ));
         Ok(format.format(score.value))
     }
-    /// The text of an `nbt` component.
-    fn resolve_nbt_component(&mut self, o: &serde_json::Map<String, serde_json::Value>) -> Text {
+    /// The text of an `nbt` component (`NbtContents.resolve`): the path's
+    /// values joined by the object's own `separator`, else the no-style
+    /// `", "` default; an interpreted value is itself resolved against
+    /// `target` first, as vanilla resolves the parsed component.
+    fn resolve_nbt_component(
+        &mut self,
+        o: &serde_json::Map<String, serde_json::Value>,
+        target: Option<Target>,
+        depth: usize,
+        contents: &mut dyn FnMut(&serde_json::Map<String, serde_json::Value>) -> Option<Text>,
+    ) -> Text {
+        let plain = o.get("plain").and_then(|v| v.as_bool()) == Some(true);
+        let interpret = o.get("interpret").and_then(|v| v.as_bool()) == Some(true);
+        let separator = match o.get("separator") {
+            Some(sep) => horizon_client::component::to_text_with(
+                sep,
+                &mut |s| format_list(self.selector_names(s), &default_separator()),
+                contents,
+            ),
+            None => Text::literal(", "),
+        };
+        let mut out = Text::empty();
+        let mut first = true;
+        for tag in self.nbt_tag_values(o) {
+            let piece = if interpret {
+                let json = horizon_client::scoreboard::tag_to_json(&tag);
+                // An element that does not decode as a component fails its
+                // parse and is dropped, like a failed resolution below.
+                if !decodes_as_component(&json) {
+                    continue;
+                }
+                match self.resolve_display_json(json, target, depth + 1) {
+                    // `NbtContents.resolve` catches a failed element's
+                    // resolution and drops just that element.
+                    None => continue,
+                    Some((json, _)) => horizon_client::scoreboard::comp_text(&json),
+                }
+            } else if plain {
+                Text::literal(horizon_client::snbt::pretty(&tag).plain())
+            } else {
+                horizon_client::snbt::pretty(&tag)
+            };
+            if !first {
+                out.push(separator.clone());
+            }
+            first = false;
+            out.push(piece);
+        }
+        out
+    }
+    /// The values an `nbt` object's path matches, in source and path order
+    /// (the stream `NbtContents.resolve` formats).
+    fn nbt_tag_values(
+        &mut self,
+        o: &serde_json::Map<String, serde_json::Value>,
+    ) -> Vec<horizon_core::nbt::Tag> {
         use horizon_core::nbt::Tag;
         let path = o.get("nbt").and_then(|v| v.as_str()).unwrap_or("");
         let mut sources: Vec<Tag> = Vec::new();
@@ -299,31 +412,368 @@ impl Game<'_> {
             }
         }
         let Ok(compiled) = horizon_client::nbt_path::NbtPath::parse(path) else {
-            return Text::empty();
+            return Vec::new();
         };
+        sources
+            .iter()
+            .flat_map(|data| compiled.get(data).unwrap_or_default())
+            .collect()
+    }
+    /// `SelectorContents.resolve` as a component tree: one match is its
+    /// display-name component itself, several are joined by the resolved
+    /// `separator` (else `ComponentUtils.DEFAULT_SEPARATOR`) under an empty
+    /// root, as `ComponentUtils.formatList` builds it.
+    fn resolve_selector_json(
+        &mut self,
+        raw: &str,
+        separator: Option<serde_json::Value>,
+        target: Option<Target>,
+        depth: usize,
+    ) -> Option<serde_json::Value> {
+        use serde_json::Value;
+        let names: Vec<Value> = self
+            .selector_names(raw)
+            .iter()
+            .map(Text::component)
+            .collect();
+        // `SelectorContents.resolve` finds the entities, then resolves the
+        // separator, so a separator selector draws after the contents'.
+        let separator = match separator {
+            Some(separator) => self.resolve_display_json(separator, target, depth + 1)?.0,
+            None => default_separator().component(),
+        };
+        Some(match names.len() {
+            0 => serde_json::json!({ "text": "" }),
+            1 => names.into_iter().next().expect("one name"),
+            _ => {
+                let mut extra = Vec::new();
+                for (index, name) in names.into_iter().enumerate() {
+                    if index > 0 {
+                        extra.push(separator.clone());
+                    }
+                    extra.push(name);
+                }
+                serde_json::json!({ "text": "", "extra": extra })
+            }
+        })
+    }
+    /// `NbtContents.resolve` as a component tree: the pieces are reduced as
+    /// vanilla reduces them (`acc.append(separator).append(piece)`), each
+    /// rich or plain piece an empty root over its styled (or plain) spans,
+    /// an interpreted piece the parsed component resolved against `target`.
+    fn resolve_nbt_json(
+        &mut self,
+        o: &serde_json::Map<String, serde_json::Value>,
+        target: Option<Target>,
+        depth: usize,
+    ) -> Option<serde_json::Value> {
+        use serde_json::Value;
         let plain = o.get("plain").and_then(|v| v.as_bool()) == Some(true);
         let interpret = o.get("interpret").and_then(|v| v.as_bool()) == Some(true);
-        let mut out = Text::empty();
-        let mut first = true;
-        for data in &sources {
-            for tag in compiled.get(data).unwrap_or_default() {
-                if !first {
-                    out.push(Text::literal(", "));
+        // `DEFAULT_NO_STYLE_SEPARATOR`: ", " with no style. The separator is
+        // part of the contents, resolved here as `NbtContents.resolve` does.
+        let separator = match o.get("separator").cloned() {
+            Some(separator) => self.resolve_display_json(separator, target, depth + 1)?.0,
+            None => serde_json::json!({ "text": ", " }),
+        };
+        let mut result: Option<Value> = None;
+        for tag in self.nbt_tag_values(o) {
+            let piece = if interpret {
+                let json = horizon_client::scoreboard::tag_to_json(&tag);
+                // An element that does not decode as a component fails its
+                // parse and is dropped, like a failed resolution below.
+                if !decodes_as_component(&json) {
+                    continue;
                 }
-                first = false;
-                let piece = if interpret {
-                    horizon_client::scoreboard::comp_text(&horizon_client::scoreboard::tag_to_json(
-                        &tag,
-                    ))
-                } else if plain {
-                    Text::literal(horizon_client::snbt::pretty(&tag).plain())
-                } else {
-                    horizon_client::snbt::pretty(&tag)
-                };
-                out.push(piece);
+                match self.resolve_display_json(json, target, depth + 1) {
+                    // `NbtContents.resolve` catches a failed element's
+                    // resolution and drops just that element.
+                    None => continue,
+                    Some((json, _)) => wrap_component(json),
+                }
+            } else if plain {
+                let pretty = horizon_client::snbt::pretty(&tag);
+                Value::Object(
+                    [
+                        ("text".into(), Value::String(String::new())),
+                        (
+                            "extra".into(),
+                            Value::Array(
+                                pretty
+                                    .spans
+                                    .iter()
+                                    .map(|s| Value::String(s.text.clone()))
+                                    .collect(),
+                            ),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )
+            } else {
+                // `TextComponentTagVisitor` appends its styled spans to an
+                // empty root, so even a one-span piece keeps that wrapper.
+                let component = horizon_client::snbt::pretty(&tag).component();
+                match component {
+                    Value::Object(fields)
+                        if !fields.contains_key("extra") && !fields.is_empty() =>
+                    {
+                        let mut wrapper = serde_json::Map::new();
+                        wrapper.insert("text".into(), Value::String(String::new()));
+                        wrapper.insert("extra".into(), Value::Array(vec![Value::Object(fields)]));
+                        Value::Object(wrapper)
+                    }
+                    other => other,
+                }
+            };
+            match &mut result {
+                None => result = Some(piece),
+                Some(acc) => {
+                    append_sibling(acc, separator.clone());
+                    append_sibling(acc, piece);
+                }
             }
         }
-        out
+        Some(result.unwrap_or_else(|| serde_json::json!({ "text": "" })))
+    }
+    /// `TextDisplay.readAdditionalSaveData` on a server level: the saved text
+    /// resolves once, here at load, against the display itself as the
+    /// command source (`createCommandSourceStackForNameResolution`), and the
+    /// resolved component is what is kept and sent from then on.
+    pub(in crate::game) fn resolve_loaded_text_display(&mut self, id: u32, kind: &str) {
+        use horizon_core::nbt::Tag;
+        if kind != "minecraft:text_display" {
+            return;
+        }
+        let Some(raw) = self.persist.raw.get(&id).cloned() else {
+            return;
+        };
+        let Some(text_tag) = raw.get("text").cloned() else {
+            return;
+        };
+        let value = match &text_tag {
+            Tag::Compound(_) | Tag::List(_) => horizon_client::scoreboard::tag_to_json(&text_tag),
+            Tag::String(s) => {
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&s.to_string_lossy())
+                else {
+                    return;
+                };
+                match value {
+                    serde_json::Value::Object(_) | serde_json::Value::Array(_) => value,
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let position = horizon_client::entity_nbt::position(&raw).unwrap_or_default();
+        let source = super::execute::Source {
+            entity: Some(Target::Other(id)),
+            pos: [position.x, position.y, position.z],
+            rot: horizon_client::entity_nbt::rotation(&raw),
+            ..self.server_source()
+        };
+        let target = Some(Target::Other(id));
+        let resolved = self.with_source(source, move |g| g.resolve_display_json(value, target, 0));
+        // `TextDisplay.readAdditionalSaveData` catches a failed resolution
+        // (a score name matching several entities) and leaves the text
+        // unset: the display's default empty component, not the raw tree.
+        let (resolved, changed) = match resolved {
+            None => (serde_json::json!({ "text": "" }), true),
+            Some(pair) => pair,
+        };
+        if !changed {
+            return;
+        }
+        if let Some(Tag::Compound(fields)) = self.persist.raw.get_mut(&id) {
+            fields.insert(
+                "text".into(),
+                horizon_client::scoreboard::component_tag(&resolved),
+            );
+        }
+    }
+    /// `ComponentUtils.resolve` for one saved component tree, contents
+    /// first, then siblings, then the style's hover: a `score`, `selector`
+    /// or `nbt` object's contents become the
+    /// resolved text under the object's own style, as vanilla builds the
+    /// replacement component. Returns the rewritten tree and whether
+    /// anything in it resolved, or `None` when a contents resolution fails
+    /// the way vanilla throws (a score name matching several entities):
+    /// the top caller (`TextDisplay.readAdditionalSaveData`) leaves the
+    /// text unset, while an interpreted NBT element is dropped.
+    fn resolve_display_json(
+        &mut self,
+        v: serde_json::Value,
+        target: Option<Target>,
+        depth: usize,
+    ) -> Option<(serde_json::Value, bool)> {
+        use serde_json::Value;
+        // `ResolutionContext`'s depth limit (100 by default): past it the
+        // rest is copied untouched. Interpreted NBT re-enters here, so a
+        // storage value that interprets itself stops instead of recursing.
+        if depth > 100 {
+            return Some((v, false));
+        }
+        match v {
+            Value::Array(list) => {
+                let mut changed = false;
+                let mut out = Vec::with_capacity(list.len());
+                for x in list {
+                    let (x, c) = self.resolve_display_json(x, target, depth + 1)?;
+                    changed |= c;
+                    out.push(x);
+                }
+                Some((Value::Array(out), changed))
+            }
+            Value::Object(mut o) => {
+                // `ComponentUtils.resolve` resolves the contents first, then
+                // the siblings, then the style's hover. Which contents the
+                // codec picks comes first of all (the same order as
+                // `resolve_component_contents`): a `type` pins it to the typed
+                // codec alone, otherwise the fuzzy codecs win in bootstrap
+                // order, so a stray `separator` or `with` beside contents
+                // that has no such field is ignored, never resolved.
+                let typed = o.get("type").and_then(Value::as_str).map(str::to_owned);
+                let kind: &str = match typed.as_deref() {
+                    Some("score") => "score",
+                    Some("selector") => "selector",
+                    Some("nbt") => "nbt",
+                    Some("translatable") => "translatable",
+                    Some(_) => "other",
+                    None => {
+                        let string_field = |k: &str| o.get(k).is_some_and(Value::is_string);
+                        if string_field("text") || string_field("keybind") {
+                            "other"
+                        } else if string_field("translate") {
+                            "translatable"
+                        } else if o.contains_key("score") {
+                            "score"
+                        } else if o.contains_key("selector") {
+                            "selector"
+                        } else if o.contains_key("nbt") {
+                            "nbt"
+                        } else {
+                            "other"
+                        }
+                    }
+                };
+                let mut changed = false;
+                // The contents: a dynamic part replaces the contents, a
+                // translatable's `with` (its only field a component can nest
+                // in) resolves in place, and a selector's or nbt's
+                // `separator` resolves inside its own contents resolution.
+                let (resolved, drop): (Option<Value>, &[&str]) = match kind {
+                    "score" => {
+                        // `ScoreContents.resolve` throws when the name
+                        // selector matches several entities; vanilla has no
+                        // catch inside `ComponentUtils.resolve`, so the
+                        // failure unwinds to the caller.
+                        let text = self.resolve_score_component(&o, target).ok()?;
+                        (Some(text.component()), &["score"])
+                    }
+                    "selector" => {
+                        let raw = o
+                            .get("selector")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        (
+                            Some(
+                                self.resolve_selector_json(
+                                    &raw,
+                                    o.get("separator").cloned(),
+                                    target,
+                                    depth,
+                                )?,
+                            ),
+                            &["selector", "separator"],
+                        )
+                    }
+                    "nbt" => (
+                        Some(self.resolve_nbt_json(&o, target, depth)?),
+                        &[
+                            "nbt", "entity", "block", "storage", "interpret", "plain",
+                            "separator",
+                        ],
+                    ),
+                    "translatable" => {
+                        if let Some(Value::Array(list)) = o.remove("with") {
+                            let mut out = Vec::with_capacity(list.len());
+                            for x in list {
+                                let (x, c) = self.resolve_display_json(x, target, depth + 1)?;
+                                changed |= c;
+                                out.push(x);
+                            }
+                            o.insert("with".into(), Value::Array(out));
+                        }
+                        (None, &[])
+                    }
+                    _ => (None, &[]),
+                };
+                // The siblings next.
+                if let Some(Value::Array(list)) = o.remove("extra") {
+                    let mut out = Vec::with_capacity(list.len());
+                    for x in list {
+                        let (x, c) = self.resolve_display_json(x, target, depth + 1)?;
+                        changed |= c;
+                        out.push(x);
+                    }
+                    o.insert("extra".into(), Value::Array(out));
+                }
+                // Then the style's hover text.
+                if let Some(Value::Object(hover)) = o.get_mut("hover_event")
+                    && hover.get("action").and_then(Value::as_str) == Some("show_text")
+                {
+                    for key in ["value", "contents"] {
+                        if let Some(x) = hover.remove(key) {
+                            let (x, c) = self.resolve_display_json(x, target, depth + 1)?;
+                            changed |= c;
+                            hover.insert(key.into(), x);
+                        }
+                    }
+                }
+                match resolved {
+                    None => Some((Value::Object(o), changed)),
+                    Some(mut base) => {
+                        base = wrap_component(base);
+                        if let Value::Object(fields) = &mut base {
+                            for (key, value) in o {
+                                if key == "type" || drop.contains(&key.as_str()) {
+                                    continue;
+                                }
+                                // `ComponentUtils.resolve` appends the
+                                // original siblings after the resolved
+                                // contents, so an `extra` the resolved text
+                                // already built keeps the original suffix
+                                // behind it instead of replacing it.
+                                if key == "extra"
+                                    && let Value::Array(ref original) = value
+                                    && let Some(Value::Array(existing)) =
+                                        fields.get_mut("extra")
+                                {
+                                    existing.extend(original.iter().cloned());
+                                    continue;
+                                }
+                                // `MutableComponent.withStyle(original)` is
+                                // `original.applyTo(resolved)`: the original
+                                // object's style fields win over the resolved
+                                // contents' own, field by field (a name's red
+                                // behind a blue selector goes blue). Other
+                                // keys a typed object ignored on decode (a
+                                // stray `text` beside a typed score) stay the
+                                // resolved contents' instead.
+                                if STYLE_KEYS.contains(&key.as_str()) {
+                                    fields.insert(key, value);
+                                } else {
+                                    fields.entry(key).or_insert(value);
+                                }
+                            }
+                        }
+                        Some((base, true))
+                    }
+                }
+            }
+            other => Some((other, false)),
+        }
     }
     /// The players the command reaches: the window's own and the LAN guests.
     fn player_targets(&mut self, ctx: &Context) -> R<Vec<Target>> {

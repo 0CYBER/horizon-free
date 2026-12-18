@@ -31,6 +31,15 @@ def program():
         cmd(f'/forceload add {EDGE} {EDGE}', expect_result=1),
         {'op': 'settle', 'required_chunks': [[CHUNK, CHUNK]]},
         cmd(f'/execute if loaded {EDGE} 200 {EDGE}', expect_result=1),
+        # What the loaded displays below resolve against: a dummy score and
+        # one command-storage compound (setup only, not compared). The
+        # selector cases match @a, the one player: a summoned mob selector
+        # would also carry that mob's UUID in its hover, which differs per
+        # side and run.
+        cmd('/scoreboard objectives add pts dummy', False),
+        cmd('/scoreboard players set Holder pts 5', False),
+        cmd('/data merge storage test:displaytest {answer:42,pair:[1,2],'
+            'picked:{selector:"@a"}}', False),
     ]
 
     def summon(kind, fields=''):
@@ -59,6 +68,17 @@ def program():
     summon('item_display', 'Rotation:[12.5f,-20f],item:{id:"diamond"},item_display:"on_shelf"')
     summon('text_display', 'text:123,alignment:"top",line_width:"wide",billboard:"top",'
            'transformation:{},teleport_duration:-7,brightness:{block:16,sky:0}')
+    # Loaded saved text resolves once at load against the display itself
+    # (`TextDisplay.readAdditionalSaveData`), and that resolved component is
+    # the saved and emitted one, before and after the chunk reload below:
+    # score, selector and storage parts together, an nbt part joining its
+    # matches with its own separator, a selector inside an interpreted
+    # value, and the original extra siblings behind the resolved contents.
+    summon('text_display', 'text:{text:"",extra:[{score:{name:"Holder",objective:"pts"}},"|",'
+           '{selector:"@a"}," | ",{nbt:"answer",storage:"test:displaytest"}]}')
+    summon('text_display', 'text:{nbt:"pair[]",storage:"test:displaytest",separator:{text:"|"}}')
+    summon('text_display', 'text:{nbt:"picked",storage:"test:displaytest",interpret:true}')
+    summon('text_display', 'text:{nbt:"answer",storage:"test:displaytest",extra:[{text:"!"}]}')
     summon('block_display', 'block_state:"minecraft:not_a_block"')
     summon('item_display', 'Rotation:[12.5f,-20f],item:{id:"minecraft:air"},item_display:7')
     summon('interaction', 'Motion:[1d,2d],fall_distance:"far",Air:"air",Fire:"fire",'
@@ -121,6 +141,16 @@ def main():
               'comparison': 'typed SNBT compounds and exact command records',
               'differences': differences}
     (build / 'save-report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    def plain(record):
+        return ''.join(span[0] for message in record.get('messages', []) for span in message)
+
+    for difference in differences[:8]:
+        want, got = plain(difference['vanilla']), plain(difference['horizon'])
+        at = next((i for i, pair in enumerate(zip(want, got)) if pair[0] != pair[1]),
+                  min(len(want), len(got)))
+        print(f"row {difference['row']} first differs at {at}:")
+        print(f"  vanilla ...{want[max(0, at - 60):at + 700]!r}")
+        print(f"  horizon ...{got[max(0, at - 60):at + 700]!r}")
     print(f'Saved NBT and commands: {len(vanilla) - len(differences)}/{len(vanilla)} match')
     if differences:
         sys.exit(f'{len(differences)} saved NBT or command mismatches; see {build / "save-report.json"}')
