@@ -721,19 +721,22 @@ impl RegionFile {
             self.free(start, sectors);
             return Err(invalid("region sector address limit exceeded"));
         }
-        let directory = self.path.parent().unwrap_or(Path::new(".")).to_owned();
-        let external_file = external_path(&directory, chunk);
-        let temporary = directory.join(format!(".c.{}.{}.mcc.tmp", chunk.x, chunk.z));
+        // Only an external chunk needs paths; an inline write streams the
+        // record straight to its sectors instead of holding a whole padded
+        // copy of it.
+        let mut temporary: Option<PathBuf> = None;
         if external {
             // A link at the temporary's name is replaced, never written through; the rename
             // then replaces a link at the `.mcc`'s own name.
             // The region's sync only covers the stub, not this external payload: synced here.
-            let written = horizon_core::no_follow::write(&temporary, &record.compressed, true);
-            if let Err(e) = written {
-                let _ = fs::remove_file(&temporary);
+            let directory = self.path.parent().unwrap_or(Path::new(".")).to_owned();
+            let path = directory.join(format!(".c.{}.{}.mcc.tmp", chunk.x, chunk.z));
+            if let Err(e) = horizon_core::no_follow::write(&path, &record.compressed, true) {
+                let _ = fs::remove_file(&path);
                 self.free(start, sectors);
                 return Err(e);
             }
+            temporary = Some(path);
         }
         // The sectors first, then the `.mcc`: until the rename the chunk's
         // stub in memory still names the `.mcc` it had, so a step that fails
@@ -756,15 +759,17 @@ impl RegionFile {
                 let pad = sectors * SECTOR - (5 + record.compressed.len());
                 self.file.write_all(&ZERO_PAD[..pad])?;
             }
-            if external {
-                fs::rename(&temporary, &external_file)
+            if let Some(path) = &temporary {
+                let directory = self.path.parent().unwrap_or(Path::new(".")).to_owned();
+                let external_file = external_path(&directory, chunk);
+                fs::rename(path, &external_file)
             } else {
                 Ok(())
             }
         })();
         if let Err(e) = written {
-            if external {
-                let _ = fs::remove_file(&temporary);
+            if let Some(path) = &temporary {
+                let _ = fs::remove_file(path);
             }
             self.free(start, sectors);
             return Err(e);
