@@ -1,0 +1,2 @@
+# A warden summon outside the world border boots Game with prepared resources: the border refuses every candidate, while the same ground inside a wide border summons.
+horizon-client game::sculk::tests::a_warden_summon_stays_inside_the_world_border lib daily resources

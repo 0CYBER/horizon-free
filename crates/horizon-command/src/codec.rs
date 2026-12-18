@@ -411,6 +411,29 @@ fn loot_entry_references(t: &Tag, reg: &Registries) -> Result<(), String> {
         _ => Ok(()),
     }
 }
+/// `Identifier.read`'s error: `Not a valid resource location: {raw}`
+/// followed by the `IdentifierException` naming the side that failed (the
+/// namespace, as written or as `minecraft` when it is empty or absent, is
+/// checked before the path; an empty path is valid).
+fn identifier_read_error(raw: &str) -> String {
+    let (ns, path) = match raw.split_once(':') {
+        Some(("", path)) => ("minecraft", path),
+        Some((ns, path)) => (ns, path),
+        None => ("minecraft", raw),
+    };
+    let ns_ok = ns != ".."
+        && ns.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-')
+        });
+    if !ns_ok {
+        return format!(
+            "Not a valid resource location: {raw} Non [a-z0-9_.-] character in namespace of identifier: {ns}:{path}"
+        );
+    }
+    format!(
+        "Not a valid resource location: {raw} Non [a-z0-9/._-] character in path of location: {ns}:{path}"
+    )
+}
 /// `HolderSetCodec`: either a `TagKey.hashedCodec` or `compactListCodec`,
 /// itself either a list or one `RegistryFileCodec` holder: an identifier the
 /// registry holds, or an inline table.
@@ -418,9 +441,23 @@ fn loot_table_holder_set(t: &Tag, reg: &Registries) -> Result<(), String> {
     match t {
         Tag::String(_) => {
             let name = as_string(t).unwrap_or_default();
-            // A tag's contents are not checked here.
-            if name.starts_with('#') {
-                return Ok(());
+            if let Some(tag) = name.strip_prefix('#') {
+                // `TagKey.hashedCodec` reads the tag name with
+                // `Identifier.read`; a name that is not an identifier
+                // fails the first half of the either, whose second half
+                // is a list or one inline table. A readable name the
+                // loot-table registry does not hold as a tag fails with
+                // `Missing tag` (no either: measured on vanilla 26.3 by
+                // tools/test_inline_loot_reference_parity.py).
+                if parse_identifier(tag).is_none() {
+                    let first = identifier_read_error(tag);
+                    return Err(either(first, either(not_list(t), not_map(t))));
+                }
+                let id = parse_identifier(tag).unwrap();
+                if reg.tags("minecraft:loot_table").contains(&id) {
+                    return Ok(());
+                }
+                return Err(format!("Missing tag: '{id}' in 'minecraft:loot_table'"));
             }
             // A string that is not an identifier would decode inline: not checked here.
             let Some(id) = parse_identifier(&name) else {

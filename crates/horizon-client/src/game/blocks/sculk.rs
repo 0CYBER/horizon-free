@@ -1635,8 +1635,13 @@ impl Game<'_> {
             .iter()
             .filter_map(|&key| {
                 let (cx, cz) = (key.0 >> 4, key.2 >> 4);
-                // `LevelChunk.isTicking`: its own chunk's entities loaded too.
-                if !ticks(cx, cz)
+                // `LevelChunk.isTicking`: inside the world border first,
+                // then its own chunk's entities loaded too.
+                if !self
+                    .border
+                    .geometry()
+                    .is_within_bounds(f64::from(key.0), f64::from(key.2), 0.0)
+                    || !ticks(cx, cz)
                     || pending.contains(&(cx, cz))
                     || matches!(entities.get(&key), Some(BlockEntity::Sculk(e)) if e.idle())
                 {
@@ -2239,6 +2244,16 @@ impl Game<'_> {
             let r = &mut self.world.random;
             let dx = r.next_int_bound(11).unwrap_or(0) - 5;
             let dz = r.next_int_bound(11).unwrap_or(0) - 5;
+            // `SpawnUtil.trySpawnMob` refuses a candidate outside the
+            // world border (the block position itself, margin 0) before
+            // it looks for ground or creates the mob, then retries.
+            if !self.border.geometry().is_within_bounds(
+                f64::from(key.0 + dx),
+                f64::from(key.2 + dz),
+                0.0,
+            ) {
+                continue;
+            }
             let Some(at) = self.spawn_position(key.0 + dx, key.1 + 6, key.2 + dz, 6) else {
                 continue;
             };
@@ -4476,6 +4491,47 @@ mod tests {
             dropped.thrower = Some(thrower);
             game.sculk_step_on();
             assert!(shrieking(game), "the thrower's item sets the shrieker off");
+        });
+    }
+
+    /// `SpawnUtil.trySpawnMob`: a candidate outside the world border is
+    /// refused before the mob is created, so a shrieker whose every
+    /// candidate is outside a far border summons nothing, while the
+    /// same ground inside a wide border summons the warden.
+    #[test]
+    #[ignore = "daily"]
+    fn a_warden_summon_stays_inside_the_world_border() {
+        use crate::game::native_entity_refs::tests::with_game;
+
+        with_game(|game| {
+            step_on_world(game);
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            for x in -6..=6 {
+                for z in -6..=6 {
+                    game.world.set(x, 64, z, stone).unwrap();
+                }
+            }
+            let wardens = |game: &Game<'_>| {
+                game.mobs
+                    .iter()
+                    .filter(|m| m.kind.id == "minecraft:warden")
+                    .count()
+            };
+            // A border far from the shrieker: every candidate is outside.
+            game.border.set_center([1000.0, 1000.0]);
+            game.border.set_size(10.0);
+            assert!(!game.try_summon_warden((0, 65, 0), 4));
+            assert_eq!(wardens(game), 0);
+            // The same ground inside a wide border summons.
+            game.border.set_center([0.0, 0.0]);
+            game.border.set_size(100.0);
+            assert!(game.try_summon_warden((0, 65, 0), 4));
+            assert_eq!(wardens(game), 1);
         });
     }
 

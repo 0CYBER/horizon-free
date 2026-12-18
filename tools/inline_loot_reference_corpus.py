@@ -14,7 +14,11 @@ inventory is read after it.
 Label classes, declared before any native run: `target-` rows are an inline reference to the missing
 table (at the top, in an `alternatives` child, in a nested inline table, and in a pack function);
 `one-` and `empty-` rows are valid inline references to the present tables; `named-` rows name the
-present table; `diag-` rows are recorded diagnostics; every other row is a setup admission or a control.
+present table; `tag-` rows are `#tag` values whose name is a readable identifier at the boundaries
+(bare `#`, an empty namespace or path, a `..` path, an ordinary name) naming a loot-table tag, of
+which vanilla holds none, so they roll nothing; `tagbad-` rows are `#tag` values whose name is not a
+readable identifier, at the top, in an `alternatives` child and in a nested inline table, refused at
+decode; `diag-` rows are recorded diagnostics; every other row is a setup admission or a control.
 """
 
 ONE = {'pools': [{'rolls': 1, 'entries': [{'type': 'minecraft:item', 'name': 'minecraft:diamond'}]}]}
@@ -37,6 +41,17 @@ CASES = [
                      'value:"parity:il_none"}]}]}]}'),
     ('target-nested', ref('{pools:[{rolls:1,entries:[{type:"minecraft:loot_table",value:"parity:il_none"}]}]}')),
     ('named', 'parity:il_one'),
+    ('tag-bare', ref('"#"')),
+    ('tag-ns-empty', ref('"#:planks"')),
+    ('tag-path-empty', ref('"#minecraft:"')),
+    ('tag-dotdot', ref('"#.."')),
+    ('tag-plain', ref('"#planks"')),
+    ('tag-slashed', ref('"#a:b/c"')),
+    ('tagbad-space', ref('"#bad id!"')),
+    ('tagbad-ns', ref('"#..:x"')),
+    ('tagbad-child', '{pools:[{rolls:1,entries:[{type:"minecraft:alternatives",children:[{type:"minecraft:loot_table",'
+                     'value:"#bad id!"}]}]}]}'),
+    ('tagbad-nested', ref('{pools:[{rolls:1,entries:[{type:"minecraft:loot_table",value:"#..:x"}]}]}')),
 ]
 
 

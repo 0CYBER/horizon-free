@@ -157,6 +157,7 @@ public final class VanillaSculkOracle {
         long levelSeed = 0;
         Difficulty difficulty = Difficulty.NORMAL;
         boolean wardens = true;
+        double[] border;
         List<String[]> blocks = new ArrayList<>();
         double[] player;
         String mode = "survival";
@@ -185,6 +186,10 @@ public final class VanillaSculkOracle {
                             case "levelseed" -> s.levelSeed = Long.parseLong(kv[1]);
                             case "difficulty" -> s.difficulty = Difficulty.byName(kv[1]);
                             case "nowardens" -> s.wardens = false;
+                            case "border" -> {
+                                String[] p = kv[1].split(",");
+                                s.border = new double[] {Double.parseDouble(p[0]), Double.parseDouble(p[1]), Double.parseDouble(p[2])};
+                            }
                             default -> throw new IllegalArgumentException(line);
                         }
                     }
@@ -520,6 +525,16 @@ public final class VanillaSculkOracle {
             level.setThunderLevel(0.0F);
             this.setDifficulty(s.difficulty, true);
             level.getGameRules().set(GameRules.SPAWN_WARDENS, s.wardens, this);
+            // Every scenario starts from the default border, then this
+            // scenario's if it has one, so a border case cannot leak into
+            // the next scenario.
+            var border = level.getWorldBorder();
+            border.setCenter(0.0, 0.0);
+            border.setSize(59999968.0);
+            if (s.border != null) {
+                border.setCenter(s.border[0], s.border[1]);
+                border.setSize(s.border[2]);
+            }
             names.clear();
             if (player == null) {
                 CommonListenerCookie cookie = CommonListenerCookie.createInitial(new GameProfile(new UUID(0x1234L, 0x5678L), "horizon-sculk"), false);

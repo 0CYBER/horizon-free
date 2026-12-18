@@ -1864,6 +1864,8 @@ impl LootData {
             "worldgen/biome",
             // What `location_check`'s `structures` names.
             "worldgen/structure",
+            // What a `minecraft:loot_table` entry's `#tag` value names.
+            "loot_table",
             // What `set_random_potion`'s `options` names.
             "potion",
         ] {

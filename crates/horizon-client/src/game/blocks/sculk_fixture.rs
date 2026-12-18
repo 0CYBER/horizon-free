@@ -44,6 +44,7 @@ struct Scenario {
     level_seed: i64,
     difficulty: String,
     wardens: bool,
+    border: Option<[f64; 3]>,
     blocks: Vec<Vec<String>>,
     player: Option<[f64; 3]>,
     mode: String,
@@ -78,6 +79,14 @@ fn parse(text: &str) -> Vec<Scenario> {
                         "levelseed" => s.level_seed = v.parse().unwrap_or(0),
                         "difficulty" => s.difficulty = v.to_owned(),
                         "nowardens" => s.wardens = false,
+                        "border" => {
+                            let mut p = v.split(',').map(|x| x.parse::<f64>().unwrap_or(0.0));
+                            s.border = Some([
+                                p.next().unwrap_or(0.0),
+                                p.next().unwrap_or(0.0),
+                                p.next().unwrap_or(0.0),
+                            ]);
+                        }
                         _ => {}
                     }
                 }
@@ -322,6 +331,14 @@ impl Game<'_> {
 
     fn sculk_fixture_reset(&mut self, s: &Scenario) -> Result<()> {
         self.world = Game::world_for_mods(self.res.facts().air, 0);
+        // Every scenario starts from the default border, then this
+        // scenario's if it has one, so a border case cannot leak into
+        // the next scenario.
+        self.border = horizon_client::worldborder::WorldBorder::default();
+        if let Some([cx, cz, size]) = s.border {
+            self.border.set_center([cx, cz]);
+            self.border.set_size(size);
+        }
         let plains = u32::from(world_biomes!(self).id("minecraft:plains"));
         let layers = [
             self.fixture_state("minecraft:bedrock")?,

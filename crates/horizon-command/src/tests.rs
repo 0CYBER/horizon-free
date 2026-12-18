@@ -2210,6 +2210,65 @@ fn a_free_identifier_keeps_vanillas_empty_paths_and_rejects_invalid_namespaces()
     }
 }
 
+/// A loot table entry's `#tag` value is read with `Identifier.read` on the
+/// substring (`TagKey.hashedCodec`): an invalid name fails the holder-set
+/// either (a list or one inline table second), and a readable name the
+/// registry does not hold as a loot-table tag fails as missing, measured
+/// on vanilla 26.3 by tools/test_inline_loot_reference_parity.py.
+#[test]
+fn a_loot_table_tag_name_is_read_as_an_identifier() {
+    let decode = |registries: &Registries, value: &str| {
+        let text = format!(
+            "{{pools:[{{rolls:1,entries:[{{type:\"minecraft:loot_table\",value:\"{value}\"}}]}}]}}"
+        );
+        let tag = crate::snbt::parse_fully(&text).unwrap();
+        crate::codec::decode("minecraft:loot_table", &tag, registries)
+    };
+    let registries = reg();
+    assert_eq!(
+        decode(&registries, "#bad id!").unwrap_err(),
+        "Failed to parse either. First: Not a valid resource location: bad id! \
+         Non [a-z0-9/._-] character in path of location: minecraft:bad id!; \
+         Second: Failed to parse either. First: Not a list: \"#bad id!\"; \
+         Second: Not a map: \"#bad id!\""
+    );
+    assert_eq!(
+        decode(&registries, "#..:x").unwrap_err(),
+        "Failed to parse either. First: Not a valid resource location: ..:x \
+         Non [a-z0-9_.-] character in namespace of identifier: ..:x; \
+         Second: Failed to parse either. First: Not a list: \"#..:x\"; \
+         Second: Not a map: \"#..:x\""
+    );
+    for (value, id) in [
+        ("#", "minecraft:"),
+        ("#:planks", "minecraft:planks"),
+        ("#planks", "minecraft:planks"),
+        ("#minecraft:", "minecraft:"),
+        ("#a:b/c", "a:b/c"),
+        ("#..", "minecraft:.."),
+    ] {
+        assert_eq!(
+            decode(&registries, value).unwrap_err(),
+            format!("Missing tag: '{id}' in 'minecraft:loot_table'"),
+            "{value}"
+        );
+    }
+    let mut tagged = reg();
+    tagged
+        .by_registry
+        .entry("minecraft:loot_table".into())
+        .or_default()
+        .tags = vec![
+        "minecraft:".into(),
+        "minecraft:planks".into(),
+        "a:b/c".into(),
+        "minecraft:..".into(),
+    ];
+    for value in ["#", "#:planks", "#planks", "#minecraft:", "#a:b/c", "#.."] {
+        assert!(decode(&tagged, value).is_ok(), "{value}");
+    }
+}
+
 #[test]
 fn profiler_commands_parse_and_complete_for_a_player_without_operator_permission() {
     let reg = Registries {

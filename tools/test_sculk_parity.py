@@ -105,7 +105,16 @@ def handwritten():
     add('shrieker_removed_while_shrieking', 60, [f'block 0 {FLOOR} 0 {SHRIEKER}[can_summon=true]', watch, *near, 'player 3.5 -60 0.5 warn=2',
                                                  'at 2 event minecraft:step 3.5 -60 0.5 player', f'at 20 set 0 {FLOOR} 0 minecraft:air'])
     add('shrieker_summons', 200, [f'block 0 {FLOOR} 0 {SHRIEKER}[can_summon=true]', watch, *near, 'player 3.5 -60 0.5 warn=3',
-                                  'at 2 event minecraft:step 3.5 -60 0.5 player'])
+                                   'at 2 event minecraft:step 3.5 -60 0.5 player'])
+    # `SpawnUtil.trySpawnMob` refuses candidates outside the world border
+    # before ground search or mob creation: a far border refuses every
+    # candidate (the level-random lines pin the draws), a small border
+    # around the shrieker refuses some candidates and retries into one
+    # inside. The centre is relative to the scenario origin.
+    add('shrieker_border_far', 200, [f'block 0 {FLOOR} 0 {SHRIEKER}[can_summon=true]', watch, *near, 'player 3.5 -60 0.5 warn=3',
+                                     'at 2 event minecraft:step 3.5 -60 0.5 player'], 'border=1000,1000,10')
+    add('shrieker_border_retry', 200, [f'block 0 {FLOOR} 0 {SHRIEKER}[can_summon=true]', watch, *near, 'player 3.5 -60 0.5 warn=3',
+                                       'at 2 event minecraft:step 3.5 -60 0.5 player'], 'border=0,0,6')
     add('shrieker_creative', 60, [f'block 0 {FLOOR} 0 {SHRIEKER}[can_summon=true]', watch, *near, 'player 3.5 -60 0.5 creative warn=2',
                                   'at 2 event minecraft:step 3.5 -60 0.5 player'])
     # Catalysts: a mob killed by the player nearby charges the catalyst, which blooms and spreads sculk.
@@ -262,7 +271,16 @@ def write_scenarios(path, chosen):
     for i, (name, ticks, opts, body) in chosen:
         # One origin for all: the oracle resets the area between scenarios.
         ox, oz = 512, 0
-        lines.append(f'scenario {name} ticks={ticks} {opts}'.rstrip())
+        # A border centre is relative to the origin, like every other
+        # coordinate; its size is not.
+        moved = []
+        for tok in opts.split():
+            if tok.startswith('border='):
+                dx, dz, size = tok[7:].split(',')
+                moved.append(f'border={float(dx) + ox!r},{float(dz) + oz!r},{size}')
+            else:
+                moved.append(tok)
+        lines.append(f'scenario {name} ticks={ticks} {" ".join(moved)}'.rstrip())
         lines.append(f'origin {ox} {oz}')
         for line in body:
             f = line.split()

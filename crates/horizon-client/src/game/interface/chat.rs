@@ -814,6 +814,20 @@ impl Game<'_> {
     pub(in crate::game) fn sync_loot_table_ids(&mut self) {
         let mut ids: Vec<String> = self.items().loot_table_ids().map(str::to_owned).collect();
         ids.sort();
+        // The tags an inline `#tag` may name, from the loaded loot data
+        // beside the tables. The entry carries the ids too: `ids()` reads
+        // an entry's ids ahead of the `loot_tables` list.
+        let tags = self.server_loot.get().map_or_else(Vec::new, |loot| {
+            horizon_world::loot::LootTags::tag_names(loot.as_ref(), "loot_table").unwrap_or_default()
+        });
+        let entry = self
+            .ui
+            .registries
+            .by_registry
+            .entry("minecraft:loot_table".into())
+            .or_default();
+        entry.ids.clone_from(&ids);
+        entry.tags = tags;
         self.ui.registries.loot_tables = ids;
     }
     /// `ResourceArgument`'s damage types are the server's: the installed

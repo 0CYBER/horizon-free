@@ -751,6 +751,7 @@ impl Game<'_> {
         for (id, ids) in [
             ("minecraft:predicate", &registries.predicates),
             ("minecraft:item_modifier", &registries.item_modifiers),
+            ("minecraft:loot_table", &registries.loot_tables),
         ] {
             if let Some(entry) = registries.by_registry.get_mut(id) {
                 entry.ids.clone_from(ids);
