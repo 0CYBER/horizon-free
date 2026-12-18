@@ -186,7 +186,7 @@ fn allowed_while_running(words: &[&str]) -> bool {
             | ["studio", "replay" | "record", "status"]
             | ["profile", "status"]
             | ["profile", "client" | "server", "status"]
-            | ["lan" | "friends" | "pad", "status"]
+            | ["lan" | "friends" | "pad" | "camera", "status"]
             | ["profile", "status", "--side", "client" | "server"]
             | ["book" | "emote" | "gpu-passes" | "trace"]
             | ["render-capture" | "parallel-tick" | "gpu-culling"]
@@ -1976,6 +1976,7 @@ mod tests {
             &["lan", "status"],
             &["friends", "status"],
             &["pad", "status"],
+            &["camera", "status"],
             &["profile", "server", "status"],
             &["profile", "status", "--side", "client"],
             &["trace"],
@@ -1999,6 +2000,8 @@ mod tests {
             &["lan", "close"],
             &["friends", "stop"],
             &["pad", "release"],
+            &["camera", "off"],
+            &["camera", "path", "play"],
             &["profile", "server", "start"],
             &["trace", "out.hzperf"],
             &["gpu-passes", "on"],

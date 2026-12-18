@@ -7,8 +7,10 @@
 //! `player-expect <uuid> [seconds]`, `player-drop <uuid>`, `player-export <uuid> [freeze]`,
 //! `player-release <uuid> ...`, `player-import <uuid> <json>` and `player-confirm <uuid> ...` are a proxy's,
 //! for a player it moves between two servers, and `transfer-status` the counts it reads first (transfer.rs).
+//! `view-center` moves a player's chunk streaming center for privileged camera automation.
 use super::{ServerState, capture_log};
 use crate::game::Game;
+use horizon_client::lan::{arrivals, hub::ViewCenterRefusal};
 use serde_json::{Value, json};
 use std::{
     sync::atomic::Ordering,
@@ -66,6 +68,56 @@ impl Game<'_> {
         Some(json!({ "output": output }))
     }
 
+    /// A privileged automation request moving one online player's chunk streaming center without
+    /// moving the player: `view-center UUID`, `view-center UUID off` or `view-center UUID X Z`,
+    /// with X/Z in world block coordinates.
+    pub(super) fn control_view_center(&mut self, args: &str) -> Value {
+        const USAGE: &str = "usage: view-center UUID [off|X Z]";
+        let mut parts = args.split_whitespace();
+        let Some(id) = parts.next() else {
+            return json!({ "error": USAGE });
+        };
+        let Some(uuid) = arrivals::parse_uuid(id) else {
+            return json!({ "error": "view-center needs the player's unique id" });
+        };
+        let Some(host) = self.lan.as_mut() else {
+            return json!({ "error": "the server is not open to players" });
+        };
+        if !host
+            .hub
+            .guests
+            .iter()
+            .any(|g| g.uuid == uuid && g.participates_online())
+        {
+            return json!({ "error": "the player is not online" });
+        }
+        let uuid_text = horizon_protocol::crypto::uuid_string(uuid);
+        match (parts.next(), parts.next(), parts.next()) {
+            (None, None, None) => {
+                let mut reply = view_center_json(&uuid_text, host.hub.view_center(uuid));
+                reply["ok"] = true.into();
+                reply
+            }
+            (Some("off"), None, None) => {
+                view_center_set_reply(host.hub.set_view_center(uuid, None), &uuid_text, None)
+            }
+            (Some(x), Some(z), None) => {
+                let (Ok(x), Ok(z)) = (x.parse::<f64>(), z.parse::<f64>()) else {
+                    return json!({ "error": USAGE });
+                };
+                if !x.is_finite() || !z.is_finite() {
+                    return json!({ "error": "view center coordinates must be finite" });
+                }
+                let center = Some((
+                    (x.floor() as i32).div_euclid(16),
+                    (z.floor() as i32).div_euclid(16),
+                ));
+                view_center_set_reply(host.hub.set_view_center(uuid, center), &uuid_text, center)
+            }
+            _ => json!({ "error": USAGE }),
+        }
+    }
+
     /// Answers the requests waiting on the control endpoint.
     pub(super) fn poll_server_control(&mut self, state: &mut ServerState) {
         while let Some(request) = self.control.as_ref().and_then(|c| c.try_recv()) {
@@ -90,8 +142,8 @@ impl Game<'_> {
                     super::events::since(since.trim().parse().unwrap_or(0))
                 }
                 Some(("management", rest)) => self.management(state, rest),
-                // A proxy moving a player here or away (transfer.rs, lan/arrivals.rs).
-                Some((verb, rest)) if verb.starts_with("player-") => {
+                // Run player-specific controls on the region that owns the guest.
+                Some((verb, rest)) if verb == "view-center" || verb.starts_with("player-") => {
                     if self.forward_player_request(verb, rest, &request.reply) {
                         continue;
                     }
@@ -237,6 +289,33 @@ impl Game<'_> {
     }
 }
 
+fn view_center_json(uuid: &str, center: Option<(i32, i32)>) -> Value {
+    json!({
+        "uuid": uuid,
+        "chunk": center.map(|(x, z)| [x, z]),
+    })
+}
+
+fn view_center_set_reply(
+    result: Result<(), ViewCenterRefusal>,
+    uuid: &str,
+    center: Option<(i32, i32)>,
+) -> Value {
+    match result {
+        Ok(()) => {
+            let mut reply = view_center_json(uuid, center);
+            reply["ok"] = true.into();
+            reply
+        }
+        Err(ViewCenterRefusal::NotOnline) => {
+            json!({ "error": "the player is not online" })
+        }
+        Err(ViewCenterRefusal::OutOfRange) => {
+            json!({ "error": "the view center is out of range" })
+        }
+    }
+}
+
 /// Reads the same package inventory as registration and the runtime Host.
 fn server_mods() -> Value {
     let mods: Vec<_> = mod_api::__private::loaded_mods()
@@ -344,6 +423,53 @@ mod tests {
             assert!(
                 !reply["output"].as_array().unwrap().is_empty(),
                 "a failure answers: {reply}"
+            );
+        });
+    }
+
+    /// A view-center control request converts world block coordinates to the player's chunk
+    /// streaming center, while the player record stays put.
+    #[test]
+    #[ignore = "daily"]
+    fn control_view_center_sets_queries_and_clears_chunk_coordinates() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let uuid = horizon_protocol::crypto::uuid_string(12);
+            let query = game.player_request("view-center", &uuid);
+            assert_eq!(query["ok"], true);
+            assert_eq!(query["uuid"], uuid);
+            assert_eq!(query["chunk"], json!(null));
+
+            let set = game.player_request("view-center", &format!("{uuid} 31.9 -0.1"));
+            assert_eq!(set["ok"], true);
+            assert_eq!(set["uuid"], uuid);
+            assert_eq!(set["chunk"], json!([1, -1]));
+            assert_eq!(
+                game.lan.as_ref().unwrap().hub.view_center(12),
+                Some((1, -1))
+            );
+            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert_eq!(guest.uuid, 12);
+            assert_eq!(guest.position, [3.0, 64.0, 5.0]);
+
+            let query = game.control_view_center(&uuid);
+            assert_eq!(query["chunk"], json!([1, -1]));
+            let clear = game.player_request("view-center", &format!("{uuid} off"));
+            assert_eq!(clear["ok"], true);
+            assert_eq!(clear["chunk"], json!(null));
+            assert_eq!(game.lan.as_ref().unwrap().hub.view_center(12), None);
+
+            assert_eq!(
+                game.control_view_center(&format!("{uuid} NaN 0"))["error"],
+                "view center coordinates must be finite"
+            );
+            assert_eq!(
+                game.control_view_center(&format!("{uuid} 30000016 0"))["error"],
+                "the view center is out of range"
+            );
+            let offline = horizon_protocol::crypto::uuid_string(99);
+            assert_eq!(
+                game.control_view_center(&format!("{offline} 0 0"))["error"],
+                "the player is not online"
             );
         });
     }

@@ -95,6 +95,7 @@ It includes native, wasm and content packages installed in that inventory, in in
 inventory is `{"mods":[]}`. The supervisor's `GET /api/v1/mods` uses this query, never a build-record fallback.
 `memory` answers what `horizon-ctl memory` shows for a game with a window: the resident set, the allocator's
 committed bytes, and the server's parts (chunks, entities, players, chunk send caches, generation).
+`view-center` moves an online player's chunk streaming center for privileged camera automation without moving the player.
 
 **A proxy moving a player between two servers** uses more requests on this endpoint (`lan/arrivals.rs`,
 `game/interface/dedicated/transfer.rs`). They are a built-in module, **off by default**, that the owner turns on in
@@ -130,6 +131,15 @@ run any console command.
 Answers are one JSON line, `{"ok": true, ...}` or `{"error": "..."}`, and a refused request changes nothing. A
 unique id is written as 32 hexadecimal digits with or without dashes in a request, and as lowercase text with
 dashes in an answer (`123e4567-e89b-12d3-a456-426614174000`). A hand-over id is 32 lowercase hexadecimal digits.
+
+`view-center <uuid>` answers that player's chunk streaming center as `{"ok":true,"uuid":"...","chunk":[x,z]}`, or with
+`"chunk": null` when streaming follows the player. `view-center <uuid> X Z` takes world block coordinates, converts them
+to the chunk containing that block, and answers the same object plus `"ok": true`; `view-center <uuid> off` clears it.
+The next server tick sends the client cache centre and streams or forgets chunks around the center as it does around a
+moving player. This changes only chunk tracking and loading: the player entity, entity tracking, mob spawning and
+nearby-player rules still follow the real player, and the center ends at respawn, level change or logout. It is the
+dedicated-control form of the mod API's `PlayerRef::set_view_center`, intended for a co-located privileged camera or
+automation relay; it is not a public browser endpoint.
 
 `transfer-status` is what a proxy reads before it sends players to a server. It names no player and changes nothing:
 

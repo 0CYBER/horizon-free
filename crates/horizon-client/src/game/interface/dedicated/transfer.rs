@@ -16,10 +16,13 @@ use serde_json::{Value, json};
 use std::time::Instant;
 
 impl Game<'_> {
-    /// A proxy's `player-*` request; the reply is one JSON line, `{"ok": true, ...}` or
-    /// `{"error": "..."}`. Each request writes one line to the log with what became of it
+    /// A player control request returns one JSON line, `{"ok": true, ...}` or
+    /// `{"error": "..."}`. Each proxy transfer writes one line to the log with what became of it
     /// (`arrivals::request_log`): a hand-over that failed leaves a trace.
     pub(super) fn player_request(&mut self, verb: &str, args: &str) -> Value {
+        if verb == "view-center" {
+            return self.control_view_center(args);
+        }
         // The name is read before the request runs: a release or a drop takes the player away.
         let name = args
             .split_whitespace()
@@ -40,7 +43,7 @@ impl Game<'_> {
         reply
     }
 
-    /// `player-export` and `player-release` of a player a region holds: asked of that region as a task it runs at
+    /// Controls targeting a player a region holds are sent to that region as a task it runs at
     /// its next tick, between two of its ticks as here, and answered from there. False when this game answers.
     pub(super) fn forward_player_request(
         &mut self,
@@ -48,7 +51,7 @@ impl Game<'_> {
         args: &str,
         reply: &std::sync::mpsc::Sender<String>,
     ) -> bool {
-        if !matches!(verb, "player-export" | "player-release") {
+        if !matches!(verb, "player-export" | "player-release" | "view-center") {
             return false;
         }
         let Some(uuid) = args

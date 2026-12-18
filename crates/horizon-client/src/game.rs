@@ -2106,6 +2106,8 @@ struct Game<'a> {
     flight: Option<control::Flight>,
     /// A view-only camera pose from the control socket (`camera pose`).
     control_camera: Option<control::ControlCamera>,
+    /// The view-only camera path built and played through the control socket.
+    control_camera_path: control::ControlCameraPath,
     /// The running agent action from the control socket (game/runtime/agent/mod.rs).
     agent: agent::Agent,
     /// Widget commands waiting for the frame after a click (game/runtime/ui_control.rs).
@@ -8726,7 +8728,10 @@ impl Game<'_> {
         });
         let sequence_roll = self.sequence_frame_roll.take();
         self.posed_roll = if mod_camera && view.is_some() {
-            sequence_roll.unwrap_or_else(|| self.native_camera_roll_now(camera_alpha as f32))
+            self.control_camera
+                .and_then(|camera| camera.roll)
+                .or(sequence_roll)
+                .unwrap_or_else(|| self.native_camera_roll_now(camera_alpha as f32))
         } else {
             0.0
         };
@@ -11266,6 +11271,7 @@ impl Game<'_> {
                         self.reconnect_when_due()?;
                         self.apply_mouse_look();
                         self.input_look(elapsed.as_secs_f32());
+                        self.advance_control_camera_path();
                         self.advance_flight();
                         self.tick_world_icon();
                     }
@@ -12095,6 +12101,7 @@ impl<'a> Game<'a> {
             pending_bench: None,
             flight: None,
             control_camera: None,
+            control_camera_path: Default::default(),
             ui_wait: Default::default(),
             events: Default::default(),
             input_trace: Default::default(),

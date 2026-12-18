@@ -243,29 +243,19 @@ fn catmull_rom_dvec3(
 
 /// Helper converting Glam Quat back into Euler angles (yaw, pitch, roll).
 fn quat_to_euler(q: glam::Quat, base_yaw1: f32, base_yaw2: f32) -> (f32, f32, f32) {
-    // Forward vector (0, 0, -1) transformed by quaternion
-    let forward = q * glam::Vec3::new(0.0, 0.0, -1.0);
-    let pitch = -forward.y.asin().to_degrees();
+    // `rotation_quat` is intrinsic yaw (Y), then pitch (X), then roll (Z), with
+    // Minecraft's yaw and pitch rotating in the negative direction of those axes.
+    let (negative_yaw, negative_pitch, roll) = q.to_euler(glam::EulerRot::YXZ);
+    let raw_yaw = -negative_yaw.to_degrees();
+    let pitch = -negative_pitch.to_degrees();
 
-    // Yaw from horizontal forward vector
-    let raw_yaw = (-forward.x).atan2(-forward.z).to_degrees();
+    // Choose the turn nearest the input angles. Adding one turn at a time
+    // can stop making progress for large but finite control-socket yaws.
+    let avg_yaw = f64::from(base_yaw1).midpoint(f64::from(base_yaw2));
+    let turns = ((avg_yaw - f64::from(raw_yaw)) / 360.0).round_ties_even();
+    let yaw = (f64::from(raw_yaw) + turns * 360.0) as f32;
 
-    // Preserve yaw wrapping continuous with inputs
-    let avg_yaw = (base_yaw1 + base_yaw2) * 0.5;
-    let mut yaw = raw_yaw;
-    while yaw - avg_yaw > 180.0 {
-        yaw -= 360.0;
-    }
-    while yaw - avg_yaw < -180.0 {
-        yaw += 360.0;
-    }
-
-    // Up vector for roll
-    let up = q * glam::Vec3::new(0.0, 1.0, 0.0);
-    let right = forward.cross(up).normalize_or_zero();
-    let roll = right.y.atan2(up.y).to_degrees();
-
-    (yaw, pitch.clamp(-90.0, 90.0), roll)
+    (yaw, pitch.clamp(-90.0, 90.0), roll.to_degrees())
 }
 
 #[cfg(test)]
@@ -316,5 +306,43 @@ mod tests {
         // Sample path generates points
         let samples = track.sample_path(100);
         assert!(samples.len() >= 20);
+    }
+
+    #[test]
+    fn path_interpolates_large_unwrapped_yaw() {
+        let mut track = CameraTrack::new();
+        for time in [0, 1000] {
+            track.insert(CameraKeyframe::new(time, [0.0; 3], 1e12, 0.0, 70.0));
+        }
+        assert_eq!(track.evaluate(500).unwrap().yaw, 1e12);
+    }
+
+    #[test]
+    fn interpolated_rotation_uses_minecraft_yaw_pitch_and_roll() {
+        let evaluate = |yaw: f32, pitch: f32, roll: f32| {
+            let mut track = CameraTrack::new();
+            let mut first = CameraKeyframe::new(0, [0.0, 64.0, 0.0], 0.0, 0.0, 70.0);
+            first.roll = 0.0;
+            let mut second = CameraKeyframe::new(1000, [0.0, 64.0, 0.0], yaw, pitch, 70.0);
+            second.roll = roll;
+            track.insert(first);
+            track.insert(second);
+            track.evaluate(500).unwrap()
+        };
+
+        let yaw = evaluate(90.0, 0.0, 0.0);
+        assert!((yaw.yaw - 45.0).abs() < 0.01, "{yaw:?}");
+        assert!(yaw.pitch.abs() < 0.01, "{yaw:?}");
+        assert!(yaw.roll.abs() < 0.01, "{yaw:?}");
+
+        let pitch = evaluate(0.0, 30.0, 0.0);
+        assert!(pitch.yaw.abs() < 0.01, "{pitch:?}");
+        assert!((pitch.pitch - 15.0).abs() < 0.01, "{pitch:?}");
+        assert!(pitch.roll.abs() < 0.01, "{pitch:?}");
+
+        let roll = evaluate(0.0, 0.0, 30.0);
+        assert!(roll.yaw.abs() < 0.01, "{roll:?}");
+        assert!(roll.pitch.abs() < 0.01, "{roll:?}");
+        assert!((roll.roll - 15.0).abs() < 0.01, "{roll:?}");
     }
 }

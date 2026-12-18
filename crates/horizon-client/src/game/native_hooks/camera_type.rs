@@ -176,6 +176,8 @@ mod camera_type_tests {
                 position: Vec3::new(12.0, 70.0, -8.0),
                 yaw: 42.0,
                 pitch: -12.0,
+                roll: Some(15.0),
+                fov: Some(80.0),
             });
             {
                 let player = game.player.as_mut().unwrap();
@@ -197,6 +199,7 @@ mod camera_type_tests {
             assert_eq!(posed.0, glam::DVec3::new(12.0, 70.0, -8.0));
             assert_eq!(posed.1, 42.0);
             assert_eq!(posed.2, -12.0);
+            assert_eq!(game.fov_degrees(1.0, posed.0.to_array()), 80.0);
             let player = game.player.as_ref().unwrap();
             assert_eq!(
                 (

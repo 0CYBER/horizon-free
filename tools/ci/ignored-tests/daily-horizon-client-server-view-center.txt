@@ -1,0 +1,2 @@
+# A dedicated control request moves a player's chunk streaming view center without moving the player.
+horizon-client game::dedicated::status::tests::control_view_center_sets_queries_and_clears_chunk_coordinates lib daily resources

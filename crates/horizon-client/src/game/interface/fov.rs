@@ -267,6 +267,9 @@ impl Game<'_> {
         if self.studio.flying() {
             return self.studio.freecam.fov.clamp(1.0, 179.0);
         }
+        if let Some(fov) = self.control_camera.and_then(|camera| camera.fov) {
+            return fov.clamp(1.0, 179.0);
+        }
         let fov = self.view.calculate_fov(
             partial,
             self.settings.fov as i32,
