@@ -765,6 +765,11 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             .update(&self.blocks, x, y, z, state)?)
     }
     pub fn prime_heightmaps(&mut self, kinds: &[HeightmapType]) -> Result<(), TerrainError> {
+        // Snapshot before `ensure_heightmap` creates empty maps: only a final
+        // map absent at entry may copy a twin that already existed at entry,
+        // so a twin created by this call (empty) is never copied.
+        let absent: [bool; 6] = std::array::from_fn(|i| self.heightmaps[i].is_none());
+        let pre_terrain = self.stage.status() < crate::chunk_status::ChunkStatus::Terrain;
         let mut order = [0usize; 6];
         let mut len = 0usize;
         for &kind in kinds {
@@ -778,52 +783,93 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         if len == 0 {
             return Ok(());
         }
+        // `WorldSurface`/`OceanFloor` share their opaque predicates with the
+        // WG twins, which `set_block_worldgen` maintains at every pre-Terrain
+        // stage. Copy those words instead of rescanning; every other map, and
+        // these maps at/after Terrain (where the twins go stale), scan. The
+        // 48-word buffer covers the widest map `Heightmap::new` admits
+        // (4064 high: 12 bits x 256 columns / 64).
+        let mut scan_order = [0usize; 6];
+        let mut scan_len = 0usize;
+        for &key in &order[..len] {
+            let twin = match HeightmapType::ALL[key] {
+                HeightmapType::WorldSurface => Some(HeightmapType::WorldSurfaceWg as usize),
+                HeightmapType::OceanFloor => Some(HeightmapType::OceanFloorWg as usize),
+                _ => None,
+            };
+            let mut copied = false;
+            if let Some(twin) = twin.filter(|&twin| {
+                pre_terrain && absent[key] && !absent[twin] && !order[..len].contains(&twin)
+            }) {
+                let mut words = [0u64; 48];
+                let twin_map = self.heightmaps[twin].take().unwrap();
+                let src_len = twin_map.raw_data().len();
+                let can_copy = src_len <= words.len()
+                    && self.heightmaps[key].as_ref().unwrap().raw_data().len() == src_len;
+                if can_copy {
+                    words[..src_len].copy_from_slice(twin_map.raw_data());
+                }
+                self.heightmaps[twin] = Some(twin_map);
+                if can_copy {
+                    self.heightmaps[key]
+                        .as_mut()
+                        .unwrap()
+                        .set_raw_data(&self.blocks, &words[..src_len])?;
+                    copied = true;
+                }
+            }
+            if !copied {
+                scan_order[scan_len] = key;
+                scan_len += 1;
+            }
+        }
         let mut slots = self.heightmaps.each_mut().map(Option::as_mut);
-        match len {
-            1 => Heightmap::prime(&self.blocks, &mut [slots[order[0]].take().unwrap()])?,
+        match scan_len {
+            0 => {}
+            1 => Heightmap::prime(&self.blocks, &mut [slots[scan_order[0]].take().unwrap()])?,
             2 => Heightmap::prime(
                 &self.blocks,
                 &mut [
-                    slots[order[0]].take().unwrap(),
-                    slots[order[1]].take().unwrap(),
+                    slots[scan_order[0]].take().unwrap(),
+                    slots[scan_order[1]].take().unwrap(),
                 ],
             )?,
             3 => Heightmap::prime(
                 &self.blocks,
                 &mut [
-                    slots[order[0]].take().unwrap(),
-                    slots[order[1]].take().unwrap(),
-                    slots[order[2]].take().unwrap(),
+                    slots[scan_order[0]].take().unwrap(),
+                    slots[scan_order[1]].take().unwrap(),
+                    slots[scan_order[2]].take().unwrap(),
                 ],
             )?,
             4 => Heightmap::prime(
                 &self.blocks,
                 &mut [
-                    slots[order[0]].take().unwrap(),
-                    slots[order[1]].take().unwrap(),
-                    slots[order[2]].take().unwrap(),
-                    slots[order[3]].take().unwrap(),
+                    slots[scan_order[0]].take().unwrap(),
+                    slots[scan_order[1]].take().unwrap(),
+                    slots[scan_order[2]].take().unwrap(),
+                    slots[scan_order[3]].take().unwrap(),
                 ],
             )?,
             5 => Heightmap::prime(
                 &self.blocks,
                 &mut [
-                    slots[order[0]].take().unwrap(),
-                    slots[order[1]].take().unwrap(),
-                    slots[order[2]].take().unwrap(),
-                    slots[order[3]].take().unwrap(),
-                    slots[order[4]].take().unwrap(),
+                    slots[scan_order[0]].take().unwrap(),
+                    slots[scan_order[1]].take().unwrap(),
+                    slots[scan_order[2]].take().unwrap(),
+                    slots[scan_order[3]].take().unwrap(),
+                    slots[scan_order[4]].take().unwrap(),
                 ],
             )?,
             _ => Heightmap::prime(
                 &self.blocks,
                 &mut [
-                    slots[order[0]].take().unwrap(),
-                    slots[order[1]].take().unwrap(),
-                    slots[order[2]].take().unwrap(),
-                    slots[order[3]].take().unwrap(),
-                    slots[order[4]].take().unwrap(),
-                    slots[order[5]].take().unwrap(),
+                    slots[scan_order[0]].take().unwrap(),
+                    slots[scan_order[1]].take().unwrap(),
+                    slots[scan_order[2]].take().unwrap(),
+                    slots[scan_order[3]].take().unwrap(),
+                    slots[scan_order[4]].take().unwrap(),
+                    slots[scan_order[5]].take().unwrap(),
                 ],
             )?,
         }
@@ -1165,6 +1211,123 @@ mod tests {
                 h2.as_ref().map(|m| m.raw_data())
             );
         }
+    }
+
+    #[test]
+    fn prime_heightmaps_copies_wg_twins_before_terrain() {
+        let registry = test_registry();
+        let stone = BlockStateId(2);
+        let water = BlockStateId(3);
+        let air = BlockStateId(0);
+        let mut copied =
+            TerrainChunk::new(ChunkPos::new(0, 0), -32, 64, &registry, Properties).unwrap();
+        let mut scanned =
+            TerrainChunk::new(ChunkPos::new(0, 0), -32, 64, &registry, Properties).unwrap();
+        let mut stale =
+            TerrainChunk::new(ChunkPos::new(0, 0), -32, 64, &registry, Properties).unwrap();
+        for chunk in [&mut copied, &mut scanned, &mut stale] {
+            chunk.set_generation_stage(PreLightChunkStage::Biomes);
+            // Stone floor to y=-10 everywhere.
+            for z in 0..16 {
+                for x in 0..16 {
+                    for y in -32..=-10 {
+                        chunk.set_block_worldgen(x, y, z, stone).unwrap();
+                    }
+                }
+            }
+            // (0,0): stone to y=0. (1,0): water at -9..=-8 over the floor.
+            // (2,0): stone to y=4 then the top removed. (3,0): floor removed.
+            for y in -9..=0 {
+                chunk.set_block_worldgen(0, y, 0, stone).unwrap();
+            }
+            for y in -9..=-8 {
+                chunk.set_block_worldgen(1, y, 0, water).unwrap();
+            }
+            for y in -9..=4 {
+                chunk.set_block_worldgen(2, y, 0, stone).unwrap();
+            }
+            chunk.set_block_worldgen(2, 4, 0, air).unwrap();
+            for y in -32..=-10 {
+                chunk.set_block_worldgen(3, y, 0, air).unwrap();
+            }
+        }
+        const FINALS: [HeightmapType; 4] = [
+            HeightmapType::WorldSurface,
+            HeightmapType::OceanFloor,
+            HeightmapType::MotionBlocking,
+            HeightmapType::MotionBlockingNoLeaves,
+        ];
+        copied.prime_heightmaps(&FINALS).unwrap();
+        // Advancing past Terrain makes the same prime scan instead of copying.
+        scanned.set_generation_stage(PreLightChunkStage::Terrain);
+        scanned.prime_heightmaps(&FINALS).unwrap();
+        for kind in FINALS {
+            assert_eq!(
+                copied.heightmap(kind).unwrap().raw_data(),
+                scanned.heightmap(kind).unwrap().raw_data(),
+                "{kind:?}"
+            );
+        }
+        assert_eq!(
+            copied
+                .heightmap(HeightmapType::WorldSurface)
+                .unwrap()
+                .raw_data(),
+            copied
+                .heightmap(HeightmapType::WorldSurfaceWg)
+                .unwrap()
+                .raw_data()
+        );
+        assert_eq!(
+            copied
+                .heightmap(HeightmapType::OceanFloor)
+                .unwrap()
+                .raw_data(),
+            copied
+                .heightmap(HeightmapType::OceanFloorWg)
+                .unwrap()
+                .raw_data()
+        );
+        let first = |chunk: &TerrainChunk<'_, Properties>, kind: HeightmapType, x: i32, z: i32| {
+            chunk
+                .heightmap(kind)
+                .unwrap()
+                .first_available(x, z)
+                .unwrap()
+        };
+        // (0,0) stone to y=0; (1,0) water over a floor topping y=-10;
+        // (2,0) stone to y=3 after removing y=4; (3,0) emptied.
+        assert_eq!(first(&copied, HeightmapType::WorldSurface, 0, 0), 1);
+        assert_eq!(first(&copied, HeightmapType::OceanFloor, 0, 0), 1);
+        assert_eq!(first(&copied, HeightmapType::WorldSurface, 1, 0), -7);
+        assert_eq!(first(&copied, HeightmapType::OceanFloor, 1, 0), -9);
+        assert_eq!(first(&copied, HeightmapType::MotionBlocking, 1, 0), -7);
+        assert_eq!(first(&copied, HeightmapType::WorldSurface, 2, 0), 4);
+        assert_eq!(first(&copied, HeightmapType::OceanFloor, 2, 0), 4);
+        assert_eq!(first(&copied, HeightmapType::WorldSurface, 3, 0), -32);
+        assert_eq!(first(&copied, HeightmapType::OceanFloor, 3, 0), -32);
+        assert_eq!(first(&copied, HeightmapType::WorldSurface, 4, 1), -9);
+
+        // A final map already present is re-primed by scanning, not copying:
+        // a raw write the WG twin never saw is reflected.
+        copied.set_block_raw(0, 20, 0, stone).unwrap();
+        copied
+            .prime_heightmaps(&[HeightmapType::WorldSurface])
+            .unwrap();
+        assert_eq!(first(&copied, HeightmapType::WorldSurface, 0, 0), 21);
+        assert_eq!(first(&copied, HeightmapType::WorldSurfaceWg, 0, 0), 1);
+
+        // At Terrain the WG twins are stale and must not be copied.
+        stale.set_generation_stage(PreLightChunkStage::Terrain);
+        stale.set_block_raw(0, 20, 0, stone).unwrap();
+        stale.set_block_raw(3, 10, 0, stone).unwrap();
+        stale
+            .prime_heightmaps(&[HeightmapType::WorldSurface, HeightmapType::OceanFloor])
+            .unwrap();
+        assert_eq!(first(&stale, HeightmapType::WorldSurface, 0, 0), 21);
+        assert_eq!(first(&stale, HeightmapType::OceanFloor, 0, 0), 21);
+        assert_eq!(first(&stale, HeightmapType::WorldSurface, 3, 0), 11);
+        assert_eq!(first(&stale, HeightmapType::WorldSurfaceWg, 0, 0), 1);
     }
 
     #[test]
