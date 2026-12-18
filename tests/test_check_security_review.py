@@ -202,8 +202,8 @@ class ScopedReviewTests(unittest.TestCase):
             # where its folder is off PATH (its DLL stays there) or the install is not registered.
             harness = tempfile.mkdtemp()
             self.addCleanup(shutil.rmtree, harness, ignore_errors=True)
-            with open(os.path.join(harness, "python3"), "w", newline="\n") as shim:
-                shim.write(f'#!/bin/sh\nexec "$(cygpath -u {shlex.quote(sys.executable)})" "$@"\n')
+            with open(os.path.join(harness, "python3"), "w", newline="\n", encoding="utf-8") as shim:
+                shim.write(f'#!/bin/sh\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n')
             env["PATH"] = os.pathsep.join([harness, env["PATH"]])
         for base in (self.commit, "", "0" * 40):
             with self.subTest(base=base):

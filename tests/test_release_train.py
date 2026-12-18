@@ -1,6 +1,7 @@
 import contextlib
 import datetime as dt
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -289,11 +290,14 @@ class ReleaseTrainTests(unittest.TestCase):
                        "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_SHA": "head",
                        "HEAD_SHA": "head", "FORCE": ""}
                 # python3 as a runner resolves it: on Windows the name can be the Store stub, so a
-                # python3 copy of this interpreter (and the harness bash folder) go first on PATH.
+                # python3 script that runs this interpreter (and the harness bash folder) go first on
+                # PATH. A copy of python.exe would not start where its folder is off PATH (its DLL stays
+                # there) or the install is not registered.
                 harness = root / "harness-bin"
                 harness.mkdir()
                 if os.name == "nt":
-                    shutil.copy(getattr(sys, "base_executable", sys.executable), harness / "python3.exe")
+                    with open(harness / "python3", "w", newline="\n", encoding="utf-8") as shim:
+                        shim.write(f'#!/bin/sh\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n')
                 env["PATH"] = os.pathsep.join([str(harness), str(Path(BASH).parent), env["PATH"]])
                 result = subprocess.run([BASH, "-e", "-c", script], cwd=root, capture_output=True,
                                         text=True, env=env)
