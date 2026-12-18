@@ -655,6 +655,9 @@ struct RenderPassKey {
 }
 
 struct DeviceShared {
+    /// The highest fence value a wait has seen finished: the fence's value once the
+    /// device is lost. wgpu-core keeps one fence per device.
+    reached: core::sync::atomic::AtomicU64,
     raw: ash::Device,
     family_index: u32,
     queue_flags: vk::QueueFlags,

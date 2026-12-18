@@ -92,7 +92,8 @@ where WebGL2's minimum 16 was reported before), so a pipeline layout the driver 
 not refused. Its GL backend copies depth and stencil textures with a framebuffer blit, where
 `glCopyTexSubImage` read only colour and left the copy empty. Its DirectX 12 backend leaves out
 an adapter that offers neither `IDXGIAdapter4` nor `IDXGIAdapter3`, where an `unwrap` ended the
-program. It is licensed under MIT or
+program. Its Vulkan backend answers a device poll on a lost device with unfinished work, where
+wgpu panicked on the error. It is licensed under MIT or
 Apache-2.0; both licenses are in that folder
 (`LICENSE.MIT`, `LICENSE.APACHE`).
 
