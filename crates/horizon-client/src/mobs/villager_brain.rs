@@ -16,7 +16,7 @@ use reputation::targetable;
 
 use super::{
     Mob, MobEvent, MobWorld, Species, Who,
-    brain::{Timed, living_near},
+    brain::Timed,
     path::{Path, PathNode},
 };
 use crate::entities::ItemEntity;
@@ -72,6 +72,12 @@ impl<T> Slot<T> {
     pub fn clear(&mut self) {
         self.v = None;
         self.ttl = NEVER;
+    }
+    /// Takes the value out (the slot reads absent until it is set again):
+    /// lets a sensor refill the same allocation instead of cloning it.
+    fn take(&mut self) -> Option<T> {
+        self.ttl = NEVER;
+        self.v.take()
     }
     pub fn get(&self) -> Option<&T> {
         self.v.as_ref()
@@ -640,13 +646,27 @@ const FOLLOW_RANGE: f64 = 16.0;
 /// `NearestLivingEntitySensor`: everything alive within the follow range,
 /// nearest first.
 fn sense_living(m: &mut Mob, w: &MobWorld) {
-    let list = living_near(m, w);
+    // Refill the two memories' own lists (the visible cache starts empty,
+    // as a fresh `NearestVisibleLivingEntities`): same contents and order
+    // as building both from the scan, without allocating or cloning.
+    let (mut mobs_buf, mut visible) = {
+        let mm = mem(m);
+        (
+            mm.mobs.take().unwrap_or_default(),
+            mm.visible_mobs.take().unwrap_or_default(),
+        )
+    };
+    visible.cache.clear();
+    super::brain::living_near_into(m, w, &mut visible.list);
+    mobs_buf.clear();
+    mobs_buf.extend_from_slice(&visible.list);
     let mm = mem(m);
-    mm.mobs.set_list(list.clone());
-    mm.visible_mobs.set(Visible {
-        list,
-        cache: Vec::new(),
-    });
+    if mobs_buf.is_empty() {
+        mm.mobs.clear();
+    } else {
+        mm.mobs.set(mobs_buf);
+    }
+    mm.visible_mobs.set(visible);
 }
 /// The visible-entities memory's line-of-sight test, cached per memory.
 fn visible_test(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
@@ -663,11 +683,19 @@ fn visible_test(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
     }
     r
 }
-/// `NearestVisibleLivingEntities.findClosest`.
+/// `NearestVisibleLivingEntities.findClosest`: walks the list by index
+/// (copying each `Who` out) instead of cloning it, so the mutable
+/// visibility cache can be filled as it goes; the order and the first
+/// match are the same.
 fn find_closest(m: &mut Mob, w: &MobWorld, filter: impl Fn(&Mob, Who) -> bool) -> Option<Who> {
-    let list = mem_ref(m)?.visible_mobs.get()?.list.clone();
-    list.into_iter()
-        .find(|&who| filter(m, who) && visible_test(m, w, who))
+    let n = mem_ref(m)?.visible_mobs.get()?.list.len();
+    for i in 0..n {
+        let who = mem_ref(m)?.visible_mobs.get()?.list[i];
+        if filter(m, who) && visible_test(m, w, who) {
+            return Some(who);
+        }
+    }
+    None
 }
 /// `NearestVisibleLivingEntities.contains(entity)`.
 fn visible_contains(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
@@ -764,12 +792,17 @@ fn sense_hurt(m: &mut Mob, w: &MobWorld) {
 }
 include!("villager_brain/hostile_sensor.rs");
 fn sense_babies(m: &mut Mob, w: &MobWorld) {
-    let list = mem_ref(m)
+    let n = mem_ref(m)
         .and_then(|mm| mm.visible_mobs.get())
-        .map(|v| v.list.clone())
-        .unwrap_or_default();
+        .map_or(0, |v| v.list.len());
     let mut babies = Vec::new();
-    for who in list {
+    for i in 0..n {
+        let Some(who) = mem_ref(m)
+            .and_then(|mm| mm.visible_mobs.get())
+            .map(|v| v.list[i])
+        else {
+            break;
+        };
         let Who::Mob(id) = who else { continue };
         if w.seen(id)
             .is_some_and(|s| s.species == Species::Villager && s.baby)
@@ -847,7 +880,8 @@ use profession_jobs::*;
 pub use profession_jobs::{apply_yield_job_site, poi_at};
 
 /// Tickets taken on a POI: by this villager's memories and by others'
-/// (counted once per search by [`others_tickets`]).
+/// (the map from [`others_tickets`], or empty when the others were counted
+/// only for the candidates at hand, as in [`pois_in_range`]).
 fn tickets(m: &Mob, others: &crate::fast_hash::FxHashMap<[i32; 3], usize>, p: [i32; 3]) -> usize {
     let mut n = 0;
     if let Some(mm) = mem_ref(m) {
@@ -960,22 +994,18 @@ fn pois_in_range(
     let c = block_of(m.position);
     let mut found = Vec::new();
     let mut lists = Vec::new();
-    // Every candidate asks how taken it is: count the others' once.
-    let mut taken = None;
     let r2 = i64::from(radius) * i64::from(radius);
-    let (cx, cz) = (c[0] >> 4, c[2] >> 4);
-    let chunks = radius.div_euclid(16) + 1;
+    // Exactly the chunks holding a block within `radius` on x/z (a POI
+    // further out fails the distance test anyway), in scan order.
     let y0 = (c[1] - radius).max(w.world.bottom_y());
     let y1 = (c[1] + radius).min(w.world.top_y() - 1);
-    for qz in cz - chunks..=cz + chunks {
-        for qx in cx - chunks..=cx + chunks {
+    for qz in (c[2] - radius) >> 4..=(c[2] + radius) >> 4 {
+        for qx in (c[0] - radius) >> 4..=(c[0] + radius) >> 4 {
             chunk_pois(w, (qx, qz), y0, y1, &mut lists, |poi, p| {
                 if (p[0] - c[0]).abs() > radius
                     || (p[2] - c[2]).abs() > radius
                     || dist_sqr(p, c) > r2
                     || !poi_matches(m, f, poi, w.professions)
-                    || tickets(m, taken.get_or_insert_with(|| others_tickets(m, w)), p)
-                        >= poi.max_tickets()
                 {
                     return;
                 }
@@ -984,6 +1014,40 @@ fn pois_in_range(
                 }
             });
         }
+    }
+    if !found.is_empty() {
+        // How taken each candidate is, counted once over the other living
+        // villagers but only for the candidates themselves (binary search
+        // over their sorted positions) instead of a ticket map over every
+        // villager's memories. The only caller accepts every candidate, so
+        // testing `accept` before the (pure) ticket count changes nothing.
+        let mut sorted: Vec<[i32; 3]> = found.iter().map(|&(_, p)| p).collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut counts = vec![0usize; sorted.len()];
+        let mut count = |o: &super::Seen| {
+            if o.id != m.id && o.alive && o.species == Species::Villager {
+                for q in [o.job, o.bed, o.potential_job, o.meeting]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Ok(i) = sorted.binary_search(&q) {
+                        counts[i] += 1;
+                    }
+                }
+            }
+        };
+        match w.others_villagers {
+            Some(slots) => {
+                slots.iter().for_each(|&i| count(&w.others[i as usize]));
+            }
+            None => w.others.iter().for_each(count),
+        }
+        let no_others = crate::fast_hash::FxHashMap::default();
+        found.retain(|&(poi, p)| {
+            let idx = sorted.binary_search(&p).expect("a candidate");
+            tickets(m, &no_others, p) + counts[idx] < poi.max_tickets()
+        });
     }
     found.sort_by_key(|&(_, p)| dist_sqr(p, c));
     found
@@ -1000,12 +1064,10 @@ pub(super) fn occupied_pois_in_range(
     let mut found = Vec::new();
     let mut lists = Vec::new();
     let r2 = i64::from(radius) * i64::from(radius);
-    let (cx, cz) = (center[0] >> 4, center[2] >> 4);
-    let chunks = radius.div_euclid(16) + 1;
     let y0 = (center[1] - radius).max(w.world.bottom_y());
     let y1 = (center[1] + radius).min(w.world.top_y() - 1);
-    for qz in cz - chunks..=cz + chunks {
-        for qx in cx - chunks..=cx + chunks {
+    for qz in (center[2] - radius) >> 4..=(center[2] + radius) >> 4 {
+        for qx in (center[0] - radius) >> 4..=(center[0] + radius) >> 4 {
             chunk_pois(w, (qx, qz), y0, y1, &mut lists, |_, p| {
                 if (p[0] - center[0]).abs() <= radius
                     && (p[2] - center[2]).abs() <= radius

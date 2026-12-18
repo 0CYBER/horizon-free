@@ -63,12 +63,39 @@ impl Timed {
         now > self.end
     }
 }
-/// `NearestLivingEntitySensor`'s scan: the living entities (the player
-/// among them) whose boxes meet the follow range around `m`, nearest first.
-pub fn living_near(m: &Mob, w: &MobWorld) -> Vec<Who> {
+thread_local! {
+    static PAIRS_POOL: std::cell::RefCell<Vec<Vec<(Who, f64)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+fn take_pairs() -> Vec<(Who, f64)> {
+    let mut buf = PAIRS_POOL.with(|pool| {
+        pool.try_borrow_mut()
+            .ok()
+            .and_then(|mut p| p.pop())
+            .unwrap_or_default()
+    });
+    buf.clear();
+    buf
+}
+fn give_pairs(mut buf: Vec<(Who, f64)>) {
+    buf.clear();
+    if buf.capacity() > 4096 {
+        return;
+    }
+    PAIRS_POOL.with(|pool| {
+        if let Ok(mut pool) = pool.try_borrow_mut()
+            && pool.len() < 8
+        {
+            pool.push(buf);
+        }
+    });
+}
+/// [`living_near`] into a reused buffer (its capacity survives the scan):
+/// the same entities, in the same nearest-first (stable) order.
+pub fn living_near_into(m: &Mob, w: &MobWorld, out: &mut Vec<Who>) {
     let r = m.attrs.follow_range;
     let area = m.bounds().inflate(Vec3::new(r, r, r));
-    let mut found: Vec<(Who, f64)> = Vec::new();
+    let mut found = take_pairs();
     for o in w.others_near(area) {
         if o.id != m.id && o.alive && o.bounds.intersects(area) {
             found.push((Who::Mob(o.id), m.distance_sqr(o.position)));
@@ -81,7 +108,16 @@ pub fn living_near(m: &Mob, w: &MobWorld) -> Vec<Who> {
         found.push((Who::Player, m.distance_sqr(p.position)));
     }
     found.sort_by(|a, b| a.1.total_cmp(&b.1));
-    found.into_iter().map(|(w, _)| w).collect()
+    out.clear();
+    out.extend(found.iter().map(|&(who, _)| who));
+    give_pairs(found);
+}
+/// `NearestLivingEntitySensor`'s scan: the living entities (the player
+/// among them) whose boxes meet the follow range around `m`, nearest first.
+pub fn living_near(m: &Mob, w: &MobWorld) -> Vec<Who> {
+    let mut out = Vec::new();
+    living_near_into(m, w, &mut out);
+    out
 }
 /// The brain's `MeleeAttack.create(cooldown)` for a mob whose cooldown never
 /// varies, as the goal that stands in for that behaviour has to run it:

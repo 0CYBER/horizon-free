@@ -117,11 +117,16 @@ pub(super) fn scan_job_competitors(m: &mut Mob, cx: &mut Bx) -> bool {
         return false;
     };
     if poi_at(cx.w, site[0], site[1], site[2]).is_some() {
-        let list = mem(m).mobs.value().unwrap_or_default();
+        // By index over the living list instead of cloning it (the scan
+        // below may clear this villager's job site); same order, same winner.
+        let n = mem(m).mobs.get().map_or(0, |l| l.len());
         let my_xp = crate::mobs::villager::xp(m);
         let mut winner_xp = my_xp;
         let mut me_winner = true;
-        for who in list {
+        for i in 0..n {
+            let Some(who) = mem_ref(m).and_then(|mm| mm.mobs.get()).map(|l| l[i]) else {
+                break;
+            };
             let Who::Mob(id) = who else { continue };
             let Some(s) = cx.w.seen(id) else { continue };
             if s.species != Species::Villager || !s.alive || s.job != Some(site) {
@@ -166,9 +171,13 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
     let Some(poi) = poi_at(cx.w, site[0], site[1], site[2]) else {
         return true;
     };
-    let list = mem(m).mobs.value().unwrap_or_default();
+    // By index over the living list instead of cloning it; same order.
+    let n = mem(m).mobs.get().map_or(0, |l| l.len());
     let mut candidates = Vec::new();
-    for who in list {
+    for i in 0..n {
+        let Some(who) = mem_ref(m).and_then(|mm| mm.mobs.get()).map(|l| l[i]) else {
+            break;
+        };
         let Who::Mob(id) = who else { continue };
         if id == m.id {
             continue;
