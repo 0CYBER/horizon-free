@@ -56,16 +56,42 @@ fn thrower_creative<'g>(
 ) -> bool {
     thrower.map_or(local, |conn| guest(conn).is_some_and(Guest::creative))
 }
+
+/// `EnchantmentHelper.pickHighestLevel(stack, TRIDENT_SOUND)` or
+/// `SoundEvents.TRIDENT_THROW`.
+fn trident_sound(
+    enchantments: &horizon_client::enchant::Enchantments,
+    stack: &ItemStack,
+) -> String {
+    enchantments
+        .pick_highest_level(stack, "minecraft:trident_sound")
+        .and_then(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry["sound_id"].as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "minecraft:item.trident.throw".to_owned())
+}
 impl Game<'_> {
-    /// The trident stack's maximum damage component, else its item's default.
-    pub(in crate::game) fn trident_max_damage(&self, stack: &ItemStack) -> u32 {
-        stack
-            .data()
-            .and_then(|data| match data.other("minecraft:max_damage") {
-                Some(horizon_core::nbt::Tag::Int(value)) => u32::try_from(*value).ok(),
-                _ => None,
-            })
-            .unwrap_or_else(|| self.items().get(&stack.item).map_or(250, |i| i.max_damage))
+    /// `ItemStack.nextDamageWillBreak`: a damageable stack (max_damage and
+    /// damage components, not unbreakable — a crafted unbreakable or
+    /// max_damage-removed trident never breaks) one point from its
+    /// (possibly overridden) maximum.
+    pub(in crate::game) fn trident_next_damage_will_break(&self, stack: &ItemStack) -> bool {
+        let items = self.items();
+        if !horizon_client::stations::is_damageable(items, stack) {
+            return false;
+        }
+        let max = horizon_client::stations::max_damage(items, stack);
+        let damage = (stack.damage.min(i32::MAX as u32) as i32).clamp(0, max.max(0));
+        damage >= max.wrapping_sub(1)
+    }
+    /// `EnchantmentHelper.pickHighestLevel(itemStack, TRIDENT_SOUND)` or
+    /// `SoundEvents.TRIDENT_THROW`: the sound both the throw and the Riptide
+    /// spin play (Riptide's own list, clamped to its third entry).
+    fn trident_sound(&self, stack: &ItemStack) -> String {
+        trident_sound(self.item_enchantments(), stack)
     }
     /// `TridentItem.use`: start the throw unless one more use would break it.
     /// Returns false for `InteractionResult.FAIL` (about to break, or Riptide
@@ -76,9 +102,8 @@ impl Game<'_> {
         {
             return false;
         }
-        let max = self.trident_max_damage(stack);
         let riptide = stack.enchantment_level("minecraft:riptide") > 0;
-        if stack.damage >= max.saturating_sub(1) || (riptide && !self.in_water_or_rain()) {
+        if self.trident_next_damage_will_break(stack) || (riptide && !self.in_water_or_rain()) {
             return false;
         }
         self.start_using_item();
@@ -182,9 +207,11 @@ impl Game<'_> {
         if riptide > 0 && (!self.in_water_or_rain() || self.riding.is_some()) {
             return;
         }
-        if stack.damage >= self.trident_max_damage(&stack).saturating_sub(1) {
+        if self.trident_next_damage_will_break(&stack) {
             return;
         }
+        // `pickHighestLevel(TRIDENT_SOUND)` or the throw sound, for either branch.
+        let sound = self.trident_sound(&stack);
         let at = self
             .player
             .as_ref()
@@ -250,7 +277,6 @@ impl Game<'_> {
                 }
             }
             if !server_client {
-                let sound = format!("minecraft:item.trident.riptide_{}", riptide.min(3));
                 // level.playSound(null, player, sound, PLAYERS, 1, 1).
                 match (self.lan_acting_entity, at) {
                     (Some(player), Some(at)) => {
@@ -364,13 +390,8 @@ impl Game<'_> {
         });
         self.player_projectile_shot();
         // level.playSound(null, trident, sound, PLAYERS, 1, 1).
-        let throw = LevelSound::new(
-            "minecraft:item.trident.throw",
-            [start.x, start.y, start.z],
-            1.0,
-            1.0,
-        )
-        .in_source(SoundSource::Players);
+        let throw = LevelSound::new(&sound, [start.x, start.y, start.z], 1.0, 1.0)
+            .in_source(SoundSource::Players);
         self.play_bound_sound(throw, id, None);
     }
     /// `TridentItem.asProjectile` and `Projectile.spawnProjectileUsingShoot`:
@@ -1972,6 +1993,83 @@ mod tests {
             "this game's player"
         );
         assert!(!super::thrower_creative(None, hub, false));
+    }
+
+    /// `TridentItem.releaseUsing`'s sound: `pickHighestLevel` over the
+    /// stack's `trident_sound` enchantments (clamped to the list), or the
+    /// throw sound when none provides one — for a data pack's own list too.
+    #[test]
+    fn trident_sound_picks_the_highest_level_enchantments_sound() {
+        use horizon_client::enchant::Enchantments;
+        let definition = serde_json::json!({"effects": {
+            "minecraft:trident_sound": ["test:soft", "test:loud"]
+        }});
+        let enchantments = Enchantments::default()
+            .with_entries([("test:sound", &definition)])
+            .unwrap()
+            .unwrap();
+        let mut stack = super::ItemStack::new("minecraft:trident", 1);
+        assert_eq!(
+            super::trident_sound(&enchantments, &stack),
+            "minecraft:item.trident.throw",
+            "no trident_sound enchantment: the throw sound"
+        );
+        stack.enchant("test:sound", 1);
+        assert_eq!(super::trident_sound(&enchantments, &stack), "test:soft");
+        stack.data_mut().enchantments[0].1 = 5;
+        assert_eq!(
+            super::trident_sound(&enchantments, &stack),
+            "test:loud",
+            "a level past the list clamps to its last entry"
+        );
+    }
+
+    /// `ItemStack.nextDamageWillBreak` is component-aware: a trident at its
+    /// last durability point refuses, but the same damage on an unbreakable
+    /// or max_damage-removed trident throws.
+    #[test]
+    #[ignore = "daily"]
+    fn an_unbreakable_trident_at_its_last_point_still_throws() {
+        use crate::game::game_tests::tests::server_game;
+        use horizon_core::nbt::Tag;
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                super::Vec3::new(4.5, 200.0, 4.5),
+            )
+            .unwrap(),
+        );
+        let mut stack = super::ItemStack::new("minecraft:trident", 1);
+        stack.damage = 249;
+        *game.held_mut() = Some(stack.clone());
+        assert!(
+            !game.use_trident(&stack),
+            "one more throw would break a plain trident at 249/250"
+        );
+        stack.data_mut().set_other(
+            "minecraft:unbreakable",
+            Some(Tag::Compound(Default::default())),
+        );
+        *game.held_mut() = Some(stack.clone());
+        assert!(game.use_trident(&stack), "unbreakable never breaks");
+        game.using = None;
+        game.release_trident(10);
+        assert_eq!(game.tridents.len(), 1, "the unbreakable trident is thrown");
+        assert_eq!(game.tridents[0].stack.damage, 249, "and takes no wear");
+
+        let mut removed = super::ItemStack::new("minecraft:trident", 1);
+        removed.damage = 249;
+        removed.data_mut().set_other(
+            "!minecraft:max_damage",
+            Some(Tag::Compound(Default::default())),
+        );
+        *game.held_mut() = Some(removed.clone());
+        assert!(
+            game.use_trident(&removed),
+            "without max_damage nothing can break either"
+        );
     }
 
     /// `ThrownTrident.tryPickup` leaves a trident in the world when `Inventory.add`

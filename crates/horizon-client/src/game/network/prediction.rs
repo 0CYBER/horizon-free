@@ -396,8 +396,7 @@ impl Game<'_> {
                 }
             })
             .filter(|stack| {
-                &*stack.item == "minecraft:trident"
-                    && stack.damage < self.trident_max_damage(stack).saturating_sub(1)
+                &*stack.item == "minecraft:trident" && !self.trident_next_damage_will_break(stack)
             })
             .map_or(0, |stack| stack.enchantment_level("minecraft:riptide"));
         let wet = level > 0 && self.guest_may_be_wet(conn);
@@ -437,7 +436,7 @@ impl Game<'_> {
             .and_then(|host| host.hub.guest(conn))
             .filter(|g| charge.wet && g.vehicle.is_none())
             .and_then(|g| Self::charged_trident(g, &charge))
-            .filter(|stack| stack.damage < self.trident_max_damage(stack).saturating_sub(1))
+            .filter(|stack| !self.trident_next_damage_will_break(stack))
             .map_or(0, |stack| stack.enchantment_level("minecraft:riptide"));
         if level == 0 || !self.guest_may_be_wet(conn) {
             return;

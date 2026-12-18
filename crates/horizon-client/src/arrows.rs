@@ -65,8 +65,18 @@ pub const INTANGIBLE: &str = "minecraft:intangible_projectile";
 /// `ProjectileWeaponItem.useAmmo`'s drawn stack: one of the ammo, marked
 /// intangible when no ammo was used (creative, Infinity, multishot extras).
 pub fn drawn_ammo(ammo: &crate::items::ItemStack, intangible: bool) -> crate::items::ItemStack {
+    drawn_ammo_with_count(ammo, 1, intangible)
+}
+/// `useAmmo`'s split stack: `projectile.split(amount)` (or the zero
+/// amount's intangible `copyWithCount(1)`), so the drawn projectile
+/// carries the amount `ammo_use` settled on, not always one.
+pub fn drawn_ammo_with_count(
+    ammo: &crate::items::ItemStack,
+    count: u32,
+    intangible: bool,
+) -> crate::items::ItemStack {
     let mut drawn = crate::items::ItemStack {
-        count: 1,
+        count,
         ..ammo.clone()
     };
     if intangible {

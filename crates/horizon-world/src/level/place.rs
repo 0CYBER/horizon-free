@@ -63,6 +63,10 @@ pub enum PlaceOutcome {
     Placed { pos: BlockPos, state: BlockStateId },
     /// `InteractionResult.FAIL`.
     Failed,
+    /// `InteractionResult.FAIL` because `ScaffoldingBlockItem`'s walk stepped
+    /// above the build limit: vanilla tells a server player the limit
+    /// (`sendBuildLimitMessage(true, maxY)`) on the way. `limit` is that maxY.
+    FailedTooHigh { limit: i32 },
 }
 
 /// What a placement would write (`Behaviours::placement_preview`): the block,
@@ -1842,7 +1846,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn place(&mut self, input: &PlaceContext) -> PlaceOutcome {
         let b = self.b;
         let Some((ctx, binding, state)) = self.placement(input) else {
-            return PlaceOutcome::Failed;
+            return if self.scaffolding_too_high {
+                PlaceOutcome::FailedTooHigh {
+                    limit: self.level.max_y() - 1,
+                }
+            } else {
+                PlaceOutcome::Failed
+            };
         };
         if !self.is_in_valid_bounds(ctx.pos) {
             return PlaceOutcome::Failed;
@@ -1881,7 +1891,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     /// `ScaffoldingBlockItem.updatePlacementContext`.
     fn scaffolding_update_context(
-        &self,
+        &mut self,
         ctx: &PlacementContext,
         block: BlockId,
     ) -> Option<PlacementContext> {
@@ -1909,6 +1919,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let mut placement = rel(pos, direction);
         while horizontal_distance < 7 {
             if !self.is_in_valid_bounds(placement) {
+                // `!level.isClientSide() && player instanceof ServerPlayer &&
+                // placementPos.getY() > maxY`: here only the height test is the
+                // walk's; the player half is the caller's (a dispenser or a
+                // mob places with no player to tell).
+                if !self.level.is_client_side() && placement.y >= self.level.max_y() {
+                    self.scaffolding_too_high = true;
+                }
                 break;
             }
             let replaced = self.state(placement);
@@ -2040,6 +2057,7 @@ impl Behaviours {
             ticks: &mut scratch_ticks,
             signal_ticks: Some(signal_ticks),
             wire_signal_off: std::cell::Cell::new(false),
+            scaffolding_too_high: false,
         };
         sim.state_for_placement(block, ctx)
     }

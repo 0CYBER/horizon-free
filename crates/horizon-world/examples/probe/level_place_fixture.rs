@@ -6,7 +6,10 @@ use horizon_core::{
     random::LegacyRandom,
 };
 use horizon_world::{
-    level::{Behaviours, LevelAccess, PlaceContext, PlacementSource, Ticks, data::load_registry},
+    level::{
+        Behaviours, LevelAccess, PlaceContext, PlaceOutcome, PlacementSource, Ticks,
+        data::load_registry,
+    },
     registry::BlockStateId,
 };
 use serde_json::Value;
@@ -116,7 +119,17 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let (pos, state) = (preview.pos, preview.state);
                 writeln!(out, "place {},{},{} {}", pos.x, pos.y, pos.z, state.0)?
             }
-            None => writeln!(out, "place none")?,
+            None => {
+                // The preview drops the scaffolding walk's too-high verdict;
+                // the oracle records the `sendBuildLimitMessage` limit, so
+                // read it back from the placing outcome.
+                match behaviours.place_block(&mut level, &mut ticks, &ctx) {
+                    PlaceOutcome::FailedTooHigh { limit } => {
+                        writeln!(out, "place none limit={limit}")?
+                    }
+                    _ => writeln!(out, "place none")?,
+                }
+            }
         }
     }
     Ok(())

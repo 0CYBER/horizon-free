@@ -35,12 +35,17 @@ fn main() -> horizon_items::Result<()> {
             "{{id:'minecraft:diamond_sword',count:1,components:{snbt}}}"
         ))?;
         let stack = item_from_nbt(&tag).ok_or("decoded item")?;
+        let trident_sound = enchantments
+            .pick_highest_level(&stack, "minecraft:trident_sound")
+            .and_then(|entry| entry.as_str().or_else(|| entry["sound_id"].as_str()))
+            .unwrap_or("-");
         writeln!(
             out,
-            "{label}\t{}\t{}\t{}\t{}",
+            "{label}\t{}\t{}\t{}\t{}\t{}",
             stack.damage,
             describe(&enchantments, stack.enchantments()),
             describe(&enchantments, stack.stored_enchantments()),
+            trident_sound,
             enchantments.has_tag(&stack, "minecraft:prevents_bee_spawns_when_mining"),
         )?;
     }

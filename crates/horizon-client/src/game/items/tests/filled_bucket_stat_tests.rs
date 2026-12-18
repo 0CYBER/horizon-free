@@ -177,3 +177,85 @@ fn washing_a_shulker_box_is_not_an_item_used() {
     assert_eq!(game.stats.get("custom", "minecraft:clean_shulker_box"), 1);
     assert_eq!(game.stats.get("used", "minecraft:white_shulker_box"), 0);
 }
+
+/// `ItemUtils.createFilledResult` in creative: the bottle is kept, and the
+/// filled copy is added only when the inventory carries none like it
+/// (`Inventory.contains`: same item and components). A water bottle already
+/// carried matches; a different potion does not.
+#[test]
+#[ignore = "daily"]
+fn a_creative_bottle_fill_adds_a_copy_only_when_none_is_carried() {
+    use horizon_client::chunk::Chunk;
+    use horizon_core::position::ChunkPos;
+
+    let water_bottle = || ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
+    let carried = |game: &Game<'_>| {
+        game.inventory
+            .iter()
+            .flatten()
+            .chain(game.offhand.iter())
+            .chain(game.armor.iter().flatten())
+            .filter(|s| s.same_item_same_components(&water_bottle()))
+            .map(|s| s.count)
+            .sum::<u32>()
+    };
+    let fill = |resources: &mut Option<std::sync::Arc<crate::game::Resources>>, already: Option<ItemStack>| {
+        let mut game = server_game(resources);
+        game.build_registries();
+        game.world
+            .chunks
+            .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+        game.block_ticks.add_empty_chunk(ChunkPos::new(0, 0)).unwrap();
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                horizon_core::geometry::Vec3::new(8.5, 101.0, 8.5),
+            )
+            .unwrap(),
+        );
+        game.selected = 0;
+        game.set_mode_id(0);
+        game.creative = true;
+        let water = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:water")
+            .unwrap();
+        game.world.set(8, 100, 8, water).unwrap();
+        game.pitch = 90.0;
+        game.inventory.fill(None);
+        game.inventory[0] = Some(ItemStack::new("minecraft:glass_bottle", 1));
+        if let Some(stack) = already {
+            game.inventory[1] = Some(stack);
+        }
+        let bottle = game.held().unwrap().clone();
+        assert!(game.use_potion_item(&bottle).unwrap(), "the bottle fills");
+        assert_eq!(
+            game.held().map(|s| (s.item.as_ref(), s.count)),
+            Some(("minecraft:glass_bottle", 1)),
+            "creative keeps its bottle"
+        );
+        carried(&game)
+    };
+
+    let mut resources = None;
+    assert_eq!(
+        fill(&mut resources, None),
+        1,
+        "carrying no water bottle: the filled copy is added"
+    );
+    assert_eq!(
+        fill(&mut resources, Some(water_bottle())),
+        1,
+        "already carrying one: no second copy is added"
+    );
+    assert_eq!(
+        fill(
+            &mut resources,
+            Some(ItemStack::new("minecraft:potion", 1).with_potion("minecraft:healing")),
+        ),
+        1,
+        "a different potion is not a match: the water bottle is added"
+    );
+}

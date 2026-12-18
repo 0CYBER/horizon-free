@@ -74,3 +74,61 @@ fn a_click_from_inside_a_scaffolding_block_places_on_the_opposite_face() {
         "a ray that lost the face places beside the column"
     );
 }
+
+/// The same inside click at the top of the world: the walk steps above the
+/// build limit, places nothing, and the player is told the limit
+/// (`ScaffoldingBlockItem`'s `sendBuildLimitMessage(true, maxY)`).
+#[test]
+#[ignore = "daily"]
+fn scaffolding_above_the_build_limit_says_so() {
+    const COLUMN: [i32; 3] = [2, 319, 0];
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.options.dedicated = None;
+    game.set_mode(GameMode::Creative);
+    let scaffolding = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:scaffolding")
+        .unwrap();
+    let supported = game
+        .with_props(scaffolding, &[("distance", "0")])
+        .expect("scaffolding has a distance property");
+    game.world
+        .set(COLUMN[0], COLUMN[1], COLUMN[2], supported)
+        .unwrap();
+    game.player = Some(
+        PlayerMotion::new(
+            game.motion,
+            Vec3::new(
+                f64::from(COLUMN[0]) + 0.5,
+                f64::from(COLUMN[1]) - 1.0,
+                f64::from(COLUMN[2]) + 0.5,
+            ),
+        )
+        .unwrap(),
+    );
+    *game.held_mut() = Some(ItemStack::new("minecraft:scaffolding", 1));
+    game.yaw = 0.0;
+    game.pitch = -90.0;
+    game.keys
+        .press(KeyCode::ShiftLeft, horizon_client::held::Source::Keyboard);
+    let hit: Hit = game.pick().expect("the eye is inside the column");
+    assert!(game.use_hand(Some(&hit)).unwrap());
+    assert_eq!(
+        name(&game, [COLUMN[0], COLUMN[1] + 1, COLUMN[2]]),
+        "minecraft:air",
+        "nothing places above the build limit"
+    );
+    let overlay = game
+        .titles
+        .overlay
+        .as_ref()
+        .expect("the build limit is shown")
+        .plain();
+    assert!(
+        overlay.contains("319"),
+        "the overlay names the limit: {overlay:?}"
+    );
+}

@@ -175,6 +175,49 @@ fn a_cactus_flower_follows_a_shulker_boxs_live_support_shape() {
     );
 }
 
+/// `ScaffoldingBlockItem.updatePlacementContext`: sneaking inside the
+/// topmost scaffolding steps up out of the world, which fails as
+/// `FailedTooHigh` with the build limit (vanilla's `sendBuildLimitMessage`
+/// limit); one lower the same step places. Through `world!()`, so it needs
+/// the prepared resources like the other fixture tests.
+#[test]
+#[ignore = "daily"]
+fn scaffolding_stepping_above_the_build_limit_fails_too_high() {
+    let mut w = world!();
+    let scaffold = w.id("scaffolding", &[]);
+    let place = |w: &mut World<'_>, y: i32| {
+        let clicked = BlockPos::new(0, y, 0);
+        w.put(clicked, scaffold);
+        let ctx = PlaceContext {
+            clicked_pos: clicked,
+            face: Direction::Down,
+            hit: horizon_core::geometry::Vec3::new(0.5, f64::from(y), 0.5),
+            inside: true,
+            source: crate::level::PlacementSource::Player {
+                yaw: 0.0,
+                pitch: -90.0,
+                sneaking: true,
+            },
+            item: "minecraft:scaffolding".into(),
+            can_use_game_master_blocks: false,
+        };
+        w.b().place_block(&mut w.level, &mut w.ticks, &ctx)
+    };
+    assert_eq!(
+        place(&mut w, 319),
+        PlaceOutcome::FailedTooHigh { limit: 319 },
+        "the test world's maxY is 319"
+    );
+    w.put(BlockPos::new(0, 319, 0), w.b().air());
+    assert!(
+        matches!(
+            place(&mut w, 318),
+            PlaceOutcome::Placed { pos, .. } if pos == BlockPos::new(0, 319, 0)
+        ),
+        "one lower the step up is in bounds and places"
+    );
+}
+
 /// The two statue classes split the honeycomb answer: an unwaxed statue is
 /// `WeatheringCopperGolemStatueBlock`, whose `useItemOn` passes honeycomb so
 /// the waxing applies; a waxed statue is the plain `CopperGolemStatueBlock`,

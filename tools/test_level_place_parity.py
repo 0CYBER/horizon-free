@@ -99,6 +99,23 @@ def obstruction_cases(resources):
                        yaw=0, pitch=45, sneak=False, cells=[[0, 0, 0, stone]], obstructed=obstructed)
 
 
+def build_limit_cases(resources):
+    """Sneaking up a scaffolding column at the build limit.
+
+    `ScaffoldingBlockItem.updatePlacementContext` walks up while the column
+    continues; stepping above the limit (clicked y=319, maxY=319) tells a
+    server player the limit and places nothing, while y=318 places at 319.
+    The clicked face is up and the click is not inside, so sneaking takes
+    the clicked-face direction in both oracles.
+    """
+    facts = json.loads((resources / 'facts.json').read_text())
+    states = {s[0]: i for i, s in reversed(list(enumerate(facts['states'])))}
+    scaffolding = states['minecraft:scaffolding']
+    for y in (319, 318):
+        yield dict(seed=0, item='minecraft:scaffolding', pos=[0, y, 0], face=1, hit=[0.5, 1.0, 0.5],
+                   yaw=0, pitch=-90, sneak=True, cells=[[0, y, 0, scaffolding]])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--count', type=int, default=20000)
@@ -108,7 +125,12 @@ def main():
     resources = lab.LOCAL / 'horizon-client' / lock['minecraft']['version']
     work = lab.LOCAL / 'level-place-parity'
     work.mkdir(parents=True, exist_ok=True)
-    cases = [*directional_cases(resources), *obstruction_cases(resources), *generate(resources, args.count, args.seed)]
+    cases = [
+        *directional_cases(resources),
+        *obstruction_cases(resources),
+        *build_limit_cases(resources),
+        *generate(resources, args.count, args.seed),
+    ]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)

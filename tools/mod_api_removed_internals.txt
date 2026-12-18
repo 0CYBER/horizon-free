@@ -352,6 +352,9 @@ horizon_client_render::gfx::surface_setup::mesh_shader::PreparedChunk  kind=stru
 horizon_client_render::gfx::surface_setup::mesh_shader::PreparedChunks  kind=enum  #11045
 horizon_client_render::gfx::surface_setup::mesh_shader::PreparedPass  kind=struct  #11045
 horizon_client_render::gfx::surface_setup::mesh_shader::MeshShaderConfig  kind=struct  #11045
+horizon_client::game::enchant_effects::Game<'_>::bow_enchantments  kind=method  #22227
+horizon_client::game::trident::Game<'_>::trident_max_damage  kind=method  #22227
+horizon_client::game::use_hand::Game<'_>::bow_volley  kind=method  #22227
 horizon_client::game::remote_projectiles::Game<'_>::remote_eye  kind=method  #22138
 horizon_client::game::remote_mob_use::dye_color  kind=fn  #22244
 horizon_client::game::sulfur_cubes::Game<'_>::burning_arrow_primes  #22447

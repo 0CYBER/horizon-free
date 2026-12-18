@@ -1230,6 +1230,38 @@ impl Enchantments {
         list.get((level as usize).min(list.len()).checked_sub(1)?)
     }
 
+    /// `EnchantmentHelper.processAmmoUse`: run the weapon's `ammo_use`
+    /// effects over `amount` (the ammo item handed to their requirements as
+    /// the tool, as `Enchantment.modifyAmmoCount` does) and read the result
+    /// back as an `int` — `MutableFloat.intValue()`, truncating toward zero.
+    /// Infinity's `set 0.0` with its plain-arrow requirement is the vanilla
+    /// case; a data pack's fraction below 1 uses no arrow, one above the
+    /// stack's count draws none.
+    pub fn process_ammo_use(
+        &self,
+        weapon: &ItemStack,
+        ammo: &str,
+        items: Option<&Items>,
+        random: &mut LegacyRandom,
+        amount: i32,
+    ) -> i32 {
+        if !self.has_component(weapon, "minecraft:ammo_use") {
+            return amount;
+        }
+        let ctx = EffectContext {
+            tool: Some(ammo),
+            items,
+            ..Default::default()
+        };
+        self.modify_value(
+            Some(weapon),
+            "minecraft:ammo_use",
+            &ctx,
+            random,
+            amount as f32,
+        ) as i32
+    }
+
     /// Evaluate damage with a gameplay-owned callback for resolved custom nodes.
     pub fn modify_damage(
         &self,
@@ -1749,6 +1781,95 @@ pub mod tests {
         }
         assert_eq!(level.state(), expected_level.state());
         assert_eq!(entity.state(), expected_entity.state());
+    }
+
+    /// `EnchantmentHelper.processAmmoUse`: the weapon's `ammo_use` effects
+    /// run over the amount with the ammo as the tool, read back as an int:
+    /// Infinity's set-0 for plain arrows only, a fraction under 1 truncates
+    /// to using none, a set 2 uses two, and a negative set stays negative
+    /// (a negative half truncates toward zero to using none).
+    #[test]
+    fn ammo_use_is_evaluated_as_an_int_amount() {
+        let infinity_like = json!({"effects":{"minecraft:ammo_use":[{
+            "effect": {"type": "minecraft:set", "value": 0.0},
+            "requirements": {
+                "type": "minecraft:match_tool",
+                "predicate": {"items": "minecraft:arrow"}
+            }
+        }]}});
+        let half = json!({"effects":{"minecraft:ammo_use":[{
+            "effect": {"type": "minecraft:set", "value": 0.5}
+        }]}});
+        let two = json!({"effects":{"minecraft:ammo_use":[{
+            "effect": {"type": "minecraft:set", "value": 2.0}
+        }]}});
+        let negative = json!({"effects":{"minecraft:ammo_use":[{
+            "effect": {"type": "minecraft:set", "value": -2.0}
+        }]}});
+        let negative_half = json!({"effects":{"minecraft:ammo_use":[{
+            "effect": {"type": "minecraft:set", "value": -0.5}
+        }]}});
+        let enchantments = Enchantments::default()
+            .with_entries([
+                ("test:free_plain", &infinity_like),
+                ("test:half", &half),
+                ("test:two", &two),
+                ("test:negative", &negative),
+                ("test:negative_half", &negative_half),
+            ])
+            .unwrap()
+            .unwrap();
+        let mut random = LegacyRandom::new(42);
+        let mut bow = ItemStack::new("minecraft:bow", 1);
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            1,
+            "no ammo_use enchantment uses the amount"
+        );
+        bow.data_mut()
+            .enchantments
+            .push(("test:free_plain".into(), 1));
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            0,
+            "Infinity frees the plain arrow it names"
+        );
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:spectral_arrow", None, &mut random, 1),
+            1,
+            "another arrow kind still uses one"
+        );
+        bow.data_mut().enchantments.clear();
+        bow.data_mut().enchantments.push(("test:half".into(), 1));
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            0,
+            "0.5 truncates to using none"
+        );
+        bow.data_mut().enchantments.clear();
+        bow.data_mut().enchantments.push(("test:two".into(), 1));
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            2
+        );
+        bow.data_mut().enchantments.clear();
+        bow.data_mut()
+            .enchantments
+            .push(("test:negative".into(), 1));
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            -2,
+            "a negative amount stays negative, for split to grow the stack"
+        );
+        bow.data_mut().enchantments.clear();
+        bow.data_mut()
+            .enchantments
+            .push(("test:negative_half".into(), 1));
+        assert_eq!(
+            enchantments.process_ammo_use(&bow, "minecraft:arrow", None, &mut random, 1),
+            0,
+            "-0.5 truncates toward zero, like intValue"
+        );
     }
 
     #[test]

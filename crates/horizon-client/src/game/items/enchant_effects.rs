@@ -1648,30 +1648,19 @@ impl Game<'_> {
             PlayerSlot::Armor(i) => &mut self.armor[i],
         }
     }
-    /// Bow enchantments at release: (extra base damage, infinity keeps the arrow).
-    /// `ammo` is the item being fired: `Enchantment.itemContext` hands it to the
-    /// `ammo_use` conditions as the tool, so Infinity only frees plain arrows.
-    pub(super) fn bow_enchantments(&mut self, ammo: &str) -> (f64, bool) {
-        let Some(bow) = self.held().cloned() else {
-            return (0.0, false);
-        };
+    /// `EnchantmentHelper.processAmmoUse` for the held weapon firing `ammo`:
+    /// how many of the ammunition stack one drawn projectile uses (1, or the
+    /// weapon's enchantments' `ammo_use` over 1, as an int). `ProjectileWeaponItem.useAmmo`
+    /// reads 0 as an intangible projectile and a count over the stack as none.
+    pub(super) fn process_ammo_use(&mut self, weapon: &ItemStack, ammo: &str) -> i32 {
         let e = &world_stations!(self).enchantments;
-        // Damage is evaluated at impact, with the real victim (AbstractArrow.onHitEntity).
-        let power = 0.0;
-        let ammo_ctx = EffectContext {
-            tool: Some(ammo),
-            items: Some(world_items!(self)),
-            ..Default::default()
-        };
-        let infinity = e.has_component(&bow, "minecraft:ammo_use")
-            && e.modify_value(
-                Some(&bow),
-                "minecraft:ammo_use",
-                &ammo_ctx,
-                &mut self.world.random,
-                1.0,
-            ) == 0.0;
-        (power, infinity)
+        e.process_ammo_use(
+            weapon,
+            ammo,
+            Some(world_items!(self)),
+            &mut self.world.random,
+            1,
+        )
     }
     /// Soul Speed (`data/minecraft/enchantment/soul_speed.json`), the parts of
     /// `Enchantment.runLocationChangedEffects` and `tick` that file uses. The

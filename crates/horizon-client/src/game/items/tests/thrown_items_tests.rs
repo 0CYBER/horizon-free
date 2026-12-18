@@ -280,3 +280,28 @@ fn a_burning_items_sound_is_not_drawn_from_the_levels_random() {
         "the burn sound drew from the level's random"
     );
 }
+
+/// `WindChargeItem.use` plays the throw at the player's feet
+/// (`level.playSound(null, player.getX/Y/Z, WIND_CHARGE_THROW, NEUTRAL, ...)`)
+/// even though the charge itself spawns at the eye.
+#[test]
+#[ignore = "daily"]
+fn a_thrown_wind_charge_sounds_at_the_throwers_feet() {
+    let mut resources = None;
+    let mut game = standing_game(&mut resources);
+    game.yaw = 0.0;
+    game.pitch = 0.0;
+    game.inventory[game.selected] = Some(ItemStack::new("minecraft:wind_charge", 1));
+    assert!(game.use_hand(None).unwrap(), "the charge is thrown");
+    let heard = game.audio.capture.take().unwrap_or_default();
+    let thrown = heard
+        .iter()
+        .find(|s| s.event == "minecraft:entity.wind_charge.throw")
+        .unwrap_or_else(|| panic!("no throw sound among {heard:?}"));
+    assert_eq!(
+        thrown.position,
+        [8.5, 70.0, 8.5],
+        "the throw sounds at the feet (8.5, 70, 8.5), not at the eye above them"
+    );
+    assert_eq!(thrown.source, mod_api::SoundSource::Neutral.index());
+}

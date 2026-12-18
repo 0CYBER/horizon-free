@@ -326,8 +326,15 @@ impl Game<'_> {
         proj.shoot_from_rotation(self.pitch, self.yaw, 0.0, 1.5, 1.0, velocity, on_ground);
         self.spawn_projectile(proj, stack);
         let pitch = 0.4 / (self.world.random.next_float() * 0.4 + 0.8);
-        self.audio
-            .play("minecraft:entity.wind_charge.throw", Some(eye), 0.5, pitch);
+        // `level.playSound(null, player.getX/Y/Z, WIND_CHARGE_THROW, NEUTRAL,
+        // ...)`: at the feet, not the eye the charge spawns at.
+        self.audio.play_on(
+            mod_api::SoundSource::Neutral.index(),
+            "minecraft:entity.wind_charge.throw",
+            Some([pos.x, pos.y, pos.z]),
+            0.5,
+            pitch,
+        );
         self.award_stat("used", "minecraft:wind_charge", 1);
         self.swing_arm();
         if !self.creative

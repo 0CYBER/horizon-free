@@ -1,0 +1,10 @@
+horizon-client game::crossbow::tests::crossbow_loading_uses_the_ammo_use_amount lib daily resources
+horizon-client game::trident::tests::an_unbreakable_trident_at_its_last_point_still_throws lib daily resources
+horizon-client game::use_hand::bow_enchantment_tests::an_infinity_bow_fires_without_using_an_arrow lib daily resources
+horizon-client game::use_hand::scaffolding_inside_tests::scaffolding_above_the_build_limit_says_so lib daily resources
+horizon-client game::item_entities::thrown_items_tests::a_thrown_wind_charge_sounds_at_the_throwers_feet lib daily resources
+horizon-client game::buckets::filled_bucket_stat_tests::a_creative_bottle_fill_adds_a_copy_only_when_none_is_carried lib daily resources
+horizon-client game::use_hand::bow_enchantment_tests::a_bows_ammo_use_splits_the_arrow_stack_like_vanilla_split lib daily resources
+horizon-client game::use_hand::bow_enchantment_tests::a_bows_projectile_spread_draws_after_its_ammo_use lib daily resources
+horizon-client game::use_hand::bow_enchantment_tests::a_bows_spread_is_not_drawn_when_no_arrow_leaves lib daily resources
+horizon-client game::crossbow::tests::crossbow_loading_splits_two_arrows_and_grows_on_a_negative_ammo_use lib daily resources

@@ -124,6 +124,19 @@ impl Game<'_> {
         );
     }
 
+    /// `ServerPlayer.sendBuildLimitMessage(true, limit)` for this game's own
+    /// acting player: the HUD overlay locally, a guest packet for a guest
+    /// (`send_overlay_message` picks), as vanilla's integrated connection
+    /// carries the server player's message to its client.
+    pub(in crate::game) fn build_limit_overlay(&mut self, limit: i32) {
+        let message = horizon_client::text::Text::translate(
+            "build.tooHigh",
+            &[horizon_client::text::Text::literal(limit.to_string())],
+        )
+        .with_color(horizon_client::text::RED);
+        self.send_overlay_message(message);
+    }
+
     /// A guest's client started or stopped flying (the hub applied it): the
     /// mods hear it with the guest's state swapped in, and when one cancels,
     /// the guest keeps what they had and is sent their abilities again, as
