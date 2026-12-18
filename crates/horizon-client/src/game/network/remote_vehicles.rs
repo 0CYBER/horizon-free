@@ -54,6 +54,19 @@ pub(super) struct EntityPick {
     pub kind: PickKind,
 }
 
+fn knot_box(block: [i32; 3]) -> (Vec3, Aabb) {
+    let knot = horizon_client::mobs::leash::knot_state(block);
+    let p = knot.position;
+    let half = knot.width / 2.0;
+    (
+        p,
+        Aabb::new(
+            Vec3::new(p.x - half, p.y, p.z - half),
+            Vec3::new(p.x + half, p.y + knot.height, p.z + half),
+        ),
+    )
+}
+
 impl EntityPick {
     /// The pick as one of the objects [`Game::remote_object_hit`] knows.
     pub(super) fn object_hit(&self) -> ObjectHit {
@@ -106,6 +119,14 @@ impl Game<'_> {
     /// the server for every entity a vanilla client's would, and never passes through one
     /// to what is behind. `attacking` keeps the special cases of each turn's own hit tests.
     pub(super) fn crosshair_entity(&self, attacking: bool) -> Option<EntityPick> {
+        self.crosshair_entity_with_mob(attacking, || self.mob_hit())
+    }
+
+    pub(super) fn crosshair_entity_with_mob(
+        &self,
+        attacking: bool,
+        mob: impl FnOnce() -> Option<(usize, f64, [f64; 3])>,
+    ) -> Option<EntityPick> {
         let (eye, dir) = self.aim()?;
         let reach = self.entity_interaction_range();
         let at = |d: f64, origin: Vec3| {
@@ -167,7 +188,7 @@ impl Game<'_> {
                 });
             }
         }
-        if let Some((i, d, location)) = self.mob_hit() {
+        if let Some((i, d, location)) = mob() {
             offer(EntityPick {
                 id: self.mobs[i].id as i32,
                 distance: d,
@@ -202,17 +223,96 @@ impl Game<'_> {
             .iter()
             .filter(|&(&id, _)| !self.same_camera_vehicle_chain(id))
             .filter_map(|(&id, &block)| {
-                let knot = horizon_client::mobs::leash::knot_state(block);
-                let p = knot.position;
-                let half = knot.width / 2.0;
-                let bounds = Aabb::new(
-                    Vec3::new(p.x - half, p.y, p.z - half),
-                    Vec3::new(p.x + half, p.y + knot.height, p.z + half),
-                );
+                let (p, bounds) = knot_box(block);
                 ray_box(eye, dir, self.entity_interaction_range(), bounds)
                     .map(|d| (id as i32, d, [p.x, p.y, p.z]))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Non-mob candidates from `EntitySelector.CAN_BE_PICKED`. The ordinary
+    /// pick measures from the eye. This one starts at the minimum reach and
+    /// can graze an entity by the item's margin, so it needs the boxes.
+    pub(super) fn camera_object_boxes(&self, boxes: &mut Vec<(usize, Aabb)>) {
+        let mut offer = |id: u32, bounds: Aabb| {
+            if !self.same_camera_vehicle_chain(id) {
+                boxes.push((id as usize, bounds));
+            }
+        };
+        for stand in self.armor_stands.iter().filter(|a| !a.marker) {
+            offer(stand.id, self.client_armor_stand_bounds(stand));
+        }
+        for t in self.tnts.iter().filter(|t| t.id != 0) {
+            offer(
+                t.id,
+                self.client_copy_box(t.id, t.position, [0.98, 0.98, 0.15], t.bounds()),
+            );
+        }
+        for f in self.falling.iter().filter(|f| f.id != 0) {
+            offer(f.id, self.client_falling_block_bounds(f));
+        }
+        for b in &self.boats {
+            offer(b.id, self.client_boat_bounds(b));
+        }
+        for c in &self.carts {
+            offer(c.id, self.client_cart_bounds(c));
+        }
+        for (&id, i) in &self.interactions {
+            offer(id as u32, self.client_interaction_bounds(id as u32, i));
+        }
+        for c in self.crystals.iter().filter(|c| c.id != 0) {
+            offer(c.id, self.client_crystal_bounds(c));
+        }
+        if let Some(d) = self.dragon.as_ref().filter(|d| d.alive() && d.id != 0) {
+            for i in 0..8 {
+                offer(d.id + 1 + i as u32, d.part_geometry(i).1);
+            }
+        }
+        for (&id, &block) in &self.remote_knots {
+            offer(id, knot_box(block).1);
+        }
+        for p in self
+            .creatures
+            .projectiles
+            .iter()
+            .filter(|p| p.id != 0 && self.attackable_projectile(p))
+        {
+            offer(p.id, self.client_projectile_bounds(p));
+        }
+        let extents = |(lo, hi): ([f64; 3], [f64; 3])| {
+            Aabb::new(
+                Vec3::new(lo[0], lo[1], lo[2]),
+                Vec3::new(hi[0], hi[1], hi[2]),
+            )
+        };
+        for c in &self.cushions {
+            offer(c.id, extents(c.bounds()));
+        }
+        let paintings = self
+            .paintings
+            .iter()
+            .map(|p| (p.id, "painting", p.bounds()));
+        let frames = self.item_frames.iter().map(|f| {
+            (
+                f.id,
+                if f.glow {
+                    "glow_item_frame"
+                } else {
+                    "item_frame"
+                },
+                f.bounds(),
+            )
+        });
+        for (id, kind, b) in paintings.chain(frames) {
+            if self.same_camera_vehicle_chain(id) {
+                continue;
+            }
+            let mut canceled = false;
+            self.native_client_targeting(kind, id as i32, &mut canceled);
+            if !canceled {
+                boxes.push((id as usize, extents(b)));
+            }
+        }
     }
 
     /// Whether a use starts on an entity: the crosshair's `EntityHitResult`.
@@ -906,6 +1006,52 @@ impl Game<'_> {
                     .update(i, |b| Self::tick_boat_paddles(b, &mut self.audio, false));
             }
         }
+    }
+
+    /// `Entity.getKnownMovement` for a camera pick. The server's motion is
+    /// independent of the client's interpolation between position updates.
+    pub(super) fn camera_pick_movement(&self, id: u32) -> Vec3 {
+        use super::entity::{Entity as _, EntityHandle, with_entity};
+
+        let Some(handle) = self.native_walk_entity(id) else {
+            return Vec3::ZERO;
+        };
+        let velocity = with_entity!(self, handle, e => e.velocity());
+        let rider = match handle {
+            EntityHandle::Cart(_) => return super::vehicle_teleport::cart_known_movement(velocity),
+            EntityHandle::Mob(i) => self.mobs[i].extra.rider,
+            EntityHandle::Boat(i) => self.boats[i].listed_passengers.first().copied(),
+            _ => None,
+        };
+        let Some(rider) = rider else { return velocity };
+        let Some(remote) = &self.remote else {
+            return velocity;
+        };
+        if rider == remote.entity_id as u32 {
+            if matches!(handle, EntityHandle::Boat(_))
+                || self.driven_mount().is_some_and(|m| m.id == id)
+            {
+                return self.player.as_ref().map_or(velocity, |p| p.velocity);
+            }
+            return velocity;
+        }
+        if remote.player_uuid(rider).is_some()
+            && let Some(player) = self.mobs.iter().find(|m| m.id == rider)
+        {
+            if let EntityHandle::Mob(i) = handle {
+                let m = &self.mobs[i];
+                let steer = super::mounts::steering_item(
+                    m.species(),
+                    player.extra.main_hand_id(),
+                    player.extra.off_hand_id(),
+                );
+                if !client_moves(m, true, steer) {
+                    return velocity;
+                }
+            }
+            return player.velocity;
+        }
+        velocity
     }
 
     /// Whether this client moves `m`, the mount the player rides: as its

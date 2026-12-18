@@ -2643,6 +2643,12 @@ impl Remote {
             .get(&uuid)
             .is_some_and(|t| t.game_mode == SPECTATOR)
     }
+    /// `AbstractClientPlayer.isCreative` follows the player's tab entry.
+    pub(super) fn player_is_creative(&self, uuid: u128) -> bool {
+        self.tab_players
+            .get(&uuid)
+            .is_some_and(|t| t.game_mode == horizon_client::lan::guest::CREATIVE)
+    }
     /// The entity id of a player in the level, by profile UUID.
     pub(super) fn player_entity(&self, uuid: u128) -> Option<u32> {
         self.level_players

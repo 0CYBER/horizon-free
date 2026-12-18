@@ -81,6 +81,21 @@ pub(super) fn attack_reach(range: &serde_json::Value, creative: bool) -> (f32, f
     (min, max, value("hitbox_margin", 0.3))
 }
 
+/// `AttackRange.effectiveMinRange` and `effectiveMaxRange` for the ray's source.
+fn attack_reach_for_actor(
+    range: &serde_json::Value,
+    player: bool,
+    creative: bool,
+) -> (f32, f32, f32) {
+    let (mut min, mut max, margin) = attack_reach(range, creative);
+    if !player {
+        let factor = range["mob_factor"].as_f64().unwrap_or(1.0) as f32;
+        min *= factor;
+        max *= factor;
+    }
+    (min, max, margin)
+}
+
 fn v3(v: [f64; 3]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
 }
@@ -208,6 +223,7 @@ impl Game<'_> {
                 "min_creative_reach": horizon_client::spear::REACH.min_creative,
                 "max_creative_reach": horizon_client::spear::REACH.max_creative,
                 "hitbox_margin": horizon_client::spear::REACH.hitbox_margin,
+                "mob_factor": horizon_client::spear::REACH.mob_factor,
             })
         })
     }
@@ -243,14 +259,9 @@ impl Game<'_> {
                 .get("minecraft:attack_range")
                 .cloned()
         });
-        let (mut min, mut max, hitbox_margin) = range
-            .as_ref()
-            .map_or((0.0, default as f32, 0.0), |r| attack_reach(r, creative));
-        if !player && let Some(range) = &range {
-            let factor = range["mob_factor"].as_f64().unwrap_or(1.0) as f32;
-            min *= factor;
-            max *= factor;
-        }
+        let (min, max, hitbox_margin) = range.as_ref().map_or((0.0, default as f32, 0.0), |r| {
+            attack_reach_for_actor(r, player, creative)
+        });
         mod_api::ItemAttackRange {
             min,
             max,
@@ -468,22 +479,46 @@ impl Game<'_> {
         let eye = v3(self.eye_position()?);
         let look = v3(super::view_vector(self.yaw, self.pitch));
         let reach = attack_reach(range, self.creative);
+        let boxes: Vec<_> = self.pickable_mobs().map(|(i, m)| (i, m.bounds())).collect();
+        let hit =
+            self.attack_range_pick_from(&boxes, eye, look, self.known_player_movement(), reach)?;
+        Some(hit.map(|(i, at)| {
+            (
+                i,
+                eye.distance_squared(at).sqrt(),
+                interact_location(at, self.mobs[i].position),
+            )
+        }))
+    }
+
+    /// The mob part of `EntitySelector.CAN_BE_PICKED`, excluding the
+    /// camera entity and anything riding the same root vehicle.
+    fn pickable_mobs(&self) -> impl Iterator<Item = (usize, &horizon_client::mobs::Mob)> {
         // The camera root vehicle and the passenger links are resolved once
         // for the whole filter, not once per mob.
         let parents = self.vehicle_parents();
         let camera_root = self.camera_root_vehicle();
-        let boxes: Vec<(usize, Aabb)> = (self.mobs.iter().enumerate())
-            .filter(|(_, m)| {
-                !m.removed
-                    && !m.extra.spectator
-                    && !camera_root.is_some_and(|root| {
-                        super::pick_entity::root_with_parents(m.id, &|id| {
-                            parents.get(&id).copied()
-                        }) == root
-                    })
-            })
-            .map(|(i, m)| (i, m.bounds()))
-            .collect();
+        self.mobs.iter().enumerate().filter(move |(_, m)| {
+            !m.removed
+                && !m.extra.spectator
+                && !camera_root.is_some_and(|root| {
+                    super::pick_entity::root_with_parents(m.id, &|id| parents.get(&id).copied())
+                        == root
+                })
+        })
+    }
+
+    /// `AttackRange.getClosesetHit` compares squared distances from the eye.
+    /// Keep the caller's key and the world point, distinguishing a blocking
+    /// surface from a miss so only the latter falls back to a plain pick.
+    fn attack_range_pick_from(
+        &self,
+        boxes: &[(usize, Aabb)],
+        eye: Vec3,
+        look: Vec3,
+        movement: Vec3,
+        reach: (f32, f32, f32),
+    ) -> Option<Option<(usize, Vec3)>> {
         let clip = |from: Vec3, to: Vec3| {
             let length = from.distance_squared(to).sqrt();
             let d = to.subtract(from).scale(1.0 / length);
@@ -492,18 +527,15 @@ impl Game<'_> {
                 .flatten()
                 .map(|hit| Vec3::new(hit.point[0], hit.point[1], hit.point[2]))
         };
-        let movement = self.known_player_movement();
-        let nearest = super::spear::hits_in_reach(&boxes, eye, look, movement, reach, clip)
+        let nearest = super::spear::hits_in_reach(boxes, eye, look, movement, reach, clip)
             .into_iter()
-            .map(|(i, at)| {
-                let feet = self.mobs[i].position;
-                (
-                    i,
-                    eye.distance_squared(at).sqrt(),
-                    interact_location(at, feet),
-                )
-            })
-            .reduce(|a, b| if b.1 < a.1 { b } else { a });
+            .reduce(|a, b| {
+                if eye.distance_squared(b.1) < eye.distance_squared(a.1) {
+                    b
+                } else {
+                    a
+                }
+            });
         if nearest.is_some() {
             return Some(nearest);
         }
@@ -1013,9 +1045,59 @@ impl Game<'_> {
         self.sway = Default::default();
     }
 
+    /// `LocalPlayer.raycastHitResult` with a server camera. The active stack
+    /// belongs to the player, but the pick starts at the camera entity.
+    fn camera_range_hit(&self, id: u32, range: &serde_json::Value) -> Option<Vec3> {
+        use super::entity::EntityHandle;
+
+        let (eye, look) = self.aim()?;
+        let remote = self.remote.as_ref()?;
+        let player = remote.player_uuid(id);
+        let creative = player.is_some_and(|uuid| remote.player_is_creative(uuid));
+        let reach = attack_reach_for_actor(range, player.is_some(), creative);
+        let movement = self.camera_pick_movement(id);
+        let (eye, look) = (v3(eye), v3(look));
+        // Use entity ids as keys so a nearer non-living object also wins.
+        let mut boxes: Vec<_> = self
+            .pickable_mobs()
+            .map(|(_, m)| (m.id as usize, m.bounds()))
+            .collect();
+        self.camera_object_boxes(&mut boxes);
+        let (target, point) = match self.attack_range_pick_from(&boxes, eye, look, movement, reach)
+        {
+            Some(pick) => {
+                let (key, at) = pick?;
+                (key as u32, at)
+            }
+            None => {
+                // A cached tick mob can still be on the local player's ray.
+                let hit = self.crosshair_entity_with_mob(true, || {
+                    self.mob_hit_within(self.entity_interaction_range())
+                })?;
+                (hit.id as u32, eye.add_vector(look.scale(hit.distance)))
+            }
+        };
+        let alive = match self.native_walk_entity(target)? {
+            EntityHandle::Mob(i) => self.mobs[i].alive(),
+            EntityHandle::ArmorStand(i) => self.armor_stands[i].health > 0.0,
+            _ => false,
+        };
+        alive.then_some(point)
+    }
+
     /// `Minecraft.crosshairPickEntity` when it is a `LivingEntity`: whether
     /// it is alive (the nearest entity under the crosshair, before any block).
     pub(super) fn crosshair_living(&self) -> Option<bool> {
+        let range = self.active_attack_range();
+        if let Some(id) = self.remote_camera_id()
+            && let Some(range) = &range
+        {
+            // Hud.extractCrosshair measures the selected point from the local
+            // player. Occlusion is still measured from the camera.
+            let point = self.camera_range_hit(id, range)?;
+            let local = v3(self.eye_position()?).distance_squared(point).sqrt();
+            return attack_range_contains(range, local, self.creative).then_some(true);
+        }
         let nearest = |hits: &[Option<f64>]| hits.iter().flatten().copied().reduce(f64::min);
         let other = nearest(&[
             self.painting_hit().map(|h| h.1),
@@ -1028,11 +1110,6 @@ impl Game<'_> {
             self.falling_block_hit(self.entity_interaction_range())
                 .map(|(_, d)| d),
         ]);
-        let active = self
-            .using
-            .and_then(|(slot, _)| self.inventory.get(slot).and_then(Option::as_ref))
-            .or_else(|| self.held());
-        let range = active.and_then(|stack| self.attack_range_component(stack));
         let spear = range.as_ref().and_then(|r| {
             let eye = self.eye_position()?;
             let look = super::view_vector(self.yaw, self.pitch);

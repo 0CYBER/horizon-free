@@ -600,3 +600,147 @@ fn the_camera_eye_is_the_spectated_entitys_while_spectating() {
         );
     });
 }
+
+/// Minecraft.pick and Hud.extractCrosshair with a spear and an attached camera.
+#[test]
+#[ignore = "daily"]
+fn the_spear_indicator_tests_a_camera_pick_against_the_players_reach() {
+    use crate::chunk::Chunk;
+    use crate::game::native_client_session::tests::logged_client;
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use horizon_client::motion::PlayerMotion;
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    use std::sync::Arc;
+
+    with_client_game(|game| {
+        let _server = logged_client(game);
+        game.creative = false;
+        let start = Vec3::new(2.5, 64.0, 3.5);
+        game.player = Some(PlayerMotion::new(game.motion, start).unwrap());
+        game.previous_position = start;
+        game.yaw = 0.0;
+        game.pitch = 0.0;
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:iron_spear", 1));
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+
+        let kinds = game
+            .remote
+            .as_ref()
+            .unwrap()
+            .builtin
+            .get("minecraft:entity_type")
+            .unwrap();
+        let creeper = kinds.id("minecraft:creeper").unwrap();
+        let player = kinds.id("minecraft:player").unwrap();
+        let tnt = kinds.id("minecraft:tnt").unwrap();
+        let stand = kinds.id("minecraft:armor_stand").unwrap();
+        let add = |game: &mut crate::game::Game<'_>, id, kind, position| {
+            game.handle_packet(C::AddEntity(play::AddEntity {
+                id,
+                uuid: id as u128,
+                kind,
+                position,
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+        };
+        let remove = |game: &mut crate::game::Game<'_>, ids| {
+            game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids }))
+                .unwrap();
+        };
+        let check = |game: &crate::game::Game<'_>, case: &str, expected: bool| {
+            let indicator = game.crosshair_living();
+            println!("spear-camera: {case} {}", indicator == Some(true));
+            assert_eq!(indicator, expected.then_some(true), "{case}");
+        };
+
+        add(game, 30, creeper, [2.5, 64.0, 6.75]);
+        check(game, "local", true);
+        add(game, 31, creeper, [0.5, 64.0, 3.5]);
+        game.remote_set_camera(31);
+        check(game, "other_ray", false);
+
+        // Inside the camera's reduced mob range. The player sees the hit
+        // from farther away, within the local spear's range.
+        add(game, 32, creeper, [0.5, 64.0, 5.5]);
+        check(game, "near", true);
+        let registry = &game.pack.assets.registry;
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let air = registry.default_state("minecraft:air").unwrap();
+        game.world.set(0, 65, 4, stone).unwrap();
+        check(game, "wall", false);
+        game.world.set(0, 65, 4, air).unwrap();
+        check(game, "unblocked", true);
+
+        game.player.as_mut().unwrap().position.x = -12.0;
+        check(game, "far_player", false);
+        game.player.as_mut().unwrap().position = start;
+        remove(game, vec![32]);
+        // Inside the minimum range of the camera's spear ray, so the plain
+        // pick supplies the point. The local player is still far enough away.
+        add(game, 33, creeper, [0.5, 64.0, 4.12]);
+        check(game, "fallback", true);
+
+        remove(game, vec![33]);
+        // The target is beyond both a plain pick and a mob's half reach.
+        // A forward motion packet extends only the camera's spear ray.
+        add(game, 34, creeper, [0.5, 64.0, 7.25]);
+        check(game, "stationary", false);
+        game.handle_packet(C::SetEntityMotion(play::SetEntityMotion {
+            id: 31,
+            velocity: [0.0, 0.0, 1.5],
+        }))
+        .unwrap();
+        check(game, "moving", true);
+
+        // A remote player's game mode sets the camera ray's maximum, even
+        // though the player holding the spear stays in survival.
+        let info = |game: &mut crate::game::Game<'_>, mode| {
+            game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                actions: if mode == 0 { 5 } else { 4 },
+                entries: vec![play::PlayerInfo {
+                    uuid: 40,
+                    name: (mode == 0).then(|| "Camera".into()),
+                    game_mode: Some(mode),
+                    ..Default::default()
+                }],
+            }))
+            .unwrap();
+        };
+        game.player.as_mut().unwrap().position = Vec3::new(2.5, 64.0, 5.5);
+        info(game, 0);
+        add(game, 40, player, [4.5, 64.0, 3.5]);
+        game.remote_set_camera(40);
+        add(game, 35, creeper, [4.5, 64.0, 8.75]);
+        check(game, "survival_camera", false);
+        info(game, 1);
+        check(game, "creative_camera", true);
+
+        // A box entirely before the minimum cannot hide the target. At
+        // range, both a living target and an obstruction can be grazed.
+        add(game, 38, tnt, [4.5, 65.0, 4.5]);
+        check(game, "inside_minimum", true);
+        remove(game, vec![38]);
+        add(game, 39, stand, [4.83, 64.0, 8.75]);
+        remove(game, vec![35]);
+        check(game, "stand_edge", true);
+        remove(game, vec![39]);
+        add(game, 35, creeper, [4.5, 64.0, 8.75]);
+        add(game, 41, tnt, [5.04, 65.0, 7.25]);
+        check(game, "tnt_edge", false);
+        remove(game, vec![41]);
+
+        // Non-mobs beyond the ordinary pick participate in the same ray.
+        add(game, 36, tnt, [4.5, 65.0, 7.25]);
+        check(game, "occluded", false);
+        remove(game, vec![35, 36]);
+        add(game, 37, stand, [4.5, 64.0, 8.75]);
+        check(game, "stand", true);
+    });
+}

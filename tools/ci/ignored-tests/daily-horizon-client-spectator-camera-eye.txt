@@ -1,1 +1,2 @@
 horizon-client game::remote_camera::camera_tests::the_camera_eye_is_the_spectated_entitys_while_spectating lib daily resources
+horizon-client game::remote_camera::camera_tests::the_spear_indicator_tests_a_camera_pick_against_the_players_reach lib daily resources
