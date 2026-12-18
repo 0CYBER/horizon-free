@@ -26,15 +26,16 @@ def server_sending(payload):
 
 def read_all(port):
     """What a client reads from the port, and when its first and last byte came."""
+    # The backend can send while create_connection is still returning.
+    start = time.perf_counter()
     client = socket.create_connection(('127.0.0.1', port))
-    start = time.monotonic()
     first = None
     got = 0
     while data := client.recv(65536):
-        first = first or time.monotonic() - start
+        first = first or time.perf_counter() - start
         got += len(data)
     client.close()
-    return got, first, time.monotonic() - start
+    return got, first, time.perf_counter() - start
 
 
 class FarLinkTests(unittest.TestCase):
@@ -97,6 +98,27 @@ class FarLinkTests(unittest.TestCase):
         self.assertEqual(got, 100_000)
         self.assertGreaterEqual(first, 0.05)
         self.assertLess(last, 0.5)
+
+    def test_a_second_byte_waits_for_its_own_delay(self):
+        sender, src = socket.socketpair()
+        dst, receiver = socket.socketpair()
+        with sender, src, dst, receiver:
+            receiver.settimeout(2)
+            pipe = far_link.Pipe(src, dst, rate=0, delay=0.05)
+            pipe.start()
+            try:
+                sender.sendall(b'a')
+                # Two writes less than one Windows tick apart can share a coarse timestamp.
+                time.sleep(0.008)
+                sent = time.perf_counter()
+                sender.sendall(b'b')
+                self.assertEqual(receiver.recv(1), b'a')
+                self.assertEqual(receiver.recv(1), b'b')
+                self.assertGreaterEqual(time.perf_counter() - sent, 0.05)
+            finally:
+                sender.shutdown(socket.SHUT_WR)
+                pipe.join(timeout=2)
+            self.assertFalse(pipe.is_alive())
 
 
 if __name__ == '__main__':

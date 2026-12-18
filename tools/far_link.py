@@ -31,7 +31,9 @@ class Pipe(threading.Thread):
 
     def run(self):
         threading.Thread(target=self.read, daemon=True).start()
-        sent_at = time.monotonic()
+        # On Windows Python 3.12 monotonic() can have 15.625 ms ticks.
+        # Use the high-resolution clock for both queued delays and rate pacing.
+        sent_at = time.perf_counter()
         while True:
             with self.cond:
                 while not self.queue and not self.done:
@@ -39,15 +41,15 @@ class Pipe(threading.Thread):
                 if not self.queue:
                     break
                 ready, data = self.queue.popleft()
-            wait = ready - time.monotonic()
+            wait = ready - time.perf_counter()
             if wait > 0:
                 time.sleep(wait)
             try:
                 for i in range(0, len(data), 1500):
                     chunk = data[i:i + 1500]
                     if self.rate:
-                        sent_at = max(sent_at, time.monotonic() - 0.01) + len(chunk) / self.rate
-                        wait = sent_at - time.monotonic()
+                        sent_at = max(sent_at, time.perf_counter() - 0.01) + len(chunk) / self.rate
+                        wait = sent_at - time.perf_counter()
                         if wait > 0:
                             time.sleep(wait)
                     self.dst.sendall(chunk)
@@ -78,7 +80,7 @@ class Pipe(threading.Thread):
                     return
                 while self.queued >= self.room and not self.done:
                     self.cond.wait()
-                self.queue.append((time.monotonic() + self.delay, data))
+                self.queue.append((time.perf_counter() + self.delay, data))
                 self.queued += len(data)
                 self.cond.notify_all()
 
