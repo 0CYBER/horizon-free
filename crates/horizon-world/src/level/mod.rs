@@ -694,6 +694,11 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn disable_carpet_duplication(&self) -> bool {
         false
     }
+    /// Whether piston moves disable vanilla TNT entity duplication (`server.toml` `[exploits]
+    /// disable_tnt_duplication`). Defaults to `false` for 1:1 vanilla 26.3 parity.
+    fn disable_tnt_duplication(&self) -> bool {
+        false
+    }
     /// Observe the piston at `piston` having pushed the blocks `push` one step
     /// `direction` and destroyed `destroy`, at the end of
     /// `PistonBaseBlock.moveBlocks`, after the neighbour updates. The default

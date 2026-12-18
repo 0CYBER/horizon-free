@@ -42,6 +42,9 @@ impl LevelAccess for GameLevel<'_> {
     fn disable_carpet_duplication(&self) -> bool {
         self.exploits.disable_carpet_duplication
     }
+    fn disable_tnt_duplication(&self) -> bool {
+        self.exploits.disable_tnt_duplication
+    }
     fn place_sound_type(
         &self,
         pos: BlockPos,

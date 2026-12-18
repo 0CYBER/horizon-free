@@ -149,12 +149,13 @@ enabled = true               # false pauses it and keeps the webhook
 # ambient = 2
 # water_ambient = 5
 
-# Vanilla item-duplication exploits stay enabled by default (1:1 26.3 parity; docs/server.md).
-# Set any of these to true to disable item duping while keeping TNT entity dupers working:
+# Vanilla duplication exploits stay enabled by default (1:1 26.3 parity; docs/server.md).
+# Set any of these to true to disable that duplication path:
 # [exploits]
 # disable_rail_duplication = true
 # disable_carpet_duplication = true
 # disable_gravity_block_duplication = true
+# disable_tnt_duplication = true
 
 # Players in separate areas of a level are ticked in parallel, each area (a region) on a thread of its own
 # (docs/hosting.md). Not vanilla's serial tick, so off. To turn it on:
@@ -285,7 +286,7 @@ pub struct Config {
     /// `[entities]` (docs/server.md): mob settings passed to the game; written only when it isn't the default.
     #[serde(default, skip_serializing_if = "Entities::is_default")]
     pub entities: Entities,
-    /// `[exploits]` (docs/server.md): opt-in vanilla item-duplication toggles, read by the game; written only when not default.
+    /// `[exploits]` (docs/server.md): opt-in vanilla duplication toggles, read by the game; written only when not default.
     #[serde(default, skip_serializing_if = "Exploits::is_default")]
     pub exploits: Exploits,
     /// `[regions]` (docs/hosting.md): region ticking, passed to the game; written only when it isn't the default.
@@ -2296,6 +2297,7 @@ words_file = \"../a.txt\"
         assert!(!def.disable_rail_duplication);
         assert!(!def.disable_carpet_duplication);
         assert!(!def.disable_gravity_block_duplication);
+        assert!(!def.disable_tnt_duplication);
         assert!(!TEMPLATE.lines().any(|l| l.trim() == "[exploits]"));
         let rendered_default = render(&Config::default());
         assert!(
@@ -2303,22 +2305,24 @@ words_file = \"../a.txt\"
             "{rendered_default}"
         );
         let smp = Config::parse(&format!(
-            "{TEMPLATE}\n[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\n"
+            "{TEMPLATE}\n[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\ndisable_tnt_duplication = true\n"
         ))
         .unwrap();
         assert!(!smp.exploits.is_default());
         assert!(smp.exploits.disable_rail_duplication);
         assert!(smp.exploits.disable_carpet_duplication);
         assert!(smp.exploits.disable_gravity_block_duplication);
+        assert!(smp.exploits.disable_tnt_duplication);
         assert_eq!(Config::parse(&render(&smp)).unwrap(), smp);
         // Partial section keeps omitted toggles at vanilla false.
         let partial = Config::parse("[exploits]\ndisable_rail_duplication = true\n").unwrap();
         assert!(partial.exploits.disable_rail_duplication);
         assert!(!partial.exploits.disable_carpet_duplication);
         assert!(!partial.exploits.disable_gravity_block_duplication);
+        assert!(!partial.exploits.disable_tnt_duplication);
         // Unknown keys and wrong types are refused.
         assert!(Config::parse("[exploits]\ndisable_rail_duplication = 0\n").is_err());
-        assert!(Config::parse("[exploits]\ndisable_tnt_duplication = true\n").is_err());
+        assert!(Config::parse("[exploits]\ndisable_unknown_duplication = true\n").is_err());
     }
 
     #[test]

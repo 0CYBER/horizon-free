@@ -693,9 +693,9 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
   despawn_range_hard = 80
   despawn_range_soft = 28
   ```
-- **Item-duplication toggles (`[exploits]`).** Opt-in, vanilla when omitted: every key defaults to `false` for 1:1
+- **Duplication exploit toggles (`[exploits]`).** Opt-in, vanilla when omitted: every key defaults to `false` for 1:1
   vanilla 26.3 parity, and `init` leaves the section out until you set one. Setting a key to `true` disables only
-  that item-duplication path while keeping TNT entity dupers (used by technical farms and quarries) working:
+  that duplication path:
   - `disable_rail_duplication = false` — when `true`, if a piston move breaks and drops a rail (`rail`,
     `powered_rail`, `detector_rail`, `activator_rail`) mid-push, Horizon cancels the duplicate moving-piston copy so
     total rail count stays conserved.
@@ -706,17 +706,22 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
     anvil, dragon egg) that teleports through an End portal does not also run the source dimension's final
     placement/drop branch (`FallingBlockEntity.forceTickAfterTeleportToDuplicate`), so it transfers once without
     duplicating across dimensions.
+  - `disable_tnt_duplication = false` — when `true`, if a piston move primes and removes a BUD-powered TNT block
+    mid-push, Horizon cancels the duplicate moving-piston copy so the TNT block is not preserved alongside the primed
+    TNT entity. Normal TNT priming and pushing unprimed TNT remain unaffected.
 
   (The legacy 1.21 tripwire string duper, MC-59471, was already patched by Mojang in 1.21.2 and does not exist in
   26.3 or Horizon.)
 
-  SMP preset that disables item dupers while keeping TNT entity dupers enabled:
+  SMP preset that disables item dupers while keeping TNT entity dupers enabled (add `disable_tnt_duplication = true`
+  to disable TNT dupers too):
 
   ```toml
   [exploits]
   disable_rail_duplication = true
   disable_carpet_duplication = true
   disable_gravity_block_duplication = true
+  # disable_tnt_duplication = true
   ```
 - **Import.** `horizon-server init` in a folder with a `server.properties`, or `horizon-server import
   server.properties`, reads it with vanilla's own parser (`ServerProperties`). Keys with typed fields go into

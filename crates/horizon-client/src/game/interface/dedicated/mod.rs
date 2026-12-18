@@ -967,7 +967,7 @@ fn parse_exploits(
     }
 }
 
-/// `server.toml`'s `[exploits]` (docs/server.md): opt-in toggles to patch vanilla item-duplication
+/// `server.toml`'s `[exploits]` (docs/server.md): opt-in toggles to patch vanilla duplication
 /// exploits. All default to `false` (1:1 vanilla 26.3 parity) without the file or section, and
 /// (with an error logged) when the section is invalid.
 fn load_exploits() -> horizon_server_files::exploits::Exploits {
@@ -981,10 +981,11 @@ fn load_exploits() -> horizon_server_files::exploits::Exploits {
                 log(
                     "INFO",
                     &format!(
-                        "Exploit toggles active (server.toml [exploits]): disable_rail_duplication={}, disable_carpet_duplication={}, disable_gravity_block_duplication={}",
+                        "Exploit toggles active (server.toml [exploits]): disable_rail_duplication={}, disable_carpet_duplication={}, disable_gravity_block_duplication={}, disable_tnt_duplication={}",
                         exploits.disable_rail_duplication,
                         exploits.disable_carpet_duplication,
                         exploits.disable_gravity_block_duplication,
+                        exploits.disable_tnt_duplication,
                     ),
                 );
             }
@@ -5062,16 +5063,18 @@ mod tests {
                 disable_rail_duplication: true,
                 disable_carpet_duplication: false,
                 disable_gravity_block_duplication: false,
+                disable_tnt_duplication: false,
             })
         );
         assert_eq!(
             parse_exploits(
-                "[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\n"
+                "[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\ndisable_tnt_duplication = true\n"
             ),
             Ok(Exploits {
                 disable_rail_duplication: true,
                 disable_carpet_duplication: true,
                 disable_gravity_block_duplication: true,
+                disable_tnt_duplication: true,
             })
         );
         for bad in [

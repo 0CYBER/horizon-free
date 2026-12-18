@@ -754,11 +754,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         let guard_rails = !self.level.is_client_side() && self.level.disable_rail_duplication();
         let guard_carpets = !self.level.is_client_side() && self.level.disable_carpet_duplication();
+        let guard_tnt = !self.level.is_client_side() && self.level.disable_tnt_duplication();
         let is_guarded = |state: BlockStateId| -> bool {
             (guard_rails && b.instance_of(state, super::classes::Class::BaseRail))
                 || (guard_carpets
                     && (b.instance_of(state, super::classes::Class::Carpet)
                         || b.instance_of(state, super::classes::Class::MossyCarpet)))
+                || (guard_tnt && b.instance_of(state, super::classes::Class::Tnt))
         };
         let mut moved_guarded: Vec<(BlockPos, BlockPos, BlockId)> = Vec::new();
         for (i, pos) in to_push.iter().enumerate().rev() {
@@ -769,9 +771,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             }
             let guarded = is_guarded(shapes[i]);
             if guarded && b.block(state) != b.block(shapes[i]) {
-                // Already broken and dropped by an earlier update in this piston move;
+                // Already broken/dropped or primed by an earlier update in this piston move;
                 // do not also materialize a duplicate moving copy at `target`.
                 self.level.discard_carried_block_entity(target);
+                // Remote clients replay `moveBlocks` from the block event and will predict a
+                // moving block at `target`; send the authoritative state so it clears.
+                self.level.send_block_updated(target);
                 to_update.push(state);
                 continue;
             }
@@ -835,16 +840,19 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 },
             );
         }
-        for (src, dst, expected) in moved_guarded {
-            if b.block(self.state(src)) != expected {
-                self.cancel_broken_moving_piston(dst);
-            }
-        }
         let air = b.air();
         let entries: Vec<(BlockPos, BlockStateId)> =
             delete_after.entries().map(|(k, v)| (k.0, *v)).collect();
         for (pos, _) in &entries {
+            if !moved_guarded.is_empty() {
+                self.cancel_if_source_broke(&mut moved_guarded, *pos);
+            }
             self.set_block(*pos, air, 82);
+        }
+        for (src, dst, expected) in moved_guarded {
+            if b.block(self.state(src)) != expected {
+                self.cancel_broken_moving_piston(dst);
+            }
         }
         for (pos, old) in &entries {
             self.update_indirect_neighbour_shapes(*old, *pos, 2, super::flags::UPDATE_LIMIT);
