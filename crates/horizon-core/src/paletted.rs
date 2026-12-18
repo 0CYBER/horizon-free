@@ -837,6 +837,9 @@ impl PalettedContainer {
         match &self.palette {
             Palette::Single(value) => out.fill(*value),
             Palette::List(list) => match self.bits {
+                1 => Self::unpack_mapped_fixed::<1, 64, u32>(&self.words, out, list),
+                2 => Self::unpack_mapped_fixed::<2, 32, u32>(&self.words, out, list),
+                3 => Self::unpack_mapped_fixed::<3, 21, u32>(&self.words, out, list),
                 4 => horizon_simd::unpack::unpack_u4_mapped_u32(&self.words, list, out),
                 5 => Self::unpack_mapped_fixed::<5, 12, u32>(&self.words, out, list),
                 6 => Self::unpack_mapped_fixed::<6, 10, u32>(&self.words, out, list),
@@ -881,6 +884,9 @@ impl PalettedContainer {
         assert_eq!(out.len(), self.strategy.entries());
         match self.bits {
             0 => {}
+            1 => Self::unpack_mapped_fixed::<1, 64, T>(&self.words, out, map),
+            2 => Self::unpack_mapped_fixed::<2, 32, T>(&self.words, out, map),
+            3 => Self::unpack_mapped_fixed::<3, 21, T>(&self.words, out, map),
             4 => Self::unpack_mapped_fixed::<4, 16, T>(&self.words, out, map),
             5 => Self::unpack_mapped_fixed::<5, 12, T>(&self.words, out, map),
             6 => Self::unpack_mapped_fixed::<6, 10, T>(&self.words, out, map),
@@ -918,6 +924,9 @@ impl PalettedContainer {
         };
         assert_eq!(ids.len(), self.strategy.entries());
         match self.bits {
+            1 => Self::unpack_ids_fixed::<1, 64>(&self.words, ids),
+            2 => Self::unpack_ids_fixed::<2, 32>(&self.words, ids),
+            3 => Self::unpack_ids_fixed::<3, 21>(&self.words, ids),
             4 => horizon_simd::unpack::unpack_u4_to_u16(&self.words, ids),
             5 => Self::unpack_ids_fixed::<5, 12>(&self.words, ids),
             6 => Self::unpack_ids_fixed::<6, 10>(&self.words, ids),
@@ -1446,18 +1455,87 @@ impl PalettedContainer {
             container.check_indices()?;
             return Ok(container);
         }
-        let mut ids = Vec::with_capacity(entries);
-        for i in 0..entries {
-            let index = read(data, disc_bits, i);
-            if index as usize >= palette.len() {
-                return Err(PaletteError::BadIndex {
-                    index,
-                    palette: palette.len(),
-                });
+        // One sequential pass over the saved words: validate each index and
+        // pack its palette value straight into the resident words, instead
+        // of materialising every index through `read`/`locate` and packing
+        // the mapped values again in `build`. Indices are still checked in
+        // entry order, so the first bad one is the one named.
+        let out_bits = strategy.global_bits;
+        let in_per = 64 / usize::from(disc_bits);
+        let in_mask = mask(disc_bits);
+        if out_bits == 0 {
+            // No resident storage: `build` kept no words, but the indices
+            // were still all validated.
+            let mut word_in = 0usize;
+            let mut rest = data[word_in];
+            let mut left = in_per;
+            for _ in 0..entries {
+                if left == 0 {
+                    word_in += 1;
+                    rest = data[word_in];
+                    left = in_per;
+                }
+                let index = (rest & in_mask) as u32;
+                rest >>= disc_bits;
+                left -= 1;
+                if index as usize >= palette.len() {
+                    return Err(PaletteError::BadIndex {
+                        index,
+                        palette: palette.len(),
+                    });
+                }
             }
-            ids.push(index);
+            return Ok(Self {
+                strategy,
+                bits: out_bits,
+                words: Vec::new(),
+                identity: Identity::default(),
+                palette: Palette::Global,
+                saved_nbt: OnceLock::new(),
+                packed_once: Seen::default(),
+            });
         }
-        Ok(Self::build(strategy, palette, &ids))
+        let out_per = 64 / usize::from(out_bits);
+        let out_shift = u32::from(out_bits);
+        let mut words: Vec<u64> = Vec::with_capacity(storage_len(out_bits, entries));
+        let mut word_in = 0usize;
+        let mut rest = data[word_in];
+        let mut left_in = in_per;
+        let mut produced = 0usize;
+        while produced < entries {
+            let count = (entries - produced).min(out_per);
+            let mut word = 0u64;
+            let mut shift = 0u32;
+            for _ in 0..count {
+                if left_in == 0 {
+                    word_in += 1;
+                    rest = data[word_in];
+                    left_in = in_per;
+                }
+                let index = (rest & in_mask) as u32;
+                rest >>= disc_bits;
+                left_in -= 1;
+                if index as usize >= palette.len() {
+                    return Err(PaletteError::BadIndex {
+                        index,
+                        palette: palette.len(),
+                    });
+                }
+                word |= u64::from(palette[index as usize]) << shift;
+                shift += out_shift;
+            }
+            words.push(word);
+            produced += count;
+        }
+        Ok(Self {
+            strategy,
+            bits: out_bits,
+            words,
+            identity: Identity::default(),
+            palette: Palette::Global,
+            saved_nbt: OnceLock::new(),
+            packed_once: Seen::default(),
+        })
     }
     /// Whether any palette entry satisfies `predicate` (`maybeHas`): entries
     /// no longer used by any position still count.
