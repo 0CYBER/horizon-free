@@ -39,8 +39,12 @@ pub trait ScreensClientHost {
     /// effects beside the inventory, then whatever `screen_exclusion_areas`
     /// adds. Each is `[x, y, width, height]` in GUI pixels; an empty or
     /// non-finite one is dropped. A mod that lays out its own panels
-    /// (a recipe viewer) keeps them clear of these. Client-side; empty with
-    /// no screen up.
+    /// (a recipe viewer) keeps them clear of these. Under a mod screen
+    /// replacing the inventory or creative screen, the stock areas (recipe
+    /// book panel, creative tab rows, effects) answer empty because the
+    /// stock screen is not drawn; only `screen_exclusion_areas` hook areas
+    /// answer, and the replacement declares its own panels through that hook.
+    /// Client-side; empty with no screen up.
     #[access(ClientSetup)]
     fn screen_exclusion(&self) -> Vec<[f32; 4]>;
     /// Side: client.

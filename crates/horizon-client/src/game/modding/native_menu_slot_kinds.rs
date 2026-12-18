@@ -5,7 +5,13 @@ use mod_api::{MenuRef, MenuSlotKind};
 
 impl Game<'_> {
     pub(super) fn menu_slot_kinds(&self, menu: MenuRef) -> Option<Vec<MenuSlotKind>> {
-        if !matches!(self.screen, Screen::Inventory | Screen::Creative) {
+        let layout_screen = matches!(self.screen, Screen::Inventory | Screen::Creative)
+            || (self.screen == Screen::Mod
+                && matches!(
+                    self.native_replaced_screen,
+                    Some(Screen::Inventory | Screen::Creative)
+                ));
+        if !layout_screen {
             return None;
         }
         self.remote.as_ref().filter(|remote| remote.has_level())?;

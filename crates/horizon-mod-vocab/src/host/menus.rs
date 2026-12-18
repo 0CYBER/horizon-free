@@ -92,7 +92,9 @@ pub trait MenusClientHost {
     /// Side: client.
     /// The live menu shown by the current container screen (including the normal player
     /// inventory), or `None` without a supported open container screen. The creative
-    /// screen is excluded: its tab slots cannot be addressed by normal menu clicks.
+    /// screen is excluded, both stock and replaced: its tab slots cannot be addressed
+    /// by normal menu clicks. For creative, read the catalog through the player's
+    /// container menu handle (`local_player` then `container_menu`).
     #[access(WorldOnly)]
     fn screen_menu(&self) -> Option<MenuRef>;
 }
@@ -133,11 +135,13 @@ pub trait MenusBackend {
     /// Carried (cursor) stack; outer None means unavailable.
     #[access(WorldOnly)]
     fn menu_carried(&self, menu: MenuRef) -> Option<Option<ItemStack>>;
-    /// Side: server.
+    /// Side: both.
     /// The storage menu slot `slot` shows (`Slot.container` and `getContainerSlot`): the
     /// player's inventory by `ENTITY_ITEMS` index (`InventoryMenu`'s armour slots 5..9 go head
     /// to feet), a block entity's or an entity's slot, the ender chest's, the crafting grid's
-    /// or a mod's chest menu's.
+    /// or a mod's chest menu's. On a client it answers: the inventory menu in full, and for
+    /// other container menus only the player's slots (container slots are `None` because
+    /// their backing identity is not known client side).
     #[access(WorldOnly)]
     fn menu_slot_backing(&self, menu: MenuRef, slot: usize) -> Option<MenuSlotBacking>;
     /// Side: both.
@@ -183,8 +187,9 @@ pub trait MenusClientBackend {
     /// an empty cell or one past the end of the list.
     ///
     /// Returns `Some(vec![])` on the creative inventory tab, which shows no
-    /// catalog grid. Returns `None` for a stale or foreign menu, any screen
-    /// other than creative, or when no window is open.
+    /// catalog grid. Also answers when a mod screen replaces the creative screen.
+    /// Returns `None` for a stale or foreign menu, any screen other than creative
+    /// or a mod screen replacing it, or when no window is open.
     #[access(WorldOnly)]
     fn menu_creative_catalog(&self, menu: MenuRef) -> Option<Vec<([f32; 4], Option<ItemStack>)>>;
     /// Side: client.
@@ -194,7 +199,8 @@ pub trait MenusClientBackend {
     /// a world, without an open menu, for stale/foreign menus or missing content types.
     /// Game types with no known slot count return `None`; workstations without
     /// classified layouts give all `Other` when their count is known. Creative returns the underlying inventory menu, not tab wrappers:
-    /// read the screen type to distinguish them. Stable until the menu changes.
+    /// read the screen type to distinguish them. Answers under a mod screen replacing
+    /// the inventory or creative screen. Stable until the menu changes.
     /// Built per call with one Vec allocation and a table lookup; cache for the menu.
     #[access(WorldOnly)]
     fn menu_slot_kinds(&self, menu: MenuRef) -> Option<Vec<MenuSlotKind>>;
@@ -269,7 +275,10 @@ pub trait MenusClientBackendMut {
     /// is outside (-999). All clicks are validated before any prediction or send.
     /// A drag expands to one complete quick-craft gesture.
     /// Refuses stale menus, invalid slots/hotbar indices, spectators, non-client hosts,
-    /// the creative inventory screen and empty batches without changing items.
+    /// the creative inventory screen (stock or replaced by a mod screen), and empty
+    /// batches without changing items. Creative replacement clicks are refused because
+    /// creative rules (catalog pick, destroy slot, clone, throw cost) cannot be honoured
+    /// through the normal `ContainerClick` path.
     /// True means submitted, not accepted by the server: its corrections win.
     #[access(WorldOnly)]
     fn menu_click(&mut self, menu: MenuRef, clicks: &[MenuClick]) -> bool;
@@ -311,6 +320,7 @@ pub trait MenusClientBackendMut {
     /// inventory screen, as clicking its destroy slot does
     /// (`CreativeModeInventoryScreen.slotClicked`): clears the locally owned
     /// carried stack and resets drag/click state without telling the server.
+    /// Answers when a mod screen replaces the creative inventory screen as well.
     /// Returns `Some(true)` when a non-empty carried stack was destroyed,
     /// `Some(false)` when the creative cursor was already empty, and `None`
     /// for stale, non-client, or non-creative menus (including server-owned

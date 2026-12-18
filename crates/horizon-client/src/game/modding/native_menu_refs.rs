@@ -60,6 +60,7 @@ impl Game<'_> {
             return false;
         }
         self.close_container();
+        // The menu is closed: a pending screen change must not close it again.
         self.native_replaced_screen = None;
         self.set_screen(super::Screen::Playing);
         if self.screen == super::Screen::Playing {
@@ -298,7 +299,10 @@ impl Game<'_> {
         menu: MenuRef,
         batch: &super::HudBatch,
     ) -> Option<Vec<([f32; 4], Option<ItemStack>)>> {
-        if self.screen != super::Screen::Creative {
+        let creative_screen = self.screen == super::Screen::Creative
+            || (self.screen == super::Screen::Mod
+                && self.native_replaced_screen == Some(super::Screen::Creative));
+        if !creative_screen {
             return None;
         }
         self.native_client_menu_name(menu)?;
@@ -490,6 +494,29 @@ impl Game<'_> {
     /// to feet), a block entity's or an entity's slot, the ender chest's, the crafting grid's
     /// or a mod's chest menu's.
     pub(super) fn menu_slot_backing(&self, menu: MenuRef, slot: usize) -> Option<MenuSlotBacking> {
+        if self.remote.is_some() {
+            let name = self.native_client_menu_name(menu)?;
+            if name == "inventory" {
+                return match slot {
+                    0 => Some(MenuSlotBacking::CraftResult),
+                    1..=4 => Some(MenuSlotBacking::CraftGrid(slot - 1)),
+                    5..=8 => Some(MenuSlotBacking::Player(39 - (slot - 5))),
+                    9..=35 => Some(MenuSlotBacking::Player(slot)),
+                    36..=44 => Some(MenuSlotBacking::Player(slot - 36)),
+                    45 => Some(MenuSlotBacking::Player(40)),
+                    _ => None,
+                };
+            }
+            let count = self.menu_slot_count(menu)?;
+            if count > 36 && slot >= count - 36 {
+                return match slot - (count - 36) {
+                    n @ 0..=26 => Some(MenuSlotBacking::Player(n + 9)),
+                    n @ 27..=35 => Some(MenuSlotBacking::Player(n - 27)),
+                    _ => None,
+                };
+            }
+            return None;
+        }
         let guest = self.native_menu_guest(menu)?;
         let Some(open) = &guest.menu else {
             return match slot {
@@ -700,8 +727,11 @@ impl Game<'_> {
     /// carried stack and resets drag/click state without telling the server.
     /// Refuses stale, non-client, and non-creative menus with `None`.
     pub(super) fn menu_destroy_carried(&mut self, menu: MenuRef) -> Option<bool> {
+        let creative_screen = self.screen == super::Screen::Creative
+            || (self.screen == super::Screen::Mod
+                && self.native_replaced_screen == Some(super::Screen::Creative));
         if self.is_logical_server()
-            || self.screen != super::Screen::Creative
+            || !creative_screen
             || self.native_client_menu_name(menu) != Some("inventory")
         {
             return None;
@@ -1201,6 +1231,234 @@ mod tests {
             game.screen = Screen::Creative;
             assert_eq!(game.menu_quick_craft_slot_count(menu), None);
             assert!(!game.menu_cancel_quick_craft(menu));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn inventory_replacement_menu_reads_and_clicks_are_item_safe() {
+        use super::super::{Screen, native_entity_refs::tests::with_client_game};
+        use horizon_client::motion::PlayerMotion;
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::connection::Pipe;
+        use mod_api::__private::game::{Fields, menu_ref};
+        use mod_api::MenuSlotKind;
+
+        with_client_game(|game| {
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "ReplacementMenuTest").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            remote.profile = 42;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+
+            game.screen = Screen::Mod;
+            game.native_replaced_screen = Some(Screen::Inventory);
+            game.native_mod_screen = Some("screens".into());
+            game.inventory[9] = Some(ItemStack::new("minecraft:stone", 10));
+            game.inventory[0] = Some(ItemStack::new("minecraft:dirt", 5));
+
+            let menu = game.screen_menu().unwrap();
+            let kinds = game.menu_slot_kinds(menu).unwrap();
+            assert_eq!(kinds.len(), 46);
+            assert_eq!(kinds[0], MenuSlotKind::Result);
+            assert_eq!(kinds[9], MenuSlotKind::Player(9));
+            assert_eq!(kinds[36], MenuSlotKind::Player(0));
+
+            assert_eq!(
+                game.menu_slot_backing(menu, 0),
+                Some(MenuSlotBacking::CraftResult)
+            );
+            assert_eq!(
+                game.menu_slot_backing(menu, 1),
+                Some(MenuSlotBacking::CraftGrid(0))
+            );
+            assert_eq!(
+                game.menu_slot_backing(menu, 5),
+                Some(MenuSlotBacking::Player(39))
+            );
+            assert_eq!(
+                game.menu_slot_backing(menu, 9),
+                Some(MenuSlotBacking::Player(9))
+            );
+            assert_eq!(
+                game.menu_slot_backing(menu, 36),
+                Some(MenuSlotBacking::Player(0))
+            );
+            assert_eq!(
+                game.menu_slot_backing(menu, 45),
+                Some(MenuSlotBacking::Player(40))
+            );
+            assert_eq!(game.menu_slot_backing(menu, 46), None);
+
+            assert_eq!(
+                game.menu_slot_holds(menu, 9, &ItemStack::new("minecraft:stone", 1)),
+                Some(64)
+            );
+            assert_eq!(game.menu_slot_gives(menu, 9), Some(true));
+            assert_eq!(game.menu_carried(menu), Some(None));
+
+            assert!(game.menu_click(
+                menu,
+                &[MenuClick::Pickup {
+                    slot: Some(9),
+                    button: MouseButton::Left,
+                }]
+            ));
+            let carried = game.carried.as_ref().unwrap();
+            assert_eq!(&*carried.item, "minecraft:stone");
+            assert_eq!(carried.count, 10);
+            assert!(game.inventory[9].is_none());
+
+            assert!(game.menu_click(
+                menu,
+                &[MenuClick::Pickup {
+                    slot: Some(10),
+                    button: MouseButton::Left,
+                }]
+            ));
+            assert!(game.carried.is_none());
+            let placed = game.inventory[10].as_ref().unwrap();
+            assert_eq!(&*placed.item, "minecraft:stone");
+            assert_eq!(placed.count, 10);
+
+            assert!(game.menu_click(menu, &[MenuClick::QuickMove { slot: 36 }]));
+            assert!(game.inventory[0].is_none());
+            let dirt: u32 = game
+                .inventory
+                .iter()
+                .flatten()
+                .filter(|stack| &*stack.item == "minecraft:dirt")
+                .map(|stack| stack.count)
+                .sum();
+            assert_eq!(dirt, 5);
+
+            assert!(game.menu_click(
+                menu,
+                &[MenuClick::Pickup {
+                    slot: Some(10),
+                    button: MouseButton::Left,
+                }]
+            ));
+            assert!(game.menu_click(
+                menu,
+                &[MenuClick::Drag {
+                    kind: DragKind::Split,
+                    slots: vec![11, 12],
+                }]
+            ));
+            let stone: u32 = game
+                .inventory
+                .iter()
+                .flatten()
+                .filter(|stack| &*stack.item == "minecraft:stone")
+                .map(|stack| stack.count)
+                .sum::<u32>()
+                + game
+                    .carried
+                    .as_ref()
+                    .filter(|stack| &*stack.item == "minecraft:stone")
+                    .map_or(0, |stack| stack.count);
+            assert_eq!(stone, 10);
+
+            let player = game.local_player().unwrap();
+            let fields = menu.fields();
+            let stale = menu_ref(player, fields.window, fields.generation + 1);
+            let stub = ItemStack::new("minecraft:stone", 1);
+            let carried_before = game.carried.as_ref().map(|stack| {
+                assert_eq!(&*stack.item, &*stub.item);
+                stack.count
+            });
+            let slot_before = game.inventory[11].as_ref().map(|stack| stack.count);
+            assert!(!game.menu_click(
+                stale,
+                &[MenuClick::Pickup {
+                    slot: Some(11),
+                    button: MouseButton::Left,
+                }]
+            ));
+            assert_eq!(
+                game.carried.as_ref().map(|stack| stack.count),
+                carried_before
+            );
+            assert_eq!(
+                game.inventory[11].as_ref().map(|stack| stack.count),
+                slot_before
+            );
+
+            if game.carried.is_none() {
+                assert!(game.menu_click(
+                    menu,
+                    &[MenuClick::Pickup {
+                        slot: Some(11),
+                        button: MouseButton::Left,
+                    }]
+                ));
+            }
+            assert!(game.carried.is_some());
+            assert!(game.menu_close(menu));
+            assert_eq!(game.screen, Screen::Playing);
+            assert!(game.carried.is_none());
+            assert!(game.native_replaced_screen.is_none());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn creative_replacement_catalog_reads_but_clicks_are_refused() {
+        use super::super::{HudBatch, Screen, native_entity_refs::tests::with_client_game};
+        use horizon_client::motion::PlayerMotion;
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::connection::Pipe;
+
+        with_client_game(|game| {
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "CreativeReplacementTest")
+                .unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            remote.profile = 42;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+
+            game.creative = true;
+            game.screen = Screen::Mod;
+            game.native_replaced_screen = Some(Screen::Creative);
+            game.native_mod_screen = Some("screens".into());
+
+            let player = game.local_player().unwrap();
+            let menu = game.player_container_menu(player).unwrap();
+            assert!(game.screen_menu().is_none());
+
+            let batch = HudBatch::new([800, 600], game.settings.gui_scale_inputs());
+            assert!(game.creative_catalog_cells(menu, &batch).is_some());
+            game.native_replaced_screen = Some(Screen::Inventory);
+            assert!(game.creative_catalog_cells(menu, &batch).is_none());
+            game.native_replaced_screen = Some(Screen::Creative);
+
+            assert_eq!(
+                game.menu_slot_kinds(menu).map(|kinds| kinds.len()),
+                Some(46)
+            );
+
+            game.inventory[0] = Some(ItemStack::new("minecraft:stone", 3));
+            assert!(!game.menu_click(
+                menu,
+                &[MenuClick::Pickup {
+                    slot: Some(36),
+                    button: MouseButton::Left,
+                }]
+            ));
+            let kept = game.inventory[0].as_ref().unwrap();
+            assert_eq!(&*kept.item, "minecraft:stone");
+            assert_eq!(kept.count, 3);
+            assert!(game.carried.is_none());
+
+            game.carried = Some(ItemStack::new("minecraft:stone", 2));
+            assert_eq!(game.menu_destroy_carried(menu), Some(true));
+            assert!(game.carried.is_none());
+            assert_eq!(game.menu_destroy_carried(menu), Some(false));
         });
     }
 
