@@ -141,9 +141,16 @@ impl LightTables {
     }
     /// Full tables with the vanilla occlusion shapes from `occlusion.nbt`.
     pub fn load(root: &Path, registry: &BlockRegistry, facts: &BlockFacts) -> crate::Result<Self> {
-        use horizon_world::{collision::CachedCollisionRegistry, registry::BlockTableFile};
-        let file = BlockTableFile::open(&root.join("occlusion.nbt"), registry)?;
-        let occlusion = CachedCollisionRegistry::from_table(file.table("occlusion")?)?;
+        let occlusion = crate::models::load_occlusion(root, registry)?;
+        Self::load_with_occlusion(&occlusion, facts)
+    }
+    /// [`Self::load`] with `occlusion` already read
+    /// ([`crate::models::load_occlusion`]): the face visibility loaded beside
+    /// these tables reads the same `occlusion.nbt`.
+    pub fn load_with_occlusion(
+        occlusion: &horizon_world::collision::CachedCollisionRegistry<'_>,
+        facts: &BlockFacts,
+    ) -> crate::Result<Self> {
         let mut tables = Self::new(facts);
         let block = VoxelShape::block();
         let mut shapes: Vec<VoxelShape> = vec![VoxelShape::empty(), block.clone()];
@@ -4392,5 +4399,59 @@ pub(crate) mod tests {
             assert_eq!(scratch.queues.sources.capacity(), 0);
             assert_eq!(scratch.sky_seeds.capacity(), 0);
         });
+    }
+
+    /// The prepared client resources, when this checkout has them.
+    fn resources() -> Option<std::path::PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/horizon-client")
+            .join(horizon_core::VANILLA_VERSION);
+        root.join("occlusion.nbt").is_file().then_some(root)
+    }
+
+    /// One `occlusion.nbt` decode feeds both the light tables and the face
+    /// visibility: each answers exactly what its own decode answered before.
+    #[test]
+    fn a_shared_occlusion_table_builds_the_same_light_and_visibility() {
+        let Some(root) = resources() else {
+            return;
+        };
+        let registry = horizon_world::level::data::load_registry(&root).unwrap();
+        let facts = crate::blocks::BlockFacts::load(&root, &registry).unwrap();
+        let occlusion = crate::models::load_occlusion(&root, &registry).unwrap();
+
+        let plain_visibility = crate::models::load_visibility(&root, &registry).unwrap();
+        let shared_visibility =
+            crate::models::load_visibility_with_occlusion(&root, &occlusion).unwrap();
+        for id in 0..registry.len() {
+            let state = BlockStateId(id as u32);
+            for direction in Direction::ALL {
+                let face = |visibility: &horizon_world::block_render::FaceVisibility| {
+                    visibility
+                        .occlusion_face(state, direction)
+                        .map(|(id, _)| id)
+                };
+                assert_eq!(
+                    face(&plain_visibility),
+                    face(&shared_visibility),
+                    "{state:?} {direction:?}"
+                );
+            }
+        }
+
+        let plain = LightTables::load(&root, &registry, &facts).unwrap();
+        let shared = LightTables::load_with_occlusion(&occlusion, &facts).unwrap();
+        let cells = |tables: &LightTables| {
+            tables
+                .cells
+                .iter()
+                .map(|c| (c.dampening, c.emission, c.dynamic, c.shaped, c.faces))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cells(&plain), cells(&shared));
+        assert_eq!(plain.occludes, shared.occludes);
+        assert_eq!((plain.faces, plain.types), (shared.faces, shared.types));
+        assert_eq!(plain.info, shared.info);
+        assert_eq!(plain.block_masks, shared.block_masks);
     }
 }

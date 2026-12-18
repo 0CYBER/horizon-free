@@ -1542,4 +1542,66 @@ mod tests {
         fs::write(&cache_file, other).unwrap();
         assert!(load_registry_from(&dir, &root.0).is_none());
     }
+
+    /// The collision table the core phase resolved is the one the behaviours
+    /// read: sharing it leaves every resolved table identical.
+    #[test]
+    #[ignore = "daily"]
+    fn shared_collision_shapes_build_the_same_behaviours() {
+        let root = fixture();
+        let registry = super::super::load_registry(&root.0).unwrap();
+        let plain = super::super::load(&registry, &root.0).unwrap();
+        let file =
+            crate::registry::BlockTableFile::open(&root.0.join("cached-collision.nbt"), &registry)
+                .unwrap();
+        let shapes =
+            crate::collision::CachedCollisionRegistry::from_table(file.table("collision").unwrap())
+                .unwrap();
+        let shared = super::super::load_with_shapes(&registry, &root.0, &shapes).unwrap();
+        let captured = |behaviours: &Behaviours| {
+            let mut value = serde_json::to_value(Snapshot::capture(behaviours)).unwrap();
+            // Item tags are sets, written in HashSet iteration order, which
+            // differs between two loads; they are no part of the shape tables.
+            value.as_object_mut().unwrap().remove("item_tags");
+            value
+        };
+        let (left, right) = (captured(&plain), captured(&shared));
+        fn first_diff(a: &serde_json::Value, b: &serde_json::Value, path: &str) -> Option<String> {
+            use serde_json::Value;
+            match (a, b) {
+                (Value::Object(a), Value::Object(b)) => {
+                    for (key, a) in a {
+                        match b.get(key) {
+                            Some(b) => {
+                                if let Some(d) = first_diff(a, b, &format!("{path}.{key}")) {
+                                    return Some(d);
+                                }
+                            }
+                            None => return Some(format!("{path}.{key}: only on the left")),
+                        }
+                    }
+                    b.keys()
+                        .find(|key| !a.contains_key(*key))
+                        .map(|key| format!("{path}.{key}: only on the right"))
+                }
+                (Value::Array(a), Value::Array(b)) => {
+                    if a.len() != b.len() {
+                        return Some(format!("{path}: {} against {}", a.len(), b.len()));
+                    }
+                    a.iter()
+                        .zip(b)
+                        .enumerate()
+                        .find_map(|(i, (a, b))| first_diff(a, b, &format!("{path}[{i}]")))
+                }
+                _ => (a != b).then(|| {
+                    let short =
+                        |v: &serde_json::Value| v.to_string().chars().take(120).collect::<String>();
+                    format!("{path}: {} against {}", short(a), short(b))
+                }),
+            }
+        }
+        if let Some(diff) = first_diff(&left, &right, "") {
+            panic!("shared collision changes the tables: {diff}");
+        }
+    }
 }

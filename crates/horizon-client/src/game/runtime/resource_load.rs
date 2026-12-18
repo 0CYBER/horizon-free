@@ -176,6 +176,26 @@ pub(super) struct GameplayTables {
     pub(super) motion: MotionResources,
 }
 
+/// `occlusion.nbt`, read once: the face visibility and the light tables both
+/// resolve it, and each used to decode it on its own thread.
+type SharedOcclusion = std::sync::OnceLock<
+    std::result::Result<horizon_world::collision::CachedCollisionRegistry<'static>, String>,
+>;
+
+fn shared_occlusion<'a>(
+    root: &std::path::Path,
+    registry: &'static horizon_world::registry::BlockRegistry,
+    shared: &'a SharedOcclusion,
+) -> std::result::Result<&'a horizon_world::collision::CachedCollisionRegistry<'static>, String> {
+    shared
+        .get_or_init(|| {
+            startup::time("core.occlusion", || models::load_occlusion(root, registry))
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 /// [`CoreTables`] at `root`. Every table reads the block registry; past it,
 /// the block models and sprites (then the item models, which share their
 /// parsed models), the face visibility, the collisions, the biomes and the
@@ -226,6 +246,8 @@ pub(super) fn load_core(
     let item_data =
         Arc::new(mods::load_item_data(root, role, load_role.owning).map_err(|e| e.to_string())?);
     let registry = assets.registry;
+    let occlusion = SharedOcclusion::default();
+    let occlusion = &occlusion;
     let entity_models_for_render = entity_models.clone();
     let (render, gameplay, visibility, biomes, environment, collision) = std::thread::scope(
         |scope| {
@@ -274,8 +296,9 @@ pub(super) fn load_core(
                 if headless {
                     return Ok(horizon_world::block_render::FaceVisibility::empty());
                 }
+                let occlusion = shared_occlusion(root, registry, occlusion)?;
                 startup::time("core.visibility", || {
-                    models::load_visibility(root, registry)
+                    models::load_visibility_with_occlusion(root, occlusion)
                 })
                 .map_err(|e| e.to_string())
             });
@@ -314,7 +337,7 @@ pub(super) fn load_core(
                 startup::time("core.collision", || collisions::load(root, registry))
                     .map_err(|e| e.to_string())
             });
-            let gameplay = gameplay_tables(root, assets, parallel, progress);
+            let gameplay = gameplay_tables(root, assets, parallel, progress, occlusion);
             (
                 render.join(),
                 gameplay,
@@ -353,6 +376,7 @@ pub(super) fn gameplay_tables(
     assets: &Assets,
     parallel: bool,
     progress: &Progress,
+    occlusion: &SharedOcclusion,
 ) -> std::result::Result<GameplayTables, String> {
     let facts_step = startup::step("core.block_facts");
     // The game folder's snapshot when it matches this build and these
@@ -384,8 +408,9 @@ pub(super) fn gameplay_tables(
     progress.set(2);
     let (light, motion) = std::thread::scope(|scope| {
         let light = Step::spawn(scope, parallel, "light", || {
+            let occlusion = shared_occlusion(root, assets.registry, occlusion)?;
             startup::time("core.light", || {
-                LightTables::load(root, assets.registry, &facts)
+                LightTables::load_with_occlusion(occlusion, &facts)
             })
             .map_err(|e| e.to_string())
         });
