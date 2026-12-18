@@ -144,3 +144,72 @@ fn empty_inventory_hashes_to_zero_and_starts_unseen() {
     assert_eq!(state.last_inventory, None);
     assert_ne!(state.last_inventory, Some(0));
 }
+
+/// `AbstractContainerMenu.triggerSlotListeners` compares a slot with
+/// `ItemStack.matches`: a stack whose damage alone or components alone changed
+/// is a changed slot, so `InventoryChangeTrigger` is checked again and a
+/// criterion on the new stack is granted.
+#[test]
+#[ignore = "daily"]
+fn a_damage_or_component_change_alone_checks_inventory_changed_again() {
+    use horizon_client::advancements::{Advancement, Criterion, Rewards, Tree};
+    use horizon_world::lazy_json::LazyJson;
+    const WORN: &str = "horizon:test/worn_sword";
+    const SHARP: &str = "horizon:test/sharp_sword";
+    let criterion = |id: &str, predicates: serde_json::Value| Advancement {
+        id: id.into(),
+        parent: None,
+        display: None,
+        criteria: vec![Criterion {
+            name: "c".into(),
+            trigger: "minecraft:inventory_changed".into(),
+            conditions: LazyJson::from(serde_json::json!({
+                "items": [{"items": "minecraft:iron_sword", "predicates": predicates}]
+            })),
+        }],
+        requirements: vec![vec!["c".into()]],
+        rewards: Rewards::default(),
+    };
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let mut tree = Tree::default();
+        tree.list.push(criterion(
+            WORN,
+            serde_json::json!({"minecraft:damage": {"damage": 5}}),
+        ));
+        tree.list.push(criterion(
+            SHARP,
+            serde_json::json!({"minecraft:enchantments": [{"enchantments": "minecraft:sharpness"}]}),
+        ));
+        tree.by_id.insert(WORN.into(), 0);
+        tree.by_id.insert(SHARP.into(), 1);
+        tree.by_trigger
+            .insert("minecraft:inventory_changed".into(), vec![(0, 0), (1, 0)]);
+        game.adv.tree = Arc::new(tree);
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+        let mut sword = ItemStack::new("minecraft:iron_sword", 1);
+        sword.data_mut().enchantments = vec![("minecraft:unbreaking".into(), 1)];
+        game.inventory[0] = Some(sword);
+        game.check_inventory_trigger();
+        assert!(!game.adv.progress.has(WORN, "c"), "a new sword is not worn");
+        assert!(!game.adv.progress.has(SHARP, "c"), "nor sharp");
+        // Only the damage changes: same item, count and components.
+        game.inventory[0].as_mut().unwrap().damage = 5;
+        game.check_inventory_trigger();
+        assert!(
+            game.adv.progress.has(WORN, "c"),
+            "the damaged sword is a changed slot"
+        );
+        // Only a component changes, written into the stack's own components.
+        game.inventory[0]
+            .as_mut()
+            .unwrap()
+            .data_mut()
+            .enchantments
+            .push(("minecraft:sharpness".into(), 1));
+        game.check_inventory_trigger();
+        assert!(
+            game.adv.progress.has(SHARP, "c"),
+            "the enchanted sword is a changed slot"
+        );
+    });
+}

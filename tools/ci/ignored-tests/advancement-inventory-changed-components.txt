@@ -1,0 +1,3 @@
+# inventory_changed refires when only a stack's damage or components change: the test game reads the prepared 26.3 data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::advancements::inventory_changed_tests::a_damage_or_component_change_alone_checks_inventory_changed_again lib daily resources
