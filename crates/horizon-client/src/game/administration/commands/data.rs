@@ -182,6 +182,56 @@ impl Game<'_> {
         }
         Some(tag)
     }
+    /// `Entity.saveWithoutId` of the projectile `p`, which may be out of the
+    /// list while it lands its hit: what `/data get entity` reads, and an
+    /// entity predicate's `nbt` (`NbtPredicate.getEntityTagToCompare`).
+    pub(in crate::game) fn projectile_nbt(
+        &mut self,
+        p: &horizon_client::projectiles::Projectile,
+    ) -> Option<Tag> {
+        let player_uuid = self.saved_player_uuid();
+        let uuid = self.uuid_for(p.id);
+        // A homing bullet's `Target` is the entity's, not the raw
+        // compound's, as `save_projectile` writes it.
+        let target = match &p.kind {
+            horizon_client::projectiles::ProjectileKind::ShulkerBullet {
+                target: Some(who),
+                ..
+            } => self.save_who_uuid(*who),
+            _ => None,
+        };
+        let mob_owner = self.projectile_owner_uuid_of(p.owner_uuid, p.owner);
+        let owner = if p.owner == Some(horizon_client::mobs::Who::Player) {
+            player_uuid
+        } else {
+            mob_owner
+        };
+        let in_block = p
+            .arrow
+            .as_ref()
+            .and_then(|a| a.last_state)
+            .map(|s| self.state_to_nbt(s));
+        let raw = self.persist.raw.get(&p.id);
+        // Projectile.addAdditionalSaveData stores the retained EntityReference,
+        // including an owner that is not currently resolved to a live entity.
+        let mut tag = entity_nbt::arrow_to_nbt(p, uuid, p.owner_uuid.or(owner), in_block, raw)
+            .or_else(|| entity_nbt::fireball_to_nbt(p, uuid, owner, raw))
+            .or_else(|| entity_nbt::throwable_to_nbt(p, uuid, owner, raw))
+            .or_else(|| entity_nbt::spit_or_bullet_to_nbt(p, uuid, owner, target, raw))?;
+        self.save_projectile_portal_cooldown(p, &mut tag);
+        Some(tag)
+    }
+    /// `Entity.saveWithoutId` of the trident `t` under its `uuid`; `t` may be
+    /// out of the list while it lands its hit.
+    pub(in crate::game) fn trident_nbt(
+        &self,
+        t: &horizon_gameplay::trident::ThrownTrident,
+        uuid: [i32; 4],
+    ) -> Tag {
+        let mut tag = t.to_nbt(uuid, self.pack.assets.registry, self.persist.raw.get(&t.id));
+        self.save_portal_cooldown(t.id, &mut tag);
+        tag
+    }
     fn entity_nbt_in_level(&mut self, t: Target) -> Option<Tag> {
         let player_uuid = self.saved_player_uuid();
         Some(match t {
@@ -284,47 +334,8 @@ impl Game<'_> {
                 tag
             }
             Target::Projectile(id) => {
-                let uuid = self.uuid_for(id);
-                // A homing bullet's `Target` is the entity's, not the raw
-                // compound's, as `save_projectile` writes it.
-                let who = self
-                    .creatures
-                    .projectiles
-                    .iter()
-                    .find(|p| p.id == id)
-                    .and_then(|p| match &p.kind {
-                        horizon_client::projectiles::ProjectileKind::ShulkerBullet {
-                            target: Some(who),
-                            ..
-                        } => Some(*who),
-                        _ => None,
-                    });
-                let target = who.and_then(|who| self.save_who_uuid(who));
-                let index = self.creatures.projectiles.iter().position(|p| p.id == id)?;
-                let mob_owner = self.projectile_owner_uuid(index);
-                let p = &self.creatures.projectiles[index];
-                let owner = if p.owner == Some(horizon_client::mobs::Who::Player) {
-                    player_uuid
-                } else {
-                    mob_owner
-                };
-                let in_block = p
-                    .arrow
-                    .as_ref()
-                    .and_then(|a| a.last_state)
-                    .map(|s| self.state_to_nbt(s));
-                let raw = self.persist.raw.get(&id);
-                // Projectile.addAdditionalSaveData stores the retained EntityReference,
-                // including an owner that is not currently resolved to a live entity.
-                let mut tag =
-                    entity_nbt::arrow_to_nbt(p, uuid, p.owner_uuid.or(owner), in_block, raw)
-                        .or_else(|| entity_nbt::fireball_to_nbt(p, uuid, owner, raw))
-                        .or_else(|| entity_nbt::throwable_to_nbt(p, uuid, owner, raw))
-                        .or_else(|| {
-                            entity_nbt::spit_or_bullet_to_nbt(p, uuid, owner, target, raw)
-                        })?;
-                self.save_projectile_portal_cooldown(p, &mut tag);
-                tag
+                let p = self.creatures.projectiles.iter().find(|p| p.id == id)?.clone();
+                self.projectile_nbt(&p)?
             }
             Target::Crystal(id) => {
                 let c = self.crystals.iter().find(|c| c.id == id)?;
@@ -417,9 +428,7 @@ impl Game<'_> {
             Target::Trident(id) => {
                 let uuid = self.uuid_for(id);
                 let t = self.tridents.iter().find(|t| t.id == id)?;
-                let mut tag = t.to_nbt(uuid, self.pack.assets.registry, self.persist.raw.get(&id));
-                self.save_portal_cooldown(id, &mut tag);
-                tag
+                self.trident_nbt(t, uuid)
             }
             Target::Spawner(id) => {
                 let s = self.ominous_spawners.iter().find(|s| s.id == id)?;

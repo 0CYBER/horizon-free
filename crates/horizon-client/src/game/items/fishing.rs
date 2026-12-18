@@ -1251,7 +1251,7 @@ impl Game<'_> {
                     {
                         log::error!("fishing block impact: {error}");
                     }
-                    self.target_block_hit(&projectile, pos, hit.location, face);
+                    self.target_block_hit(&projectile, None, pos, hit.location, face);
                     // Projectile.onHit on a block: PROJECTILE_LAND.
                     self.projectile_landed_event(
                         h.id,

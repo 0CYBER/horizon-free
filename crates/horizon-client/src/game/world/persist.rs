@@ -2933,7 +2933,17 @@ impl Game<'_> {
     /// for its own save. A player's is left to the callers that write it.
     pub(in crate::game) fn projectile_owner_uuid(&mut self, i: usize) -> Option<[i32; 4]> {
         let p = &self.creatures.projectiles[i];
-        match (p.owner_uuid, p.owner) {
+        let (owner_uuid, owner) = (p.owner_uuid, p.owner);
+        self.projectile_owner_uuid_of(owner_uuid, owner)
+    }
+    /// [`Self::projectile_owner_uuid`] of a projectile out of the list (one
+    /// landing its hit).
+    pub(in crate::game) fn projectile_owner_uuid_of(
+        &mut self,
+        owner_uuid: Option<[i32; 4]>,
+        owner: Option<Who>,
+    ) -> Option<[i32; 4]> {
+        match (owner_uuid, owner) {
             (Some(uuid), _) => Some(uuid),
             (None, Some(Who::Mob(id))) => Some(self.uuid_for(id)),
             _ => None,

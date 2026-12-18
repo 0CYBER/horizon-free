@@ -1168,11 +1168,11 @@ impl Game<'_> {
                         {
                             // LivingEntity.hurtServer: PLAYER_HURT_ENTITY.
                             let victim = self.mob_entity(m);
-                            let direct = horizon_client::advancements::EntityView {
-                                kind: "minecraft:trident".into(),
-                                position: [t.position.x, t.position.y, t.position.z],
-                                ..Default::default()
-                            };
+                            let direct =
+                                self.projectile_view("minecraft:trident", t.position, |g| {
+                                    let uuid = g.uuid_for(t.id);
+                                    Some(g.trident_nbt(&t, uuid))
+                                });
                             self.thrower_hit(t.guest, &victim, direct, damage);
                         }
                         // Projectile.onHit: the landing is heard, at the hit.

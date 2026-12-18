@@ -1130,6 +1130,31 @@ impl Game<'_> {
         }
     }
     /// A dropped item as the predicates see it.
+    /// A projectile (an arrow, a thrown item, a fireball, a trident) as an
+    /// entity predicate sees it: `kind` at `at`, with its compound from `nbt`
+    /// (`NbtPredicate.getEntityTagToCompare`: the entity's `saveWithoutId`)
+    /// only while a criterion may test `nbt`.
+    pub(in crate::game) fn projectile_view(
+        &mut self,
+        kind: &str,
+        at: Vec3,
+        nbt: impl FnOnce(&mut Self) -> Option<horizon_core::nbt::Tag>,
+    ) -> EntityView {
+        // The tree decides whether any criterion tests `nbt`: load it first,
+        // or the first hit after joining finds it empty and skips the compound.
+        self.load_advancements();
+        let nbt = if self.adv.tree.tests_nbt() {
+            nbt(self)
+        } else {
+            None
+        };
+        EntityView {
+            kind: kind.into(),
+            position: [at.x, at.y, at.z],
+            nbt,
+            ..Default::default()
+        }
+    }
     pub(super) fn item_entity_view(&self, e: &horizon_client::entities::ItemEntity) -> EntityView {
         EntityView {
             kind: "minecraft:item".into(),
