@@ -450,9 +450,16 @@ fn free_meshes(pool: &Mutex<MeshPool>, meshes: Vec<((i32, i32, i32), SectionMesh
 #[inline]
 fn section_distance_sq(origin: ((i32, i32), i32), key: (i32, i32, i32)) -> u32 {
     let ((cx, cz), cam_y) = origin;
-    let dx = u64::from(key.0.abs_diff(cx));
-    let dy = u64::from(key.1.abs_diff(cam_y));
-    let dz = u64::from(key.2.abs_diff(cz));
+    let dx = (i64::from(key.0) - i64::from(cx)).unsigned_abs();
+    let dy = (i64::from(key.1) - i64::from(cam_y)).unsigned_abs();
+    let dz = (i64::from(key.2) - i64::from(cz)).unsigned_abs();
+    // Queued sections sit within a few thousand chunks of the centre, so
+    // their squares and sum fit a u64 with room to spare and only the final
+    // narrowing can saturate. The unchecked path stays exact; offsets past
+    // it (only extreme coordinates reach it) take the saturating one.
+    if dx < 65536 && dy < 65536 && dz < 65536 {
+        return ((dx * dx + dy * dy + dz * dz).min(u64::from(u32::MAX))) as u32;
+    }
     let dist_sq = dx
         .saturating_mul(dx)
         .saturating_add(dy.saturating_mul(dy))
@@ -616,21 +623,48 @@ impl PendingUploads {
         spent: &mut Vec<((i32, i32, i32), SectionMesh)>,
     ) {
         let origin_changed = self.origin != Some(origin);
-        if (prune_existing || origin_changed) && !self.meshes.is_empty() {
-            spent.extend(self.meshes.extract_if(|k, _| !loaded(k)));
-        }
         if origin_changed {
+            // Pruning and rebuilding both scan every queued mesh; collect the
+            // survivors' heap entries during the prune scan (and the batch's
+            // new keys as they land) instead of scanning the map a second
+            // time to rebuild the heap.
+            let mut entries = std::mem::take(&mut self.heap).into_vec();
+            entries.clear();
+            if entries.capacity() > 4096 && entries.capacity() > self.meshes.len().saturating_mul(4)
+            {
+                entries.shrink_to(self.meshes.len().max(256));
+            }
+            entries.reserve(self.meshes.len());
+            if !self.meshes.is_empty() {
+                let entries_ref = &mut entries;
+                spent.extend(self.meshes.extract_if(|k, _| {
+                    let live = loaded(k);
+                    if live {
+                        entries_ref.push(std::cmp::Reverse((section_distance_sq(origin, *k), *k)));
+                    }
+                    !live
+                }));
+            }
             for (key, mesh) in uploads {
                 if loaded(&key) {
-                    if let Some(old) = self.meshes.insert(key, mesh) {
-                        spent.push((key, old));
+                    match self.meshes.insert(key, mesh) {
+                        Some(old) => spent.push((key, old)),
+                        None => {
+                            entries.push(std::cmp::Reverse((section_distance_sq(origin, key), key)))
+                        }
                     }
                 } else {
                     spent.push((key, mesh));
                 }
             }
-            self.rebuild_heap(origin);
-        } else {
+            self.origin = Some(origin);
+            self.heap = BinaryHeap::from(entries);
+            return;
+        }
+        if prune_existing && !self.meshes.is_empty() {
+            spent.extend(self.meshes.extract_if(|k, _| !loaded(k)));
+        }
+        {
             for (key, mesh) in uploads {
                 if loaded(&key) {
                     if let Some(old) = self.meshes.insert(key, mesh) {
@@ -651,8 +685,8 @@ impl PendingUploads {
     /// discarding any stale tombstones at the top of the heap.
     pub fn peek_nearest(&mut self) -> Option<((i32, i32, i32), &SectionMesh)> {
         while let Some(&std::cmp::Reverse((_, key))) = self.heap.peek() {
-            if self.meshes.contains_key(&key) {
-                return self.meshes.get(&key).map(|mesh| (key, mesh));
+            if let Some(mesh) = self.meshes.get(&key) {
+                return Some((key, mesh));
             }
             self.heap.pop();
         }
