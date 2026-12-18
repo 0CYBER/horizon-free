@@ -245,6 +245,17 @@ pub fn draw(
     }
 }
 
+/// Whether [`draw`] takes `state`'s vertices from its cache: no glint, no animation, no special
+/// renderer and no core shader, so the item draws the same wherever it is drawn again at the same
+/// position.
+pub fn is_static(
+    state: &ItemRenderState,
+    renderer: &ItemRenderer,
+    sprites: &HashMap<String, Rect>,
+) -> bool {
+    !renderer.core_gui_enabled() && DrawnKey::of(state, sprites, 0.0, 0.0).is_some()
+}
+
 /// [`draw`] clipped to `scissor` (`[x0, y0, x1, y1]`) as well as the item's slot:
 /// a list's scissor cuts the item of a half-visible row exactly. Not cached, the
 /// scissor is not part of the cache key.

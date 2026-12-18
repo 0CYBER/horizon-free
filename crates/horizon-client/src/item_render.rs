@@ -1136,7 +1136,7 @@ impl ItemRenderer {
     pub fn cache_capacity(&self) -> usize {
         self.cache_capacity
     }
-    pub(crate) fn baked_epoch(&self) -> u64 {
+    pub fn baked_epoch(&self) -> u64 {
         self.baked_epoch.load(Ordering::Relaxed)
     }
     #[cfg(test)]

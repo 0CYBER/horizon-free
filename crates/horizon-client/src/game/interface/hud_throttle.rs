@@ -84,10 +84,7 @@ impl Game<'_> {
     /// Whether the HUD may be held over: playing in a world with nothing in front of it, no
     /// capture taking its frames, and no mod drawing into it each frame.
     fn hud_reusable(&self) -> bool {
-        use mod_api::{
-            __private::{has_part_hook, listened},
-            HookId,
-        };
+        use mod_api::{__private::listened, HookId};
         self.screen == Screen::Playing
             && self.title.is_none()
             && self.player.is_some()
@@ -118,8 +115,7 @@ impl Game<'_> {
             .into_iter()
             .any(listened)
             // Item-scoped subscriptions are dispatched through a separate table.
-            && !has_part_hook(HookId::ItemBar)
-            && !has_part_hook(HookId::ItemDecorations)
+            && self.item_draw_is_steady()
     }
 }
 

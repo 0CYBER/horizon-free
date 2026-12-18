@@ -1439,6 +1439,8 @@ struct Game<'a> {
     hud_batch: HudBatch,
     /// When `hud_batch` was built, and whether this frame may reuse it (game/interface/hud_throttle.rs).
     hud_throttle: hud_throttle::HudThrottle,
+    /// The hotbar's items as the last HUD build drew them (game/interface/hotbar_memo.rs).
+    hotbar_items: hotbar_memo::HotbarItems,
     /// Reusable per-frame HUD layout draw list shared across crosshair/hotbar/health/xp passes.
     hud_draws: Vec<hud_layout::GuiDraw>,
     /// Reusable per-frame glyph scratch buffer shared across HUD text draws.
@@ -11718,6 +11720,7 @@ impl<'a> Game<'a> {
             health_hud: hud_layout::HealthHud::default(),
             hud_batch: HudBatch::scratch([1, 1]),
             hud_throttle: Default::default(),
+            hotbar_items: Default::default(),
             hud_draws: Vec::new(),
             hud_glyph_scratch: HudGlyphScratch::new(),
             started: now,
