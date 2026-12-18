@@ -6,7 +6,7 @@ use crate::{
 use std::{
     collections::{
         VecDeque,
-        hash_map::{Iter, ValuesMut},
+        hash_map::{Entry, Iter, ValuesMut},
     },
     ops::Deref,
     sync::{
@@ -509,11 +509,7 @@ impl ChunkMap {
                 observer.unload(Holder::Chunk([key.0, key.1]));
             }
         }
-        if chunk.fresh {
-            self.fresh.insert(key);
-        } else if !self.fresh.is_empty() {
-            self.fresh.remove(&key);
-        }
+        let was_fresh = chunk.fresh;
         if !self.transferred.is_empty() {
             self.transferred.remove(&key);
         }
@@ -522,6 +518,14 @@ impl ChunkMap {
         let changed = previous
             .as_ref()
             .is_none_or(|old| !Arc::ptr_eq(old, &cached));
+        if was_fresh {
+            self.fresh.insert(key);
+        } else if previous.is_some() && !self.fresh.is_empty() {
+            // `fresh` only ever holds resident keys, so a brand-new key has
+            // nothing to stale and the remove would be a wasted hash probe.
+            // A replacement may stale the previous column's entry.
+            self.fresh.remove(&key);
+        }
         if let Some(loads) = &mut self.recorder_loads
             && loads.len() < crate::world::RECORDER_WRITES_KEPT
             && changed
@@ -640,10 +644,14 @@ impl ChunkMap {
             if !self.alias.is_some() {
                 for z in key.1 - 1..=key.1 + 1 {
                     for x in key.0 - 1..=key.0 + 1 {
-                        if let Some(n) = self.near.get_mut(&(x, z)) {
-                            *n -= 1;
-                            if *n == 0 {
-                                self.near.remove(&(x, z));
+                        if let Entry::Occupied(mut entry) = self.near.entry((x, z)) {
+                            let zero = {
+                                let n = entry.get_mut();
+                                *n -= 1;
+                                *n == 0
+                            };
+                            if zero {
+                                entry.remove();
                             }
                         }
                     }
