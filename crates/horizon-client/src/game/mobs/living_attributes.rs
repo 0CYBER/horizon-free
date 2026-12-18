@@ -463,8 +463,10 @@ impl Game<'_> {
     ///
     /// A mob's and a stand's live map (`living_attributes`, which the mod
     /// API's reads and the save use) takes the same write and keeps it
-    /// through a rebuild. A lower max health cuts a mob's health
-    /// (`LivingEntity.onAttributeUpdated`).
+    /// through a rebuild. A lower max health cuts a mob's health and a
+    /// lowered max absorption clamps its absorption amount at its next
+    /// tick (`LivingEntity.onAttributeUpdated` via
+    /// `refreshDirtyAttributes`).
     ///
     /// None when the entity has no such attribute or takes no attribute writes
     /// (the dragon, as `/attribute` refuses it); `Some(false)` when an add
@@ -476,6 +478,13 @@ impl Game<'_> {
         write: AttributeWrite,
     ) -> Option<bool> {
         let done = self.apply_attribute_write(t, name, write)?;
+        if done
+            && name == "minecraft:max_absorption"
+            && let Target::Mob(id) = t
+            && let Some(m) = self.mobs.iter_mut().find(|m| m.id == id && !m.removed)
+        {
+            finalize::mark_max_absorption_dirty(m);
+        }
         // A finalize write drops the mob's live map (its seed changed), which
         // takes the equipment's modifiers with it: collect them again at
         // once, so the next read — a hit's armor, the attribute sync — sees

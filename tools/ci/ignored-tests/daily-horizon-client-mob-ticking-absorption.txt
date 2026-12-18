@@ -1,0 +1,4 @@
+# A mob outside entity-ticking chunks takes no pushes, and a lowered
+# max_absorption clamps the absorption amount at the mob's next tick.
+horizon-client-lib mobs::ai::warden_push_tests::a_mob_outside_entity_ticking_chunks_refuses_pushes lib daily resources
+horizon-client game::commands::world_cmds::attribute_equipment_tests::a_lowered_max_absorption_clamps_absorption_at_the_next_tick lib daily resources

@@ -79,3 +79,31 @@ fn a_lowered_maximum_lowers_health_and_gear_counts_for_attributes() {
         assert!(ok && said.ends_with("is 8.0"), "armor get {said:?}");
     });
 }
+
+/// `/attribute` lowering a mob's `max_absorption` marks the instance dirty;
+/// the mob's next tick clamps its absorption amount to the new maximum
+/// (`LivingEntity.refreshDirtyAttributes` -> `onAttributeUpdated`), as a
+/// lowered `max_health` cuts Health.
+#[test]
+#[ignore = "daily"]
+fn a_lowered_max_absorption_clamps_absorption_at_the_next_tick() {
+    with_game(|game| {
+        assert!(game.run_command(
+            "summon minecraft:pig 2.5 200 2.5 {UUID:[I;2802,0,0,1],NoAI:1b,NoGravity:1b,Silent:1b,PersistenceRequired:1b,AbsorptionAmount:8.0f}"
+        ));
+        let absorption = |game: &Game<'_>| {
+            game.mobs
+                .iter()
+                .find(|m| game.persist.uuid_of(m.id) == Some([2802, 0, 0, 1]))
+                .map(|m| m.absorption)
+        };
+        assert_eq!(absorption(game), Some(8.0), "the load stores it unclamped");
+        assert!(game.run_command(
+            "attribute 00000af2-0000-0000-0000-000000000001 minecraft:max_absorption base set 2"
+        ));
+        // The command only marks the instance dirty; the mob's tick clamps.
+        assert_eq!(absorption(game), Some(8.0));
+        game.tick_server(false).unwrap();
+        assert_eq!(absorption(game), Some(2.0));
+    });
+}

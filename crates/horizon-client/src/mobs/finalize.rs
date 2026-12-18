@@ -579,6 +579,11 @@ pub struct Attributes {
     /// The maximum health changed since the mob's last tick
     /// (`AttributeMap.getAttributesToUpdate`). Not saved.
     pub max_health_dirty: bool,
+    /// The maximum absorption changed since the mob's last tick
+    /// (`AttributeMap.getAttributesToUpdate`): a `/attribute` or mod write
+    /// to `max_absorption`, which lives in the mob's armor map, not here.
+    /// Not saved.
+    pub max_absorption_dirty: bool,
 }
 /// The attribute `/attribute` names (`follow_range`, not
 /// `minecraft:follow_range`) when gameplay reads it from this store. Armor
@@ -1087,14 +1092,32 @@ fn clamp_health(m: &mut Mob) {
         m.health = m.attrs.max_health;
     }
 }
+/// `AttributeInstance.setDirty` of `MAX_ABSORPTION`: the tick's
+/// `refreshDirtyAttributes` writes the clamped absorption amount.
+pub fn mark_max_absorption_dirty(m: &mut Mob) {
+    m.extra
+        .attributes
+        .get_or_insert_with(Box::default)
+        .max_absorption_dirty = true;
+}
 /// `LivingEntity.refreshDirtyAttributes`, near the end of `LivingEntity.tick`:
 /// a maximum health changed since the last tick (`/attribute`, a modifier)
-/// lowers Health to it.
+/// lowers Health to it, and a maximum absorption changed since the last
+/// tick lowers the absorption amount to it
+/// (`LivingEntity.onAttributeUpdated` for both).
 pub fn refresh_dirty_attributes(m: &mut Mob) {
     if let Some(s) = m.extra.attributes.as_mut()
         && std::mem::take(&mut s.max_health_dirty)
     {
         clamp_health(m);
+    }
+    if let Some(s) = m.extra.attributes.as_mut()
+        && std::mem::take(&mut s.max_absorption_dirty)
+    {
+        let maximum = super::armor::max_absorption(m);
+        if m.absorption > maximum {
+            m.absorption = maximum;
+        }
     }
 }
 

@@ -13,7 +13,9 @@ impl Game<'_> {
     /// `LivingEntity.isPushable` reads onClimbable live; a mob's cached one is only refreshed by its
     /// own push step, so one that has not ticked yet (the first tick after a load, a fresh spawn) or
     /// has moved since would be pushed out of a ladder or scaffolding. Refreshed here, from where
-    /// each mob stands now; then each mob's entry of the snapshot others push it by goes in
+    /// each mob stands now, with `ServerLevel.isPositionEntityTicking` of the same
+    /// position, which `isPushable` refuses on first (mobs never override
+    /// `isAlwaysTicking`); then each mob's entry of the snapshot others push it by goes in
     /// `snapshot`.
     pub(super) fn prepare_mobs(&mut self, player: Option<[i32; 4]>, snapshot: &mut Vec<Seen>) {
         let climbing: Vec<bool> = {
@@ -24,8 +26,13 @@ impl Game<'_> {
                 out.extend(part.iter().map(|m| m.on_climbable(&w)));
             })
         };
+        let levels = self.tickets.levels();
         for (m, climbing) in self.mobs.iter_mut().zip(climbing) {
             m.on_climbable = climbing;
+            m.entity_ticking = levels.entity_ticking_at(
+                m.position.x.floor() as i32,
+                m.position.z.floor() as i32,
+            );
         }
         let items = self.items();
         snapshot.extend(par_map(&self.mobs, MIN_MOBS, |part, out| {

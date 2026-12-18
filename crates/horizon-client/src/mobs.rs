@@ -1846,6 +1846,12 @@ pub struct Mob {
     /// `LivingEntity.onClimbable` as of the last mob tick, for `isPushable`
     /// checks made outside the mob world (minecarts, boats).
     pub on_climbable: bool,
+    /// `ServerLevel.isPositionEntityTicking(blockPosition)` as of the
+    /// creature tick's preparation: mobs never override `isAlwaysTicking`,
+    /// so `LivingEntity.isPushable` refuses a push from a mob in a loaded
+    /// but non-entity-ticking chunk. True until a preparation finds
+    /// otherwise (a fixture that never prepares keeps a pushable mob).
+    pub entity_ticking: bool,
     pub fire_ticks: i32,
     pub ticks_frozen: i32,
     /// `Entity.isInPowderSnow` as of the last mob tick, for the skeleton's
@@ -4356,6 +4362,7 @@ impl Mob {
             projectile_motion: None,
             climbing: false,
             on_climbable: false,
+            entity_ticking: true,
             fire_ticks: 0,
             ticks_frozen: 0,
             in_powder_snow: false,

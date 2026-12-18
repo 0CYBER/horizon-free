@@ -3183,12 +3183,24 @@ fn hurt_teleports(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
 }
 impl Mob {
     /// LivingEntity.isPushable (and the push it takes from `Entity.push(Entity)`):
-    /// bats and shulkers are never moved by others, nor is a mob on a climbable
-    /// block (`onClimbable`, cached by the last tick) unless its own
-    /// `isPushable` says otherwise (`Parrot.isPushable` is a plain true),
-    /// nor a ridden horse (`AbstractHorse.isPushable` is `!isVehicle`).
+    /// a mob whose position is not entity-ticking is refused first (mobs
+    /// never override `isAlwaysTicking`), bats and shulkers are never moved
+    /// by others, nor is a mob on a climbable block (`onClimbable`, cached
+    /// by the last tick) unless its own `isPushable` says otherwise
+    /// (`Parrot.isPushable` is a plain true), nor a ridden horse
+    /// (`AbstractHorse.isPushable` is `!isVehicle`). The ticking gate is
+    /// LivingEntity's own: the two overrides that never call super --
+    /// `Parrot.isPushable` (a plain true) and `AbstractHorse.isPushable`
+    /// (`!isVehicle`, the equines) -- bypass it entirely, while Creaking's
+    /// and Warden's overrides call super and keep it. The audited
+    /// `isPushable` declarations are Bat's and the armor stand's constant
+    /// false (neither a pushable mob here), the vehicles' plain true
+    /// (not mobs), and those five.
     pub fn pushable(&self) -> bool {
         self.alive()
+            && (self.entity_ticking
+                || self.species() == Species::Parrot
+                || super::equine::is_equine(self.species()))
             && !matches!(self.species(), Species::Bat | Species::Shulker)
             && (!self.on_climbable || self.species() == Species::Parrot)
             && (self.species() != Species::Creaking || super::creaking::can_move(self))
@@ -6387,6 +6399,87 @@ mod warden_push_tests {
                     events.clear();
                     push_entities(&mut warden, &w, level, &mut events);
                     assert_eq!(warden.velocity.x != 0.0, standing, "player: {pose:?}");
+                }
+            }),
+            "vanilla data is missing"
+        );
+    }
+
+    /// `LivingEntity.isPushable` refuses a mob whose position is not
+    /// entity-ticking (mobs never override `isAlwaysTicking`): a ticking
+    /// neighbour's push never reaches it, where the same mob in a ticking
+    /// chunk takes the push. `Parrot.isPushable` (a plain true) and
+    /// `AbstractHorse.isPushable` (`!isVehicle`) never call super, so they
+    /// bypass the gate: a parrot and an unridden horse outside ticking
+    /// chunks stay pushable, a ridden horse stays unpushable.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mob_outside_entity_ticking_chunks_refuses_pushes() {
+        let mut test_level = crate::health::TestLevel::new(0);
+        let level = &mut test_level.level();
+        assert!(
+            with_test_world(&[], |world, types| {
+                let mob = |id, x| {
+                    Mob::new(
+                        id,
+                        std::sync::Arc::new(types.types["minecraft:cow"].clone()),
+                        Vec3::new(x, 64.0, 0.5),
+                        0.0,
+                    )
+                };
+                let pushes_to = |events: &[MobEvent], id: u32| {
+                    events.iter().any(|e| {
+                        matches!(
+                            e,
+                            MobEvent::Push {
+                                target: Who::Mob(t),
+                                ..
+                            } if *t == id
+                        )
+                    })
+                };
+                for ticking in [false, true] {
+                    let mut pusher = mob(1, 0.5);
+                    let mut target = mob(2, 1.0);
+                    target.entity_ticking = ticking;
+                    assert_eq!(target.pushable(), ticking, "ticking {ticking}");
+                    assert_eq!(
+                        target.seen(None, &crate::items::Items::empty()).pushable,
+                        ticking,
+                        "ticking {ticking}"
+                    );
+                    let others = [target.seen(None, &crate::items::Items::empty())];
+                    let mut w = world.clone();
+                    w.others = &others;
+                    let mut events = Vec::new();
+                    push_entities(&mut pusher, &w, level, &mut events);
+                    assert_eq!(
+                        pushes_to(&events, 2),
+                        ticking,
+                        "the ticking pusher pushes the target iff it ticks: {events:?}"
+                    );
+                }
+                for (kind, ridden, expected) in [
+                    ("minecraft:parrot", false, true),
+                    ("minecraft:horse", false, true),
+                    ("minecraft:horse", true, false),
+                ] {
+                    let mut m = Mob::new(
+                        3,
+                        std::sync::Arc::new(types.types[kind].clone()),
+                        Vec3::new(0.5, 64.0, 0.5),
+                        0.0,
+                    );
+                    m.entity_ticking = false;
+                    if ridden {
+                        m.rider = Some(super::super::equine::Rider::default());
+                    }
+                    assert_eq!(m.pushable(), expected, "{kind} ridden {ridden}");
+                    assert_eq!(
+                        m.seen(None, &crate::items::Items::empty()).pushable,
+                        expected,
+                        "{kind} ridden {ridden}"
+                    );
                 }
             }),
             "vanilla data is missing"

@@ -5,7 +5,9 @@ onEffectStarted raises the amount to at least 4 * (amplifier + 1), clamped
 to the maximum (setAbsorptionAmount). An upgrade swaps the modifier
 (onEffectUpdated). When the effect goes, onAttributeUpdated(MAX_ABSORPTION)
 clamps the amount to the new maximum: a mob whose base max_absorption is 20
-keeps its amount, one with base 0 loses it.
+keeps its amount, one with base 0 loses it. Lowering max_absorption with
+/attribute only marks the instance dirty: the amount stays above the new
+maximum until the mob's next tick refreshes it (refreshDirtyAttributes).
 """
 from command_exec_corpus import cmd
 
@@ -50,6 +52,11 @@ def mob_absorption_max(raw=False):
         # #11384: Absorption II for a second over Absorption I. When it runs out the hidden I is promoted
         # (onEffectUpdated -> refreshDirtyAttributes), and the amount of 8 is clamped to I's maximum of 4.
         ('promote', None, [f'/effect give {T} minecraft:absorption 100 0', f'/effect give {T} minecraft:absorption 1 1']),
+        # A lowered max_absorption does not clamp at write time: the amount
+        # stays 8 above the new maximum 2 in both pre-tick reads, and the
+        # ticks() below clamp it to 2 at the mob's next tick.
+        ('lowered', None, [f'/data merge entity {T} {{AbsorptionAmount:8.0f}}',
+                           f'/attribute {T} minecraft:max_absorption base set 2']),
     ]
     tags = []
     for i, (name, base, setup) in enumerate(cases):

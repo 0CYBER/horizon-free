@@ -3,7 +3,13 @@
 
 `LivingEntity.isPushable` is false on a climbable block (`onClimbable()`, read live from the block the mob stands in),
 so two mobs crowded in scaffolding stay where they are from the tick they appear, while the same two on plain ground
-push apart (`Entity.push`).
+push apart (`Entity.push`). The same method refuses a mob whose position is not entity ticking
+(`ServerLevel.isPositionEntityTicking`, mobs never overriding `isAlwaysTicking`), unless its species
+replaces `isPushable` without calling super: `Parrot` (a plain true) and `AbstractHorse` (`!isVehicle`,
+the equines) bypass the gate. The edge cases put a ticking zombie pusher in the forced chunk (0, 0)
+against targets just across x=16 in chunk (1, 0) -- loaded at the forced ticket's level-32 ring, so
+block ticking but never entity ticking: an ordinary zombie target takes no push motion, while the
+parrot and horse targets take the pusher's push east (their own Motion, since they never tick there).
 
 A vanilla dedicated server and Horizon's (`horizon-client --dedicated --nogui`) each load a copy of one flat world
 vanilla generated first. Ticking is frozen, the cases are built (mobs with no movement speed, so no random goal
@@ -32,9 +38,16 @@ MOB = 'minecraft:zombie'
 # no FloatGoal, and it is night, so none burns.
 NBT = ('Silent:1b,PersistenceRequired:1b,IsBaby:0b,CanPickUpLoot:0b,'
        'attributes:[{id:"minecraft:movement_speed",base:0.0d}]')
+# The cross-border targets never tick (their chunk is not entity ticking), so
+# nothing in them moves on its own; NoAI just keeps a stray spawn tick still.
+EDGE_NBT = ('Silent:1b,PersistenceRequired:1b,NoAI:1b,'
+            'attributes:[{id:"minecraft:movement_speed",base:0.0d}]')
 SETUP = [
     'time set 18000',
     *(f'fill {x - 1} -61 3 {x + 1} -57 5 minecraft:glass hollow' for x in (2, 6)),
+    # Sealed cells straddling the x=16 chunk border, one row per edge case;
+    # the interior is blocks x=15 (entity ticking) and x=16 (loaded only).
+    *(f'fill 14 -61 {z - 1} 17 -57 {z + 1} minecraft:glass hollow' for z in (4, 8, 12)),
     # Plain ground: two mobs 0.05 apart push each other apart.
     f'summon {MOB} 2.5 -60 4.5 {{{NBT},Tags:["ground_a"]}}',
     f'summon {MOB} 2.5 -60 4.55 {{{NBT},Tags:["ground_b"]}}',
@@ -42,8 +55,18 @@ SETUP = [
     'setblock 6 -60 4 minecraft:scaffolding[bottom=false,distance=0]',
     f'summon {MOB} 6.5 -60 4.5 {{{NBT},Tags:["scaffold_a"]}}',
     f'summon {MOB} 6.5 -60 4.55 {{{NBT},Tags:["scaffold_b"]}}',
+    # Cross-border pairs: a ticking zombie pusher in chunk (0, 0) overlapping a
+    # target in chunk (1, 0), 0.25 apart (0.7 for the horse's wider body). The
+    # ordinary target must refuse the push; parrot and horse must take it.
+    f'summon {MOB} 15.8 -60 4.5 {{{NBT},Tags:["edge_zombie_a"]}}',
+    f'summon {MOB} 16.05 -60 4.5 {{{NBT},Tags:["edge_zombie_b"]}}',
+    f'summon {MOB} 15.8 -60 8.5 {{{NBT},Tags:["edge_parrot_a"]}}',
+    f'summon minecraft:parrot 16.05 -60 8.5 {{{EDGE_NBT},Tags:["edge_parrot_b"]}}',
+    f'summon {MOB} 15.4 -60 12.5 {{{NBT},Tags:["edge_horse_a"]}}',
+    f'summon minecraft:horse 16.1 -60 12.5 {{{EDGE_NBT},Tags:["edge_horse_b"]}}',
 ]
-TAGS = ['ground_a', 'ground_b', 'scaffold_a', 'scaffold_b']
+TAGS = ['ground_a', 'ground_b', 'scaffold_a', 'scaffold_b',
+        'edge_zombie_a', 'edge_zombie_b', 'edge_parrot_a', 'edge_parrot_b', 'edge_horse_a', 'edge_horse_b']
 NUMBER = re.compile(r'(-?[0-9][0-9.E-]*)d')
 
 
@@ -59,6 +82,20 @@ def run(label, command, world, build):
         server.console('say READY')
         server.wait_for(r'READY', timeout=120)
         time.sleep(3)
+        # Chunk (1, 0) must be loaded before the edge cells are built in it:
+        # `if block` answers in a loaded chunk, entity ticking or not.
+        deadline = time.time() + 120
+        serial = 0
+        while True:
+            serial += 1
+            begin = len(server.lines)
+            server.console('execute if block 16 -61 4 grass_block')
+            server.console(f'say EDGECHUNK{serial}')
+            server.wait_for(rf'EDGECHUNK{serial}\b', timeout=120)
+            if any('Test passed' in line for line in server.lines[begin:]):
+                break
+            assert time.time() < deadline, f'{label}: chunk (1, 0) did not load'
+            time.sleep(0.2)
         for command in SETUP:
             server.console(command)
         for tick in range(TICKS + 1):
@@ -96,6 +133,15 @@ def proves(vanilla):
     for tag, z in (('scaffold_a', 4.5), ('scaffold_b', 4.55)):
         if abs(values(vanilla, TICKS, tag)[0][2] - z) > 1e-9:
             return f'{tag} moved in scaffolding'
+    # The ordinary mob across the entity-ticking border refuses the ticking
+    # pusher (no motion at all); the parrot and horse take its push east --
+    # their Motion grows even though, unticked, their Pos never moves.
+    pos, motion = values(vanilla, TICKS, 'edge_zombie_b')
+    if abs(pos[0] - 16.05) > 1e-9 or any(abs(v) > 1e-9 for v in motion):
+        return f'the ordinary mob outside entity-ticking chunks took the push: pos {pos} motion {motion}'
+    for tag in ('edge_parrot_b', 'edge_horse_b'):
+        if values(vanilla, TICKS, tag)[1][0] <= 0:
+            return f'{tag} took no push motion from the ticking pusher across the border'
     return None
 
 

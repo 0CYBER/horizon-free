@@ -1595,15 +1595,20 @@ impl Game<'_> {
         // is only refreshed by its own push step, so one that has not ticked
         // yet (the first tick after a load, a fresh spawn) or has moved since
         // would be pushed out of a ladder or scaffolding. Refreshed here, from
-        // where each mob stands now, before the snapshot others push it by.
+        // where each mob stands now, with `isPositionEntityTicking` of the
+        // same position, which `isPushable` refuses on first (mobs never
+        // override `isAlwaysTicking`), before the snapshot others push it by.
         let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
         climbing.clear();
         {
             let w = self.mob_world_base(&[]);
             climbing.extend(self.mobs.iter().map(|m| m.on_climbable(&w)));
         }
+        let ticking = self.entity_ticking_area();
         for (m, &climbing) in self.mobs.iter_mut().zip(climbing.iter()) {
             m.on_climbable = climbing;
+            m.entity_ticking =
+                ticking(m.position.x.floor() as i32, m.position.z.floor() as i32);
         }
         self.creatures.climb_buf = climbing;
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
