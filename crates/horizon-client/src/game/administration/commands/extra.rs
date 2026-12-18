@@ -386,23 +386,26 @@ impl Game<'_> {
     /// joins tracked when transmitting; a changed range takes effect when the
     /// entity next ticks (`LivingEntity.onAttributeUpdated`), and
     /// `/waypoint modify` re-tracks its waypoint whatever its range.
-    fn waypoint_transmitters(&mut self) -> Vec<Target> {
-        if self.cmds.waypoints.is_none() {
-            let tracked = if self.transmit_range(Target::Player) > 0.0 {
+    fn refresh_waypoint_transmitters(&mut self) {
+        let mut tracked = self.cmds.waypoints.take().unwrap_or_else(|| {
+            if self.transmit_range(Target::Player) > 0.0 {
                 vec![self.waypoint_target(Target::Player)]
             } else {
                 Vec::new()
-            };
-            self.cmds.waypoints = Some(tracked);
-        }
-        let tracked = self.cmds.waypoints.clone().unwrap_or_default();
-        let alive: Vec<Target> = tracked
-            .into_iter()
-            .filter(|t| self.target_position(*t).is_some())
-            .collect();
-        self.cmds.waypoints = Some(alive.clone());
-        alive
-            .into_iter()
+            }
+        });
+        tracked.retain(|t| self.target_position(*t).is_some());
+        self.cmds.waypoints = Some(tracked);
+    }
+
+    fn waypoint_transmitters(&mut self) -> Vec<Target> {
+        self.refresh_waypoint_transmitters();
+        self.cmds
+            .waypoints
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .copied()
             .map(|t| match t {
                 Target::Guest(conn) if self.lan_acting == Some(conn) => Target::Player,
                 _ => t,
@@ -416,7 +419,7 @@ impl Game<'_> {
         if dirty.is_empty() {
             return;
         }
-        self.waypoint_transmitters();
+        self.refresh_waypoint_transmitters();
         for t in dirty {
             let on = self.transmit_range(t) > 0.0;
             if let Some(tracked) = self.cmds.waypoints.as_mut() {
@@ -563,7 +566,7 @@ impl Game<'_> {
             }
             self.cmds.waypoint_icons.insert(t, icon);
         }
-        self.waypoint_transmitters();
+        self.refresh_waypoint_transmitters();
         if let Some(tracked) = self.cmds.waypoints.as_mut() {
             tracked.retain(|x| *x != t);
             tracked.push(t);
