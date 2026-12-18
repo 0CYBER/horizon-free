@@ -539,10 +539,11 @@ mod motion_tests {
                 horizon_core::geometry::Vec3::new(15.5, 65.0, 1.5),
             )
             .unwrap();
-            player.entity_id = 7;
             player.ground.on_ground = false;
             player.velocity = horizon_core::geometry::Vec3::new(0.25, -0.5, 0.0);
             game.player = Some(player);
+            // Listeners read the mover through the server's entity table.
+            crate::game::native_entity_refs::tests::bind_local_player(&mut game, 7, 123);
 
             // Move out of section 0 into section 1 while landing on the stone floor at y = 64.
             let out = <dyn mod_api::ClientHost>::move_local_player_by(&mut game, [1.0, -2.0, 0.0])

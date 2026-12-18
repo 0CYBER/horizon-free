@@ -1355,7 +1355,9 @@ mod tests {
             assert_eq!(game.tridents[0].age, 1);
             assert!(game.tridents[0].position.x > 2.5);
             assert!(!game.armor_stands[0].first_tick);
-            assert!(game.armor_stands[0].position.y < 64.0);
+            // `LivingEntity.travel` moves before it applies gravity, so the
+            // first tick only gives the stand its fall speed: (0 - 0.08) * 0.98.
+            assert!((game.armor_stands[0].velocity.y + 0.0784).abs() < 1e-6);
         });
     }
 
@@ -1527,21 +1529,10 @@ mod tests {
             game.tick_tridents();
             game.tick_armor_stands().unwrap();
 
-            // Pre-discarded trident and stand stayed untouched (no tick body, no drops).
-            let dt = game
-                .tridents
-                .iter()
-                .find(|t| t.id == DISCARD_TRIDENT)
-                .unwrap();
-            assert_eq!(dt.age, 0);
-            assert_eq!(dt.position.x, 10.5);
-            let ds = game
-                .armor_stands
-                .iter()
-                .find(|a| a.id == DISCARD_STAND)
-                .unwrap();
-            assert!(ds.first_tick);
-            assert_eq!(ds.health, 0.5);
+            // Outside a journal, `discard` removes at once (`Entity.setRemoved`):
+            // the Pre-discarded trident and stand are gone before their tick body.
+            assert!(game.tridents.iter().all(|t| t.id != DISCARD_TRIDENT));
+            assert!(game.armor_stands.iter().all(|a| a.id != DISCARD_STAND));
 
             // Sibling C ticked in every family despite A and B being killed in B's Post.
             assert_eq!(

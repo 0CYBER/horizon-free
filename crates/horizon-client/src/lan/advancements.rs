@@ -514,14 +514,29 @@ impl ServerAdvancements {
                 }
             }
         };
-        // The result as its ItemStackSlotDisplay, the station as its item.
+        // The result as its ItemStackSlotDisplay, its components with it
+        // (suspicious stew's effects), the station as its item. The entry
+        // goes to every client: no component a client must have agreed to.
+        let synced = |registry: &str, name: &str| {
+            if registry == "minecraft:data_component_type" {
+                return sync.builtin.get(registry)?.id(name);
+            }
+            sync.id(registry, name)
+        };
+        let item_id = |name: &str| item(name).unwrap_or(0);
         let result = |w: &mut Writer| {
-            let id = horizon_world::loot::recipe_result_id(&r["result"]);
+            let stack = horizon_client::crafting::Template::parse(&r["result"])
+                .map(|t| t.create())
+                .unwrap_or_else(|| {
+                    let id = horizon_world::loot::recipe_result_id(&r["result"]);
+                    let count = r["result"]["count"].as_u64().unwrap_or(1) as u32;
+                    crate::items::ItemStack::new(id.as_deref().unwrap_or("minecraft:air"), count)
+                });
             w.varint(slot("minecraft:item_stack"));
-            w.varint(item(id.as_deref().unwrap_or("minecraft:air")).unwrap_or(0));
-            w.varint(r["result"]["count"].as_i64().unwrap_or(1) as i32);
-            w.varint(0);
-            w.varint(0);
+            horizon_protocol::item::Template::write(
+                &super::guest::network_stack(&item_id, &synced, &stack),
+                w,
+            );
         };
         let station = |w: &mut Writer, name: &str| {
             w.varint(slot("minecraft:item"));
@@ -2119,7 +2134,14 @@ mod tests {
                 category: &|id| by_id("minecraft:recipe_book_category", id),
                 tag: &|name| items.item_tag_order.get(name).cloned().unwrap_or_default(),
                 dye: Some(&|id| items.get(id).and_then(|i| i.dye.as_deref())),
-                stack: None,
+                // As a client decodes a result, its components with it.
+                stack: Some(&|sent: &horizon_protocol::item::Stack| {
+                    Some(horizon_client::item_sync::from_network(
+                        sent,
+                        &sync.builtin,
+                        &sync.dynamic,
+                    ))
+                }),
             },
         );
         let after: Vec<(String, i32, Option<String>)> = book
