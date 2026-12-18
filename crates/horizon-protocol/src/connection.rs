@@ -167,7 +167,32 @@ pub trait ClientboundRewriter: Send + Sync {
     fn rewrite(&self, packet: &mut crate::packets::play::Clientbound) -> bool;
 }
 
+#[cfg(windows)]
+struct WriteLimit {
+    current: Box<dyn Fn() -> Duration + Send + Sync>,
+    original: Option<Duration>,
+    applied: Option<Duration>,
+}
+
+#[cfg(windows)]
+impl WriteLimit {
+    fn apply(&mut self, stream: &Stream) -> Result<()> {
+        let left = (self.current)();
+        if left.is_zero() {
+            return Err(Error::timed_out());
+        }
+        let timeout = Some(self.original.map_or(left, |t| t.min(left)));
+        if self.applied != timeout {
+            stream.set_write_timeout(timeout)?;
+            self.applied = timeout;
+        }
+        Ok(())
+    }
+}
+
 pub struct ConnWriter {
+    #[cfg(windows)]
+    write_limit: Option<WriteLimit>,
     memory: bool,
     stream: Stream,
     encrypt: Option<Cfb8>,
@@ -341,6 +366,8 @@ impl Connection {
                 deadline: None,
             },
             writer: ConnWriter {
+                #[cfg(windows)]
+                write_limit: None,
                 memory,
                 stream: write,
                 encrypt: None,
@@ -757,6 +784,8 @@ impl ConnWriter {
     /// Remove this exact writer, leaving an explicitly disconnected placeholder.
     pub fn take(&mut self) -> Self {
         let placeholder = Self {
+            #[cfg(windows)]
+            write_limit: None,
             memory: self.memory,
             stream: Stream::Detached,
             encrypt: None,
@@ -987,41 +1016,78 @@ impl ConnWriter {
                 n
             };
             self.count_frames(1, (head_len + contents.len()) as i64);
-            let (mut head_at, mut body_at) = (0, 0);
-            while head_at < head_len || body_at < contents.len() {
-                let bufs = [
-                    IoSlice::new(&head[head_at..head_len]),
-                    IoSlice::new(&contents[body_at..]),
-                ];
-                let n = match self.stream.write_vectored(&bufs) {
-                    Ok(n) => n,
-                    // As `write_all` does: an interrupted write wrote
-                    // nothing, so retry with the same offsets instead of
-                    // failing the send.
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e.into()),
-                };
-                if n == 0 {
+            return self
+                .write_frame(&mut [IoSlice::new(&head[..head_len]), IoSlice::new(contents)]);
+        }
+        let mut framed = Vec::with_capacity(contents.len() + 3);
+        self.frame_into(contents, &mut framed);
+        #[cfg(windows)]
+        if self.write_limit.is_some() {
+            return self.write_frame(&mut [IoSlice::new(&framed)]);
+        }
+        self.stream.write_all(&framed)?;
+        Ok(())
+    }
+
+    fn write_frame(&mut self, mut bufs: &mut [IoSlice<'_>]) -> Result<()> {
+        while !bufs.is_empty() {
+            #[cfg(windows)]
+            if let Some(limit) = &mut self.write_limit {
+                limit.apply(&self.stream)?;
+            }
+            match self.stream.write_vectored(bufs) {
+                Ok(0) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::WriteZero,
                         "failed to write whole frame",
                     )
                     .into());
                 }
-                if n <= head_len - head_at {
-                    head_at += n;
-                } else {
-                    body_at += n - (head_len - head_at);
-                    head_at = head_len;
+                Ok(n) => IoSlice::advance_slices(&mut bufs, n),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    // A Winsock send timeout leaves the stream indeterminate. A
+                    // keep-alive writer may be the only one to see this error.
+                    #[cfg(windows)]
+                    if self.write_limit.is_some() && e.kind() == std::io::ErrorKind::TimedOut {
+                        self.shutdown();
+                    }
+                    return Err(e.into());
                 }
             }
-            return Ok(());
         }
-        let mut framed = Vec::with_capacity(contents.len() + 3);
-        self.frame_into(contents, &mut framed);
-        self.stream.write_all(&framed)?;
         Ok(())
     }
+
+    /// Winsock shutdown need not wake a pending send. Bound each blocking frame
+    /// write, including retries, without extending the ordinary socket timeout.
+    /// The limit travels with the writer when it is handed to a queue.
+    #[cfg(windows)]
+    pub fn limit_writes(
+        &mut self,
+        current: impl Fn() -> Duration + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.clear_write_limit()?;
+        let original = self.write_timeout()?;
+        self.write_limit = Some(WriteLimit {
+            current: Box::new(current),
+            original,
+            applied: original,
+        });
+        Ok(())
+    }
+
+    /// Put back the timeout that was in force before [`Self::limit_writes`].
+    #[cfg(windows)]
+    pub fn clear_write_limit(&mut self) -> Result<()> {
+        if let Some(old) = self.write_limit.take()
+            && old.original != old.applied
+        {
+            self.stream.set_write_timeout(old.original)?;
+        }
+        Ok(())
+    }
+
     /// [`Self::frame_into`] of what `frame::contents` makes of a body shorter than the
     /// compression threshold (a zero for the uncompressed size, then the body), written at
     /// once: no vector of its own, one copy of the body instead of two. The caller checked
@@ -1451,6 +1517,8 @@ mod tests {
     fn writer(encrypted: bool) -> ConnWriter {
         ConnWriter {
             memory: false,
+            #[cfg(windows)]
+            write_limit: None,
             stream: Stream::Detached,
             encrypt: encrypted.then(|| Cfb8::new(&[7; 16], &[9; 16])),
             threshold: Some(256),

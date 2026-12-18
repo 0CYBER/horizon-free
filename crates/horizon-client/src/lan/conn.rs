@@ -114,6 +114,8 @@ struct ConfigurationWatch {
 #[derive(Default)]
 struct WatchState {
     deadline: Option<Instant>,
+    #[cfg(windows)]
+    automatic_left: Duration,
     done: bool,
     fired: bool,
 }
@@ -188,8 +190,35 @@ impl ConfigurationWatch {
                 return;
             }
             s.deadline = deadline;
+            #[cfg(windows)]
+            {
+                s.automatic_left = self.left;
+            }
             wake.notify_one();
         }
+    }
+
+    /// A queued write can start while the automatic clock is paused and still
+    /// be blocked when that clock resumes. Windows keeps the timeout chosen at
+    /// the start of the write. Cap a single send by the remaining allowance even
+    /// then, without charging a prompt or the server's own work to that clock.
+    #[cfg(windows)]
+    fn limit_writes(&self, connection: &mut Connection) -> Result<(), String> {
+        let Some(shared) = self.shared.clone() else {
+            return Ok(());
+        };
+        connection
+            .writer
+            .limit_writes(move || {
+                let state = shared.0.lock().unwrap_or_else(|e| e.into_inner());
+                match state.deadline {
+                    Some(at) => state
+                        .automatic_left
+                        .min(at.saturating_duration_since(Instant::now())),
+                    None => state.automatic_left,
+                }
+            })
+            .map_err(|e| e.to_string())
     }
 
     /// The automatic steps' allowance stops running; `limit` from now holds instead, or no
@@ -2080,6 +2109,8 @@ fn login_and_configure(
     // The place is taken already (`try_admit`): from here each step runs to a deadline, its
     // writes included, and the watch closes the connection when one passes.
     let mut watch = ConfigurationWatch::start(c, limits.automatic)?;
+    #[cfg(windows)]
+    watch.limit_writes(c)?;
     let result = configure(
         c,
         shared,
@@ -2090,6 +2121,10 @@ fn login_and_configure(
     );
     if watch.finish() {
         return Err(horizon_protocol::Error::timed_out().to_string());
+    }
+    #[cfg(windows)]
+    if matches!(result, Ok(Some(_))) {
+        c.writer.clear_write_limit().map_err(|e| e.to_string())?;
     }
     result
 }
@@ -4285,6 +4320,47 @@ mod tests {
             );
             assert!(took < Duration::from_secs(2), "{took:?}");
         });
+    }
+
+    /// The queue can pick up a frame just as the server pauses for its own work.
+    /// Force that ordering without having to win a race with a second thread.
+    #[cfg(windows)]
+    #[test]
+    fn a_queued_write_stays_bounded_during_a_configuration_pause() {
+        for (encrypted, normal) in [(false, 30), (true, 30), (false, 3)] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut peer = Connection::from_stream(
+                std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap(),
+            )
+            .unwrap();
+            let mut server = Connection::from_stream(listener.accept().unwrap().0).unwrap();
+            peer.reader
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            if encrypted {
+                peer.enable_encryption(&[7; 16]);
+                server.enable_encryption(&[7; 16]);
+            }
+            let normal = Duration::from_secs(normal);
+            server.writer.set_write_timeout(Some(normal)).unwrap();
+            let mut watch = ConfigurationWatch::start(&server, Duration::from_secs(10)).unwrap();
+            watch.limit_writes(&mut server).unwrap();
+            let mut writer = server.writer.take();
+            for (value, prompt, maximum) in [(1, None, 10), (2, Some(Duration::from_secs(2)), 2)] {
+                watch.pause(prompt);
+                writer.send(&[0, value]).unwrap();
+                assert_eq!(peer.recv().unwrap(), (0, vec![value]));
+                let applied = writer.write_timeout().unwrap().unwrap();
+                assert!(applied <= normal.min(Duration::from_secs(maximum)));
+                watch.resume();
+            }
+            server.writer = writer;
+            assert!(!watch.finish());
+            server.writer.clear_write_limit().unwrap();
+            assert_eq!(server.writer.write_timeout().unwrap(), Some(normal));
+            server.send(&[0, 3]).unwrap();
+            assert_eq!(peer.recv().unwrap(), (0, vec![3]));
+        }
     }
 
     /// A configuration deadline that passed while the configuring thread worked, before the watch
