@@ -13,6 +13,11 @@
 //! this one), from another preparation (its copy of `horizon-resources.json`
 //! differs), or damaged. `HORIZON_NO_DATA_FILE=1` turns it off.
 //!
+//! Small reads go through a few cached blocks (`BLOCK`) rather than one read
+//! each: the entries are in name order, the order a start reads them in, so a
+//! block serves the files sharing it. On an HDD that is one sequential read
+//! instead of a seek per file, and on any disk it is fewer calls.
+//!
 //! Layout, little-endian, every part 8-aligned:
 //! - `HZDATA\0\0`, the version (u32), the file count (u32), the lengths (u64)
 //!   of the root's path, of `horizon-resources.json` and of the name pool;
@@ -43,6 +48,13 @@ const MAGIC: [u8; 8] = *b"HZDATA\0\0";
 const VERSION: u32 = 2;
 const HEADER: usize = 40;
 const ENTRY: usize = 24;
+/// The bytes of the data file read at a time: a read smaller than this takes
+/// its blocks from a shared cache instead of the file.
+const BLOCK: u64 = 256 << 10;
+/// Blocks kept for the readers. A start loads several tables at once, each
+/// reading its own run of the file's name order, so a few blocks per reader
+/// stay warm while the whole cache stays small.
+const BLOCKS: usize = 16;
 
 /// Whether `name` (from the root) is a file this holds: under its folders,
 /// and not a sound (hundreds of MB, read one at a time while playing).
@@ -67,6 +79,41 @@ pub struct PreparedFiles {
     file: File,
     names: Box<str>,
     entries: Box<[Entry]>,
+    /// The file's length: a block at its end reads what it holds.
+    size: u64,
+    blocks: Mutex<Blocks>,
+}
+
+/// Blocks of the data file read recently, each kept until its room is needed.
+#[derive(Default)]
+struct Blocks {
+    /// Block number, its last use, and the bytes.
+    held: Vec<(u64, u64, Arc<[u8]>)>,
+    /// Counts uses, so the least recently used block goes first.
+    clock: u64,
+}
+impl Blocks {
+    fn get(&mut self, block: u64) -> Option<Arc<[u8]>> {
+        let i = self.held.iter().position(|(at, _, _)| *at == block)?;
+        self.clock += 1;
+        self.held[i].1 = self.clock;
+        Some(self.held[i].2.clone())
+    }
+    fn put(&mut self, block: u64, bytes: Arc<[u8]>) {
+        self.clock += 1;
+        // Two readers can finish the same cold block: keep one copy, refreshed.
+        if let Some(i) = self.held.iter().position(|(at, _, _)| *at == block) {
+            self.held[i] = (block, self.clock, bytes);
+            return;
+        }
+        if self.held.len() == BLOCKS {
+            let oldest = (0..BLOCKS)
+                .min_by_key(|&i| self.held[i].1)
+                .unwrap_or_default();
+            self.held.swap_remove(oldest);
+        }
+        self.held.push((block, self.clock, bytes));
+    }
 }
 
 impl PreparedFiles {
@@ -85,8 +132,55 @@ impl PreparedFiles {
             .binary_search_by(|e| self.name(e).cmp(name))
             .ok()?;
         let (offset, len) = self.entries[i].data;
-        let mut bytes = vec![0; len.min(max) as usize];
-        Some(read_at(&self.file, &mut bytes, offset).map(|()| bytes))
+        Some(self.read_range(offset, len.min(max)))
+    }
+    /// `len` bytes at `offset`: through the block cache for a small read,
+    /// whose neighbours a later read is likely to want, and straight from the
+    /// file for one as large as a block, which would only push the small
+    /// files' blocks out.
+    fn read_range(&self, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        if len >= BLOCK {
+            let mut bytes = vec![0; len as usize];
+            return read_at(&self.file, &mut bytes, offset).map(|()| bytes);
+        }
+        let mut bytes = Vec::with_capacity(len as usize);
+        let end = offset + len;
+        let mut at = offset;
+        while at < end {
+            let block = self.block(at / BLOCK)?;
+            let start = (at % BLOCK) as usize;
+            let take = ((end - at) as usize).min(block.len().saturating_sub(start));
+            if take == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            bytes.extend_from_slice(&block[start..start + take]);
+            at += take as u64;
+        }
+        Ok(bytes)
+    }
+    /// Block `block` of the file, read once and kept a while.
+    fn block(&self, block: u64) -> io::Result<Arc<[u8]>> {
+        let mut held = self.blocks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(bytes) = held.get(block) {
+            return Ok(bytes);
+        }
+        drop(held);
+        let start = block * BLOCK;
+        let len = BLOCK.min(self.size.saturating_sub(start));
+        if len == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let mut bytes = vec![0; len as usize];
+        read_at(&self.file, &mut bytes, start)?;
+        let bytes: Arc<[u8]> = bytes.into();
+        self.blocks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .put(block, bytes.clone());
+        Ok(bytes)
     }
     /// The files under `dir` (`/`-separated, from the root) and its
     /// subfolders, in name order, by their names from the root; `None` when
@@ -162,6 +256,8 @@ impl PreparedFiles {
             file,
             names: names.into(),
             entries,
+            size,
+            blocks: Mutex::new(Blocks::default()),
         };
         // Every name in the pool, in strict order; every file's bytes inside the file.
         let mut last: Option<&str> = None;
@@ -581,6 +677,59 @@ mod tests {
         assert!(files.list("data/minecraft/recipes").is_none());
         assert!(files.list("worldgen").is_none());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Neighbouring reads share their blocks instead of reading the file
+    /// once each, and a read as large as a block skips the cache.
+    #[test]
+    fn small_reads_share_blocks_and_a_large_one_skips_them() {
+        let root = root("blocks");
+        let quarter = vec![7u8; (BLOCK / 4) as usize];
+        for at in 0..8 {
+            let path = root.join(format!("data/minecraft/recipe/run{at}.json"));
+            fs::write(path, quarter.as_slice()).unwrap();
+        }
+        let large = vec![9u8; BLOCK as usize + 1];
+        fs::write(
+            root.join("data/minecraft/recipe/zz_large.json"),
+            large.as_slice(),
+        )
+        .unwrap();
+        write(&root).unwrap();
+        let files = PreparedFiles::open(&root).unwrap().unwrap();
+        let held = || files.blocks.lock().unwrap().held.len();
+        for at in 0..8 {
+            let name = format!("data/minecraft/recipe/run{at}.json");
+            assert_eq!(files.read(&name).unwrap().unwrap(), quarter);
+        }
+        // Eight reads of a quarter block are two blocks' worth of bytes
+        // (three when the run straddles a boundary): not one per file.
+        assert!(held() <= 3, "{} blocks for eight adjacent reads", held());
+        let before = held();
+        files
+            .read("data/minecraft/recipe/run0.json")
+            .unwrap()
+            .unwrap();
+        assert_eq!(held(), before, "a block read again is not read again");
+        assert_eq!(
+            files
+                .read("data/minecraft/recipe/zz_large.json")
+                .unwrap()
+                .unwrap(),
+            large
+        );
+        assert_eq!(held(), before, "a read as large as a block takes no block");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Two readers that finish the same cold block keep one copy of it.
+    #[test]
+    fn a_block_finished_twice_is_kept_once() {
+        let mut blocks = Blocks::default();
+        blocks.put(7, Arc::from(&b"first"[..]));
+        blocks.put(7, Arc::from(&b"second"[..]));
+        assert_eq!(blocks.held.len(), 1);
+        assert_eq!(&*blocks.get(7).unwrap(), b"second");
     }
 
     /// A file from another preparation, damaged, or a link from another
