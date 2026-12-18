@@ -32,6 +32,8 @@ horizon-optifine = { path = "../horizon-optifine" }
 horizon-perf-format = { path = "../horizon-perf-format" }
 horizon-polytone = { path = "../horizon-polytone" }
 horizon-protocol = { path = "../horizon-protocol" }
+# PvP & HUD's widgets, re-exported as `pvp_hud` (docs/pvp.md).
+horizon-pvp-hud = { path = "../horizon-pvp-hud" }
 horizon-shader-api = { path = "../horizon-shader-api" }
 horizon-shaders = { path = "../horizon-shaders" }
 horizon-system = { path = "../horizon-system" }

@@ -479,6 +479,17 @@ horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #
 horizon_client::game::saving::Game<'_>::collect_unloaded_chunk_provenance  kind=method  #24001
 horizon_client::game::saving::provenance_pot_in_chunk  kind=fn  #24001
 horizon_client::game::lan_mobs::Game<'_>::lan_hook_triggers  #24494
+# The PvP HUD widgets' model moved out of horizon-client-render into horizon-pvp-hud (#15381).
+horizon_client_render::pvp_hud::Clicks  #15381
+horizon_client_render::pvp_hud::Combo  #15381
+horizon_client_render::pvp_hud::Icon  #15381
+horizon_client_render::pvp_hud::Layout  #15381
+horizon_client_render::pvp_hud::Line  #15381
+horizon_client_render::pvp_hud::Place  #15381
+horizon_client_render::pvp_hud::Reach  #15381
+horizon_client_render::pvp_hud::Speed  #15381
+horizon_client_render::pvp_hud::Widget  #15381
+horizon_client_render::pvp_hud::WidgetId  #15381
 horizon_client::game::pad_craft::RecipeKey  #15395
 horizon_client::game::pad_craft::RecipeKey::display  #15395
 horizon_client::game::pad_craft::RecipeKey::id  #15395

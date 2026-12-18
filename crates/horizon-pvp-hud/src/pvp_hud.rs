@@ -2,7 +2,7 @@
 //! placed by `extras_hud::Corners` beside mods' boxes. Each widget keeps its lines, their
 //! text and widths, and rebuilds them only when what it shows changes, so a frame that
 //! changes nothing allocates nothing.
-use crate::text::Text;
+use horizon_client_core::text::Text;
 
 /// The icon at a line's left: an item the game draws, or an atlas sprite.
 #[derive(Clone, Debug, PartialEq, Eq)]

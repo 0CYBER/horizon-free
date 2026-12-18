@@ -39,6 +39,7 @@
     "horizon-perf-format": "engine",
     "horizon-prepare": "engine",
     "horizon-protocol": "engine",
+    "horizon-pvp-hud": "engine",
     "horizon-server-files": "engine",
     "horizon-java-properties": "engine",
     "horizon-system": "engine",

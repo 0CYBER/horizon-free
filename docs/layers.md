@@ -158,8 +158,10 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
   API). Horizon Settings, the controller pages and the PvP & HUD page all become clients of it.
 - **PvP & HUD:** the HUD widget framework (placing, sizing and toggling HUD elements: `hud_kit.rs` and `hud_kit/`,
   `extras_hud.rs`, `game/hud_room.rs`, `game/hud_editor.rs`) is platform. `hud_layout.rs` is vanilla's `Hud` as draw
-  calls, which the parity fixture compares with the vanilla client: engine, like `hud_overlays.rs`. The PvP presets and Horizon's own widgets (keystrokes, CPS, reach readout, `pvp.rs`, `pvp_hud.rs`)
-  are Horizon extras, and candidates to become native mods.
+  calls, which the parity fixture compares with the vanilla client: engine, like `hud_overlays.rs`. The PvP presets
+  and Horizon's own widgets (keystrokes, CPS, reach readout, `pvp.rs`) are Horizon extras, and candidates to become
+  native mods. The widgets' model (`pvp_hud.rs`: their lines, sizes, keys and places) is in `horizon-pvp-hud`,
+  engine-classified until the renderer stops consuming it; `horizon-client-render` re-exports it as `pvp_hud`.
 
 ## Horizon
 
