@@ -73,6 +73,9 @@ alerts or temporary restrictions. Every flag records bounded structured context 
 `expected`, `temp_restriction_applied`). Temporary restrictions are suppressed during server lag
 (`MSPT > 40 ms` or post-stall grace).
 
+In chat an alert is one short line, `[AC] Steve failed prediction (VL 12.4), sent back`; hover it for the severity,
+confidence, ping and what it saw.
+
 Every flag goes to `log`, with the time, the player, the check, its level, what it saw and what was done:
 
 ```

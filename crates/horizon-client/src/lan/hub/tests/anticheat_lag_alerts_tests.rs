@@ -26,6 +26,32 @@ fn decode_system_chats(rx: &std::sync::mpsc::Receiver<Out>) -> Vec<String> {
     out
 }
 
+/// The hover text of each alert in `rx`: where an alert keeps its detail.
+fn decode_alert_hovers(rx: &std::sync::mpsc::Receiver<Out>) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in rx.try_iter() {
+        let bodies = match item {
+            Out::Packet(b) => vec![b],
+            Out::Packets(bs) => bs,
+            Out::Disconnect(_) => continue,
+        };
+        for body in bodies {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            if let C::SystemChat(p) = C::decode(id, reader.rest()).unwrap()
+                && let Some(horizon_core::nbt::Tag::List(extra)) = p.content.get("extra")
+                && let Some(horizon_core::nbt::Tag::String(v)) = extra
+                    .first()
+                    .and_then(|e| e.get("hover_event"))
+                    .and_then(|h| h.get("value"))
+            {
+                out.push(v.to_string_lossy().to_string());
+            }
+        }
+    }
+    out
+}
+
 fn lag_test_config() -> Config {
     let mut config = Config {
         log: String::new(),
@@ -74,9 +100,8 @@ fn restrictions_suppressed_during_high_mspt_while_alerts_continue() {
         HostEvent::Warn(msg)
             if msg.contains("[Anticheat]") && msg.contains("restriction suppressed (server lag)")
     )));
-    let op_alerts = decode_system_chats(&op_rx);
+    let op_alerts = decode_alert_hovers(&op_rx);
     assert_eq!(op_alerts.len(), 1);
-    assert!(op_alerts[0].contains("[Anticheat]"));
     assert!(op_alerts[0].contains("restriction suppressed (server lag)"));
 }
 
@@ -164,13 +189,13 @@ fn anticheat_alerts_route_across_regions_without_double_sending() {
     // Operator in another region (server hub) receives the alert once.
     let server_op_alerts = decode_system_chats(&server_op_rx);
     assert_eq!(server_op_alerts.len(), 1);
-    assert!(server_op_alerts[0].contains("[Anticheat]"));
-    assert!(server_op_alerts[0].contains("cross-region alert test"));
+    assert!(server_op_alerts[0].contains("[AC]"));
+    assert!(server_op_alerts[0].contains("failed combat"));
 
     // Operator in the flagging region receives the alert exactly once (no double-send via roster).
     let region_op_alerts = decode_system_chats(&region_op_rx);
     assert_eq!(region_op_alerts.len(), 1);
-    assert!(region_op_alerts[0].contains("[Anticheat]"));
+    assert!(region_op_alerts[0].contains("[AC]"));
 
     // Non-operator and hidden-chat operator in the other region receive nothing.
     assert!(decode_system_chats(&server_non_op_rx).is_empty());
