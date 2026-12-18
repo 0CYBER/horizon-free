@@ -19,6 +19,7 @@ lz4_flex = { version = "0.14", default-features = false, features = ["std", "saf
 horizon-assets = { path = "../horizon-assets" }
 horizon-client-core = { path = "../horizon-client-core" }
 horizon-client-input = { path = "../horizon-client-input" }
+horizon-splitscreen = { path = "../horizon-splitscreen" }
 horizon-command = { path = "../horizon-command" }
 horizon-core = { path = "../horizon-core" }
 horizon-hdr = { path = "../horizon-hdr" }

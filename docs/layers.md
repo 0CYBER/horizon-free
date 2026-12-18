@@ -139,7 +139,8 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
   in M6. Until then the pad code stays in its own modules, so that move is a pure file move.
 - **Splitscreen:** more local players, each its own `Game` joined to P1's server thread through memory; which
   device drives which player; the setup screen, window layouts and profiles. Today in `game/split.rs` and
-  `game/split/`, `split_layout.rs`, `split_map.rs`, `split_profiles.rs`, `split_ui.rs`. It draws through the
+  `game/split/`, `split_profiles.rs`, `split_ui.rs`, and `horizon-splitscreen` (`split_layout.rs`,
+  `split_map.rs`, still under the engine crates until the rest moves). It draws through the
   engine's compositor (see [Engine](#engine)), and its input comes through the input hooks above, one input
   source per player.
 

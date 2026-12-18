@@ -1,0 +1,13 @@
+[package]
+name = "horizon-splitscreen"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Splitscreen's window layouts and Setup map: where each player's view goes, without a window or a Game"
+
+[dependencies]
+winit = "0.30.13"
+
+[lints]
+workspace = true

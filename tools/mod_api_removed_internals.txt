@@ -492,6 +492,12 @@ horizon_client_render::pvp_hud::Reach  #15381
 horizon_client_render::pvp_hud::Speed  #15381
 horizon_client_render::pvp_hud::Widget  #15381
 horizon_client_render::pvp_hud::WidgetId  #15381
+horizon_client_render::split_layout::Draft  #15403
+horizon_client_render::split_layout::Monitor  #15403
+horizon_client_render::split_layout::Placement  #15403
+horizon_client_render::split_layout::Spot  #15403
+horizon_client_render::split_layout::View  #15403
+horizon_client_render::split_layout::Window  #15403
 horizon_client::game::pad_craft::RecipeKey  #15395
 horizon_client::game::pad_craft::RecipeKey::display  #15395
 horizon_client::game::pad_craft::RecipeKey::id  #15395

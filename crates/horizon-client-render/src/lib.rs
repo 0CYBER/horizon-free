@@ -150,8 +150,8 @@ pub mod sound_engine;
 pub mod sound_events;
 pub mod sound_preview;
 pub mod spans;
-pub mod split_layout;
-pub mod split_map;
+// Splitscreen's layout and map moved to horizon-splitscreen; kept at their old paths.
+pub use horizon_splitscreen::{split_layout, split_map};
 pub mod split_profiles;
 pub mod split_ui;
 mod sprite_cache;

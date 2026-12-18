@@ -293,6 +293,11 @@ mod tests {
     use super::*;
     use crate::split_layout::{Spot, Window};
 
+    /// The render crate's hit test (`ui::hovered`), which this crate doesn't depend on.
+    fn hovered(cursor: (f32, f32), x: f32, y: f32, w: f32, h: f32) -> bool {
+        cursor.0 >= x && cursor.0 < x + w && cursor.1 >= y && cursor.1 < y + h
+    }
+
     fn monitor(name: &str, at: [i32; 2], size: [u32; 2]) -> Monitor {
         Monitor {
             name: name.into(),
@@ -471,7 +476,7 @@ mod tests {
             let (other, raised) = shown[1];
             assert!(!raised);
             let middle = (other[0] + other[2] / 2.0, other[1] + other[3] / 2.0);
-            assert!(!crate::ui::hovered(middle, x, y, w, h));
+            assert!(!hovered(middle, x, y, w, h));
         }
         // Enough left, or nothing over it: only what shows, under the other.
         let half = [(1, [0.0, 0.0, 100.0, 60.0]), (2, [0.0, 0.0, 60.0, 60.0])];

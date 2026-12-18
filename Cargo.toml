@@ -42,6 +42,7 @@ members = [
     "crates/horizon-client-core",
     "crates/horizon-client-input",
     "crates/horizon-client-render",
+    "crates/horizon-splitscreen",
     "crates/horizon-pack-formats",
     "crates/horizon-command",
     "crates/horizon-items",

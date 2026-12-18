@@ -32,6 +32,7 @@
     "horizon-command": "engine",
     "horizon-core": "engine",
     "horizon-simd": "engine",
+    "horizon-splitscreen": "engine",
     "horizon-gamecontroller": "platform",
     "horizon-gameplay": "engine",
     "horizon-items": "engine",
