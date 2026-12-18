@@ -2057,6 +2057,8 @@ pub struct Renderer {
     lightning_pipeline: wgpu::RenderPipeline,
     lightning: lightning::Renderer,
     see_through_pipeline: wgpu::RenderPipeline,
+    /// `see_through_pipeline` over a Java shader pack's picture: the hand's depth hides it.
+    see_through_over_pack_pipeline: wgpu::RenderPipeline,
     /// Native mods' world primitives (`Frame::world_primitives`).
     world_primitives: world_primitives::WorldPrimitives,
     /// What draws them over a Java shader pack's picture, made with the first such frame.
@@ -4651,6 +4653,20 @@ impl Renderer {
             fragment: "fs_entity_unmarked",
             write_mask: wgpu::ColorWrites::ALL,
         });
+        // The same over a Java shader pack's picture, which may already hold the hand: drawn at
+        // one depth (`pack_primitives::SEE_THROUGH_DEPTH`) that only the hand is in front of.
+        let see_through_over_pack_pipeline = entity_pipeline_with(EntityPipelineOptions {
+            label: "See-through text over the shader pack",
+            cull_mode: Some(wgpu::Face::Back),
+            depth_write: false,
+            compare: wgpu::CompareFunction::GreaterEqual,
+            bias: Default::default(),
+            blend: alpha_blend,
+            clouds: false,
+            vertex: "vs_entity",
+            fragment: "fs_entity_unmarked",
+            write_mask: wgpu::ColorWrites::ALL,
+        });
         // RenderPipelines.TEXT_POLYGON_OFFSET: a text display's text and
         // background win against the surface they lie on (bias 1, 10), from
         // the front only.
@@ -5609,6 +5625,7 @@ impl Renderer {
             lightning_pipeline,
             lightning: lightning::Renderer::new(),
             see_through_pipeline,
+            see_through_over_pack_pipeline,
             world_primitives,
             pack_primitives: None,
             text_polygon_offset_pipeline,
@@ -11829,18 +11846,18 @@ impl Renderer {
             .world_post
             .prepare(&self.device, world_window, world_always, pack_post);
         // A Java shader pack rebuilds the picture from its own buffers, over whatever the world
-        // pass drew: mods' primitives draw over its output instead, every stage in order. A pack
-        // that draws no geometry and reads no depth keeps the world pass's picture, and leaves
-        // its own depth unwritten: they stay in the world pass then.
+        // pass drew: see-through text and mods' primitives (every stage in order) draw over its
+        // output instead. A pack that draws no geometry and reads no depth keeps the world pass's
+        // picture, and leaves its own depth unwritten: they stay in the world pass then.
         let pack_writes_depth = (self.pack_post.as_ref())
             .and_then(|p| p.1.as_ref())
             .is_some_and(|p| p.writes_depth());
-        let primitives_after_pack =
-            world_primitives && pack_post && pack_writes_depth && scaled.is_some();
+        let pack_redraws_world = pack_post && pack_writes_depth && scaled.is_some();
+        let primitives_after_pack = world_primitives && pack_redraws_world;
         let pass_primitives = world_primitives && !primitives_after_pack;
-        // The over-pack pass's converted depth outlives frames without mod primitives, so a mod
-        // drawing on some frames only doesn't make it again each time; without a pack writing
-        // depth, nothing is kept.
+        // The over-pack pass's converted depth outlives frames that draw nothing there, so a name
+        // or a mod drawing on some frames only doesn't make it again each time; without a pack
+        // writing depth, nothing is kept.
         if let Some(primitives) = &mut self.pack_primitives {
             let pack_depth = pack_post
                 && pack_writes_depth
@@ -12149,6 +12166,7 @@ impl Renderer {
         let hand_quads = (frame.hand.len() / 4) as u32;
         let additive_quads = (frame.additive.len() / 4) as u32 - self.entity_batch.moved_additive;
         let see_through_quads = (frame.see_through.len() / 4) as u32;
+        let see_through_after_pack = see_through_quads > 0 && pack_redraws_world;
         let shadow_only_quads = (frame.shadow_only.len() / 4) as u32;
         // Glowing entities' silhouettes posed on the GPU go last, past every
         // material (the outline pass draws them from there).
@@ -15126,7 +15144,7 @@ impl Renderer {
                 pass.set_bind_group(0, &self.group, &[]);
             }
             // LevelRenderer.executeSeeThrough, after the rest of the world.
-            if see_through_quads > 0 {
+            if see_through_quads > 0 && !see_through_after_pack {
                 pass.stage(self.own_timing.as_mut(), "see-through");
                 pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
                 self.draw_world_text(
@@ -15355,12 +15373,15 @@ impl Renderer {
                     backstop,
                 ));
             }
-            // Native mods' primitives over the pack's picture, depth tested against the pack's
-            // depth, before the hand (RenderLevelStageEvent.AfterLevel).
+            // See-through text, then native mods' primitives, over the pack's picture as after the
+            // world: the primitives depth tested against the pack's depth, before the hand
+            // (RenderLevelStageEvent.AfterLevel), the text behind a hand the pack drew.
             let pack_depth = (self.pack_post.as_ref())
                 .and_then(|p| p.1.as_ref())
                 .and_then(|p| p.depth_texture());
-            if primitives_after_pack && let Some(pack_depth) = pack_depth {
+            if (primitives_after_pack || see_through_after_pack)
+                && let Some(pack_depth) = pack_depth
+            {
                 let depth = (self.pack_primitives)
                     .get_or_insert_with(|| pack_primitives::PackPrimitives::new(&self.device))
                     .depth(
@@ -15370,7 +15391,7 @@ impl Renderer {
                         [target_texture.width(), target_texture.height()],
                     );
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mod primitives over the shader pack"),
+                    label: Some("See-through text and mod primitives over the shader pack"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                         view: &view_target,
                         depth_slice: None,
@@ -15390,9 +15411,28 @@ impl Renderer {
                     }),
                     ..Default::default()
                 });
+                if see_through_after_pack {
+                    let (width, height) = (
+                        target_texture.width() as f32,
+                        target_texture.height() as f32,
+                    );
+                    let depth = pack_primitives::SEE_THROUGH_DEPTH;
+                    pass.set_viewport(0.0, 0.0, width, height, depth, depth);
+                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+                    self.draw_world_text(
+                        &mut pass,
+                        core_text::Mode::SeeThrough,
+                        &self.see_through_over_pack_pipeline,
+                        world_quads + additive_quads + hand_quads,
+                        see_through_quads,
+                        posed,
+                    );
+                    pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
+                }
                 // A stage at a time: each stage's plain quads, then its pipeline quads.
                 let mut next = 0;
-                for stage in 0..world_primitives::STAGES {
+                for stage in (0..world_primitives::STAGES).filter(|_| primitives_after_pack) {
                     self.world_primitives
                         .draw_through(&mut pass, &mut next, stage);
                 }

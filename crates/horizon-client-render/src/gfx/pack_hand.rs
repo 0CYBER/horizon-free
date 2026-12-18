@@ -8,7 +8,7 @@ use super::Vertex;
 
 /// `MC_HAND_DEPTH`'s value (1.5): the hand's depth is scaled by it through its projection, so
 /// that it sits in front of the world in the shared depth buffer.
-const HAND_DEPTH: f32 = 0.125;
+pub(super) const HAND_DEPTH: f32 = 0.125;
 
 /// `HzHand`: the hand's projection and its inverse.
 const UNIFORM: u64 = 2 * 64;
