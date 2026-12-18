@@ -3423,7 +3423,7 @@ pub fn apply_components_and_validate(
     patch: &horizon_core::nbt::Compound,
     items: &crate::items::Items,
 ) {
-    let Ok(patch) = component_values::decode_live_patch(patch) else {
+    let Ok(patch) = component_values::decode_live_patch(patch, &items.component_registry) else {
         return;
     };
     let prototype = items.component_defaults.get(&*stack.item);
@@ -3772,6 +3772,98 @@ mod tests {
             apply_components_and_validate(&mut stack, &patch(&snbt), &items);
             assert_eq!(encode_components(&stack), None, "{invalid}");
         }
+    }
+
+    #[test]
+    fn set_components_rejects_unknown_ids_and_bad_shapes() {
+        let items = crate::items::Items::empty();
+        let before = patch(r#"{"minecraft:custom_data":{kept:1}}"#);
+        let mut stack = ItemStack::new("minecraft:compass", 1);
+        (stack.damage, stack.extra) = decode_components(Some(&Tag::Compound(before.clone())));
+        for invalid in [
+            r#"{"minecraft:map_color":255}"#,
+            r#"{"!minecraft:map_color":{}}"#,
+            r#"{"minecraft:pot_decorations":["minecraft:brick"]}"#,
+            r#"{"!minecraft:custom_name":5}"#,
+            r#"{"minecraft:use_remainder":5}"#,
+            r#"{"minecraft:container":[5]}"#,
+            r#"{"minecraft:container":[[1]]}"#,
+            r#"{"minecraft:container":[{slot:5,item:{id:"stick",count:0}}]}"#,
+        ] {
+            apply_components_and_validate(&mut stack, &patch(invalid), &items);
+            assert_eq!(
+                encode_components(&stack),
+                Some(Tag::Compound(before.clone())),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn set_components_live_path_accepts_native_mod_component_types() {
+        super::component_values::register_native_component_types(["nativetest:charge"]);
+        let items = crate::items::Items::empty();
+        let mut stack = ItemStack::new("minecraft:bundle", 1);
+        apply_components_and_validate(&mut stack, &patch(r#"{"nativetest:charge":1}"#), &items);
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(r#"{"nativetest:charge":1}"#)))
+        );
+    }
+
+    #[test]
+    fn set_components_rejects_oversized_container_and_charged_projectiles() {
+        let slots = |n: usize| {
+            (0..n)
+                .map(|i| format!(r#"{{slot:{},item:{{id:"minecraft:stone"}}}}"#, i % 256))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let reg = horizon_client_core::registries::Registries::default();
+        let container = |n: usize| patch(&format!(r#"{{"minecraft:container":[{}]}}"#, slots(n)));
+        assert!(component_values::validate_modifier_patch(&container(256), &reg).is_ok());
+        let error = component_values::validate_modifier_patch(&container(257), &reg).unwrap_err();
+        assert!(error.contains("List too big: 257 > 256"), "{error}");
+        let projectiles = |n: usize| {
+            patch(&format!(
+                r#"{{"minecraft:charged_projectiles":[{}]}}"#,
+                vec![r#"{id:"minecraft:arrow"}"#; n].join(",")
+            ))
+        };
+        assert!(component_values::validate_modifier_patch(&projectiles(1024), &reg).is_ok());
+        let error =
+            component_values::validate_modifier_patch(&projectiles(1025), &reg).unwrap_err();
+        assert!(error.contains("List too big: 1025 > 1024"), "{error}");
+    }
+
+    #[test]
+    fn set_components_accepts_registered_and_empty_array_components() {
+        let mut items = crate::items::Items::empty();
+        std::sync::Arc::make_mut(&mut items.component_registry)
+            .persistent_components
+            .push("sample:charge".into());
+        let before = patch(r#"{"minecraft:custom_data":{kept:1}}"#);
+        let mut stack = ItemStack::new("minecraft:bundle", 1);
+        (stack.damage, stack.extra) = decode_components(Some(&Tag::Compound(before.clone())));
+        // A type the runtime registry holds applies on the live path too.
+        apply_components_and_validate(&mut stack, &patch(r#"{"sample:charge":1}"#), &items);
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(
+                r#"{"minecraft:custom_data":{kept:1},"sample:charge":1}"#
+            )))
+        );
+        // An empty primitive array reads as an empty list, clearing the bundle.
+        apply_components_and_validate(
+            &mut stack,
+            &patch(r#"{"minecraft:bundle_contents":[{id:"compass"}]}"#),
+            &items,
+        );
+        assert_eq!(stack.data().unwrap().bundle_contents.len(), 1);
+        let mut clear = horizon_core::nbt::Compound::new();
+        clear.insert("minecraft:bundle_contents".into(), Tag::IntArray(vec![]));
+        apply_components_and_validate(&mut stack, &clear, &items);
+        assert!(stack.data().unwrap().bundle_contents.is_empty());
     }
 
     #[test]

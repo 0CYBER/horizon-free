@@ -506,7 +506,10 @@ pub(super) fn validate_recipe(value: &Value, items: &Items, bind: bool) -> Resul
             check_persistent(patch, items)?;
             let patch = json_patch(patch.as_object().expect("checked component patch"))
                 .ok_or("malformed result component payload")?;
-            horizon_items::item_data::component_values::validate_modifier_patch(&patch)?;
+            horizon_items::item_data::component_values::validate_modifier_patch(
+                &patch,
+                &items.component_registry,
+            )?;
         }
     }
     Ok(())

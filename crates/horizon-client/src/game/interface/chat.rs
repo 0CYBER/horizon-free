@@ -818,7 +818,8 @@ impl Game<'_> {
         // beside the tables. The entry carries the ids too: `ids()` reads
         // an entry's ids ahead of the `loot_tables` list.
         let tags = self.server_loot.get().map_or_else(Vec::new, |loot| {
-            horizon_world::loot::LootTags::tag_names(loot.as_ref(), "loot_table").unwrap_or_default()
+            horizon_world::loot::LootTags::tag_names(loot.as_ref(), "loot_table")
+                .unwrap_or_default()
         });
         let entry = self
             .ui
@@ -984,6 +985,9 @@ impl Game<'_> {
         }
         // Native component names were validated and frozen before resources loaded.
         // The same inventory supplies both wire IDs and command components.
+        horizon_client::item_data::component_values::register_native_component_types(
+            horizon_protocol::item::custom::entries().map(|(_, name)| name),
+        );
         for (_, name) in horizon_protocol::item::custom::entries() {
             if !reg.persistent_components.iter().any(|entry| entry == name) {
                 reg.persistent_components.push(name.to_owned());

@@ -6932,19 +6932,19 @@ mod tests {
             drops[0].data()
         );
 
-        let roll_container = |stick_count: u32| {
+        let roll_container = |stick_count: u32, apple_count: u32, count_delta: i32| {
             let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:shulker_box",
             "modifier":[
                 {"type":"minecraft:set_components","components":{"minecraft:container":[
                     {"slot":5,"item":{"id":"minecraft:stick","count":stick_count}},
-                    {"slot":2,"item":{"id":"minecraft:apple","count":1}}]}},
+                    {"slot":2,"item":{"id":"minecraft:apple","count":apple_count}}]}},
                 {"type":"minecraft:modify_contents","component":"minecraft:container",
-                 "modifier":{"type":"minecraft:set_count","count":200}}
+                 "modifier":{"type":"minecraft:set_count","count":count_delta,"add":true}}
             ]}]}]});
             let drops = ctx(&items, None, &props, "").evaluate(&table, &mut LegacyRandom::new(1));
             drops[0].data().expect("components").container.clone()
         };
-        let container = roll_container(2);
+        let container = roll_container(2, 1, 200);
         assert_eq!(container.len(), 2, "{container:?}");
         assert_eq!(container[0].0, 2);
         assert_eq!(&*container[0].1.item, "minecraft:apple");
@@ -6952,12 +6952,13 @@ mod tests {
         assert_eq!(container[1].0, 5);
         assert_eq!(&*container[1].1.item, "minecraft:stick");
         assert_eq!(container[1].1.count, 64);
-        // An empty stack at slot 5 becomes a hole: only slot 2 remains
-        // (trailing trim), at its original index.
-        let container = roll_container(0);
+        // Start with valid positive counts. The modifier empties slot 5,
+        // leaving only slot 2 at its original index.
+        let container = roll_container(2, 3, -2);
         assert_eq!(container.len(), 1, "{container:?}");
         assert_eq!(container[0].0, 2);
         assert_eq!(&*container[0].1.item, "minecraft:apple");
+        assert_eq!(container[0].1.count, 1);
     }
 
     /// `SetContainerLootTableFunction`, `SetFireworksFunction` and
