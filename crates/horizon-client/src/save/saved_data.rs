@@ -1,5 +1,6 @@
 //! `SavedDataStorage`'s files under `data/minecraft/`, moved out of `save.rs` unchanged.
 use super::{DATA_VERSION, Tag, read_saved_dat, write_dat};
+use horizon_core::nbt::JavaString;
 use std::path::{Component, Path, PathBuf};
 
 /// `SavedDataStorage.getDataFile`: the id's path under the data folder, with
@@ -8,7 +9,9 @@ use std::path::{Component, Path, PathBuf};
 /// A name that climbs above `data/minecraft/` is refused like vanilla's
 /// `IllegalArgumentException`.
 pub(super) fn saved_data_path(world: &Path, name: &str) -> PathBuf {
-    let root = world.join("data").join("minecraft");
+    let mut root = world.to_path_buf();
+    root.push("data");
+    root.push("minecraft");
     let mut path = root.clone();
     for component in Path::new(name).components() {
         match component {
@@ -26,15 +29,23 @@ pub(super) fn saved_data_path(world: &Path, name: &str) -> PathBuf {
             ),
         }
     }
-    path.with_extension("dat")
+    path.set_extension("dat");
+    path
 }
 /// `SavedDataStorage.readSavedData`: the file's `data` tag, or `None` when
 /// there is no usable file (vanilla logs the parse failure; a missing file
 /// is quiet there too).
 pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
     let path = saved_data_path(world, name);
-    let root = read_saved_dat(&path)?;
-    root.get("data").cloned().or_else(|| {
+    let mut root = read_saved_dat(&path)?;
+    // Move `data` out of the just-parsed root instead of cloning it: the root
+    // is a temporary only this call reads, and its `data` subtree (tickets,
+    // maps-sized saved data) can be the whole file.
+    let data = match &mut root {
+        Tag::Compound(map) => map.remove(&JavaString::from("data")),
+        _ => None,
+    };
+    data.or_else(|| {
         // `readSavedData` logs a file it cannot use; a missing one is quiet.
         log::warn!("Horizon: saved data {name} has no data tag");
         None
