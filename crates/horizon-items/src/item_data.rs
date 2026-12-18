@@ -1704,10 +1704,86 @@ pub fn parse_stack_in(
     let (tag, _) = horizon_core::nbt::parse_snbt(snbt)?;
     Ok(crate::item_nbt::item_from_nbt_in(&tag, prototypes))
 }
+/// Keep the tag type produced by a vanilla scalar float codec.
+fn canonical_float_tag(tag: &mut Tag) {
+    if !matches!(tag, Tag::Float(_))
+        && let Some(number) = horizon_world::datafix::dynamic::as_number(tag)
+    {
+        *tag = Tag::Float(number.float_value().to_bits());
+    }
+}
+
+/// Canonicalize only the numeric fields owned by these persistent codecs.
+/// Other fields, including custom data, stay as supplied.
+fn canonical_nested_number_tags(id: &str, value: &mut Tag) {
+    fn float_field(value: &mut Tag, key: &str) {
+        if let Some(tag) = value.get_mut(key) {
+            canonical_float_tag(tag);
+        }
+    }
+
+    match id {
+        "minecraft:food" => float_field(value, "saturation"),
+        "minecraft:use_cooldown" => float_field(value, "seconds"),
+        "minecraft:tool" => {
+            float_field(value, "default_mining_speed");
+            if let Some(Tag::List(rules)) = value.get_mut("rules") {
+                for rule in rules {
+                    float_field(rule, "speed");
+                }
+            }
+        }
+        "minecraft:attribute_modifiers" => {
+            if let Some(modifiers) = attribute_modifier_entries(value) {
+                for modifier in modifiers {
+                    if let Some(tag) = modifier.get_mut("amount")
+                        && !matches!(tag, Tag::Double(_))
+                        && let Some(number) = horizon_world::datafix::dynamic::as_number(tag)
+                    {
+                        *tag = Tag::Double(number.double_value().to_bits());
+                    }
+                }
+            }
+        }
+        "minecraft:potion_contents" => {
+            if let Some(Tag::List(effects)) = value.get_mut("custom_effects") {
+                for effect in effects {
+                    canonical_effect_amplifier(effect);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn attribute_modifier_entries(value: &mut Tag) -> Option<&mut [Tag]> {
+    let list = match value {
+        Tag::Compound(_) => value.get_mut("modifiers")?,
+        Tag::List(_) => value,
+        _ => return None,
+    };
+    match list {
+        Tag::List(entries) => Some(entries),
+        _ => None,
+    }
+}
+
+/// The effect codec interprets the signed byte as an unsigned level (0..=255).
+/// Leave malformed or out-of-range values alone rather than inventing a level.
+fn canonical_effect_amplifier(effect: &mut Tag) {
+    if let Some(tag) = effect.get_mut("amplifier")
+        && !matches!(tag, Tag::Byte(_))
+        && let Some(level) = int(tag).and_then(|n| u8::try_from(n).ok())
+    {
+        *tag = Tag::Byte(level as i8);
+    }
+}
+
 /// `MapDecorations.Entry.CODEC`: a bare type ID uses the default resource namespace.
 /// Keep preserved entry keys and numeric tags intact; this is not registry validation.
 fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
     let mut value = tag.clone();
+    canonical_nested_number_tags(id, &mut value);
     if id == "minecraft:map_decorations"
         && let Tag::Compound(entries) = &mut value
     {
@@ -1726,6 +1802,9 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
     // Codec defaults are elided on encode: an empty `death_effects` list
     // and an attribute modifier's default `slot:"any"`.
     match id {
+        "minecraft:minimum_attack_charge" | "minecraft:potion_duration_scale" => {
+            canonical_float_tag(&mut value);
+        }
         "minecraft:death_protection" => {
             if let Tag::Compound(fields) = &mut value
                 && matches!(fields.get(&JavaString::from("death_effects")), Some(Tag::List(effects)) if effects.is_empty())
@@ -1735,12 +1814,7 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
         }
         "minecraft:attribute_modifiers" => {
             // Both the compound form and the retained bare-list form elide it.
-            let modifiers = match &mut value {
-                Tag::Compound(fields) => fields.get_mut(&JavaString::from("modifiers")),
-                list @ Tag::List(_) => Some(list),
-                _ => None,
-            };
-            if let Some(Tag::List(modifiers)) = modifiers {
+            if let Some(modifiers) = attribute_modifier_entries(&mut value) {
                 for modifier in modifiers.iter_mut() {
                     if let Some(Tag::String(slot)) = modifier.get("slot")
                         && slot.to_string_lossy() == "any"
@@ -1800,6 +1874,7 @@ fn encode_stack_components(stack: &ItemStack, include_damage: bool, disk: bool) 
 /// The icon follows show_particles when omitted. Its default is true.
 fn canonical_effect_icons(effects: &mut [Tag]) {
     for effect in effects {
+        canonical_effect_amplifier(effect);
         let shown = effect.get("show_particles").and_then(int).unwrap_or(1) != 0;
         if let Tag::Compound(fields) = effect {
             fields
@@ -1932,6 +2007,9 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
     for (key, value) in &mut data.other {
         match key.as_str() {
             "minecraft:map_decorations" => *value = canonical_other_component(key, value),
+            "minecraft:minimum_attack_charge" | "minecraft:potion_duration_scale" => {
+                canonical_float_tag(value);
+            }
             // The save elides these codec defaults; comparison must see the
             // same forms or a reloaded stack would not match the saved one.
             "minecraft:death_protection" | "minecraft:attribute_modifiers" => {
@@ -1939,6 +2017,9 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
                 crate::item_nbt::canonicalize_component_for_comparison(key, value);
             }
             "minecraft:lodestone_tracker" => canonical_lodestone_tracker(value),
+            "minecraft:food" | "minecraft:use_cooldown" | "minecraft:tool" => {
+                canonical_nested_number_tags(key, value);
+            }
             _ => crate::item_nbt::canonicalize_component_for_comparison(key, value),
         }
     }
@@ -2800,6 +2881,23 @@ pub fn same_component_value(key: &str, a: &Tag, b: &Tag) -> bool {
         }
         "minecraft:minimum_attack_charge" => {
             matches!((float(a), float(b)), (Some(a), Some(b)) if a == b)
+        }
+        "minecraft:potion_duration_scale" => {
+            a == b
+                || matches!((float(a), float(b)), (Some(a), Some(b)) if a.to_bits() == b.to_bits())
+        }
+        "minecraft:food"
+        | "minecraft:use_cooldown"
+        | "minecraft:tool"
+        | "minecraft:attribute_modifiers"
+        | "minecraft:potion_contents" => {
+            if a == b {
+                return true;
+            }
+            let (mut a, mut b) = (a.clone(), b.clone());
+            canonical_nested_number_tags(key, &mut a);
+            canonical_nested_number_tags(key, &mut b);
+            a == b
         }
         "minecraft:break_sound" => a == b || component_values::identifier_equal(Some(a), Some(b)),
         "minecraft:use_effects" => matches!(
@@ -3825,18 +3923,18 @@ mod tests {
             (",show_particles:0b,show_icon:0b", 0),
             (",show_particles:0b,show_icon:1b,ambient:1b", 1),
         ] {
-            let contents = |suffix: &str| {
+            let contents = |amplifier: &str, suffix: &str| {
                 format!(
-                    r#"{{potion:"minecraft:water",custom_color:123456,custom_effects:[{{id:"minecraft:speed",duration:100,amplifier:2{suffix}}}]}}"#
+                    r#"{{potion:"minecraft:water",custom_color:123456,custom_effects:[{{id:"minecraft:speed",duration:100,amplifier:{amplifier}{suffix}}}]}}"#
                 )
             };
             let input = parse(&format!(
                 r#"{{"minecraft:potion_contents":{},"minecraft:custom_data":{{keep:7}}}}"#,
-                contents(flags)
+                contents("2", flags)
             ));
             let expected = parse(&format!(
                 r#"{{"minecraft:potion_contents":{},"minecraft:custom_data":{{keep:7}}}}"#,
-                contents(&format!("{flags},show_icon:{icon}b"))
+                contents("2b", &format!("{flags},show_icon:{icon}b"))
             ));
             let (damage, extra) = decode_components(Some(&input));
             let decoded = ItemStack {
@@ -4953,6 +5051,127 @@ mod tests {
 #[cfg(test)]
 mod carried_component_tests {
     use super::*;
+
+    #[test]
+    fn saved_nested_numbers_use_their_component_codec_types() {
+        let stack = parse_stack(r#"
+            {id:"minecraft:stick",count:1,components:{
+                "minecraft:food":{nutrition:3,saturation:0.25d},
+                "minecraft:use_cooldown":{seconds:2,cooldown_group:"example:group"},
+                "minecraft:tool":{default_mining_speed:2,rules:[{blocks:"minecraft:stone",speed:4d}]},
+                "minecraft:attribute_modifiers":[{type:"minecraft:attack_damage",id:"example:bonus",amount:3,operation:"add_value",slot:"any"}],
+                "minecraft:potion_contents":{custom_effects:[{id:"minecraft:speed",duration:20,amplifier:200}]}
+            }}
+        "#).unwrap().unwrap();
+        let saved = encode_components(&stack).unwrap();
+        let get = |id| saved.get(id).unwrap();
+        assert_eq!(
+            get("minecraft:food").get("saturation"),
+            Some(&Tag::Float(0.25_f32.to_bits()))
+        );
+        assert_eq!(get("minecraft:food").get("nutrition"), Some(&Tag::Int(3)));
+        assert_eq!(
+            get("minecraft:use_cooldown").get("seconds"),
+            Some(&Tag::Float(2.0_f32.to_bits()))
+        );
+        let tool = get("minecraft:tool");
+        assert_eq!(
+            tool.get("default_mining_speed"),
+            Some(&Tag::Float(2.0_f32.to_bits()))
+        );
+        let Some(Tag::List(rules)) = tool.get("rules") else {
+            panic!("tool rules")
+        };
+        assert_eq!(rules[0].get("speed"), Some(&Tag::Float(4.0_f32.to_bits())));
+        let Tag::List(modifiers) = get("minecraft:attribute_modifiers") else {
+            panic!("attribute modifiers")
+        };
+        assert_eq!(
+            modifiers[0].get("amount"),
+            Some(&Tag::Double(3.0_f64.to_bits()))
+        );
+        assert_eq!(modifiers[0].get("slot"), None);
+        let Some(Tag::List(effects)) = get("minecraft:potion_contents").get("custom_effects")
+        else {
+            panic!("custom effects")
+        };
+        assert_eq!(effects[0].get("amplifier"), Some(&Tag::Byte(-56)));
+        let nbt = crate::item_nbt::item_to_nbt(&stack);
+        let reloaded = crate::item_nbt::item_from_nbt(&nbt).unwrap();
+        assert_eq!(
+            reloaded.custom_potion_effects(),
+            [("minecraft:speed".into(), 20, 200)]
+        );
+    }
+
+    #[test]
+    fn nested_food_with_equivalent_numeric_tag_is_not_saved_over_prototype() {
+        let Tag::Compound(prototype) = Tag::compound([(
+            "minecraft:food",
+            Tag::compound([
+                ("nutrition", Tag::Int(3)),
+                ("saturation", Tag::Float(0.25_f32.to_bits())),
+            ]),
+        )]) else {
+            unreachable!()
+        };
+        let prototypes =
+            std::collections::HashMap::from([("minecraft:apple".to_owned(), prototype)]);
+        let stack = parse_stack_in(
+            r#"{id:"minecraft:apple",count:1,components:{"minecraft:food":{nutrition:3,saturation:0.25d}}}"#,
+            &prototypes,
+        ).unwrap().unwrap();
+        assert_eq!(encode_components(&stack), None);
+    }
+
+    #[test]
+    fn saved_scalar_float_components_use_float_tags() {
+        let stack = parse_stack(r#"{id:"minecraft:nether_gold_ore",count:1,components:{"minecraft:potion_duration_scale":0.25d,"minecraft:minimum_attack_charge":1,"example:raw":2d}}"#)
+            .unwrap()
+            .unwrap();
+        let saved = encode_components(&stack).unwrap();
+        assert_eq!(
+            saved.get("minecraft:potion_duration_scale"),
+            Some(&Tag::Float(0.25_f32.to_bits()))
+        );
+        assert_eq!(
+            saved.get("minecraft:minimum_attack_charge"),
+            Some(&Tag::Float(1.0_f32.to_bits()))
+        );
+        assert_eq!(
+            saved.get("example:raw"),
+            Some(&Tag::Double(2.0_f64.to_bits()))
+        );
+    }
+
+    #[test]
+    fn potion_duration_scale_equal_to_prototype_is_not_saved() {
+        let id = "minecraft:honey_bottle";
+        let component = "minecraft:potion_duration_scale";
+        let Tag::Compound(prototype) = Tag::compound([(component, Tag::Float(1.0_f32.to_bits()))])
+        else {
+            unreachable!();
+        };
+        let prototypes = std::collections::HashMap::from([(id.to_owned(), prototype)]);
+        let equal = parse_stack_in(
+            r#"{id:"minecraft:honey_bottle",count:1,components:{"minecraft:potion_duration_scale":1d}}"#,
+            &prototypes,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(encode_components(&equal), None);
+
+        let distinct = parse_stack_in(
+            r#"{id:"minecraft:honey_bottle",count:1,components:{"minecraft:potion_duration_scale":0.5d}}"#,
+            &prototypes,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            encode_components(&distinct).unwrap().get(component),
+            Some(&Tag::Float(0.5_f32.to_bits()))
+        );
+    }
 
     #[test]
     fn invalid_payload_replacements_leave_existing_component_unchanged() {
