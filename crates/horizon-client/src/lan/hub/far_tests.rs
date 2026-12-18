@@ -332,3 +332,15 @@ fn rapid_moves_across_large_views_deliver_each_ready_chunk_once() {
     }
     assert_eq!(hub.guests[0].sent_chunks.len(), 9);
 }
+
+#[test]
+fn a_region_hub_sends_its_players_as_far_as_the_servers_max_view_distance() {
+    let (mut server, _rx) = far_hub(|_, _| None);
+    let mut region = server.region_shell();
+    region.copy_region_settings(&server);
+    region.guests.extend(server.lend_guest(1));
+    assert_eq!(region.far.as_ref().map(|far| far.max), Some(24));
+    assert_eq!(region.chunk_radius(), 24);
+    let guest = &region.guests[0];
+    assert_eq!(region.reach(guest), 24);
+}
