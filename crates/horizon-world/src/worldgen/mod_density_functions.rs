@@ -146,6 +146,22 @@ impl DensitySampler for ModDensitySampler {
             });
             return Ok(values[column.fill_slot(index)]);
         }
+        if let Some(grid) = context.sample_grid()
+            && let Some(slot) = grid.slot(position)
+        {
+            let key = std::ptr::from_ref(self) as *const () as usize;
+            let (origin, step, count) = grid.fill();
+            let values = context.cached_sample_grid(key, grid, || {
+                let mut values = vec![f32::NAN; grid.total()];
+                self.function
+                    .fill(origin, step, count, self.seed, &mut values);
+                if let Some(bad) = values.iter().position(|&value| !self.admits(value)) {
+                    self.reject_slot(bad, values[bad]);
+                }
+                values
+            });
+            return Ok(values[slot]);
+        }
         let value = self.function.sample(position, self.seed);
         if !self.admits(value) {
             self.reject_point(position, value);
@@ -179,6 +195,9 @@ impl DensitySampler for ModDensitySampler {
     /// Each value depends on its own position (and the fixed seed) only, so a lattice sampled
     /// once can be reused, as vanilla's noises are.
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(Vec::new())
+    }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(Vec::new())
     }
 }

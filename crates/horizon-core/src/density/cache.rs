@@ -99,6 +99,12 @@ impl DensitySampler for CachingDensitySampler {
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(vec![&self.input])
     }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(vec![&self.input])
+    }
+    fn caches_scalar_volume_mismatch(&self) -> bool {
+        !scalar_matches_volume(&self.input)
+    }
     fn sample_value(
         &self,
         context: &mut SamplerContext,

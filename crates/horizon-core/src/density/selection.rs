@@ -206,6 +206,20 @@ impl RangeChoiceSampler {
     }
 }
 impl DensitySampler for RangeChoiceSampler {
+    fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(vec![
+            &self.input,
+            &self.when_in_range,
+            &self.when_out_of_range,
+        ])
+    }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(vec![
+            &self.input,
+            &self.when_in_range,
+            &self.when_out_of_range,
+        ])
+    }
     fn cell_range(
         &self,
         context: &SamplerContext,
@@ -370,6 +384,19 @@ fn interpolate(alpha: f32, first: f32, second: f32) -> f32 {
     }
 }
 impl DensitySampler for LerpSampler {
+    fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        let mut inputs = vec![&self.alpha];
+        if let DensityValue::Sampler(first) = &self.first {
+            inputs.push(first);
+        }
+        if let DensityValue::Sampler(second) = &self.second {
+            inputs.push(second);
+        }
+        Some(inputs)
+    }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        self.pointwise_inputs()
+    }
     fn cell_range(
         &self,
         context: &SamplerContext,
@@ -504,6 +531,16 @@ impl IntervalSelectSampler {
     }
 }
 impl DensitySampler for IntervalSelectSampler {
+    fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(
+            std::iter::once(&self.input)
+                .chain(self.branches.iter())
+                .collect(),
+        )
+    }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        self.pointwise_inputs()
+    }
     fn sample_value(
         &self,
         context: &mut SamplerContext,

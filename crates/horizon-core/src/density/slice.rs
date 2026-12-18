@@ -9,7 +9,7 @@ pub enum SliceAxes {
     Xz { x: i32, z: i32 },
 }
 impl SliceAxes {
-    fn coordinates(self) -> [Option<i32>; 3] {
+    pub(super) fn coordinates(self) -> [Option<i32>; 3] {
         match self {
             Self::X(x) => [Some(x), None, None],
             Self::Y(y) => [None, Some(y), None],
@@ -32,6 +32,17 @@ impl DensitySampler for SliceSampler {
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(vec![&self.input])
     }
+    fn sparse_batch_inputs<'a>(
+        &'a self,
+        _context: &'a SamplerContext,
+        single_y: bool,
+    ) -> Option<(bool, Vec<&'a Arc<dyn DensitySampler>>)> {
+        let child_single_y = single_y || matches!(self.axes, SliceAxes::Y(_));
+        Some((child_single_y, vec![&self.input]))
+    }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(vec![&self.input])
+    }
     fn sample_value(
         &self,
         context: &mut SamplerContext,
@@ -42,7 +53,13 @@ impl DensitySampler for SliceSampler {
                 position[axis] = coordinate;
             }
         }
-        self.input.sample_value(context, position)
+        if context.sample_grid().is_some() {
+            context.with_sliced_grid(self.axes, |context| {
+                self.input.sample_value(context, position)
+            })
+        } else {
+            self.input.sample_value(context, position)
+        }
     }
 
     fn sample_volume(

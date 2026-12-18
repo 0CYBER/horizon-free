@@ -704,14 +704,24 @@ mod tests {
 
         static CROSS_SAMPLES: AtomicUsize = AtomicUsize::new(0);
         static CROSS_FILLS: AtomicUsize = AtomicUsize::new(0);
+        static BATCH_CROSS_SAMPLES: AtomicUsize = AtomicUsize::new(0);
+        static BATCH_CROSS_FILLS: AtomicUsize = AtomicUsize::new(0);
+        static BATCH_2D_SAMPLES: AtomicUsize = AtomicUsize::new(0);
+        static BATCH_2D_FILLS: AtomicUsize = AtomicUsize::new(0);
         /// `70.5 - y`, crossing zero at y = 70.5, counting how it is asked.
-        struct Crossing;
+        struct Crossing {
+            samples: &'static AtomicUsize,
+            fills: &'static AtomicUsize,
+        }
         impl ModDensityFunctionType for Crossing {
             fn owner(&self) -> &str {
                 "test"
             }
             fn decode(&self, _: &str) -> Result<Arc<dyn ModDensityFunction>, String> {
-                Ok(Arc::new(Crossing))
+                Ok(Arc::new(Crossing {
+                    samples: self.samples,
+                    fills: self.fills,
+                }))
             }
         }
         impl ModDensityFunction for Crossing {
@@ -722,7 +732,7 @@ mod tests {
                 true
             }
             fn sample(&self, [_, y, _]: [i32; 3], _: i64) -> f32 {
-                CROSS_SAMPLES.fetch_add(1, Ordering::Relaxed);
+                self.samples.fetch_add(1, Ordering::Relaxed);
                 70.5 - y as f32
             }
             fn fill(
@@ -733,7 +743,7 @@ mod tests {
                 _: i64,
                 out: &mut [f32],
             ) {
-                CROSS_FILLS.fetch_add(1, Ordering::Relaxed);
+                self.fills.fetch_add(1, Ordering::Relaxed);
                 assert_eq!(out.len(), count.iter().product::<usize>());
                 let mut index = 0;
                 for z in 0..count[2] as i32 {
@@ -750,9 +760,66 @@ mod tests {
             }
         }
 
+        struct Crossing2d;
+        impl ModDensityFunctionType for Crossing2d {
+            fn owner(&self) -> &str {
+                "test"
+            }
+            fn decode(&self, _: &str) -> Result<Arc<dyn ModDensityFunction>, String> {
+                Ok(Arc::new(Crossing2d))
+            }
+        }
+        impl ModDensityFunction for Crossing2d {
+            fn range(&self) -> [f32; 2] {
+                [-1000.0, 1000.0]
+            }
+            fn varies_with_y(&self) -> bool {
+                false
+            }
+            fn sample(&self, [x, _, _]: [i32; 3], _: i64) -> f32 {
+                BATCH_2D_SAMPLES.fetch_add(1, Ordering::Relaxed);
+                x as f32 - 10.0
+            }
+            fn fill(
+                &self,
+                origin: [i32; 3],
+                step: [i32; 3],
+                count: [usize; 3],
+                _: i64,
+                out: &mut [f32],
+            ) {
+                BATCH_2D_FILLS.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(out.len(), count.iter().product::<usize>());
+                let mut index = 0;
+                for _z in 0..count[2] as i32 {
+                    for x in 0..count[0] as i32 {
+                        let px = origin[0] + x * step[0];
+                        for _y in 0..count[1] as i32 {
+                            out[index] = px as f32 - 10.0;
+                            index += 1;
+                        }
+                    }
+                }
+            }
+        }
+
         fn types() -> &'static ModDensityFunctionTypes {
             Box::leak(Box::new(ModDensityFunctionTypes::from([
-                ("test:crossing".to_owned(), Arc::new(Crossing) as _),
+                (
+                    "test:crossing".to_owned(),
+                    Arc::new(Crossing {
+                        samples: &CROSS_SAMPLES,
+                        fills: &CROSS_FILLS,
+                    }) as _,
+                ),
+                (
+                    "test:batch_crossing".to_owned(),
+                    Arc::new(Crossing {
+                        samples: &BATCH_CROSS_SAMPLES,
+                        fills: &BATCH_CROSS_FILLS,
+                    }) as _,
+                ),
+                ("test:crossing_2d".to_owned(), Arc::new(Crossing2d) as _),
                 ("test:skips".to_owned(), Arc::new(Misbehaves(None)) as _),
                 (
                     "test:steady".to_owned(),
@@ -857,6 +924,156 @@ mod tests {
             );
             assert_eq!(CROSS_SAMPLES.load(Ordering::Relaxed), 1);
             assert_eq!(CROSS_FILLS.load(Ordering::Relaxed), 0);
+        }
+
+        #[test]
+        fn mod_density_batches_through_sparse_interpolated_and_find_top_surface() {
+            let densities = BTreeMap::from([
+                (
+                    "minecraft:leaf".into(),
+                    r#"{"type":"minecraft:cache","input":{"type":"test:batch_crossing"}}"#.into(),
+                ),
+                (
+                    "minecraft:interp_lerp".into(),
+                    r#"{
+                        "type": "minecraft:interpolated",
+                        "cell_size_xz": 4,
+                        "cell_size_y": 8,
+                        "input": {
+                            "type": "minecraft:blend_density",
+                            "input": {
+                                "type": "minecraft:lerp",
+                                "alpha": {"type": "minecraft:gradient", "axis": "y", "from_coordinate": -16, "to_coordinate": 48, "from_value": 0, "to_value": 1},
+                                "first": "minecraft:leaf",
+                                "second": {"type": "minecraft:add", "left": "minecraft:leaf", "right": 1.5}
+                            }
+                        }
+                    }"#.into(),
+                ),
+                (
+                    "minecraft:interp_mul".into(),
+                    r#"{
+                        "type": "minecraft:interpolated",
+                        "cell_size_xz": 4,
+                        "cell_size_y": 8,
+                        "input": {
+                            "type": "minecraft:mul",
+                            "left": {"type": "test:batch_crossing"},
+                            "right": {"type": "minecraft:add", "left": {"type": "test:batch_crossing"}, "right": -0.5}
+                        }
+                    }"#.into(),
+                ),
+                (
+                    "minecraft:surface_2d".into(),
+                    r#"{"type":"minecraft:find_top_surface","density":{"type":"test:crossing_2d"},"upper_bound":100,"lower_bound":-64,"cell_height":8}"#.into(),
+                ),
+                (
+                    "minecraft:surface_interp".into(),
+                    r#"{"type":"minecraft:find_top_surface","density":{"type":"minecraft:interpolated","cell_size_xz":4,"cell_size_y":8,"input":{"type":"test:batch_crossing"}},"upper_bound":100,"lower_bound":-64,"cell_height":4}"#.into(),
+                ),
+                (
+                    "minecraft:chunk_surface".into(),
+                    r#"{"type":"minecraft:interpolated","cell_size_xz":16,"cell_size_y":1,"input":{"type":"minecraft:find_top_surface","density":{"type":"test:batch_crossing"},"upper_bound":100,"lower_bound":-64,"cell_height":8}}"#.into(),
+                ),
+            ]);
+            let registry =
+                DensityRegistry::from_json_with_types(&BTreeMap::new(), &densities, types())
+                    .unwrap();
+            let interp_lerp = registry.value("minecraft:interp_lerp").unwrap();
+            let interp_mul = registry.value("minecraft:interp_mul").unwrap();
+            let surface_2d = registry.value("minecraft:surface_2d").unwrap();
+            let surface_interp = registry.value("minecraft:surface_interp").unwrap();
+            let chunk_surface = registry.value("minecraft:chunk_surface").unwrap();
+            let mut compiler = DensityCompiler::new_seeded(registry.into_graph(), 0, false);
+
+            // 1. Sparse `interpolated` wrapping non-pointwise `blend_density(lerp(...))` and `mul(...)`:
+            for (root, max_fills) in [(interp_lerp, 1), (interp_mul, 4)] {
+                let sampler = compiler.get_sampler(root).unwrap();
+                for volume in [
+                    horizon_core::noise::DensityVolume::new([1, 17, 1], [-3, -16, 5], [1, 8, 1])
+                        .unwrap(),
+                    horizon_core::noise::DensityVolume::new([4, 17, 4], [-4, -8, -4], [2, 3, 2])
+                        .unwrap(),
+                ] {
+                    let mut expected = vec![0u32; volume.size()];
+                    let mut scalar_ctx = SamplerContext::sparse();
+                    let [sx, sy, sz] = volume.sizes();
+                    let mut idx = 0;
+                    for z in 0..sz {
+                        let bz = volume.minimum()[2] + z as i32 * volume.steps()[2];
+                        for x in 0..sx {
+                            let bx = volume.minimum()[0] + x as i32 * volume.steps()[0];
+                            for y in 0..sy {
+                                let by = volume.minimum()[1] + y as i32 * volume.steps()[1];
+                                expected[idx] = sampler
+                                    .sample_value(&mut scalar_ctx, [bx, by, bz])
+                                    .unwrap()
+                                    .to_bits();
+                                idx += 1;
+                            }
+                        }
+                    }
+                    BATCH_CROSS_SAMPLES.store(0, Ordering::Relaxed);
+                    BATCH_CROSS_FILLS.store(0, Ordering::Relaxed);
+                    let mut actual = vec![0.0; volume.size()];
+                    sampler
+                        .sample_volume(&mut SamplerContext::sparse(), &mut actual, volume)
+                        .unwrap();
+                    assert_eq!(
+                        actual.into_iter().map(f32::to_bits).collect::<Vec<_>>(),
+                        expected
+                    );
+                    assert_eq!(BATCH_CROSS_SAMPLES.load(Ordering::Relaxed), 0);
+                    assert!(
+                        BATCH_CROSS_FILLS.load(Ordering::Relaxed) <= max_fills,
+                        "fills={}",
+                        BATCH_CROSS_FILLS.load(Ordering::Relaxed)
+                    );
+                }
+            }
+
+            // 2. `find_top_surface` over `interpolated(mod)` fills once per probed column.
+            let surf_interp = compiler.get_sampler(surface_interp).unwrap();
+            BATCH_CROSS_SAMPLES.store(0, Ordering::Relaxed);
+            BATCH_CROSS_FILLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                surf_interp.sample_value(&mut SamplerContext::default(), [3, 0, -5]),
+                Ok(68.0)
+            );
+            assert_eq!(BATCH_CROSS_SAMPLES.load(Ordering::Relaxed), 0);
+            assert_eq!(BATCH_CROSS_FILLS.load(Ordering::Relaxed), 1);
+
+            // 3. `find_top_surface` volume (`chunk_surface_level` pattern) batches across columns.
+            let chunk_surf = compiler.get_sampler(chunk_surface).unwrap();
+            for (min_xz, expected_fills) in [(1, 1), (0, 2)] {
+                let vol = horizon_core::noise::DensityVolume::new(
+                    [4, 1, 4],
+                    [min_xz, 0, min_xz],
+                    [4, 1, 4],
+                )
+                .unwrap();
+                BATCH_CROSS_SAMPLES.store(0, Ordering::Relaxed);
+                BATCH_CROSS_FILLS.store(0, Ordering::Relaxed);
+                let mut out = vec![0.0; vol.size()];
+                chunk_surf
+                    .sample_volume(&mut SamplerContext::sparse(), &mut out, vol)
+                    .unwrap();
+                assert!(out.iter().all(|&v| v == 64.0), "{out:?}");
+                assert_eq!(BATCH_CROSS_SAMPLES.load(Ordering::Relaxed), 0);
+                assert_eq!(BATCH_CROSS_FILLS.load(Ordering::Relaxed), expected_fills);
+            }
+
+            // 4. `find_top_surface` over a `varies_with_y == false` (`SliceSampler(Y(0))`) mod node
+            // never calls `sample` per height (uses `SampleGrid`).
+            let surf_2d = compiler.get_sampler(surface_2d).unwrap();
+            BATCH_2D_SAMPLES.store(0, Ordering::Relaxed);
+            BATCH_2D_FILLS.store(0, Ordering::Relaxed);
+            assert_eq!(
+                surf_2d.sample_value(&mut SamplerContext::default(), [3, 0, -5]),
+                Ok(-64.0)
+            );
+            assert_eq!(BATCH_2D_SAMPLES.load(Ordering::Relaxed), 0);
+            assert_eq!(BATCH_2D_FILLS.load(Ordering::Relaxed), 1);
         }
 
         /// The message of the panic `f` raises.

@@ -34,6 +34,9 @@ struct ShiftBSampler {
     noise: Arc<dyn Noise>,
 }
 impl DensitySampler for ShiftBSampler {
+    fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(Vec::new())
+    }
     fn sample_value(
         &self,
         _: &mut SamplerContext,
@@ -212,6 +215,12 @@ pub struct DistanceToPointSampler {
     pub metric: DistanceMetric,
 }
 impl DensitySampler for DistanceToPointSampler {
+    fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(Vec::new())
+    }
+    fn scalar_matches_volume_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
+        Some(Vec::new())
+    }
     fn sample_value(&self, _: &mut SamplerContext, position: [i32; 3]) -> Result<f32, SampleError> {
         let delta: [f32; 3] =
             std::array::from_fn(|i| self.point[i].wrapping_sub(position[i]) as f32);
