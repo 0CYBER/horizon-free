@@ -948,6 +948,35 @@ fn companion_projects_in(index: &Index, id: &str) -> Vec<Project> {
         .collect()
 }
 
+/// The number of companion packages grouped under the primary project `id`,
+/// by the index already read (never the network), without building `Project`
+/// values for each companion.
+pub fn companion_count(id: &str) -> usize {
+    known_index()
+        .map(|i| {
+            i.companions_of(id)
+                .iter()
+                .filter(|p| kind_of(&p.kind).is_some())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+/// How many companion packages of `id` are present in `installed`, by the
+/// index already read, without building `Project` values for each companion.
+pub fn installed_companion_count(id: &str, installed: &[installed::Entry]) -> usize {
+    known_index()
+        .map(|i| {
+            i.companions_of(id)
+                .iter()
+                .filter(|p| {
+                    kind_of(&p.kind).is_some() && installed.iter().any(|x| x.project == p.id)
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// The titles of the companion packages grouped under `id` (see
 /// [`companion_projects`]).
 pub fn companion_titles(id: &str) -> Vec<String> {
@@ -971,7 +1000,10 @@ pub fn companion_primary(id: &str) -> Option<Project> {
 /// The title of the primary project `id` is a companion of, when it is one:
 /// what a row for the package says beside its own name.
 pub fn primary_title(id: &str) -> Option<String> {
-    companion_primary(id).map(|p| p.title)
+    let index = known_index()?;
+    let p = index.project(id)?;
+    let primary = index.primary_project(p);
+    (primary.id != p.id && kind_of(&primary.kind).is_some()).then(|| primary.name.clone())
 }
 
 /// The registry as a browser source.

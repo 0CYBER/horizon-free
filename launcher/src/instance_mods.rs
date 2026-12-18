@@ -95,6 +95,10 @@ pub(super) struct ProjectIcons {
 }
 
 impl ProjectIcons {
+    pub(super) fn url(&self, project: &str) -> Option<&str> {
+        self.urls.get(project).map(String::as_str)
+    }
+
     /// The ids worth asking for now: not cached, not already asked (or in
     /// flight), and past any failed ask's retry deadline.
     fn todo(&mut self, ids: Vec<String>, now: Instant) -> Vec<String> {
@@ -864,12 +868,31 @@ impl Launcher {
                 self.instance_mods.cull.clone(),
                 self.content_scroll.handle.clone(),
             );
+            let native_snapshot = rows
+                .iter()
+                .any(|r| matches!(r.kind, Some((ModKind::Native, _))) && r.has_switch())
+                .then(|| self.native_row_snapshot(cx));
+            let mods_list = rows
+                .iter()
+                .any(|r| !r.missing && r.native.is_some())
+                .then(|| java::mods_list(&self.mods.home()));
             cull.column(
                 &scroll,
                 rows.len(),
                 0.,
                 |_| false,
-                |i| rule(self.mod_row(rows[i].clone(), busy, cx).into_any_element()),
+                |i| {
+                    rule(
+                        self.mod_row(
+                            rows[i].clone(),
+                            native_snapshot.as_ref(),
+                            mods_list.as_deref(),
+                            busy,
+                            cx,
+                        )
+                        .into_any_element(),
+                    )
+                },
             )
         };
         let native = self.mods.java.is_none()
@@ -908,7 +931,14 @@ impl Launcher {
         )
     }
 
-    fn mod_row(&mut self, row: ModRow, busy: bool, cx: &mut Context<Self>) -> Div {
+    fn mod_row(
+        &mut self,
+        row: ModRow,
+        native_snapshot: Option<&build_mode::NativeRowSnapshot>,
+        mods_list: Option<&str>,
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let n = t.night;
         let icon = self.mod_icon(row.entry.as_ref(), row.icon.clone(), 40.);
@@ -918,7 +948,7 @@ impl Launcher {
             .filter(|(kind, _)| *kind == ModKind::Native)
             // Its menu can turn the mod off: not from a row that may not switch that id.
             .filter(|_| row.has_switch())
-            .and_then(|(_, id)| self.route_chip(id, cx));
+            .and_then(|(_, id)| native_snapshot.and_then(|snap| self.route_chip_in(id, snap, cx)));
         let controls = if row.missing {
             // A missing file has nothing to switch: its one action is Remove.
             let doomed = row.clone();
@@ -936,7 +966,7 @@ impl Launcher {
                 })),
             })
         } else if let Some(native) = &row.native {
-            self.native_mod_actions(native, busy, cx)
+            self.native_mod_actions(native, mods_list, busy, cx)
         } else {
             let switch_row = row.clone();
             div().child(

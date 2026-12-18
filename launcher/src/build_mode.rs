@@ -17,6 +17,29 @@ pub(super) struct NativeStateMemo {
     pub(super) unbuilt: Vec<String>,
 }
 
+/// Per-render snapshot of the selected instance's native build state and routes,
+/// fetched once per list render so visible rows do not re-fingerprint disk state
+/// or clone `Routes` on every row.
+#[derive(Default)]
+pub(super) struct NativeRowSnapshot {
+    pub(super) state: Option<State>,
+    pub(super) unbuilt: Vec<String>,
+    pub(super) routes: native_mods::Routes,
+}
+
+impl NativeRowSnapshot {
+    pub(super) fn mod_unbuilt(&self, id: &str) -> Option<bool> {
+        self.state.map(|_| self.unbuilt.iter().any(|u| u == id))
+    }
+
+    pub(super) fn route_is_invalid(&self, id: &str) -> bool {
+        self.routes
+            .mods
+            .iter()
+            .any(|(m, route)| m == id && matches!(route, Route::Invalid { .. }))
+    }
+}
+
 impl NativeStateMemo {
     pub(super) fn preview(state: State, unbuilt: Vec<String>) -> Self {
         Self {
@@ -26,6 +49,7 @@ impl NativeStateMemo {
         }
     }
 
+    #[cfg(test)]
     fn mod_unbuilt(&self, id: &str) -> Option<bool> {
         self.state.map(|_| self.unbuilt.iter().any(|u| u == id))
     }
@@ -408,10 +432,29 @@ impl Launcher {
         None
     }
 
-    /// Whether native mod `id` of the selected instance waits for a build.
-    pub(super) fn native_mod_unbuilt(&self, id: &str, cx: &mut Context<Self>) -> Option<bool> {
-        self.native_state_of(self.selected_instance()?, cx)?;
-        self.mods.native_state.borrow().as_ref()?.mod_unbuilt(id)
+    /// Captures the selected instance's native build state, unbuilt ids and routes once for a
+    /// list render so each visible mod row can read them without repeating filesystem fingerprints
+    /// or cloning `Routes`.
+    pub(super) fn native_row_snapshot(&self, cx: &mut Context<Self>) -> NativeRowSnapshot {
+        let state = self
+            .selected_instance()
+            .and_then(|instance| self.native_state_of(instance, cx));
+        let unbuilt = if state.is_some() {
+            self.mods
+                .native_state
+                .borrow()
+                .as_ref()
+                .map(|memo| memo.unbuilt.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let routes = self.native_routes(cx);
+        NativeRowSnapshot {
+            state,
+            unbuilt,
+            routes,
+        }
     }
 
     /// A bordered panel, as the build card and its warning sit on the page.
@@ -949,17 +992,22 @@ impl Launcher {
         native_mods::Routes::default()
     }
 
-    /// What the chip and menu of native mod `mod_id` say: its glyph and colour, a headline and why.
-    pub(super) fn route_facts(&self, mod_id: &str, cx: &mut Context<Self>) -> Option<RouteFacts> {
+    /// What the chip and menu of native mod `mod_id` say: its glyph and colour, a headline and why,
+    /// using the per-render [`NativeRowSnapshot`] instead of re-reading disk fingerprints per row.
+    pub(super) fn route_facts_in(
+        &self,
+        mod_id: &str,
+        snapshot: &NativeRowSnapshot,
+    ) -> Option<RouteFacts> {
         let pal = Pal::of(&self.theme);
         let instance = self.selected_instance()?;
-        let state = self.native_state_of(instance, cx)?;
+        let state = snapshot.state?;
         let busy = self.native_step.is_some();
         let building = busy && self.native_for.as_deref() == Some(instance.id.as_str());
-        let routes = self.native_routes(cx);
         let mine = self.native_for.as_deref() == Some(instance.id.as_str());
         let stop = self.worlds_stop(mine);
-        let route = routes
+        let route = snapshot
+            .routes
             .mods
             .iter()
             .find(|(id, _)| id == mod_id)
@@ -1038,10 +1086,16 @@ impl Launcher {
         })
     }
 
-    /// The chip that says how `mod_id` reaches the game, with its menu when open.
-    pub(super) fn route_chip(&self, mod_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The chip that says how `mod_id` reaches the game, with its menu when open, using the
+    /// per-render [`NativeRowSnapshot`].
+    pub(super) fn route_chip_in(
+        &self,
+        mod_id: &str,
+        snapshot: &NativeRowSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let t = self.theme;
-        let facts = self.route_facts(mod_id, cx)?;
+        let facts = self.route_facts_in(mod_id, snapshot)?;
         let (glyph, color) = (facts.glyph, facts.color);
         let open = self.mods.route_open.as_deref() == Some(mod_id);
         let id = mod_id.to_owned();
@@ -1380,5 +1434,33 @@ mod native_state_tests {
         assert!(memo.finish(&key, State::NotBuilt, vec!["unbuilt".into()]));
         assert_eq!(memo.mod_unbuilt("ready"), Some(false));
         assert_eq!(memo.mod_unbuilt("unbuilt"), Some(true));
+    }
+
+    #[test]
+    fn native_row_snapshot_reports_unbuilt_and_invalid_routes() {
+        let pending = NativeRowSnapshot::default();
+        assert_eq!(pending.mod_unbuilt("fast-ore"), None);
+        assert!(!pending.route_is_invalid("fast-ore"));
+
+        let snap = NativeRowSnapshot {
+            state: Some(State::Outdated),
+            unbuilt: vec!["fast-ore".into()],
+            routes: native_mods::Routes {
+                mods: vec![
+                    ("fast-ore".into(), Route::Prebuilt),
+                    (
+                        "scripted".into(),
+                        Route::Invalid {
+                            reason: "build script".into(),
+                        },
+                    ),
+                ],
+                unavailable: None,
+            },
+        };
+        assert_eq!(snap.mod_unbuilt("fast-ore"), Some(true));
+        assert_eq!(snap.mod_unbuilt("scripted"), Some(false));
+        assert!(!snap.route_is_invalid("fast-ore"));
+        assert!(snap.route_is_invalid("scripted"));
     }
 }

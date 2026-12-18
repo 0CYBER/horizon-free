@@ -235,14 +235,21 @@ impl Launcher {
             self.instance_mods.cull.clone(),
             self.content_scroll.handle.clone(),
         );
+        let native_snapshot = native.then(|| self.native_row_snapshot(cx));
         let list = cull.column(
             &scroll,
             rows.len(),
             0.,
             |_| false,
             |i| {
-                self.glass_mod_row(rows[i].clone(), &left_out, busy, cx)
-                    .into_any_element()
+                self.glass_mod_row(
+                    rows[i].clone(),
+                    &left_out,
+                    native_snapshot.as_ref(),
+                    busy,
+                    cx,
+                )
+                .into_any_element()
             },
         );
         body.child(list)
@@ -252,6 +259,7 @@ impl Launcher {
         &mut self,
         row: ModRow,
         left_out: &[native_mods::LeftOut],
+        native_snapshot: Option<&build_mode::NativeRowSnapshot>,
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -318,7 +326,7 @@ impl Launcher {
                 })),
             })
         });
-        let status = self.mod_status(&row, left_out, cx);
+        let status = self.mod_status(&row, left_out, native_snapshot, cx);
         // A GitHub mod keeps its Update (or Check for updates) and Source on the row.
         let github = row
             .native
@@ -420,13 +428,16 @@ impl Launcher {
         &self,
         row: &ModRow,
         left_out: &[native_mods::LeftOut],
+        native_snapshot: Option<&build_mode::NativeRowSnapshot>,
         cx: &mut Context<Self>,
     ) -> Div {
         let id = row.native_id().map(str::to_owned);
         let mine = self
             .selected_instance()
             .is_some_and(|i| self.native_for.as_deref() == Some(i.id.as_str()));
-        let unbuilt = id.as_deref().and_then(|id| self.native_mod_unbuilt(id, cx));
+        let unbuilt = id
+            .as_deref()
+            .and_then(|id| native_snapshot.and_then(|snap| snap.mod_unbuilt(id)));
         let left = id
             .as_deref()
             .and_then(|id| left_out.iter().find(|l| l.id == id));
@@ -447,11 +458,7 @@ impl Launcher {
             Some(_) if self.settings.native_mods_allowed_at.is_none() => {
                 (tr("Needs permission"), ui::warn())
             }
-            Some(id)
-                if self.native_routes(cx).mods.iter().any(|(m, route)| {
-                    m == id && matches!(route, native_mods::Route::Invalid { .. })
-                }) =>
-            {
+            Some(id) if native_snapshot.is_some_and(|snap| snap.route_is_invalid(id)) => {
                 (tr("Does not fit"), ui::warn())
             }
             Some(_) if unbuilt.is_none() => (tr("Reading the mods…"), white(ink::QUIET)),
@@ -485,7 +492,11 @@ impl Launcher {
             .as_deref()
             // Its menu can turn the mod off: not from a row that may not switch that id.
             .filter(|_| row.on && row.has_switch())
-            .and_then(|id| self.route_facts(id, cx).map(|facts| (id.to_owned(), facts)));
+            .and_then(|id| {
+                native_snapshot
+                    .and_then(|snap| self.route_facts_in(id, snap))
+                    .map(|facts| (id.to_owned(), facts))
+            });
         let Some((id, facts)) = facts else {
             return div().child(shown);
         };

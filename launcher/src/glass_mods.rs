@@ -487,7 +487,7 @@ impl Launcher {
                 None => p.summary.clone(),
             };
             if p.source == SourceId::Horizon {
-                let n = browser::horizon::companion_titles(&p.id).len();
+                let n = browser::horizon::companion_count(&p.id);
                 if n > 0 {
                     summary_line.push_str(&format!(
                         " · {}",

@@ -1355,6 +1355,9 @@ impl Launcher {
     /// What Update all updates and what its button counts: each installed pack a newer version
     /// was found for, but not a Horizon mod whose file is gone now (its row offers Remove).
     pub(super) fn mods_updatable(&self) -> Vec<&installed::Entry> {
+        if self.mods.updates.is_empty() {
+            return Vec::new();
+        }
         let home = self.mods.home();
         let mut todo: Vec<_> = self
             .mods
@@ -2287,13 +2290,20 @@ impl Launcher {
             .map(|e| e.project.clone())
             .collect();
         self.ask_project_icons(ids, cx);
-        let icons: Vec<Option<PathBuf>> = self
+        let icon_urls: Vec<Option<String>> = self
             .mods
             .installed
-            .clone()
             .iter()
             .filter(|e| e.kind == kind)
-            .map(|e| self.project_icon(e))
+            .map(|e| {
+                (e.source == SourceId::Modrinth)
+                    .then(|| self.project_icons.url(&e.project).map(str::to_owned))
+                    .flatten()
+            })
+            .collect();
+        let icons: Vec<Option<PathBuf>> = icon_urls
+            .into_iter()
+            .map(|url| url.and_then(|url| self.mods_image(&url, browser::images::ROW)))
             .collect();
         let entries: Vec<&installed::Entry> = self
             .mods
@@ -2309,6 +2319,8 @@ impl Launcher {
         if entries.is_empty() && native_entries.is_empty() {
             return None;
         }
+        let mods_list = (kind == PackKind::Mod && self.mods.java.is_none())
+            .then(|| java::mods_list(&self.mods.home()));
         let busy = self.mods.busy.is_some();
         let native = native_status::asks_for_build(&native_entries)
             || self.mods.java.is_none() && self.tracked_asks_for_build(&entries);
@@ -2320,7 +2332,12 @@ impl Launcher {
         let instance = self.selected_instance().map(|i| i.name.clone());
         let row = |i: usize| {
             if i >= entries.len() {
-                return self.native_mod_row(&native_entries[i - entries.len()], busy, cx);
+                return self.native_mod_row(
+                    &native_entries[i - entries.len()],
+                    mods_list.as_deref(),
+                    busy,
+                    cx,
+                );
             }
             let e = entries[i];
             let key = (e.source, e.project.clone());
@@ -2395,9 +2412,12 @@ impl Launcher {
             let on = match &self.mods.java {
                 _ if e.kind != PackKind::Mod => None,
                 Some(_) => Some(java_instance::is_on(&self.mods.home(), e)),
-                None if e.source == SourceId::Horizon => Some(
-                    horizon::mod_id(e).is_some_and(|id| java::is_enabled(&self.mods.home(), id)),
-                ),
+                None if e.source == SourceId::Horizon => Some(horizon::mod_id(e).is_some_and(
+                    |id| match mods_list.as_deref() {
+                        Some(list) => java::is_enabled_in(list, id),
+                        None => java::is_enabled(&self.mods.home(), id),
+                    },
+                )),
                 None => None,
             };
             if let Some(on) = on {
@@ -2480,10 +2500,10 @@ impl Launcher {
                         .map(|title| trf("part of {title}", &[("title", &title)]));
                     let with = (e.source == SourceId::Horizon)
                         .then(|| {
-                            let n = horizon::companion_projects(&e.project)
-                                .iter()
-                                .filter(|c| self.mods.installed.iter().any(|x| x.project == c.id))
-                                .count();
+                            let n = horizon::installed_companion_count(
+                                &e.project,
+                                &self.mods.installed,
+                            );
                             (n > 0).then(|| {
                                 trf(
                                     "with {count} companion packages installed",
@@ -2695,7 +2715,7 @@ impl Launcher {
             }
             by.push(trf("{count} downloads", &[("count", &count(p.downloads))]));
             if p.source == SourceId::Horizon {
-                let n = horizon::companion_titles(&p.id).len();
+                let n = horizon::companion_count(&p.id);
                 if n > 0 {
                     by.push(trf(
                         "{count} companion packages",

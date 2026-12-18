@@ -628,6 +628,7 @@ impl Launcher {
     pub(super) fn native_mod_actions(
         &self,
         row: &native_status::Installed,
+        mods_list: Option<&str>,
         busy: bool,
         cx: &Context<Self>,
     ) -> Div {
@@ -637,8 +638,10 @@ impl Launcher {
             || div().flex().items_center().gap(px(8.)),
             |origin| self.github_actions(origin, busy, cx),
         );
-        let home = self.mods.home();
-        let on = horizon_launcher::browser::java::is_enabled(&home, &row.id);
+        let on = match mods_list {
+            Some(list) => horizon_launcher::browser::java::is_enabled_in(list, &row.id),
+            None => horizon_launcher::browser::java::is_enabled(&self.mods.home(), &row.id),
+        };
         let id = row.id.clone();
         let display_name = row.display_name().to_owned();
         // A mod the stop names is decided on the panel: turning it off here would skip the
@@ -751,6 +754,7 @@ impl Launcher {
     pub(super) fn native_mod_row(
         &self,
         row: &native_status::Installed,
+        mods_list: Option<&str>,
         busy: bool,
         cx: &Context<Self>,
     ) -> Div {
@@ -771,7 +775,10 @@ impl Launcher {
                     .child(source)
                     .into_any_element(),
             ),
-            Some(self.native_mod_actions(row, busy, cx).into_any_element()),
+            Some(
+                self.native_mod_actions(row, mods_list, busy, cx)
+                    .into_any_element(),
+            ),
             &t,
         )
     }
