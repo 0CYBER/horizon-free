@@ -12,6 +12,27 @@ include!(concat!(env!("OUT_DIR"), "/wire_loopback_hooks.rs"));
 mod boundary {
     include!(concat!(env!("OUT_DIR"), "/wire_host_generated.rs"));
 }
+// `boundary::serve` grows a frame with every hook, and debug builds overflow libtest's default 2 MiB thread stack.
+// Raise it before main, while the process is still single-threaded, so every test thread reads it (the same
+// constructor pattern as horizon-threads' test_game_dir).
+extern "C" fn raise_test_thread_stack() {
+    if std::env::var_os("RUST_MIN_STACK").is_none() {
+        // SAFETY: runs before main, so no other thread reads the environment.
+        unsafe { std::env::set_var("RUST_MIN_STACK", (16usize << 20).to_string()) };
+    }
+}
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[used]
+#[unsafe(link_section = ".init_array")]
+static RAISE_TEST_THREAD_STACK: extern "C" fn() = raise_test_thread_stack;
+#[cfg(target_vendor = "apple")]
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static RAISE_TEST_THREAD_STACK: extern "C" fn() = raise_test_thread_stack;
+#[cfg(target_os = "windows")]
+#[used]
+#[unsafe(link_section = ".CRT$XCU")]
+static RAISE_TEST_THREAD_STACK: extern "C" fn() = raise_test_thread_stack;
 /// The generated proxies' refusal reason; the loopback refuses only on its own encode errors.
 fn wasm_call_refusal() -> String {
     "loopback refused".into()
