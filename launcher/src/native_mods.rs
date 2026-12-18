@@ -2328,35 +2328,62 @@ fn guard_worlds(
         return Ok(());
     }
     if !back_up {
-        let text = left
+        // One paragraph per world holding several plainly-unfit mods, instead
+        // of repeating the warning once per mod (#24312). Mods of mixed kinds
+        // (made for a newer build, or failed to build) keep their per-mod
+        // paragraphs, which say why each was left out.
+        let plain =
+            |l: &LeftOut| !matches!(l.why, isolate::Why::Newer(_) | isolate::Why::DidNotBuild);
+        let grouped: Vec<_> = at_stake
             .iter()
-            .filter_map(|l| {
-                let worlds: Vec<String> = at_stake
+            .filter_map(|(world, saved)| {
+                let mods: Vec<String> = left
                     .iter()
-                    .filter(|(_, mods)| mods.contains(&l.id))
-                    .map(|(world, _)| world.name.clone())
+                    .filter(|l| plain(l) && saved.contains(&l.id))
+                    .map(|l| l.id.clone())
                     .collect();
-                (!worlds.is_empty()).then(|| match l.why {
-                    isolate::Why::DidNotBuild => {
-                        fit::worlds_at_stake_unbuilt(&l.id, build, &worlds)
-                    }
-                    isolate::Why::Newer(_) => {
-                        let pinned = verdicts
-                            .iter()
-                            .find(|(id, _)| id == &l.id)
-                            .and_then(|(_, verdict)| verdict.newer_build());
-                        match pinned {
-                            Some(made_for) => {
-                                fit::worlds_at_stake_newer(&l.id, build, &worlds, made_for)
-                            }
-                            None => fit::worlds_at_stake(&l.id, build, &worlds),
-                        }
-                    }
-                    _ => fit::worlds_at_stake(&l.id, build, &worlds),
-                })
+                (mods.len() > 1).then_some((world, mods))
             })
-            .collect::<Vec<_>>()
-            .join("\n\n");
+            .collect();
+        // A mod in a grouped world is still warned about for its other
+        // worlds: suppression is per world (keyed by path so two folders
+        // sharing a LevelName don't collide) and only for plain mods
+        // (Newer/DidNotBuild mods aren't in the grouped paragraph).
+        let grouped_worlds: Vec<&Path> = grouped
+            .iter()
+            .map(|(world, _)| world.path.as_path())
+            .collect();
+        let mut paragraphs: Vec<String> = grouped
+            .iter()
+            .map(|(world, mods)| fit::worlds_at_stake_grouped(mods, build, &world.name))
+            .collect();
+        paragraphs.extend(left.iter().filter_map(|l| {
+            let worlds: Vec<String> = at_stake
+                .iter()
+                .filter(|(world, mods)| {
+                    mods.contains(&l.id)
+                        && !(plain(l) && grouped_worlds.contains(&world.path.as_path()))
+                })
+                .map(|(world, _)| world.name.clone())
+                .collect();
+            (!worlds.is_empty()).then(|| match l.why {
+                isolate::Why::DidNotBuild => fit::worlds_at_stake_unbuilt(&l.id, build, &worlds),
+                isolate::Why::Newer(_) => {
+                    let pinned = verdicts
+                        .iter()
+                        .find(|(id, _)| id == &l.id)
+                        .and_then(|(_, verdict)| verdict.newer_build());
+                    match pinned {
+                        Some(made_for) => {
+                            fit::worlds_at_stake_newer(&l.id, build, &worlds, made_for)
+                        }
+                        None => fit::worlds_at_stake(&l.id, build, &worlds),
+                    }
+                }
+                _ => fit::worlds_at_stake(&l.id, build, &worlds),
+            })
+        }));
+        let text = paragraphs.join("\n\n");
         return Err(Failed::Worlds(Box::new(AtStake {
             text,
             worlds: at_stake
@@ -4480,6 +4507,282 @@ mod tests {
             why: isolate::Why::DidNotBuild,
         };
         assert!(guard_worlds(&home, &[other], &[], build, false, &|_| {}).is_ok());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// #24312: several plainly-unfit mods saved into one world warn once for
+    /// that world instead of repeating the full paragraph per mod.
+    #[test]
+    fn several_unfit_mods_in_one_world_warn_once_per_world() {
+        use horizon_platform::world::nbt::{self, Limits, Tag};
+        let _guard = scratch_state();
+        let home = dir("guard-worlds-grouped");
+        let world = home.join("saves").join("Home");
+        fs::create_dir_all(&world).unwrap();
+        let record = |id: &str| {
+            Tag::compound([
+                ("ModId", Tag::String(id.into())),
+                ("ModVersion", Tag::String("1.0.0".into())),
+            ])
+        };
+        let level = Tag::compound([
+            (
+                "Data",
+                Tag::compound([("LevelName", Tag::String("Home".into()))]),
+            ),
+            (
+                "fml",
+                Tag::compound([(
+                    "LoadingModList",
+                    Tag::List(vec![record("greeter"), record("other")]),
+                )]),
+            ),
+        ]);
+        let bytes = nbt::write_named(
+            &nbt::NamedTag {
+                name: "".into(),
+                tag: level,
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        fs::write(world.join("level.dat"), bytes).unwrap();
+        // A second world holding only greeter: its warning must survive
+        // greeter's Home paragraph being grouped with other's.
+        let solo = home.join("saves").join("Solo");
+        fs::create_dir_all(&solo).unwrap();
+        let solo_level = Tag::compound([
+            (
+                "Data",
+                Tag::compound([("LevelName", Tag::String("Solo".into()))]),
+            ),
+            (
+                "fml",
+                Tag::compound([("LoadingModList", Tag::List(vec![record("greeter")]))]),
+            ),
+        ]);
+        fs::write(
+            solo.join("level.dat"),
+            nbt::write_named(
+                &nbt::NamedTag {
+                    name: "".into(),
+                    tag: solo_level,
+                },
+                Limits::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let left = |id: &str, why| LeftOut {
+            id: id.into(),
+            version: "1.0.0".into(),
+            why,
+        };
+        let stopped = guard_worlds(
+            &home,
+            &[
+                left("greeter", isolate::Why::Unfit("why".into())),
+                left("other", isolate::Why::OtherVersion),
+            ],
+            &[],
+            "nightly-2026-11-20 (9a8b7c6)",
+            false,
+            &|_| {},
+        );
+        let Err(Failed::Worlds(stake)) = stopped else {
+            panic!("a world saved with the mods must stop the build");
+        };
+        // Directory order differs by platform; both worlds are at stake.
+        assert_eq!(stake.worlds.len(), 2);
+        assert!(stake.worlds.contains(&"Home".to_string()));
+        assert!(stake.worlds.contains(&"Solo".to_string()));
+        assert_eq!(stake.mods, ["greeter", "other"]);
+        assert!(
+            stake.text.contains("greeter and other don't fit"),
+            "{}",
+            stake.text
+        );
+        assert_eq!(
+            stake.text.matches("Opening it without them").count(),
+            1,
+            "{}",
+            stake.text
+        );
+        // Greeter's Solo world keeps its own warning even though greeter
+        // is covered by Home's grouped paragraph.
+        assert!(stake.text.contains("Solo"), "{}", stake.text);
+        assert!(
+            stake.text.contains("Opening it without greeter"),
+            "{}",
+            stake.text
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// A grouped world only suppresses plain-unfit mods; Newer and DidNotBuild
+    /// mods saved into the same world still keep their per-mod paragraphs.
+    #[test]
+    fn grouped_world_still_names_newer_and_unbuilt_mods() {
+        use horizon_platform::world::nbt::{self, Limits, Tag};
+        let _guard = scratch_state();
+        let home = dir("guard-worlds-grouped-mixed");
+        let world = home.join("saves").join("Home");
+        fs::create_dir_all(&world).unwrap();
+        let record = |id: &str| {
+            Tag::compound([
+                ("ModId", Tag::String(id.into())),
+                ("ModVersion", Tag::String("1.0.0".into())),
+            ])
+        };
+        let level = Tag::compound([
+            (
+                "Data",
+                Tag::compound([("LevelName", Tag::String("Home".into()))]),
+            ),
+            (
+                "fml",
+                Tag::compound([(
+                    "LoadingModList",
+                    Tag::List(vec![record("a"), record("b"), record("c"), record("d")]),
+                )]),
+            ),
+        ]);
+        fs::write(
+            world.join("level.dat"),
+            nbt::write_named(
+                &nbt::NamedTag {
+                    name: "".into(),
+                    tag: level,
+                },
+                Limits::default(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let left = |id: &str, why| LeftOut {
+            id: id.into(),
+            version: "1.0.0".into(),
+            why,
+        };
+        let stopped = guard_worlds(
+            &home,
+            &[
+                left("a", isolate::Why::Unfit("why".into())),
+                left("b", isolate::Why::OtherVersion),
+                left("c", isolate::Why::Newer("newer".into())),
+                left("d", isolate::Why::DidNotBuild),
+            ],
+            &[],
+            "nightly-2026-11-20 (9a8b7c6)",
+            false,
+            &|_| {},
+        );
+        let Err(Failed::Worlds(stake)) = stopped else {
+            panic!("a world saved with the mods must stop the build");
+        };
+        assert!(stake.text.contains("a and b don't fit"), "{}", stake.text);
+        assert!(
+            stake.text.contains("Opening it without c"),
+            "{}",
+            stake.text
+        );
+        assert!(
+            stake.text.contains("Opening it without d"),
+            "{}",
+            stake.text
+        );
+        assert!(
+            stake
+                .text
+                .split("\n\n")
+                .any(|p| p.contains("Opening it without c") && p.contains("Home")),
+            "{}",
+            stake.text
+        );
+        assert!(
+            stake
+                .text
+                .split("\n\n")
+                .any(|p| p.contains("Opening it without d") && p.contains("Home")),
+            "{}",
+            stake.text
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Grouping is keyed by world path, not display name: a second folder with
+    /// the same LevelName is not suppressed by the grouped world.
+    #[test]
+    fn grouped_world_does_not_suppress_another_world_with_same_display_name() {
+        use horizon_platform::world::nbt::{self, Limits, Tag};
+        let _guard = scratch_state();
+        let home = dir("guard-worlds-grouped-same-name");
+        let record = |id: &str| {
+            Tag::compound([
+                ("ModId", Tag::String(id.into())),
+                ("ModVersion", Tag::String("1.0.0".into())),
+            ])
+        };
+        let write_world = |folder: &str, mods: &[&str]| {
+            let dir = home.join("saves").join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            let level = Tag::compound([
+                (
+                    "Data",
+                    Tag::compound([("LevelName", Tag::String("Home".into()))]),
+                ),
+                (
+                    "fml",
+                    Tag::compound([(
+                        "LoadingModList",
+                        Tag::List(mods.iter().map(|m| record(m)).collect()),
+                    )]),
+                ),
+            ]);
+            fs::write(
+                dir.join("level.dat"),
+                nbt::write_named(
+                    &nbt::NamedTag {
+                        name: "".into(),
+                        tag: level,
+                    },
+                    Limits::default(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        write_world("A", &["greeter", "other"]);
+        write_world("B", &["greeter"]);
+        let left = |id: &str, why| LeftOut {
+            id: id.into(),
+            version: "1.0.0".into(),
+            why,
+        };
+        let stopped = guard_worlds(
+            &home,
+            &[
+                left("greeter", isolate::Why::Unfit("why".into())),
+                left("other", isolate::Why::OtherVersion),
+            ],
+            &[],
+            "nightly-2026-11-20 (9a8b7c6)",
+            false,
+            &|_| {},
+        );
+        let Err(Failed::Worlds(stake)) = stopped else {
+            panic!("worlds saved with the mods must stop the build");
+        };
+        assert!(
+            stake.text.contains("greeter and other don't fit"),
+            "{}",
+            stake.text
+        );
+        assert!(
+            stake.text.contains("Opening it without greeter"),
+            "{}",
+            stake.text
+        );
         fs::remove_dir_all(home).unwrap();
     }
 

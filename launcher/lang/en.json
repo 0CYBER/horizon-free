@@ -1812,6 +1812,8 @@
   "{loader} mods": "{loader} mods",
   "{manifest}: {key} can't be optional; the build always supplies the mod API": "{manifest}: {key} can't be optional; the build always supplies the mod API",
   "{mode} · stopped": "{mode} · stopped",
+  "{mods} don't fit {build}.": "{mods} don't fit {build}.",
+  "One of your worlds uses {mods}: “{world}”. Opening it without them removes their blocks and what they hold, for good.": "One of your worlds uses {mods}: “{world}”. Opening it without them removes their blocks and what they hold, for good.",
   "{mods} haven't been updated for this version. Details are in the build log.": "{mods} haven't been updated for this version. Details are in the build log.",
   "{mods} were made for {made_for}, which is newer than {build}. Details are in the build log.": "{mods} were made for {made_for}, which is newer than {build}. Details are in the build log.",
   "The game will be built without them; they stay installed.": "The game will be built without them; they stay installed.",

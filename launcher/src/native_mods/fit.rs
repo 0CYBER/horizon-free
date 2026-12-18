@@ -776,6 +776,25 @@ pub fn worlds_at_stake_unbuilt(name: &str, build: &str, worlds: &[String]) -> St
     format!("{headline}\n{}", worlds_body(name, worlds))
 }
 
+/// [`worlds_at_stake`] for several plainly-unfit mods saved into one world:
+/// said once for the world instead of repeating the warning per mod (#24312).
+pub fn worlds_at_stake_grouped(mods: &[String], build: &str, world: &str) -> String {
+    let named = list(mods.iter().cloned());
+    let headline = trf(
+        "{mods} don't fit {build}.",
+        &[("mods", &named), ("build", build)],
+    );
+    format!("{headline}\n{}", worlds_body_grouped(&named, world))
+}
+
+/// The one world saved with `mods`, and what opening it without them does.
+fn worlds_body_grouped(mods: &str, world: &str) -> String {
+    trf(
+        "One of your worlds uses {mods}: \u{201c}{world}\u{201d}. Opening it without them removes their blocks and what they hold, for good.",
+        &[("mods", mods), ("world", world)],
+    )
+}
+
 /// The worlds saved with mod `name`, and what opening them without it does.
 fn worlds_body(name: &str, worlds: &[String]) -> String {
     let named = list(worlds.iter().map(|world| format!("“{world}”")));

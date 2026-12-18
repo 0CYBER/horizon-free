@@ -1320,6 +1320,8 @@
   "{library} is a wasm mod; native mod {mod} depends on it: mixed native and wasm dependencies aren't supported yet": "{library} 是 wasm 模组；原生模组 {mod} 依赖它：暂不支持原生与 wasm 混合依赖",
   "{loader} mods": "{loader} 模组",
   "{mode} · stopped": "{mode} · 已停止",
+  "{mods} don't fit {build}.": "{mods} 与 {build} 不兼容。",
+  "One of your worlds uses {mods}: “{world}”. Opening it without them removes their blocks and what they hold, for good.": "您的一个世界使用了 {mods}：{world}。在没有它们的情况下打开该世界将永久移除其中的方块及其内容。",
   "{mods} haven't been updated for this version. Details are in the build log.": "{mods} 尚未更新到此版本。详情见构建日志。",
   "The game will be built without them; they stay installed. Ask their authors for an update made for this game.": "游戏将不使用它们进行构建；它们仍保持安装。请要求其作者提供适用于此游戏的更新。",
   "{mods} were made for {made_for}, which is newer than {build}. Details are in the build log.": "{mods} 是为 {made_for} 制作的，比 {build} 更新。详情见构建日志。",
