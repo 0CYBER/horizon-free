@@ -1290,6 +1290,14 @@
   {
     "package": "horizon-world",
     "target": "lib",
+    "test": "chunk::tests::benchmark_block_section_from_nbt",
+    "path": "crates/horizon-world/src/chunk/tests.rs",
+    "reason": "microbenchmark: cargo test --release -p horizon-world --lib chunk::tests::benchmark_block_section_from_nbt -- --ignored --nocapture",
+    "rationale": "Existing explicit manual runner by-hand in tools/ci/ignored-tests/manual-horizon-world.txt: microbenchmark from_nbt A/B (baseline replay vs packed storage); run with --release --ignored --nocapture. Opt-in measurement, not an ordinary daily correctness check: the correctness comparison against the baseline replay runs inside the benchmark, but timing is not a daily gate. Not selected by daily shards."
+  },
+  {
+    "package": "horizon-world",
+    "target": "lib",
     "test": "chunk::tests::benchmark_paletted_container_baseline",
     "path": "crates/horizon-world/src/chunk/tests.rs",
     "reason": "headless palette baseline; run with --ignored --nocapture",
