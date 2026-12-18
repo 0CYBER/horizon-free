@@ -563,6 +563,25 @@ def scenarios():
     add('villager_golem_panic', 100, ['fill -2 -60 -3 4 -60 4 minecraft:oak_fence', 'fill -1 -60 -2 3 -60 3 minecraft:air',
                                       'player 14.5 -60 0.5'] + golem_callers[:3]
         + ['mob minecraft:zombie 6.5 -60 0.5 90 86 persistent noai'], 'time=18000')
+    # Resting bats hanging over every column the gossip summon can draw
+    # (each caller's start plus/minus 8, plus their wandering room): a
+    # candidate's 1.4-wide box strictly overlaps a bat's 0.5-wide box only
+    # in the bat's
+    # own column, and a bat is there for every candidate, so vanilla
+    # discards all ten attempts and no golem appears
+    # (IronGolem.checkSpawnObstruction's isUnobstructed; a bat is a
+    # LivingEntity, so it blocks building). The bats sit at y=-57.9, pinned
+    # there by Bat.tick while resting: their boxes meet the candidate's top
+    # (feet -60, height 2.7) but clear a villager's head (height 1.95) by
+    # 0.15, and a resting NoAI bat never wakes (customServerAiStep is
+    # AI-only), moves, pushes or is pushed (Bat.isPushable is false and its
+    # pushEntities is empty), so the callers never contact a blocker. Ground
+    # blockers instead put the callers in push contact with the pen, whose
+    # last-ulp float divergence (dense cows, then sparse cows) failed the
+    # scenario before the summon under test.
+    bats = [f'mob minecraft:bat {x + 0.5} -57.9 {z + 0.5} 0 {1000 + i} persistent noai'
+            for i, (x, z) in enumerate((x, z) for x in range(-11, 14) for z in range(-13, 14))]
+    add('villager_golem_blocked', 200, ['player 14.5 -60 0.5'] + golem_callers + bats, 'time=100')
     # Mob.checkDespawn removes disallowed types before persistence/NoAI checks.
     # Keep the non-Peaceful controls and the allowed hostile/neutral exceptions.
     for difficulty in range(4):

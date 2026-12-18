@@ -6,7 +6,10 @@ use horizon_client::{
     mobs::{MobType, MobWorld, Seen, Who, villager_types::VillagerType},
     stations::StationData,
 };
-use horizon_core::{geometry::Vec3, position::BlockPos};
+use horizon_core::{
+    geometry::{Aabb, Vec3},
+    position::BlockPos,
+};
 use horizon_world::level::LevelEvent;
 use std::{collections::HashSet, sync::Arc};
 
@@ -71,6 +74,10 @@ pub trait VillagerLevel: MobLevel {
     fn villager_golem_check(&mut self, id: u32, needed: usize);
     /// `SpawnUtil.trySpawnMob(IRON_GOLEM, ...)` near `start`.
     fn try_spawn_iron_golem(&mut self, start: [i32; 3]) -> bool;
+    /// The boxes `EntityGetter.isUnobstructed` reads in this level now: every
+    /// non-removed `blocksBuilding` entity's box, spectators excluded (the
+    /// placement population, assembled live).
+    fn building_blocker_boxes(&self) -> Vec<Aabb>;
     /// `Villager.getPlayerReputation` of the player `uuid`.
     fn villager_reputation_of(&self, id: u32, uuid: [i32; 4]) -> i32;
 }

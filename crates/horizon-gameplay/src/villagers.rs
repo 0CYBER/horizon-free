@@ -8,7 +8,10 @@ use horizon_client::{
     items::{ItemStack, Items},
     mobs::{Mob, Species, Who, villager, villager_brain, villager_types::VillagerType},
 };
-use horizon_core::{geometry::Vec3, position::BlockPos};
+use horizon_core::{
+    geometry::{Aabb, Vec3},
+    position::BlockPos,
+};
 
 fn block_of(p: Vec3) -> [i32; 3] {
     [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
@@ -176,11 +179,36 @@ pub fn try_spawn_iron_golem<L: VillagerLevel + ?Sized>(l: &mut L, start: [i32; 3
     };
     let id = l.parts().next_entity + 1;
     let mut random = l.parts().world.random.clone();
-    let golem = villager::summon_golem(&l.mob_world(), start, &mut random, |random, at, yaw| {
-        let mut m = Mob::new(id, kind.clone(), at, yaw);
-        villager::finalize_summoned_golem(&mut m, random);
-        m
-    });
+    // `LevelReader.isUnobstructed`'s population, gathered once for the search
+    // (attempts span start ±8 across and start -6..=+6 up; the area here is a
+    // superset) instead of per attempt.
+    let area = Aabb::new(
+        Vec3::new(
+            f64::from(start[0] - 9),
+            f64::from(start[1] - 7),
+            f64::from(start[2] - 9),
+        ),
+        Vec3::new(
+            f64::from(start[0] + 10),
+            f64::from(start[1] + 10),
+            f64::from(start[2] + 10),
+        ),
+    );
+    let mut blockers = l.building_blocker_boxes();
+    blockers.retain(|b| b.intersects(area));
+    let golem = villager::summon_golem(
+        &l.mob_world(),
+        start,
+        &blockers,
+        kind.width as f32,
+        kind.height as f32,
+        &mut random,
+        |random, at, yaw| {
+            let mut m = Mob::new(id, kind.clone(), at, yaw);
+            villager::finalize_summoned_golem(&mut m, random);
+            m
+        },
+    );
     l.parts().world.random = random;
     let Some(golem) = golem else {
         return false;

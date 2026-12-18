@@ -356,11 +356,32 @@ fn summon_golem(
     let index = mobs.len() + born.len();
     let p = mobs[a].position;
     let start = [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32];
-    let golem = villager::summon_golem(w, start, level_random, |random, at, yaw| {
-        let mut m = Mob::new(100_000 + index as u32, kind.clone(), at, yaw);
-        villager::finalize_summoned_golem(&mut m, random);
-        m
-    });
+    // `isUnobstructed`'s population as the probe sees it: the snapshot's
+    // not-removed mobs and a non-spectator player.
+    let mut blockers: Vec<_> = w
+        .others
+        .iter()
+        .filter(|s| !s.removed)
+        .map(|s| s.bounds)
+        .collect();
+    if let Some(player) = &w.player
+        && !player.spectator
+    {
+        blockers.push(player.bounds);
+    }
+    let golem = villager::summon_golem(
+        w,
+        start,
+        &blockers,
+        kind.width as f32,
+        kind.height as f32,
+        level_random,
+        |random, at, yaw| {
+            let mut m = Mob::new(100_000 + index as u32, kind.clone(), at, yaw);
+            villager::finalize_summoned_golem(&mut m, random);
+            m
+        },
+    );
     let Some(mut golem) = golem else {
         return;
     };

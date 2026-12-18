@@ -12,7 +12,7 @@ use horizon_client::{
     mobs::{Mob, MobType, MobWorld, Seen, Who, villager, villager_brain, villager_types::VillagerType},
     stations::StationData,
 };
-use horizon_core::geometry::Vec3;
+use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::position::BlockPos;
 use horizon_gameplay::villager_level::VillagerLevel;
 use std::{collections::HashSet, sync::Arc};
@@ -87,6 +87,53 @@ impl Game<'_> {
     /// the ambient sound `trySpawnMob` plays.
     fn try_spawn_iron_golem(&mut self, start: [i32; 3]) -> bool {
         horizon_gameplay::villagers::try_spawn_iron_golem(self, start)
+    }
+
+    /// Every entity box that blocks building, live: the same population
+    /// `GameLevel::building_blocker_boxes` snapshots for `with_level`, from
+    /// the game's own fields instead (a golem check runs mid mob tick, where
+    /// no `GameLevel` exists). The acting player is `self.player`; the other
+    /// players are the building boxes while a guest acts, else the guests'
+    /// block-trigger boxes.
+    fn building_blocker_boxes(&self) -> Vec<Aabb> {
+        let boxed = |(lo, hi): &([f64; 3], [f64; 3])| {
+            Aabb::new(
+                Vec3::new(lo[0], lo[1], lo[2]),
+                Vec3::new(hi[0], hi[1], hi[2]),
+            )
+        };
+        let mut boxes: Vec<Aabb> = Vec::new();
+        if !self.spectator() {
+            boxes.extend(self.player.as_ref().map(|p| p.bounds()));
+        }
+        if self.lan_acting.is_some() {
+            boxes.extend(self.lan_building_boxes.boxes(self.dim).iter().map(boxed));
+        } else {
+            boxes.extend(self.lan_block_trigger_boxes().iter().map(boxed));
+        }
+        boxes.extend(self.carts.iter().map(|c| {
+            let p = c.position;
+            Aabb::new(
+                Vec3::new(p.x - 0.49, p.y, p.z - 0.49),
+                Vec3::new(p.x + 0.49, p.y + 0.7, p.z + 0.49),
+            )
+        }));
+        boxes.extend(self.mobs.iter().filter(|m| !m.removed).map(Mob::bounds));
+        boxes.extend(
+            self.armor_stands
+                .iter()
+                .filter(|s| !s.marker)
+                .map(|s| s.bounds()),
+        );
+        boxes.extend(self.boats.iter().map(|b| b.bounds()));
+        boxes.extend(self.crystals.iter().map(|c| c.bounds()));
+        boxes.extend(self.tnts.iter().map(|t| t.bounds()));
+        boxes.extend(
+            self.falling
+                .iter()
+                .map(|f| horizon_client::falling_block::bounds(f.position)),
+        );
+        boxes
     }
 
     /// `VillagerMakeLove.tryToGiveBirth`: both eat, a free bed within 48
@@ -435,6 +482,9 @@ impl VillagerLevel for Game<'_> {
     }
     fn try_spawn_iron_golem(&mut self, start: [i32; 3]) -> bool {
         Game::try_spawn_iron_golem(self, start)
+    }
+    fn building_blocker_boxes(&self) -> Vec<Aabb> {
+        Game::building_blocker_boxes(self)
     }
     fn villager_reputation_of(&self, id: u32, uuid: [i32; 4]) -> i32 {
         Game::villager_reputation_of(self, id, uuid)

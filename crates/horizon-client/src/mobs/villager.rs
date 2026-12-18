@@ -6,6 +6,7 @@ use super::{
     anim::{Poses, State},
 };
 use crate::items::{ItemStack, Items};
+use horizon_core::geometry::Aabb;
 use horizon_core::geometry::trig::Mth;
 use horizon_core::random::RandomSource;
 use std::f32::consts::PI;
@@ -997,8 +998,18 @@ fn golem_attempt<L: super::spawn_rules::SpawnLevel>(
     None
 }
 /// `IronGolem.checkSpawnObstruction`: a floor with a full top face, its feet
-/// free whatever fluid is there, and the two blocks above free.
-fn golem_fits<L: super::spawn_rules::SpawnLevel>(l: &L, [x, y, z]: [i32; 3]) -> bool {
+/// free whatever fluid is there, the two blocks above free, and
+/// `LevelReader.isUnobstructed`: no `blocksBuilding` entity's box overlaps
+/// the fresh golem's. `blockers` is that population's boxes (spectators
+/// already excluded by whoever gathered them); for box against box,
+/// `Shapes.joinIsNotEmpty(AND)` is strict AABB overlap.
+fn golem_fits<L: super::spawn_rules::SpawnLevel>(
+    l: &L,
+    [x, y, z]: [i32; 3],
+    blockers: &[Aabb],
+    width: f32,
+    height: f32,
+) -> bool {
     use super::spawn_rules::is_valid_empty_spawn;
     // entityCanStandOn: Block.isFaceFull(collision shape, UP).
     let floor = l.mob_data().state(l.state(x, y - 1, z));
@@ -1006,10 +1017,18 @@ fn golem_fits<L: super::spawn_rules::SpawnLevel>(l: &L, [x, y, z]: [i32; 3]) -> 
     // isValidEmptySpawnBlock with Fluids.EMPTY: open water is free too.
     let feet = is_valid_empty_spawn(Species::IronGolem, l, x, y, z)
         || &*l.facts().get(l.state(x, y, z)).name == "minecraft:water";
+    let golem_box = super::spawn_selection::spawn_box(
+        f64::from(x) + 0.5,
+        f64::from(y),
+        f64::from(z) + 0.5,
+        width,
+        height,
+    );
     stands
         && feet
         && is_valid_empty_spawn(Species::IronGolem, l, x, y + 1, z)
         && is_valid_empty_spawn(Species::IronGolem, l, x, y + 2, z)
+        && !blockers.iter().any(|b| b.intersects(golem_box))
 }
 /// `SpawnUtil.trySpawnMob(IRON_GOLEM, MOB_SUMMONED, level, start, 10, 8, 6,
 /// LEGACY_IRON_GOLEM, false)`: up to ten columns tried. In each spot found
@@ -1019,6 +1038,9 @@ fn golem_fits<L: super::spawn_rules::SpawnLevel>(l: &L, [x, y, z]: [i32; 3]) -> 
 pub fn summon_golem<L: super::spawn_rules::SpawnLevel, R: RandomSource, T>(
     l: &L,
     start: [i32; 3],
+    blockers: &[Aabb],
+    width: f32,
+    height: f32,
     random: &mut R,
     mut create: impl FnMut(&mut R, horizon_core::geometry::Vec3, f32) -> T,
 ) -> Option<T> {
@@ -1034,7 +1056,7 @@ pub fn summon_golem<L: super::spawn_rules::SpawnLevel, R: RandomSource, T>(
         let at =
             horizon_core::geometry::Vec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5);
         let golem = create(random, at, yaw);
-        if golem_fits(l, [x, y, z]) {
+        if golem_fits(l, [x, y, z], blockers, width, height) {
             return Some(golem);
         }
     }
@@ -1436,6 +1458,224 @@ mod tests {
         let rest = add_to_container(&mut vec, ItemStack::new("minecraft:clay", 1), 64, 8);
         assert_eq!(rest.map(|s| s.count), Some(1));
         assert_eq!(vec.len(), 8);
+    }
+
+    use crate::blocks::{BlockFacts, Fluid, RenderShape, Sounds, StateFacts};
+    use horizon_core::geometry::Vec3;
+    use horizon_core::random::LegacyRandom;
+    use horizon_world::registry::BlockStateId;
+    use std::cell::Cell;
+    use std::sync::Arc;
+
+    fn flat_state(name: &str, full: bool) -> StateFacts {
+        let sound: Arc<str> = Arc::from("");
+        StateFacts {
+            name: Arc::from(name),
+            emission: 0,
+            dynamic_light: false,
+            dampening: 0,
+            skylight_down: true,
+            shape_occlusion: false,
+            can_occlude: full,
+            solid_render: full,
+            hardness: 1.0,
+            requires_tool: false,
+            replaceable: !full,
+            random_ticks: false,
+            block_entity: false,
+            render_shape: RenderShape::Model,
+            destroy_overlay: true,
+            full_collision: full,
+            friction: 0.6,
+            explosion_resistance: 1.0,
+            item: Arc::from(name),
+            pick_item: Arc::from(name),
+            sounds: Sounds {
+                volume: 1.0,
+                pitch: 1.0,
+                break_sound: sound.clone(),
+                step: sound.clone(),
+                place: sound.clone(),
+                hit: sound.clone(),
+                fall: sound,
+            },
+            fluid: Fluid::None,
+            fluid_level: 0,
+            fluid_falling: false,
+            waterlogged: false,
+            random_offset: false,
+            outline_offset: false,
+            legacy_solid: full,
+            sturdy_full: 0,
+            classes: Arc::from([]),
+            outline: Arc::from([]),
+            outline_edges: Arc::from([]),
+            map_color: 0,
+        }
+    }
+
+    /// A flat world for the golem summon: grass at y 0, air above, so every
+    /// drawn column offers the same feet position at y 1.
+    struct GolemFlat {
+        facts: BlockFacts,
+        data: crate::mobs::data::MobData,
+    }
+    impl GolemFlat {
+        fn new() -> Self {
+            let facts = BlockFacts {
+                states: vec![
+                    flat_state("minecraft:air", false),
+                    flat_state("minecraft:grass_block", true),
+                ],
+                air: BlockStateId(0),
+                woods: Default::default(),
+                sign_texts: Default::default(),
+                experience: Default::default(),
+            };
+            let data = crate::mobs::data::MobData::fallback(&facts);
+            Self { facts, data }
+        }
+    }
+    impl crate::mobs::spawn_rules::SpawnLevel for GolemFlat {
+        fn state(&self, _: i32, y: i32, _: i32) -> BlockStateId {
+            if y == 0 {
+                BlockStateId(1)
+            } else {
+                BlockStateId(0)
+            }
+        }
+        fn facts(&self) -> &BlockFacts {
+            &self.facts
+        }
+        fn mob_data(&self) -> &crate::mobs::data::MobData {
+            &self.data
+        }
+        fn block_tag(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn biome_tag(&self, _: &str, _: i32, _: i32, _: i32) -> bool {
+            false
+        }
+        fn sky_light(&self, _: i32, _: i32, _: i32) -> i32 {
+            15
+        }
+        fn block_light(&self, _: i32, _: i32, _: i32) -> i32 {
+            0
+        }
+        fn sky_darken(&self) -> i32 {
+            0
+        }
+        fn thundering(&self) -> bool {
+            false
+        }
+        fn sea_level(&self) -> i32 {
+            63
+        }
+        fn world_surface(&self, _: i32, _: i32) -> i32 {
+            1
+        }
+        fn peaceful(&self) -> bool {
+            false
+        }
+        fn dimension_type(&self) -> &horizon_world::dimension_type::DimensionFacts {
+            horizon_world::dimension_type::DimensionFacts::vanilla("minecraft:overworld").unwrap()
+        }
+        fn surface_slime_chance(&self, _: i32, _: i32, _: i32) -> f32 {
+            0.0
+        }
+        fn world_seed(&self) -> i64 {
+            0
+        }
+        fn player_near(&self, _: f64, _: f64, _: f64, _: f64) -> bool {
+            false
+        }
+    }
+
+    /// The feet positions `SpawnUtil.trySpawnMob` draws from a level random
+    /// seeded `seed` on the flat world, in vanilla's order per attempt
+    /// (dx, dz, then the created golem's yaw): the independent expectation
+    /// the summon is checked against.
+    fn golem_columns(seed: i64) -> Vec<[i32; 3]> {
+        let mut rng = LegacyRandom::new(seed);
+        (0..10)
+            .map(|_| {
+                let dx = rng.next_int_bound(17).unwrap() - 8;
+                let dz = rng.next_int_bound(17).unwrap() - 8;
+                let _ = rng.next_float();
+                [dx, 1, dz]
+            })
+            .collect()
+    }
+
+    fn golem_at([x, y, z]: [i32; 3]) -> Vec3 {
+        Vec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5)
+    }
+
+    /// The summoned golem's box at a feet position (1.4 wide, 2.7 tall).
+    fn golem_box([x, y, z]: [i32; 3]) -> Aabb {
+        Aabb::new(
+            Vec3::new(
+                f64::from(x) + 0.5 - 0.7,
+                f64::from(y),
+                f64::from(z) + 0.5 - 0.7,
+            ),
+            Vec3::new(
+                f64::from(x) + 0.5 + 0.7,
+                f64::from(y) + 2.7,
+                f64::from(z) + 0.5 + 0.7,
+            ),
+        )
+    }
+
+    fn summon_with(seed: i64, blockers: &[Aabb]) -> (Option<Vec3>, usize) {
+        let level = GolemFlat::new();
+        let created = Cell::new(0);
+        let mut rng = LegacyRandom::new(seed);
+        let at = summon_golem(
+            &level,
+            [0, 1, 0],
+            blockers,
+            1.4,
+            2.7,
+            &mut rng,
+            |_rng, at, _yaw| {
+                created.set(created.get() + 1);
+                at
+            },
+        );
+        (at, created.get())
+    }
+
+    /// `IronGolem.checkSpawnObstruction`'s last conjunct: a column whose box
+    /// meets a blocking entity is discarded after its golem is created, and
+    /// the next attempt summons; all ten blocked, no golem.
+    #[test]
+    fn a_blocked_golem_candidate_is_discarded_and_a_later_attempt_summons() {
+        let seed = 42;
+        let columns = golem_columns(seed);
+        let first = columns[0];
+        let (at, created) = summon_with(seed, &[]);
+        assert_eq!(at, Some(golem_at(first)));
+        assert_eq!(created, 1);
+
+        let blocker = golem_box(first);
+        let later = columns
+            .iter()
+            .skip(1)
+            .copied()
+            .find(|c| !golem_box(*c).intersects(blocker))
+            .expect("a later unblocked column within ten attempts");
+        let (at, created) = summon_with(seed, &[blocker]);
+        assert_eq!(at, Some(golem_at(later)));
+        assert!(
+            created >= 2,
+            "the blocked attempt was created and discarded"
+        );
+
+        let everywhere = Aabb::new(Vec3::new(-20.0, 0.0, -20.0), Vec3::new(20.0, 5.0, 20.0));
+        let (at, created) = summon_with(seed, &[everywhere]);
+        assert_eq!(at, None);
+        assert_eq!(created, 10);
     }
 
     fn memory_fixture() -> Mob {
