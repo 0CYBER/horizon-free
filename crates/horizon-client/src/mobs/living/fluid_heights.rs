@@ -1,10 +1,13 @@
 //! A mob's fluid heights and the fluid at its eyes (`Entity.updateFluidHeightAndDoFluidPushing`,
 //! `updateFluidOnEyes`), as its tick reads them over the scene.
 use super::super::MobWorld;
-use super::Fluids;
+use super::{FlowScene, Fluids};
 use crate::blocks::Fluid;
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::jmath::Floor;
+use horizon_core::position::BlockPos;
+use horizon_world::entity_fluid::CurrentAccumulator;
+use horizon_world::fluid::FluidKind;
 
 impl MobWorld<'_> {
     /// FluidState.getHeight: a full block under the same fluid, else amount / 9.
@@ -29,6 +32,26 @@ impl MobWorld<'_> {
     /// in `bounds` deflated by 0.001 and measures each depth from `bottom`, the
     /// entity's own box bottom (`getBoundingBox().minY`).
     pub fn fluids_from(&self, bounds: Aabb, bottom: f64, eye_y: f64) -> Fluids {
+        self.fluids_inner(bounds, bottom, eye_y, false).0
+    }
+    /// [`Self::fluids`] with the currents of the same scan
+    /// (`Entity.updateFluidHeightAndDoFluidPushing`): the heights and the
+    /// current accumulators over the deflated box, measured from the box's
+    /// own bottom, in the one pass over its cells the two used to take.
+    pub fn fluids_and_currents(
+        &self,
+        bounds: Aabb,
+        eye_y: f64,
+    ) -> (Fluids, (CurrentAccumulator, CurrentAccumulator)) {
+        self.fluids_inner(bounds, bounds.min_position().y, eye_y, true)
+    }
+    fn fluids_inner(
+        &self,
+        bounds: Aabb,
+        bottom: f64,
+        eye_y: f64,
+        want_currents: bool,
+    ) -> (Fluids, (CurrentAccumulator, CurrentAccumulator)) {
         let b = bounds.deflate(Vec3::new(0.001, 0.001, 0.001));
         let (lo, hi) = (b.min_position(), b.max_position());
         let mut out = Fluids::default();
@@ -55,29 +78,72 @@ impl MobWorld<'_> {
             .world
             .may_hold(cells.0, cells.1, |s| self.facts.get(s).fluid != Fluid::None)
         {
-            return out;
+            return (
+                out,
+                (CurrentAccumulator::default(), CurrentAccumulator::default()),
+            );
         }
+        let mut currents = (CurrentAccumulator::default(), CurrentAccumulator::default());
+        let mut scene = FlowScene(self);
         for x in lo.x.floor_i32()..=(hi.x.ceil_i32() - 1) {
             for y in lo.y.floor_i32()..=(hi.y.ceil_i32() - 1) {
                 for z in lo.z.floor_i32()..=(hi.z.ceil_i32() - 1) {
-                    let (fluid, h) = self.fluid_height(x, y, z);
-                    if fluid == Fluid::None {
-                        continue;
+                    // `fluid_height` with the cell's state read once for both
+                    // answers: its own fluid, else the height the block above
+                    // leaves it.
+                    let id = self.world.block(x, y, z);
+                    let f = self.facts.get(id);
+                    let (fluid, h) = if f.fluid == Fluid::None {
+                        (Fluid::None, 0.0)
+                    } else if self.facts.get(self.world.block(x, y + 1, z)).fluid == f.fluid {
+                        (f.fluid, 1.0)
+                    } else {
+                        (f.fluid, f64::from(f.fluid_level) / 9.0)
+                    };
+                    if fluid != Fluid::None {
+                        let top = f64::from(y) + h;
+                        if top >= lo.y {
+                            let depth = top - bottom;
+                            match fluid {
+                                Fluid::Water => {
+                                    out.water = out.water.max(depth);
+                                    out.in_water = true;
+                                }
+                                Fluid::Lava => {
+                                    out.lava = out.lava.max(depth);
+                                    out.in_lava = true;
+                                }
+                                // A mod's fluid is in neither tag: no entity swims in it.
+                                Fluid::None | Fluid::Modded => {}
+                            }
+                        }
                     }
-                    let top = f64::from(y) + h;
-                    if top >= lo.y {
-                        let depth = top - bottom;
-                        match fluid {
-                            Fluid::Water => {
-                                out.water = out.water.max(depth);
-                                out.in_water = true;
+                    if want_currents {
+                        // `fluid_currents` over this cell: bucketed by the
+                        // fluid state, its surface the height above, so a
+                        // state the facts call no fluid still pushes here.
+                        let state = self.fluid_tables.fluid(id);
+                        let current = match state.kind() {
+                            FluidKind::Empty | FluidKind::Mod(_) | FluidKind::ModFlowing(_) => {
+                                continue;
                             }
-                            Fluid::Lava => {
-                                out.lava = out.lava.max(depth);
-                                out.in_lava = true;
+                            FluidKind::Water | FluidKind::FlowingWater => &mut currents.0,
+                            FluidKind::Lava | FluidKind::FlowingLava => &mut currents.1,
+                        };
+                        let surface = f64::from(y) + h;
+                        if surface >= lo.y {
+                            current.height = current.height.max(surface - bottom);
+                            let mut flow = crate::motion::pushing_flow(
+                                self.loop_context,
+                                &mut scene,
+                                state,
+                                BlockPos::new(x, y, z),
+                            )
+                            .unwrap_or(Vec3::ZERO);
+                            if current.height < 0.4 {
+                                flow = flow.scale(current.height);
                             }
-                            // A mod's fluid is in neither tag: no entity swims in it.
-                            Fluid::None | Fluid::Modded => {}
+                            current.accumulate(flow);
                         }
                     }
                 }
@@ -113,7 +179,7 @@ impl MobWorld<'_> {
                 *eyes = true;
             }
         }
-        out
+        (out, currents)
     }
 }
 
@@ -190,5 +256,53 @@ mod tests {
         assert!(shallow.in_lava && !shallow.eye_in_lava);
         assert!(near(shallow.lava, 2.0 + 8.0 / 9.0 - 2.5));
         assert!(boat.in_water && near(boat.water, depth));
+    }
+
+    /// A zombie standing in a water source whose east neighbour is one level lower is pushed
+    /// east by vanilla's 0.014 (`EntityFluidInteraction.applyCurrentTo`: the flow, normalised,
+    /// times 0.014, from rest) by the tick's `update_fluids`. A zombie 36 blocks up, in a chunk
+    /// section with no fluid, is neither in water nor pushed.
+    #[test]
+    #[ignore = "daily"]
+    fn update_fluids_pushes_a_mob_along_the_flow_and_leaves_a_dry_one_alone() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            world
+                .chunks
+                .insert((1, 1), Arc::new(crate::chunk::Chunk::empty(1, 1)));
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            let water = registry.default_state("minecraft:water").unwrap();
+            let mut flowing_state = registry.state(water).unwrap().clone();
+            flowing_state.properties.insert("level".into(), "1".into());
+            let flowing = registry.resolve(&flowing_state).unwrap();
+            for x in 19..=21 {
+                for z in 19..=21 {
+                    world.set(x, 3, z, stone).unwrap();
+                    world
+                        .set(x, 4, z, if x == 21 && z == 20 { flowing } else { water })
+                        .unwrap();
+                }
+            }
+        };
+        let mut seen = None;
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let kind = Arc::new(types.types["minecraft:zombie"].clone());
+            let tick = |y: f64| {
+                let mut m = Mob::new(1, kind.clone(), Vec3::new(20.5, y, 20.5), 0.0);
+                m.update_fluids(w, &mut Vec::new());
+                (m.fluids.in_water, m.velocity)
+            };
+            seen = Some([tick(4.0), tick(40.0)]);
+        });
+        if !ran {
+            eprintln!("Prepared mob data unavailable; the mob fluid checks did not run");
+            return;
+        }
+        let [(wet, pushed), (dry, still)] = seen.expect("the world ran");
+        assert!(wet);
+        assert!((pushed.x - 0.014).abs() < 1e-12, "pushed {pushed:?}");
+        assert!(pushed.y == 0.0 && pushed.z == 0.0, "pushed {pushed:?}");
+        assert!(!dry);
+        assert_eq!(still, Vec3::ZERO);
     }
 }

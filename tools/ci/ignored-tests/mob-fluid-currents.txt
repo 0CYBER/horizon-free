@@ -1,0 +1,2 @@
+# Mob fluid current push through update_fluids (#24095).
+horizon-client-lib mobs::living::fluid_heights::tests::update_fluids_pushes_a_mob_along_the_flow_and_leaves_a_dry_one_alone lib daily resources

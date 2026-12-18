@@ -237,8 +237,18 @@ impl MobWorld<'_> {
     /// `Entity.updateFluidInteraction`'s pushes for an entity fluids push
     /// (`isPushedByFluid`) with the box `bounds`: its `velocity` after the
     /// water's and the lava's currents (`EntityFluidInteraction.applyCurrentTo`).
-    pub fn pushed_by_currents(&self, bounds: Aabb, mut velocity: Vec3) -> Vec3 {
+    pub fn pushed_by_currents(&self, bounds: Aabb, velocity: Vec3) -> Vec3 {
         let (water, lava) = self.fluid_currents(bounds);
+        self.apply_fluid_currents(&water, &lava, velocity)
+    }
+    /// `EntityFluidInteraction.applyCurrentTo` for the currents a scan
+    /// accumulated: the water's and the lava's pushes on `velocity`.
+    fn apply_fluid_currents(
+        &self,
+        water: &CurrentAccumulator,
+        lava: &CurrentAccumulator,
+        mut velocity: Vec3,
+    ) -> Vec3 {
         let lava_scale = if self.dimension_type.fast_lava {
             0.007
         } else {
@@ -1189,21 +1199,33 @@ impl Mob {
         &self,
         w: &MobWorld,
         boat: Option<crate::motion::RiddenBoat>,
-    ) -> (Fluids, bool) {
+    ) -> (
+        Fluids,
+        bool,
+        Option<(CurrentAccumulator, CurrentAccumulator)>,
+    ) {
         let b = self.bounds();
         let Some(boat) = boat.filter(|boat| !boat.under_water) else {
-            return (w.fluids(b, self.eye_y()), true);
+            // The unmodified box: its currents come from the same scan,
+            // unless this mob is not pushed by fluid and never reads them.
+            return if self.pushed_by_fluid() {
+                let (fluids, currents) = w.fluids_and_currents(b, self.eye_y());
+                (fluids, true, Some(currents))
+            } else {
+                (w.fluids(b, self.eye_y()), true, None)
+            };
         };
         // `fluids` deflates the box by 0.001 itself: the deflated top against
         // the boat's, and the deflated bottom raised to it, as vanilla does.
         let (lo, hi) = (b.min_position(), b.max_position());
         if boat.max_y >= hi.y - 0.001 {
-            return (Fluids::default(), false);
+            return (Fluids::default(), false, None);
         }
         let lo = Vec3::new(lo.x, lo.y.max(boat.max_y - 0.001), lo.z);
         (
             w.fluids_from(Aabb::new(lo, hi), b.min_position().y, self.eye_y()),
             false,
+            None,
         )
     }
     /// The inputs `MobWorld::fluids_from` reads for the mob's own box, in the
@@ -1245,15 +1267,20 @@ impl Mob {
             .fluids
             .boat
             .filter(|(id, _)| self.extra.mount == Some(*id));
-        let (measured, own_box) = self.fluid_interaction(w, boat.map(|(_, b)| b));
-        self.fluids = measured;
+        let (fluids, own_box, currents) = self.fluid_interaction(w, boat.map(|(_, b)| b));
+        self.fluids = fluids;
         self.fluids.boat = boat;
         let stamp = (own_box && self.extra.mount.is_none() && self.fluids.is_dry())
             .then(|| self.fluid_measure_stamp(w));
         self.fluid_measure = stamp;
         // EntityFluidInteraction.applyCurrentTo: the flow pushes the mob.
+        // A boat passenger's currents are read over its whole box, as
+        // `pushed_by_currents` reads them; the scan's own box is the mob's.
         if (self.fluids.in_water || self.fluids.in_lava) && self.pushed_by_fluid() {
-            self.velocity = w.pushed_by_currents(self.bounds(), self.velocity);
+            self.velocity = match currents {
+                Some((water, lava)) => w.apply_fluid_currents(&water, &lava, self.velocity),
+                None => w.pushed_by_currents(self.bounds(), self.velocity),
+            };
         }
         if self.fluids.in_water {
             self.fall_distance = 0.0;
