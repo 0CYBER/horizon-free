@@ -653,7 +653,8 @@ impl Game<'_> {
                     slot.age = old.age;
                     slot.previous = slot.position;
                     // Wolf.readAdditionalSaveData initializes persistent anger at
-                    // the live level clock, just as load_mob does on admission.
+                    // the live level clock, just as load_mob does on admission
+                    // (`adopt_anger_end` also settles a legacy `AngerTime`).
                     if slot.species() == horizon_client::mobs::Species::Wolf {
                         horizon_client::mobs::adopt_anger_end(slot, self.world.game_time);
                     } else if slot.species() == horizon_client::mobs::Species::Bee {
@@ -661,6 +662,11 @@ impl Game<'_> {
                         // `AngerTime`, at the live level clock as on admission.
                         horizon_client::mobs::bee::finish_load(slot, self.world.game_time);
                     } else {
+                        if horizon_client::mobs::persistent_anger(slot.species()) {
+                            // The same legacy settle, for the other
+                            // `NeutralMob`s, at the live level clock.
+                            horizon_client::mobs::finish_load_anger(slot, self.world.game_time);
+                        }
                         // `readPersistentAngerSaveData` set the end time as written.
                         slot.extra.anger_stamp = Some((slot.extra.anger, slot.age));
                     }

@@ -597,6 +597,11 @@ impl Game<'_> {
             // `NeutralMob.setTimeToRemainAngry` for a legacy `AngerTime`.
             horizon_client::mobs::bee::finish_load(&mut m, self.world.game_time);
         }
+        if horizon_client::mobs::persistent_anger(m.species()) {
+            // The same legacy settle for the other `NeutralMob`s, before the
+            // countdown below is read from the end time.
+            horizon_client::mobs::finish_load_anger(&mut m, self.world.game_time);
+        }
         // `NeutralMob.readPersistentAngerSaveData`: the anger runs until its
         // end time, and the mob is angry at the target again, through
         // `Mob.setTarget` -> `asValidTarget`: a player the golem cannot attack

@@ -527,6 +527,7 @@ fn zombified_piglin_step(m: &mut Mob, cx: &mut Cx) {
             m.extra.angry_at = None;
             m.extra.angry_at_ref = None;
             m.extra.anger_end = -1;
+            m.extra.anger_time = None;
             m.extra.flag2 = false;
         }
     } else if has_speed {

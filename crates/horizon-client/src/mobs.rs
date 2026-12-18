@@ -71,7 +71,8 @@ pub use mob_slot::MobSlot;
 mod push;
 mod type_attributes;
 pub use neutral_anger::{
-    adopt_anger_end, anger_left, persistent_anger, resume_anger, settle_anger_end,
+    adopt_anger_end, anger_left, finish_load_anger, persistent_anger, resume_anger,
+    settle_anger_end,
 };
 mod hit_attempt;
 mod knockback;
@@ -1316,6 +1317,12 @@ pub struct Extra {
     /// anger ends at, -1 when the mob is calm. The save keeps it, so the
     /// anger goes on while the chunk is unloaded.
     pub anger_end: i64,
+    /// A legacy `AngerTime` read from a save: ticks of anger left, not yet
+    /// turned into the absolute `anger_end`
+    /// (`NeutralMob.setTimeToRemainAngry` adds it to the level's game time).
+    /// Loading has no clock, so `neutral_anger::finish_load_anger` (at admission
+    /// and `/data` merge, else the first tick) settles it once known.
+    pub anger_time: Option<i64>,
     /// Countdown and age when `anger_end` was last settled (`neutral_anger`).
     pub anger_stamp: Option<(i32, u32)>,
     /// `NeutralMob.getPersistentAngerTarget`: the entity the mob is angry

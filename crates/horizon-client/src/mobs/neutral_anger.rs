@@ -37,9 +37,19 @@ pub fn persistent_anger(s: Species) -> bool {
             | Species::ZombifiedPiglin
     )
 }
+/// `NeutralMob.setTimeToRemainAngry` for a legacy `AngerTime` read at load
+/// with no clock at hand: the remaining ticks become an absolute end at the
+/// level's game time. Taken once, so settling at admission (or a `/data`
+/// merge) and again at the first tick never anchors it twice.
+pub fn finish_load_anger(m: &mut Mob, game_time: i64) {
+    if let Some(remaining) = m.extra.anger_time.take() {
+        m.extra.anger_end = game_time.wrapping_add(remaining);
+    }
+}
 /// `NeutralMob.readPersistentAngerSaveData`: the gameplay countdown restarts
 /// from the end time just read, and the pair is remembered as untouched.
 pub fn adopt_anger_end(m: &mut Mob, game_time: i64) {
+    finish_load_anger(m, game_time);
     m.extra.anger = anger_left(m.extra.anger_end, game_time);
     m.extra.anger_stamp = Some((m.extra.anger, m.age));
 }
@@ -75,6 +85,9 @@ pub fn settle_anger_end(m: &mut Mob, game_time: i64) -> i64 {
         } else {
             -1
         };
+        // The countdown the gameplay set wins over a legacy `AngerTime` no
+        // load path settled yet, as a restarted timer does for a bee.
+        m.extra.anger_time = None;
     }
     m.extra.anger_stamp = Some((anger, m.age));
     m.extra.anger_end
@@ -91,6 +104,7 @@ pub fn init(m: &mut Mob) {
 pub fn stop(m: &mut Mob) {
     m.extra.anger = 0;
     m.extra.anger_end = -1;
+    m.extra.anger_time = None;
     m.extra.angry_at = None;
     m.extra.angry_at_ref = None;
 }
@@ -122,6 +136,11 @@ pub(super) fn tick_until_consumption(
 /// Start either a complete tick or the first segment of a pausable tick.
 pub(super) fn before_tick(m: &mut Mob, game_time: i64) {
     if persistent_anger(m.species()) {
+        // A legacy `AngerTime` no load path settled yet anchors at this
+        // first tick, and the countdown starts from it there.
+        if m.extra.anger_time.is_some() {
+            adopt_anger_end(m, game_time);
+        }
         resume_anger(m, game_time);
     }
 }
@@ -297,5 +316,73 @@ mod tests {
                 .anger_end,
             0
         );
+    }
+    /// A legacy `AngerTime` settles into the absolute end at the clock it is
+    /// given, exactly once (`setTimeToRemainAngry`): a second settle at a
+    /// later clock does not re-anchor it, `adopt_anger_end` (the wolf's
+    /// `/data` path) settles it too, and `stopBeingAngry` forgets it rather
+    /// than letting it resurrect the anger.
+    #[test]
+    fn a_legacy_anger_time_settles_once_at_its_clock() {
+        let mut m = neutral(Species::Wolf, "minecraft:wolf");
+        m.extra.anger_time = Some(600);
+        finish_load_anger(&mut m, 1000);
+        assert_eq!(m.extra.anger_end, 1600);
+        assert_eq!(m.extra.anger_time, None);
+        finish_load_anger(&mut m, 2000);
+        assert_eq!(m.extra.anger_end, 1600, "taken once");
+
+        let mut w = neutral(Species::Wolf, "minecraft:wolf");
+        w.extra.anger_time = Some(600);
+        adopt_anger_end(&mut w, 1000);
+        assert_eq!(w.extra.anger_end, 1600);
+        assert_eq!(w.extra.anger, 600);
+        assert_eq!(w.extra.anger_time, None);
+
+        let mut s = neutral(Species::Wolf, "minecraft:wolf");
+        s.extra.anger_time = Some(600);
+        stop(&mut s);
+        assert_eq!(s.extra.anger_end, -1);
+        assert_eq!(s.extra.anger_time, None, "stopped anger stays stopped");
+    }
+    /// Across admission and the first tick the legacy anger anchors only
+    /// once: settled at admission, the end the countdown derives from is
+    /// the admission one at every later tick; never settled, the first
+    /// tick anchors it there and the countdown runs from it.
+    #[test]
+    fn a_legacy_anger_time_anchors_once_across_admission_and_first_tick() {
+        // One tick of the mob's own countdown, as `updatePersistentAnger`
+        // runs it without a target.
+        let countdown = |m: &mut Mob| {
+            if m.extra.anger > 0 {
+                m.extra.anger -= 1;
+            }
+            true
+        };
+        let mut m = neutral(Species::Wolf, "minecraft:wolf");
+        m.extra.anger_time = Some(600);
+        finish_load_anger(&mut m, 1000);
+        m.extra.anger = anger_left(m.extra.anger_end, 1000);
+        around_tick(&mut m, 1001, countdown);
+        assert_eq!(m.extra.anger_end, 1600, "admission anchor kept");
+        assert_eq!(m.extra.anger, 599);
+        around_tick(&mut m, 1002, countdown);
+        assert_eq!(m.extra.anger_end, 1600);
+        assert_eq!(m.extra.anger, 598);
+
+        for (species, id) in [
+            (Species::Wolf, "minecraft:wolf"),
+            (Species::IronGolem, "minecraft:iron_golem"),
+        ] {
+            let mut m = neutral(species, id);
+            m.extra.anger_time = Some(600);
+            around_tick(&mut m, 5000, countdown);
+            assert_eq!(m.extra.anger_end, 5600, "{id}: first tick anchors");
+            assert_eq!(m.extra.anger, 600, "{id}");
+            assert_eq!(m.extra.anger_time, None, "{id}");
+            around_tick(&mut m, 5001, countdown);
+            assert_eq!(m.extra.anger_end, 5600, "{id}: not re-anchored");
+            assert_eq!(m.extra.anger, 599, "{id}");
+        }
     }
 }

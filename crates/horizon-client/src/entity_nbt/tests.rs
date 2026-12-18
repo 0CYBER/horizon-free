@@ -920,6 +920,68 @@ fn a_horses_legacy_owner_name_converts_and_a_cleared_owner_stays_cleared() {
     );
 }
 
+/// `NeutralMob.readPersistentAngerSaveData` is shared by every `NeutralMob`
+/// that keeps its anger in `Extra`: `anger_end_time` by `getLong` wins;
+/// absent, the legacy `AngerTime` by `getInt` is ticks remaining, settled
+/// into an end time by `setTimeToRemainAngry` at the level clock; both
+/// absent, -1. Every numeric tag converts by `intValue` (a double floors).
+#[test]
+fn a_neutral_mobs_legacy_anger_time_becomes_remaining_ticks() {
+    for (species, id) in [
+        (crate::mobs::Species::Wolf, "minecraft:wolf"),
+        (crate::mobs::Species::IronGolem, "minecraft:iron_golem"),
+        (crate::mobs::Species::PolarBear, "minecraft:polar_bear"),
+        (crate::mobs::Species::Enderman, "minecraft:enderman"),
+        (
+            crate::mobs::Species::ZombifiedPiglin,
+            "minecraft:zombified_piglin",
+        ),
+    ] {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let ty = Arc::make_mut(&mut kind);
+        ty.id = id.into();
+        ty.species = species;
+        let types = [(id.into(), kind)].into();
+        let load = |extra: Vec<(&str, Tag)>| {
+            let mut fields = vec![("id", string(id)), ("Pos", doubles(&[4.5, 220.0, 4.5]))];
+            fields.extend(extra);
+            mob_from_nbt(&Tag::compound(fields), &types, 1, None).unwrap()
+        };
+        let mut m = load(vec![("AngerTime", Tag::Int(600))]);
+        assert_eq!(m.extra.anger_end, -1, "{id}: unsettled until a clock");
+        assert_eq!(m.extra.anger_time, Some(600), "{id}");
+        // Any numeric tag, by `intValue`: a long narrows, a double floors.
+        assert_eq!(
+            load(vec![("AngerTime", Tag::Long(600))]).extra.anger_time,
+            Some(600),
+            "{id}"
+        );
+        assert_eq!(
+            load(vec![("AngerTime", Tag::Double(600.9_f64.to_bits()))])
+                .extra
+                .anger_time,
+            Some(600),
+            "{id}"
+        );
+        // Settled at game time 1000, the anger ends 600 ticks later, once.
+        crate::mobs::finish_load_anger(&mut m, 1000);
+        assert_eq!(m.extra.anger_end, 1600, "{id}");
+        assert_eq!(m.extra.anger_time, None, "{id}");
+        crate::mobs::finish_load_anger(&mut m, 2000);
+        assert_eq!(m.extra.anger_end, 1600, "{id}: no double settle");
+        // Both present: `anger_end_time` wins. Neither: -1, as vanilla.
+        let m = load(vec![
+            ("anger_end_time", Tag::Long(42)),
+            ("AngerTime", Tag::Int(600)),
+        ]);
+        assert_eq!(m.extra.anger_end, 42, "{id}");
+        assert_eq!(m.extra.anger_time, None, "{id}");
+        let m = load(vec![]);
+        assert_eq!(m.extra.anger_end, -1, "{id}");
+        assert_eq!(m.extra.anger_time, None, "{id}");
+    }
+}
+
 /// `Wolf` and `Cat` read `CollarColor` with `DyeColor.LEGACY_ID_CODEC`: a
 /// byte through `DyeColor.byId`, whose out-of-range answer is the first
 /// colour, white (`OutOfBoundsStrategy.ZERO`). Nothing wraps.

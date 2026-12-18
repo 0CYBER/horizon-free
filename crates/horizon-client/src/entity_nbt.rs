@@ -2365,9 +2365,27 @@ fn mob_from_nbt_at(
     m.extra.death_table_seed = number(tag.get("DeathLootTableSeed")).unwrap_or(0);
     refs::read_last_hurt_by(&mut m, tag);
     // `NeutralMob.readPersistentAngerSaveData`: the anger end time and the
-    // target come back with the mob.
+    // target come back with the mob. `anger_end_time` by `getLong` wins;
+    // absent, the legacy `AngerTime` by `getInt` is ticks remaining, turned
+    // into an end time by `setTimeToRemainAngry` once a clock is known (see
+    // `neutral_anger::finish_load_anger`); both absent, -1.
     if persistent_anger(m.species()) {
-        m.extra.anger_end = number(tag.get("anger_end_time")).unwrap_or(-1);
+        match number(tag.get("anger_end_time")) {
+            Some(end) => {
+                m.extra.anger_end = end;
+                m.extra.anger_time = None;
+            }
+            None => match tag.get("AngerTime").and_then(int_value) {
+                Some(remaining) => {
+                    m.extra.anger_end = -1;
+                    m.extra.anger_time = Some(i64::from(remaining));
+                }
+                None => {
+                    m.extra.anger_end = -1;
+                    m.extra.anger_time = None;
+                }
+            },
+        }
         // Anger at an entity other than the player is anger at a mob that may
         // not be resolved yet (`EntityReference`): kept as its UUID beside
         // the `Who::Mob(0)` sentinel, and still not `isAngryAtAllPlayers`.
