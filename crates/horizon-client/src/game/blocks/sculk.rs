@@ -2998,9 +2998,11 @@ impl Game<'_> {
             face,
             hit: Vec3::new(point[0], point[1], point[2]),
             inside,
-            yaw: self.yaw,
-            pitch: self.pitch,
-            sneaking,
+            source: horizon_world::level::PlacementSource::Player {
+                yaw: self.yaw,
+                pitch: self.pitch,
+                sneaking,
+            },
             item: held.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };

@@ -2001,9 +2001,11 @@ impl World<'_> {
             face,
             hit,
             inside: false,
-            yaw,
-            pitch,
-            sneaking: false,
+            source: PlacementSource::Player {
+                yaw,
+                pitch,
+                sneaking: false,
+            },
             item: format!("minecraft:{item}"),
             can_use_game_master_blocks: false,
         };
@@ -4958,6 +4960,7 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         face: Direction,
         item: String,
         sneaking: bool,
+        source: PlacementSource,
         replace_clicked: bool,
         fluid: FluidState,
     }
@@ -4968,6 +4971,7 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         block: BlockId,
         /// What it answers for that block.
         answer: Option<Option<BlockStateId>>,
+        source: Option<PlacementSource>,
         asked: RefCell<Vec<Asked>>,
     }
     impl crate::level::BlockEntityNeighbors for Placer {}
@@ -4990,6 +4994,9 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         fn emit(&mut self, event: LevelEvent) {
             self.inner.emit(event);
         }
+        fn placement_source(&self, _: &PlacementContext) -> Option<PlacementSource> {
+            self.source
+        }
         fn before_state_for_placement(
             &self,
             _ticks: &Ticks,
@@ -5004,7 +5011,8 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
                 clicked: context.hit_pos,
                 face: context.face,
                 item: context.item.clone(),
-                sneaking: context.sneaking,
+                sneaking: context.sneaking(),
+                source: context.source,
                 replace_clicked: context.replace_clicked,
                 fluid,
             });
@@ -5055,6 +5063,7 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         b,
         block: furnace_block,
         answer: Some(Some(facing("east"))),
+        source: None,
         asked: RefCell::new(Vec::new()),
     };
     let mut ticks = Ticks::new(0);
@@ -5067,9 +5076,11 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         face: Direction::Up,
         hit: Vec3::new(0.5, 1.0, 0.5),
         inside: false,
-        yaw: 0.0,
-        pitch: 0.0,
-        sneaking: false,
+        source: PlacementSource::Player {
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking: false,
+        },
         item: "minecraft:furnace".into(),
         can_use_game_master_blocks: false,
     };
@@ -5097,7 +5108,11 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
     let water = f.registry.default_state("minecraft:water").unwrap();
     level.set_raw(BlockPos::new(0, 1, 0), water);
     ctx.clicked_pos = BlockPos::new(0, 1, 0);
-    ctx.sneaking = true;
+    ctx.source = PlacementSource::Player {
+        yaw: 0.0,
+        pitch: 0.0,
+        sneaking: true,
+    };
     assert_eq!(
         b.state_for_placement(&mut level, &mut ticks, furnace_block, &ctx),
         Some(facing("east"))
@@ -5140,9 +5155,9 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         face: Direction::East,
         hit: Vec3::new(3.0, 1.0, 1.5),
         inside: false,
-        yaw: 270.0,
-        pitch: 0.0,
-        sneaking: false,
+        source: PlacementSource::Directional {
+            direction: Direction::East,
+        },
         item: "minecraft:furnace".into(),
         can_use_game_master_blocks: false,
     };
@@ -5161,6 +5176,12 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
     assert_eq!(pos, front);
     assert_eq!(item, "minecraft:furnace");
     assert!(replace_clicked, "the front block is air: it is replaced");
+    assert_eq!(
+        level.asked.borrow()[0].source,
+        PlacementSource::Directional {
+            direction: Direction::East
+        }
+    );
     // A made-up id is not trusted, nor is another block's state: the block
     // places as vanilla's would.
     level.answer = Some(Some(BlockStateId(u32::MAX)));
@@ -5173,6 +5194,45 @@ fn the_level_chooses_the_state_a_block_is_placed_in() {
         b.state_for_placement(&mut level, &mut ticks, furnace_block, &ctx),
         Some(furnace)
     );
+
+    // A player's item chooses a directional source before target resolution.
+    // The stone cannot be replaced: no offset into the water above it, even
+    // though that would be a valid player placement.
+    level.answer = None;
+    level.source = Some(dispenser.source);
+    ctx.clicked_pos = ground;
+    assert!(!b.block_place_can_place(&mut level, &mut ticks, &ctx));
+    assert_eq!(
+        b.place_block(&mut level, &mut ticks, &ctx),
+        PlaceOutcome::Failed
+    );
+    assert_eq!(level.block_state(BlockPos::new(0, 1, 0)), water);
+    level.asked.borrow_mut().clear();
+    assert_eq!(
+        b.state_for_placement(&mut level, &mut ticks, furnace_block, &ctx),
+        Some(facing("west"))
+    );
+    assert_eq!(asked(&level).1, ground);
+    assert!(!asked(&level).6);
+    assert_eq!(level.asked.borrow()[0].source, dispenser.source);
+
+    // Switching the same click back to player rules permits the offset.
+    level.source = Some(ctx.source);
+    ctx.source = dispenser.source;
+    assert!(b.block_place_can_place(&mut level, &mut ticks, &ctx));
+    let preview = b.placement_preview(&mut level, &mut ticks, &ctx).unwrap();
+    assert_eq!(preview.pos, BlockPos::new(0, 1, 0));
+    assert_eq!(preview.state, furnace);
+
+    // SpeleothemBlock needs a player's vertical view even with valid support.
+    level.source = None;
+    ctx.clicked_pos = preview.pos;
+    ctx.item = "minecraft:pointed_dripstone".into();
+    assert_eq!(
+        b.place_block(&mut level, &mut ticks, &ctx),
+        PlaceOutcome::Failed
+    );
+    assert_eq!(level.block_state(preview.pos), water);
 }
 
 #[test]
@@ -5262,9 +5322,11 @@ fn survive_hooks_answer_for_the_block() {
             face: Direction::Up,
             hit: horizon_core::geometry::Vec3::new(1.5, 2.0, 1.5),
             inside: false,
-            yaw: 0.0,
-            pitch: 0.0,
-            sneaking: false,
+            source: PlacementSource::Player {
+                yaw: 0.0,
+                pitch: 0.0,
+                sneaking: false,
+            },
             item: item.into(),
             can_use_game_master_blocks: false,
         };
@@ -5332,9 +5394,11 @@ fn a_level_can_answer_what_makes_a_campfire_signal() {
             face: Direction::Up,
             hit: horizon_core::geometry::Vec3::new(0.5, 1.0, 0.5),
             inside: false,
-            yaw: 0.0,
-            pitch: 0.0,
-            sneaking: false,
+            source: PlacementSource::Player {
+                yaw: 0.0,
+                pitch: 0.0,
+                sneaking: false,
+            },
             item: "minecraft:campfire".into(),
             can_use_game_master_blocks: false,
         };

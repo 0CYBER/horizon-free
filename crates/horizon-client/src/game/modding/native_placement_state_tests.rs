@@ -8,7 +8,7 @@ use horizon_client::chunk::Chunk;
 use horizon_core::{geometry::Direction, position::BlockPos, random::RandomSource};
 use mod_api::{
     self, BlockKey, BlockPart, BlockState, Hooks, LevelHost, LevelReadError, PlacementContext,
-    Registrar, StateForPlacementEvent, WorldEpoch,
+    PlacementSource, Registrar, StateForPlacementEvent, WorldEpoch,
 };
 use std::sync::{
     Arc, Mutex,
@@ -53,7 +53,11 @@ fn vanilla_placement_candidates_nether_bounds_and_no_side_effects() {
 
         // 1. Oak stairs: facing from yaw (facing east = -90), top half from hit.y > 0.5.
         let mut ctx = PlacementContext::new(BlockPos::new(4, 64, 4), Direction::North, None);
-        ctx.yaw = -90.0;
+        ctx.source = PlacementSource::Player {
+            yaw: -90.0,
+            pitch: 0.0,
+            sneaking: false,
+        };
         ctx.hit = [4.5, 64.75, 4.0];
         let placed_stairs = level
             .state_for_placement(game, stairs, &ctx)
@@ -67,6 +71,14 @@ fn vanilla_placement_candidates_nether_bounds_and_no_side_effects() {
             state_prop(game, placed_stairs, "half").as_deref(),
             Some("top")
         );
+
+        let directional =
+            PlacementContext::directional(ctx.pos, Direction::West, Direction::Up, None);
+        let placed = level
+            .state_for_placement(game, stairs, &directional)
+            .unwrap()
+            .unwrap();
+        assert_eq!(state_prop(game, placed, "facing").as_deref(), Some("west"));
 
         // 2. Oak log: axis follows clicked face (East -> x, Up -> y, South -> z).
         for (face, expected_axis) in [
@@ -198,7 +210,10 @@ fn part_substitution_refusal_fallback_and_fluid_context() {
             *SEEN.lock().unwrap() = Some((
                 event.state,
                 event.context.pos,
-                event.context.sneaking,
+                matches!(
+                    event.context.source,
+                    PlacementSource::Player { sneaking: true, .. }
+                ),
                 !event.fluid.is_empty(),
             ));
             match MODE.load(Ordering::SeqCst) {
@@ -261,8 +276,11 @@ fn part_substitution_refusal_fallback_and_fluid_context() {
             game.world.set(6, 64, 6, water).unwrap();
 
             let mut ctx = PlacementContext::new(BlockPos::new(6, 64, 6), Direction::Up, None);
-            ctx.yaw = 0.0; // vanilla furnace faces opposite south = north
-            ctx.sneaking = true;
+            ctx.source = PlacementSource::Player {
+                yaw: 0.0,
+                pitch: 0.0,
+                sneaking: true,
+            };
 
             // Mode 1: Part substitutes facing=east and sees water fluid + sneaking.
             MODE.store(1, Ordering::SeqCst);
@@ -381,12 +399,20 @@ fn refusals_for_stale_unavailable_parked_phase_and_invalid_context() {
             },
             {
                 let mut c = valid_ctx.clone();
-                c.yaw = f32::NAN;
+                c.source = PlacementSource::Player {
+                    yaw: f32::NAN,
+                    pitch: 0.0,
+                    sneaking: false,
+                };
                 c
             },
             {
                 let mut c = valid_ctx.clone();
-                c.pitch = f32::INFINITY;
+                c.source = PlacementSource::Player {
+                    yaw: 0.0,
+                    pitch: f32::INFINITY,
+                    sneaking: false,
+                };
                 c
             },
         ] {

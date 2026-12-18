@@ -407,6 +407,17 @@ impl GameLevel<'_> {
         self.fire_tick_block(ticks, dimension, pos, state, handled);
     }
 
+    /// An item may choose the source before resolving the clicked block.
+    #[inline(always)]
+    pub(in crate::game) fn native_placement_context(
+        &self,
+        dimension: LevelDimension,
+        context: &PlacementContext,
+        answer: &mut Option<mod_api::PlacementSource>,
+    ) {
+        self.fire_placement_context(dimension, context, answer);
+    }
+
     /// A block nothing in Horizon knows a `BonemealableBlock` for is about to
     /// take bone meal: vanilla's `BonemealableBlock.isValidBonemealTarget`,
     /// `state` the block's own state at `pos`. Answer `valid` for your own
@@ -4448,7 +4459,7 @@ impl LevelView<'_> {
     /// ignored) — or refuse the placement with `Some(None)`: the block goes
     /// nowhere and the stack is kept, as vanilla's `null`. Left empty, the
     /// block's own placement runs. `context` is
-    /// vanilla's `BlockPlaceContext` (the clicked face, the placer's rotation,
+    /// vanilla's `BlockPlaceContext` (the clicked face, player view or directional source,
     /// the clicked position, whether the clicked block is being replaced, the
     /// item in hand) and `fluid` the fluid in the position the block would go
     /// in, which a waterlogged block reads. Build the state from `state` with

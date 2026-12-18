@@ -10,7 +10,7 @@ pub trait Hooks {
     /// ignored) — or refuse the placement with `Some(None)`: the block goes
     /// nowhere and the stack is kept, as vanilla's `null`. Left empty, the
     /// block's own placement runs. `context` is
-    /// vanilla's `BlockPlaceContext` (the clicked face, the placer's rotation,
+    /// vanilla's `BlockPlaceContext` (the clicked face, player view or directional source,
     /// the clicked position, whether the clicked block is being replaced, the
     /// item in hand) and `fluid` the fluid in the position the block would go
     /// in, which a waterlogged block reads. Build the state from `state` with
@@ -34,6 +34,7 @@ pub trait Hooks {
         out = "answer",
         scope = "block",
         key = "state",
+        version = 2,
         target = "horizon_client::game::native_hooks::base::LevelView<'_>::native_state_for_placement",
         neoforge = "none (vanilla Block.getStateForPlacement; NeoForge adds no event or extension for it)"
     )]

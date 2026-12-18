@@ -1,0 +1,14 @@
+ids = [
+  "call:BackendMut::level_state_for_placement",
+  "method:BlockPart::state_for_placement",
+  "hook:state_for_placement",
+  "type:world::snapshots::PlacementContext",
+  "type:world::snapshots::PlacementContext.yaw",
+  "type:world::snapshots::PlacementContext.pitch",
+  "type:world::snapshots::PlacementContext.sneaking",
+  "type:world::snapshots::PlacementContext.source",
+  "type:world::snapshots::PlacementSource",
+  "handle:world::snapshots::PlacementContext::directional",
+]
+why = "Replaces flat yaw, pitch and sneaking fields on PlacementContext with an explicit source: PlacementSource (Player { yaw, pitch, sneaking } or Directional { direction }). Dispenser and falling-block placements no longer invent player look angles, so mods in BlockPart::state_for_placement can tell a player looking south from a south-facing dispenser and vanilla DirectionalPlaceContext overrides apply. Bumps state_for_placement from version 1 to 2."
+migrate = "Match context.source instead of reading context.yaw, context.pitch and context.sneaking directly: read { yaw, pitch, sneaking } from PlacementSource::Player and { direction } from PlacementSource::Directional. Use PlacementContext::directional for non-player placement, or return a PlacementSource from ItemPart::placement_context to change how the target is resolved. The same source applies to LevelRef::state_for_placement dry runs. Rebuild against the new API."

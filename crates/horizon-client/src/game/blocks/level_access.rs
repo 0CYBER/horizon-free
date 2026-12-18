@@ -682,6 +682,30 @@ impl LevelAccess for GameLevel<'_> {
             );
         }
     }
+    fn placement_source(&self, context: &PlacementContext) -> Option<PlacementSource> {
+        if !self.native_authoritative
+            || !mod_api::__private::item_listens(mod_api::HookId::PlacementContext, &context.item)
+        {
+            return None;
+        }
+        let mut answer = None;
+        self.native_placement_context(self.dimension, context, &mut answer);
+        match answer? {
+            mod_api::PlacementSource::Player {
+                yaw,
+                pitch,
+                sneaking,
+            } if yaw.is_finite() && pitch.is_finite() => Some(PlacementSource::Player {
+                yaw,
+                pitch,
+                sneaking,
+            }),
+            mod_api::PlacementSource::Directional { direction } => {
+                Some(PlacementSource::Directional { direction })
+            }
+            _ => None,
+        }
+    }
     #[allow(clippy::option_option)]
     fn before_state_for_placement(
         &self,

@@ -1821,7 +1821,7 @@ still go on each event or registrar.
   blocks: `answer` set to `Some(Some(state))` places that state (a state of that block, as vanilla sets properties on its own
   `defaultBlockState`; another block's is ignored), `Some(None)` refuses the placement (vanilla's `null`:
   the block goes nowhere and the stack is kept), and left empty the block's own placement runs. `context` is vanilla's
-  `BlockPlaceContext`: the clicked face, the placer's rotation, the clicked position, whether the clicked block is
+  `BlockPlaceContext`: the clicked face, the player view or directional source, the clicked position, whether the clicked block is
   being replaced and the item in hand. `fluid` is the fluid in the position the block would go in, which a
   waterlogged block reads. It is asked for every placer that goes through vanilla's placement (a player's
   `BlockItem.place`, a dispenser's `DirectionalPlaceContext`) and by read-only placement queries

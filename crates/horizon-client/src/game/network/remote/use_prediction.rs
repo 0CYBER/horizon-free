@@ -144,9 +144,11 @@ impl Game<'_> {
             face: horizon_core::geometry::Direction::ALL[face_direction(hit.face) as usize],
             hit: Vec3::new(hit.point[0], hit.point[1], hit.point[2]),
             inside: hit.inside,
-            yaw: self.yaw,
-            pitch: self.pitch,
-            sneaking: self.remote_shift_down(),
+            source: horizon_world::level::PlacementSource::Player {
+                yaw: self.yaw,
+                pitch: self.pitch,
+                sneaking: self.remote_shift_down(),
+            },
             item: stack.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
@@ -295,9 +297,11 @@ impl Game<'_> {
             face: horizon_core::geometry::Direction::ALL[face_direction(hit.face) as usize],
             hit: Vec3::new(hit.point[0], hit.point[1], hit.point[2]),
             inside: hit.inside,
-            yaw: self.yaw,
-            pitch: self.pitch,
-            sneaking: self.remote_shift_down(),
+            source: horizon_world::level::PlacementSource::Player {
+                yaw: self.yaw,
+                pitch: self.pitch,
+                sneaking: self.remote_shift_down(),
+            },
             item: stack.item.to_string(),
             can_use_game_master_blocks: self.can_use_game_master_blocks(),
         };
@@ -861,7 +865,7 @@ mod tests {
     use horizon_core::{geometry::Direction, position::BlockPos, random::LegacyRandom};
     use horizon_world::{
         fluid::FluidState,
-        level::{LevelAccess, PlacementContext},
+        level::{LevelAccess, PlacementContext, PlacementSource},
         registry::BlockStateId,
     };
 
@@ -937,9 +941,11 @@ mod tests {
             face: Direction::Up,
             hit: Vec3::new(f64::from(pos.x) + 0.5, f64::from(pos.y), f64::from(pos.z) + 0.5),
             inside: false,
-            yaw: 0.0,
-            pitch: 0.0,
-            sneaking: false,
+            source: PlacementSource::Player {
+                yaw: 0.0,
+                pitch: 0.0,
+                sneaking: false,
+            },
             item: "test:mod_block".into(),
             replace_clicked: false,
         };

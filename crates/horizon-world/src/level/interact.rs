@@ -1113,31 +1113,14 @@ impl Behaviours {
         InteractionResult::Success
     }
 
-    /// `BlockPlaceContext.canPlace`: whether the clicked block or the block on
-    /// `ctx.face` can be replaced by `ctx.item`.
+    /// `BlockPlaceContext.canPlace`: whether the item can replace its target.
+    /// Only player placement can fall back to the block beside the click.
     pub fn block_place_can_place<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,
         ticks: &mut Ticks,
         ctx: &super::PlaceContext,
     ) -> bool {
-        let sim = self.sim(level, ticks);
-        let mut inner = super::place::PlacementContext {
-            pos: ctx.clicked_pos,
-            hit_pos: ctx.clicked_pos,
-            face: ctx.face,
-            hit: ctx.hit,
-            inside: ctx.inside,
-            yaw: ctx.yaw,
-            pitch: ctx.pitch,
-            sneaking: ctx.sneaking,
-            item: ctx.item.clone(),
-            replace_clicked: true,
-        };
-        inner.replace_clicked = sim.can_be_replaced(sim.state(ctx.clicked_pos), &inner);
-        if !inner.replace_clicked {
-            inner.pos = super::update::rel(ctx.clicked_pos, ctx.face);
-        }
-        inner.replace_clicked || sim.can_be_replaced(sim.state(inner.pos), &inner)
+        self.sim(level, ticks).replaceable_placement(ctx).is_some()
     }
 }

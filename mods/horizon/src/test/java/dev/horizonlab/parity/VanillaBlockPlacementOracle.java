@@ -15,6 +15,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.DirectionalPlaceContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -118,24 +119,33 @@ public final class VanillaBlockPlacementOracle {
                 }
                 world.random = new LegacyRandomSource(f.get("seed").getAsLong());
                 world.obstructed = f.has("obstructed") && f.get("obstructed").getAsBoolean();
-                var player = make(FakePlayer.class);
-                player.world = world;
-                player.yaw = f.get("yaw").getAsFloat();
-                player.pitch = f.get("pitch").getAsFloat();
-                player.sneak = f.get("sneak").getAsBoolean();
-                position.set(player, Vec3.ZERO);
                 var item = (BlockItem) BuiltInRegistries.ITEM.getValue(Identifier.parse(f.get("item").getAsString()));
                 if (bound.add(item)) {
                     item.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
                 }
-                var h = f.getAsJsonArray("hit");
                 var p = f.getAsJsonArray("pos");
-                var hit = new BlockHitResult(new Vec3(h.get(0).getAsDouble(), h.get(1).getAsDouble(), h.get(2).getAsDouble()),
-                    Direction.from3DDataValue(f.get("face").getAsInt()), new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt()), false);
+                var pos = new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
+                var face = Direction.from3DDataValue(f.get("face").getAsInt());
                 String result;
                 try {
-                    player.held = new ItemStack(item);
-                    var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, player.held, hit);
+                    var held = new ItemStack(item);
+                    BlockPlaceContext context;
+                    if (f.has("direction")) {
+                        var direction = Direction.from3DDataValue(f.get("direction").getAsInt());
+                        context = new DirectionalPlaceContext(world, pos, direction, held, face);
+                    } else {
+                        var player = make(FakePlayer.class);
+                        player.world = world;
+                        player.held = held;
+                        player.yaw = f.get("yaw").getAsFloat();
+                        player.pitch = f.get("pitch").getAsFloat();
+                        player.sneak = f.get("sneak").getAsBoolean();
+                        position.set(player, Vec3.ZERO);
+                        var h = f.getAsJsonArray("hit");
+                        var hit = new BlockHitResult(new Vec3(h.get(0).getAsDouble(), h.get(1).getAsDouble(), h.get(2).getAsDouble()),
+                            face, pos, false);
+                        context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, held, hit);
+                    }
                     if (!context.canPlace()) {
                         result = "none";
                     } else {

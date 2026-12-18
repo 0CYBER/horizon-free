@@ -2187,9 +2187,11 @@ mod placement_snapshot_tests {
             face: horizon_core::geometry::Direction::Up,
             hit: horizon_core::geometry::Vec3::new(4.25, 5.5, 6.75),
             inside: true,
-            yaw: -45.0,
-            pitch: 90.0,
-            sneaking: true,
+            source: horizon_world::level::PlacementSource::Player {
+                yaw: -45.0,
+                pitch: 90.0,
+                sneaking: true,
+            },
             item: "minecraft:stone".into(),
             replace_clicked: true,
         };
@@ -2202,15 +2204,31 @@ mod placement_snapshot_tests {
         assert_eq!(snapshot.face, horizon_core::geometry::Direction::Up);
         assert_eq!(snapshot.hit, [4.25, 5.5, 6.75]);
         assert!(snapshot.inside);
-        assert_eq!(snapshot.yaw, -45.0);
-        assert_eq!(snapshot.pitch, 90.0);
-        assert!(snapshot.sneaking && snapshot.replace_clicked);
+        assert_eq!(
+            snapshot.source,
+            mod_api::PlacementSource::Player {
+                yaw: -45.0,
+                pitch: 90.0,
+                sneaking: true,
+            }
+        );
+        assert!(snapshot.replace_clicked);
         assert_eq!(
             snapshot.item,
             mod_api::__private::item_key("minecraft:stone")
         );
+        engine.source = horizon_world::level::PlacementSource::Directional {
+            direction: horizon_core::geometry::Direction::South,
+        };
+        let directional = engine.try_into_api().unwrap();
+        assert_eq!(
+            directional.source,
+            mod_api::PlacementSource::Directional {
+                direction: horizon_core::geometry::Direction::South,
+            }
+        );
         engine.item.clear();
-        let mut empty = snapshot;
+        let mut empty = directional;
         empty.item = None;
         assert_eq!(engine.try_into_api(), Ok(empty));
         engine.item = "missing:item".into();

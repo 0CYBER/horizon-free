@@ -113,12 +113,26 @@ impl Game<'_> {
         if level.dimension() != self.dim.key() {
             return Err(mod_api::LevelReadError::Unavailable);
         }
-        if !context.hit.iter().all(|v| v.is_finite())
-            || !context.yaw.is_finite()
-            || !context.pitch.is_finite()
-        {
+        if !context.hit.iter().all(|v| v.is_finite()) {
             return Ok(None);
         }
+        let source = match context.source {
+            mod_api::PlacementSource::Player {
+                yaw,
+                pitch,
+                sneaking,
+            } if yaw.is_finite() && pitch.is_finite() => {
+                horizon_world::level::PlacementSource::Player {
+                    yaw,
+                    pitch,
+                    sneaking,
+                }
+            }
+            mod_api::PlacementSource::Directional { direction } => {
+                horizon_world::level::PlacementSource::Directional { direction }
+            }
+            _ => return Ok(None),
+        };
         let shape = self.world.shape;
         let min_y = shape.min_y;
         let logical_max_y = min_y
@@ -151,9 +165,7 @@ impl Game<'_> {
             face: context.face,
             hit: horizon_core::geometry::Vec3::new(context.hit[0], context.hit[1], context.hit[2]),
             inside: context.inside,
-            yaw: context.yaw,
-            pitch: context.pitch,
-            sneaking: context.sneaking,
+            source,
             item,
             replace_clicked: context.replace_clicked,
         };

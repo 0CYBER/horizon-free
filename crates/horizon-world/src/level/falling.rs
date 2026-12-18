@@ -103,9 +103,9 @@ impl Behaviours {
                 f64::from(pos.z) + 0.5,
             ),
             inside: false,
-            yaw: 0.0,
-            pitch: 90.0,
-            sneaking: false,
+            source: super::place::PlacementSource::Directional {
+                direction: Direction::Down,
+            },
             item: String::new(),
             replace_clicked: true,
         };

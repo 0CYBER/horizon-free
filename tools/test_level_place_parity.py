@@ -68,6 +68,21 @@ def generate(resources, count, seed):
     return cases
 
 
+def directional_cases(resources):
+    """DirectionalPlaceContext: no player and no fallback beside the target."""
+    facts = json.loads((resources / 'facts.json').read_text())
+    stone = next(i for i, state in enumerate(facts['states']) if state[0] == 'minecraft:stone')
+    walls = [[x, 0, z, stone] for x, z in [(0, -1), (0, 1), (-1, 0), (1, 0)]]
+    for direction in range(6):
+        # Ladders pick the first supported wall in the direction order. The
+        # furnace, observer and sign read horizontal, nearest and rotation.
+        for item, cells in [('ladder', walls), ('ladder', walls[1:]),
+                            ('furnace', []), ('observer', []), ('oak_sign', [[0, -1, 0, stone]]),
+                            ('shulker_box', []), ('shulker_box', [[0, 0, 0, stone]])]:
+            yield dict(seed=0, item='minecraft:' + item, pos=[0, 0, 0], face=1,
+                       hit=[0.5, 0.0, 0.5], direction=direction, cells=cells)
+
+
 def obstruction_cases(resources):
     """Placement failures must not predict a hand swing.
 
@@ -93,7 +108,7 @@ def main():
     resources = lab.LOCAL / 'horizon-client' / lock['minecraft']['version']
     work = lab.LOCAL / 'level-place-parity'
     work.mkdir(parents=True, exist_ok=True)
-    cases = list(obstruction_cases(resources)) + generate(resources, args.count, args.seed)
+    cases = [*directional_cases(resources), *obstruction_cases(resources), *generate(resources, args.count, args.seed)]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)
@@ -110,7 +125,7 @@ def main():
     native = (work / 'native.txt').read_text().splitlines()
     rust = (work / 'rust.txt').read_text().splitlines()
     differences = {}
-    for case, a, b in zip(cases, native, rust):
+    for case, a, b in zip(cases, native, rust, strict=True):
         if a != b:
             differences.setdefault(case['item'], []).append((case, a, b))
     total = sum(len(v) for v in differences.values())
@@ -120,7 +135,9 @@ def main():
         return line if len(parts) < 3 or not parts[2].isdigit() else f'{parts[1]} {facts[int(parts[2])][3]}'
     for item, entries in sorted(differences.items(), key=lambda entry: -len(entry[1])):
         case, a, b = entries[0]
-        print(f'{item}: {len(entries)} differing; e.g. face={case["face"]} yaw={case["yaw"]} pitch={case["pitch"]} sneak={case["sneak"]}'
+        source = (f'direction={case["direction"]}' if 'direction' in case else
+                  f'yaw={case["yaw"]} pitch={case["pitch"]} sneak={case["sneak"]}')
+        print(f'{item}: {len(entries)} differing; e.g. face={case["face"]} {source}'
               f'\n  native {describe(a)}\n  rust   {describe(b)}')
     print(f'{len(cases) - total}/{len(cases)} cases match')
     (work / 'differences.json').write_text(json.dumps({k: [[c, a, b] for c, a, b in v[:5]] for k, v in differences.items()}))

@@ -1,1 +1,1 @@
-pub use world::snapshots::{LootContext, LootStack, PlacementContext};
+pub use world::snapshots::{LootContext, LootStack, PlacementContext, PlacementSource};

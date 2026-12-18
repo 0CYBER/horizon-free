@@ -331,6 +331,9 @@ pub(super) fn emit<'a>(
                     "& ItemStack" => {
                         format!("{table}(|| super::content::registry_keys::item_id({key}.item()))")
                     }
+                    "& PlacementContext" if table == "item" => format!(
+                        "item(|| {key}.item.and_then(super::content::registry_keys::item_id))"
+                    ),
                     "BlockEntityTypeKey" if table == "block_entity" => format!(
                         "block_entity_kind(|| super::content::registry_keys::block_entity_type_name({key}))"
                     ),
