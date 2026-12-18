@@ -2,7 +2,7 @@ use horizon_world::{
     bundle_weight::{self, BundleWeight, ContentsError, Fraction, ItemWeights},
     component_patch::Prototype,
     item_stack_storage::ItemStackData,
-    item_template::{self, ValidationRules},
+    item_template::{self, ValidationError, ValidationRules},
 };
 use serde_json::Value;
 use std::{
@@ -144,11 +144,34 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                         bundle: get("bundle"),
                         projectiles: get("projectiles").map(BundleWeight::items),
                     };
-                    writeln!(
-                        out,
-                        "valid {}",
-                        item_template::validate_strict(&s, &rules).is_ok()
-                    )?;
+                    // First violation and its vanilla message, in
+                    // `ItemStack.validateStrict`'s order: components
+                    // (damageable, container, bundle sizes, bundle
+                    // weight, charged projectiles), then the top count.
+                    match item_template::validate_strict(&s, &rules) {
+                        Ok(()) => writeln!(out, "valid true")?,
+                        Err(ValidationError::StackableDamageable) => {
+                            writeln!(
+                                out,
+                                "valid false Item cannot be both damageable and stackable"
+                            )?;
+                        }
+                        Err(ValidationError::Contents(ContentsError::Size { count, maximum })) => {
+                            writeln!(
+                                out,
+                                "valid false Item stack with count of {count} was larger than maximum: {maximum}"
+                            )?;
+                        }
+                        Err(ValidationError::Contents(ContentsError::Weight(_))) => {
+                            writeln!(out, "valid false Excessive total bundle weight")?;
+                        }
+                        Err(ValidationError::TooManyItems { count, maximum }) => {
+                            writeln!(
+                                out,
+                                "valid false Item stack with stack size of {count} was larger than maximum: {maximum}"
+                            )?;
+                        }
+                    }
                 }
                 _ => panic!(),
             }

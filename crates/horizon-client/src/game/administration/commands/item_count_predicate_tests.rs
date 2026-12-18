@@ -301,3 +301,81 @@ fn command_and_entity_stacks_are_built_against_the_world_prototypes() {
     let item = frame.item.as_ref().expect("the frame keeps its item");
     assert!(item.same_item_same_components(&plain), "{item:?}");
 }
+
+/// `ItemInput.createItemStack` runs `ItemStack.validateStrict` on the built
+/// stack: an over-size child in the container, the bundle contents or the
+/// charged projectiles is `arguments.item.malformed` naming the child's
+/// count and maximum, while a child within its own maximum is given.
+#[test]
+#[ignore = "daily"]
+fn overstacked_contained_stacks_are_malformed_on_the_command_path() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.build_registries();
+    let build = |game: &Game<'_>, id: &str, components: &str| {
+        game.command_item_stack(
+            &ItemInput {
+                id: id.into(),
+                tag: false,
+                any: false,
+                components: Some(components.into()),
+            },
+            1,
+        )
+    };
+    for (id, components, message) in [
+        (
+            "minecraft:bundle",
+            r#"[bundle_contents=[{id:"minecraft:ender_pearl",count:17}]]"#,
+            "Item stack with count of 17 was larger than maximum: 16",
+        ),
+        (
+            "minecraft:shulker_box",
+            r#"[container=[{slot:0,item:{id:"minecraft:ender_pearl",count:17}}]]"#,
+            "Item stack with count of 17 was larger than maximum: 16",
+        ),
+        (
+            "minecraft:crossbow",
+            r#"[charged_projectiles=[{id:"minecraft:arrow",count:2,components:{"minecraft:max_stack_size":1}}]]"#,
+            "Item stack with count of 2 was larger than maximum: 1",
+        ),
+    ] {
+        match build(&game, id, components) {
+            Ok(stack) => panic!("{id}{components} built {stack:?}"),
+            Err(error) => {
+                assert_eq!(error.key, "arguments.item.malformed", "{id}");
+                assert!(
+                    error.message.plain().contains(message),
+                    "{id}: {}",
+                    error.message.plain()
+                );
+            }
+        }
+    }
+    // At the maximum, and above the item's own maximum under a raised one:
+    // both build.
+    let at_max = build(
+        &game,
+        "minecraft:bundle",
+        r#"[bundle_contents=[{id:"minecraft:ender_pearl",count:16}]]"#,
+    )
+    .unwrap_or_else(|_| panic!("16 pearls fit a bundle"));
+    assert_eq!(at_max.data().unwrap().bundle_contents[0].count, 16);
+    let raised = build(
+        &game,
+        "minecraft:bundle",
+        r#"[bundle_contents=[{id:"minecraft:ender_pearl",count:17,components:{"minecraft:max_stack_size":32}}]]"#,
+    )
+    .unwrap_or_else(|_| panic!("17 pearls fit under a raised maximum"));
+    assert_eq!(raised.data().unwrap().bundle_contents[0].count, 17);
+    // The abbreviated component key resolves the same way.
+    let abbreviated = build(
+        &game,
+        "minecraft:bundle",
+        r#"[bundle_contents=[{id:"minecraft:ender_pearl",count:17,components:{max_stack_size:32}}]]"#,
+    )
+    .unwrap_or_else(|_| panic!("17 pearls fit under the abbreviated raised maximum"));
+    let pearl = &abbreviated.data().unwrap().bundle_contents[0];
+    assert_eq!(pearl.count, 17);
+    assert_eq!(pearl.own_max_stack_size(), Some(32));
+}

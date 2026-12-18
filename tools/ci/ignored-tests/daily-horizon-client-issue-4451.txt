@@ -268,6 +268,7 @@ horizon-client game::commands::global_selector_order_tests::actual_registered_gl
 horizon-client game::commands::item_count_predicate_tests::command_and_entity_stacks_are_built_against_the_world_prototypes lib daily resources
 horizon-client game::commands::item_count_predicate_tests::component_equality_reads_the_effective_value lib daily resources
 horizon-client game::commands::item_count_predicate_tests::count_equality_uses_live_stack_bounds_and_command_flow lib daily resources
+horizon-client game::commands::item_count_predicate_tests::overstacked_contained_stacks_are_malformed_on_the_command_path lib daily resources
 horizon-client game::commands::item_count_predicate_tests::saved_player_stacks_load_against_the_world_prototypes lib daily resources
 horizon-client game::commands::item_damage_range_tests::actual_chest_damage_range_uses_live_damage_and_effective_presence lib daily resources
 horizon-client game::commands::items::builtin_component_delivery_tests::h283_actual_command_inventory_bridge_encodes_four_builtin_components lib daily resources

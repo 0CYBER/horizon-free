@@ -2291,6 +2291,41 @@ fn decode_component_patch(
     let Some(c) = components else {
         return (0, None);
     };
+    // A patch written by hand (command SNBT, a nested template's
+    // `components`) may abbreviate `minecraft:`; vanilla's patch-key codec
+    // parses the key as an identifier with the default namespace, so
+    // `{max_stack_size:32}` is `minecraft:max_stack_size`. Saved and wire
+    // patches always carry the namespace and are left untouched.
+    let normalized;
+    let c = match c {
+        Tag::Compound(map)
+            if map.keys().any(|k| {
+                let key = k.to_string_lossy();
+                let id = key.strip_prefix('!').unwrap_or(&key);
+                !id.is_empty() && !id.contains(':')
+            }) =>
+        {
+            normalized = Tag::Compound(
+                map.iter()
+                    .map(|(k, v)| {
+                        let key = k.to_string_lossy();
+                        let (bang, id) = match key.strip_prefix('!') {
+                            Some(rest) => ("!", rest),
+                            None => ("", key.as_str()),
+                        };
+                        let key = if id.is_empty() || id.contains(':') {
+                            JavaString::from(key.as_str())
+                        } else {
+                            JavaString::from(format!("{bang}minecraft:{id}").as_str())
+                        };
+                        (key, v.clone())
+                    })
+                    .collect(),
+            );
+            &normalized
+        }
+        other => other,
+    };
     let seen = Seen::read(c);
     let template = |tag: &Tag| decode_template(tag, disk);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
@@ -2642,23 +2677,59 @@ pub fn apply_components_and_validate(
     }
 }
 
+/// `ItemStack.validateComponents`' contained-stack rules, in vanilla's
+/// order: `minecraft:container` sizes (in slot order, as
+/// `ItemContainerContents.nonEmptyItems` iterates them),
+/// `minecraft:bundle_contents` sizes then its weight,
+/// `minecraft:charged_projectiles` sizes. The message is vanilla's
+/// (`ItemStack.validateContainedItemSizes`, and
+/// `BundleContents.computeContentWeight`'s overflow error). Only the
+/// immediate templates are checked: `ItemStackTemplate.create` validates
+/// a child when the template becomes a stack.
+pub fn strict_contained_violation(
+    stack: &ItemStack,
+    items: &crate::items::Items,
+) -> Option<String> {
+    let data = stack.data()?;
+    let oversized = |child: &ItemStack| {
+        let max = child.max_stack_size(items);
+        (child.count > max).then(|| {
+            format!(
+                "Item stack with count of {} was larger than maximum: {}",
+                child.count, max
+            )
+        })
+    };
+    let mut slots: Vec<&(u8, ItemStack)> = data.container.iter().collect();
+    slots.sort_by_key(|(slot, _)| *slot);
+    for (_, child) in slots {
+        if let Some(message) = oversized(child) {
+            return Some(message);
+        }
+    }
+    for child in &data.bundle_contents {
+        if let Some(message) = oversized(child) {
+            return Some(message);
+        }
+    }
+    if !crate::bundle::valid_contents_weight(items, &data.bundle_contents) {
+        return Some("Excessive total bundle weight".to_owned());
+    }
+    for child in &data.charged {
+        if let Some(message) = oversized(child) {
+            return Some(message);
+        }
+    }
+    None
+}
+
 /// `ItemStack.validateStrict`: check the effective size, durability and
 /// contained stacks before accepting an edited stack.
 fn validate_strict(stack: &ItemStack, items: &crate::items::Items) -> bool {
     let max = stack.max_stack_size(items);
     stack.count <= max
         && (max <= 1 || !stack.carries_component(items.get(&stack.item), "minecraft:max_damage"))
-        && stack.data().is_none_or(|data| {
-            // Vanilla checks the counts of the immediate templates here.
-            // ItemStackTemplate.create validates children when the template becomes a stack.
-            data.container
-                .iter()
-                .map(|(_, stack)| stack)
-                .chain(&data.bundle_contents)
-                .chain(&data.charged)
-                .all(|stack| stack.count <= stack.max_stack_size(items))
-                && crate::bundle::valid_contents_weight(items, &data.bundle_contents)
-        })
+        && strict_contained_violation(stack, items).is_none()
 }
 
 /// Whether two values of component `key` are equal as its codec reads them.
@@ -2889,6 +2960,76 @@ mod tests {
             apply_components_and_validate(&mut stack, &patch(&snbt), &items);
             assert_eq!(encode_components(&stack), None, "{invalid}");
         }
+    }
+
+    #[test]
+    fn contained_violations_name_the_first_oversized_child_in_vanilla_order() {
+        let items = crate::items::Items::empty();
+        // A compass stack of `count` carrying its own `max_stack_size`.
+        let child = |count: u32, max_stack_size: i32| {
+            let mut stack = ItemStack::new("minecraft:compass", count);
+            stack.data_mut().other.push((
+                "minecraft:max_stack_size".to_owned(),
+                Tag::Int(max_stack_size),
+            ));
+            stack
+        };
+        let oversized =
+            |count: u32| format!("Item stack with count of {count} was larger than maximum: 1");
+        // Container first, then bundle contents, then charged projectiles.
+        let mut all = ItemStack::new("minecraft:chest", 1);
+        all.data_mut().container = vec![(0, child(2, 1))];
+        all.data_mut().bundle_contents = vec![child(3, 1)];
+        all.data_mut().charged = vec![child(4, 1)];
+        assert_eq!(
+            strict_contained_violation(&all, &items).as_deref(),
+            Some(oversized(2).as_str())
+        );
+        all.data_mut().container.clear();
+        assert_eq!(
+            strict_contained_violation(&all, &items).as_deref(),
+            Some(oversized(3).as_str())
+        );
+        all.data_mut().bundle_contents.clear();
+        assert_eq!(
+            strict_contained_violation(&all, &items).as_deref(),
+            Some(oversized(4).as_str())
+        );
+        // Within the child's own maximum, and with no contents at all: fine.
+        all.data_mut().charged = vec![child(4, 4)];
+        assert_eq!(strict_contained_violation(&all, &items), None);
+        all.data_mut().charged.clear();
+        assert_eq!(strict_contained_violation(&all, &items), None);
+        assert_eq!(
+            strict_contained_violation(&ItemStack::new("minecraft:bundle", 1), &items),
+            None
+        );
+        // Container children are named in slot order, not the order the
+        // templates were written in.
+        let mut unordered = ItemStack::new("minecraft:chest", 1);
+        unordered.data_mut().container = vec![(1, child(3, 1)), (0, child(2, 1))];
+        assert_eq!(
+            strict_contained_violation(&unordered, &items).as_deref(),
+            Some(oversized(2).as_str())
+        );
+    }
+
+    #[test]
+    fn abbreviated_component_keys_decode_with_the_default_namespace() {
+        // Vanilla's patch-key codec reads an unnamespaced key under
+        // `minecraft:`, at the stack's own patch and in a nested template's.
+        let stack = parse_stack(
+            r#"{id:"minecraft:bundle",count:1,components:{bundle_contents:[
+                {id:"minecraft:ender_pearl",count:17,components:{max_stack_size:32}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the bundle stack");
+        let pearl = &stack.data().unwrap().bundle_contents[0];
+        assert_eq!(pearl.count, 17);
+        assert_eq!(pearl.own_max_stack_size(), Some(32));
+        let items = crate::items::Items::empty();
+        assert_eq!(strict_contained_violation(&stack, &items), None);
     }
 
     #[test]
