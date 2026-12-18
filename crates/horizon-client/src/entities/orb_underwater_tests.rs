@@ -54,6 +54,7 @@ fn matches_the_executed_java_private_method() {
                 health: 5,
                 air: 300,
                 following: None,
+                first_tick: false,
                 fire_ticks: 0,
                 size_answer: None,
             };

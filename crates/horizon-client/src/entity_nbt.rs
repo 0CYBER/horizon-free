@@ -3379,6 +3379,8 @@ pub fn orbs_from_nbt(tag: &Tag) -> Vec<ExperienceOrb> {
         // ExperienceOrb's followingPlayer is transient: never saved, so a
         // loaded orb starts without one.
         following: None,
+        // A loaded entity starts with `firstTick` set again.
+        first_tick: true,
         size_answer: None,
     };
     vec![orb]

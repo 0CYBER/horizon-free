@@ -6,7 +6,9 @@ level's game time and the clicker's id pinned, runs the shipped
 `Interaction.interact`, and prints the answer and the fields
 `Interaction.addAdditionalSaveData` then saves. Horizon runs the same two clicks
 through its own click chain, from a guest's interact packet to the box, and prints
-the same words. Only the click is compared: `skipAttackInteraction`, a client's own
+the same words. A third case compares `makeBoundingBox` for a negative height at
+y=64, which the `AABB` constructor flips below the position. Only the click and
+that bounds case are compared: `skipAttackInteraction`, a client's own
 prediction and the metadata defaults Horizon adds around the box are outside it.
 """
 import argparse
@@ -27,7 +29,7 @@ except ImportError:
 
 ORACLE = 'VanillaInteractionClickOracle'
 TEST = 'game::interaction_click_parity_tests::a_click_on_a_server_interaction_consumes_like_vanilla'
-CASES = ['response_false', 'response_true']
+CASES = ['response_false', 'response_true', 'negative_height']
 
 
 def main():
@@ -82,7 +84,7 @@ def main():
         sources_sha256=hashes, client_jar_sha256=lab.digest(jars['client'], 'sha256'),
         java_sha256=lab.digest(build / 'java.json', 'sha256'),
         rust_sha256=lab.digest(run, 'sha256'), scope=__doc__))
-    print(f'{len(vanilla)} interaction clicks match vanilla, `response` false and true: {report}')
+    print(f'{len(vanilla)} interaction cases match vanilla, `response` false and true plus negative-height bounds: {report}')
 
 
 if __name__ == '__main__':

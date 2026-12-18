@@ -708,6 +708,10 @@ impl Game<'_> {
                     };
                     // The pass's views of every player, starting with this mob's
                     // own; a resumed tick keeps the player a goal switched it to.
+                    // The pass builds them whenever the level holds two players
+                    // or more, which also carries a mob leashed to a mob holder:
+                    // its holder's known movement is the holder's rider's, who
+                    // need not be the player this tick lent.
                     let tick_selection = match (&selection, active_identity) {
                         (Some(selection), Some((_, entity_id)))
                             if selection.reset(entity_id, pinned) =>

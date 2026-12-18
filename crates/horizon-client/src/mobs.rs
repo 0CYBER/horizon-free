@@ -3265,6 +3265,8 @@ impl Mob {
             removed: m.removed,
             invulnerable: m.is_invulnerable(),
             baby: m.is_baby(),
+            no_ai: m.no_ai,
+            player_controlled: equine::controlled(m),
             // A villager is "in love" when it is willing to breed (`canBreed`).
             in_love: if villager {
                 villager::can_breed(m, items)

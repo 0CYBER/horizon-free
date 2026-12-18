@@ -500,6 +500,9 @@ impl Game<'_> {
         self.native_set_leash(entity, target, Holder::Knot(pos), None)
     }
     /// `Leashable.setLeashedTo` from a handle: the lead first, then off the vehicle.
+    /// `set_leash` already asks once for a mob (its `stopRiding`): a listener
+    /// that cancels that one attempt must not be asked again here, so the
+    /// extra attempt survives only for a boat, whose path makes none.
     fn native_set_leash(
         &mut self,
         entity: EntityRef,
@@ -508,7 +511,7 @@ impl Game<'_> {
         player: Option<[i32; 4]>,
     ) -> bool {
         let leashed = self.set_leash(target, holder, player);
-        if leashed {
+        if leashed && matches!(target, Target::Boat(_)) {
             self.entity_stop_riding(entity);
         }
         leashed
@@ -2017,8 +2020,9 @@ mod tests {
                 assert!(!cow.detach_leash(game, false));
                 assert!(cow.leash_to(game, holder));
                 assert!(cow.detach_leash(game, true));
-                // At the cow's feet, on top of the pig it was taken off.
-                take_one_lead(game, Vec3::new(0.5, 64.0 + f64::from(0.9_f32), 0.5));
+                // At the cow's feet, beside the pig it was taken off: the
+                // dismount setdown `stopRiding` leaves it at.
+                take_one_lead(game, Vec3::new(-0.5, 64.0, 0.5));
                 assert_eq!(*unleashed.lock().unwrap(), 2);
 
                 // A boat is leashable too, and a player is not.

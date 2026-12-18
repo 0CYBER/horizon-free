@@ -6595,6 +6595,7 @@ pub(super) mod particle_count_tests {
             health: 5,
             air: 300,
             following: None,
+            first_tick: false,
             size_answer: None,
         }
     }

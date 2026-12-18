@@ -2859,6 +2859,7 @@ mod tests {
             air: 300,
             no_gravity: true,
             following: None,
+            first_tick: false,
             size_answer: None,
         });
         let dimension = game.dim.id().to_owned();

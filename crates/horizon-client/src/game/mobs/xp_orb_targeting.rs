@@ -105,6 +105,7 @@ mod tests {
             air: 300,
             health: 5,
             following: None,
+            first_tick: false,
             size_answer: None,
         }
     }

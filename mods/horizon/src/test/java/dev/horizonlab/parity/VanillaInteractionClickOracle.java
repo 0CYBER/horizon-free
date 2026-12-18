@@ -19,7 +19,9 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Runs the shipped `Interaction.interact` on a server, once per `response` value, and
- * prints what the click answered and what the entity then saves. Only the level's game
+ * prints what the click answered and what the entity then saves. A third case pins
+ * `makeBoundingBox` for a negative height at y=64: the shipped `AABB` constructor
+ * min/max-sorts every axis, so the box flips below the position. Only the level's game
  * time and the clicker's id are fixture boundaries: a client's own prediction
  * (`getResponse`), `skipAttackInteraction` and the metadata defaults around them are
  * outside this oracle.
@@ -80,6 +82,10 @@ public final class VanillaInteractionClickOracle {
         return String.format(Locale.ROOT, "%08x", Float.floatToRawIntBits(value));
     }
 
+    static String bits(double value) {
+        return String.format(Locale.ROOT, "%016x", Double.doubleToRawLongBits(value));
+    }
+
     static String ints(int[] values) {
         var text = new StringBuilder();
         for (int value : values) {
@@ -125,6 +131,25 @@ public final class VanillaInteractionClickOracle {
                 .append(",\"interaction\":{\"player\":").append(ints(record.getIntArray("player").orElse(new int[0])))
                 .append(",\"timestamp\":").append(record.getLong("timestamp").orElse(-1L)).append("}}");
         }
+        // Negative height at y=64: `makeBoundingBox` feeds the dimensions to the
+        // `AABB` constructor, which sorts each axis, so the box lies below y=64.
+        var negative = new Interaction(EntityTypes.INTERACTION, world);
+        setWidth.invoke(negative, 1.0F);
+        setHeight.invoke(negative, -2.0F);
+        setResponse.invoke(negative, false);
+        var makeBox = declared(Interaction.class, "makeBoundingBox", Vec3.class);
+        var box = (net.minecraft.world.phys.AABB) makeBox.invoke(negative, new Vec3(0, 64, 0));
+        var savedNegative = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, ParityData.access);
+        save.invoke(negative, savedNegative);
+        CompoundTag negativeTag = savedNegative.buildResult();
+        out.append(",{\"case\":\"negative_height\"")
+            .append(",\"width\":\"").append(bits(negativeTag.getFloat("width").orElse(Float.NaN))).append('"')
+            .append(",\"height\":\"").append(bits(negativeTag.getFloat("height").orElse(Float.NaN))).append('"')
+            .append(",\"response\":").append(negativeTag.getByteOr("response", (byte) -1))
+            .append(",\"bounds\":[\"").append(bits(box.minX)).append("\",\"")
+            .append(bits(box.minY)).append("\",\"").append(bits(box.minZ)).append("\",\"")
+            .append(bits(box.maxX)).append("\",\"").append(bits(box.maxY)).append("\",\"")
+            .append(bits(box.maxZ)).append("\"]}");
         out.append(']');
         Files.writeString(Path.of(args[0]), out + "\n");
         System.exit(0);

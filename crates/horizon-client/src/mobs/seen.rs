@@ -22,6 +22,13 @@ pub struct Seen {
     /// valid-target rule the tick's view asks.
     pub invulnerable: bool,
     pub baby: bool,
+    /// `Mob.noAi` (`NoAI`): a lead holder with no AI contributes no movement
+    /// to the leash elastic (`Leashable.getHolderMovement`).
+    pub no_ai: bool,
+    /// `equine::controlled`: a player passenger actually steers this mount
+    /// (saddled/harnessed, stick in hand where vanilla asks), so a lead
+    /// holder's known movement is that player's, not this mob's delta.
+    pub player_controlled: bool,
     pub in_love: bool,
     pub tame: bool,
     /// `AbstractHorse.isBred`: the `Bred` flag (`followMommy` reads it).

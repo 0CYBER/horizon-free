@@ -1390,6 +1390,7 @@ mod tests {
                 air: 300,
                 no_gravity: true,
                 following: None,
+                first_tick: false,
                 size_answer: None,
             });
             let orb = game.entity(43).unwrap();
@@ -1489,6 +1490,7 @@ mod tests {
                 health: 5,
                 air: 300,
                 following: None,
+                first_tick: false,
                 size_answer: None,
             });
             game.boats

@@ -1,0 +1,2 @@
+# Leashable.setLeashedTo dismounts a passenger mob: a lead put on a cow riding in a boat puts the cow off the boat.
+horizon-client game::leads::attach_tests::a_lead_attach_dismounts_a_passenger_mob lib daily resources

@@ -3026,6 +3026,7 @@ fn orbs_save_and_load_their_fire() {
         health: 5,
         air: 300,
         following: None,
+        first_tick: false,
         fall_distance: 0.0,
         fire_ticks: 0,
         size_answer: None,

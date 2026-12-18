@@ -1,0 +1,2 @@
+# ExperienceOrb's client first tick only clears firstTick (no move, age or gravity); its second client tick and a server orb's first tick run in full.
+horizon-client-lib entities::orb_lava_tests::a_client_orbs_first_tick_only_clears_first_tick lib daily resources

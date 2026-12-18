@@ -1169,6 +1169,10 @@ pub struct ExperienceOrb {
     /// `ExperienceOrb.followingPlayer`: the followed player's entity id, kept
     /// until they are gone or further than 8 blocks. Never saved.
     pub following: Option<u32>,
+    /// `Entity.firstTick`: true until its first tick has run. A client orb's
+    /// first tick only clears it (`ExperienceOrb.tick`'s client prologue);
+    /// the server ticks a fresh orb in full.
+    pub first_tick: bool,
     /// `Entity.remainingFireTicks`: saved as `Fire`, burnt down by
     /// `Entity.baseTick`, which hurts the orb once every 20 ticks.
     pub fire_ticks: i32,
@@ -1217,6 +1221,7 @@ impl ExperienceOrb {
             air: 300,
             no_gravity: false,
             following: None,
+            first_tick: true,
             fall_distance: 0.0,
             fire_ticks: 0,
             size_answer: None,
@@ -1484,6 +1489,24 @@ impl ExperienceOrb {
         blocks: Option<&BoundMovementProperties>,
         invulnerable: &mut dyn FnMut(&mut W, &str) -> bool,
     ) -> (bool, OrbMove) {
+        // `ExperienceOrb.tick`'s client prologue: on a client the orb's first
+        // tick only clears `firstTick` — no fluids, gravity, move or age. The
+        // server takes the full tick (which clears the flag as well).
+        if !server && self.first_tick {
+            self.first_tick = false;
+            return (
+                true,
+                OrbMove {
+                    skipped: true,
+                    from: self.position,
+                    moved: Vec3::ZERO,
+                    in_water: false,
+                    reset_fall: false,
+                    clear_freeze: false,
+                },
+            );
+        }
+        self.first_tick = false;
         self.ticks += 1;
         self.previous = self.position;
         // `Entity.baseTick`'s fluid step, whose `updateFluidOnEyes` answer the
@@ -4173,6 +4196,7 @@ mod world_border_tests {
                 health: 5,
                 air: 300,
                 following: None,
+                first_tick: false,
                 fire_ticks: 0,
                 size_answer: None,
             };
@@ -5973,6 +5997,7 @@ mod render_light_tests {
             health: 5,
             air: 300,
             following: None,
+            first_tick: false,
             fire_ticks: 0,
             size_answer: None,
         }
@@ -6315,9 +6340,61 @@ mod orb_lava_tests {
             health,
             air: 300,
             following: None,
+            first_tick: false,
             fire_ticks: 0,
             size_answer: None,
         }
+    }
+
+    /// `ExperienceOrb.tick`'s client prologue: a fresh client orb's first tick
+    /// only clears `firstTick` — it does not move, age or take gravity — while
+    /// the second client tick and a server orb's first tick run in full.
+    #[test]
+    #[ignore = "daily"]
+    fn a_client_orbs_first_tick_only_clears_first_tick() {
+        with_fixture(|world, facts, collision, fluids, _assets| {
+            let tick = |orb: &mut ExperienceOrb, server: bool| {
+                orb.tick(
+                    world,
+                    facts,
+                    collision,
+                    None,
+                    server,
+                    &mut || 0.0,
+                    None,
+                    fluids,
+                    crate::test_resources::server_loop_context(),
+                    &mut |_, _| {},
+                )
+            };
+            let at = Vec3::new(20.5, 5.0, 20.5);
+            let mut orb = ExperienceOrb::new(1, at, Vec3::ZERO, 1);
+            assert!(orb.first_tick);
+            assert!(tick(&mut orb, false), "the orb stays");
+            assert!(!orb.first_tick, "the prologue only clears the flag");
+            assert_eq!(orb.position, at);
+            assert_eq!(orb.velocity, Vec3::ZERO);
+            assert_eq!((orb.age, orb.ticks), (0, 0));
+            // The second client tick is full: gravity 0.03, then the air drag.
+            tick(&mut orb, false);
+            assert_eq!(orb.age, 1);
+            assert!(
+                (orb.velocity.y + 0.03 * f64::from(0.98_f32)).abs() < 1.0e-12,
+                "{}",
+                orb.velocity.y
+            );
+            assert!(orb.position.y < at.y, "{}", orb.position.y);
+            // A server orb's first tick is full from the start.
+            let mut server_orb = ExperienceOrb::new(2, at, Vec3::ZERO, 1);
+            tick(&mut server_orb, true);
+            assert!(!server_orb.first_tick);
+            assert_eq!(server_orb.age, 1);
+            assert!(
+                (server_orb.velocity.y + 0.03 * f64::from(0.98_f32)).abs() < 1.0e-12,
+                "{}",
+                server_orb.velocity.y
+            );
+        });
     }
 
     /// `ExperienceOrb.tick` applies the blocks' effects after its move and before its drag,
@@ -7304,6 +7381,7 @@ mod orb_lava_shape_tests {
             air: 300,
             no_gravity: false,
             following: None,
+            first_tick: false,
             fire_ticks: 0,
             fall_distance: 0.0,
             support: Default::default(),

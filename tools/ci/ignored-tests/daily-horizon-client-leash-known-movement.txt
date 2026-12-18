@@ -1,0 +1,3 @@
+# The leash elastic reads known movement: a NoAI holder contributes none, a player-controlled mount holder or leashee its driver's, a plain holder its delta movement.
+horizon-client-lib mobs::leash::known_movement_tests::a_noai_or_ridden_holder_contributes_its_known_movement lib daily resources
+horizon-client-lib mobs::leash::known_movement_tests::a_ridden_leashee_pulls_with_its_controlling_players_movement lib daily resources

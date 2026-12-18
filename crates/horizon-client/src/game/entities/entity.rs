@@ -3597,6 +3597,7 @@ mod set_rotation_tests {
             air: 300,
             rotation: [0.0, 0.0],
             following: None,
+            first_tick: false,
             fire_ticks: 0,
             size_answer: None,
         };

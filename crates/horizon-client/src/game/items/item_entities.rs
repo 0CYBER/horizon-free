@@ -951,6 +951,7 @@ impl Game<'_> {
             health: 5,
             air: 300,
             following: None,
+            first_tick: true,
             fire_ticks: 0,
             size_answer: None,
         });

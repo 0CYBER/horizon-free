@@ -2,7 +2,8 @@
 //! `HORIZON_INTERACTION_CLICK_TRACE` pointing at a file, one use click of a guest's
 //! interact packet lands on a server `minecraft:interaction` once per `response`
 //! value, and the entity's saved fields go out in the format of
-//! `VanillaInteractionClickOracle`.
+//! `VanillaInteractionClickOracle`. A third, click-free case pins the bounds a
+//! negative height makes at y=64 against the oracle's `makeBoundingBox`.
 use super::*;
 
 /// The player a guest's interact packet names, as `UUIDUtil` saves it (`PlayerAction`).
@@ -124,6 +125,33 @@ fn a_click_on_a_server_interaction_consumes_like_vanilla() {
                 &state,
             ));
         }
+        // A negative height at y=64: `box_at` feeds the unclamped dimensions to
+        // `Aabb::new`, which sorts each axis like vanilla's `AABB` constructor.
+        let negative = crate::game::interactions::InteractionState {
+            width: 1.0,
+            height: -2.0,
+            response: false,
+            attack: None,
+            interaction: None,
+        };
+        let mut written = horizon_core::nbt::Compound::new();
+        negative.write(&mut written);
+        let fields = horizon_core::nbt::Tag::Compound(written);
+        let bounds = negative.bounds(horizon_core::geometry::Vec3::new(0.0, 64.0, 0.0));
+        let [min, max] = [bounds.min_position(), bounds.max_position()];
+        let bound_bits = |value: f64| format!("{:016x}", value.to_bits());
+        cases.push(format!(
+            "{{\"case\":\"negative_height\",\"width\":\"{}\",\"height\":\"{}\",\
+             \"response\":0,\"bounds\":[\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\"]}}",
+            saved(&fields, "width"),
+            saved(&fields, "height"),
+            bound_bits(min.x),
+            bound_bits(min.y),
+            bound_bits(min.z),
+            bound_bits(max.x),
+            bound_bits(max.y),
+            bound_bits(max.z),
+        ));
         std::fs::write(&trace, format!("[{}]\n", cases.join(","))).expect("the trace is written");
     });
 }

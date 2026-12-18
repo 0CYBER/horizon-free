@@ -104,7 +104,7 @@ horizon-client game::block_use_completion_tests::resource_gated_block_use_order_
 horizon-client game::block_use_completion_tests::resource_gated_map_on_banner_fires_once_and_toggles_the_real_marker lib daily resources
 horizon-client game::boarding::tests::retained_passengers_occupy_seats_in_boarding_order lib daily resources
 horizon-client game::boat_leads::tests::command_view_uses_live_and_pending_boat_leashes_not_raw_tags lib daily resources
-horizon-client game::boat_leads::tests::non_guest_holder_branches_keep_their_existing_velocity_sources lib daily resources
+horizon-client game::boat_leads::tests::non_guest_holder_branches_use_their_known_movement_sources lib daily resources
 horizon-client game::boat_passengers::boat_callback_review_tests::boat_ejection_does_not_snap_a_rider_discarded_by_its_callback lib daily resources
 horizon-client game::boat_passengers::boat_callback_review_tests::boat_ejection_preserves_a_later_passengers_callback_reparenting lib daily resources
 horizon-client game::boat_passengers::off_level_tests::retained_boat_passenger_occupies_a_seat_without_being_positioned lib daily resources
