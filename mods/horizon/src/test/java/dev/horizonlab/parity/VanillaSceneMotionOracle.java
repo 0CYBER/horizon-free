@@ -174,6 +174,9 @@ public final class VanillaSceneMotionOracle {
         Integer statisticsFlags;
         Object sprintController;
         Pose scenePose=Pose.STANDING;
+        // The "passenger" operation's answer to isPassenger outside a
+        // statistics_context query (there only the query flags answer).
+        boolean scenePassenger;
         @Override public Pose getPose(){return scenePose;}
         @Override public void setPose(Pose pose){if(scenePose!=pose){scenePose=pose;super.refreshDimensions();}}
         public boolean fitPose(Pose pose){return super.canPlayerFitWithinBlocksAndEntitiesWhen(pose);}
@@ -211,7 +214,7 @@ public final class VanillaSceneMotionOracle {
         @Override public BlockPos blockPosition(){return BlockPos.containing(position());}
         @Override public BlockState getInBlockState(){return level().getBlockState(blockPosition());}
         @Override public ItemStack getMainHandItem(){return ItemStack.EMPTY;}
-        @Override public boolean isPassenger(){return statisticsFlags!=null&&statFlag(0);}
+        @Override public boolean isPassenger(){return statisticsFlags!=null?statFlag(0):scenePassenger;}
         @Override public boolean isSwimming(){return statisticsFlags!=null?statFlag(1):super.isSwimming();}
         // LocalPlayer.isUnderWater: the resident player is the local one.
         @Override public boolean isUnderWater(){return wasUnderwater;}
@@ -413,6 +416,7 @@ public final class VanillaSceneMotionOracle {
                 for(var value:row.getAsJsonArray("ops")){
                     var op=value.getAsJsonObject();switch(op.get("mode").getAsString()){
                         case "shift"->p.setShiftKeyDown(op.get("value").getAsBoolean());
+                        case "passenger"->p.scenePassenger=op.get("value").getAsBoolean();
                         case "pose_tick"->p.poseTick();
                         case "refresh_dimensions"->p.refreshDimensions();
                         case "refresh_attributes"->p.attributeTick();

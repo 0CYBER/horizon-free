@@ -194,6 +194,22 @@
   {
     "package": "horizon-client",
     "target": "lib",
+    "test": "game::fireworks::impact::tests::firework_deflect_parity_fixture",
+    "path": "crates/horizon-client/src/game/entities/fireworks/impact_tests.rs",
+    "reason": "run by tools/test_firework_deflect_parity.py",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_firework_deflect_parity.py supplies its independent oracle/private fixture and drives it separately, not as a prepared-resource daily test."
+  },
+  {
+    "package": "horizon-client",
+    "target": "lib",
+    "test": "game::fireworks::impact::tests::firework_wall_parity_fixture",
+    "path": "crates/horizon-client/src/game/entities/fireworks/impact_tests.rs",
+    "reason": "run by tools/test_firework_deflect_parity.py",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_firework_deflect_parity.py supplies its independent oracle/private fixture and drives it separately, not as a prepared-resource daily test."
+  },
+  {
+    "package": "horizon-client",
+    "target": "lib",
     "test": "game::fishing::tests::breeze_hook_parity_fixture",
     "path": "crates/horizon-client/src/game/items/fishing.rs",
     "reason": "run by tools/test_breeze_hook_parity.py",
@@ -302,6 +318,14 @@
     "path": "crates/horizon-client/src/game/native_hooks/math/tests.rs",
     "reason": "needs HORIZON_TEST_RESOURCES, HORIZON_WASM_FIXTURE and HORIZON_WASM_STD built from this tree",
     "rationale": "Existing separately supplied input HORIZON_WASM_FIXTURE in tools/ci/ignored-tests/wasm-fixture.txt; its dedicated workflow/harness must supply this input, which ordinary prepared resources do not contain. needs HORIZON_TEST_RESOURCES, HORIZON_WASM_FIXTURE and HORIZON_WASM_STD built from this tree"
+  },
+  {
+    "package": "horizon-client",
+    "target": "lib",
+    "test": "game::native_hooks::player_bed_leave::player_bed_leave_tests::bed_rule_wake_parity_fixture",
+    "path": "crates/horizon-client/src/game/native_hooks/player_bed_leave.rs",
+    "reason": "run by tools/test_bed_rule_wake_parity.py",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_bed_rule_wake_parity.py supplies its independent oracle/private fixture and drives it separately, not as a prepared-resource daily test."
   },
   {
     "package": "horizon-client",

@@ -337,6 +337,7 @@ pub fn main() -> Result<()> {
             };
             match op["mode"].as_str().unwrap() {
                 "shift" => world.player.shift_key_down = op["value"].as_bool().unwrap(),
+                "passenger" => world.player.is_passenger = op["value"].as_bool().unwrap(),
                 "pose_tick" => world.update_player_pose()?,
                 "refresh_dimensions" => world.player.refresh_dimensions()?,
                 "refresh_attributes" => world.player.refresh_attributes()?,

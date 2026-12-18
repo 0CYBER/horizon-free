@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Predicate;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -116,9 +117,34 @@ public final class VanillaPlayerTickOracle {
             return Difficulty.NORMAL;
         }
 
+        /** One placed block (a bed, or air) for the sleep cases; air everywhere else. */
+        BlockPos specialPos;
+        BlockState specialState;
+
+        /** The bed-rule system the sleep cases build per case. */
+        net.minecraft.world.attribute.EnvironmentAttributeSystem bedAttributes;
+
+        @Override
+        public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() {
+            return this.bedAttributes;
+        }
+
+        /** The fixture's own sleeping list stays empty. */
+        @Override
+        public void updateSleepingPlayerList() {}
+
+        /** Occupied-flag writes land on the placed block only. */
+        @Override
+        public boolean setBlock(BlockPos pos, BlockState state, int flags) {
+            if (pos.equals(this.specialPos)) {
+                this.specialState = state;
+            }
+            return true;
+        }
+
         @Override
         public BlockState getBlockState(BlockPos pos) {
-            return Blocks.AIR.defaultBlockState();
+            return pos.equals(this.specialPos) ? this.specialState : Blocks.AIR.defaultBlockState();
         }
 
         @Override
@@ -180,6 +206,12 @@ public final class VanillaPlayerTickOracle {
         /** No entities stand around to push the player: the fixture puts it where it is. */
         @Override
         protected void pushEntities() {}
+
+        /** A spectator could not stay in bed; the sleep cases are survival ticks. */
+        @Override
+        public boolean canInteractWithLevel() {
+            return true;
+        }
 
         @Override
         public void checkBelowWorld() {}
@@ -311,6 +343,50 @@ public final class VanillaPlayerTickOracle {
         }
         out.append(']');
         Files.writeString(Path.of(args[0]), out + "\n");
+        if (args.length > 1) {
+            // The sleeper's tick (Player.tick's bed-rule branch, then
+            // LivingEntity's bed-gone check): a standing bed whose rule
+            // refuses stops the sleep at counter 100, a missing bed wakes
+            // at once (counter 0), an allowing bed leaves the sleeper in
+            // bed with the counter ticked up. The bed rule is a constant
+            // layer on the level's attribute system.
+            var counter = Player.class.getDeclaredField("sleepCounter");
+            counter.setAccessible(true);
+            var bedPos = new BlockPos(8, 64, 8);
+            Object[][] sleepCases = {
+                {"bed_rule_refuses", Boolean.TRUE, net.minecraft.world.attribute.BedRule.Rule.NEVER},
+                {"missing_bed", Boolean.FALSE, net.minecraft.world.attribute.BedRule.Rule.NEVER},
+                {"bed_rule_allows", Boolean.TRUE, net.minecraft.world.attribute.BedRule.Rule.ALWAYS},
+            };
+            var sleepOut = new StringBuilder("[");
+            for (var row : sleepCases) {
+                scene.specialPos = bedPos;
+                scene.specialState = (Boolean) row[1]
+                    ? Blocks.BED.red().defaultBlockState()
+                    : Blocks.AIR.defaultBlockState();
+                var rule = (net.minecraft.world.attribute.BedRule.Rule) row[2];
+                var bedRule = new net.minecraft.world.attribute.BedRule(
+                    rule, rule, false, false, Optional.empty());
+                scene.bedAttributes = net.minecraft.world.attribute.EnvironmentAttributeSystem.builder()
+                    .addConstantLayer(net.minecraft.world.attribute.EnvironmentAttributes.BED_RULE, value -> bedRule)
+                    .build();
+                var actor = new Actor(scene);
+                actor.setPos(bedPos.getX() + .5, 64.0, bedPos.getZ() + .5);
+                actor.setSleepingPos(bedPos);
+                actor.setPose(net.minecraft.world.entity.Pose.SLEEPING);
+                counter.setInt(actor, 10);
+                actor.tick();
+                if (sleepOut.length() > 1) {
+                    sleepOut.append(',');
+                }
+                sleepOut.append("{\"case\":\"").append(row[0]).append('"')
+                    .append(",\"sleeping\":").append(actor.isSleeping())
+                    .append(",\"sleep_counter\":").append(counter.getInt(actor))
+                    .append('}');
+            }
+            sleepOut.append(']');
+            Files.writeString(Path.of(args[1]), sleepOut + "\n");
+        }
         System.exit(0);
     }
 }

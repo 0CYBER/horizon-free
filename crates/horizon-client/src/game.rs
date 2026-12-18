@@ -7946,7 +7946,15 @@ impl Game<'_> {
                     .player
                     .as_ref()
                     .is_none_or(|p| p.health.dead_or_dying());
-            if wake_immediately || (self.screen != Screen::Chat && self.keys.held(Mapping::Sneak)) {
+            // `Player.tick` (server side): a bed still standing whose bed
+            // rule no longer lets the sleeper sleep stops the sleep without
+            // the immediate fade, ahead of the living-entity continuation
+            // check. A missing bed stays the immediate wake above.
+            let bed_rule_refuses = !bed_gone && !self.bed_can_sleep_now(head);
+            if wake_immediately
+                || bed_rule_refuses
+                || (self.screen != Screen::Chat && self.keys.held(Mapping::Sneak))
+            {
                 self.wake_up(wake_immediately, true);
                 return;
             }

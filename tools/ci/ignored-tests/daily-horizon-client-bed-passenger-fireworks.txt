@@ -1,0 +1,5 @@
+horizon-client game::native_hooks::player_bed_leave::player_bed_leave_tests::host_sleeper_wakes_when_the_bed_rule_stops_allowing_sleep lib daily game-boot
+horizon-client-lib motion::tests::a_flying_passenger_keeps_its_server_velocity_without_the_flying_keep lib daily resources
+horizon-client-lib motion::tests::a_passenger_takes_the_desired_pose_even_when_only_crouching_fits lib daily resources
+horizon-client game::fireworks::impact::tests::a_rocket_keeps_its_accelerated_motion_after_hitting_a_wall lib daily resources
+horizon-client game::fireworks::impact::tests::a_rocket_is_not_deflected_twice_by_the_same_breeze lib daily resources

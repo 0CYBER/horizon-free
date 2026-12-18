@@ -371,4 +371,90 @@ mod player_bed_leave_tests {
             })
         });
     }
+
+    /// The host's own `tick_sleep`: a sleeper whose bed still stands but
+    /// whose bed rule stopped allowing sleep gets up (the fade preserved,
+    /// sleep counter at 100), as a guest's `guest_sleep_tick` already did.
+    #[test]
+    #[ignore = "daily"]
+    fn host_sleeper_wakes_when_the_bed_rule_stops_allowing_sleep() {
+        with_guests(|game| {
+            let bed = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:red_bed")
+                .unwrap();
+            game.world.set(5, 64, 5, bed).unwrap();
+            game.world.day_time = 6000;
+            assert!(!game.bed_can_sleep_now([5, 64, 5]));
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::new(5.5, 64.0, 5.5),
+                )
+                .unwrap(),
+            );
+            game.sleeping = Some([5, 64, 5]);
+            game.sleep_timer = 10;
+            game.tick_sleep();
+            assert_eq!(game.sleeping, None);
+            assert_eq!(game.sleep_timer, 100);
+        });
+    }
+
+    /// One host sleeper tick for the bed-rule parity harness: a standing bed
+    /// whose rule refuses (`day`), a missing bed at refusal time, and a
+    /// standing bed whose rule allows (`night`).
+    #[test]
+    #[ignore = "run by tools/test_bed_rule_wake_parity.py"]
+    fn bed_rule_wake_parity_fixture() {
+        use std::io::Write;
+        let run = |bed: bool, day: bool| {
+            let mut trace = (false, 0);
+            with_guests(|game| {
+                if bed {
+                    let state = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:red_bed")
+                        .unwrap();
+                    game.world.set(5, 64, 5, state).unwrap();
+                }
+                game.world.day_time = if day { 6000 } else { 18000 };
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::new(5.5, 64.0, 5.5),
+                    )
+                    .unwrap(),
+                );
+                game.sleeping = Some([5, 64, 5]);
+                game.sleep_timer = 10;
+                game.tick_sleep();
+                trace = (game.sleeping.is_some(), game.sleep_timer);
+            });
+            trace
+        };
+        let cases = [
+            ("bed_rule_refuses", run(true, true)),
+            ("missing_bed", run(false, true)),
+            ("bed_rule_allows", run(true, false)),
+        ];
+        let mut out =
+            std::fs::File::create(std::env::var("HORIZON_BED_RULE_WAKE_OUTPUT").unwrap()).unwrap();
+        writeln!(
+            out,
+            "[{}]",
+            cases
+                .iter()
+                .map(|(name, (sleeping, counter))| format!(
+                    "{{\"case\":\"{name}\",\"sleeping\":{sleeping},\"sleep_counter\":{counter}}}"
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+        .unwrap();
+    }
 }

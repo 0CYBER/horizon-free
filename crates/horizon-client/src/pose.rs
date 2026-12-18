@@ -293,13 +293,18 @@ impl MotionWorld<'_, '_, '_> {
         if !self.can_fit_pose(Pose::Swimming)? {
             return Ok(());
         }
-        let pose = if self.player.spectator || self.can_fit_pose(desired)? {
-            desired
-        } else if self.can_fit_pose(Pose::Crouching)? {
-            Pose::Crouching
-        } else {
-            Pose::Swimming
-        };
+        // `Player.updatePlayerPose`: a passenger takes the desired pose
+        // without the desired-fit check below (a spectator does too), but
+        // only past this swimming-fit guard, which returns early for
+        // passengers as well.
+        let pose =
+            if self.player.spectator || self.player.is_passenger || self.can_fit_pose(desired)? {
+                desired
+            } else if self.can_fit_pose(Pose::Crouching)? {
+                Pose::Crouching
+            } else {
+                Pose::Swimming
+            };
         self.player.set_pose(pose)
     }
     /// The end of a server's copy of a player's tick (`ServerPlayer.doTick`
@@ -334,10 +339,20 @@ impl MotionWorld<'_, '_, '_> {
         self.player.swimming = false;
         self.player.fall_flying = false;
         self.player.fall_fly_ticks = 0;
-        self.update_player_pose()?;
-        // A cushion's seat puts the feet in the support block, so neither
-        // standing nor crawling fits and `updatePlayerPose` keeps the old
-        // pose. A prior swim would stick (#4509); sit up like a boat rider.
+        // This tick is a passenger's even where the body does not carry the
+        // flag (the window's own rider), so `updatePlayerPose` takes the
+        // passenger branch: the desired pose without the desired-fit check,
+        // past vanilla's swimming-fit guard as a true passenger's does.
+        let was_passenger = self.player.is_passenger;
+        self.player.is_passenger = true;
+        let posed = self.update_player_pose();
+        self.player.is_passenger = was_passenger;
+        posed?;
+        // A cushion seat puts the feet in the support block, so even the
+        // swimming pose cannot fit and the guard above leaves a prior swim
+        // in place; the seat rider sits up anyway (#4509). Real cushion
+        // riders are true passengers (`is_passenger` set by the guest turn
+        // or `begin_passenger_tick`), so this must not skip them.
         if !self.player.held_pose && self.player.pose == Pose::Swimming && !self.player.sleeping {
             self.player.set_pose(Pose::Standing)?;
         }

@@ -70,6 +70,10 @@ pub struct Rocket {
     pub was_touching_water: bool,
     /// `Entity.firstTick`: no splash on the tick it appears in water.
     pub first_tick: bool,
+    /// `Projectile.lastDeflectedBy`: the mob that last turned this rocket.
+    /// A second hit on that same mob neither deflects again nor runs
+    /// `onHit`. Not saved.
+    pub last_deflected_by: Option<u32>,
     /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
     /// `dims` and `bounds` use it while it holds.
     pub size_answer: Option<horizon_client::pose::SizeAnswer>,
@@ -111,6 +115,7 @@ impl Rocket {
             stuck: Vec3::ZERO,
             was_touching_water: false,
             first_tick: true,
+            last_deflected_by: None,
             size_answer: None,
         }
     }
@@ -189,6 +194,7 @@ impl Rocket {
             stuck: Vec3::ZERO,
             was_touching_water: false,
             first_tick: true,
+            last_deflected_by: None,
             size_answer: None,
         }
     }
@@ -364,13 +370,28 @@ impl Rocket {
                 &mut self.support,
             );
         }
-        // setDeltaMovement(movement2): the motion before the move's scaling.
-        self.velocity = if horizontal {
-            Vec3::new(self.velocity.x, motion.y, self.velocity.z)
-        } else {
-            motion
-        };
+        // `setDeltaMovement(movement2)`: the accelerated motion, restored
+        // even when the move hit a wall, so its 1.15 factor is not lost.
+        self.velocity = motion;
         Some((from, wanted, moved))
+    }
+    /// `Projectile.hitTargetOrDeflectSelf` on a breeze hit:
+    /// `ProjectileDeflection.REVERSE` (one draw from this rocket's random,
+    /// the yaw turning with it) turns the rocket back once per deflector —
+    /// a repeat hit on the same breeze changes nothing and draws nothing.
+    /// Returns the degrees `REVERSE` adds to the yaw when it deflects.
+    pub fn deflect_reverse(&mut self, by: u32) -> Option<f32> {
+        if self.last_deflected_by == Some(by) {
+            return None;
+        }
+        let (velocity, rotation) = horizon_client::projectiles::Turn::Reverse.apply(
+            self.velocity,
+            [1.0; 3],
+            &mut self.random,
+        )?;
+        self.velocity = velocity;
+        self.last_deflected_by = Some(by);
+        Some(rotation)
     }
     /// Position and motion (the dispenser parity fixture).
     pub fn motion(&self) -> (Vec3, Vec3) {

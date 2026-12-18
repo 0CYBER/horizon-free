@@ -19,3 +19,6 @@ horizon-client-lib mobs::dragon_contacts::parity::contact_transcript tools/test_
 horizon-client-lib mobs::villager_brain::farming_tests::vanilla_farming_classification_matches_the_oracle tools/test_villager_farming_parity.py harness
 horizon-client-lib mobs::villager_brain::reputation_witness_tests::witnesses_use_sensor_candidates_radius_invisibility_and_cached_results tools/test_villager_witness_parity.py harness
 horizon-client-render packs::cache::tests::benchmark_real_resource_root HORIZON_OVERLAY_BENCH_VANILLA harness
+horizon-client game::fireworks::impact::tests::firework_deflect_parity_fixture tools/test_firework_deflect_parity.py harness
+horizon-client game::fireworks::impact::tests::firework_wall_parity_fixture tools/test_firework_deflect_parity.py harness
+horizon-client game::native_hooks::player_bed_leave::player_bed_leave_tests::bed_rule_wake_parity_fixture tools/test_bed_rule_wake_parity.py harness
