@@ -6,6 +6,7 @@ use super::line_edit::{self, Key, LineEdit};
 use super::*;
 use horizon_launcher::github_mods::{self, Origin, Packed, Plan as GithubPlan, Resolved};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 enum Event {
     /// A link (or an update check for a mod id) resolved.
@@ -37,7 +38,7 @@ pub(super) struct Github {
     message: Option<Result<String, String>>,
     /// The mods installed from GitHub in `home`, and what the last update check found for each.
     home: Option<PathBuf>,
-    newer: std::collections::HashMap<String, Resolved>,
+    newer: std::collections::HashMap<String, Arc<Resolved>>,
     pub(super) confirm_remove: Option<String>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -141,7 +142,7 @@ impl Launcher {
                         .as_ref()
                         .is_some_and(|o| github_mods::is_update(o, &found))
                     {
-                        self.github.newer.insert(id, found);
+                        self.github.newer.insert(id, Arc::new(found));
                     } else {
                         self.github.message = Some(Ok(trf("{id} is up to date.", &[("id", &id)])));
                     }
@@ -572,13 +573,14 @@ impl Launcher {
         let t = self.theme;
         let id = origin.id.clone();
         let mut right = div().flex().flex_wrap().items_center().gap(px(8.));
+        // Shared, not copied: a row renders every frame, and the click needs the exact
+        // resolution this frame showed.
         let known = self
             .github
             .newer
             .get(&id)
-            .filter(|_| self.github.home.as_deref() == Some(self.mods.home().as_path()))
-            .cloned();
-        let main = match &known {
+            .filter(|_| self.github.home.as_deref() == Some(self.mods.home().as_path()));
+        let main = match known {
             Some(latest) => {
                 let (latest, only) = (latest.clone(), id.clone());
                 button(
@@ -589,7 +591,7 @@ impl Launcher {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.go(Page::Mods);
-                    this.github.stage = Stage::Review(latest.clone(), Some(only.clone()));
+                    this.github.stage = Stage::Review((*latest).clone(), Some(only.clone()));
                     cx.notify();
                 }))
             }
