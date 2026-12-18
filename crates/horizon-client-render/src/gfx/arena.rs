@@ -777,22 +777,23 @@ impl Arena {
             .map(|(_, _, i)| i)
     }
     /// A page far larger than its ranges in use, and the capacity a page of them
-    /// gets (`grown`: twice theirs, or `PAGE_BYTES` more; at least the first
-    /// page's): one of `SHRINK_MIN_BYTES` or more, with ranges in use (an empty
-    /// one is `trim`'s), that this halves or makes `PAGE_BYTES` smaller. In
-    /// system memory too (`open_page` makes the new one in video memory). None
-    /// while a page is closing; the page it leads to is not oversized until its
-    /// ranges change.
+    /// gets (`1.5x`: half as much again as they use, or `PAGE_BYTES` more; at least
+    /// the first page's): one of `SHRINK_MIN_BYTES` or more, with ranges in use
+    /// (an empty one is `trim`'s), that this halves or makes `SHRINK_MIN_BYTES`
+    /// smaller. In system memory too (`open_page` makes the new one in video
+    /// memory). None while a page is closing; the page it leads to is not
+    /// oversized until its ranges change.
     pub fn oversized(&self) -> Option<(u32, u64)> {
         if self.closing.is_some() {
             return None;
         }
-        let saving = PAGE_BYTES / self.stride;
+        let step = PAGE_BYTES / self.stride;
+        let saving = SHRINK_MIN_BYTES / self.stride;
         self.pages.iter().enumerate().find_map(|(i, p)| {
             let p = p.as_ref()?;
             let used = p.capacity - p.free_vertices();
-            // Room for its ranges to double, bounded as growth is.
-            let capacity = (used + used.min(saving))
+            // Half as much again as its ranges use, bounded by `PAGE_BYTES` as growth is.
+            let capacity = (used + (used / 2).min(step))
                 .max(self.initial_capacity)
                 .next_multiple_of(GRAIN)
                 .min(self.page_limit);
@@ -1888,8 +1889,9 @@ mod tests {
                 Some(true)
             );
             assert_eq!(arena.closing(), Some(0));
-            // Twice the five meshes' ranges.
-            assert_eq!(arena.pages[1].as_ref().unwrap().capacity, 10 * span);
+            // Half as much again as the five meshes' ranges, rounded up to `GRAIN`.
+            let target = (5 * span + (5 * span) / 2).next_multiple_of(GRAIN);
+            assert_eq!(arena.pages[1].as_ref().unwrap().capacity, target);
             // New ranges go to the new page meanwhile.
             let upload = arena.alloc(&device, &mut encoder, GRAIN).unwrap();
             assert_eq!(upload.0, 1);
@@ -1945,13 +1947,14 @@ mod tests {
             arena.trim();
             assert!(!arena.has_page(0));
             assert_eq!(arena.closing(), None);
-            assert_eq!(arena.bytes(), 10 * span * stride);
+            assert_eq!(arena.bytes(), target * stride);
         }
     }
 
-    /// Large pages shrink when a page of their ranges in use (what `grown` makes of
-    /// them, at least the first page's size) halves them or is `PAGE_BYTES`
-    /// smaller: at the smallest page that shrinks and at the largest.
+    /// Large pages shrink when a page of their ranges in use (`1.5x` up to
+    /// `PAGE_BYTES` more, at least the first page's size) halves them or is
+    /// `SHRINK_MIN_BYTES` smaller: at the smallest page that shrinks and at the
+    /// largest.
     #[test]
     fn large_pages_shrink_when_that_halves_them_or_saves_a_page() {
         let _gpu = crate::gfx::test_gpu::lock();
@@ -1961,7 +1964,7 @@ mod tests {
         };
         let mut arena = Arena::translucent(&device, 24, 1 << 18);
         arena.page_limit = LARGE_PAGE_BYTES / 24 / GRAIN * GRAIN;
-        let (limit, step) = (arena.page_limit, PAGE_BYTES / 24);
+        let (limit, step, saving) = (arena.page_limit, PAGE_BYTES / 24, SHRINK_MIN_BYTES / 24);
         // `oversized` looks at the counts only: a small buffer stands in.
         let buffer = try_create(&device, "Stand-in page", 4, wgpu::BufferUsages::VERTEX).unwrap();
         let mut shrinks = |capacity: u64, used: u64, host: bool| {
@@ -1978,10 +1981,11 @@ mod tests {
             arena.oversized().map(|(_, to)| to)
         };
         let least = (64u64 << 20).div_ceil(24).next_multiple_of(GRAIN);
-        let quarter = least / 4 / GRAIN * GRAIN;
-        assert_eq!(shrinks(least, quarter, false), Some(2 * quarter));
-        assert_eq!(shrinks(least, quarter + GRAIN, false), None);
-        let used = (limit - 2 * step) / GRAIN * GRAIN;
+        let third = least / 3 / GRAIN * GRAIN;
+        let third_target = (third + third / 2).next_multiple_of(GRAIN);
+        assert_eq!(shrinks(least, third, false), Some(third_target));
+        assert_eq!(shrinks(least, third + GRAIN, false), None);
+        let used = (limit - step - saving) / GRAIN * GRAIN;
         let target = (used + step).next_multiple_of(GRAIN);
         assert_eq!(shrinks(limit, used, false), Some(target));
         assert_eq!(shrinks(limit, used + GRAIN, false), None);
@@ -1992,7 +1996,7 @@ mod tests {
         assert_eq!(shrinks(least - GRAIN, GRAIN, false), None);
         assert_eq!(shrinks(least, 0, false), None);
         // One in system memory goes back to video memory; none while one closes.
-        assert_eq!(shrinks(least, quarter, true), Some(2 * quarter));
+        assert_eq!(shrinks(least, third, true), Some(third_target));
         arena.closing = Some(0);
         assert_eq!(arena.oversized(), None);
     }
