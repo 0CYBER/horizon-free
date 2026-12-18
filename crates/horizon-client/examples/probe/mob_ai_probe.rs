@@ -412,7 +412,7 @@ fn villager_events(
     };
     let mut i = from;
     while i < events.len() {
-        match events[i] {
+        match events[i].clone() {
             MobEvent::VillagerMeet { mob, other } => {
                 events.remove(i);
                 if let (Some(a), Some(b)) = (index(mobs, mob), index(mobs, other)) {

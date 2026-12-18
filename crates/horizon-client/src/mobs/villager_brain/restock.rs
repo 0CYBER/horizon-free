@@ -89,7 +89,7 @@ mod tests {
                             &format!(concat!("{{Recipes:[{{buy:{{id:\"minecraft:emerald\",count:4}},",
                                 "sell:{{id:\"minecraft:glass\",count:3}},uses:{uses},maxUses:12,",
                                 "rewardExp:0b,xp:1,priceMultiplier:0.05f,demand:0,specialPrice:0}}]}}"), uses = uses)
-                        ).unwrap().0),
+                        ).unwrap().0).expect("restock fixture offers decode"),
                         last_restock: last,
                         restocks_today: restocks,
                         ..Default::default()

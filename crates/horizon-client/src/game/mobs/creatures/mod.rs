@@ -8856,8 +8856,12 @@ impl Game<'_> {
             parent.kind.id.clone(),
             [parent.position.x, parent.position.y, parent.position.z],
         );
-        let (species, variant, color) =
-            (parent.species(), parent.extra.variant, parent.extra.color);
+        let (species, variant, color, villager_type) = (
+            parent.species(),
+            parent.extra.variant,
+            parent.extra.color,
+            parent.extra.villager_type.clone(),
+        );
         let (tame, owner) = (parent.extra.tame, parent.extra.owner);
         // `MushroomCow.getBreedOffspring(level, this)`: the egg's mate is the
         // parent itself, so the colour always rolls `nextInt(1024) == 0` to
@@ -8888,7 +8892,13 @@ impl Game<'_> {
             return false;
         };
         if let Some(child) = self.mobs.iter_mut().find(|m| m.id == id) {
-            horizon_client::mobs::finalize::spawn_egg_offspring(child, species, variant, color);
+            horizon_client::mobs::finalize::spawn_egg_offspring(
+                child,
+                species,
+                variant,
+                color,
+                villager_type,
+            );
         }
         // `getBreedOffspring(level, this)`: the parent is its own partner, so
         // the coat coin is its own first draw (the coat is the same either

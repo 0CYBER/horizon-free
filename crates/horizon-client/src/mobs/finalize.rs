@@ -1281,9 +1281,24 @@ pub fn spawn_egg_is_for(egg: &crate::items::ItemStack, kind: &str) -> bool {
 /// used on a mob of the same kind is a baby of that kind: it starts with
 /// the age of a baby and takes the variant and colour it is given (the
 /// parent's, but a mooshroom's colour rolled by `MushroomCow.getOffspringVariant`).
-pub fn spawn_egg_offspring(child: &mut Mob, species: Species, variant: u8, color: u8) {
+/// A villager's custom `VillagerData.type` travels with its variant index,
+/// as in `Villager.getBreedOffspring` (the egg's mate is the parent).
+pub fn spawn_egg_offspring(
+    child: &mut Mob,
+    species: Species,
+    variant: u8,
+    color: u8,
+    villager_type: Option<Arc<str>>,
+) {
     set_baby(child, true);
     child.extra.variant = variant;
+    // Only a villager breeds its type into the egg's offspring
+    // (`Villager.getBreedOffspring`): a zombie villager is no `AgeableMob`,
+    // so its egg offspring is fresh-created (`initializeZombieVillagerData`)
+    // and never takes the parent's custom type.
+    if species == Species::Villager {
+        child.extra.villager_type = villager_type;
+    }
     if species == Species::Sheep {
         child.extra.color = color;
     }
@@ -3277,7 +3292,7 @@ mod tests {
             0.0,
         );
         assert!(!child.is_baby());
-        spawn_egg_offspring(&mut child, Species::Cow, 3, 0);
+        spawn_egg_offspring(&mut child, Species::Cow, 3, 0, None);
         // The offspring is a baby of the mob's kind.
         assert!(child.is_baby());
         // It keeps the parent's variant.
@@ -3296,6 +3311,84 @@ mod tests {
             &stack("minecraft:stick"),
             "minecraft:cow"
         ));
+    }
+    /// `SpawnEggItem.spawnOffspringFromSpawnEgg` breeds the parent with
+    /// itself (`Villager.getBreedOffspring`): a custom villager type rides
+    /// the variant index into the egg's offspring and back out of its save;
+    /// a built-in parent's offspring stays built-in.
+    #[test]
+    fn an_egg_offspring_inherits_a_custom_villager_type() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/horizon-client")
+            .join(horizon_core::VANILLA_VERSION);
+        if !root.join("items.json").exists() {
+            return;
+        }
+        let data = crate::mobs::MobTypes::load(&root).unwrap();
+        let kind = std::sync::Arc::new(data.types.get("minecraft:villager").unwrap().clone());
+        let offspring = |custom: Option<Arc<str>>| {
+            let mut child = crate::mobs::Mob::new(
+                2,
+                kind.clone(),
+                horizon_core::geometry::Vec3::new(0.0, 4.0, 0.0),
+                0.0,
+            );
+            spawn_egg_offspring(&mut child, Species::Villager, 0, 0, custom);
+            child
+        };
+        let types: std::collections::HashMap<String, std::sync::Arc<crate::mobs::MobType>> = data
+            .types
+            .iter()
+            .map(|(name, kind)| (name.clone(), std::sync::Arc::new(kind.clone())))
+            .collect();
+        let round_trip = |child: &crate::mobs::Mob| {
+            let saved = crate::entity_nbt::mob_to_nbt(child, [0; 4], None, None, |_| None);
+            let reloaded = crate::entity_nbt::mob_from_nbt(&saved, &types, 3, None).unwrap();
+            (saved, reloaded.extra.villager_type.clone())
+        };
+
+        let custom_type = |tag: &horizon_core::nbt::Tag| {
+            tag.get("VillagerData")
+                .and_then(|data| data.get("type"))
+                .cloned()
+        };
+        let child = offspring(Some("example:mars".into()));
+        assert_eq!(child.extra.villager_type.as_deref(), Some("example:mars"));
+        let (saved, reloaded) = round_trip(&child);
+        assert_eq!(reloaded.as_deref(), Some("example:mars"));
+        assert_eq!(
+            custom_type(&saved),
+            Some(horizon_core::nbt::Tag::String("example:mars".into()))
+        );
+
+        let child = offspring(None);
+        assert_eq!(child.extra.villager_type, None);
+        let (saved, reloaded) = round_trip(&child);
+        assert_eq!(reloaded, None);
+        assert_eq!(
+            custom_type(&saved),
+            Some(horizon_core::nbt::Tag::String("minecraft:plains".into()))
+        );
+
+        // A zombie villager's egg offspring is fresh-created in vanilla
+        // (no `AgeableMob.getBreedOffspring`): the parent's custom id is
+        // not copied, whatever the variant slot does.
+        let zombie_kind =
+            std::sync::Arc::new(data.types.get("minecraft:zombie_villager").unwrap().clone());
+        let mut zombie_child = crate::mobs::Mob::new(
+            4,
+            zombie_kind,
+            horizon_core::geometry::Vec3::new(0.0, 4.0, 0.0),
+            0.0,
+        );
+        spawn_egg_offspring(
+            &mut zombie_child,
+            Species::ZombieVillager,
+            0,
+            0,
+            Some("example:mars".into()),
+        );
+        assert_eq!(zombie_child.extra.villager_type, None);
     }
     /// #7877: `/attribute <mob> <attr> modifier add` hands `add_modifier` an
     /// id typed at run time; it lands in the value, reads back, and goes.

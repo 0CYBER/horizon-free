@@ -348,8 +348,12 @@ pub fn main() -> horizon_client::Result<()> {
                 }
             }
             "nbt" => {
+                // The snbt line echoes the vanilla save either way; a crafted
+                // tag= case decodes the compound as written, not the
+                // already-decoded vanilla re-save.
                 let text = snbt.get(name).ok_or("missing vanilla snbt")?;
-                let (tag, _) = horizon_core::nbt::parse_snbt(text)?;
+                let crafted = kv.get("tag").map(String::as_str);
+                let (tag, _) = horizon_core::nbt::parse_snbt(crafted.unwrap_or(*text))?;
                 let id = if kv["v"] == "wt" {
                     "minecraft:wandering_trader"
                 } else {
@@ -364,13 +368,15 @@ pub fn main() -> horizon_client::Result<()> {
                 let back = entity_nbt::mob_to_nbt(&mob, [0; 4], None, None, |_| None);
                 writeln!(out, "{name} snbt {text}")?;
                 let mut kept = horizon_core::nbt::Compound::new();
-                for key in [
-                    "Offers",
-                    "Xp",
-                    "LastRestock",
-                    "RestocksToday",
-                    "VillagerData",
-                ] {
+                let keys = [
+                    Some("Offers"),
+                    Some("Xp"),
+                    Some("LastRestock"),
+                    Some("RestocksToday"),
+                    Some("VillagerData"),
+                    crafted.map(|_| "VillagerDataFinalized"),
+                ];
+                for key in keys.into_iter().flatten() {
                     if let Some(v) = back.get(key) {
                         kept.insert(key.into(), v.clone());
                     }

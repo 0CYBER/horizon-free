@@ -675,8 +675,13 @@ mod tests {
             Vec3::ZERO,
             0.0,
         );
-        init_bred_child(&mut child, VillagerType::Vanilla(2), [4, 64, 8]);
-        assert_eq!(child.extra.variant, 2);
+        init_bred_child(
+            &mut child,
+            VillagerType::Custom("example:mars".into()),
+            [4, 64, 8],
+        );
+        assert_eq!(child.extra.variant, 0);
+        assert_eq!(child.extra.villager_type.as_deref(), Some("example:mars"));
         assert_eq!(child.extra.age, -24000);
         assert_eq!(child.extra.bed, Some([4, 64, 8]));
         assert!(villager::ext(&child).is_some_and(|e| e.data_finalized));

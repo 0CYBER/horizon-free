@@ -386,6 +386,11 @@ pub struct Ext {
     pub brain: Option<Box<super::villager_brain::Brain>>,
     /// Saved memories awaiting the first brain initialization.
     pub saved_memories: Option<Box<super::villager_brain::Memories>>,
+    /// Dimensions of the `GlobalPos` memories, in the order home, job_site,
+    /// meeting_point, potential_job_site (`GlobalPos.CODEC` saves the
+    /// dimension with the position): `None` is the overworld these memories
+    /// are made in.
+    pub memory_dimensions: [Option<&'static str>; 4],
     /// `[entities] villager_lobotomize`: whether the last check found the villager stuck
     /// (`villager_lobotomy`). Not saved; `None` until the first check.
     pub lobotomized: Option<bool>,
@@ -396,6 +401,37 @@ pub fn ext(m: &Mob) -> Option<&Ext> {
 }
 pub fn ext_mut(m: &mut Mob) -> &mut Ext {
     m.extra.villager.get_or_insert_with(Box::default)
+}
+/// Slot of a `GlobalPos` memory in `Ext::memory_dimensions`.
+fn memory_dimension_slot(key: &str) -> Option<usize> {
+    match key {
+        "minecraft:home" => Some(0),
+        "minecraft:job_site" => Some(1),
+        "minecraft:meeting_point" => Some(2),
+        "minecraft:potential_job_site" => Some(3),
+        _ => None,
+    }
+}
+/// The dimension a `GlobalPos` memory was loaded or made with: the saved
+/// one, else the overworld (`GlobalPos.of(level.dimension(), pos)` for a
+/// memory made here, which is in the overworld unless a save said otherwise).
+pub fn memory_dimension(m: &Mob, key: &str) -> &'static str {
+    memory_dimension_slot(key)
+        .and_then(|i| ext(m).and_then(|e| e.memory_dimensions[i]))
+        .unwrap_or("minecraft:overworld")
+}
+/// Record the dimension of a `GlobalPos` memory read or carried over.
+pub fn set_memory_dimension(m: &mut Mob, key: &str, dimension: &'static str) {
+    if let Some(i) = memory_dimension_slot(key) {
+        ext_mut(m).memory_dimensions[i] = Some(dimension);
+    }
+}
+/// Forget a `GlobalPos` memory's dimension: one cleared or remade here is
+/// in the overworld, not the dimension it was loaded with.
+pub fn clear_memory_dimension(m: &mut Mob, key: &str) {
+    if let Some(i) = memory_dimension_slot(key) {
+        ext_mut(m).memory_dimensions[i] = None;
+    }
 }
 /// The raid where the villager stands (`RAID_NONE` ... `RAID_LOSS`).
 pub fn raid_status(m: &Mob) -> u8 {
@@ -1146,9 +1182,10 @@ pub fn write_memories(m: &Mob, memories: &mut Vec<(&'static str, horizon_core::n
     ] {
         if slot.present() {
             memories.retain(|(k, _)| *k != key);
+            let dimension = memory_dimension(m, key);
             push(memories, key, slot, |p| {
                 Tag::compound([
-                    ("dimension", Tag::String("minecraft:overworld".into())),
+                    ("dimension", Tag::String(dimension.into())),
                     ("pos", Tag::IntArray(p.to_vec())),
                 ])
             });
@@ -1207,20 +1244,42 @@ pub fn read_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
             }
         }
     }
-    for (key, slot) in [
-        ("minecraft:home", &mut saved.home),
-        ("minecraft:job_site", &mut saved.job_site),
-        ("minecraft:meeting_point", &mut saved.meeting_point),
-        (
-            "minecraft:potential_job_site",
-            &mut saved.potential_job_site,
-        ),
-    ] {
-        read(memories, key, slot, |v| match v.get("pos") {
-            Some(Tag::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
+    // `GlobalPos.CODEC`: the dimension rides with the position; a missing
+    // or unreadable one keeps the overworld these memories are made in.
+    let mut dimensions: [Option<&'static str>; 4] = [None; 4];
+    fn global_pos(
+        v: &Tag,
+        slot: usize,
+        dimensions: &mut [Option<&'static str>; 4],
+    ) -> Option<[i32; 3]> {
+        match v.get("pos") {
+            Some(Tag::IntArray(p)) if p.len() == 3 => {
+                if let Some(Tag::String(d)) = v.get("dimension") {
+                    dimensions[slot] = Some(super::allay::dimension_id(&d.to_string_lossy()));
+                }
+                Some([p[0], p[1], p[2]])
+            }
             _ => None,
-        });
+        }
     }
+    read(memories, "minecraft:home", &mut saved.home, |v| {
+        global_pos(v, 0, &mut dimensions)
+    });
+    read(memories, "minecraft:job_site", &mut saved.job_site, |v| {
+        global_pos(v, 1, &mut dimensions)
+    });
+    read(
+        memories,
+        "minecraft:meeting_point",
+        &mut saved.meeting_point,
+        |v| global_pos(v, 2, &mut dimensions),
+    );
+    read(
+        memories,
+        "minecraft:potential_job_site",
+        &mut saved.potential_job_site,
+        |v| global_pos(v, 3, &mut dimensions),
+    );
     read(
         memories,
         "minecraft:golem_detected_recently",
@@ -1240,9 +1299,10 @@ pub fn read_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
         |v| int(Some(v)),
     );
     let e = ext_mut(m);
+    e.memory_dimensions = dimensions;
     // `Villager.readAdditionalSaveData`: finalized iff `VillagerDataFinalized`
     // is true or `VillagerData` decoded from the save.
-    e.data_finalized = matches!(tag.get("VillagerData"), Some(Tag::Compound(_)))
+    e.data_finalized = crate::mobs::villager::professions::save::has_decoded_villager_data(tag)
         || crate::entity_nbt::flag(tag, "VillagerDataFinalized");
     // `getByteOr("FoodLevel", 0)`: any number, narrowed to a byte.
     e.food_level = i32::from(int(tag.get("FoodLevel")).unwrap_or(0) as i8);

@@ -1083,6 +1083,266 @@ fn unresolved_villager_profession_round_trips_through_entity_nbt() {
     assert_eq!(villager_data(&reloaded), data);
 }
 
+fn villager_types() -> HashMap<String, Arc<MobType>> {
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let def = Arc::make_mut(&mut kind);
+    def.id = "minecraft:villager".into();
+    def.species = crate::mobs::Species::Villager;
+    [("minecraft:villager".into(), kind)].into()
+}
+
+fn load_villager(snbt: &str, id: u32) -> Mob {
+    let tag = horizon_core::nbt::parse_snbt(snbt).unwrap().0;
+    mob_from_nbt(&tag, &villager_types(), id, None).unwrap()
+}
+
+/// `AbstractVillager.addAdditionalSaveData` writes `Offers` only when the
+/// offers are not null: after `Villager.setVillagerData` (a profession
+/// change) nulls them, a save carries no `Offers` key, so the loaded offers
+/// are not resurrected on the next load.
+#[test]
+fn cleared_offers_leave_no_offers_key_on_save() {
+    let loaded = horizon_core::nbt::parse_snbt(
+        r#"{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],
+            VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:2},
+            Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:4},sell:{id:"minecraft:glass",count:3}}]}}"#,
+    )
+    .unwrap()
+    .0;
+    assert!(
+        loaded.get("Offers").is_some(),
+        "the loaded compound seeds it"
+    );
+    let mut mob = mob_from_nbt(&loaded, &villager_types(), 7, None).unwrap();
+    let trade = mob.extra.trade.as_mut().unwrap();
+    assert!(!trade.unset && trade.offers.len() == 1);
+    // `Villager.setVillagerData(withProfession)`: the offers become null.
+    trade.offers.clear();
+    trade.unset = true;
+    // Saved over the loaded compound, whose stale `Offers` must not survive.
+    let saved = mob_to_nbt(&mob, [0; 4], Some(&loaded), None, |_| None);
+    assert_eq!(saved.get("Offers"), None, "{saved:?}");
+}
+
+/// `Villager.readAdditionalSaveData` reads `RestocksToday` unconditionally:
+/// a save carrying only that field keeps the day's restock count.
+#[test]
+fn a_lone_restocks_today_survives_a_load() {
+    let mob = load_villager(
+        r#"{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],RestocksToday:5}"#,
+        7,
+    );
+    let trade = mob.extra.trade.as_ref().expect("trade from RestocksToday");
+    assert_eq!(trade.restocks_today, 5);
+    assert!(trade.unset);
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    assert_eq!(saved.get("RestocksToday"), Some(&Tag::Int(5)));
+}
+
+/// `VillagerData.level` is an `optionalAlwaysPresentFieldOf` INT: DFU's
+/// optional-field decode replaces a present-but-not-a-number level with
+/// the default 1, exactly like an absent one — the record still decodes,
+/// its siblings apply, and the save is finalized.
+#[test]
+fn a_malformed_villager_data_level_defaults_without_discarding_siblings() {
+    let mob = load_villager(
+        r#"{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],
+            VillagerData:{type:"minecraft:taiga",profession:"minecraft:farmer",level:"three"}}"#,
+        7,
+    );
+    assert_eq!(mob.extra.variant, 6);
+    assert_eq!(mob.extra.profession.id(), "minecraft:farmer");
+    assert_eq!(mob.extra.villager_level, 1);
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    assert_eq!(saved.get("VillagerDataFinalized"), Some(&Tag::Byte(1)));
+    assert_eq!(
+        villager_data(&mob),
+        Tag::compound([
+            ("type", string("minecraft:taiga")),
+            ("profession", string("minecraft:farmer")),
+            ("level", Tag::Int(1)),
+        ])
+    );
+}
+
+/// `type` and `profession` are `holderByNameCodec` fields wrapped in
+/// `orElseGet(default)`: DFU replaces any field error (a non-string, an
+/// invalid identifier) with the default — plains resp. none — and the
+/// record still decodes, siblings applied, finalized.
+#[test]
+fn a_malformed_villager_data_field_defaults_without_discarding_siblings() {
+    let load = |data: &str| {
+        load_villager(
+            &format!(r#"{{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],VillagerData:{data}}}"#),
+            7,
+        )
+    };
+    // Bad type: plains stands, farmer/3 apply.
+    let mob = load(r#"{type:"Not An Id!",profession:"minecraft:farmer",level:3}"#);
+    assert_eq!(mob.extra.variant, 0);
+    assert_eq!(mob.extra.profession.id(), "minecraft:farmer");
+    assert_eq!(mob.extra.villager_level, 3);
+    // Non-string type: plains stands, siblings apply.
+    let mob = load(r#"{type:3,profession:"minecraft:farmer",level:2}"#);
+    assert_eq!(mob.extra.variant, 0);
+    assert_eq!(mob.extra.profession.id(), "minecraft:farmer");
+    assert_eq!(mob.extra.villager_level, 2);
+    // Bad profession: none stands, taiga/3 apply, and the record is final.
+    let mob = load(r#"{type:"minecraft:taiga",profession:3,level:3}"#);
+    assert_eq!(mob.extra.variant, 6);
+    assert_eq!(mob.extra.profession.index(), Some(0));
+    assert_eq!(mob.extra.villager_level, 3);
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    assert_eq!(saved.get("VillagerDataFinalized"), Some(&Tag::Byte(1)));
+}
+
+/// `MerchantOffers.CODEC` is a list codec of record codecs: DFU's list
+/// decoder partials the recipes that decoded, so a recipe missing a
+/// required `buy`/`sell` is dropped and the good ones are the offers
+/// (non-null, possibly empty when every recipe is bad). Only a
+/// non-compound offers tag reads as null offers; an absent or non-list
+/// `Recipes` reads as the empty list. The numeric fields are
+/// lenient optionals and keep their defaults, so a wrong-typed `uses`
+/// keeps its recipe with `uses` 0.
+#[test]
+fn a_malformed_recipe_is_dropped_from_the_offers_list() {
+    let valid = r#"{buy:{id:"minecraft:emerald",count:4},sell:{id:"minecraft:glass",count:3}}"#;
+    let bad = r#"{buy:{id:"minecraft:emerald",count:4}}"#;
+    let load = |recipes: &str| {
+        load_villager(
+            &format!(
+                r#"{{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],Offers:{{Recipes:[{recipes}]}}}}"#
+            ),
+            7,
+        )
+    };
+    // One bad recipe between two good ones: the good ones survive.
+    let mob = load(&format!("{valid},{bad},{valid}"));
+    let trade = mob.extra.trade.as_ref().expect("trade");
+    assert!(!trade.unset, "{trade:?}");
+    assert_eq!(trade.offers.len(), 2);
+
+    // Every recipe bad: a non-null empty offer list, saved back as `Offers`.
+    let mob = load(bad);
+    let trade = mob.extra.trade.as_ref().expect("trade");
+    assert!(!trade.unset && trade.offers.is_empty(), "{trade:?}");
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    assert_eq!(
+        saved.get("Offers"),
+        Some(&Tag::Compound(Default::default()))
+    );
+
+    // A non-list `Recipes` takes the field default: non-null empty offers,
+    // saved back as a present `Offers`.
+    let mob = load_villager(
+        r#"{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],Offers:{Recipes:"many"}}"#,
+        7,
+    );
+    let trade = mob.extra.trade.as_ref().expect("trade scalars");
+    assert!(!trade.unset && trade.offers.is_empty(), "{trade:?}");
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    assert_eq!(
+        saved.get("Offers"),
+        Some(&Tag::Compound(Default::default()))
+    );
+
+    // An absent `Recipes` is the field's default empty list, not null.
+    let mob = load_villager(
+        r#"{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],Offers:{}}"#,
+        7,
+    );
+    let trade = mob.extra.trade.as_ref().expect("trade");
+    assert!(!trade.unset && trade.offers.is_empty(), "{trade:?}");
+
+    // A wrong-typed lenient field keeps its recipe and takes the default.
+    let mob = load_villager(
+        r#"{id:"minecraft:villager",Pos:[0.0d,64.0d,0.0d],
+            Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:4},
+                sell:{id:"minecraft:glass",count:3},uses:"many"}]}}"#,
+        7,
+    );
+    let trade = mob.extra.trade.as_ref().expect("trade");
+    assert!(!trade.unset, "{trade:?}");
+    assert_eq!(trade.offers.len(), 1);
+    assert_eq!(trade.offers[0].uses, 0);
+}
+
+/// A `VillagerData.type` minted by a datapack resolves in vanilla against
+/// the full villager-type registry and is saved back as-is; Horizon has no
+/// such registry entry for it, so the id is kept unresolved (like a
+/// profession) and written back instead of collapsing to plains.
+#[test]
+fn a_custom_villager_type_round_trips() {
+    let data = Tag::compound([
+        ("type", string("example:mars")),
+        ("profession", string("minecraft:farmer")),
+        ("level", Tag::Int(2)),
+    ]);
+    let tag = Tag::compound([
+        ("id", string("minecraft:villager")),
+        ("Pos", doubles(&[0.0, 100.0, 0.0])),
+        ("VillagerData", data.clone()),
+    ]);
+    let mob = mob_from_nbt(&tag, &villager_types(), 7, None).unwrap();
+    assert_eq!(villager_data(&mob), data);
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    let reloaded = mob_from_nbt(&saved, &villager_types(), 8, None).unwrap();
+    assert_eq!(villager_data(&reloaded), data);
+}
+
+/// `GlobalPos.CODEC` saves the dimension with the position: a job site in
+/// the nether (and a potential site in a custom dimension) is written back
+/// with its own dimension, not the overworld.
+#[test]
+fn brain_memory_dimensions_round_trip() {
+    let global_pos = |dimension: &str, pos: [i32; 3]| {
+        Tag::compound([(
+            "value",
+            Tag::compound([
+                ("dimension", string(dimension)),
+                ("pos", Tag::IntArray(pos.to_vec())),
+            ]),
+        )])
+    };
+    let tag = Tag::compound([
+        ("id", string("minecraft:villager")),
+        ("Pos", doubles(&[0.0, 64.0, 0.0])),
+        (
+            "Brain",
+            Tag::compound([(
+                "memories",
+                Tag::compound([
+                    (
+                        "minecraft:job_site",
+                        global_pos("minecraft:the_nether", [1, 2, 3]),
+                    ),
+                    (
+                        "minecraft:potential_job_site",
+                        global_pos("example:custom", [4, 5, 6]),
+                    ),
+                ]),
+            )]),
+        ),
+    ]);
+    let mob = mob_from_nbt(&tag, &villager_types(), 7, None).unwrap();
+    assert_eq!(mob.extra.home, Some([1, 2, 3]));
+    let saved = mob_to_nbt(&mob, [0; 4], None, None, |_| None);
+    let memories = saved.get("Brain").and_then(|b| b.get("memories")).unwrap();
+    let value = |key: &str| memories.get(key).and_then(|j| j.get("value")).unwrap();
+    assert_eq!(
+        value("minecraft:job_site").get("dimension"),
+        Some(&string("minecraft:the_nether"))
+    );
+    assert_eq!(
+        value("minecraft:job_site").get("pos"),
+        Some(&Tag::IntArray(vec![1, 2, 3]))
+    );
+    assert_eq!(
+        value("minecraft:potential_job_site").get("dimension"),
+        Some(&string("example:custom"))
+    );
+}
+
 #[test]
 fn loaded_villager_command_names_follow_profession_and_custom_name() {
     use crate::mobs::Species;

@@ -138,6 +138,7 @@ pub(super) fn scan_job_competitors(m: &mut Mob, cx: &mut Bx) -> bool {
             } else {
                 if me_winner {
                     mem(m).job_site.clear();
+                    crate::mobs::villager::clear_memory_dimension(m, "minecraft:job_site");
                 }
                 me_winner = false;
                 winner_xp = s.xp;
@@ -193,6 +194,7 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
                 mm.walk_target.clear();
                 mm.look_target.clear();
                 mm.potential_job_site.clear();
+                crate::mobs::villager::clear_memory_dimension(m, "minecraft:potential_job_site");
                 return true;
             }
             candidates.push(id);
@@ -298,6 +300,10 @@ pub fn apply_yield_job_site(
         mm.look_target.clear();
         mm.potential_job_site.clear();
     }
+    crate::mobs::villager::clear_memory_dimension(
+        &mut mobs[from_idx],
+        "minecraft:potential_job_site",
+    );
     if hand_over {
         let to = &mut mobs[to_idx];
         if brain(to).is_none() {
@@ -308,6 +314,7 @@ pub fn apply_yield_job_site(
         mm.walk_target.set(WalkTarget::block(pos, speed, 1));
         mm.look_target.set(Tracker::Block(pos));
         mm.potential_job_site.set(pos);
+        crate::mobs::villager::clear_memory_dimension(to, "minecraft:potential_job_site");
     }
     true
 }
@@ -339,9 +346,12 @@ pub(super) fn assign_profession(m: &mut Mob, cx: &mut Bx, r: &mut bool) -> bool 
     if !closer_to_center(p, m.position, 2.0) {
         return false;
     }
+    let dimension = crate::mobs::villager::memory_dimension(m, "minecraft:potential_job_site");
     let mm = mem(m);
     mm.potential_job_site.clear();
     mm.job_site.set(p);
+    crate::mobs::villager::set_memory_dimension(m, "minecraft:job_site", dimension);
+    crate::mobs::villager::clear_memory_dimension(m, "minecraft:potential_job_site");
     happy_particles(m, cx);
     *r = true;
     if m.extra.profession.index() != Some(crate::mobs::villager::NONE) {

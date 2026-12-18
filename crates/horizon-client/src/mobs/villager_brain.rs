@@ -569,7 +569,7 @@ fn refresh(m: &mut Mob, list: &mut [Entry], current: usize, cx: &mut Bx) {
 /// Mirrors the remembered positions onto the mob (saved, seen by others),
 /// and the sleep and golem memories onto `villager::Ext`.
 fn sync(m: &mut Mob, now: i64) {
-    let (job, home, meeting, slept, golem) = {
+    let (job, home, meeting, slept, golem, potential_present) = {
         let b = brain_mut(m);
         (
             b.mem.job_site.value(),
@@ -580,6 +580,7 @@ fn sync(m: &mut Mob, now: i64) {
                 .golem_detected_recently
                 .get()
                 .map(|_| now + b.mem.golem_detected_recently.ttl + 1),
+            b.mem.potential_job_site.present(),
         )
     };
     m.extra.home = job;
@@ -588,6 +589,21 @@ fn sync(m: &mut Mob, now: i64) {
     let e = super::villager::ext_mut(m);
     e.last_slept = slept;
     e.golem_until = golem.unwrap_or(0);
+    // A memory cleared or expired this tick leaves no dimension behind for
+    // the next one made here (in the overworld) to inherit. The slots are
+    // in `memory_dimensions` order: home, job_site, meeting, potential.
+    if job.is_none() {
+        e.memory_dimensions[1] = None;
+    }
+    if home.is_none() {
+        e.memory_dimensions[0] = None;
+    }
+    if meeting.is_none() {
+        e.memory_dimensions[2] = None;
+    }
+    if !potential_present {
+        e.memory_dimensions[3] = None;
+    }
 }
 
 // ---- Sensors ------------------------------------------------------------
@@ -1978,6 +1994,12 @@ impl B {
                 if let Some(path) = path.filter(|p| p.reached) {
                     let target = path.target;
                     if poi_at(w, target[0], target[1], target[2]).is_some() {
+                        let key = match poi {
+                            PoiFilter::Acquirable => "minecraft:potential_job_site",
+                            PoiFilter::Home => "minecraft:home",
+                            PoiFilter::Meeting => "minecraft:meeting_point",
+                            PoiFilter::Held => unreachable!(),
+                        };
                         let mm = mem(m);
                         match poi {
                             PoiFilter::Acquirable => mm.potential_job_site.set(target),
@@ -1985,6 +2007,7 @@ impl B {
                             PoiFilter::Meeting => mm.meeting_point.set(target),
                             PoiFilter::Held => unreachable!(),
                         }
+                        super::villager::clear_memory_dimension(m, key);
                         if *event {
                             happy_particles(m, cx);
                         }
@@ -2986,7 +3009,7 @@ impl B {
                         super::villager::eat_and_digest_in(m, cx.w);
                         let child = take_bed_for_child(m, cx.w).map(|bed| {
                             // Villager.getBreedOffspring: half the biome's type,
-                            // a quarter each parent's.
+                            // a quarter each parent's, custom type id included.
                             let roll = m.random.next_double();
                             let inherited_from = if roll < 0.5 {
                                 None
@@ -3177,6 +3200,7 @@ impl B {
             B::GoToPotentialJobSite(t) => {
                 t.running = false;
                 mem(m).potential_job_site.clear();
+                super::villager::clear_memory_dimension(m, "minecraft:potential_job_site");
             }
             B::GiveGiftToHero { t, until_next, .. } => {
                 t.running = false;

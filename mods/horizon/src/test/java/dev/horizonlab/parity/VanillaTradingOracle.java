@@ -97,6 +97,7 @@ import net.minecraft.world.level.levelgen.presets.WorldPresets;
 import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
 
@@ -115,7 +116,9 @@ import net.minecraft.world.phys.AABB;
  * <li>{@code trade}: the player opens the trading screen (mobInteract) and selects offers,
  * clicks slots, ticks (the TRADE reputation event) and closes it; the menu, the villager and the
  * orbs it drops are printed after each step.</li>
- * <li>{@code nbt}: the villager as saved (SNBT), for the Rust side to read and write back.</li>
+ * <li>{@code nbt}: the villager as saved (SNBT), for the Rust side to read and write back; with
+ * {@code tag=<SNBT>} the crafted compound is loaded as written instead, so malformed saved state
+ * (VillagerData, Offers, the unconditionally read restock fields) compares by what it decodes to.</li>
  * </ul>
  * NBT is printed in a canonical form: sorted compound keys, typed numbers, floats as raw bits.
  */
@@ -476,14 +479,26 @@ public final class VanillaTradingOracle {
                     }
                 }
                 case "nbt" -> {
-                    AbstractVillager v = merchant(level, kv.get("v"), at, null);
-                    if (v instanceof Villager villager) prepare(villager, kv);
+                    boolean crafted = kv.containsKey("tag");
+                    AbstractVillager v;
+                    if (crafted) {
+                        v = net.minecraft.world.entity.EntityTypes.VILLAGER.create(level, EntitySpawnReason.LOAD);
+                        v.snapTo(at[0], at[1], at[2], 0.0F, 0.0F);
+                        CompoundTag input = TagParser.parseCompoundFully(kv.get("tag"));
+                        v.load(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), input));
+                    } else {
+                        v = merchant(level, kv.get("v"), at, null);
+                        if (v instanceof Villager villager) prepare(villager, kv);
+                    }
                     TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
                     v.saveWithoutId(output);
                     CompoundTag tag = output.buildResult();
                     out.println(name + " snbt " + tag);
                     CompoundTag kept = new CompoundTag();
-                    for (String key : List.of("Offers", "Xp", "LastRestock", "RestocksToday", "VillagerData")) {
+                    List<String> keys = crafted
+                        ? List.of("Offers", "Xp", "LastRestock", "RestocksToday", "VillagerData", "VillagerDataFinalized")
+                        : List.of("Offers", "Xp", "LastRestock", "RestocksToday", "VillagerData");
+                    for (String key : keys) {
                         if (tag.contains(key)) kept.put(key, tag.get(key));
                     }
                     out.println(name + " canon " + canon(kept));

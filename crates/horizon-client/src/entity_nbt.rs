@@ -4528,12 +4528,19 @@ pub fn ground_from_nbt(tag: &Tag) -> (bool, f64) {
 }
 
 use crate::mobs::villager::professions::save::villager_data;
-/// `AbstractVillager` "Offers" (`MerchantOffers.CODEC`).
+/// `AbstractVillager` "Offers" (`MerchantOffers.CODEC`): written only when
+/// the offers are made (not null); a null offers leaves no key, so the
+/// offers a loaded villager carried are not resurrected after its
+/// profession changed them away (`Villager.setVillagerData`).
 fn put_offers(map: &mut Compound, m: &Mob) {
-    let Some(t) = m.extra.trade.as_ref().filter(|t| !t.unset) else {
-        return;
-    };
-    map.insert("Offers".into(), offers_to_nbt(&t.offers));
+    match m.extra.trade.as_ref().filter(|t| !t.unset) {
+        Some(t) => {
+            map.insert("Offers".into(), offers_to_nbt(&t.offers));
+        }
+        None => {
+            map.remove(&"Offers".into());
+        }
+    }
 }
 /// `ItemCost.CODEC`: id, count (always written) and the exact components.
 fn item_cost_to_nbt(stack: &crate::items::ItemStack) -> Tag {
@@ -4589,34 +4596,52 @@ pub fn offers_to_nbt(offers: &[crate::merchant::MerchantOffer]) -> Tag {
     }
     Tag::compound([("Recipes", Tag::List(recipes))])
 }
-/// The offers of a `MerchantOffers.CODEC` tag.
-pub fn offers_from_nbt(tag: &Tag) -> Vec<crate::merchant::MerchantOffer> {
+/// The offers of a `MerchantOffers.CODEC` tag, or `None` for null offers.
+/// `MerchantOffers.CODEC` is a list codec of record codecs inside an
+/// `optionalFieldOf("Recipes", [])`: DFU's list decoder always partials the
+/// recipes that decoded, so one recipe without its required `buy`/`sell`
+/// is dropped and the surviving recipes (possibly none) are the offers —
+/// a present list never reads as null. An absent or non-list `Recipes` is
+/// the field's default empty list (the lenient optional replaces the
+/// decode error); only a non-compound offers tag reads as absent (null
+/// offers). The other fields are lenient
+/// optionals in vanilla and keep their defaults when unreadable or absent,
+/// `buyB` included.
+pub fn offers_from_nbt(tag: &Tag) -> Option<Vec<crate::merchant::MerchantOffer>> {
     use crate::merchant::{ItemCost, MerchantOffer};
-    let Some(Tag::List(recipes)) = tag.get("Recipes") else {
-        return Vec::new();
+    if !matches!(tag, Tag::Compound(_)) {
+        return None;
+    }
+    let Some(recipes) = tag.get("Recipes") else {
+        return Some(Vec::new());
     };
-    recipes
-        .iter()
-        .filter_map(|r| {
-            let cost = |key| {
-                r.get(key)
-                    .and_then(item_from_nbt)
-                    .map(|stack| ItemCost { stack })
-            };
-            Some(MerchantOffer {
-                base_cost_a: cost("buy")?,
-                cost_b: cost("buyB"),
-                result: r.get("sell").and_then(item_from_nbt)?,
-                uses: number(r.get("uses")).unwrap_or(0) as i32,
-                max_uses: number(r.get("maxUses")).unwrap_or(4) as i32,
-                reward_exp: number(r.get("rewardExp")).unwrap_or(1) != 0,
-                special_price_diff: number(r.get("specialPrice")).unwrap_or(0) as i32,
-                demand: number(r.get("demand")).unwrap_or(0) as i32,
-                price_multiplier: float(r.get("priceMultiplier")).unwrap_or(0.0) as f32,
-                xp: number(r.get("xp")).unwrap_or(1) as i32,
+    let Tag::List(recipes) = recipes else {
+        return Some(Vec::new());
+    };
+    Some(
+        recipes
+            .iter()
+            .filter_map(|r| {
+                let cost = |key| {
+                    r.get(key)
+                        .and_then(item_from_nbt)
+                        .map(|stack| ItemCost { stack })
+                };
+                Some(MerchantOffer {
+                    base_cost_a: cost("buy")?,
+                    cost_b: cost("buyB"),
+                    result: r.get("sell").and_then(item_from_nbt)?,
+                    uses: number(r.get("uses")).unwrap_or(0) as i32,
+                    max_uses: number(r.get("maxUses")).unwrap_or(4) as i32,
+                    reward_exp: number(r.get("rewardExp")).unwrap_or(1) != 0,
+                    special_price_diff: number(r.get("specialPrice")).unwrap_or(0) as i32,
+                    demand: number(r.get("demand")).unwrap_or(0) as i32,
+                    price_multiplier: float(r.get("priceMultiplier")).unwrap_or(0.0) as f32,
+                    xp: number(r.get("xp")).unwrap_or(1) as i32,
+                })
             })
-        })
-        .collect()
+            .collect(),
+    )
 }
 /// The villager brain's `job_site`, `home` and `meeting_point` memories.
 fn put_memories(map: &mut Compound, m: &Mob) {
@@ -4627,8 +4652,12 @@ fn put_memories(map: &mut Compound, m: &Mob) {
     ]
     .into_iter()
     .filter_map(|(key, p)| {
+        // `GlobalPos.CODEC`: the dimension the memory was loaded with.
         let pos = Tag::compound([
-            ("dimension", string("minecraft:overworld")),
+            (
+                "dimension",
+                string(crate::mobs::villager::memory_dimension(m, key)),
+            ),
             ("pos", Tag::IntArray(p?.to_vec())),
         ]);
         Some((key, Tag::compound([("value", pos)])))
@@ -4642,25 +4671,44 @@ fn put_memories(map: &mut Compound, m: &Mob) {
 }
 fn read_villager(m: &mut Mob, tag: &Tag) {
     use crate::merchant::Trader;
-    if let Some(data @ Tag::Compound(_)) = tag.get("VillagerData") {
-        crate::mobs::villager::professions::save::read_identity(m, data);
-        m.extra.villager_level = number(data.get("level"))
-            .unwrap_or(1)
-            .clamp(1, i64::from(i32::MAX)) as i32;
+    // `VillagerData.CODEC` is a record codec: a tag that does not decode is
+    // reported and read as absent, leaving the constructor's data (and, for
+    // a zombie villager, its drawn profession) in place.
+    if let Some(data) = tag.get("VillagerData")
+        && let Some(decoded) = crate::mobs::villager::professions::save::decode_villager_data(data)
+    {
+        crate::mobs::villager::professions::save::apply_villager_data(m, &decoded);
     }
-    let memory = |key: &str| {
-        tag.get("Brain")
+    // `GlobalPos.CODEC` memories: the dimension rides with the position.
+    let memory_keys = [
+        "minecraft:job_site",
+        "minecraft:home",
+        "minecraft:meeting_point",
+    ];
+    let mut positions: [Option<[i32; 3]>; 3] = [None; 3];
+    let mut dimensions: [Option<&'static str>; 3] = [None; 3];
+    for (i, key) in memory_keys.iter().enumerate() {
+        let value = tag
+            .get("Brain")
             .and_then(|b| b.get("memories"))
             .and_then(|b| b.get(key))
-            .and_then(|j| j.get("value"))
-            .and_then(|v| match v.get("pos") {
-                Some(Tag::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-                _ => None,
-            })
-    };
-    m.extra.home = memory("minecraft:job_site");
-    m.extra.bed = memory("minecraft:home");
-    m.extra.meeting = memory("minecraft:meeting_point");
+            .and_then(|j| j.get("value"));
+        positions[i] = value.and_then(|v| match v.get("pos") {
+            Some(Tag::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
+            _ => None,
+        });
+        if let Some(Tag::String(dimension)) = value.and_then(|v| v.get("dimension")) {
+            dimensions[i] = Some(crate::mobs::allay::dimension_id(
+                &dimension.to_string_lossy(),
+            ));
+        }
+    }
+    [m.extra.home, m.extra.bed, m.extra.meeting] = positions;
+    for (i, key) in memory_keys.iter().enumerate() {
+        if let Some(dimension) = dimensions[i] {
+            crate::mobs::villager::set_memory_dimension(m, key, dimension);
+        }
+    }
     if m.species() == crate::mobs::Species::Villager {
         crate::mobs::villager::read_nbt(m, tag);
     }
@@ -4676,16 +4724,24 @@ fn read_villager(m: &mut Mob, tag: &Tag) {
             _ => None,
         };
     }
-    let offers_tag = tag.get("Offers");
+    // `AbstractVillager.readAdditionalSaveData` reads the offers (null when
+    // the field is absent or does not decode), and `Villager` reads `Xp`,
+    // `LastRestock` and `RestocksToday` unconditionally: a save carrying
+    // only `RestocksToday` still counts its restocks for the day.
+    let offers = tag.get("Offers").and_then(offers_from_nbt);
     let xp = number(tag.get("Xp")).unwrap_or(0) as i32;
-    if offers_tag.is_none() && xp == 0 && tag.get("LastRestock").is_none() {
+    if offers.is_none()
+        && tag.get("Offers").is_none()
+        && xp == 0
+        && tag.get("LastRestock").is_none()
+        && tag.get("RestocksToday").is_none()
+    {
         return;
     }
-    let offers = offers_tag.map(offers_from_nbt).unwrap_or_default();
     m.extra.trade = Some(Box::new(Trader {
-        unset: offers_tag.is_none(),
-        xp: number(tag.get("Xp")).unwrap_or(0) as i32,
-        offers,
+        unset: offers.is_none(),
+        xp,
+        offers: offers.unwrap_or_default(),
         last_restock: number(tag.get("LastRestock")).unwrap_or(0),
         restocks_today: number(tag.get("RestocksToday")).unwrap_or(0) as i32,
         check_day: 0,
@@ -5186,7 +5242,7 @@ pub fn apply_item_components(m: &mut Mob, stack: &crate::items::ItemStack) {
             .iter()
             .position(|v| *v == name.trim_start_matches("minecraft:"))
     {
-        m.extra.variant = t as u8;
+        crate::mobs::villager_types::VillagerType::Vanilla(t as u8).apply(m);
         crate::mobs::villager::ext_mut(m).data_finalized = true;
     }
 }
