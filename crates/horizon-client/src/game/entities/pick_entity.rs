@@ -528,6 +528,10 @@ mod tests {
         use mod_api::{EntityRef, WorldEpoch};
 
         with_game(|game| {
+            // The bare game has not opened a world with commands enabled.
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.set_difficulty_forced(2); // Normal permits the zombie summon.
             let pick_id = |game: &super::Game<'_>, entity: EntityRef| -> Option<String> {
                 entity.pick_result(game).map(|stack| stack.item().id(game))
             };
