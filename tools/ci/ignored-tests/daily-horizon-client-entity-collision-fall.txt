@@ -1,0 +1,6 @@
+# Entity collision flags and fall distance read tests need prepared resources.
+horizon-client game::native_entity_motion::tests::entity_collision_flags_and_fall_distance_follow_a_mobs_last_move lib daily resources
+horizon-client game::native_entity_motion::tests::entity_collision_flags_and_fall_distance_follow_a_players_last_accepted_move lib daily resources
+horizon-client game::native_entity_motion::tests::entity_collision_flags_and_fall_distance_return_none_for_missing_non_living_and_client lib daily resources
+horizon-client game::native_goal_ticks::live_read_tests::scoped_host_reads_collision_flags_and_fall_distance lib daily resources
+horizon-client game::piston_push::lid_push_tests::piston_and_lid_push_update_collision_flags_for_mob_guest_and_player lib daily resources

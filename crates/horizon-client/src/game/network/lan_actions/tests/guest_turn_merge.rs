@@ -248,6 +248,8 @@ fn walk(game: &mut Game<'_>, conn: u32, delta: [f64; 3], on_ground: bool) {
             to: g.position,
             on_ground,
             horizontal_collision: false,
+            vertical_collision: false,
+            vertical_collision_below: false,
             rests_on_ground: false,
             boundary: None,
         });
@@ -274,6 +276,8 @@ fn a_guests_horizontal_collision_claim_reaches_its_server_body() {
                 to: g.position,
                 on_ground: true,
                 horizontal_collision: want,
+                vertical_collision: true,
+                vertical_collision_below: true,
                 rests_on_ground: true,
                 boundary: None,
             });

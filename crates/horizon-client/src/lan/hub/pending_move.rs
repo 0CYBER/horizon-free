@@ -71,6 +71,9 @@ pub struct Accepted {
     pub flags: u8,
     /// The box rests on something at `to`.
     pub stands: bool,
+    /// `(verticalCollision, verticalCollisionBelow)` when the move checked vertical motion (or
+    /// cleared both for `noPhysics`). `None` leaves the previous flags unchanged.
+    pub vertical_collision: Option<(bool, bool)>,
     /// `clientIsFloating`, from this report.
     pub floating: bool,
     /// It hovers, excused until a deadline (`Hub::hover_excused`).
@@ -237,6 +240,7 @@ impl Hub {
             pitch,
             flags,
             stands,
+            vertical_collision,
             floating,
             hover_excused,
             glide_support,
@@ -251,6 +255,9 @@ impl Hub {
                         .filter(|&(_, at)| at == g.position)
                         .map(|(boundary, _)| boundary),
                     teleport: g.teleport_counter,
+                    horizontal_collision: g.horizontal_collision,
+                    vertical_collision: g.vertical_collision,
+                    vertical_collision_below: g.vertical_collision_below,
                     rests_on_ground: g.rests_on_ground,
                 };
             }
@@ -269,6 +276,12 @@ impl Hub {
             g.glide_support = glide_support;
             // Entity.move's verticalCollisionBelow, which the check above reads of the last move.
             g.rests_on_ground = stands;
+            let horizontal_collision = flags & 2 != 0;
+            g.horizontal_collision = horizontal_collision;
+            if let Some((vertical, below)) = vertical_collision {
+                g.vertical_collision = vertical;
+                g.vertical_collision_below = below;
+            }
             g.accept_move(to);
             // ServerChunkCache.move: its pairs are checked again.
             g.moved = true;
@@ -285,7 +298,9 @@ impl Hub {
                 from: g.previous_position,
                 to,
                 on_ground,
-                horizontal_collision: flags & 2 != 0,
+                horizontal_collision,
+                vertical_collision: g.vertical_collision,
+                vertical_collision_below: g.vertical_collision_below,
                 rests_on_ground: stands,
                 boundary,
             });

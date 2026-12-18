@@ -4802,6 +4802,8 @@ fn blatant_setback_discards_unconsumed_movement() {
             to: reported,
             on_ground: false,
             horizontal_collision: false,
+            vertical_collision: false,
+            vertical_collision_below: false,
             rests_on_ground: false,
             boundary: None,
         });

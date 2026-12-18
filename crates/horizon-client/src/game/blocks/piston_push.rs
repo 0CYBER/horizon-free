@@ -677,6 +677,12 @@ impl Game<'_> {
             return false;
         }
         if no_physics {
+            if let EntityHandle::Mob(i) = handle {
+                let mob = &mut self.mobs[i];
+                mob.horizontal_collision = false;
+                mob.vertical_collision = false;
+                mob.vertical_collision_below = false;
+            }
             self.write_entity_displacement(handle, id, &mut gate, movement);
             return true;
         }
@@ -776,6 +782,7 @@ impl Game<'_> {
             mob.supporting = ground.supporting_block.map(|b| [b.x, b.y, b.z]);
             mob.horizontal_collision = (movement.x - moved.x).abs() >= f64::from(1.0e-5_f32)
                 || (movement.z - moved.z).abs() >= f64::from(1.0e-5_f32);
+            mob.vertical_collision = movement.y != moved.y;
             mob.vertical_collision_below = below;
         }
         if moved != Vec3::ZERO {
@@ -828,6 +835,27 @@ impl Game<'_> {
         let movement = gate.delta();
         // `Entity.move` with `noPhysics`: `setPos` the whole way.
         if no_physics {
+            match target {
+                MoveWho::Entity(EntityHandle::Mob(i)) => {
+                    let mob = &mut self.mobs[i];
+                    mob.horizontal_collision = false;
+                    mob.vertical_collision = false;
+                    mob.vertical_collision_below = false;
+                }
+                MoveWho::Guest(conn) => {
+                    if let Some(host) = self.lan.as_mut() {
+                        host.hub.update_guest(conn, |g| {
+                            g.horizontal_collision = false;
+                            g.vertical_collision = false;
+                            g.vertical_collision_below = false;
+                            if let Some(m) = g.motion.as_deref_mut() {
+                                m.collision = Default::default();
+                            }
+                        });
+                    }
+                }
+                _ => {}
+            }
             self.apply_push(&mut gate, target, movement);
             return;
         }
@@ -855,6 +883,12 @@ impl Game<'_> {
             self.apply_push(&mut gate, target, moved);
         }
         self.set_pushed_on_ground(target, movement, moved);
+        if let MoveWho::Entity(EntityHandle::Mob(i)) = target
+            && self.is_unoccupied_server_mob(i)
+            && self.mobs[i].no_ai
+        {
+            self.mobs[i].on_ground = movement.y < 0.0 && movement.y != moved.y;
+        }
     }
 
     /// `Entity.move(mover, …)` for the local player pushed by a lid: ordinary move with
@@ -1227,6 +1261,21 @@ impl Game<'_> {
             return;
         }
         let movement = gate.delta();
+        if let MoveWho::Entity(EntityHandle::Mob(i)) = target
+            && self.mobs[i].no_physics
+        {
+            let mob = &mut self.mobs[i];
+            mob.horizontal_collision = false;
+            mob.vertical_collision = false;
+            mob.vertical_collision_below = false;
+            if movement != Vec3::ZERO {
+                self.apply_push(&mut gate, target, movement);
+            }
+            let after = before.move_by(movement);
+            self.piston_block_triggers(before, after);
+            self.piston_cactus_contact(target, before, after, pricked);
+            return;
+        }
         let Some(limited) = self.limit_piston(target, movement) else {
             return;
         };
@@ -1302,23 +1351,10 @@ impl Game<'_> {
         });
 
         // shortcut: unoccupied server mobs only, expand when controller/passenger authority is bound.
-        let mob = if let MoveWho::Entity(EntityHandle::Mob(i)) = target {
-            let m = &self.mobs[i];
-            (!self.options.execution_role.is_client()
-                && self.remote.is_none()
-                && !m.extra.passenger
-                && m.extra.mount.is_none()
-                && m.rider.is_none()
-                && m.extra.rider.is_none()
-                && self.riding != Some(m.id)
-                && self.lan.as_ref().is_none_or(|host| {
-                    !host
-                        .hub
-                        .guests
-                        .iter()
-                        .any(|g| host.hub.here(g) && g.vehicle == Some(m.id))
-                }))
-            .then_some(i)
+        let mob = if let MoveWho::Entity(EntityHandle::Mob(i)) = target
+            && self.is_unoccupied_server_mob(i)
+        {
+            Some(i)
         } else {
             None
         };
@@ -1457,29 +1493,154 @@ impl Game<'_> {
         }
     }
 
-    /// The end of a block's `Entity.move` push: a server entity's ground flag
-    /// is set after every push, a sideways one and one the collision turns
-    /// away included, on ground only when the push's downward part was blocked.
+    fn is_unoccupied_server_mob(&self, i: usize) -> bool {
+        let m = &self.mobs[i];
+        !self.options.execution_role.is_client()
+            && self.remote.is_none()
+            && !m.extra.passenger
+            && m.extra.mount.is_none()
+            && m.rider.is_none()
+            && m.extra.rider.is_none()
+            && self.riding != Some(m.id)
+            && self.lan.as_ref().is_none_or(|host| {
+                !host
+                    .hub
+                    .guests
+                    .iter()
+                    .any(|g| host.hub.here(g) && g.vehicle == Some(m.id))
+            })
+    }
+
+    /// The end of a block's `Entity.move` push: updates collision flags
+    /// (`horizontalCollision`, `verticalCollision`, `verticalCollisionBelow`)
+    /// and ground support (`Entity.setOnGroundWithMovement`).
     fn set_pushed_on_ground(&mut self, target: MoveWho, wanted: Vec3, moved: Vec3) {
-        if let MoveWho::Entity(handle) = target {
-            // Entity.move: a non-authoritative copy updates the flag only
-            // on a vertical request, not on a horizontal or zero move.
-            if wanted.y == 0.0 && self.body_authority(handle) == Some(false) {
-                return;
+        let horizontal = horizon_world::entity_move::horizontal_axis_blocked(wanted.x, moved.x)
+            || horizon_world::entity_move::horizontal_axis_blocked(wanted.z, moved.z);
+        let vertical = wanted.y != moved.y;
+        let below = vertical && wanted.y < 0.0;
+        match target {
+            MoveWho::Player => {
+                let (world, collision) = (&self.world, self.collision);
+                if let Some(p) = self.player.as_mut() {
+                    p.collision.horizontal = horizontal;
+                    if wanted.y.abs() > 0.0 || !p.server_copy {
+                        p.collision.vertical = vertical;
+                        p.collision.below = below;
+                        let pos = p.position;
+                        let bounds = p.bounds();
+                        let mut scene = SceneCollisions {
+                            world,
+                            binding: collision,
+                            subject: Some(p.powder_snow_subject()),
+                        };
+                        let _ = p.ground.set_with_movement(
+                            below,
+                            horizontal,
+                            bounds,
+                            Some(moved),
+                            |feet| {
+                                horizon_world::ground_support::find_supporting_block(
+                                    &mut scene,
+                                    CollisionContext::position(pos.y)
+                                        .with_descending(p.shift_key_down)
+                                        .with_entity_kind(
+                                            horizon_world::collision_context::EntityContextKind::Player,
+                                        ),
+                                    pos,
+                                    feet,
+                                    1_000_000,
+                                )
+                            },
+                        );
+                    }
+                }
             }
-            let on_ground = wanted.y < 0.0 && wanted.y != moved.y;
-            let mut scene = SceneCollisions {
-                world: &self.world,
-                binding: self.collision,
-                subject: match handle {
-                    EntityHandle::Tnt(i) => Some(self.tnts[i].powder_snow_subject()),
-                    _ => None,
-                },
-            };
-            with_entity_mut!(self, handle, entity => {
-                entity.set_piston_on_ground(on_ground);
-                entity.refresh_move_support(&mut scene, Some(moved));
-            });
+            MoveWho::Guest(conn) => {
+                let (world, collision) = (&self.world, self.collision);
+                let Some(host) = self.lan.as_mut() else {
+                    return;
+                };
+                let vertical_update = (wanted.y.abs() > 0.0).then_some((vertical, below));
+                host.hub.update_guest(conn, |g| {
+                    g.horizontal_collision = horizontal;
+                    if let Some((vertical, below)) = vertical_update {
+                        g.vertical_collision = vertical;
+                        g.vertical_collision_below = below;
+                        g.on_ground = below;
+                        g.rests_on_ground = below;
+                    }
+                    let descending = g.sneaking;
+                    let exclusions = g.collision_exclusions.boxes();
+                    if let Some(m) = g.motion.as_deref_mut() {
+                        m.collision.horizontal = horizontal;
+                        if let Some((vertical, below)) = vertical_update {
+                            m.collision.vertical = vertical;
+                            m.collision.below = below;
+                            let pos = m.position;
+                            let bounds = m.bounds();
+                            let mut scene = SceneCollisions {
+                                world,
+                                binding: collision,
+                                subject: Some(m.powder_snow_subject()),
+                            };
+                            let mut collisions = horizon_world::collision_exclusions::Excluding {
+                                world: &mut scene,
+                                boxes: exclusions,
+                            };
+                            let _ = m.ground.set_with_movement(
+                                below,
+                                horizontal,
+                                bounds,
+                                Some(moved),
+                                |feet| {
+                                    horizon_world::ground_support::find_supporting_block(
+                                        &mut collisions,
+                                        CollisionContext::position(pos.y)
+                                            .with_descending(descending)
+                                            .with_entity_kind(
+                                                horizon_world::collision_context::EntityContextKind::Player,
+                                            ),
+                                        pos,
+                                        feet,
+                                        1_000_000,
+                                    )
+                                },
+                            );
+                        }
+                    }
+                });
+            }
+            MoveWho::Entity(handle) => {
+                if let EntityHandle::Mob(i) = handle {
+                    let authoritative =
+                        !self.options.execution_role.is_client() && self.remote.is_none();
+                    let mob = &mut self.mobs[i];
+                    mob.horizontal_collision = horizontal;
+                    if wanted.y.abs() > 0.0 || authoritative {
+                        mob.vertical_collision = vertical;
+                        mob.vertical_collision_below = below;
+                    }
+                }
+                // Entity.move: a non-authoritative copy updates the flag only
+                // on a vertical request, not on a horizontal or zero move.
+                if wanted.y == 0.0 && self.body_authority(handle) == Some(false) {
+                    return;
+                }
+                let on_ground = below;
+                let mut scene = SceneCollisions {
+                    world: &self.world,
+                    binding: self.collision,
+                    subject: match handle {
+                        EntityHandle::Tnt(i) => Some(self.tnts[i].powder_snow_subject()),
+                        _ => None,
+                    },
+                };
+                with_entity_mut!(self, handle, entity => {
+                    entity.set_piston_on_ground(on_ground);
+                    entity.refresh_move_support(&mut scene, Some(moved));
+                });
+            }
         }
     }
 
@@ -3335,6 +3496,222 @@ mod lid_push_tests {
                     "a shulker mob's lid moves a general row with IgnoreEntity"
                 );
             });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn piston_and_lid_push_update_collision_flags_for_mob_guest_and_player() {
+        use crate::game::{
+            entity::EntityHandle, move_gate::MoveWho, native_guest_turn_tests::with_guests,
+        };
+        use horizon_client::chunk::Chunk;
+        use horizon_core::geometry::Direction;
+        use std::sync::Arc;
+
+        with_guests(|game| {
+            if !game.world.chunks.contains_key(&(0, 0)) {
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            }
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            for x in 1..=9 {
+                for z in 1..=7 {
+                    game.world.set(x, 199, z, stone).unwrap();
+                }
+            }
+            for y in 200..=202 {
+                game.world.set(6, y, 4, stone).unwrap();
+            }
+            game.world.set(4, 202, 4, stone).unwrap();
+
+            // 1. Mob via `move_pushed` and `move_by_lid`.
+            let kind = game.res.mob_types().get("minecraft:husk").unwrap().clone();
+            let mut husk =
+                horizon_client::mobs::Mob::new(40, kind, Vec3::new(5.5, 200.0, 4.5), 0.0);
+            husk.no_ai = true;
+            husk.no_gravity = true;
+            game.mobs.push(husk);
+            let mob_idx = 0;
+            let mob_handle = MoveWho::Entity(EntityHandle::Mob(mob_idx));
+            let push_mob = |game: &mut Game<'_>, pos: Vec3, delta: Vec3, dir: Direction| {
+                game.mobs[mob_idx].position = pos;
+                let m = &game.mobs[mob_idx];
+                game.move_pushed(
+                    mob_handle,
+                    m.bounds(),
+                    [m.position.x, m.position.z],
+                    m.max_up_step(&game.motion.attributes),
+                    m.on_ground,
+                    delta,
+                    dir,
+                    &mut Vec::new(),
+                );
+            };
+
+            // Horizontal piston push into stone wall at x = 6.
+            game.world.game_time = 10;
+            push_mob(
+                game,
+                Vec3::new(5.5, 200.0, 4.5),
+                Vec3::new(0.4, 0.0, 0.0),
+                Direction::East,
+            );
+            assert!(game.mobs[mob_idx].horizontal_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision_below);
+
+            // Downward piston push onto floor at y = 200.
+            game.world.game_time = 11;
+            push_mob(
+                game,
+                Vec3::new(4.5, 200.1, 4.5),
+                Vec3::new(0.0, -0.4, 0.0),
+                Direction::Down,
+            );
+            assert!(!game.mobs[mob_idx].horizontal_collision);
+            assert!(game.mobs[mob_idx].vertical_collision);
+            assert!(game.mobs[mob_idx].vertical_collision_below);
+            assert!(game.mobs[mob_idx].on_ground);
+
+            // Upward lid push into ceiling at y = 202.
+            game.mobs[mob_idx].position = Vec3::new(4.5, 200.0, 4.5);
+            let area = Aabb::new(Vec3::new(4.0, 200.0, 4.0), Vec3::new(5.0, 201.0, 5.0));
+            game.lid_push(Lid::Box, area, Vec3::new(0.0, 0.4, 0.0));
+            assert!(!game.mobs[mob_idx].horizontal_collision);
+            assert!(game.mobs[mob_idx].vertical_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision_below);
+            assert!(!game.mobs[mob_idx].on_ground);
+
+            // `no_physics` clears all three flags in both `move_by_lid` and `move_pushed`.
+            game.mobs[mob_idx].no_physics = true;
+            game.mobs[mob_idx].horizontal_collision = true;
+            game.mobs[mob_idx].vertical_collision = true;
+            game.mobs[mob_idx].vertical_collision_below = true;
+            game.lid_push(Lid::Box, area, Vec3::new(0.0, 0.25, 0.0));
+            assert!(!game.mobs[mob_idx].horizontal_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision_below);
+
+            game.world.game_time = 12;
+            game.mobs[mob_idx].horizontal_collision = true;
+            game.mobs[mob_idx].vertical_collision = true;
+            game.mobs[mob_idx].vertical_collision_below = true;
+            push_mob(
+                game,
+                Vec3::new(5.5, 200.0, 4.5),
+                Vec3::new(0.4, 0.0, 0.0),
+                Direction::East,
+            );
+            assert!(!game.mobs[mob_idx].horizontal_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision);
+            assert!(!game.mobs[mob_idx].vertical_collision_below);
+
+            // 2. Guest via `move_pushed` and `lid_push`.
+            let conn = 13u32;
+            let place_guest = |game: &mut Game<'_>, pos: [f64; 3], on_ground: bool| {
+                game.lan.as_mut().unwrap().hub.update_guest(conn, |g| {
+                    g.position = pos;
+                    g.first_good = pos;
+                    g.on_ground = on_ground;
+                    g.loaded = true;
+                    g.load_timeout = 0;
+                    g.game_mode = 0;
+                });
+            };
+
+            // Downward piston push onto floor sets vertical_collision + vertical_collision_below + on_ground.
+            game.world.game_time = 13;
+            place_guest(game, [4.5, 200.1, 4.5], false);
+            let steps = game.push_step_heights();
+            let body = game
+                .push_body(MoveWho::Guest(conn), None, &steps, true)
+                .unwrap();
+            game.move_pushed(
+                MoveWho::Guest(conn),
+                body.bounds,
+                [body.position.x, body.position.z],
+                body.step_height,
+                body.on_ground,
+                Vec3::new(0.0, -0.4, 0.0),
+                Direction::Down,
+                &mut Vec::new(),
+            );
+            let g = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
+            assert!(!g.horizontal_collision);
+            assert!(g.vertical_collision);
+            assert!(g.vertical_collision_below);
+            assert!(g.on_ground);
+
+            // Horizontal piston push into wall sets horizontal_collision and preserves vertical_collision*.
+            game.world.game_time = 14;
+            place_guest(game, [5.5, 200.0, 4.5], true);
+            let steps = game.push_step_heights();
+            let body = game
+                .push_body(MoveWho::Guest(conn), None, &steps, true)
+                .unwrap();
+            game.move_pushed(
+                MoveWho::Guest(conn),
+                body.bounds,
+                [body.position.x, body.position.z],
+                body.step_height,
+                body.on_ground,
+                Vec3::new(0.4, 0.0, 0.0),
+                Direction::East,
+                &mut Vec::new(),
+            );
+            let g = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
+            assert!(g.horizontal_collision);
+            assert!(g.vertical_collision);
+            assert!(g.vertical_collision_below);
+            assert!(g.on_ground);
+
+            // Upward lid push into ceiling sets vertical_collision without vertical_collision_below.
+            place_guest(game, [4.5, 200.0, 4.5], true);
+            game.lid_push(Lid::Box, area, Vec3::new(0.0, 0.5, 0.0));
+            let g = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
+            assert!(!g.horizontal_collision);
+            assert!(g.vertical_collision);
+            assert!(!g.vertical_collision_below);
+            assert!(!g.on_ground);
+
+            // 3. Local `Player` via `move_pushed`.
+            if game.player.is_none() {
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        Vec3::new(5.5, 200.0, 4.5),
+                    )
+                    .unwrap(),
+                );
+            }
+            let player = game.player.as_mut().unwrap();
+            player.position = Vec3::new(5.5, 200.0, 4.5);
+            player.ground.on_ground = true;
+            player.collision = Default::default();
+            game.world.game_time = 15;
+            let steps = game.push_step_heights();
+            let body = game.push_body(MoveWho::Player, None, &steps, true).unwrap();
+            game.move_pushed(
+                MoveWho::Player,
+                body.bounds,
+                [body.position.x, body.position.z],
+                body.step_height,
+                body.on_ground,
+                Vec3::new(0.4, 0.0, 0.0),
+                Direction::East,
+                &mut Vec::new(),
+            );
+            let player = game.player.as_ref().unwrap();
+            assert!(player.collision.horizontal);
+            assert!(!player.collision.vertical);
+            assert!(!player.collision.below);
         });
     }
 }

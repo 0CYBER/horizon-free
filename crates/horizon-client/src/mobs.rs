@@ -1748,6 +1748,7 @@ pub struct Mob {
     pub previous_head_pitch: f32,
     pub on_ground: bool,
     pub horizontal_collision: bool,
+    pub vertical_collision: bool,
     pub vertical_collision_below: bool,
     /// `Entity.needsSync`: knocked back, pushed or jumped since its server
     /// last sent it, so the next update goes out at once.
@@ -4334,6 +4335,7 @@ impl Mob {
             previous_head_pitch: 0.0,
             on_ground: false,
             horizontal_collision: false,
+            vertical_collision: false,
             vertical_collision_below: false,
             needs_sync: false,
             pushed: Vec::new(),

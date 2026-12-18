@@ -52,6 +52,8 @@ fn still_move(game: &mut Game<'_>, conn: u32) {
                 to: guest.position,
                 on_ground: false,
                 horizontal_collision: false,
+                vertical_collision: false,
+                vertical_collision_below: false,
                 rests_on_ground: false,
                 boundary: None,
             });
@@ -145,6 +147,8 @@ fn integrated_owner_honey_slide_grants() {
                     to: guest.position,
                     on_ground: false,
                     horizontal_collision: false,
+                    vertical_collision: false,
+                    vertical_collision_below: false,
                     rests_on_ground: false,
                     boundary: None,
                 });
@@ -220,13 +224,7 @@ fn integrated_owner_death_by_a_zombie_grants() {
         .unwrap();
         game.tick_guests();
         assert!(
-            game.lan
-                .as_ref()
-                .unwrap()
-                .hub
-                .guest(12)
-                .unwrap()
-                .dead,
+            game.lan.as_ref().unwrap().hub.guest(12).unwrap().dead,
             "the serving tick ran the owner's death"
         );
         assert!(
@@ -364,6 +362,8 @@ fn a_guest_entering_a_block_still_grants_once() {
                     to: guest.position,
                     on_ground: false,
                     horizontal_collision: false,
+                    vertical_collision: false,
+                    vertical_collision_below: false,
                     rests_on_ground: false,
                     boundary: None,
                 });
@@ -394,6 +394,8 @@ fn a_guest_entering_a_block_still_grants_once() {
                     to: guest.position,
                     on_ground: false,
                     horizontal_collision: false,
+                    vertical_collision: false,
+                    vertical_collision_below: false,
                     rests_on_ground: false,
                     boundary: None,
                 });

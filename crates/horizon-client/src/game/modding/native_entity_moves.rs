@@ -107,11 +107,15 @@ impl Game<'_> {
             return false;
         }
         let on_ground = player.ground.on_ground;
+        let collision = player.collision;
         let moved = at.subtract(from);
         if moved == Vec3::ZERO {
             if let Some(host) = self.lan.as_mut() {
                 host.hub.update_guest(conn, |g| {
                     g.on_ground = on_ground;
+                    g.horizontal_collision = collision.horizontal;
+                    g.vertical_collision = collision.vertical;
+                    g.vertical_collision_below = collision.below;
                     g.rests_on_ground = on_ground;
                 });
             }
@@ -144,6 +148,9 @@ impl Game<'_> {
                     at.components(),
                     on_ground,
                 );
+                g.horizontal_collision = collision.horizontal;
+                g.vertical_collision = collision.vertical;
+                g.vertical_collision_below = collision.below;
             });
         }
         self.entity_section_moved_id(entity);
@@ -432,9 +439,9 @@ impl Game<'_> {
         let spectator = guest.spectator() || motion.is_some_and(|p| p.spectator);
         let stuck = motion.map_or(Vec3::ZERO, |p| p.stuck_multiplier);
         let unstick = !spectator && stuck.length_squared() > 1.0e-7;
-        let moved = if spectator {
+        let (moved, horizontal, vertical_update) = if spectator {
             ground = GroundState::default();
-            movement
+            (movement, false, Some((false, false)))
         } else {
             if unstick && mover != MoverType::Piston {
                 movement = movement.multiply(stuck);
@@ -470,7 +477,8 @@ impl Game<'_> {
                 context,
             )
             .ok()?;
-            let below = movement.y < 0.0 && movement.y != moved.y;
+            let vertical = movement.y != moved.y;
+            let below = movement.y < 0.0 && vertical;
             let horizontal =
                 (movement.x - moved.x).abs() >= 1.0e-5 || (movement.z - moved.z).abs() >= 1.0e-5;
             ground
@@ -490,7 +498,8 @@ impl Game<'_> {
                     },
                 )
                 .ok()?;
-            moved
+            let vertical_update = (movement.y.abs() > 0.0).then_some((vertical, below));
+            (moved, horizontal, vertical_update)
         };
         let to = start.add_vector(moved);
         if !in_bounds([to.x, to.y, to.z]) {
@@ -498,6 +507,11 @@ impl Game<'_> {
         }
         let update = |p: &mut horizon_client::motion::PlayerMotion| {
             p.ground = ground;
+            p.collision.horizontal = horizontal;
+            if let Some((vertical, below)) = vertical_update {
+                p.collision.vertical = vertical;
+                p.collision.below = below;
+            }
             p.position = to;
             if unstick {
                 p.stuck_multiplier = Vec3::ZERO;
@@ -506,6 +520,11 @@ impl Game<'_> {
         let hub = &mut self.lan.as_mut()?.hub;
         hub.guests.update(idx, |g| {
             g.on_ground = ground.on_ground;
+            g.horizontal_collision = horizontal;
+            if let Some((vertical, below)) = vertical_update {
+                g.vertical_collision = vertical;
+                g.vertical_collision_below = below;
+            }
             if let Some(m) = g.motion.as_deref_mut() {
                 update(m);
             }

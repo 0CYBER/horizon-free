@@ -110,6 +110,19 @@ impl Game<'_> {
             // Shulker.setPos can snap the resolved move back to the same block.
             e.position().subtract(position)
         });
+        if let EntityHandle::Mob(i) = handle {
+            let mob = &mut self.mobs[i];
+            if no_physics {
+                mob.horizontal_collision = false;
+                mob.vertical_collision = false;
+                mob.vertical_collision_below = false;
+            } else {
+                mob.horizontal_collision = (movement.x - moved.x).abs() >= f64::from(1.0e-5_f32)
+                    || (movement.z - moved.z).abs() >= f64::from(1.0e-5_f32);
+                mob.vertical_collision = movement.y != moved.y;
+                mob.vertical_collision_below = mob.vertical_collision && movement.y < 0.0;
+            }
+        }
         if applied != Vec3::ZERO {
             self.entity_section_moved_id(id);
             self.tell_entity_sections();

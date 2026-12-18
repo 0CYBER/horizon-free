@@ -965,10 +965,20 @@ impl Hub {
                     g.moves.truncate(keep);
                     if let Some(last) = g.moves.last() {
                         g.on_ground = last.on_ground;
+                        g.horizontal_collision = last.horizontal_collision;
+                        g.vertical_collision = last.vertical_collision;
+                        g.vertical_collision_below = last.vertical_collision_below;
                         g.rests_on_ground = last.rests_on_ground;
                         g.known_movement = last.delta();
                     } else {
                         g.on_ground = at_start && g.moves_from_ground || stationary && g.on_ground;
+                        g.horizontal_collision = at_start && g.moves_origin.horizontal_collision
+                            || stationary && g.horizontal_collision;
+                        g.vertical_collision = at_start && g.moves_origin.vertical_collision
+                            || stationary && g.vertical_collision;
+                        g.vertical_collision_below = at_start
+                            && g.moves_origin.vertical_collision_below
+                            || stationary && g.vertical_collision_below;
                         g.rests_on_ground = at_start && g.moves_origin.rests_on_ground
                             || stationary && g.rests_on_ground;
                         g.known_movement = [0.0; 3];

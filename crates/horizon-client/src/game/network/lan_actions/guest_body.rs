@@ -296,6 +296,9 @@ impl Game<'_> {
                         queued.horizontal_collision,
                         movement,
                     )?;
+                    w.player.collision.horizontal = queued.horizontal_collision;
+                    w.player.collision.vertical = queued.vertical_collision;
+                    w.player.collision.below = queued.vertical_collision_below;
                     let pos = w.legacy_on_position()?;
                     let state = w.block_state(pos)?;
                     if !touching {
@@ -725,7 +728,9 @@ impl Game<'_> {
                 // with the shared drain above; the sound reaches the others
                 // (Player.playSound excludes the player, whose client plays
                 // it), the entity event 53 everyone around.
-                MotionEvent::HoneySlide { sound, particles, .. } => {
+                MotionEvent::HoneySlide {
+                    sound, particles, ..
+                } => {
                     let Some((id, at)) = self
                         .lan
                         .as_ref()

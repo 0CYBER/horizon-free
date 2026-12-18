@@ -121,6 +121,22 @@ impl GoalCx<'_, '_> {
         Some(self.entity_mob(entity)?.hurt_time)
     }
 
+    pub(super) fn r_entity_horizontal_collision(&self, entity: EntityRef) -> Option<bool> {
+        Some(self.entity_mob(entity)?.horizontal_collision)
+    }
+
+    pub(super) fn r_entity_vertical_collision(&self, entity: EntityRef) -> Option<bool> {
+        Some(self.entity_mob(entity)?.vertical_collision)
+    }
+
+    pub(super) fn r_entity_vertical_collision_below(&self, entity: EntityRef) -> Option<bool> {
+        Some(self.entity_mob(entity)?.vertical_collision_below)
+    }
+
+    pub(super) fn r_entity_fall_distance(&self, entity: EntityRef) -> Option<f64> {
+        Some(self.entity_mob(entity)?.fall_distance)
+    }
+
     pub(super) fn r_entity_invulnerable_to_piercing_weapon(
         &self,
         entity: EntityRef,

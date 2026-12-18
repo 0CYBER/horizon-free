@@ -342,6 +342,40 @@ pub trait EntitiesBackend {
     /// 379.
     #[access(WorldOnly)]
     fn entity_on_ground(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: server.
+    /// Whether the living entity collided horizontally on its last move
+    /// (`Entity.horizontalCollision`): a mob's last move, or a server player's
+    /// last accepted movement report (`ServerboundMovePlayerPacket` flags) or
+    /// server displacement. `None` on a client, for a stale handle, or for
+    /// non-living entities and kinds without move collision tracking.
+    #[access(WorldOnly)]
+    fn entity_horizontal_collision(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: server.
+    /// Whether the living entity collided vertically on its last move
+    /// (`Entity.verticalCollision`): a mob's last move, or a server player's
+    /// last accepted movement (updated when moving vertically or spectating,
+    /// preserved across horizontal-only moves as in vanilla). `None` on a
+    /// client, for a stale handle, or for non-living entities and kinds
+    /// without move collision tracking.
+    #[access(WorldOnly)]
+    fn entity_vertical_collision(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: server.
+    /// Whether the living entity collided vertically from above a surface on
+    /// its last move (`Entity.verticalCollisionBelow`): true when vertical
+    /// collision occurred while moving downward. A mob answers from its last
+    /// move, and a server player from its last accepted movement (updated when
+    /// moving vertically or spectating, preserved across horizontal-only
+    /// moves as in vanilla). `None` on a client, for a stale handle, or for
+    /// non-living entities and kinds without move collision tracking.
+    #[access(WorldOnly)]
+    fn entity_vertical_collision_below(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: server.
+    /// How many blocks the living entity has fallen (`Entity.fallDistance`):
+    /// pairs with `entity_set_fall_distance` and `entity_reset_fall_distance`
+    /// for mobs and server players (including guests). `None` on a client, for
+    /// a stale handle, or for other entity kinds.
+    #[access(WorldOnly)]
+    fn entity_fall_distance(&self, entity: EntityRef) -> Option<f64>;
     /// Side: both.
     /// The entity's box (`Entity.getBoundingBox`): its lowest and highest
     /// corner. A display has coincident corners at its position; its width and

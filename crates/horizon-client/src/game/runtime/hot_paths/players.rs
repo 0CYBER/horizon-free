@@ -130,11 +130,8 @@ impl Game<'_> {
             let x = -14.0 + (index % 8) as f64 * 4.0;
             let z = -14.0 + (index / 8) as f64 * 4.0;
             let at = [x, f64::from(FLOOR + 1), z];
-            let motion = PlayerMotion::new(
-                self.motion,
-                Vec3::new(at[0], at[1], at[2]),
-            )
-            .map_err(|e| format!("guest {conn}'s body: {e}"))?;
+            let motion = PlayerMotion::new(self.motion, Vec3::new(at[0], at[1], at[2]))
+                .map_err(|e| format!("guest {conn}'s body: {e}"))?;
             let (tx, _rx) = std::sync::mpsc::channel();
             let mut guest = Guest::new(
                 Joined {
@@ -189,6 +186,8 @@ impl Game<'_> {
                     to,
                     on_ground: true,
                     horizontal_collision: false,
+                    vertical_collision: true,
+                    vertical_collision_below: true,
                     rests_on_ground: true,
                     boundary: None,
                 });
@@ -217,12 +216,7 @@ impl Game<'_> {
             })
             .unwrap_or_default();
         for at in positions {
-            let _ = self.spawn_item(
-                ItemStack::new("minecraft:diamond", 1),
-                at,
-                [0.0; 3],
-                0,
-            );
+            let _ = self.spawn_item(ItemStack::new("minecraft:diamond", 1), at, [0.0; 3], 0);
         }
     }
 
