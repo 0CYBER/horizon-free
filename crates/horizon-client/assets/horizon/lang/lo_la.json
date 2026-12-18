@@ -435,7 +435,6 @@
   "horizon.extras.sort": "ປຸ່ມຈັດຮຽງ",
   "horizon.extras.sort.tooltip": "ຈັດລຽງສິນຄ້າຄົງຄັງ, ຫນ້າເອິກ, ຖັງ, ຫນ້າເອິກແລະກ່ອງ shulker ໃນຄໍາສັ່ງແຖບສ້າງສັນ, ການລວມ stacks.",
   "horizon.extras.sort_key": "ກະແຈຈັດຮຽງ",
-  "horizon.extras.sort_key.tooltip": "ຈັດຮຽງພາກສ່ວນພາຍໃຕ້ຕົວກະພິບ. ກົດ, ຈາກນັ້ນກົດປຸ່ມ; Escape unbinds ມັນ.",
   "horizon.extras.splitscreen": "ໜ້າຈໍແຍກ",
   "horizon.extras.splitscreen.tooltip": "ໃນໂລກ, ຜູ້ຄວບຄຸມອື່ນສາມາດເຂົ້າຮ່ວມເປັນຜູ້ນໃຫມ່: ກົດ A ເມື່ອມັນຖາມ, ຫຼັງຈາກນັ້ນເລືອກໂປຣໄຟລ໌ແລະບ່ອນທີ່ຈະຫຼິ້ນ.",
   "horizon.extras.ui_sound_reserve": "ຮັກສາຊ່ອງສໍາລັບສຽງ UI",

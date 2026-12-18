@@ -439,7 +439,6 @@
   "horizon.extras.sort": "ปุ่มเรียงลำดับ",
   "horizon.extras.sort.tooltip": "จัดเรียงสินค้าคงคลัง หีบ บาร์เรล หีบเอนเดอร์ และกล่อง shulker ตามลำดับแท็บสร้างสรรค์ การรวมสแต็ค",
   "horizon.extras.sort_key": "คีย์การเรียงลำดับ",
-  "horizon.extras.sort_key.tooltip": "จัดเรียงส่วนที่อยู่ใต้เคอร์เซอร์ คลิก จากนั้นกดปุ่ม หลบหนีปลดมันออก",
   "horizon.extras.splitscreen": "แยกหน้าจอ",
   "horizon.extras.splitscreen.tooltip": "ในโลกหนึ่ง คอนโทรลเลอร์อื่นสามารถเข้าร่วมเป็นผู้เล่นใหม่ได้ โดยกด A เมื่อระบบถาม จากนั้นเลือกโปรไฟล์และสถานที่ที่จะเล่น",
   "horizon.extras.ui_sound_reserve": "เก็บช่องสำหรับเสียง UI",

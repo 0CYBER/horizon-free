@@ -435,7 +435,6 @@
   "horizon.extras.sort": "बटन सॉर्ट करें",
   "horizon.extras.sort.tooltip": "रचनात्मक टैब क्रम में इन्वेंट्री, चेस्ट, बैरल, एंडर चेस्ट और शल्कर बॉक्स को सॉर्ट करता है, स्टैक को मर्ज करता है।",
   "horizon.extras.sort_key": "सॉर्ट कुंजी",
-  "horizon.extras.sort_key.tooltip": "कर्सर के नीचे के हिस्से को सॉर्ट करता है। क्लिक करें, फिर कोई कुंजी दबाएं; Escape इसे अनबाउंड करता है।",
   "horizon.extras.splitscreen": "स्प्लिटस्क्रीन",
   "horizon.extras.splitscreen.tooltip": "एक दुनिया में, एक अन्य कंट्रोलर नए खिलाड़ी के रूप में जुड़ सकता है: पूछने पर A दबाएं, फिर एक प्रोफ़ाइल चुनें और कहाँ खेलना है।",
   "horizon.extras.ui_sound_reserve": "UI ध्वनियों के लिए चैनल सुरक्षित रखें",

@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Botões de classificação",
   "horizon.extras.sort.tooltip": "Classifica o inventário, baús, barris, baús finais e caixas shulker em ordem de tabulação criativa, mesclando pilhas.",
   "horizon.extras.sort_key": "Chave de classificação",
-  "horizon.extras.sort_key.tooltip": "Classifica a peça sob o cursor. Clique e pressione uma tecla; A fuga o desvincula.",
   "horizon.extras.splitscreen": "Tela dividida",
   "horizon.extras.splitscreen.tooltip": "Num mundo, outro controlador pode entrar como novo jogador: pressione A quando solicitado e escolha um perfil e onde jogar.",
   "horizon.extras.ui_sound_reserve": "Mantenha canais para sons da IU",

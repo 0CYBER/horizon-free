@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Ordenatzeko botoiak",
   "horizon.extras.sort.tooltip": "Inbentarioa, kutxak, upelak, ender kutxak eta shulker-kutxak sortze-ordenan ordenatzen ditu, pilak batuz.",
   "horizon.extras.sort_key": "Ordenatzeko tekla",
-  "horizon.extras.sort_key.tooltip": "Kurtsorea azpian dagoen zatia ordenatzen du. Egin klik, eta sakatu tekla bat; Ihesak askatzen du.",
   "horizon.extras.splitscreen": "Pantaila zatitua",
   "horizon.extras.splitscreen.tooltip": "Mundu batean, beste kontrolagailu bat sar daiteke jokalari berri gisa: sakatu A eskatzen dionean, eta hautatu profil bat eta non jokatu.",
   "horizon.extras.ui_sound_reserve": "Mantendu kanalak UI soinuetarako",

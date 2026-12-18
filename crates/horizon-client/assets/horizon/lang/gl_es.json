@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Botóns de ordenación",
   "horizon.extras.sort.tooltip": "Ordena o inventario, os cofres, os barrís, os cofres ender e as caixas de shulker en orde de pestanas creativas, fusionando pilas.",
   "horizon.extras.sort_key": "Clave de ordenación",
-  "horizon.extras.sort_key.tooltip": "Ordena a parte debaixo do cursor. Fai clic e, a continuación, prema unha tecla; A fuga desata.",
   "horizon.extras.splitscreen": "Pantalla dividida",
   "horizon.extras.splitscreen.tooltip": "Nun mundo, outro controlador pode unirse como xogador novo: preme A cando o solicite, despois escolle un perfil e onde xogar.",
   "horizon.extras.ui_sound_reserve": "Mantén as canles para os sons da IU",

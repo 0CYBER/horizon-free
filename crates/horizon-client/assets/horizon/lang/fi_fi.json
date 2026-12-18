@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Lajittelupainikkeet",
   "horizon.extras.sort.tooltip": "Lajittelee varaston, arkut, tynnyrit, ender-arkut ja shulker-laatikot luovaan välilehtijärjestykseen yhdistäen pinot.",
   "horizon.extras.sort_key": "Lajitteluavain",
-  "horizon.extras.sort_key.tooltip": "Lajittelee kohdistimen alla olevan osan. Napsauta ja paina sitten näppäintä; Pakeneminen vapauttaa sen.",
   "horizon.extras.splitscreen": "Jaettu näyttö",
   "horizon.extras.splitscreen.tooltip": "Maailmassa toinen ohjain voi liittyä uutena pelaajana: paina A, kun se pyytää, ja valitse sitten profiili ja pelipaikka.",
   "horizon.extras.ui_sound_reserve": "Säilytä kanavat käyttöliittymäääniä varten",

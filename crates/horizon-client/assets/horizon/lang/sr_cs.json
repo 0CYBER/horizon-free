@@ -266,7 +266,6 @@
   "horizon.extras.sort": "Dugmad za sortiranje",
   "horizon.extras.sort.tooltip": "Sortira inventar, sanduke, burad, ender sanduke i kutije za šulkere u kreativnom redosledu kartica, spajajući gomile.",
   "horizon.extras.sort_key": "Ključ za sortiranje",
-  "horizon.extras.sort_key.tooltip": "Sortira deo ispod kursora. Kliknite, a zatim pritisnite taster; Escape ga odvezuje.",
   "horizon.extras.splitscreen": "Splitscreen",
   "horizon.extras.splitscreen.tooltip": "U svetu, drugi kontrolor može da se pridruži kao novi igrač: pritisnite A kada to zatraži, a zatim izaberite profil i gde da igrate.",
   "horizon.extras.ui_sound_reserve": "Zadržite kanale za zvuke korisničkog interfejsa",

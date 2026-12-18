@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Mga pindutan ng pag-uri-uriin",
   "horizon.extras.sort.tooltip": "Pinag-uuri-uri ang imbentaryo, mga chest, barrel, ender chest at shulker box sa malikhaing pagkakasunud-sunod ng tab, pinagsasama-sama ang mga stack.",
   "horizon.extras.sort_key": "Susi ng pag-uri-uriin",
-  "horizon.extras.sort_key.tooltip": "Pinagbukud-bukod ang bahagi sa ilalim ng cursor. Mag-click, pagkatapos ay pindutin ang isang key; Tinatanggal ito ng pagtakas.",
   "horizon.extras.splitscreen": "Splitscreen",
   "horizon.extras.splitscreen.tooltip": "Sa isang mundo, maaaring sumali ang isa pang controller bilang bagong player: pindutin ang A kapag nagtanong ito, pagkatapos ay pumili ng profile at kung saan maglaro.",
   "horizon.extras.ui_sound_reserve": "Panatilihin ang mga channel para sa mga tunog ng UI",

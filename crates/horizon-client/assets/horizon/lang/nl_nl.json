@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Sorteerknoppen",
   "horizon.extras.sort.tooltip": "Sorteert de inventaris, kisten, vaten, enderkisten en shulkerdozen in creatieve tabvolgorde, waarbij stapels worden samengevoegd.",
   "horizon.extras.sort_key": "Sorteer sleutel",
-  "horizon.extras.sort_key.tooltip": "Sorteert het gedeelte onder de cursor. Klik en druk vervolgens op een toets; Ontsnappen maakt het los.",
   "horizon.extras.splitscreen": "Gesplitst scherm",
   "horizon.extras.splitscreen.tooltip": "In een wereld kan een andere controller meedoen als nieuwe speler: druk op A wanneer dit wordt gevraagd, kies vervolgens een profiel en waar je wilt spelen.",
   "horizon.extras.ui_sound_reserve": "Houd kanalen voor UI-geluiden",

@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Sorteerimisnupud",
   "horizon.extras.sort.tooltip": "Sorteerib laoseisud, kastid, tünnid, enderkastid ja shulkeri kastid loomingulises vahekaardi järjekorras, liites virnad.",
   "horizon.extras.sort_key": "Sorteerimisvõti",
-  "horizon.extras.sort_key.tooltip": "Sorteerib kursori all oleva osa. Klõpsake, seejärel vajutage klahvi; Põgenemine seob selle lahti.",
   "horizon.extras.splitscreen": "Jagatud ekraan",
   "horizon.extras.splitscreen.tooltip": "Maailmas saab uue mängijana liituda teine kontroller: vajutage A, kui see küsib, seejärel valige profiil ja kus mängida.",
   "horizon.extras.ui_sound_reserve": "Hoidke kasutajaliidese helide jaoks kanalid alles",

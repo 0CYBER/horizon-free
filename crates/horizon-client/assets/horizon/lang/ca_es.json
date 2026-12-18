@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Botons d'ordenació",
   "horizon.extras.sort.tooltip": "Ordena l'inventari, els cofres, els barrils, els cofres ender i les caixes shulker en ordre de pestanyes creatives, fusionant les piles.",
   "horizon.extras.sort_key": "Clau d'ordenació",
-  "horizon.extras.sort_key.tooltip": "Ordena la part sota el cursor. Feu clic i, a continuació, premeu una tecla; La fugida ho deslliga.",
   "horizon.extras.splitscreen": "Pantalla dividida",
   "horizon.extras.splitscreen.tooltip": "En un món, un altre controlador pot unir-se com a jugador nou: premeu A quan ho demani, després trieu un perfil i on jugar.",
   "horizon.extras.ui_sound_reserve": "Conserva els canals per als sons de la IU",

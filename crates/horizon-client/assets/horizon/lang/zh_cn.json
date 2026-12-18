@@ -435,7 +435,6 @@
   "horizon.extras.sort": "排序按钮",
   "horizon.extras.sort.tooltip": "按创造模式标签页顺序排序物品栏、箱子、木桶、末影箱和潜影盒，并合并堆叠。",
   "horizon.extras.sort_key": "排序快捷键",
-  "horizon.extras.sort_key.tooltip": "排序光标下的部分。点击后按一个键；按 Escape 取消绑定。",
   "horizon.extras.splitscreen": "分屏",
   "horizon.extras.splitscreen.tooltip": "在世界中，另一个手柄可以以新玩家身份加入：提示时按 A，然后选择档案和游玩位置。",
   "horizon.extras.ui_sound_reserve": "为界面音效保留声道",

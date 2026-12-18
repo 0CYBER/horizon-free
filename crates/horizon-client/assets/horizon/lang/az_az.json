@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Çeşidləmə düymələri",
   "horizon.extras.sort.tooltip": "İnventar, sandıqlar, çəlləklər, ender sandıqlar və şulker qutularını yaradıcı nişan sırası ilə çeşidləyir, yığınları birləşdirin.",
   "horizon.extras.sort_key": "Sıralama açarı",
-  "horizon.extras.sort_key.tooltip": "Kursorun altındakı hissəni çeşidləyir. Basın, sonra düyməni basın; Escape onu açır.",
   "horizon.extras.splitscreen": "Bölünmüş ekran",
   "horizon.extras.splitscreen.tooltip": "Dünyada başqa bir nəzarətçi yeni oyunçu kimi qoşula bilər: soruşduqda A düyməsini basın, sonra profil və harada oynayacağınızı seçin.",
   "horizon.extras.ui_sound_reserve": "UI səsləri üçün kanalları saxlayın",

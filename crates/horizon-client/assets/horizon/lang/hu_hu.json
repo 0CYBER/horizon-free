@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Rendező gombok",
   "horizon.extras.sort.tooltip": "Rendezi a leltárt, ládákat, hordókat, ender ládákat és shulker dobozokat kreatív lapok sorrendjében, egyesíti a halmokat.",
   "horizon.extras.sort_key": "Rendezési kulcs",
-  "horizon.extras.sort_key.tooltip": "A kurzor alatti részt rendezi. Kattintson, majd nyomjon meg egy billentyűt; A menekülés feloldja.",
   "horizon.extras.splitscreen": "Osztott képernyő",
   "horizon.extras.splitscreen.tooltip": "Egy világban egy másik kontroller is csatlakozhat új játékosként: nyomja meg az A gombot, amikor kéri, majd válasszon profilt és hol játszani.",
   "horizon.extras.ui_sound_reserve": "Tartsa meg a csatornákat a felhasználói felület hangjaihoz",

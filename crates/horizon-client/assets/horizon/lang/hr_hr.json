@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Gumbi za razvrstavanje",
   "horizon.extras.sort.tooltip": "Razvrstava inventar, škrinje, bačve, ender škrinje i shulker kutije redoslijedom kreativne kartice, spajajući gomile.",
   "horizon.extras.sort_key": "Tipka za razvrstavanje",
-  "horizon.extras.sort_key.tooltip": "Razvrstava dio ispod pokazivača. Kliknite, zatim pritisnite tipku; Escape poništava vezu.",
   "horizon.extras.splitscreen": "Podijeljeni zaslon",
   "horizon.extras.splitscreen.tooltip": "U svijetu se drugi upravljač može pridružiti kao novi igrač: pritisnite A kada se zatraži, zatim odaberite profil i mjesto igranja.",
   "horizon.extras.ui_sound_reserve": "Zadrži kanale za zvukove sučelja",

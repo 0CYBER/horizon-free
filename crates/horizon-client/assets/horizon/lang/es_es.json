@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Botones de ordenar",
   "horizon.extras.sort.tooltip": "Ordena el inventario, los cofres, los barriles, los cofres del End y las cajas de shulker en el orden de las pestañas del modo creativo, combinando pilas.",
   "horizon.extras.sort_key": "Tecla de ordenar",
-  "horizon.extras.sort_key.tooltip": "Ordena la parte que hay bajo el cursor. Haz clic y luego pulsa una tecla; Escape la desasigna.",
   "horizon.extras.splitscreen": "Pantalla dividida",
   "horizon.extras.splitscreen.tooltip": "Dentro de un mundo, otro mando puede unirse como jugador nuevo: pulsa A cuando lo pida y luego elige un perfil y dónde jugar.",
   "horizon.extras.ui_sound_reserve": "Reservar canales para los sonidos de la interfaz",

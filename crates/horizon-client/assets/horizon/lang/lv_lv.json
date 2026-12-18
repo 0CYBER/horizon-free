@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Kārtošanas pogas",
   "horizon.extras.sort.tooltip": "Sakārto inventāru, lādes, mucas, ender lādes un shulker kastes radošā ciļņu secībā, apvienojot skursteņus.",
   "horizon.extras.sort_key": "Kārtošanas atslēga",
-  "horizon.extras.sort_key.tooltip": "Sakārto daļu zem kursora. Noklikšķiniet, pēc tam nospiediet taustiņu; Bēgšana to atraisa.",
   "horizon.extras.splitscreen": "Sadalīts ekrāns",
   "horizon.extras.splitscreen.tooltip": "Pasaulē cits kontrolieris var pievienoties kā jauns spēlētājs: nospiediet A, kad tas jautā, pēc tam izvēlieties profilu un vietu, kur spēlēt.",
   "horizon.extras.ui_sound_reserve": "Saglabājiet kanālus lietotāja interfeisa skaņām",

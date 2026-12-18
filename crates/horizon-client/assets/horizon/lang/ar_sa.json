@@ -435,7 +435,6 @@
   "horizon.extras.sort": "أزرار الفرز",
   "horizon.extras.sort.tooltip": "يقوم بفرز المخزون والصناديق والبراميل وصناديق النهاية وصناديق الشولكر بترتيب علامات تبويب إبداعية، ودمج الأكوام.",
   "horizon.extras.sort_key": "مفتاح الفرز",
-  "horizon.extras.sort_key.tooltip": "فرز الجزء الموجود تحت المؤشر. انقر، ثم اضغط على مفتاح؛ الهروب يفككه.",
   "horizon.extras.splitscreen": "تقسيم الشاشة",
   "horizon.extras.splitscreen.tooltip": "في عالم ما، يمكن لوحدة تحكم أخرى الانضمام كلاعب جديد: اضغط على A عندما يُطلب منك ذلك، ثم اختر ملفًا شخصيًا ومكان اللعب.",
   "horizon.extras.ui_sound_reserve": "احتفظ بقنوات لأصوات واجهة المستخدم",

@@ -435,7 +435,6 @@
   "horizon.extras.sort": "並べ替えボタン",
   "horizon.extras.sort.tooltip": "インベントリ、チェスト、バレル、エンダーチェスト、シュルカーボックスをクリエイティブなタブオーダーで並べ替え、スタックを結合します。",
   "horizon.extras.sort_key": "ソートキー",
-  "horizon.extras.sort_key.tooltip": "カーソル下の部分を並べ替えます。クリックしてキーを押します。エスケープするとバインドが解除されます。",
   "horizon.extras.splitscreen": "分割画面",
   "horizon.extras.splitscreen.tooltip": "ワールドでは、別のコントローラーが新しいプレーヤーとして参加できます。メッセージが表示されたら A を押し、プロフィールとプレイする場所を選択します。",
   "horizon.extras.ui_sound_reserve": "UI サウンドのチャンネルを維持する",

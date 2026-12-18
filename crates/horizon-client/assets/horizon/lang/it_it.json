@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Ordina i pulsanti",
   "horizon.extras.sort.tooltip": "Ordina l'inventario, i forzieri, i barili, i forzieri finali e le scatole degli shulker in un ordine di schede creativo, unendo le pile.",
   "horizon.extras.sort_key": "Chiave di ordinamento",
-  "horizon.extras.sort_key.tooltip": "Ordina la parte sotto il cursore. Fare clic, quindi premere un tasto; La fuga lo scioglie.",
   "horizon.extras.splitscreen": "Schermo diviso",
   "horizon.extras.splitscreen.tooltip": "In un mondo, un altro controller può unirsi come nuovo giocatore: premi A quando richiesto, quindi scegli un profilo e dove giocare.",
   "horizon.extras.ui_sound_reserve": "Mantieni i canali per i suoni dell'interfaccia utente",

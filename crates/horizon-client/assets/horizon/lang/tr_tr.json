@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Düğmeleri sırala",
   "horizon.extras.sort.tooltip": "Envanteri, sandıkları, fıçıları, ender sandıklarını ve shulker kutularını yaratıcı sekme sırasına göre sıralar, yığınları birleştirir.",
   "horizon.extras.sort_key": "Sıralama tuşu",
-  "horizon.extras.sort_key.tooltip": "İmlecin altındaki kısmı sıralar. Tıklayın, sonra bir tuşa basın; Escape bağlantıyı kaldırır.",
   "horizon.extras.splitscreen": "Bölünmüş Ekran",
   "horizon.extras.splitscreen.tooltip": "Bir dünyada başka bir kontrolcü yeni oyuncu olarak katılabilir: sorduğunda A'ya basın, sonra bir profil ve oynanacak yer seçin.",
   "horizon.extras.ui_sound_reserve": "Arayüz sesleri için kanal ayır",

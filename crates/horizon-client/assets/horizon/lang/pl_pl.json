@@ -438,7 +438,6 @@
   "horizon.extras.sort": "Przyciski sortowania",
   "horizon.extras.sort.tooltip": "Sortuje ekwipunek, skrzynie, beczki, skrzynie Endu i shulkerowe skrzynie w kolejności kart trybu kreatywnego, łącząc stosy.",
   "horizon.extras.sort_key": "Klawisz sort.",
-  "horizon.extras.sort_key.tooltip": "Sortuje część pod kursorem. Kliknij, a potem naciśnij klawisz; Escape usuwa przypisanie.",
   "horizon.extras.splitscreen": "Podzielony ekran",
   "horizon.extras.splitscreen.tooltip": "W świecie może dołączyć kolejny kontroler jako nowy gracz: naciśnij A, gdy zapyta, potem wybierz profil i miejsce gry.",
   "horizon.extras.ui_sound_reserve": "Kanały dla dźwięków UI",

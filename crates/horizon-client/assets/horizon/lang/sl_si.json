@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Razvrsti gumbe",
   "horizon.extras.sort.tooltip": "Razvrsti inventar, skrinje, sode, ender skrinje in škatle s shulkerji v vrstnem redu ustvarjalnih zavihkov, združuje sklade.",
   "horizon.extras.sort_key": "Razvrsti ključ",
-  "horizon.extras.sort_key.tooltip": "Razvrsti del pod kazalcem. Kliknite in nato pritisnite tipko; Escape ga razveže.",
   "horizon.extras.splitscreen": "Razdeljeni zaslon",
   "horizon.extras.splitscreen.tooltip": "V svetu se lahko drugi krmilnik pridruži kot nov igralec: pritisnite A, ko vas vpraša, nato izberite profil in mesto igranja.",
   "horizon.extras.ui_sound_reserve": "Ohrani kanale za zvoke uporabniškega vmesnika",

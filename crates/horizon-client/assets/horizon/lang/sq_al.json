@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Butonat e renditjes",
   "horizon.extras.sort.tooltip": "Rendit inventarin, sënhat, fuçitë, kutitë fundore dhe kutitë shulker sipas renditjes krijuese të skedave, duke bashkuar pirgje.",
   "horizon.extras.sort_key": "Tasti i renditjes",
-  "horizon.extras.sort_key.tooltip": "Rendit pjesën nën kursorin. Klikoni, më pas shtypni një çelës; Ikja e zgjidh atë.",
   "horizon.extras.splitscreen": "Ekrani i ndarë",
   "horizon.extras.splitscreen.tooltip": "Në një botë, një kontrollues tjetër mund të bashkohet si një lojtar i ri: shtypni A kur ju kërkon, më pas zgjidhni një profil dhe ku të luani.",
   "horizon.extras.ui_sound_reserve": "Mbani kanalet për tingujt e ndërfaqes së përdoruesit",

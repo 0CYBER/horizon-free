@@ -439,7 +439,6 @@
   "horizon.extras.sort": "Кнопки сортування",
   "horizon.extras.sort.tooltip": "Сортує інвентар, скрині, діжки, скрині Енду та шалкерові коробки в порядку вкладок творчого режиму, об’єднуючи стеки.",
   "horizon.extras.sort_key": "Сортувати",
-  "horizon.extras.sort_key.tooltip": "Сортує частину під курсором. Натисніть, а потім клавішу; Escape скасовує призначення.",
   "horizon.extras.splitscreen": "Розділений екран",
   "horizon.extras.splitscreen.tooltip": "У світі може долучитися ще один геймпад як новий гравець: натисніть A, коли запитає, потім виберіть профіль і де грати.",
   "horizon.extras.ui_sound_reserve": "Канали для звуків UI",

@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Sorter knapper",
   "horizon.extras.sort.tooltip": "Sorterer inventaret, kistene, tønnene, enderkistene og shulkerboksene i kreativ fanerekkefølge, slår sammen stabler.",
   "horizon.extras.sort_key": "Sorteringsnøkkel",
-  "horizon.extras.sort_key.tooltip": "Sorterer delen under markøren. Klikk og trykk deretter på en tast; Escape frigjør det.",
   "horizon.extras.splitscreen": "Delt skjerm",
   "horizon.extras.splitscreen.tooltip": "I en verden kan en annen kontroller bli med som en ny spiller: trykk A når den spør, velg deretter en profil og hvor du vil spille.",
   "horizon.extras.ui_sound_reserve": "Behold kanaler for brukergrensesnittlyder",

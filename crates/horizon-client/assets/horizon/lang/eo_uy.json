@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Ordigi butonojn",
   "horizon.extras.sort.tooltip": "Ordigas la inventaron, kestojn, barelojn, ender-kestojn kaj ŝulker-skatolojn en krea klapeta ordo, kunfandante stakojn.",
   "horizon.extras.sort_key": "Ordiga klavo",
-  "horizon.extras.sort_key.tooltip": "Ordigas la parton sub la kursoro. Klaku, tiam premu klavon; Eskapo malligas ĝin.",
   "horizon.extras.splitscreen": "Splitekrano",
   "horizon.extras.splitscreen.tooltip": "En mondo, alia regilo povas aliĝi kiel nova ludanto: premu A kiam ĝi petas, tiam elektu profilon kaj kie ludi.",
   "horizon.extras.ui_sound_reserve": "Konservu kanalojn por UI-sonoj",

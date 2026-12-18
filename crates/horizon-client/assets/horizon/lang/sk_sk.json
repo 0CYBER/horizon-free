@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Tlačidlá triedenia",
   "horizon.extras.sort.tooltip": "Triedi inventár, truhlice, sudy, ender truhlice a škatuľky shulker v kreatívnom poradí záložiek a spája hromádky.",
   "horizon.extras.sort_key": "Kľúč na triedenie",
-  "horizon.extras.sort_key.tooltip": "Zoradí časť pod kurzorom. Kliknite a potom stlačte kláves; Escape to rozviaže.",
   "horizon.extras.splitscreen": "Rozdelená obrazovka",
   "horizon.extras.splitscreen.tooltip": "Vo svete sa môže ako nový hráč pripojiť ďalší ovládač: stlačte tlačidlo A, keď sa opýta, potom vyberte profil a miesto, kde chcete hrať.",
   "horizon.extras.ui_sound_reserve": "Ponechajte kanály pre zvuky používateľského rozhrania",

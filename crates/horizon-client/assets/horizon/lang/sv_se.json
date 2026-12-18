@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Sorteringsknappar",
   "horizon.extras.sort.tooltip": "Sorterar inventering, kistor, fat, ändkistor och shulkerboxar i kreativ flikordning, slår samman stackar.",
   "horizon.extras.sort_key": "Sorteringsnyckel",
-  "horizon.extras.sort_key.tooltip": "Sorterar delen under markören. Klicka och tryck sedan på en tangent; Escape frigör det.",
   "horizon.extras.splitscreen": "Delad skärm",
   "horizon.extras.splitscreen.tooltip": "I en värld kan en annan kontroller gå med som en ny spelare: tryck på A när den frågar, välj sedan en profil och var du vill spela.",
   "horizon.extras.ui_sound_reserve": "Behåll kanaler för UI-ljud",

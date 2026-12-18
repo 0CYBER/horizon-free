@@ -435,7 +435,6 @@
   "horizon.extras.sort": "כפתורי מיון",
   "horizon.extras.sort.tooltip": "ממיין את המלאי, השידות, החביות, שידות הקצה ותיבות השולקר לפי סדר כרטיסיות יצירתי, מיזוג ערימות.",
   "horizon.extras.sort_key": "מפתח מיון",
-  "horizon.extras.sort_key.tooltip": "ממיין את החלק מתחת לסמן. לחץ ולאחר מכן הקש על מקש; הבריחה משחררת את זה.",
   "horizon.extras.splitscreen": "מסך מפוצל",
   "horizon.extras.splitscreen.tooltip": "בעולם, בקר אחר יכול להצטרף כשחקן חדש: הקש A כאשר הוא שואל, ואז בחר פרופיל ואיפה לשחק.",
   "horizon.extras.ui_sound_reserve": "שמור ערוצים עבור צלילי ממשק משתמש",

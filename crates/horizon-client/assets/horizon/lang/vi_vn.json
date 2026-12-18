@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Nút sắp xếp",
   "horizon.extras.sort.tooltip": "Sắp xếp kho, rương, thùng, rương ender và hộp shulker theo thứ tự tab sáng tạo, hợp nhất các ngăn xếp.",
   "horizon.extras.sort_key": "Phím sắp xếp",
-  "horizon.extras.sort_key.tooltip": "Sắp xếp phần dưới con trỏ. Nhấp, sau đó nhấn một phím; Thoát khỏi ràng buộc nó.",
   "horizon.extras.splitscreen": "màn hình chia nhỏ",
   "horizon.extras.splitscreen.tooltip": "Trong một thế giới, một bộ điều khiển khác có thể tham gia với tư cách là người chơi mới: nhấn A khi được yêu cầu, sau đó chọn hồ sơ và nơi chơi.",
   "horizon.extras.ui_sound_reserve": "Giữ các kênh cho âm thanh giao diện người dùng",

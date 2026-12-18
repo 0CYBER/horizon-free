@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Sorter knapper",
   "horizon.extras.sort.tooltip": "Sorterer beholdningen, kister, tønder, ender-kister og shulker-kasser i kreativ fanerækkefølge, fletning af stakke.",
   "horizon.extras.sort_key": "Sorteringstast",
-  "horizon.extras.sort_key.tooltip": "Sorterer delen under markøren. Klik, og tryk derefter på en tast; Escape frigør det.",
   "horizon.extras.splitscreen": "Splitskærm",
   "horizon.extras.splitscreen.tooltip": "I en verden kan en anden controller deltage som en ny spiller: Tryk på A, når den spørger, vælg derefter en profil og hvor du vil spille.",
   "horizon.extras.ui_sound_reserve": "Behold kanaler til UI-lyde",

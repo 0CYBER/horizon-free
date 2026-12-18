@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Tlačítka řazení",
   "horizon.extras.sort.tooltip": "Třídí inventář, truhly, sudy, ender truhly a shulker boxy v kreativním pořadí karet a slučuje hromádky.",
   "horizon.extras.sort_key": "Klíč řazení",
-  "horizon.extras.sort_key.tooltip": "Seřadí část pod kurzorem. Klikněte a poté stiskněte klávesu; Escape to rozváže.",
   "horizon.extras.splitscreen": "Rozdělená obrazovka",
   "horizon.extras.splitscreen.tooltip": "Ve světě se může jako nový hráč připojit další ovladač: stiskněte A, když se zeptá, pak vyberte profil a kde hrát.",
   "horizon.extras.ui_sound_reserve": "Ponechat kanály pro zvuky uživatelského rozhraní",

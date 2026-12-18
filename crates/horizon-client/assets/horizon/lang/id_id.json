@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Tombol urutkan",
   "horizon.extras.sort.tooltip": "Mengurutkan inventaris, peti (chest), barel, ender chest, dan shulker box sesuai urutan tab kreatif, sekaligus menggabungkan tumpukan.",
   "horizon.extras.sort_key": "Tombol urutkan",
-  "horizon.extras.sort_key.tooltip": "Mengurutkan bagian di bawah kursor. Klik, lalu tekan tombol; Escape untuk melepasnya.",
   "horizon.extras.splitscreen": "Layar Terpisah",
   "horizon.extras.splitscreen.tooltip": "Di dalam dunia, kontroler lain dapat bergabung sebagai pemain baru: tekan A saat diminta, lalu pilih profil dan tempat bermain.",
   "horizon.extras.ui_sound_reserve": "Cadangkan channel untuk suara UI",

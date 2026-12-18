@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Dugmad za sortiranje",
   "horizon.extras.sort.tooltip": "Sortira inventar, škrinje, bačve, ender škrinje i kutije za šulkere u kreativnom redoslijedu kartica, spajajući hrpe.",
   "horizon.extras.sort_key": "Ključ za sortiranje",
-  "horizon.extras.sort_key.tooltip": "Sortira dio ispod kursora. Kliknite, a zatim pritisnite tipku; Escape ga odvezuje.",
   "horizon.extras.splitscreen": "Splitscreen",
   "horizon.extras.splitscreen.tooltip": "U svijetu se drugi kontrolor može pridružiti kao novi igrač: pritisnite A kada to zatraži, a zatim odaberite profil i gdje ćete igrati.",
   "horizon.extras.ui_sound_reserve": "Zadržite kanale za zvukove korisničkog interfejsa",

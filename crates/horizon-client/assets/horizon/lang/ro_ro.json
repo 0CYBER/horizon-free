@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Butoanele de sortare",
   "horizon.extras.sort.tooltip": "Sortează inventarul, cuferele, butoaiele, cuferele ender și cutiile shulker în ordine creativă a filelor, îmbinând stivele.",
   "horizon.extras.sort_key": "Tasta de sortare",
-  "horizon.extras.sort_key.tooltip": "Sortează partea de sub cursor. Faceți clic, apoi apăsați o tastă; Evadarea o dezlega.",
   "horizon.extras.splitscreen": "Ecran împărțit",
   "horizon.extras.splitscreen.tooltip": "Într-o lume, un alt controler se poate alătura ca jucător nou: apăsați A când vă cere, apoi alegeți un profil și unde să jucați.",
   "horizon.extras.ui_sound_reserve": "Păstrați canalele pentru sunetele UI",

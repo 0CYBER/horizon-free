@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Rūšiavimo mygtukai",
   "horizon.extras.sort.tooltip": "Rūšiuoja inventorių, skrynias, statines, enderų skrynias ir šulerių dėžutes kūrybine skirtukų tvarka, sujungia krūvas.",
   "horizon.extras.sort_key": "Rūšiavimo raktas",
-  "horizon.extras.sort_key.tooltip": "Rūšiuoja dalį po žymekliu. Spustelėkite, tada paspauskite klavišą; Pabėgimas jį atriša.",
   "horizon.extras.splitscreen": "Padalintas ekranas",
   "horizon.extras.splitscreen.tooltip": "Pasaulyje kitas valdiklis gali prisijungti kaip naujas žaidėjas: paspauskite A, kai jis paprašys, tada pasirinkite profilį ir kur žaisti.",
   "horizon.extras.ui_sound_reserve": "Išsaugokite vartotojo sąsajos garsų kanalus",

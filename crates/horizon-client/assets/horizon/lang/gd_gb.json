@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Deasaich putanan",
   "horizon.extras.sort.tooltip": "A ’rèiteach clàr-seilbhe, cisteachan, baraillean, cisteachan ender agus bogsaichean shulker ann an òrdugh tabaichean cruthachail, a’ tighinn còmhla ri stacan.",
   "horizon.extras.sort_key": "Seòrsa iuchair",
-  "horizon.extras.sort_key.tooltip": "Deasaich am pàirt fon cursair. Cliog, an uairsin brùth air iuchair; Bidh teicheadh ga cheangal.",
   "horizon.extras.splitscreen": "Sgrion-split",
   "horizon.extras.splitscreen.tooltip": "Ann an saoghal, faodaidh rianadair eile a dhol còmhla mar chluicheadair ùr: brùth A nuair a dh’ iarras e, an uairsin tagh ìomhaigh agus càite an cluich thu.",
   "horizon.extras.ui_sound_reserve": "Cùm seanalan airson fuaimean UI",

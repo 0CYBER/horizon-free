@@ -435,7 +435,6 @@
   "horizon.extras.sort": "Saralash tugmalari",
   "horizon.extras.sort.tooltip": "Inventar, sandiqlar, bochkalar, ender sandiqlar va shulker qutilarini ijodiy yorliqlar tartibida saralaydi, steklarni birlashtiradi.",
   "horizon.extras.sort_key": "Saralash kaliti",
-  "horizon.extras.sort_key.tooltip": "Kursor ostidagi qismni tartiblaydi. Bosing, so'ng tugmani bosing; Escape uni bo'shatadi.",
   "horizon.extras.splitscreen": "Ekranni ajratish",
   "horizon.extras.splitscreen.tooltip": "Dunyoda boshqa boshqaruvchi yangi o'yinchi sifatida qo'shilishi mumkin: u so'raganda A tugmasini bosing, keyin profil va qayerda o'ynashni tanlang.",
   "horizon.extras.ui_sound_reserve": "UI tovushlari uchun kanallarni saqlang",
