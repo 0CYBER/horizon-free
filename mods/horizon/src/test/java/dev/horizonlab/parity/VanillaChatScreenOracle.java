@@ -291,18 +291,34 @@ public final class VanillaChatScreenOracle {
         var screen = new ChatScreen(c.get("initial").getAsString(), false);
         gui.setScreen(screen);
         var info = new MouseButtonInfo(1, 0);
+        double lastX = 0.0, lastY = 0.0;
         for (var a : c.getAsJsonArray("actions")) {
             var o = a.getAsJsonObject();
             Screen s = gui.current;
             if (s != screen) break;
+            double x = o.has("x") ? o.get("x").getAsDouble() : 0.0;
+            double y = o.has("y") ? o.get("y").getAsDouble() : 0.0;
+            var event = new MouseButtonEvent(x, y, info);
             switch (o.get("type").getAsString()) {
                 case "type" -> o.get("text").getAsString().codePoints().forEach(cp -> screen.charTyped(new CharacterEvent(cp)));
                 case "key" -> screen.keyPressed(key(o.get("key").getAsString()));
                 case "click" -> {
-                    var event = new MouseButtonEvent(o.get("x").getAsDouble(), o.get("y").getAsDouble(), info);
+                    lastX = x;
+                    lastY = y;
                     screen.mouseClicked(event, o.has("doubleClick") && o.get("doubleClick").getAsBoolean());
                     screen.mouseReleased(event);
                 }
+                case "press" -> {
+                    lastX = x;
+                    lastY = y;
+                    screen.mouseClicked(event, o.has("doubleClick") && o.get("doubleClick").getAsBoolean());
+                }
+                case "drag" -> {
+                    screen.mouseDragged(event, x - lastX, y - lastY);
+                    lastX = x;
+                    lastY = y;
+                }
+                case "release" -> screen.mouseReleased(event);
                 default -> throw new IllegalArgumentException(o.toString());
             }
         }

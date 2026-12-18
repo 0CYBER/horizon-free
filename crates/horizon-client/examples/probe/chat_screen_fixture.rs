@@ -71,7 +71,19 @@ pub fn main() -> horizon_client::Result<()> {
                         a["y"].as_f64().unwrap_or(0.0),
                         a["doubleClick"].as_bool().unwrap_or(false),
                     );
+                    screen.release();
                 }
+                "press" => {
+                    screen.click_event(
+                        &m,
+                        &c,
+                        a["x"].as_f64().unwrap_or(0.0),
+                        a["y"].as_f64().unwrap_or(0.0),
+                        a["doubleClick"].as_bool().unwrap_or(false),
+                    );
+                }
+                "drag" => screen.drag(&m, a["x"].as_f64().unwrap_or(0.0)),
+                "release" => screen.release(),
                 "key" => {
                     let mut name = a["key"].as_str().unwrap_or_default();
                     let (mut shift, mut ctrl) = (false, false);

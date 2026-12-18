@@ -400,6 +400,57 @@ fn explicit_single_clicks_do_not_turn_into_word_selection() {
 }
 
 #[test]
+fn dragging_in_the_chat_box_selects_the_dragged_range() {
+    let font = font();
+    let m = Measure(&font);
+    let registries = Registries::default();
+    let c = Commands {
+        dispatcher: crate::command::vanilla::game_dispatcher(),
+        registries: &registries,
+    };
+    let mut screen = ChatScreen::new(&m, &c, "hello world", false, 0, 640, 360, full());
+    let x0 = f64::from(screen.input.x);
+    let x = |text: &str| x0 + f64::from(font.width(text));
+    let y = f64::from(screen.input.y) + 2.0;
+
+    assert!(screen.click_event(&m, &c, x("hello "), y, false));
+    assert_eq!((screen.input.highlight, screen.input.cursor), (6, 6));
+    screen.drag(&m, x("hello world"));
+    assert_eq!((screen.input.highlight, screen.input.cursor), (6, 11));
+    assert_eq!(screen.input.selected_text(), "world");
+
+    screen.release();
+    screen.drag(&m, x("he"));
+    assert_eq!(screen.input.selected_text(), "world");
+
+    assert!(screen.click_event(&m, &c, x(""), y, false));
+    screen.drag(&m, 10_000.0);
+    assert_eq!(screen.input.selected_text(), "hello world");
+    screen.release();
+
+    assert!(screen.click_event(&m, &c, x("hello world"), y, false));
+    screen.drag(&m, -10_000.0);
+    assert_eq!(screen.input.selected_text(), "hello world");
+}
+
+#[test]
+fn a_drag_that_started_outside_the_chat_box_does_not_select() {
+    let font = font();
+    let m = Measure(&font);
+    let registries = Registries::default();
+    let c = Commands {
+        dispatcher: crate::command::vanilla::game_dispatcher(),
+        registries: &registries,
+    };
+    let mut screen = ChatScreen::new(&m, &c, "hello world", false, 0, 640, 360, full());
+    let x0 = f64::from(screen.input.x);
+    assert!(!screen.click_event(&m, &c, x0 + 4.0, 300.0, false));
+    screen.drag(&m, x0);
+    assert_eq!((screen.input.highlight, screen.input.cursor), (11, 11));
+    assert_eq!(screen.input.selected_text(), "");
+}
+
+#[test]
 fn history_arrows_recall_messages_and_restore_the_draft() {
     use winit::keyboard::KeyCode::{ArrowDown, ArrowUp};
 

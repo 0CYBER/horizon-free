@@ -5,7 +5,8 @@ Each case opens the chat screen (empty or with "/", a GUI size, the sent
 message history, automatic suggestions on or off, the chat background
 option) and types, presses keys (editing, selection, word moves, select
 all, history up and down, Tab and Shift+Tab through suggestions, Escape)
-and clicks (on the suggestion list, on the input). The Java oracle
+and clicks (on the suggestion list, on the input) and drags (press in the
+input, move, release). The Java oracle
 (VanillaChatScreenOracle) drives a real ChatScreen, whose CommandSuggestions
 parse with vanilla's client command tree and ask the server's dispatcher
 for the suggestions a node leaves to it; examples/probe/chat_screen_fixture runs
@@ -129,6 +130,43 @@ def cases(count):
                     'mouse': [0, 0], 'blink': 0,
                     'actions': [{'type': 'click', 'x': 48, 'y': 232},
                                 {'type': 'click', 'x': 48, 'y': 232, 'doubleClick': double_click}]})
+    # Dragging in the input box (ChatScreen.mouseDragged -> EditBox.onDrag):
+    # the press in the input starts the drag, each drag moves the selection
+    # end, release ends it, and a drag without a press or after release leaves
+    # the selection alone.
+    def press(x, y=232):
+        return {'type': 'press', 'x': x, 'y': y}
+
+    def drag(x, y=232):
+        return {'type': 'drag', 'x': x, 'y': y}
+
+    def release(x, y=232):
+        return {'type': 'release', 'x': x, 'y': y}
+
+    box = {'width': 320, 'height': 240, 'history': [], 'autoSuggest': False,
+           'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0], 'blink': 0}
+    drag_cases = [
+        ('forward', 'hello world', [press(20), drag(60), drag(100), release(100)]),
+        ('backward', 'hello world', [press(100), drag(60), drag(20), release(20)]),
+        ('to the left edge', 'hello world', [press(60), drag(0), release(0)]),
+        ('to the right edge', 'hello world', [press(60), drag(319), release(319)]),
+        ('past the text', '/give @p minecraft:diamond 64', [press(20), drag(319), release(319)]),
+        ('after release', 'hello world', [press(20), drag(60), release(60), drag(100)]),
+        ('without a press', 'hello world', [drag(60), drag(100)]),
+        ('outside the input', 'hello world', [press(60, 100), drag(100), release(100)]),
+        ('double click', 'hello world', [{'type': 'press', 'x': 20, 'y': 232, 'doubleClick': True},
+                                         drag(80), release(80)]),
+        ('after a click', 'hello world', [{'type': 'click', 'x': 48, 'y': 232},
+                                          press(20), drag(100), release(100)]),
+        ('two drags', 'hello world', [press(20), drag(60), release(60),
+                                      press(100), drag(20), release(20)]),
+        ('scrolled text', '/say ' + 'x' * 80, [press(200), drag(10), drag(319), release(319)]),
+    ]
+    for _, initial, actions in drag_cases:
+        out.append(dict(box, initial=initial, actions=actions))
+    out.append({'width': 640, 'height': 360, 'initial': 'hello world', 'history': [],
+                'autoSuggest': False, 'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0], 'blink': 0,
+                'actions': [press(20, 352), drag(120, 352), drag(300, 352), release(300, 352)]})
     return out
 
 

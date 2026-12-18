@@ -67,7 +67,7 @@ fn horizon_profiler_args<'a>(
         .then_some(args)
 }
 use winit::{
-    event::KeyEvent,
+    event::{KeyEvent, MouseButton},
     keyboard::{KeyCode, PhysicalKey},
 };
 
@@ -1646,6 +1646,23 @@ impl Game<'_> {
         let shift = self.has_shift_down();
         let amount = amount.clamp(-1.0, 1.0) * if shift { 1.0 } else { 7.0 };
         self.ui.chat.scroll_by(amount as i32, true);
+    }
+    /// `ChatScreen.mouseDragged`: a drag that began in the input box moves its selection end.
+    pub(super) fn chat_drag(&mut self) {
+        if self.drag_button != Some(MouseButton::Left) || self.prompt_open() {
+            return;
+        }
+        let x = self.cursor.input().0 as f64;
+        let m = Measure(&self.gui.atlas.font);
+        if let Some(screen) = self.ui.chat_screen.as_mut() {
+            screen.drag(&m, x);
+        }
+    }
+    /// A left button release ends a drag in the chat input box.
+    pub(super) fn chat_release(&mut self) {
+        if let Some(screen) = self.ui.chat_screen.as_mut() {
+            screen.release();
+        }
     }
     pub(super) fn chat_click(&mut self) {
         let cursor = self.cursor.input();

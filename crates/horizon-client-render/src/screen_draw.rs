@@ -877,14 +877,18 @@ impl TextField {
         self.set_cursor(m, pos);
         self.set_highlight(m, pos);
     }
+    /// `findClickedPositionInText`: the character boundary under `x`.
+    fn clicked_position(&self, m: &Measure, x: f64) -> usize {
+        let pos = (x.floor() as i32 - self.text_x()).clamp(0, self.inner_width());
+        let rest = sub(&self.value, self.display, chars(&self.value));
+        self.display + m.plain(&rest, pos, false)
+    }
     /// `onClick`: the cursor where the mouse is (`findClickedPositionInText`).
     /// `EditBox.onClick` / `MultiLineEditBox.onClick`: a double click selects
     /// the word the pointer is in (`EditBox.selectWord`), any other click
     /// places the caret there.
     pub fn click(&mut self, m: &Measure, x: f64, extend: bool, double: bool) {
-        let pos = (x.floor() as i32 - self.text_x()).min(self.inner_width());
-        let rest = sub(&self.value, self.display, chars(&self.value));
-        let at = self.display + m.plain(&rest, pos, false);
+        let at = self.clicked_position(m, x);
         if double {
             let start = crate::ui::word_position(&self.value, -1, at);
             let end = crate::ui::word_position(&self.value, 1, at);
@@ -893,6 +897,11 @@ impl TextField {
         } else {
             self.move_cursor_to(m, at, extend);
         }
+    }
+    /// `EditBox.onDrag`: the selection follows the pointer.
+    pub fn drag_to(&mut self, m: &Measure, x: f64) {
+        let at = self.clicked_position(m, x);
+        self.move_cursor_to(m, at, true);
     }
     pub fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.x as f64

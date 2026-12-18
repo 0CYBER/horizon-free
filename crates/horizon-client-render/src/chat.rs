@@ -1675,6 +1675,8 @@ pub struct ChatScreen {
     /// `MouseHandler.lastClick`: a click within 250 ms of the last one on
     /// this screen is a double click.
     last_click: Option<std::time::Instant>,
+    /// The left button is held after a press in the input box (`EditBox.onDrag`).
+    input_drag: bool,
 }
 /// Where the chat box's list stands with mods' completions
 /// (`ChatScreen::take_chat_query`, `ChatScreen::add_chat_suggestions`).
@@ -1812,6 +1814,7 @@ impl ChatScreen {
             abilities,
             layout: SuggestLayout::CHAT,
             last_click: None,
+            input_drag: false,
         };
         s.update_command_info(m, c);
         s
@@ -1852,6 +1855,7 @@ impl ChatScreen {
             abilities: ChatAbilities::new(ChatVisibility::Full),
             layout: SuggestLayout::COMMAND_BLOCK,
             last_click: None,
+            input_drag: false,
         };
         s.update_command_info(m, c);
         s
@@ -2425,6 +2429,7 @@ impl ChatScreen {
 
     /// `ChatScreen.mouseClicked`: the caller supplies the event's double-click flag.
     pub fn click_event(&mut self, m: &Measure, c: &Commands, x: f64, y: f64, double: bool) -> bool {
+        self.input_drag = false;
         if let Some(mut l) = self.suggestions.take() {
             let (xi, yi) = (x as i32, y as i32);
             if l.contains(xi, yi) {
@@ -2440,9 +2445,20 @@ impl ChatScreen {
         }
         if self.input.contains(x, y) {
             self.input.click(m, x, false, double);
+            self.input_drag = true;
             return true;
         }
         false
+    }
+    /// `ChatScreen.mouseDragged`: the input's selection follows the pointer (`EditBox.onDrag`).
+    pub fn drag(&mut self, m: &Measure, x: f64) {
+        if self.input_drag {
+            self.input.drag_to(m, x);
+        }
+    }
+    /// The left button was released: a drag no longer changes the selection.
+    pub fn release(&mut self) {
+        self.input_drag = false;
     }
     /// The mouse wheel over the suggestion list (`SuggestionsList.mouseScrolled`).
     pub fn scroll(&mut self, mouse: (i32, i32), amount: f64) -> bool {

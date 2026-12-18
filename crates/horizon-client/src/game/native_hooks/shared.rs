@@ -525,6 +525,7 @@ impl Game<'_> {
     ) -> bool {
         if !self.screen_hooks_heard() {
             open(self);
+            self.end_chat_drag();
             self.screen_state.build.reopened();
             self.build_screen();
             return true;
@@ -559,12 +560,20 @@ impl Game<'_> {
             ScreenDecision::Open => {}
         }
         open(self);
+        self.end_chat_drag();
         self.screen_state.build.reopened();
         self.build_screen();
         // Told here, so the frame's `observe_screen` sees no change to announce.
         self.screen_state.observed = self.observed_now();
         self.run_screen_init_post_id(id);
         true
+    }
+
+    /// A drag that started in the chat input ends when an overlay takes the input.
+    fn end_chat_drag(&mut self) {
+        if let Some(screen) = self.ui.chat_screen.as_mut() {
+            screen.release();
+        }
     }
 
     /// What `observe_screen` compares with the last frame's.

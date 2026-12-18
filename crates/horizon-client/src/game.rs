@@ -10330,6 +10330,9 @@ impl Game<'_> {
                         if self.screen == Screen::WorldOptions {
                             self.world_options_drag();
                         }
+                        if self.screen == Screen::Chat {
+                            self.chat_drag();
+                        }
                         if self.screen == Screen::Creative {
                             let mut batch = HudBatch::scratch(b.gui.size);
                             batch.reset_with_gui_size(b.gui);
@@ -10751,6 +10754,9 @@ impl Game<'_> {
                             self.recipe_book_release();
                         }
                         Screen::Chat if pressed && button == MouseButton::Left => self.chat_click(),
+                        Screen::Chat if !pressed && button == MouseButton::Left => {
+                            self.chat_release()
+                        }
                         Screen::Creative if pressed => {
                             self.click_creative(button == MouseButton::Right);
                         }
