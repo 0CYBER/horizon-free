@@ -588,3 +588,12 @@ horizon_client::game::cosmetics::emote_wheel::Game<'_>::open_emote_wheel  kind=m
 # Renamed to extract_remote_arm_poses / extract_remote_arm_poses_body (#22725).
 horizon_client::game::remote::Game<'_>::tick_remote_arm_poses  kind=method  #22725
 horizon_client::game::remote::tick_entities::Game<'_>::tick_remote_arm_poses_body  kind=method  #22725
+
+# Automatic kicks and bans replaced by check modes and temporary restrictions (#25176).
+horizon_anticheat::Strikes  kind=struct  #25176
+horizon_client::game::dedicated::Game<'_>::anticheat_ban  kind=method  #25176
+horizon_client_lib::lan::anticheat::KickCooldown  kind=struct  #25176
+horizon_client_lib::lan::anticheat::StrikeStore  kind=struct  #25176
+horizon_client_lib::lan::hub::HostEvent::Ban::name  kind=field  #25176
+horizon_client_lib::lan::hub::HostEvent::Ban::reason  kind=field  #25176
+horizon_client_lib::lan::hub::HostEvent::Ban::uuid  kind=field  #25176

@@ -52,16 +52,15 @@ impl Hub {
         // What the tick sent the players that changes their movement went out before this ping.
         let ticks = self.ticks;
         self.guests.update_all(|g| {
-            let changes = std::mem::take(
-                g.changes
-                    .get_mut()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
+            let changes = g
+                .changes
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             // The ping below goes to the players in the world.
             let placed = g.placed;
             let dead = g.dead;
             if let Some(record) = g.record.as_deref_mut() {
-                for (change, worn) in changes {
+                for (change, worn) in changes.drain(..) {
                     record.changed(ticks, change);
                     if let Some(worn) = worn {
                         record.wore(worn);

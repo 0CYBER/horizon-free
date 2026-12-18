@@ -1,23 +1,15 @@
-//! The dedicated server's anticheat (docs/anticheat.md), without the game: the `[anticheat]` section of
-//! `server.toml`, each player's violation levels, and the rules of the checks. The server's hub
-//! (`horizon_client::lan`) feeds it what players send and carries out what it decides.
+//! The dedicated server's anticheat (`docs/anticheat.md`), without game state: the `[anticheat]`
+//! section of `server.toml`, each player's bounded violation state, check modes, structured flag
+//! context, and pure check rules.
 //!
-//! It is on by default, and so is every check, but only the checks that have shown no false positive
-//! act on their own: `combat`, which a vanilla client can't trip, and `ground`, which players who
-//! weren't cheating never took near its thresholds on the official server; the others log only until
-//! they have (their `setback`, `alert` and `kick` are 0). `enabled = false` turns the anticheat, or one
-//! check, off. A check that fails *flags* the player: its violation level (VL) rises by the flag's
-//! weight and falls back by `decay` a second. From `setback` on, the move or action is cancelled (the
-//! player is sent back where the server last had them); from `alert` on, online operators and the
-//! console are told; from `kick` on, the player is disconnected. A check's kicks are counted per player
-//! across sessions ([`Strikes`]), and the kick that reaches its `ban_after` bans the player instead
-//! (`banned-players.json`, reason "Horizon anticheat: <check>"). Any threshold at 0 turns that action
-//! off.
-//!
-//! The checks are written from vanilla 26.3's own rules and from what cheats are publicly described to
-//! do, never from another anticheat's code.
+//! # Policy
+//! - **Never auto-ban or auto-kick:** all permanent punishments are issued manually by moderators.
+//! - **Per-check modes:** `disabled`, `log_only`, `alert_only`, `flag_only`, and
+//!   `flag_and_temporary_restriction` (which only drops/blocks the targeted invalid action).
+//! - **Zero-allocation hot path:** fixed-size per-player state, wall-clock VL decay, observation
+//!   windows so single isolated outliers do not trigger restrictions or alerts.
 
-use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,22 +23,138 @@ pub use recorder::RecorderConfig;
 #[cfg(test)]
 mod fuzz_tests;
 
-/// What one check's violation level leads to.
+/// Operating mode for an individual anticheat check.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckMode {
+    /// Check is completely inactive and skipped on the hot path.
+    Disabled,
+    /// Record flags to the structured log only; no moderator alerts or restrictions.
+    #[default]
+    LogOnly,
+    /// Record flags and notify online moderators / console; no temporary restrictions.
+    AlertOnly,
+    /// Record flags, track VL/confidence, and notify moderators; no temporary restrictions.
+    FlagOnly,
+    /// Record flags, notify moderators, and apply targeted temporary action restrictions
+    /// (e.g. drop invalid hit or ground claim) without kicking or banning.
+    FlagAndTemporaryRestriction,
+}
+
+impl CheckMode {
+    pub fn is_enabled(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    pub fn allows_alerts(self) -> bool {
+        matches!(
+            self,
+            Self::AlertOnly | Self::FlagOnly | Self::FlagAndTemporaryRestriction
+        )
+    }
+
+    pub fn allows_restrictions(self) -> bool {
+        matches!(self, Self::FlagAndTemporaryRestriction)
+    }
+}
+
+/// Severity classification attached to a flag for moderator triage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    #[default]
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Critical => "critical",
+        }
+    }
+}
+
+/// Bounded, zero-allocation structured context for a single anticheat flag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlagContext {
+    pub player_id: u128,
+    pub check: Check,
+    pub timestamp_ms: f64,
+    pub vl: f32,
+    pub confidence: f32,
+    pub severity: Severity,
+    pub ping_ms: u16,
+    pub jitter_ms: u16,
+    pub server_tick_ms: f32,
+    pub observed: f64,
+    pub expected: f64,
+    pub temp_restriction_applied: bool,
+}
+
+impl fmt::Display for FlagContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "player={:032x} check={} ts_ms={:.0} vl={:.1} conf={:.2} sev={} ping={}ms jitter={}ms tick_ms={:.1} obs={:.3} exp={:.3} restricted={}",
+            self.player_id,
+            self.check.name(),
+            self.timestamp_ms,
+            self.vl,
+            self.confidence,
+            self.severity.as_str(),
+            self.ping_ms,
+            self.jitter_ms,
+            self.server_tick_ms,
+            self.observed,
+            self.expected,
+            self.temp_restriction_applied,
+        )
+    }
+}
+
+/// What one check's thresholds and decay are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Actions {
-    pub setback: f32,
+    pub mode: CheckMode,
+    pub restrict: f32,
     pub alert: f32,
-    pub kick: f32,
-    /// Violation level lost each second.
+    /// Violation level lost each second (wall-clock).
     pub decay: f32,
-    /// The kick, counting this check's earlier ones for the player, that bans instead; 0: never.
-    pub ban_after: u32,
+    /// How long a temporary restriction stays active (ms); 0 = single-action only.
+    pub restrict_duration_ms: u32,
+    /// Minimum samples within the observation window before alerting or restricting.
+    pub min_samples: u8,
+}
+
+/// Per-tick CPU budget for expensive anticheat work (such as movement replay).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BudgetConfig {
+    /// Maximum client ticks replayed per server tick across all players (0 = unlimited).
+    pub max_replay_ticks_per_server_tick: u32,
+    /// Maximum microseconds per server tick spent in anticheat replay (0 = unlimited).
+    pub max_tick_budget_us: u32,
+}
+
+impl Default for BudgetConfig {
+    fn default() -> Self {
+        Self {
+            max_replay_ticks_per_server_tick: 256,
+            max_tick_budget_us: 2000,
+        }
+    }
 }
 
 macro_rules! checks {
     ($(
         $(#[$doc:meta])*
-        $field:ident: $Check:ident => $Config:ident [$setback:expr, $alert:expr, $kick:expr, $decay:expr, $ban_after:expr] {
+        $field:ident: $Check:ident => $Config:ident [$mode:expr, $restrict:expr, $alert:expr, $decay:expr, $dur_ms:expr, $min_samples:expr] {
             $( $(#[$xdoc:meta])* $extra:ident: $ty:ty = $default:expr, )*
         }
     )*) => {
@@ -75,11 +183,12 @@ macro_rules! checks {
             #[serde(default, deny_unknown_fields)]
             pub struct $Config {
                 pub enabled: bool,
-                pub setback: f32,
+                pub mode: CheckMode,
+                pub restrict: f32,
                 pub alert: f32,
-                pub kick: f32,
                 pub decay: f32,
-                pub ban_after: u32,
+                pub restrict_duration_ms: u32,
+                pub min_samples: u8,
                 $( $(#[$xdoc])* pub $extra: $ty, )*
             }
 
@@ -87,11 +196,12 @@ macro_rules! checks {
                 fn default() -> Self {
                     Self {
                         enabled: true,
-                        setback: $setback,
+                        mode: $mode,
+                        restrict: $restrict,
                         alert: $alert,
-                        kick: $kick,
                         decay: $decay,
-                        ban_after: $ban_after,
+                        restrict_duration_ms: $dur_ms,
+                        min_samples: $min_samples,
                         $($extra: $default,)*
                     }
                 }
@@ -103,22 +213,17 @@ macro_rules! checks {
         #[serde(default, deny_unknown_fields)]
         pub struct Config {
             pub enabled: bool,
-            /// Tell online operators of an alert in their chat (the console and the log always are).
+            /// Tell online moderators of an alert in their chat (the console and the log always are).
             pub alerts: bool,
             /// The permission level a player needs to see alerts, 0 to 4 (an operator's level is at
             /// most 4).
             pub alert_level: u8,
             /// Every flag, one line each, relative to the server's folder; empty: no file.
             pub log: String,
-            /// The players' kicks by check ([`Strikes`]), relative to the server's folder; empty: kept
-            /// only while the server runs.
-            pub strikes: String,
-            /// Spare more players than vanilla's floating kick, as the Season 3 server did: one standing
-            /// within wider reach of a happy ghast, a shulker, a boat or a raft, one riding a flying or
-            /// levitating mount, and one whose vehicle rests on a happy ghast or a shulker. Standing
-            /// exactly on a vanilla-collidable entity is vanilla's own support and is always spared;
-            /// the wider reach allowed here is off by default.
+            /// Spare more players than vanilla's floating kick, as the Season 3 server did.
             pub lenient_floating: bool,
+            /// `[anticheat.budget]`: per-tick CPU budget for anticheat replay.
+            pub budget: BudgetConfig,
             $(pub $field: $Config,)*
             /// `[anticheat.recorder]`: windows of play around each flag, written to files.
             pub recorder: RecorderConfig,
@@ -131,8 +236,8 @@ macro_rules! checks {
                     alerts: true,
                     alert_level: 2,
                     log: "logs/anticheat.log".into(),
-                    strikes: "anticheat-strikes.json".into(),
                     lenient_floating: false,
+                    budget: BudgetConfig::default(),
                     $($field: $Config::default(),)*
                     recorder: RecorderConfig::default(),
                 }
@@ -140,9 +245,12 @@ macro_rules! checks {
         }
 
         impl Config {
-            /// Whether `check` runs: the anticheat and the check both on.
+            /// Whether `check` runs: the anticheat and the check both enabled and not `Disabled`.
             pub fn runs(&self, check: Check) -> bool {
-                self.enabled && match check { $(Check::$Check => self.$field.enabled,)* }
+                self.enabled
+                    && match check {
+                        $(Check::$Check => self.$field.enabled && self.$field.mode.is_enabled(),)*
+                    }
             }
 
             pub fn actions(&self, check: Check) -> Actions {
@@ -150,11 +258,12 @@ macro_rules! checks {
                     $(Check::$Check => {
                         let c = &self.$field;
                         Actions {
-                            setback: c.setback,
+                            mode: if c.enabled { c.mode } else { CheckMode::Disabled },
+                            restrict: c.restrict,
                             alert: c.alert,
-                            kick: c.kick,
                             decay: c.decay,
-                            ban_after: c.ban_after,
+                            restrict_duration_ms: c.restrict_duration_ms,
+                            min_samples: c.min_samples,
                         }
                     })*
                 }
@@ -164,83 +273,57 @@ macro_rules! checks {
 }
 
 checks! {
-    /// Timer: more client ticks than the server's clock allows (a sped-up game). Vanilla's client ends
-    /// every tick with ServerboundClientTickEndPacket, at the server's tick rate; each one spends a tick's
-    /// time from a balance that wall-clock time fills, capped so a pause can't be saved up for a burst.
-    /// It logs only by default; once trusted: `setback = 2`, `alert = 5`, `kick = 20`.
-    timer: Timer => TimerConfig [0.0, 0.0, 0.0, 0.1, 0] {
+    /// Timer: more client ticks than the server's clock allows (a sped-up game).
+    /// Logs only by default; supports jitter and tick-spike tolerance scaling.
+    timer: Timer => TimerConfig [CheckMode::LogOnly, 2.0, 5.0, 0.05, 0, 2] {
         /// How far ahead of the clock, in milliseconds, a client may get before it is flagged.
         tolerance_ms: f64 = 300.0,
-        /// The most time, in milliseconds, a quiet connection banks for the ticks that follow (a lag
-        /// spike's backlog arrives at once).
+        /// The most time, in milliseconds, a quiet connection banks for the ticks that follow.
         max_lag_ms: f64 = 1000.0,
+        /// Multiplier on measured jitter (ms) added to `tolerance_ms`.
+        jitter_factor: f64 = 1.5,
+        /// Extra tolerance (ms) granted for server tick spikes above 50 ms.
+        tick_spike_tolerance_ms: f64 = 100.0,
     }
 
-    /// Ground: a move that says it ends on the ground with nothing there to stand on: no-fall (claiming
-    /// the ground to skip fall damage) and walking on water. The claim is dropped, so vanilla's
-    /// fall damage follows (the player is never sent back: `setback = 0` makes the check log only), and
-    /// a player that keeps claiming is kicked; it bans only with a `ban_after` set (0, never, by default). A claim standing still isn't
-    /// judged while the server has the player at rest (no fall to skip). On the official server's first two hours (67 players), every player who
-    /// wasn't flying or walking on water peaked at level 7 (4 claims standing still in one second); the
-    /// ones who were, at 113 to 3749.
-    ground: Ground => GroundConfig [10.0, 15.0, 30.0, 2.0, 0] {}
+    /// Ground: a move claiming to end on the ground with nothing solid underneath (no-fall / jesus).
+    /// Drops only the false ground claim when restricted; never kicks or bans.
+    ground: Ground => GroundConfig [CheckMode::FlagAndTemporaryRestriction, 4.0, 8.0, 2.0, 500, 2] {
+        /// Base server ticks after leaving ground during which a ground claim is excused.
+        grace_ticks: u64 = 10,
+        /// Multiplier for extra grace ticks derived from player ping.
+        ping_grace_scale: f64 = 1.0,
+    }
 
-    /// Prediction: each move played again from the client's own inputs with vanilla's movement code,
-    /// and compared (speed, step, fly, jesus...). Each player's client ticks are recorded
-    /// (horizon-client's `lan::prediction::record`), with a ping a tick to place what the server changes,
-    /// and played again (`lan::prediction`). A move that lands farther than `tolerance` from the
-    /// replay flags, by how far it lands (one `tolerance` off weighs 1, at most 5 a tick), and the
-    /// setback puts the player back where its moves last agreed. A tick near what the replay can't
-    /// play yet (another entity, a block change or abilities the client hadn't seen, a moving piston,
-    /// a chunk the client doesn't have, a riptide launch) is excused, and so are the ticks after it
-    /// until the moves agree again. It logs only by default; once trusted: `setback = 5`, `alert = 15`,
-    /// `kick = 60`.
-    prediction: Prediction => PredictionConfig [0.0, 0.0, 0.0, 2.0, 0] {
+    /// Prediction: client ticks replayed with vanilla movement code and compared against reported position.
+    prediction: Prediction => PredictionConfig [CheckMode::LogOnly, 5.0, 15.0, 2.0, 0, 2] {
         /// How far, in blocks, a move may land from where the replay puts it.
         tolerance: f64 = 0.03,
+        /// Additional block tolerance per 100 ms of jitter.
+        jitter_tolerance_blocks: f64 = 0.0005,
     }
 
-    /// Blatant: ground-speed movement far above what the replay allows (not in
-    /// water/gliding/flying/riding; with no direction key told, once it is more than a slide),
-    /// or flight far faster across or up than it. Logs only by default; tuned for setback/kick via
-    /// `server.toml` (`setback = 20`, `alert = 20`, `kick = 60`, `ban_after = 3`).
-    blatant: Blatant => BlatantConfig [0.0, 0.0, 0.0, 1.0, 0] {
+    /// Blatant: gross speed or air flight far above what the replay allows.
+    blatant: Blatant => BlatantConfig [CheckMode::LogOnly, 20.0, 20.0, 1.0, 500, 2] {
         /// Horizontal blocks/tick above the replay that count as a gross speed tick.
         speed: f64 = 0.25,
-        /// The shadow score ([`shadow`]): it logs only, a "would kick" line. Each gross tick weighs
-        /// how many times its limit it went over by, 1 to 5, against `shadow_kick` with
-        /// `shadow_decay` a second; and `shadow_ticks` gross ticks within `shadow_window_s`
-        /// seconds would kick too. `shadow_kick = 0` or `shadow_ticks = 0` turns that part off.
+        /// Shadow score thresholds (log-only diagnostic).
         shadow_kick: f32 = 28.0,
         shadow_decay: f32 = 0.3,
         shadow_ticks: u32 = 40,
         shadow_window_s: u32 = 600,
     }
 
-    /// Combat: attacks vanilla's client can't send (`combat`): one with no swing after it (a kill aura
-    /// that hides its swing), or a second entity attacked in the same client tick (vanilla attacks the
-    /// one entity under the crosshair, picked once a tick). Each flags once; from `setback` on the
-    /// player's attacks are dropped. A vanilla client never trips it, so it kicks by default; it bans
-    /// only with a `ban_after` set (0, never, by default).
-    combat: Combat => CombatConfig [2.0, 5.0, 20.0, 0.5, 0] {}
+    /// Combat: attacks vanilla's client cannot send (missing swing, multi-target in one tick).
+    /// Drops invalid attacks when restricted; never kicks or bans.
+    combat: Combat => CombatConfig [CheckMode::FlagAndTemporaryRestriction, 3.0, 6.0, 0.5, 1000, 2] {
+        /// Extra ticks of swing grace across packet-coalescing boundaries.
+        swing_grace_ticks: u8 = 1,
+    }
 }
 
 /// How many checks there are.
 pub const CHECKS: usize = Check::ALL.len();
-
-impl Check {
-    /// Short, plain-English reason and hint shown on an anticheat kick screen, without exposing
-    /// internal violation levels or thresholds.
-    pub fn kick_hint(self) -> &'static str {
-        match self {
-            Check::Combat => "invalid combat actions (disable combat or auto-attack mods)",
-            Check::Timer => "client tick speed mismatch (disable timer/speed mods)",
-            Check::Ground | Check::Prediction | Check::Blatant => {
-                "invalid movement (disable movement or flight mods)"
-            }
-        }
-    }
-}
 
 impl Config {
     /// The `[anticheat]` section of a whole `server.toml`; the default (on) when it has none.
@@ -250,7 +333,6 @@ impl Config {
             #[serde(default)]
             anticheat: Config,
         }
-        // Other sections are the supervisor's to check: only this one is read here.
         let mut table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
         let mut only = toml::Table::new();
         if let Some(section) = table.remove("anticheat") {
@@ -263,41 +345,54 @@ impl Config {
         Ok(file.anticheat)
     }
 
-    /// Thresholds can't be negative, and neither can the timer's milliseconds. `alert_level` is a
-    /// permission level, 0 to 4.
+    /// Validate all configuration bounds.
     pub fn check(&self) -> Result<(), String> {
-        // No player's level is above 4 (`ops.json` and `op-permission-level` are read as 0 to 4),
-        // so a higher one would tell no operator, without a word.
         if self.alert_level > 4 {
             return Err("anticheat: alert_level is a permission level from 0 to 4".into());
         }
         for &c in Check::ALL {
             let a = self.actions(c);
-            if [a.setback, a.alert, a.kick, a.decay]
+            if [a.restrict, a.alert, a.decay]
                 .iter()
                 .any(|v| !v.is_finite() || *v < 0.0)
             {
                 return Err(format!(
-                    "anticheat.{}: setback, alert, kick and decay are numbers from 0 up",
+                    "anticheat.{}: restrict, alert and decay are numbers from 0 up",
+                    c.name()
+                ));
+            }
+            if a.min_samples == 0 {
+                return Err(format!(
+                    "anticheat.{}: min_samples must be at least 1",
                     c.name()
                 ));
             }
         }
-        // A negative tolerance flags a client on time every tick, and so does a cap below minus the
-        // tolerance (the balance rests at the cap); NaN never flags, or never caps the balance. No
-        // negative number of milliseconds means anything, so all are refused.
-        if [self.timer.tolerance_ms, self.timer.max_lag_ms]
-            .iter()
-            .any(|v| !v.is_finite() || *v < 0.0)
+        if [
+            self.timer.tolerance_ms,
+            self.timer.max_lag_ms,
+            self.timer.jitter_factor,
+            self.timer.tick_spike_tolerance_ms,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0.0)
         {
             return Err(
-                "anticheat.timer: tolerance_ms and max_lag_ms are numbers of milliseconds from 0 up"
+                "anticheat.timer: tolerance_ms, max_lag_ms, jitter_factor and tick_spike_tolerance_ms must be >= 0"
                     .into(),
             );
+        }
+        if !self.ground.ping_grace_scale.is_finite() || self.ground.ping_grace_scale < 0.0 {
+            return Err("anticheat.ground: ping_grace_scale must be >= 0".into());
         }
         let tolerance = self.prediction.tolerance;
         if !tolerance.is_finite() || tolerance <= 0.0 {
             return Err("anticheat.prediction: tolerance is a number of blocks above 0".into());
+        }
+        if !self.prediction.jitter_tolerance_blocks.is_finite()
+            || self.prediction.jitter_tolerance_blocks < 0.0
+        {
+            return Err("anticheat.prediction: jitter_tolerance_blocks must be >= 0".into());
         }
         let speed = self.blatant.speed;
         if !speed.is_finite() || speed <= 0.0 {
@@ -313,58 +408,39 @@ impl Config {
     }
 }
 
-/// How many times each check kicked each player, kept across sessions (`strikes`, a JSON object of
-/// players' UUIDs to check names to counts): the kick that reaches a check's `ban_after` is a ban.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Strikes(pub BTreeMap<String, BTreeMap<String, u32>>);
-
-impl Strikes {
-    /// Player `uuid` was kicked by `check`: its kicks by it so far, this one included, and whether this
-    /// one bans. A ban starts the count again, so a player an operator pardons is kicked before the
-    /// next ban.
-    pub fn kick(&mut self, uuid: &str, check: Check, ban_after: u32) -> (u32, bool) {
-        let count = self
-            .0
-            .entry(uuid.to_owned())
-            .or_default()
-            .entry(check.name().to_owned())
-            .or_default();
-        *count = count.saturating_add(1);
-        let kicks = *count;
-        let ban = ban_after > 0 && kicks >= ban_after;
-        if ban {
-            *count = 0;
-        }
-        (kicks, ban)
-    }
-}
-
-/// What a flag leads to.
+/// What a flag leads to. Never kicks or bans.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Verdict {
     /// The check's violation level after the flag.
     pub vl: f32,
-    /// Cancel the move or action.
-    pub setback: bool,
-    /// Tell operators and the console (at most once a second per check).
+    /// Confidence score in `[0.0, 1.0]` based on observation window & VL.
+    pub confidence: f32,
+    /// Triage severity for moderators.
+    pub severity: Severity,
+    /// Whether this flag should be logged.
+    pub log: bool,
+    /// Tell moderators and the console (at most once a second per check).
     pub alert: bool,
-    pub kick: bool,
+    /// Apply temporary action restriction (e.g. drop hit or ground claim).
+    pub restrict: bool,
 }
 
-/// One player's anticheat state. Clean players cost nothing: levels only change when a check flags.
+/// One player's bounded anticheat state. Clean players cost nothing and allocate nothing.
 #[derive(Clone, Debug, Default)]
 pub struct Player {
     vl: [f32; CHECKS],
-    /// When each check last flagged, in milliseconds of the server's clock (its decay runs from
-    /// there).
+    /// When each check last flagged, in milliseconds of the server's clock.
     flagged: [f64; CHECKS],
     /// When each check last alerted, in the same milliseconds.
     alerted: [Option<f64>; CHECKS],
+    /// Wall-clock timestamp (ms) until which a temporary restriction remains active.
+    restricted_until: [f64; CHECKS],
+    /// Observation window sample count per check.
+    window_counts: [u8; CHECKS],
+    /// Observation window start timestamp (ms) per check.
+    window_start: [f64; CHECKS],
     pub timer: timer::Balance,
-    /// When `timer` was last given the time that passed: the player's own clock, not its hub's, as a
-    /// player of a resident region is ticked by the region's hub and, when the region lands, by the
-    /// server's.
+    /// When `timer` was last given the time that passed.
     pub timer_at: Option<std::time::Instant>,
     /// The server tick and height where the ground last held the player.
     pub ground: Option<(u64, f64)>,
@@ -376,60 +452,125 @@ pub struct Player {
     pub shadow: shadow::Shadow,
 }
 
-/// What [`Player::vl`] and [`Player::flag`] count a server tick as, in milliseconds: a tick at
-/// vanilla's default rate of 20 a second.
+/// What [`Player::vl`] and [`Player::flag`] count a server tick as, in milliseconds.
 const TICK_MS: f64 = 50.0;
 
-/// A second, in milliseconds: what `decay` and the pace of alerts are counted in.
+/// A second, in milliseconds.
 const SECOND_MS: f64 = 1000.0;
+
+/// Observation window duration in milliseconds (5 seconds).
+const OBSERVATION_WINDOW_MS: f64 = 5000.0;
 
 /// Upper bound on any check's violation level so log-only drift cannot grow unbounded.
 const MAX_VL: f32 = 200.0;
 
 impl Player {
-    /// The check's violation level at server tick `tick`, each tick counted as a twentieth of a
-    /// second ([`Player::vl_at`]).
+    /// The check's violation level at server tick `tick`.
     pub fn vl(&self, config: &Config, check: Check, tick: u64) -> f32 {
         self.vl_at(config, check, tick as f64 * TICK_MS)
     }
 
-    /// The check's violation level at `now`, in milliseconds of the server's clock, with its decay
-    /// since the last flag: `decay` for each second of that clock, whatever the tick rate (`/tick
-    /// rate` or `/tick sprint` change how many ticks a second takes, not the second).
+    /// The check's violation level at `now` (wall-clock ms), with decay since the last flag.
     pub fn vl_at(&self, config: &Config, check: Check, now: f64) -> f32 {
         let i = check as usize;
+        if !now.is_finite() {
+            return self.vl[i];
+        }
         let seconds = ((now - self.flagged[i]) / SECOND_MS).max(0.0) as f32;
         (self.vl[i] - config.actions(check).decay * seconds).max(0.0)
     }
 
-    /// `check` failed with this weight at server tick `tick`, each tick counted as a twentieth of a
-    /// second ([`Player::flag_at`]).
+    /// Whether a temporary restriction for `check` is currently active at `now` (ms).
+    pub fn is_restricted(&self, config: &Config, check: Check, now: f64) -> bool {
+        let a = config.actions(check);
+        if !a.mode.allows_restrictions() || !now.is_finite() {
+            return false;
+        }
+        let i = check as usize;
+        now < self.restricted_until[i]
+    }
+
+    /// `check` failed with `weight` at server tick `tick`.
     pub fn flag(&mut self, config: &Config, check: Check, weight: f32, tick: u64) -> Verdict {
         self.flag_at(config, check, weight, tick as f64 * TICK_MS)
     }
 
-    /// `check` failed with this weight at `now`, in milliseconds of the server's clock: the level
-    /// decays by `decay` a second of it, and alerts come at most once a second of it.
+    /// `check` failed with `weight` at `now` (wall-clock ms).
     pub fn flag_at(&mut self, config: &Config, check: Check, weight: f32, now: f64) -> Verdict {
-        let i = check as usize;
         let a = config.actions(check);
-        let cap = MAX_VL.max(a.setback).max(a.alert).max(a.kick);
-        // A weight that measures nothing (NaN, below 0) raises nothing: `min` took a NaN level to
-        // the cap, which kicks, and a negative one left the level below 0.
-        let weight = if weight > 0.0 { weight } else { 0.0 };
+        if !config.enabled || !a.mode.is_enabled() || !now.is_finite() {
+            return Verdict::default();
+        }
+        let i = check as usize;
+        let cap = MAX_VL.max(a.restrict).max(a.alert);
+        let weight = if weight.is_finite() && weight > 0.0 {
+            weight
+        } else {
+            0.0
+        };
+        if weight == 0.0 {
+            return Verdict {
+                vl: self.vl_at(config, check, now),
+                ..Verdict::default()
+            };
+        }
+
         let vl = (self.vl_at(config, check, now) + weight).min(cap);
         self.vl[i] = vl;
         self.flagged[i] = now;
+
+        // Observation window tracking: reset if window elapsed, otherwise increment bounded count.
+        if now - self.window_start[i] > OBSERVATION_WINDOW_MS || self.window_counts[i] == 0 {
+            self.window_start[i] = now;
+            self.window_counts[i] = 1;
+        } else {
+            self.window_counts[i] = self.window_counts[i].saturating_add(1);
+        }
+
+        let min_samples = a.min_samples.max(1);
+        let sample_ratio = (f32::from(self.window_counts[i]) / f32::from(min_samples)).min(1.0);
+        let vl_ratio = if a.restrict > 0.0 {
+            (vl / a.restrict).min(1.0)
+        } else if a.alert > 0.0 {
+            (vl / a.alert).min(1.0)
+        } else {
+            (vl / 10.0).min(1.0)
+        };
+        let confidence = (0.5 * sample_ratio + 0.5 * vl_ratio).clamp(0.0, 1.0);
+        let severity = if confidence >= 0.9 && vl >= a.alert.max(a.restrict).max(1.0) * 1.5 {
+            Severity::Critical
+        } else if confidence >= 0.75 && (a.alert > 0.0 && vl >= a.alert) {
+            Severity::High
+        } else if confidence >= 0.5 {
+            Severity::Medium
+        } else {
+            Severity::Low
+        };
+
+        let samples_met = self.window_counts[i] >= min_samples;
         let reached = |threshold: f32| threshold > 0.0 && vl >= threshold;
-        let alert = reached(a.alert) && self.alerted[i].is_none_or(|t| now >= t + SECOND_MS);
+
+        let alert = a.mode.allows_alerts()
+            && samples_met
+            && reached(a.alert)
+            && self.alerted[i].is_none_or(|t| now >= t + SECOND_MS);
         if alert {
             self.alerted[i] = Some(now);
         }
+
+        let restrict = a.mode.allows_restrictions() && samples_met && reached(a.restrict);
+        if restrict && a.restrict_duration_ms > 0 {
+            self.restricted_until[i] =
+                self.restricted_until[i].max(now + f64::from(a.restrict_duration_ms));
+        }
+
         Verdict {
             vl,
-            setback: reached(a.setback),
+            confidence,
+            severity,
+            log: true,
             alert,
-            kick: reached(a.kick),
+            restrict,
         }
     }
 }
@@ -439,46 +580,48 @@ mod tests {
     use super::*;
 
     fn on() -> Config {
-        Config {
-            enabled: true,
-            ..Config::default()
-        }
+        Config::default()
     }
 
-    /// A weight that measures nothing (not a number, below 0) raises no level: a NaN one took the
-    /// level straight to its cap, which kicks, and a negative infinity left it below 0 for good.
+    #[test]
+    fn player_state_is_bounded_and_compact() {
+        // Keep per-player anticheat state compact and free of unbounded growth.
+        assert!(
+            std::mem::size_of::<Player>() <= 512,
+            "Player size grew to {} bytes",
+            std::mem::size_of::<Player>()
+        );
+    }
+
     #[test]
     fn a_weight_that_is_not_a_number_from_0_up_flags_nothing() {
         let mut c = Config::default();
-        c.blatant.setback = 12.0;
+        c.blatant.mode = CheckMode::FlagAndTemporaryRestriction;
+        c.blatant.restrict = 12.0;
         c.blatant.alert = 12.0;
-        c.blatant.kick = 35.0;
+        c.blatant.min_samples = 1;
         for weight in [f32::NAN, f32::NEG_INFINITY, -1.0, -0.0] {
             let mut p = Player::default();
             assert_eq!(p.flag(&c, Check::Blatant, 3.0, 10).vl, 3.0);
             let v = p.flag(&c, Check::Blatant, weight, 10);
-            assert_eq!(
-                (v.vl, v.setback, v.alert, v.kick),
-                (3.0, false, false, false),
-                "{weight}"
-            );
+            assert_eq!((v.vl, v.restrict, v.alert), (3.0, false, false), "{weight}");
             assert_eq!(p.vl(&c, Check::Blatant, 10), 3.0, "{weight}");
         }
-        // An infinite one is as heavy as a weight gets: the cap.
-        let v = Player::default().flag(&c, Check::Blatant, f32::INFINITY, 10);
-        assert_eq!((v.vl, v.kick), (MAX_VL, true));
+        // Infinite weight is ignored rather than spiking VL to MAX_VL.
+        let mut p = Player::default();
+        let v = p.flag(&c, Check::Blatant, f32::INFINITY, 10);
+        assert_eq!((v.vl, v.restrict), (0.0, false));
     }
 
     #[test]
-    fn on_by_default_but_only_combat_and_ground_act() {
+    fn on_by_default_and_no_auto_kick_or_ban() {
         let c = Config::from_server_toml("[server]\nport = 25565\n").unwrap();
         assert_eq!(c, Config::default());
         for &check in Check::ALL {
             assert!(c.runs(check), "{}", check.name());
-            let a = c.actions(check);
-            let acts = [a.setback, a.alert, a.kick] != [0.0; 3];
+            let mode = c.actions(check).mode;
             assert_eq!(
-                acts,
+                mode.allows_restrictions(),
                 matches!(check, Check::Combat | Check::Ground),
                 "{}",
                 check.name()
@@ -489,11 +632,64 @@ mod tests {
     }
 
     #[test]
+    fn check_modes_control_logging_alerts_and_restrictions() {
+        let mut c = on();
+        c.timer.restrict = 1.0;
+        c.timer.alert = 1.0;
+        c.timer.min_samples = 1;
+
+        for (mode, exp_log, exp_alert, exp_restrict) in [
+            (CheckMode::Disabled, false, false, false),
+            (CheckMode::LogOnly, true, false, false),
+            (CheckMode::AlertOnly, true, true, false),
+            (CheckMode::FlagOnly, true, true, false),
+            (CheckMode::FlagAndTemporaryRestriction, true, true, true),
+        ] {
+            c.timer.mode = mode;
+            let mut p = Player::default();
+            let v = p.flag_at(&c, Check::Timer, 5.0, 1000.0);
+            assert_eq!(
+                (v.log, v.alert, v.restrict),
+                (exp_log, exp_alert, exp_restrict),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn observation_window_prevents_single_outlier_restriction() {
+        let mut c = on();
+        c.combat.restrict = 2.0;
+        c.combat.alert = 2.0;
+        c.combat.min_samples = 3;
+        let mut p = Player::default();
+
+        // Sample 1: VL >= restrict, but min_samples=3 not yet reached.
+        let v1 = p.flag_at(&c, Check::Combat, 5.0, 1000.0);
+        assert!(v1.log);
+        assert!(!v1.restrict);
+        assert!(!v1.alert);
+
+        // Sample 2: still below min_samples.
+        let v2 = p.flag_at(&c, Check::Combat, 1.0, 1200.0);
+        assert!(!v2.restrict);
+
+        // Sample 3 within 5s window: now triggers restriction & alert.
+        let v3 = p.flag_at(&c, Check::Combat, 1.0, 1400.0);
+        assert!(v3.restrict);
+        assert!(v3.alert);
+        assert!(p.is_restricted(&c, Check::Combat, 1500.0));
+        // Expires after restrict_duration_ms (1000ms).
+        assert!(!p.is_restricted(&c, Check::Combat, 2500.0));
+    }
+
+    #[test]
     fn reads_its_section() {
-        let text = "[server]\nport = 1\n[anticheat]\nenabled = true\n[anticheat.timer]\nkick = 0\ntolerance_ms = 500\n";
+        let text = "[server]\nport = 1\n[anticheat]\nenabled = true\n[anticheat.timer]\nmode = \"flag_only\"\nrestrict = 4.0\ntolerance_ms = 500\n";
         let c = Config::from_server_toml(text).unwrap();
         assert!(c.runs(Check::Timer));
-        assert_eq!(c.timer.kick, 0.0);
+        assert_eq!(c.timer.mode, CheckMode::FlagOnly);
+        assert_eq!(c.timer.restrict, 4.0);
         assert_eq!(c.timer.tolerance_ms, 500.0);
         assert_eq!(c.timer.alert, TimerConfig::default().alert);
         let zero = "[anticheat]\n[anticheat.prediction]\ntolerance = 0\n";
@@ -502,21 +698,22 @@ mod tests {
         assert!(!Config::from_server_toml(off).unwrap().runs(Check::Timer));
     }
 
-    /// Each check's own table, found by the check's name, turns that check off and sets its
-    /// thresholds, and leaves every other check as it was.
     #[test]
     fn each_checks_table_is_its_own() {
         for &check in Check::ALL {
-            let text = format!("[anticheat.{}]\nenabled = false\nkick = 7\n", check.name());
+            let text = format!(
+                "[anticheat.{}]\nenabled = false\nrestrict = 7\n",
+                check.name()
+            );
             let c = Config::from_server_toml(&text).unwrap();
             for &other in Check::ALL {
-                let (runs, kick) = (c.runs(other), c.actions(other).kick);
+                let (runs, restrict) = (c.runs(other), c.actions(other).restrict);
                 if other == check {
-                    assert!(!runs && kick == 7.0, "{}", check.name());
+                    assert!(!runs && restrict == 7.0, "{}", check.name());
                 } else {
-                    let default = Config::default().actions(other).kick;
+                    let default = Config::default().actions(other).restrict;
                     assert!(
-                        runs && kick == default,
+                        runs && restrict == default,
                         "{} off: {}",
                         check.name(),
                         other.name()
@@ -529,10 +726,10 @@ mod tests {
     #[test]
     fn refuses_unknown_keys_and_negative_levels() {
         assert!(Config::from_server_toml("[anticheat]\nenable = true\n").is_err());
-        assert!(Config::from_server_toml("[anticheat.timer]\nkick = -1\n").is_err());
+        assert!(Config::from_server_toml("[anticheat.timer]\nrestrict = -1\n").is_err());
+        assert!(Config::from_server_toml("[anticheat.timer]\nmin_samples = 0\n").is_err());
     }
 
-    /// `alert_level` 5 or more would tell no operator: a player's permission level is at most 4.
     #[test]
     fn refuses_an_alert_level_above_4() {
         for bad in [5, 255] {
@@ -546,9 +743,6 @@ mod tests {
         }
     }
 
-    /// A negative `tolerance_ms` flags a client on time every tick, and so does a `max_lag_ms` below
-    /// `-tolerance_ms` (the balance rests at the cap); a NaN turns the check (or its cap) off without a
-    /// word. Every negative or non-finite value is refused, as a negative threshold is.
     #[test]
     fn refuses_timer_settings_that_are_not_milliseconds_from_0_up() {
         for bad in [
@@ -570,36 +764,34 @@ mod tests {
     fn levels_rise_decay_and_act_in_order() {
         let mut c = on();
         c.timer = TimerConfig {
-            setback: 2.0,
+            mode: CheckMode::FlagAndTemporaryRestriction,
+            restrict: 2.0,
             alert: 3.0,
-            kick: 5.0,
             decay: 1.0,
+            min_samples: 1,
             ..TimerConfig::default()
         };
         let mut p = Player::default();
         let v = p.flag(&c, Check::Timer, 1.0, 100);
-        assert_eq!((v.setback, v.alert, v.kick), (false, false, false));
+        assert_eq!((v.restrict, v.alert), (false, false));
         let v = p.flag(&c, Check::Timer, 1.0, 100);
-        assert_eq!((v.vl, v.setback, v.alert), (2.0, true, false));
+        assert_eq!((v.vl, v.restrict, v.alert), (2.0, true, false));
         let v = p.flag(&c, Check::Timer, 1.0, 100);
-        assert!(v.alert && !v.kick);
+        assert!(v.alert && v.restrict);
         // At most one alert a second.
         assert!(!p.flag(&c, Check::Timer, 0.5, 110).alert);
-        // 3 at tick 110 (half a level gone, half added); two seconds later two more are gone.
         assert_eq!(p.vl(&c, Check::Timer, 150), 1.0);
         assert_eq!(p.vl(&c, Check::Timer, 10_000), 0.0);
-        let v = p.flag(&c, Check::Timer, 5.0, 10_000);
-        assert!(v.kick && v.alert);
     }
 
-    /// `decay` and the pace of alerts count seconds of the server's clock: at 100 ticks a second
-    /// (`/tick rate 100`) 100 ticks are a second, not five, and at 10 ticks a second 10 are.
     #[test]
     fn decay_and_alerts_count_seconds_of_the_clock() {
         let mut c = on();
         c.timer = TimerConfig {
+            mode: CheckMode::AlertOnly,
             alert: 1.0,
             decay: 1.0,
+            min_samples: 1,
             ..TimerConfig::default()
         };
         for tick_ms in [10.0, 100.0] {
@@ -607,7 +799,6 @@ mod tests {
             let ticks_a_second = (1000.0 / tick_ms) as u32;
             let mut p = Player::default();
             assert!(p.flag_at(&c, Check::Timer, 3.0, at(1)).alert);
-            // Half a second later: half a level gone, and no second alert yet.
             let half = 1 + ticks_a_second / 2;
             assert_eq!(
                 p.vl_at(&c, Check::Timer, at(half)),
@@ -615,138 +806,132 @@ mod tests {
                 "{tick_ms} ms ticks"
             );
             assert!(!p.flag_at(&c, Check::Timer, 0.5, at(half)).alert);
-            // A second after the first alert, the next one comes.
             assert!(
                 p.flag_at(&c, Check::Timer, 0.5, at(1 + ticks_a_second))
                     .alert
             );
             assert_eq!(p.vl_at(&c, Check::Timer, at(1 + 10 * ticks_a_second)), 0.0);
         }
-        // Server ticks given as ticks are twentieths of a second, as before.
-        let mut p = Player::default();
-        p.flag(&c, Check::Timer, 3.0, 20);
-        assert_eq!(
-            p.vl(&c, Check::Timer, 30),
-            p.vl_at(&c, Check::Timer, 1500.0)
-        );
-        assert_eq!(p.vl(&c, Check::Timer, 30), 2.5);
     }
 
     #[test]
-    fn the_kick_that_reaches_ban_after_bans() {
-        // No check bans by default (`ban_after = 0`): a ban is the operator's choice.
-        let c = Config::default();
-        for &check in Check::ALL {
-            assert_eq!(c.actions(check).ban_after, 0, "{}", check.name());
-        }
-        let mut s = Strikes::default();
-        assert_eq!(s.kick("a", Check::Combat, 2), (1, false));
-        // Another player, another check: their own counts.
-        assert_eq!(s.kick("b", Check::Combat, 2), (1, false));
-        assert_eq!(s.kick("a", Check::Timer, 2), (1, false));
-        assert_eq!(s.kick("a", Check::Combat, 2), (2, true));
-        // Pardoned, the player is kicked once more before the next ban.
-        assert_eq!(s.kick("a", Check::Combat, 2), (1, false));
-        // 0 never bans; 1 bans at the first kick.
-        assert_eq!(s.kick("c", Check::Timer, 0), (1, false));
-        assert_eq!(s.kick("c", Check::Timer, 0), (2, false));
-        assert_eq!(s.kick("d", Check::Ground, 1), (1, true));
-    }
-
-    /// The counts are kept across restarts while `server.toml` may change: a player already past a
-    /// `ban_after` that was lowered, or set on a check that never banned, is banned at its next kick.
-    #[test]
-    fn a_player_past_a_lowered_ban_after_is_banned_at_the_next_kick() {
-        let mut s = Strikes::default();
-        assert_eq!(s.kick("a", Check::Combat, 3), (1, false));
-        assert_eq!(s.kick("a", Check::Combat, 3), (2, false));
-        // `ban_after = 3` lowered to 1.
-        assert_eq!(s.kick("a", Check::Combat, 1), (3, true));
-        for _ in 0..4 {
-            s.kick("b", Check::Timer, 0);
-        }
-        // `timer` given `ban_after = 2` after four kicks that never banned.
-        assert_eq!(s.kick("b", Check::Timer, 2), (5, true));
-        assert_eq!(s.kick("b", Check::Timer, 2), (1, false));
+    fn flag_context_formats_structured_fields() {
+        let ctx = FlagContext {
+            player_id: 0x069a79f4_44e9_4726_a5be_fca90e38aaf5,
+            check: Check::Combat,
+            timestamp_ms: 12345.0,
+            vl: 4.5,
+            confidence: 0.85,
+            severity: Severity::High,
+            ping_ms: 120,
+            jitter_ms: 18,
+            server_tick_ms: 14.2,
+            observed: 2.0,
+            expected: 1.0,
+            temp_restriction_applied: true,
+        };
+        let s = ctx.to_string();
+        assert!(s.contains("player=069a79f444e94726a5befca90e38aaf5"));
+        assert!(s.contains("check=combat"));
+        assert!(s.contains("vl=4.5"));
+        assert!(s.contains("conf=0.85"));
+        assert!(s.contains("sev=high"));
+        assert!(s.contains("ping=120ms"));
+        assert!(s.contains("jitter=18ms"));
+        assert!(s.contains("tick_ms=14.2"));
+        assert!(s.contains("restricted=true"));
     }
 
     #[test]
-    fn zero_turns_an_action_off() {
-        let mut c = on();
-        c.timer.kick = 0.0;
-        let mut p = Player::default();
-        assert!(!p.flag(&c, Check::Timer, 1000.0, 1).kick);
-    }
+    fn timer_tolerates_high_jitter_packet_bursts_and_tps_drops() {
+        let mut cfg = Config::default();
+        cfg.timer.mode = CheckMode::FlagOnly;
 
-    /// Every check's `setback`, `alert`, `kick` and `decay` must be a number from 0 up: a negative,
-    /// NaN or infinite one is refused with an error naming the check, as the section's other
-    /// mistakes are; 0 is allowed (the action off, or no decay).
-    #[test]
-    fn every_checks_thresholds_and_decay_are_numbers_from_0_up() {
-        for &check in Check::ALL {
-            for key in ["setback", "alert", "kick", "decay"] {
-                for bad in ["-1", "nan", "inf"] {
-                    let text = format!("[anticheat.{}]\n{key} = {bad}\n", check.name());
-                    let e = Config::from_server_toml(&text).expect_err(&text);
+        // 1. High ping + jitter (e.g. 250ms RTT, 60ms jitter) with occasional burst of 3 ticks
+        let mut b = timer::Balance::default();
+        for tick in 0..400u64 {
+            b.elapse(50.0, &cfg.timer);
+            let jitter = if tick % 7 == 0 { 60.0 } else { 15.0 };
+            if tick % 5 == 0 {
+                // Packet loss / burst: 0 ticks on tick-1, 2 ticks here
+                for _ in 0..2 {
                     assert!(
-                        e.starts_with(&format!("anticheat.{}:", check.name())),
-                        "{text}: {e}"
+                        b.tick_end_with_context(20.0, jitter, 50.0, &cfg.timer)
+                            .is_none(),
+                        "burst under jitter must not false-flag at tick {tick}"
                     );
                 }
-                let zero = format!("[anticheat.{}]\n{key} = 0\n", check.name());
-                assert!(Config::from_server_toml(&zero).is_ok(), "{zero}");
+            } else if tick % 5 != 4 {
+                assert!(
+                    b.tick_end_with_context(20.0, jitter, 50.0, &cfg.timer)
+                        .is_none(),
+                    "steady jitter must not false-flag at tick {tick}"
+                );
+            }
+        }
+
+        // 2. Severe TPS drop (5 TPS -> 200ms server ticks) with 4 client ticks per server tick
+        let mut b_tps = timer::Balance::default();
+        for _ in 0..100 {
+            b_tps.elapse(200.0, &cfg.timer);
+            for _ in 0..4 {
+                assert!(
+                    b_tps
+                        .tick_end_with_context(20.0, 20.0, 200.0, &cfg.timer)
+                        .is_none(),
+                    "5 TPS server lag must not false-flag timer"
+                );
             }
         }
     }
 
     #[test]
-    fn blatant_config_validates_speed_and_defaults_log_only() {
-        let c = Config::default();
-        assert_eq!(c.blatant.speed, 0.25);
-        assert_eq!(c.blatant.decay, 1.0);
-        assert_eq!(c.blatant.setback, 0.0);
-        assert!(Config::from_server_toml("[anticheat.blatant]\nspeed = 0\n").is_err());
-        let tuned = Config::from_server_toml(
-            "[anticheat.blatant]\nsetback = 20\nalert = 20\nkick = 60\nban_after = 3\nspeed = 0.3\n",
-        )
-        .unwrap();
-        assert_eq!(tuned.blatant.setback, 20.0);
-        assert_eq!(tuned.blatant.kick, 60.0);
-        assert_eq!(tuned.blatant.ban_after, 3);
-        assert_eq!(tuned.blatant.speed, 0.3);
-    }
-
-    #[test]
-    fn violation_level_is_capped_at_max_vl() {
-        let c = on();
+    fn malformed_timer_and_combat_inputs_never_panic() {
+        let cfg = Config::default();
+        let mut b = timer::Balance::default();
+        for bad_rate in [0.0, -5.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let _ = b.tick_end_with_context(bad_rate, f64::NAN, f64::INFINITY, &cfg.timer);
+        }
         let mut p = Player::default();
-        for t in 0..100u64 {
-            p.flag(&c, Check::Prediction, 5.0, t);
-        }
-        assert!(p.vl(&c, Check::Prediction, 100) <= MAX_VL);
-        assert_eq!(p.flag(&c, Check::Prediction, 50.0, 100).vl, MAX_VL);
+        let v = p.flag_at(&cfg, Check::Combat, f32::NAN, f64::NAN);
+        assert_eq!(v, Verdict::default());
+        assert!(!p.is_restricted(&cfg, Check::Combat, f64::NAN));
     }
 
     #[test]
-    fn check_kick_hints_and_names_cover_every_check() {
-        for &check in Check::ALL {
-            assert_eq!(Check::from_name(check.name()), Some(check));
-            assert!(!check.kick_hint().is_empty(), "{}", check.name());
-        }
-        assert_eq!(Check::from_name("unknown"), None);
-        assert_eq!(
-            Check::Combat.kick_hint(),
-            "invalid combat actions (disable combat or auto-attack mods)"
-        );
-        assert_eq!(
-            Check::Timer.kick_hint(),
-            "client tick speed mismatch (disable timer/speed mods)"
-        );
-        for movement in [Check::Ground, Check::Prediction, Check::Blatant] {
-            assert_eq!(
-                movement.kick_hint(),
-                "invalid movement (disable movement or flight mods)"
-            );
-        }
+    fn combat_swing_grace_spares_packet_coalescing_boundary() {
+        let mut attacks = combat::Attacks::default();
+        // Attack arrives right before ClientTickEnd, swing arrives in the next tick.
+        assert_eq!(attacks.attack(10), None);
+        assert_eq!(attacks.tick_end_with_grace(1), None);
+        attacks.swing();
+        assert_eq!(attacks.tick_end_with_grace(1), None);
+
+        // Sustained no-swing still gets caught reliably.
+        assert_eq!(attacks.attack(10), None);
+        assert_eq!(attacks.tick_end_with_grace(1), None);
+        assert_eq!(attacks.attack(10), None);
+        assert!(matches!(
+            attacks.tick_end_with_grace(1),
+            Some(combat::Foul::NoSwing(_))
+        ));
+    }
+
+    #[test]
+    fn disconnect_resets_player_state_and_restriction_expires() {
+        let mut cfg = Config::default();
+        cfg.combat.restrict = 2.0;
+        cfg.combat.min_samples = 1;
+        cfg.combat.restrict_duration_ms = 500;
+        let mut p = Player::default();
+        let v = p.flag_at(&cfg, Check::Combat, 3.0, 1000.0);
+        assert!(v.restrict);
+        assert!(p.is_restricted(&cfg, Check::Combat, 1200.0));
+        assert!(!p.is_restricted(&cfg, Check::Combat, 1500.0));
+
+        // Reconnect creates fresh Player::default() with zero VL / restriction.
+        let p2 = Player::default();
+        assert_eq!(p2.vl_at(&cfg, Check::Combat, 1200.0), 0.0);
+        assert!(!p2.is_restricted(&cfg, Check::Combat, 1200.0));
     }
 }

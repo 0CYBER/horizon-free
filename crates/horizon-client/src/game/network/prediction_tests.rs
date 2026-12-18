@@ -8,7 +8,6 @@ fn guest_replay_synchronizes_worn_boots() {
         crate::game::native_guest_turn_tests::with_guests(|game| {
             let mut config = horizon_anticheat::Config::default();
             config.log.clear();
-            config.strikes.clear();
             config.prediction.enabled = true;
             game.lan.as_mut().unwrap().hub.set_anticheat(config);
             assert!(game.lan.as_ref().unwrap().hub.recording());
@@ -66,7 +65,6 @@ fn powder_snow_walk(boots: &str) -> Vec<f64> {
                 log: log_path.to_str().unwrap().to_owned(),
                 ..Default::default()
             };
-            config.strikes.clear();
             config.prediction.enabled = true;
             assert_eq!(config.prediction.tolerance, 0.03);
             game.lan.as_mut().unwrap().hub.set_anticheat(config);

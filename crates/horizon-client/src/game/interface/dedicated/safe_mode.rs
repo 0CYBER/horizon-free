@@ -43,8 +43,7 @@ impl SafeMode {
     /// holds it, so the next save writes it there instead of the safe load's
     /// "everything else disabled".
     pub(super) fn keep(mut self, game: &mut Game<'_>) {
-        match horizon_client::datapack::save_safe_mode_selection(&self.world, game.fns.enabled())
-        {
+        match horizon_client::datapack::save_safe_mode_selection(&self.world, game.fns.enabled()) {
             Ok(()) => {
                 self.before = None;
                 game.record_safe_mode_selection();

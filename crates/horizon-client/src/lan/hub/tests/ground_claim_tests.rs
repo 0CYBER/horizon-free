@@ -190,11 +190,13 @@ fn claim_the_ground_over(
 
 /// The anticheat's defaults, writing no log and no strikes file.
 fn quiet() -> horizon_anticheat::Config {
-    horizon_anticheat::Config {
+    let mut c = horizon_anticheat::Config {
         log: String::new(),
-        strikes: String::new(),
         ..horizon_anticheat::Config::default()
-    }
+    };
+    c.ground.restrict = 1.0;
+    c.ground.min_samples = 1;
+    c
 }
 
 #[test]
@@ -454,7 +456,8 @@ fn a_moving_refused_claim_is_told_the_blocks_ahead_in_chunks_it_tracks() {
 
 #[test]
 fn a_column_the_server_does_not_hold_is_not_told() {
-    // A far column the client was sent, which the server doesn't hold, reads as air: telling it
+    // A column under the body that the server doesn't hold reads as air: the claim is not judged
+    // (every corner of the probe box must be loaded), so it is neither refused nor told cells that
     // could take a block from the client.
     let (mut hub, rx) = standing_heard(vec![to(63.5, 0)]);
     hub.set_anticheat(quiet());
@@ -463,9 +466,8 @@ fn a_column_the_server_does_not_hold_is_not_told() {
     let _ = sent(&rx);
     next_tick(&mut hub, 1);
     let level = claim_the_ground_in(&mut hub, vec![to(63.0, 1)], &held);
-    assert!(level > 0.9, "refused: {level}");
-    let held_cells: Vec<_> = under(62).into_iter().filter(|c| c[2] == 0).collect();
-    assert_eq!(corrected(&rx), held_cells);
+    assert_eq!(level, 0.0, "not judged");
+    assert!(corrected(&rx).is_empty());
 }
 
 #[test]

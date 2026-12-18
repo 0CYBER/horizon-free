@@ -332,6 +332,9 @@ pub struct Guest {
     pub entity_id: i32,
     pub sender: PlayerSender,
     pub latency: Arc<AtomicI32>,
+    /// EWMA latency jitter in milliseconds (updated from `latency` deltas).
+    pub jitter_ms: u16,
+    pub(super) last_latency_ms: i32,
     pub info: ClientInformation,
     pub brand: String,
     pub recipe_sync: super::recipes::PlayerRecipeSync,
@@ -1002,6 +1005,8 @@ impl Guest {
             entity_id,
             sender: j.sender,
             latency: j.latency,
+            jitter_ms: 0,
+            last_latency_ms: 0,
             view_distance: i32::from(j.info.view_distance).max(2).min(view_distance),
             info: j.info,
             brand: j.brand,

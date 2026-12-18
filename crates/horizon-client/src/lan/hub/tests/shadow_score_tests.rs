@@ -9,12 +9,10 @@ fn a_would_be_kick_is_logged_and_the_player_stays() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("anticheat.log");
     let (mut hub, _rx) = hub_with_a_guest();
-    let mut config = Config {
+    let config = Config {
         log: log.to_str().unwrap().to_owned(),
-        strikes: String::new(),
         ..Config::default()
     };
-    config.blatant.kick = 1000.0;
     hub.set_anticheat(config);
     let conn = hub.guests[0].conn;
     let at = hub.guests[0].position;
@@ -32,7 +30,7 @@ fn a_would_be_kick_is_logged_and_the_player_stays() {
     let name = &hub.guests[0].name;
     assert!(
         text.contains(&format!(
-            "{name} would be kicked by blatant's shadow score (level 30.0 of 28)"
+            "{name} would exceed blatant shadow threshold (level 30.0 of 28); log only"
         )),
         "{text}"
     );

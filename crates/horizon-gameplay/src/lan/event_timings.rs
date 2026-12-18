@@ -154,7 +154,6 @@ pub fn event_kind(event: &HostEvent) -> EventKind {
         HostEvent::PlayerChat { .. } => ("chat", None, None),
         HostEvent::Warn(_) => ("warning", None, None),
         HostEvent::Error(_) => ("error", None, None),
-        HostEvent::Ban { name, .. } => ("ban", None, Some(name.clone())),
     }
 }
 

@@ -299,12 +299,6 @@ pub enum HostEvent {
     Warn(String),
     /// A server log error (LOGGER.error).
     Error(String),
-    /// The anticheat bans this player (`banned-players.json`, then the ban's kick).
-    Ban {
-        uuid: u128,
-        name: String,
-        reason: String,
-    },
 }
 
 /// The criteria `CriteriaTriggers.TICK` granted one player.
@@ -6872,10 +6866,6 @@ impl Hub {
         if flags & 1 != 0 && self.anticheat.is_some() {
             use super::anticheat::GroundRefusal;
             match self.anticheat_ground(i, to, stands, ctx, events) {
-                Some(GroundRefusal::Kicked) => {
-                    self.guests.update(i, |g| (g.yaw, g.pitch) = (yaw, pitch));
-                    return;
-                }
                 Some(GroundRefusal::Dropped) => (flags, corrected) = (flags & !1, true),
                 Some(GroundRefusal::Again) => (flags, again) = (flags & !1, true),
                 None => {}

@@ -83,6 +83,10 @@ impl Game<'_> {
         if !host.hub.recording() {
             return;
         }
+        if !host.hub.anticheat_has_budget() {
+            host.hub.anticheat_note_budget_skip();
+            return;
+        }
         let (tolerance, blatant_speed) =
             host.hub
                 .anticheat
@@ -181,7 +185,12 @@ impl Game<'_> {
                 }
                 let run = |body: &mut PlayerMotion, keys, sprinting| {
                     // Game.sync_player_body's part that depends on the blocks.
-                    body.nudge = super::closest_space_nudge(body, &self.world, self.res.facts(), self.res.collision());
+                    body.nudge = super::closest_space_nudge(
+                        body,
+                        &self.world,
+                        self.res.facts(),
+                        self.res.collision(),
+                    );
                     MotionWorld {
                         entities: &[],
                         player: body,
@@ -255,6 +264,7 @@ impl Game<'_> {
         let Some(over) = over else {
             return;
         };
+        host.hub.anticheat_record_replay_ticks(over.ticks.max(1));
         if excused {
             let _ = host.hub.update_guest(conn, |g| {
                 if let Some(replay) = g.replay.as_deref_mut() {

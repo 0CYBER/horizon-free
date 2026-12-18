@@ -48,11 +48,42 @@ impl Balance {
     /// client is further ahead than the tolerance; the balance starts again from zero then, so a
     /// sustained speed-up is flagged again each time it gets that far ahead.
     pub fn tick_end(&mut self, tick_rate: f32, config: &TimerConfig) -> Option<f64> {
-        self.ms -= 1000.0 / f64::from(tick_rate.max(1.0));
-        if self.ms < -config.tolerance_ms {
+        self.tick_end_with_context(tick_rate, 0.0, 50.0, config)
+            .map(|(ahead, _)| ahead)
+    }
+
+    /// Context-aware `tick_end` that scales tolerance by measured connection `jitter_ms` and
+    /// server tick duration (`server_tick_ms`), returning `Some((ahead_ms, effective_tolerance_ms))`.
+    pub fn tick_end_with_context(
+        &mut self,
+        tick_rate: f32,
+        jitter_ms: f64,
+        server_tick_ms: f64,
+        config: &TimerConfig,
+    ) -> Option<(f64, f64)> {
+        let rate = if tick_rate.is_finite() {
+            tick_rate.max(1.0)
+        } else {
+            20.0
+        };
+        let jitter = if jitter_ms.is_finite() && jitter_ms > 0.0 {
+            jitter_ms
+        } else {
+            0.0
+        };
+        let tick_ms = if server_tick_ms.is_finite() && server_tick_ms > 50.0 {
+            server_tick_ms
+        } else {
+            50.0
+        };
+        let spike_extra = (tick_ms - 50.0).min(config.tick_spike_tolerance_ms.max(0.0));
+        let effective_tol =
+            config.tolerance_ms + jitter * config.jitter_factor.max(0.0) + spike_extra;
+        self.ms -= 1000.0 / f64::from(rate);
+        if self.ms < -effective_tol {
             let ahead = -self.ms;
             self.ms = 0.0;
-            return Some(ahead);
+            return Some((ahead, effective_tol));
         }
         None
     }

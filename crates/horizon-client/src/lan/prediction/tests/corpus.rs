@@ -31,9 +31,10 @@ fn live() -> Config {
         std::env::var(variable).map_or(default, |v| v.parse().unwrap())
     };
     let mut c = Config::default();
-    c.blatant.setback = 12.0;
-    c.blatant.alert = 12.0;
-    c.blatant.kick = asked("ANTICHEAT_CORPUS_KICK", 35.0);
+    c.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    c.blatant.restrict = 12.0;
+    c.blatant.alert = asked("ANTICHEAT_CORPUS_KICK", 35.0);
+    c.blatant.min_samples = 1;
     c.blatant.decay = asked("ANTICHEAT_CORPUS_DECAY", 1.0);
     c.blatant.speed = 0.25;
     // `ANTICHEAT_CORPUS_SHADOW=kick,decay,ticks,window_s`: the shadow score's settings.
@@ -334,8 +335,8 @@ fn a_live_log_played_through_the_blatant_rules() {
                 if ground || air {
                     let v = row.again.flag(&config, Check::Blatant, 1.0, server_tick);
                     row.again_vl = row.again_vl.max(v.vl);
-                    row.again_setbacks += u32::from(v.setback && !v.kick);
-                    if v.kick {
+                    row.again_setbacks += u32::from(v.restrict && !v.alert);
+                    if v.alert {
                         row.again_kicks += 1;
                         row.again = Player::default();
                     }
@@ -376,7 +377,7 @@ fn a_live_log_played_through_the_blatant_rules() {
                             row.again
                                 .flag(&config, Check::Blatant, MOVED_TOO_QUICKLY, server_tick);
                         row.again_vl = row.again_vl.max(v.vl);
-                        row.again_setbacks += u32::from(v.setback && !v.kick);
+                        row.again_setbacks += u32::from(v.restrict && !v.alert);
                         MOVED_TOO_QUICKLY
                     }
                 };
@@ -427,9 +428,9 @@ fn a_live_log_played_through_the_blatant_rules() {
                 levels_agree += u32::from(within(v.vl));
                 // A level a second's decay from a threshold may fall on either side of it.
                 let near = |threshold: f32| (l.vl - threshold).abs() <= config.blatant.decay + 0.06;
-                if (v.setback && !v.kick) == sent_back && v.kick == kicked {
+                if (v.restrict && !v.alert) == sent_back && v.alert == kicked {
                     actions_agree += 1;
-                } else if near(config.blatant.setback) || near(config.blatant.kick) {
+                } else if near(config.blatant.restrict) || near(config.blatant.alert) {
                     borderline += 1;
                 } else {
                     actions_differ += 1;

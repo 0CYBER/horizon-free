@@ -9,7 +9,6 @@ fn level_after(stall_ms: u64, ticks: usize) -> f32 {
     let (mut hub, _rx) = hub_with_a_guest();
     hub.set_anticheat(Config {
         log: String::new(),
-        strikes: String::new(),
         ..Config::default()
     });
     let mut events = Vec::new();

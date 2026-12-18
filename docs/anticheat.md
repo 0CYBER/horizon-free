@@ -1,37 +1,49 @@
 # The dedicated server's anticheat
 
 Horizon's dedicated server checks what players send beyond what vanilla checks. It is **on** by default,
-every check with it, but only the checks a vanilla client can't trip act on their own: `combat` drops the
-attacks of a kill aura, kicks it, and bans it when it comes back and does it again; `ground` drops the
-false ground claims of a no-fall or a walk on water (never sending the player back), kicks one that keeps at
-it and bans it the second time. `timer` and `prediction` only write `logs/anticheat.log` (their `setback`,
-`alert` and `kick` are 0) until they have shown no false positive with real players; then they act by
-default too. An owner changes it in `server.toml`:
+every check with it, and **never auto-kicks or auto-bans** players — permanent punishments are always issued
+manually by moderators.
+
+Each check runs in one of five modes (`mode`):
+- `disabled`: skipped completely on the hot path
+- `log_only`: records structured `FlagContext` lines to `logs/anticheat.log` (default for `timer`, `prediction`, `blatant`)
+- `alert_only`: logs and notifies online moderators / console (`permission >= alert_level`)
+- `flag_only`: tracks VL/confidence, logs, and alerts moderators without restricting actions
+- `flag_and_temporary_restriction`: logs, alerts, and temporarily restricts only the invalid action (e.g., drops invalid `combat` attacks or false `ground` claims; default for `combat` and `ground`)
+
+An owner changes it in `server.toml`:
 
 ```toml
 [anticheat]
 enabled = true             # false: vanilla's checks only ("moved too quickly", "moved wrongly"...)
-alerts = true              # tell online operators (alert_level, default 2) in their chat
+alerts = true              # tell online moderators (alert_level, default 2) in their chat
 alert_level = 2
-log = "logs/anticheat.log" # every flag, one line each; "" writes none
-strikes = "anticheat-strikes.json" # each player's kicks by check, kept across restarts
+log = "logs/anticheat.log" # every flag, structured line each; "" writes none
 lenient_floating = false   # true: also spare floating within wider reach of those entities (below)
+
+[anticheat.budget]
+max_replay_ticks_per_server_tick = 256
+max_tick_budget_us = 2000
 
 [anticheat.timer]          # each check has a table like this one; every key is optional
 enabled = true             # false turns this check off
-setback = 2                # the thresholds once trusted (0, log only, by default)
-alert = 5
-kick = 20
-decay = 0.02
-ban_after = 0              # the kick (counting this check's earlier ones) that bans instead; 0: never
+mode = "log_only"          # disabled | log_only | alert_only | flag_only | flag_and_temporary_restriction
+restrict = 2.0
+alert = 5.0
+decay = 0.05
+restrict_duration_ms = 0
+min_samples = 2
+tolerance_ms = 300.0
+max_lag_ms = 1000.0
 ```
 
-| Check | Acts by default | Thresholds once trusted (`setback`, `alert`, `kick`) |
+| Check | Default Mode | Thresholds (`restrict`, `alert`, `decay`, `min_samples`) |
 |---|---|---|
-| `combat` | yes: 2, 5, 20 (it kicks; it bans only with a `ban_after` set) | |
-| `timer` | no, logs only | 2, 5, 20 |
-| `ground` | yes: 10, 15, 30 (it kicks; it bans only with a `ban_after` set). On the official server's first two hours (67 players, log only), every player not flying or walking on water peaked at level 7; those who were, at 113 to 3749 | |
-| `prediction` | no, logs only | 5, 15, 60 |
+| `combat` | `flag_and_temporary_restriction` | `3.0`, `6.0`, `0.5`, `2` (1000 ms restriction) |
+| `ground` | `flag_and_temporary_restriction` | `4.0`, `8.0`, `2.0`, `2` (500 ms restriction) |
+| `timer` | `log_only` | `2.0`, `5.0`, `0.05`, `2` |
+| `prediction` | `log_only` | `5.0`, `15.0`, `2.0`, `2` |
+| `blatant` | `log_only` | `20.0`, `20.0`, `1.0`, `2` |
 
 It lives in the server for now, in its own crate (`horizon-anticheat`) plus one file of the hub
 (`lan/anticheat.rs`), because the native mod API ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)) has no hooks yet for a
@@ -54,29 +66,12 @@ default. It needs the anticheat on.
 
 ## How a check acts
 
-A check that fails **flags** the player: the check's violation level (VL) rises (by 1 for most flags) and
-falls back by `decay` every second. From `setback` on, the move or action is cancelled and the player is
-put back where the server last had them (`combat` drops the attacks instead, and `ground` only drops the
-claim: `setback = 0` makes it log only); from `alert` on, the console, the log and the online operators
-are told (at most once a second per player and check); from `kick` on, the player is disconnected with
-"Kicked by the server's anticheat: <reason>." (and the remaining reconnect wait on repeat kicks). A threshold at 0 turns that action off.
-
-A check's kicks are counted for each player, across sessions and restarts (`strikes`,
-`anticheat-strikes.json`). The kick that reaches the check's `ban_after` bans instead: the player goes
-into `banned-players.json` as `/ban` puts them, with "Horizon anticheat" as the source and "Horizon
-anticheat: <check>" as the reason, and is sent away with vanilla's ban message. A ban starts the count
-again, so a player an operator pardons (`/pardon`) is kicked once more before another ban. By default no
-check bans (`ban_after = 0`); `ban_after = 2` on a check bans at its second kick.
-
-The server replaces the strikes file only after writing and flushing a complete new copy in the
-same directory, preserving symlink targets and file permissions. A missing file starts an empty
-history; an unreadable or invalid file writes a warning to the server log and keeps counts in
-memory without overwriting the file on disk. A failed save writes a warning and leaves the last
-complete file in place. Set `strikes = ""` to keep counts only until the server stops.
-
-A kick or a ban is always told, even below `alert`: a warning in the console, the log line (with what the check
-saw) unless `log = ""`, and a line in the chat of the online operators (`alert_level`) unless `alerts = false`, so
-an operator can pardon a ban that was wrong.
+A check that fails **flags** the player: its violation level (VL) rises and decays by `decay` per wall-clock
+second. An observation window (`min_samples` within 5 seconds) prevents single isolated outliers from triggering
+alerts or temporary restrictions. Every flag records bounded structured context (`player_id`, `check`,
+`timestamp_ms`, `vl`, `confidence`, `severity`, `ping_ms`, `jitter_ms`, `server_tick_ms`, `observed`,
+`expected`, `temp_restriction_applied`). Temporary restrictions are suppressed during server lag
+(`MSPT > 40 ms` or post-stall grace).
 
 Every flag goes to `log`, with the time, the player, the check, its level, what it saw and what was done:
 

@@ -204,14 +204,14 @@ pub(super) fn live(log: &std::path::Path) -> horizon_anticheat::Config {
         log: log.to_str().unwrap().to_owned(),
         ..Default::default()
     };
-    c.strikes.clear();
     c.alerts = false;
     // The timer measures the wall clock: a test ticks as fast as it can.
     c.timer.enabled = false;
-    c.prediction.enabled = true;
-    (c.prediction.setback, c.prediction.alert, c.prediction.kick) = (1.0e9, 1.0e9, 1.0e9);
-    c.blatant.enabled = true;
-    (c.blatant.setback, c.blatant.alert, c.blatant.kick) = (12.0, 12.0, 28.0);
+    c.prediction.mode = horizon_anticheat::CheckMode::LogOnly;
+    (c.prediction.restrict, c.prediction.alert) = (1.0e9, 1.0e9);
+    c.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    (c.blatant.restrict, c.blatant.alert) = (12.0, 12.0);
+    c.blatant.min_samples = 1;
     c.blatant.decay = 0.3;
     c.blatant.speed = 0.25;
     c

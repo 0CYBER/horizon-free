@@ -2605,7 +2605,6 @@ impl Game<'_> {
                 event @ (HostEvent::Chat { .. } | HostEvent::Warn(_) | HostEvent::Error(_)) => {
                     self.lan_log_event(event);
                 }
-                HostEvent::Ban { uuid, name, reason } => self.anticheat_ban(uuid, &name, &reason),
                 HostEvent::PlayerChat { sender, text } => {
                     self.lan_player_chatted(sender, &text);
                 }
@@ -2738,16 +2737,6 @@ impl Game<'_> {
                         .and_then(|host| host.hub.guest(conn))
                         .map(|g| (g.uuid, g.name.clone()))
                     {
-                        if self
-                            .lan
-                            .as_mut()
-                            .is_some_and(|host| host.hub.anticheat_reject_cooldown(conn, uuid))
-                        {
-                            log::info!(
-                                "[Anticheat] Refused {name} during escalating reconnect cooldown"
-                            );
-                            continue;
-                        }
                         let mut cancel = false;
                         let mut reason = None;
                         self.native_player_login(uuid, &name, &mut cancel, &mut reason);
@@ -7643,7 +7632,10 @@ mod connected_statistics_save_exclusion_tests {
         let advancements_path =
             super::super::stats::player_json(&game.world_root, "advancements", [0, 0, 0, 1]);
         game.save_game_metadata(true).unwrap();
-        assert!(path.exists(), "integrated save writes the guest's statistics");
+        assert!(
+            path.exists(),
+            "integrated save writes the guest's statistics"
+        );
         let saved_advancements: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&advancements_path).unwrap()).unwrap();
         assert_eq!(

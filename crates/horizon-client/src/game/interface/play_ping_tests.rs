@@ -256,7 +256,6 @@ fn server_ping_client_pong_keeps_the_existing_prediction_route() {
     let hub = &mut game.lan.as_mut().unwrap().hub;
     let mut config = horizon_anticheat::Config::default();
     config.log.clear();
-    config.strikes.clear();
     config.prediction.enabled = true;
     hub.set_anticheat(config);
     hub.ticks = 123;

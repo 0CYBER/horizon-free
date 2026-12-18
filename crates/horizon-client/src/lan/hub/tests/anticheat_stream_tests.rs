@@ -40,7 +40,6 @@ const SPRINT: u8 = 64;
 fn quiet() -> Config {
     let mut config = Config {
         log: String::new(),
-        strikes: String::new(),
         ..Config::default()
     };
     config.timer.enabled = false;

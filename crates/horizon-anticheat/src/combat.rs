@@ -28,6 +28,9 @@ pub struct Attacks {
     swings: u32,
     /// Attacks without a swing already counted, before the tick's end.
     counted: u32,
+    /// Pending unswung attacks carried across a packet-coalescing boundary.
+    pending_unswung: u32,
+    grace_ticks_left: u8,
 }
 
 impl Attacks {
@@ -52,15 +55,40 @@ impl Attacks {
         self.swings = self.swings.saturating_add(1);
     }
 
-    /// ServerboundClientTickEndPacket: the tick's attacks are counted, and the next tick picks its
-    /// target again.
+    /// ServerboundClientTickEndPacket: the tick's attacks are counted immediately (no grace).
     pub fn tick_end(&mut self) -> Option<Foul> {
-        let unswung = self
-            .attacks
+        self.tick_end_with_grace(0)
+    }
+
+    /// ServerboundClientTickEndPacket with `grace_ticks` of swing-packet boundary tolerance so a
+    /// swing arriving in the next client tick does not false-flag under jitter/coalescing.
+    pub fn tick_end_with_grace(&mut self, grace_ticks: u8) -> Option<Foul> {
+        let total_attacks = self.attacks.saturating_add(self.pending_unswung);
+        let unswung = total_attacks
             .saturating_sub(self.swings)
             .saturating_sub(self.counted);
-        *self = Self::default();
-        (unswung > 0).then_some(Foul::NoSwing(unswung))
+        self.target = None;
+        self.attacks = 0;
+        self.swings = 0;
+        self.counted = 0;
+        if unswung == 0 {
+            self.pending_unswung = 0;
+            self.grace_ticks_left = 0;
+            return None;
+        }
+        if self.pending_unswung == 0 && grace_ticks > 0 {
+            self.pending_unswung = unswung;
+            self.grace_ticks_left = grace_ticks;
+            return None;
+        }
+        if self.grace_ticks_left > 1 {
+            self.pending_unswung = unswung;
+            self.grace_ticks_left -= 1;
+            return None;
+        }
+        self.pending_unswung = 0;
+        self.grace_ticks_left = 0;
+        Some(Foul::NoSwing(unswung))
     }
 }
 

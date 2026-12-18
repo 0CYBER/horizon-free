@@ -77,14 +77,16 @@ fn dump(i: usize, p: Vec3, replay_offset: f64) {
 /// docs/anticheat.md gives it once trusted (it only logs on the live server).
 pub(super) fn live() -> Config {
     let mut c = Config::default();
-    c.blatant.setback = 12.0;
-    c.blatant.alert = 12.0;
-    c.blatant.kick = 35.0;
+    c.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    c.blatant.restrict = 12.0;
+    c.blatant.alert = 35.0;
+    c.blatant.min_samples = 1;
     c.blatant.decay = 1.0;
     c.blatant.speed = 0.25;
-    c.prediction.setback = 5.0;
-    c.prediction.alert = 15.0;
-    c.prediction.kick = 60.0;
+    c.prediction.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    c.prediction.restrict = 5.0;
+    c.prediction.alert = 60.0;
+    c.prediction.min_samples = 1;
     c
 }
 
@@ -729,7 +731,7 @@ pub(super) fn fly(sim: &mut Sim<'_>, rng: &mut Rng, flight: &Flight) -> Flown {
         config: live(),
     };
     if let Some((kick, decay)) = kick {
-        (server.config.blatant.kick, server.config.blatant.decay) = (kick, decay);
+        (server.config.blatant.alert, server.config.blatant.decay) = (kick, decay);
     }
     // The attributes the server sends: its copy's, which no sprint or frost of the client's is in.
     let attributes = server.body.attributes.clone();
@@ -1322,15 +1324,15 @@ pub(super) fn fly(sim: &mut Sim<'_>, rng: &mut Rng, flight: &Flight) -> Flown {
         if over.ticks > 0 {
             let v = levels.flag(config, Check::Prediction, over.weight, tick);
             flown.prediction = flown.prediction.max(v.vl);
-            if v.kick {
+            if v.alert {
                 flown.prediction_kick.get_or_insert(i);
             }
         }
-        if verdict.kick {
+        if verdict.alert {
             flown.kicked = Some(i);
             break;
         }
-        if verdict.setback {
+        if verdict.restrict {
             // Sent back to where the streak began (Hub::anticheat_prediction).
             flown.setbacks += 1;
             flown.first_setback.get_or_insert(i);

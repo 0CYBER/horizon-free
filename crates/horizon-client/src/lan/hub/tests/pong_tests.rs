@@ -82,7 +82,6 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
         let (mut hub, _rx) = hub_with_a_guest();
         hub.set_anticheat(Config {
             log: String::new(),
-            strikes: String::new(),
             ..Config::default()
         });
         let mut events = Vec::new();

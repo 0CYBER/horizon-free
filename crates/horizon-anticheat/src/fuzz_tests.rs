@@ -1,5 +1,5 @@
 //! Seeded property fuzz of the anticheat's state machine: the violation levels ([`Player`]), the
-//! settings ([`Config`]), the strikes ([`Strikes`]) and the timer's balance ([`timer::Balance`]).
+//! settings ([`Config`]), and the timer's balance ([`timer::Balance`]).
 //!
 //! Every run is a fixed stream per seed, so a failure names the seed and step that rerun it.
 //! `cargo test` plays a short stream; `ANTICHEAT_FUZZ_STEPS=50000` plays the long one, and
@@ -106,13 +106,21 @@ const WEIGHTS: [f32; 14] = [
 fn random_config(rng: &mut Rng) -> Config {
     let mut c = Config::default();
     let level = |rng: &mut Rng| rng.pick(&LEVELS);
+    let mode = |rng: &mut Rng| {
+        rng.pick(&[
+            CheckMode::LogOnly,
+            CheckMode::AlertOnly,
+            CheckMode::FlagOnly,
+            CheckMode::FlagAndTemporaryRestriction,
+        ])
+    };
     macro_rules! thresholds {
         ($($field:ident),*) => {$(
-            c.$field.setback = level(rng);
+            c.$field.mode = mode(rng);
+            c.$field.restrict = level(rng);
             c.$field.alert = level(rng);
-            c.$field.kick = level(rng);
             c.$field.decay = level(rng);
-            c.$field.ban_after = rng.below(4) as u32;
+            c.$field.min_samples = rng.pick(&[1, 1, 2, 3]);
         )*};
     }
     thresholds!(timer, ground, prediction, blatant, combat);
@@ -123,7 +131,7 @@ fn random_config(rng: &mut Rng) -> Config {
 /// The most a check's level may be: [`MAX_VL`], or its highest threshold when that is above it.
 fn cap(config: &Config, check: Check) -> f32 {
     let a = config.actions(check);
-    MAX_VL.max(a.setback).max(a.alert).max(a.kick)
+    MAX_VL.max(a.restrict).max(a.alert)
 }
 
 /// Any flags at any pace, with any thresholds: a level is a number from 0 to its cap, it only falls
@@ -155,13 +163,20 @@ fn a_level_is_always_a_number_from_0_to_its_cap() {
             let weight = rng.pick(&WEIGHTS);
             let v = p.flag(&config, check, weight, tick);
             assert!((0.0..=cap).contains(&v.vl), "{at}: {weight} gave {}", v.vl);
-            if weight.is_nan() || weight <= 0.0 {
+            if !weight.is_finite() || weight <= 0.0 {
                 assert!(v.vl <= before, "{at}: {weight} raised {before} to {}", v.vl);
             }
-            assert_eq!(v.setback, a.setback > 0.0 && v.vl >= a.setback, "{at}");
-            assert_eq!(v.kick, a.kick > 0.0 && v.vl >= a.kick, "{at}");
+            if v.restrict {
+                assert!(
+                    a.mode.allows_restrictions() && a.restrict > 0.0 && v.vl >= a.restrict,
+                    "{at}"
+                );
+            }
             if v.alert {
-                assert!(a.alert > 0.0 && v.vl >= a.alert, "{at}");
+                assert!(
+                    a.mode.allows_alerts() && a.alert > 0.0 && v.vl >= a.alert,
+                    "{at}"
+                );
                 let last = alerted[check as usize].replace(tick);
                 assert!(
                     last.is_none_or(|t| tick >= t + 20),
@@ -212,7 +227,7 @@ const NUMBERS: [&str; 16] = [
 /// is one too.
 #[test]
 fn settings_are_refused_or_hold_only_numbers_in_range() {
-    let keys = ["setback", "alert", "kick", "decay"];
+    let keys = ["restrict", "alert", "decay"];
     let own = [
         ("timer", "tolerance_ms"),
         ("timer", "max_lag_ms"),
@@ -238,11 +253,7 @@ fn settings_are_refused_or_hold_only_numbers_in_range() {
                     }
                 }
                 if rng.chance(0.2) {
-                    let _ = writeln!(
-                        text,
-                        "ban_after = {}",
-                        rng.pick(&["0", "2", "-1", "4294967296"])
-                    );
+                    let _ = writeln!(text, "min_samples = {}", rng.pick(&["0", "1", "2", "-1"]));
                 }
                 for (table, key) in own {
                     if table == check.name() && rng.chance(0.4) {
@@ -260,7 +271,7 @@ fn settings_are_refused_or_hold_only_numbers_in_range() {
             let mut p = Player::default();
             for &check in Check::ALL {
                 let a = c.actions(check);
-                for v in [a.setback, a.alert, a.kick, a.decay] {
+                for v in [a.restrict, a.alert, a.decay] {
                     assert!(v.is_finite() && v >= 0.0, "{at}");
                 }
                 for (tick, weight) in [(0, 1.0), (1, 5.0), (40, 15.0), (41, f32::MAX)] {
@@ -280,38 +291,6 @@ fn settings_are_refused_or_hold_only_numbers_in_range() {
             "seed {seed}: {read} read, {refused} refused"
         );
     }
-}
-
-/// Any kicks of any players by any checks, under a `ban_after` that changes between them: the count
-/// is the kicks since the last ban, the kick that reaches `ban_after` bans and starts the count
-/// again, and a count at its limit stays there.
-#[test]
-fn strikes_count_the_kicks_since_the_last_ban() {
-    for seed in seeds() {
-        let mut rng = Rng::new(seed);
-        let mut strikes = Strikes::default();
-        let mut counts = std::collections::HashMap::<(u64, usize), u32>::new();
-        for step in 0..steps() {
-            let (player, check) = (rng.below(6), rng.pick(Check::ALL));
-            let ban_after = rng.pick(&[0, 0, 1, 2, 3, 5, u32::MAX]);
-            let count = counts.entry((player, check as usize)).or_default();
-            *count += 1;
-            let ban = ban_after > 0 && *count >= ban_after;
-            let got = strikes.kick(&player.to_string(), check, ban_after);
-            assert_eq!(got, (*count, ban), "seed {seed}, step {step}");
-            if ban {
-                *count = 0;
-            }
-            assert_eq!(strikes.0[&player.to_string()][check.name()], *count);
-        }
-    }
-    // A count read from a file at its limit: no overflow, and it bans as any count that high.
-    let mut strikes = Strikes::default();
-    let at_limit = BTreeMap::from([("ground".to_owned(), u32::MAX)]);
-    strikes.0.insert("a".into(), at_limit);
-    assert_eq!(strikes.kick("a", Check::Ground, 0), (u32::MAX, false));
-    assert_eq!(strikes.kick("a", Check::Ground, 2), (u32::MAX, true));
-    assert_eq!(strikes.kick("a", Check::Ground, 2), (1, false));
 }
 
 /// A client on time, as the hub hears it: the server's ticks take what they take (on time, slow, a
@@ -488,14 +467,18 @@ fn the_balance_stays_a_number_at_the_edges() {
 /// each ten seconds with a flag and decays by 1 in them, however many flags the ten seconds held,
 /// so 15% takes as long as 3%. Below 2% the level never rises. Printed with `--nocapture`.
 #[test]
-fn a_slightly_sped_up_client_is_sent_back_within_seconds_and_kicked_within_minutes() {
+fn a_slightly_sped_up_client_is_restricted_and_alerted_within_minutes() {
     let mut config = Config::default();
-    (config.timer.setback, config.timer.alert, config.timer.kick) = (2.0, 5.0, 20.0);
+    config.timer.mode = CheckMode::FlagAndTemporaryRestriction;
+    config.timer.restrict = 2.0;
+    config.timer.alert = 5.0;
+    config.timer.decay = 0.1;
+    config.timer.min_samples = 1;
     for factor in [1.01, 1.02, 1.03, 1.05, 1.10, 1.15] {
         let mut b = Balance::default();
         let mut player = Player::default();
         let (mut owed, mut flags, mut counted) = (0.0, 0u32, 0u32);
-        let (mut first, mut kicked, mut peak) = (None, None, 0.0_f32);
+        let (mut first, mut alerted, mut peak) = (None, None, 0.0_f32);
         for tick in 0..20 * 1200u64 {
             b.elapse(50.0, &config.timer);
             owed += factor;
@@ -511,30 +494,30 @@ fn a_slightly_sped_up_client_is_sent_back_within_seconds_and_kicked_within_minut
                 counted += 1;
                 let verdict = player.flag(&config, Check::Timer, 2.0, tick);
                 peak = peak.max(verdict.vl);
-                first.get_or_insert((tick, verdict.setback));
-                if verdict.kick {
-                    kicked.get_or_insert(tick);
+                first.get_or_insert((tick, verdict.restrict));
+                if verdict.alert {
+                    alerted.get_or_insert(tick);
                 }
             }
-            if kicked.is_some() {
+            if alerted.is_some() {
                 break;
             }
         }
         let seconds = |tick: u64| tick as f64 / 20.0;
         println!(
-            "timer {factor}: first counted at {:?} s, {flags} flags, {counted} counted, level {peak:.1} at most, kicked at {:?} s",
+            "timer {factor}: first counted at {:?} s, {flags} flags, {counted} counted, level {peak:.1} at most, alerted at {:?} s",
             first.map(|(tick, _)| seconds(tick)),
-            kicked.map(seconds)
+            alerted.map(seconds)
         );
-        let (at, sent_back) = first.expect("counted");
+        let (at, restricted) = first.expect("counted");
         let due = (config.timer.tolerance_ms + 50.0) / (factor - 1.0) / 1000.0;
         assert!(
-            sent_back && seconds(at) <= due + 1.0,
+            restricted && seconds(at) <= due + 1.0,
             "{factor}: {} s",
             seconds(at)
         );
         assert_eq!(
-            kicked.is_some_and(|tick| seconds(tick) <= 480.0),
+            alerted.is_some_and(|tick| seconds(tick) <= 120.0),
             factor >= 1.03,
             "{factor}"
         );

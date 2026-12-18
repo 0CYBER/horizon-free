@@ -44,7 +44,7 @@ use crate::fast_hash::FxHashSet;
 use crate::lan::{Body, Holding, Joined, PlayerSender, flush_all};
 use std::sync::{Arc, atomic::Ordering};
 
-fn add_broadcast_test_guest(
+pub(crate) fn add_broadcast_test_guest(
     hub: &mut Hub,
     conn: u32,
 ) -> std::sync::mpsc::Receiver<crate::lan::Out> {
@@ -4782,10 +4782,11 @@ fn blatant_setback_discards_unconsumed_movement() {
     let (mut hub, _rx) = hub_with_a_guest();
     let mut config = horizon_anticheat::Config {
         log: String::new(),
-        strikes: String::new(),
         ..horizon_anticheat::Config::default()
     };
-    config.blatant.setback = 1.0;
+    config.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    config.blatant.restrict = 1.0;
+    config.blatant.min_samples = 1;
     hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
 
     let conn = hub.guests[0].conn;
@@ -4864,10 +4865,11 @@ fn blatant_setback_keeps_the_accepted_prefix() {
     let (mut hub, _rx) = hub_with_a_guest();
     let mut config = horizon_anticheat::Config {
         log: String::new(),
-        strikes: String::new(),
         ..horizon_anticheat::Config::default()
     };
-    config.blatant.setback = 1.0;
+    config.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    config.blatant.restrict = 1.0;
+    config.blatant.min_samples = 1;
     hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
     hub.guests.update(0, |g| g.load_timeout = 0);
 
@@ -4924,10 +4926,11 @@ fn setback_hub() -> Hub {
     let (mut hub, _rx) = hub_with_a_guest();
     let mut config = horizon_anticheat::Config {
         log: String::new(),
-        strikes: String::new(),
         ..horizon_anticheat::Config::default()
     };
-    config.blatant.setback = 1.0;
+    config.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    config.blatant.restrict = 1.0;
+    config.blatant.min_samples = 1;
     hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
     hub.guests.update(0, |g| g.load_timeout = 0);
     hub
@@ -5219,10 +5222,11 @@ fn blatant_setback_keeps_a_command_teleport_pending() {
     let (mut hub, _rx) = hub_with_a_guest();
     let mut config = horizon_anticheat::Config {
         log: String::new(),
-        strikes: String::new(),
         ..horizon_anticheat::Config::default()
     };
-    config.blatant.setback = 1.0;
+    config.blatant.mode = horizon_anticheat::CheckMode::FlagAndTemporaryRestriction;
+    config.blatant.restrict = 1.0;
+    config.blatant.min_samples = 1;
     hub.anticheat = Some(Box::new(crate::lan::anticheat::Anticheat::new(config)));
 
     let conn = hub.guests[0].conn;
