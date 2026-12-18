@@ -641,8 +641,10 @@ impl Game<'_> {
                     if let Some(stack) = &held {
                         let pos = placed.0;
                         self.apply_predicted_item([pos.x, pos.y, pos.z], stack);
+                        self.with_hand(hand, |g| {
+                            g.consume_placed_item(&*stack.item == "minecraft:powder_snow_bucket");
+                        });
                     }
-                    self.with_hand(hand, Game::consume_held);
                 } else if let Some(r) = self.remote.as_mut() {
                     // BlockItem.place plays its sound only once the block is set: the
                     // server's resend of the target it refused is no placement.

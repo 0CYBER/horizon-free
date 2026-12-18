@@ -1858,26 +1858,10 @@ impl MotionWorld<'_, '_, '_> {
         if self.player.block_effects {
             self.apply_effects_from_blocks()?;
         }
-        // LivingEntity.aiStep "freezing" (server).
-        if !self.player.in_powder_snow || !self.player.can_freeze() {
-            self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
+        if !self.player.client_side {
+            self.server_freezing()?;
         }
-        self.player.remove_frost()?;
-        let on = self.support(movement_support::LEGACY_SUPPORT_OFFSET)?;
-        let on_air = self.assets.registry.state(self.block(on)).is_none_or(|s| {
-            matches!(
-                s.name.as_str(),
-                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
-            )
-        });
-        self.player.try_add_frost(on_air)?;
         self.update_soul_speed_block()?;
-        if self.player.health.tick_count % 40 == 0
-            && self.player.is_fully_frozen()
-            && self.player.can_freeze()
-        {
-            self.freeze_damage()?;
-        }
         if self.player.auto_spin_attack_ticks > 0 {
             self.player.auto_spin_attack_ticks -= 1;
             self.check_auto_spin_attack(before_travel);
@@ -2104,16 +2088,32 @@ impl MotionWorld<'_, '_, '_> {
     /// moves its client sent since `from` (in its history): the damage of
     /// magma, cactus, lit campfires and grown sweet berry bushes, and powder
     /// snow's FREEZE, then `LivingEntity.aiStep`'s freezing and its damage.
-    /// Its client moves it, so the slowing and the rest are the client's.
+    /// Its client moves it, using the movement speed this server sends.
     pub fn server_block_damage(&mut self, from: Vec3) -> Result<()> {
         self.player.old_position = from;
         // Entity.baseTick
         self.player.was_in_powder_snow = self.player.in_powder_snow;
         self.player.in_powder_snow = false;
         self.effects_from_blocks(BlockPass::ServerDamage)?;
-        // LivingEntity.aiStep "freezing" (server).
+        self.server_freezing()
+    }
+
+    /// `LivingEntity.aiStep`'s ServerLevel-only freezing step, after block
+    /// contact. Both the frozen count and the speed modifier are synced.
+    fn server_freezing(&mut self) -> Result<()> {
         if !self.player.in_powder_snow || !self.player.can_freeze() {
             self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
+        }
+        self.player.remove_frost()?;
+        if self.player.ticks_frozen > 0 {
+            let on = self.support(movement_support::LEGACY_SUPPORT_OFFSET)?;
+            let on_air = self.assets.registry.state(self.block(on)).is_none_or(|s| {
+                matches!(
+                    s.name.as_str(),
+                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+                )
+            });
+            self.player.try_add_frost(on_air)?;
         }
         if self.player.health.tick_count % 40 == 0
             && self.player.is_fully_frozen()
@@ -2449,9 +2449,8 @@ impl MotionWorld<'_, '_, '_> {
         if self.player.block_effects {
             self.apply_effects_from_blocks()?;
         }
-        // LivingEntity.aiStep "freezing" (server), as the client predicts it on foot.
-        if !self.player.in_powder_snow || !self.player.can_freeze() {
-            self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
+        if !self.player.client_side {
+            self.server_freezing()?;
         }
         // The vehicle moves the passenger between ticks: the next sweep starts here.
         self.player.old_position = self.player.position;

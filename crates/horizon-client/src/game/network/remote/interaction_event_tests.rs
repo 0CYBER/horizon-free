@@ -2241,6 +2241,11 @@ fn mining_destroy_delay_reads_five_after_a_creative_attack_then_counts_down() {
         game.remote_start_attack();
         assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 5);
 
+        // A hit on the block just broken is now on air. continueAttack
+        // reaches continueDestroyBlock only once another block is there.
+        game.remote_continue_attack(true);
+        assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 5);
+        game.world.set(0, 64, 0, stone).unwrap();
         game.remote_continue_attack(true);
         assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 4);
 

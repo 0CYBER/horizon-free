@@ -318,6 +318,8 @@ pub(super) struct Station {
     /// Stonecutter: the menu's recipe list (horizon_client::menu), its
     /// `selectedRecipeIndex` and the screen's first shown index.
     pub(super) stone: horizon_client::menu::Stonecutter,
+    /// `SmithingMenu.hasRecipeError`, from the server's data slot 0.
+    pub(super) smithing_error: bool,
     pub(super) selected: Option<usize>,
     start: usize,
     /// Stonecutter: the screen's `scrollOffs` (0 to 1) and `scrolling`, the
@@ -358,6 +360,7 @@ impl Station {
             name: String::new(),
             rename: anvil::rename_box(),
             stone: Default::default(),
+            smithing_error: false,
             selected: None,
             start: 0,
             scroll: 0.0,
@@ -774,6 +777,9 @@ impl Game<'_> {
                     s.inputs[1].as_ref(),
                 );
             }
+            // A server's result slot survives the refresh after each menu
+            // event. The client menu itself clears it when an input changes.
+            Kind::Smithing if self.remote.is_some() => {}
             Kind::Smithing => {
                 s.result = data.recipes.smithing_result(
                     &self.loop_context,
@@ -782,6 +788,7 @@ impl Game<'_> {
                     s.inputs[1].as_ref(),
                     s.inputs[2].as_ref(),
                 );
+                s.smithing_error = s.inputs.iter().all(Option::is_some) && s.result.is_none();
             }
             // The menu engine keeps the merchant's result (Game::menu_session).
             Kind::Merchant => {}

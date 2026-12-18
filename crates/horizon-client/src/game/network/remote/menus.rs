@@ -396,7 +396,6 @@ impl Game<'_> {
             // `Gui.setScreen(null)` for a dying player: a new DeathScreen,
             // its buttons waiting again (`DeathScreen.init`).
             self.close_chat_interrupted();
-            self.ui.death_time = 0;
             self.ui.death_confirm = None;
             return;
         }
@@ -965,16 +964,6 @@ mod tests {
         with_game(|game| {
             let (mut reader, _writer) = connect_menu_test(game);
             let spawn = spawn_menu_test(game);
-            game.handle_packet(C::PlayerPosition(play::PlayerPosition {
-                teleport: 1,
-                position: [0.5, 65.0, 0.5],
-                delta: [0.0; 3],
-                yaw: 0.0,
-                pitch: 0.0,
-                relatives: 0,
-            }))
-            .unwrap();
-            assert!(game.player.is_some());
             reader
                 .set_read_timeout(Some(std::time::Duration::from_millis(50)))
                 .unwrap();
@@ -999,6 +988,18 @@ mod tests {
             closed_windows(&mut reader);
 
             for with_chat in [false, true] {
+                // After a respawn the replacement body needs its position
+                // too, before it can open chat or receive a death screen.
+                game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+                    teleport: 1,
+                    position: [0.5, 65.0, 0.5],
+                    delta: [0.0; 3],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    relatives: 0,
+                }))
+                .unwrap();
+                assert!(game.player.is_some());
                 game.handle_packet(C::OpenScreen(play::OpenScreen {
                     container: 12,
                     menu: chest,

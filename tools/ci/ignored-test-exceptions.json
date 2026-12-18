@@ -490,6 +490,14 @@
   {
     "package": "horizon-client",
     "target": "lib",
+    "test": "game::remote::tests::sync_parity_tests::connected_player_sync",
+    "path": "crates/horizon-client/src/game/network/remote/sync_parity_tests.rs",
+    "reason": "parity harness: tools/test_remote_sync_parity.py runs it",
+    "rationale": "The driver compiles the 26.3 client oracle and runs this exact probe with HORIZON_REMOTE_SYNC_TRACE pointing to the loopback trace file. It compares the result to the shipped client, which a prepared-resource daily shard alone cannot do."
+  },
+  {
+    "package": "horizon-client",
+    "target": "lib",
     "test": "game::remote::movement_input_tests::player_world_edge_parity_tests::a_tick_from_the_world_edge_lands_like_vanilla",
     "path": "crates/horizon-client/src/game/network/remote/player_world_edge_parity_tests.rs",
     "reason": "parity harness: tools/test_player_tick_world_edge_parity.py runs it",

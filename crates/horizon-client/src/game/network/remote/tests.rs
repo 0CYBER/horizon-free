@@ -1,5 +1,8 @@
 use super::super::api_values::TryIntoApi;
 
+#[path = "sync_parity_tests.rs"]
+mod sync_parity_tests;
+
 mod predicted_block_notice_tests {
     include!("predicted_block_notice_tests.rs");
 }

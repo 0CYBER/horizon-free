@@ -1787,6 +1787,7 @@ mod provenance_tests {
 
             for item in [
                 "minecraft:potion",
+                "minecraft:powder_snow_bucket",
                 "minecraft:diamond_pickaxe",
                 "minecraft:diamond_axe",
                 "minecraft:diamond_helmet",
@@ -1817,6 +1818,30 @@ mod provenance_tests {
                     })),
                     _ => {
                         game.as_guest(12, |game| match item {
+                            "minecraft:powder_snow_bucket" => {
+                                game.world.chunks.insert(
+                                    (0, 0),
+                                    Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+                                );
+                                game.block_ticks
+                                    .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
+                                    .unwrap();
+                                let stone = game
+                                    .pack
+                                    .assets
+                                    .registry
+                                    .default_state("minecraft:stone")
+                                    .unwrap();
+                                game.world.set(3, 63, 3, stone).unwrap();
+                                let hit = crate::game::Hit {
+                                    pos: [3, 63, 3],
+                                    face: [0, 1, 0],
+                                    point: [3.5, 64.0, 3.5],
+                                    inside: false,
+                                };
+                                assert!(game.use_hand(Some(&hit)).unwrap());
+                                assert_eq!(&*game.block_name([3, 64, 3]), "minecraft:powder_snow");
+                            }
                             "minecraft:diamond_pickaxe" => game.damage_held(u32::MAX),
                             "minecraft:diamond_helmet" => game.hurt_armor(
                                 &horizon_client::health::HurtSource {
@@ -1832,7 +1857,13 @@ mod provenance_tests {
                         .unwrap();
                     }
                 }
-                assert!(current(game).is_none(), "{item}");
+                if item == "minecraft:powder_snow_bucket" {
+                    let returned = current(game).unwrap();
+                    assert_eq!((&*returned.item, returned.count), ("minecraft:bucket", 1));
+                    assert!(!returned.stack_id.same_id(used.stack_id));
+                } else {
+                    assert!(current(game).is_none(), "{item}");
+                }
                 let at = Location::PlayerSlot {
                     player: 12,
                     slot: if armor { 103 } else { 0 },

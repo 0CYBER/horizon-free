@@ -83,6 +83,9 @@ impl Game<'_> {
     /// vehicle and sprint, or `sendPosition`'s sprint and move. The held slot is not sent here:
     /// `MultiPlayerGameMode.tick` sends it at the start of the next tick (`remote_handle_input`).
     pub(super) fn remote_send_state_body(&mut self, input: u8) {
+        if self.local_player_removed() {
+            return;
+        }
         let Some(p) = self.player.as_ref() else {
             return;
         };

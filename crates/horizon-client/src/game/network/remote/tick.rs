@@ -72,6 +72,13 @@ impl Game<'_> {
         self.capture_loaded_world();
     }
 
+    /// `LocalPlayer.tickDeath` removes the body on its twentieth dead tick.
+    /// The window keeps it for the camera, but `ClientLevel.tickEntities` no
+    /// longer ticks it and `Minecraft.tick` skips `sendChanges` from then on.
+    pub(super) fn local_player_removed(&self) -> bool {
+        self.ui.death_time >= 20
+    }
+
     /// One client tick while connected (Minecraft.tick with a ClientLevel).
     pub(super) fn tick_remote_body(&mut self) -> Result<()> {
         self.tick_remote_level()?;
@@ -166,11 +173,12 @@ impl Game<'_> {
         // Those added before it tick before it: their pushes reach this move.
         let pushed = pushed_after.add_vector(self.remote_pushes(true));
         let sprint_window = self.settings.sprint_window;
+        if self.player.is_none() || self.local_player_removed() {
+            return Ok(());
+        }
         // `ClientLevel.tickNonPassenger` counts the local player before LocalPlayer.tick's
         // loaded check, including while the level is frozen.
-        if self.player.is_some()
-            && let Some(r) = self.remote.as_mut()
-        {
+        if let Some(r) = self.remote.as_mut() {
             r.own_tick_count = r.own_tick_count.wrapping_add(1);
         }
         if self.player.is_none() || !self.remote.as_ref().is_some_and(|r| r.loaded_sent) {
@@ -327,16 +335,15 @@ impl Game<'_> {
             [player.velocity.x, player.velocity.y, player.velocity.z],
             [player.position.x, player.position.y, player.position.z],
         );
-        // LivingEntity.tickDeath: the local player counts its deathTime once
-        // per client tick while dead (the camera's death roll and zoom).
-        if self.screen == Screen::Dead {
-            self.ui.death_time = self.ui.death_time.saturating_add(1);
-        }
         let sleeping = self.sleeping;
         let sleep_position = sleeping.and_then(|head| self.sleeping_position(head));
         let Some(player) = self.player.as_mut() else {
             return Ok(());
         };
+        // The entity's deathTime, not the age of a possibly replaced DeathScreen.
+        if player.health.dead_or_dying() {
+            self.ui.death_time += 1;
+        }
         let was_gliding = was_gliding_before_hook.unwrap_or(player.fall_flying);
         let dead = self.screen == Screen::Dead;
         // LivingEntity.isImmobile: a sleeper lies still, even if its bed's

@@ -470,7 +470,7 @@ impl Game<'_> {
                             );
                         }
                     }
-                    if s.inputs.iter().all(Option::is_some) && s.result.is_none() {
+                    if s.smithing_error {
                         batch.sprite(
                             atlas,
                             "gui/sprites/container/smithing/error",

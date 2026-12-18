@@ -11,6 +11,7 @@ horizon-client-lib entity_nbt::equipment_tests::write_fixtures HORIZON_WRITE_FIX
 horizon-client-lib save::far_census::far_floating_cells_per_level HORIZON_FAR_SAVE harness
 horizon-client game::maps::save_tests::saved_map_codec_fixture tools/test_map_saved_data_parity.py harness
 horizon-client game::fishing::tests::breeze_hook_parity_fixture tools/test_breeze_hook_parity.py harness
+horizon-client game::remote::tests::sync_parity_tests::connected_player_sync tools/test_remote_sync_parity.py harness
 horizon-client game::remote_mob_data::tests::mob_air_parity_fixture tools/test_mob_air_parity.py harness
 horizon-client game::remote_mob_data::tests::raider_celebration_parity_fixture tools/test_raider_celebration_parity.py harness
 horizon-client-lib item_render::glint_tests::external_item_atlas_oracle HORIZON_GLINT_ROOT harness

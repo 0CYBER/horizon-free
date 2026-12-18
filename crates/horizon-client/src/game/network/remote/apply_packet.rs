@@ -127,6 +127,7 @@ impl Game<'_> {
                 self.debug_subscriber.clear();
                 self.forget_synced_recipes();
                 self.level.hardcore = p.hardcore;
+                self.ui.death_time = 0;
                 // handleLogin: startWaitingForNewLevel with Reason.OTHER, which
                 // replaces ServerReconfigScreen.
                 if let Some(r) = self.remote.as_mut() {
@@ -212,6 +213,7 @@ impl Game<'_> {
                 }
             }
             C::Respawn(p) => {
+                self.ui.death_time = 0;
                 // The new LocalPlayer copies reduced debug info through its setter.
                 self.debug_entries.invalidate();
                 let old_player = self.remote.as_ref().map(|r| (r.entity_id, r.profile));
@@ -1553,7 +1555,11 @@ impl Game<'_> {
             // ClientPacketListener.handleSetHealth: LocalPlayer.hurtTo.
             C::SetHealth(p) => {
                 let previous = self.remote.as_ref().map(|r| r.health.0);
+                let revived = p.health > 0.0 && previous.is_some_and(|health| health <= 0.0);
                 let flash = self.remote.as_mut().is_some_and(|r| {
+                    if revived {
+                        r.death_message = None;
+                    }
                     r.health = (p.health, p.food, p.saturation);
                     std::mem::replace(&mut r.flash_on_set_health, true)
                 });
@@ -1569,6 +1575,16 @@ impl Game<'_> {
                     self.input_feedback(horizon_client::input_source::Feedback::Hurt(damage));
                 }
                 self.apply_remote_health();
+                // A server can heal a cancelled death without a Respawn, even after
+                // the twentieth dead tick. Resume this body, not a new player.
+                if revived {
+                    self.ui.death_time = 0;
+                    self.ui.death_confirm = None;
+                    if self.screen == Screen::Dead {
+                        self.set_screen(Screen::Playing);
+                        self.capture(true);
+                    }
+                }
                 // The death screen opens (or the respawn is asked for) with the
                 // death packet when the rule hides it.
                 let shown = self.remote.as_ref().is_none_or(|r| r.show_death_screen);
@@ -1576,7 +1592,6 @@ impl Game<'_> {
                 {
                     self.close_dialogs();
                     self.set_screen(Screen::Dead);
-                    self.ui.death_time = 0;
                     self.ui.death_confirm = None;
                     self.capture(false);
                 }
@@ -1600,7 +1615,6 @@ impl Game<'_> {
                     if self.remote.as_ref().is_none_or(|r| r.show_death_screen) {
                         self.close_dialogs();
                         self.set_screen(Screen::Dead);
-                        self.ui.death_time = 0;
                         self.ui.death_confirm = None;
                         self.capture(false);
                     } else {

@@ -180,39 +180,30 @@ impl Game<'_> {
             && let Some(hit) = self.pick()
         {
             let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
-            let air = self.res.facts().is_air(state);
+            // Minecraft.continueAttack: the tick's block hit may already be
+            // air after an instant break. Neither continue nor stop the dig.
+            if self.res.facts().is_air(state) {
+                return;
+            }
             // InputEvent.InteractionKeyMappingTriggered, before the dig goes on:
             // a cancel digs nothing and swings unless the mod said not to.
-            let canceled = if air {
-                None
-            } else {
-                self.native_interaction(
+            if let Some(swing) = self
+                .native_interaction(
                     InteractionKey::Attack,
                     Hand::Main,
                     mod_api::InteractionAttempt::Held,
                 )
                 .canceled_swing()
-            };
-            if canceled.is_none() && !air {
-                // MultiPlayerGameMode.continueDestroyBlock starts with ensureHasSentCarriedItem.
-                self.remote_send_carried();
-            }
-            if let Some(swing) = canceled {
+            {
                 if swing {
                     self.remote_swing_packet();
                 }
-            } else if self.remote_break_restricted(hit.pos) {
-                // continueDestroyBlock returned false: no swing.
-            } else if !air {
-                if self.remote_mining(false) {
-                    self.remote_swing_packet();
-                }
-            } else {
-                if let Some(r) = self.remote.as_mut() {
-                    r.destroying = None;
-                    r.is_destroying = false;
-                }
-                self.mining = None;
+                return;
+            }
+            // MultiPlayerGameMode.continueDestroyBlock starts with ensureHasSentCarriedItem.
+            self.remote_send_carried();
+            if !self.remote_break_restricted(hit.pos) && self.remote_mining(false) {
+                self.remote_swing_packet();
             }
         } else {
             // `stopDestroyBlock` returns at once for a break that is not running: a pick that

@@ -124,15 +124,10 @@ impl Game<'_> {
             if self.veto_mining_prediction(hit.pos, hit.face, true, proposed) {
                 return false;
             }
-            // startDestroyBlock aborts only a break that is running; a target left by a stop that
-            // ended one is just replaced by the START below.
-            let aborted = self.remote.as_mut().and_then(|r| {
-                if !std::mem::take(&mut r.is_destroying) {
-                    return None;
-                }
-                r.destroying.take()
-            });
-            if let Some((old, _, _)) = aborted {
+            // startDestroyBlock sends ABORT but only replaces the old target
+            // when the new break takes time. After an instant break a release
+            // still calls stopDestroyBlock on the running target.
+            if running && let Some((old, _, _)) = self.remote.as_ref().and_then(|r| r.destroying) {
                 let old_state = self.world.block(old[0], old[1], old[2]);
                 self.tutorial_destroy(old_state, -1.0);
                 self.send(S::PlayerAction(play::PlayerAction {

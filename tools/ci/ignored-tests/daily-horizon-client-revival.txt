@@ -1,0 +1,1 @@
+horizon-client game::remote::tests::sync_parity_tests::restored_health_restarts_the_same_body_after_death_removal lib daily resources

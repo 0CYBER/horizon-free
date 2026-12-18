@@ -93,20 +93,16 @@ impl Game<'_> {
                     self.pause_menu = true;
                     self.capture(false);
                 }
-                Screen::Creative => {
-                    self.pad_clear_focus();
-                    self.mod_browser_closed();
-                    self.carried = None;
-                    self.set_screen(Screen::Playing);
-                    self.capture(true);
-                }
-                Screen::Paused | Screen::Inventory => {
+                Screen::Paused | Screen::Inventory | Screen::Creative => {
                     // RecipeBookComponent.keyPressed: a narrow window's open
                     // book takes Escape to close itself, not the screen.
                     if self.screen == Screen::Inventory && self.recipe_book_escape() {
                         return Ok(false);
                     }
-                    self.close_container();
+                    // Only AbstractContainerScreen.onClose calls LocalPlayer.closeContainer.
+                    if self.screen != Screen::Paused {
+                        self.close_container();
+                    }
                     self.pause_focus = None;
                     self.set_screen(Screen::Playing);
                     self.pause_menu = true;
@@ -251,15 +247,7 @@ impl Game<'_> {
                         self.open_player_inventory();
                     }
                 }
-                Screen::Creative => {
-                    self.pad_clear_focus();
-                    if let Some(c) = self.carried.take() {
-                        let _ = self.add_stack_to_inventory(c);
-                    }
-                    self.set_screen(Screen::Playing);
-                    self.capture(true);
-                }
-                Screen::Inventory => {
+                Screen::Creative | Screen::Inventory => {
                     self.close_container();
                     self.set_screen(Screen::Playing);
                     self.capture(true);

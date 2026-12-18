@@ -192,8 +192,7 @@ fn a_part_decides_whether_a_changed_stick_restarts_the_break() {
                 game.inventory[0] = Some(ItemStack::new("minecraft:stick", 1));
                 game.selected = 0;
                 let began = game.main_hand_key();
-                // The same stick, a few more of it or a little damage: the same break,
-                // and the part sees it asked.
+                // More of the same stick keeps the break; the part sees it asked.
                 assert!(game.same_destroying_item(&began));
                 game.inventory[0].as_mut().unwrap().count = 3;
                 assert!(game.same_destroying_item(&began));
@@ -224,8 +223,9 @@ fn without_a_part_the_break_compares_item_and_components() {
         game.selected = 0;
         let began = game.main_hand_key();
         game.inventory[0].as_mut().unwrap().count = 5;
-        game.inventory[0].as_mut().unwrap().damage = 2;
         assert!(game.same_destroying_item(&began));
+        game.inventory[0].as_mut().unwrap().damage = 2;
+        assert!(!game.same_destroying_item(&began));
         game.inventory[0] = Some(ItemStack::new("minecraft:diamond_pickaxe", 1));
         assert!(!game.same_destroying_item(&began));
         game.inventory[0] = None;

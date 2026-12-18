@@ -99,6 +99,7 @@ impl Game<'_> {
             (Kind::Loom, 0) => s.loom.selected = usize::try_from(value).ok(),
             // StonecutterMenu.selectedRecipeIndex.
             (Kind::Stonecutter, 0) => s.selected = usize::try_from(value).ok(),
+            (Kind::Smithing, 0) => s.smithing_error = value != 0,
             // AnvilMenu.cost. A cost outside this short is corrected by
             // `remote_anvil_wide_cost`, which arrives after this packet.
             (Kind::Anvil, 0) => s.anvil.cost = i32::from(value),
