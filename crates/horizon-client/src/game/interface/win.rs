@@ -73,7 +73,7 @@ impl Game<'_> {
                 sprite("environment/end_sky"),
                 sprite("entity/end_portal/end_portal"),
             ],
-            game_time: (self.world.game_time % 24000) as f32 / 24000.0,
+            game_time: horizon_client::gfx::shader_game_time(self.world.game_time, 0.0),
         };
         win.screen.draw_background(batch, &self.gui.atlas, fill);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);

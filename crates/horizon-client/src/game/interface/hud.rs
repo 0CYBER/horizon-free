@@ -135,10 +135,10 @@ impl Game<'_> {
         }
         batch.reset(size, self.settings.gui_scale_inputs());
         batch.glint_colour = self.pvp_glint_texel();
-        // GlobalSettingsUniform's GameTime, for a resource pack's text shader.
-        batch.game_time = ((self.world.game_time.rem_euclid(24000)) as f32
-            + self.clock.fraction() as f32)
-            / 24000.0;
+        batch.game_time = horizon_client::gfx::shader_game_time(
+            self.world.game_time,
+            self.clock.fraction() as f32,
+        );
         let (w, h) = (batch.width, batch.height);
         // DialogScreen keeps its previous screen for closing, but only the
         // active screen is rendered by Gui.extractRenderState.
