@@ -5,13 +5,17 @@
 at the column's top, `onAboveBubbleColumn` (0.1 up); a projectile's push is not clamped like other entities'. The
 throwables (`ThrowableProjectile.tick`), the fireballs and wind charges (`AbstractHurtingProjectile.tick`) and
 shulker bullets get it through the `applyEffectsFromBlocks` of their tick, a throwable also on its first tick
-before gravity (`handleFirstTickBubbleColumn`).
+before gravity (`handleFirstTickBubbleColumn`). An ender pearl is the exception: `ThrownEnderpearl` uses `Entity`'s
+clamped handlers, once a tick, which is what lets it hover at the top of a stasis chamber.
 
 A vanilla dedicated server and Horizon's each load a copy of one flat world vanilla generated first. Soul sand
 under two pools of water four deep makes two upward bubble columns, left to form with ticking on. Ticking is then
 frozen and a snowball with no gravity and a small fireball with no acceleration, both still, are summoned at the bottom
-of one column each; the servers are stepped and after every step each projectile's exact Pos and Motion are read with
-`data get`. The transcripts must match vanilla's (the oracle) line for line, and vanilla's must show both rising.
+of one column each. Ender pearls go in three more pools: one still at the bottom of an upward column, one still at the
+top of another left open to the sky, and one thrown down at 1.5 blocks a tick into a downward column over magma. The servers are stepped and
+after every step each projectile's exact Pos and Motion are read with `data get`. The transcripts must match vanilla's
+(the oracle) line for line, and vanilla's must show the snowball, the fireball and the first pearl rising, the top
+pearl thrown up by the surface, and the thrown pearl caught by the clamp.
 """
 import re
 import sys
@@ -26,23 +30,28 @@ except ImportError:
 
 NAME = 'projectile-bubble-column-parity'
 TICKS = 8
-TAGS = ['snowball', 'fireball']
+TAGS = ['snowball', 'fireball', 'pearl', 'surface_pearl', 'fast_pearl']
 NUMBER = re.compile(r'(-?[0-9][0-9.E-]*)[df]')
 
 
-def pool(x):
-    """Soul sand at (x, -61, 4) under water up to -57, walled in glass."""
+def pool(x, floor='minecraft:soul_sand'):
+    """`floor` (soul sand: up, magma: down) at (x, -61, 4) under water up to -57, walled in glass."""
     return [
         f'fill {x - 1} -61 3 {x + 1} -56 5 minecraft:glass',
-        f'setblock {x} -61 4 minecraft:soul_sand',
+        f'setblock {x} -61 4 {floor}',
         f'fill {x} -60 4 {x} -57 4 minecraft:water',
     ]
 
 
-SETUP = ['time set 6000', *pool(4), *pool(10)]
+# The pool at x 22 is open at the top, so its column has a surface (`onAboveBubbleColumn`).
+SETUP = ['time set 6000', *pool(4), *pool(10), *pool(16), *pool(22), 'setblock 22 -56 4 minecraft:air',
+         *pool(28, 'minecraft:magma_block')]
 SUMMON = ['summon minecraft:snowball 4.5 -59.9 4.5 {Motion:[0.0d,0.0d,0.0d],NoGravity:1b,Tags:["snowball"]}',
           'summon minecraft:small_fireball 10.5 -59.9 4.5 '
-          '{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d,Tags:["fireball"]}']
+          '{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d,Tags:["fireball"]}',
+          'summon minecraft:ender_pearl 16.5 -59.9 4.5 {Motion:[0.0d,0.0d,0.0d],Tags:["pearl"]}',
+          'summon minecraft:ender_pearl 22.5 -56.95 4.5 {Motion:[0.0d,0.0d,0.0d],Tags:["surface_pearl"]}',
+          'summon minecraft:ender_pearl 28.5 -57.5 4.5 {Motion:[0.0d,-1.5d,0.0d],Tags:["fast_pearl"]}']
 
 
 def run(label, command, world, build):
@@ -92,14 +101,27 @@ def height(lines, tick, tag):
     return float(line.split('pos ')[1].split()[1]) if ' pos ' in line else None
 
 
+def vertical_speed(lines, tick, tag):
+    line = next(l for l in lines if l.startswith(f'tick {tick} {tag} '))
+    return float(line.split('motion ')[1].split()[1]) if ' motion ' in line else None
+
+
 def proves(vanilla):
     """Why vanilla's transcript does not show what this harness is for, or None."""
-    for tag in TAGS:
+    for tag in ('snowball', 'fireball', 'pearl'):
         first, last = height(vanilla, 0, tag), height(vanilla, TICKS, tag)
         if first is None or last is None:
             return f'the {tag} is gone'
         if not last > first + 0.5:
             return f'the {tag} did not rise'
+    # Entity.handleOnAboveBubbleColumn: the top of the column throws the pearl up.
+    speed = vertical_speed(vanilla, 1, 'surface_pearl')
+    if speed is None or not speed > 0.0:
+        return f'the surface pearl was not thrown up ({speed})'
+    # Entity.handleOnInsideBubbleColumn: a pearl dragged down falls no faster than 0.3 a tick.
+    speed = vertical_speed(vanilla, 1, 'fast_pearl')
+    if speed is None or speed != -0.3:
+        return f'the thrown pearl was not clamped to -0.3 ({speed})'
     return None
 
 

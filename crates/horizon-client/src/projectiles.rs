@@ -1986,7 +1986,9 @@ impl Projectile {
             .is_some()
     }
     /// `Projectile.onAboveBubbleColumn` / `onInsideBubbleColumn`: unlike
-    /// `Entity`'s, a projectile's pushes are not clamped.
+    /// `Entity`'s, a projectile's pushes are not clamped. `ThrownEnderpearl`
+    /// overrides both with `Entity`'s clamped handlers, which is what lets a
+    /// pearl hover at the top of a stasis chamber.
     fn bubble_column_push(&mut self, drag: bool, surface: bool, at: [i32; 3]) {
         if surface {
             self.bubble_surfaces.push(at);
@@ -1996,6 +1998,10 @@ impl Projectile {
             if let Some(arrow) = self.arrow.as_mut() {
                 arrow.fall_distance = 0.0;
             }
+        }
+        if self.kind == ProjectileKind::EnderPearl {
+            crate::motion::BubbleColumn { drag, surface }.push(&mut self.velocity);
+            return;
         }
         self.velocity.y += match (drag, surface) {
             (true, _) => -0.03,
@@ -2690,8 +2696,8 @@ mod tests {
     fn a_pearl_in_a_bubble_column_is_pushed_after_it_moves() {
         // ThrowableProjectile.tick: gravity 0.03, the water drag 0.8F, the
         // move, then applyEffectsFromBlocks' BubbleColumnBlock.entityInside:
-        // Projectile.onInsideBubbleColumn adds 0.06 (-0.03 dragging down) and
-        // onAboveBubbleColumn 0.1 at the surface, with no clamp.
+        // ThrownEnderpearl.onInsideBubbleColumn adds 0.06 (-0.03 dragging
+        // down) and onAboveBubbleColumn 0.1 at the surface, once a tick.
         let drag = f64::from(0.8_f32);
         for (column, push) in [
             (
@@ -2816,6 +2822,36 @@ mod tests {
             surface: false,
         });
         assert_eq!(p.velocity.y, 0.12);
+    }
+    /// `ThrownEnderpearl` overrides the bubble column handlers with `Entity`'s
+    /// clamped ones (`handleOnInsideBubbleColumn`: at least -0.3 dragging down,
+    /// at most 0.7 rising; `handleOnAboveBubbleColumn`: at least -0.9), where
+    /// any other projectile's push is unclamped. A pearl thrown hard into a
+    /// column is caught; a snowball keeps its speed.
+    #[test]
+    fn a_fast_pearl_in_a_bubble_column_is_clamped_like_an_entity() {
+        let water = f64::from(0.8_f32);
+        let tick = |kind, velocity: f64, drag, surface| {
+            let mut p = Projectile::new(kind, Vec3::new(0.5, 100.2, 0.5), None);
+            p.age = 5;
+            p.touching_water = true;
+            p.velocity = Vec3::new(0.0, velocity, 0.0);
+            p.tick_remote(&Column { drag, surface });
+            p.velocity.y
+        };
+        assert_eq!(tick(ProjectileKind::EnderPearl, -1.5, true, false), -0.3);
+        assert_eq!(tick(ProjectileKind::EnderPearl, -1.5, true, true), -0.9);
+        assert_eq!(tick(ProjectileKind::EnderPearl, 2.0, false, false), 0.7);
+        // The snowball's move sweeps its box through three column blocks
+        // (y 98..=100 falling, 100..=102 rising), each pushing it once.
+        assert_eq!(
+            tick(ProjectileKind::Snowball, -1.5, true, false),
+            -1.53 * water - 0.03 - 0.03 - 0.03
+        );
+        assert_eq!(
+            tick(ProjectileKind::Snowball, 2.0, false, false),
+            1.97 * water + 0.06 + 0.06 + 0.06
+        );
     }
     #[test]
     fn a_pearl_outside_any_bubble_column_only_falls() {
