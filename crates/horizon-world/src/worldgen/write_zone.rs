@@ -12,10 +12,12 @@ impl GenerationWriteZone {
     pub fn new(center: ChunkPos, radius: i32) -> Self {
         Self { center, radius }
     }
+    #[inline]
     pub fn contains_chunk(self, chunk: ChunkPos) -> bool {
         self.center.x.wrapping_sub(chunk.x).wrapping_abs() <= self.radius
             && self.center.z.wrapping_sub(chunk.z).wrapping_abs() <= self.radius
     }
+    #[inline]
     pub fn contains_block(self, position: BlockPos) -> bool {
         self.contains_chunk(position.chunk())
     }
@@ -39,6 +41,7 @@ impl UpgradeWriteHeight {
             max_y: min_y.wrapping_add(height).wrapping_sub(1),
         }
     }
+    #[inline]
     pub fn contains(self, y: i32) -> bool {
         y >= self.min_y && y <= self.max_y
     }
