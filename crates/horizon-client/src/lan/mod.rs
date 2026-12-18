@@ -2229,10 +2229,11 @@ mod tests {
         mod_platform::testing::with_mods(mods, || {
             let stop = Arc::new(AtomicBool::new(false));
             let (shared, stopped) = (lan.shared.clone(), stop.clone());
-            let accept = mod_platform::testing::inherit_mods(move |listener: &TcpListener| {
-                accept_loop(listener.try_clone().unwrap(), shared.clone(), &stopped);
+            // Move the bound listener as in listen_on. A clone can block in accept on Windows.
+            let accept = mod_platform::testing::inherit_mods(move |_: &()| {
+                accept_loop(listener, shared, &stopped);
             });
-            let worker = spawn_accept(move || accept(&listener)).unwrap();
+            let worker = spawn_accept(move || accept(&())).unwrap();
             // The legacy ping's one byte, which an accepted connection answers.
             let ping = || {
                 let mut socket = TcpStream::connect(address).unwrap();
