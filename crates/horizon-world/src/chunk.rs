@@ -634,14 +634,13 @@ impl ChunkData {
 fn id_in(
     palette: &[BlockStateId],
     counts: &[u16],
-    last: &mut Option<(BlockStateId, u32)>,
+    last: &mut u32,
     state: BlockStateId,
 ) -> Option<u32> {
-    if let Some((seen, id)) = *last
-        && seen == state
-        && counts[id as usize] != 0
-    {
-        return Some(id);
+    // `last` is the cached palette slot (`u32::MAX` for none); the cached
+    // state is that slot's entry, overwritten whenever the slot is reused.
+    if *last != u32::MAX && palette[*last as usize] == state && counts[*last as usize] != 0 {
+        return Some(*last);
     }
     // A dead slot is still on `free`; reviving it without removing it there
     // would let the next new state overwrite it. Only live slots count.
@@ -649,7 +648,7 @@ fn id_in(
         .iter()
         .zip(counts)
         .position(|(&v, &count)| count != 0 && v == state)? as u32;
-    *last = Some((state, id));
+    *last = id;
     Some(id)
 }
 #[cold]
@@ -667,29 +666,44 @@ fn int_or_zero(tag: &Tag, name: &str) -> i32 {
 fn out_of_bounds() -> io::Error {
     invalid("section index out of bounds")
 }
+#[allow(clippy::box_collection)] // `free`: boxing keeps an empty list one pointer inline
 pub struct BlockSection<'r> {
     palette: Vec<BlockStateId>,
-    last: Option<(BlockStateId, u32)>,
+    // Cached palette slot for `id_in` (`u32::MAX` for none).
+    last: u32,
     counts: Vec<u16>,
-    free: Vec<u32>,
-    storage: Option<PackedStorage>,
+    // Boxed: most sections never free a slot, so the empty list costs one
+    // pointer inline instead of a `Vec` header in every resident section.
+    free: Option<Box<Vec<u32>>>,
+    // Boxed for the same reason: a uniform section (the common case) would
+    // otherwise carry the whole `PackedStorage` header inline.
+    storage: Option<Box<PackedStorage>>,
     registry: &'r BlockRegistry,
-    extra: Compound,
+    // Boxed: sections loaded from NBT usually carry no keys beyond
+    // `palette`/`data`, so the empty map costs one pointer inline.
+    extra: Option<Box<Compound>>,
 }
 impl<'r> BlockSection<'r> {
     /// The section's heap bytes: its packed storage, and its palette, counts
     /// and free list (`horizon-ctl memory`; extra NBT not counted).
     pub fn heap_bytes(&self) -> [usize; 2] {
+        let mut free_bytes = 0;
+        if let Some(free) = &self.free {
+            free_bytes =
+                free.capacity() * std::mem::size_of::<u32>() + std::mem::size_of::<Vec<u32>>();
+        }
         [
-            self.storage.as_ref().map_or(0, PackedStorage::heap_bytes),
+            self.storage
+                .as_ref()
+                .map_or(0, |s| s.heap_bytes() + std::mem::size_of::<PackedStorage>()),
             self.palette.capacity() * std::mem::size_of::<BlockStateId>()
                 + self.counts.capacity() * std::mem::size_of::<u16>()
-                + self.free.capacity() * std::mem::size_of::<u32>(),
+                + free_bytes,
         ]
     }
     /// Bits per block of its packed storage, 0 for a single-state section.
     pub fn storage_bits(&self) -> u8 {
-        self.storage.as_ref().map_or(0, PackedStorage::bits)
+        self.storage.as_ref().map_or(0, |s| s.bits())
     }
     pub fn registry(&self) -> &'r BlockRegistry {
         self.registry
@@ -700,12 +714,12 @@ impl<'r> BlockSection<'r> {
         }
         Ok(Self {
             palette: vec![state],
-            last: Some((state, 0)),
+            last: 0,
             counts: vec![4096],
-            free: Vec::new(),
+            free: None,
             storage: None,
             registry,
-            extra: Compound::new(),
+            extra: None,
         })
     }
     pub fn from_nbt(tag: &Tag, registry: &'r BlockRegistry) -> io::Result<Self> {
@@ -729,7 +743,8 @@ impl<'r> BlockSection<'r> {
         if bits == 0 {
             let state = registry.resolve(&BlockState::from_nbt(&palette_tags[0])?)?;
             let mut section = Self::uniform(state, registry)?;
-            section.extra = extra_fields(map, &palette_key, &data_key, false);
+            let extra = extra_fields(map, &palette_key, &data_key, false);
+            section.extra = (!extra.is_empty()).then(|| Box::new(extra));
             return Ok(section);
         }
 
@@ -756,6 +771,7 @@ impl<'r> BlockSection<'r> {
             .map(|t| registry.resolve(&BlockState::from_nbt(t)?))
             .collect::<io::Result<Vec<_>>>()?;
         let extra = extra_fields(map, &palette_key, &data_key, true);
+        let extra = (!extra.is_empty()).then(|| Box::new(extra));
 
         let mut live_count = 0usize;
         let mut first_live = 0usize;
@@ -800,21 +816,23 @@ impl<'r> BlockSection<'r> {
         }
 
         if !has_duplicates {
-            let mut free = Vec::new();
-            if live_count < palette_len {
-                free.reserve(palette_len - live_count);
+            let free = if live_count < palette_len {
+                let mut free = Vec::with_capacity(palette_len - live_count);
                 for (i, &count) in counts.iter().enumerate() {
                     if count == 0 {
                         free.push(i as u32);
                     }
                 }
-            }
+                Some(Box::new(free))
+            } else {
+                None
+            };
             return Ok(Self {
-                last: Some((resolved[first_live], first_live as u32)),
+                last: first_live as u32,
                 palette: resolved,
                 counts,
                 free,
-                storage: Some(storage),
+                storage: Some(Box::new(storage)),
                 registry,
                 extra,
             });
@@ -850,11 +868,11 @@ impl<'r> BlockSection<'r> {
             dedup_storage.write(i, remap[old_id as usize]);
         }
         Ok(Self {
-            last: Some((dedup_palette[0], 0)),
+            last: 0,
             palette: dedup_palette,
             counts: dedup_counts,
-            free: Vec::new(),
-            storage: Some(dedup_storage),
+            free: None,
+            storage: Some(Box::new(dedup_storage)),
             registry,
             extra,
         })
@@ -868,7 +886,7 @@ impl<'r> BlockSection<'r> {
             .any(|(&state, &count)| count != 0 && predicate(state))
     }
     pub fn bits(&self) -> u8 {
-        self.storage.as_ref().map_or(0, PackedStorage::bits)
+        self.storage.as_ref().map_or(0, |s| s.bits())
     }
     #[inline]
     pub fn get(&self, index: usize) -> io::Result<BlockStateId> {
@@ -913,7 +931,11 @@ impl<'r> BlockSection<'r> {
         // A uniform section has one palette slot, all 4,096 blocks and no free
         // slots, so a write either matches it or grows it to two states.
         let Some(storage) = self.storage.as_ref() else {
-            debug_assert!(self.palette.len() == 1 && self.counts == [4096] && self.free.is_empty());
+            debug_assert!(
+                self.palette.len() == 1
+                    && self.counts == [4096]
+                    && self.free.as_ref().is_none_or(|f| f.is_empty())
+            );
             let old = self.palette[0];
             if old == state {
                 return Ok(old);
@@ -921,11 +943,11 @@ impl<'r> BlockSection<'r> {
             let bits = bits_for_palette(2, 4);
             let mut storage = PackedStorage::new(bits, 4096).map_err(|e| invalid(e.to_string()))?;
             storage.write(index, 1);
-            self.storage = Some(storage);
+            self.storage = Some(Box::new(storage));
             self.palette.push(state);
             self.counts[0] = 4095;
             self.counts.push(1);
-            self.last = Some((state, 1));
+            self.last = 1;
             return Ok(old);
         };
         // The slot at `index` is the old state's id, so no palette lookup is
@@ -943,13 +965,13 @@ impl<'r> BlockSection<'r> {
             None if self.counts[old_id as usize] == 1 => {
                 // Replacing the last occurrence can reuse its slot without repacking.
                 self.palette[old_id as usize] = state;
-                self.last = Some((state, old_id));
+                self.last = old_id;
                 return Ok(old);
             }
             None => {
-                if let Some(id) = self.free.pop() {
+                if let Some(id) = self.free.as_mut().and_then(|f| f.pop()) {
                     self.palette[id as usize] = state;
-                    self.last = Some((state, id));
+                    self.last = id;
                     id
                 } else {
                     let id = self.palette.len() as u32;
@@ -961,11 +983,11 @@ impl<'r> BlockSection<'r> {
                             storage.write(i, self.storage.as_ref().unwrap().read(i));
                         }
                         slot = storage.slot_of(index);
-                        self.storage = Some(storage);
+                        self.storage = Some(Box::new(storage));
                     }
                     self.palette.push(state);
                     self.counts.push(0);
-                    self.last = Some((state, id));
+                    self.last = id;
                     id
                 }
             }
@@ -978,16 +1000,20 @@ impl<'r> BlockSection<'r> {
         let new_count = self.counts[id as usize] + 1;
         self.counts[id as usize] = new_count;
         if old_count == 0 {
-            self.free.push(old_id);
-            if self.last == Some((old, old_id)) {
-                self.last = None;
+            self.free
+                .get_or_insert_with(|| Box::new(Vec::new()))
+                .push(old_id);
+            if self.last == old_id {
+                self.last = u32::MAX;
             }
         }
         if new_count == 4096 {
             self.palette = vec![state];
-            self.last = Some((state, 0));
+            self.last = 0;
             self.counts = vec![4096];
-            self.free.clear();
+            if let Some(free) = &mut self.free {
+                free.clear();
+            }
             self.storage = None;
         }
         Ok(old)
@@ -1057,7 +1083,6 @@ impl<'r> BlockSection<'r> {
         let counts = &mut self.counts;
         let free = &mut self.free;
         let last = &mut self.last;
-        let palette = &self.palette;
         // `counts[id]` is read nowhere in the loop, so its shares are added up.
         let mut gained = 0u16;
         let mut run = self
@@ -1081,18 +1106,21 @@ impl<'r> BlockSection<'r> {
                 added += 1;
             }
             if old_count == 0 {
-                free.push(old_id);
-                if *last == Some((palette[old_id as usize], old_id)) {
-                    *last = None;
+                free.get_or_insert_with(|| Box::new(Vec::new()))
+                    .push(old_id);
+                if *last == old_id {
+                    *last = u32::MAX;
                 }
             }
         }
         counts[id as usize] += gained;
         if self.counts[id as usize] == 4096 {
             self.palette = vec![state];
-            self.last = Some((state, 0));
+            self.last = 0;
             self.counts = vec![4096];
-            self.free.clear();
+            if let Some(free) = &mut self.free {
+                free.clear();
+            }
             self.storage = None;
         }
         Ok(added)
@@ -1128,16 +1156,19 @@ impl<'r> BlockSection<'r> {
             for (i, &id) in indices.iter().enumerate() {
                 packed.write(i, id);
             }
-            Some(packed)
+            Some(Box::new(packed))
         };
-        self.last = new_palette.first().map(|&state| (state, 0));
+        // `new_palette` is never empty: the section held 4,096 cells.
+        self.last = 0;
         self.palette = new_palette;
         self.counts = new_counts;
-        self.free.clear();
+        if let Some(free) = &mut self.free {
+            free.clear();
+        }
         Ok(())
     }
     pub fn to_nbt(&self) -> io::Result<Tag> {
-        let mut map = self.extra.clone();
+        let mut map = self.extra.as_deref().cloned().unwrap_or_default();
         let palette = self
             .palette
             .iter()

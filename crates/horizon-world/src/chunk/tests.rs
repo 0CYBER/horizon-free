@@ -260,7 +260,7 @@ fn baseline_set(
     }
     let id = if let Some(id) = known {
         id
-    } else if let Some(id) = section.free.pop() {
+    } else if let Some(id) = section.free.as_mut().and_then(|f| f.pop()) {
         section.palette[id as usize] = state;
         id
     } else {
@@ -274,7 +274,7 @@ fn baseline_set(
                     storage.set(i, old.get(i).unwrap()).unwrap();
                 }
             }
-            section.storage = Some(storage);
+            section.storage = Some(Box::new(storage));
         }
         section.palette.push(state);
         section.counts.push(0);
@@ -289,12 +289,17 @@ fn baseline_set(
     section.counts[old_id as usize] -= 1;
     section.counts[id as usize] += 1;
     if section.counts[old_id as usize] == 0 {
-        section.free.push(old_id);
+        section
+            .free
+            .get_or_insert_with(|| Box::new(Vec::new()))
+            .push(old_id);
     }
     if section.counts[id as usize] == 4096 {
         section.palette = vec![state];
         section.counts = vec![4096];
-        section.free.clear();
+        if let Some(free) = &mut section.free {
+            free.clear();
+        }
         section.storage = None;
     }
     Ok(old)
@@ -346,17 +351,22 @@ fn reference_fill_run(
             added += 1;
         }
         if section.counts[old_id as usize] == 0 {
-            section.free.push(old_id);
-            if section.last == Some((old_state, old_id)) {
-                section.last = None;
+            section
+                .free
+                .get_or_insert_with(|| Box::new(Vec::new()))
+                .push(old_id);
+            if section.last == old_id {
+                section.last = u32::MAX;
             }
         }
     }
     if section.counts[id as usize] == 4096 {
         section.palette = vec![state];
-        section.last = Some((state, 0));
+        section.last = 0;
         section.counts = vec![4096];
-        section.free.clear();
+        if let Some(free) = &mut section.free {
+            free.clear();
+        }
         section.storage = None;
     }
     Ok(added)
@@ -766,7 +776,7 @@ fn baseline_block_section_from_nbt<'r>(
             .map_or(0, |s| s.get(index).unwrap()) as usize;
         section.set(index, resolved[id])?;
     }
-    section.extra = container.extra;
+    section.extra = (!container.extra.is_empty()).then(|| Box::new(container.extra));
     Ok(section)
 }
 
@@ -940,16 +950,18 @@ fn baseline_paletted_compact(container: &mut PalettedContainer) -> io::Result<()
 fn baseline_section_compact(section: &mut BlockSection<'_>) -> io::Result<()> {
     let values: Vec<_> = (0..4096).map(|i| section.get(i).unwrap()).collect();
     section.palette.clear();
-    section.last = None;
+    section.last = u32::MAX;
     section.counts.clear();
-    section.free.clear();
+    if let Some(free) = &mut section.free {
+        free.clear();
+    }
     for state in &values {
         if let Some(id) = id_in(&section.palette, &section.counts, &mut section.last, *state) {
             section.counts[id as usize] += 1;
         } else {
             section.palette.push(*state);
             section.counts.push(1);
-            section.last = Some((*state, section.palette.len() as u32 - 1));
+            section.last = section.palette.len() as u32 - 1;
         }
     }
     let bits = bits_for_palette(section.palette.len(), 4);
@@ -957,12 +969,12 @@ fn baseline_section_compact(section: &mut BlockSection<'_>) -> io::Result<()> {
         None
     } else {
         let mut storage = PackedStorage::new(bits, 4096).map_err(|e| invalid(e.to_string()))?;
-        let mut last = None;
+        let mut last = u32::MAX;
         for (i, state) in values.iter().enumerate() {
             let id = id_in(&section.palette, &section.counts, &mut last, *state).unwrap();
             storage.set(i, id).unwrap();
         }
-        Some(storage)
+        Some(Box::new(storage))
     };
     Ok(())
 }
