@@ -658,6 +658,220 @@ fn only_horizon_server_tasks_are_background_servers() {
     );
 }
 
+fn write_native_record(dir: &Path, base: &str) {
+    fs::write(
+        dir.join("native-mods.json"),
+        json!({
+            "base": base,
+            "horizon": "0123456789abcdef0123456789abcdef01234567",
+            "target": "client",
+            "mods": [],
+            "left_out": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn write_research_lock(dir: &Path, mc_version: &str) {
+    fs::write(
+        dir.join("research-lock.json"),
+        json!({
+            "minecraft": {
+                "version": mc_version
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn native_build_hosting_copies_base_resources_and_stays_ready_after_base_removal() {
+    let root = scratch("native-base-resources");
+    let versions = root.join("versions");
+    let base = versions.join("v0.3.3");
+    let native = versions.join("native-v0.3.3-abc1234");
+    let rt = root.join("runtime");
+
+    fs::create_dir_all(base.join(".local/horizon-client/26.3-pre-1")).unwrap();
+    fs::write(base.join(PROGRAM), "base-server").unwrap();
+    fs::write(base.join(backend::COMPLETE), "").unwrap();
+    write_research_lock(&base, "26.3-pre-1");
+    fs::write(
+        base.join(".local/horizon-client/26.3-pre-1/horizon-resources.json"),
+        r#"{"from":"base"}"#,
+    )
+    .unwrap();
+
+    fs::create_dir_all(&native).unwrap();
+    fs::write(native.join(PROGRAM), "native-server").unwrap();
+    fs::write(native.join(backend::COMPLETE), "").unwrap();
+    write_research_lock(&native, "26.3-pre-1");
+    write_native_record(&native, "v0.3.3");
+
+    set_up_from_versions(&rt, &versions, "native-v0.3.3-abc1234").unwrap();
+
+    assert_eq!(
+        fs::read_to_string(rt.join("current").join(PROGRAM)).unwrap(),
+        "native-server"
+    );
+    assert_eq!(
+        fs::read_to_string(game_files(&rt, "26.3-pre-1").join("horizon-resources.json")).unwrap(),
+        r#"{"from":"base"}"#
+    );
+    assert!(game_files_ready_in(&rt));
+
+    // Removing the base installation must not break readiness of the active runtime.
+    fs::remove_dir_all(&base).unwrap();
+    assert!(game_files_ready_in(&rt));
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn native_build_hosting_validates_base_record_and_installation() {
+    let root = scratch("native-base-validation");
+    let versions = root.join("versions");
+    let native = versions.join("native-v0.3.3-abc1234");
+    let rt = root.join("runtime");
+    fs::create_dir_all(&native).unwrap();
+    fs::write(native.join(PROGRAM), "native-server").unwrap();
+
+    // Missing native-mods.json
+    let err = set_up_from_versions(&rt, &versions, "native-v0.3.3-abc1234").unwrap_err();
+    assert!(err.contains("native-mods.json"), "{err}");
+
+    // Invalid base tags
+    for bad_base in ["", ".", "..", "../outside", "a/b", "a\\b", "native-other"] {
+        write_native_record(&native, bad_base);
+        let err = set_up_from_versions(&rt, &versions, "native-v0.3.3-abc1234").unwrap_err();
+        assert!(err.contains("invalid base"), "{bad_base:?}: {err}");
+    }
+
+    // Missing base installation prompts reinstall
+    write_native_record(&native, "v0.3.3");
+    let err = set_up_from_versions(&rt, &versions, "native-v0.3.3-abc1234").unwrap_err();
+    assert!(err.contains("reinstall"), "{err}");
+
+    // Base folder without completion marker prompts reinstall
+    fs::create_dir_all(versions.join("v0.3.3/.local/horizon-client/26.3")).unwrap();
+    fs::write(
+        versions.join("v0.3.3/.local/horizon-client/26.3/horizon-resources.json"),
+        "{}",
+    )
+    .unwrap();
+    let err = set_up_from_versions(&rt, &versions, "native-v0.3.3-abc1234").unwrap_err();
+    assert!(err.contains("reinstall"), "{err}");
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn native_build_hosting_rejects_base_symlink_outside_versions() {
+    let root = scratch("native-base-symlink");
+    let versions = root.join("versions");
+    let outside = root.join("outside");
+    let native = versions.join("native-v0.3.3-abc1234");
+    let rt = root.join("runtime");
+
+    fs::create_dir_all(outside.join(".local/horizon-client/26.3")).unwrap();
+    fs::write(outside.join(backend::COMPLETE), "").unwrap();
+    fs::write(
+        outside.join(".local/horizon-client/26.3/horizon-resources.json"),
+        "{}",
+    )
+    .unwrap();
+
+    fs::create_dir_all(&native).unwrap();
+    fs::write(native.join(PROGRAM), "native-server").unwrap();
+    write_native_record(&native, "v0.3.3");
+    std::os::unix::fs::symlink(&outside, versions.join("v0.3.3")).unwrap();
+
+    let err = set_up_from_versions(&rt, &versions, "native-v0.3.3-abc1234").unwrap_err();
+    assert!(err.contains("outside versions/"), "{err}");
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn hosting_rejects_invalid_research_lock_version() {
+    let root = scratch("invalid-research-lock");
+    let versions = root.join("versions");
+    let version = versions.join("v0.3.3");
+    let rt = root.join("runtime");
+
+    fs::create_dir_all(version.join(".local/horizon-client/26.3")).unwrap();
+    fs::write(version.join(PROGRAM), "server").unwrap();
+    fs::write(
+        version.join(".local/horizon-client/26.3/horizon-resources.json"),
+        "{}",
+    )
+    .unwrap();
+
+    // Traversal version in research-lock.json
+    write_research_lock(&version, "../escape");
+    let err = set_up_from_versions(&rt, &versions, "v0.3.3").unwrap_err();
+    assert!(err.contains("research-lock.json"), "{err}");
+
+    // Malformed research-lock.json
+    fs::write(version.join("research-lock.json"), "not json").unwrap();
+    let err = set_up_from_versions(&rt, &versions, "v0.3.3").unwrap_err();
+    assert!(err.contains("research-lock.json"), "{err}");
+
+    // Valid setup, then corrupt active runtime's research-lock.json -> game_files_ready_in is false
+    // and refreshing refuses to report success while the active runtime lock is invalid.
+    write_research_lock(&version, "26.3");
+    set_up_from_versions(&rt, &versions, "v0.3.3").unwrap();
+    assert!(game_files_ready_in(&rt));
+    write_research_lock(&rt.join("current"), "../escape");
+    assert!(!game_files_ready_in(&rt));
+    let err = set_up_from_versions(&rt, &versions, "v0.3.3").unwrap_err();
+    assert!(err.contains("research-lock.json"), "{err}");
+    assert!(!game_files_ready_in(&rt));
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn hosting_refuses_to_refresh_a_runtime_set_up_for_another_minecraft_version() {
+    let root = scratch("runtime-version-mismatch");
+    let versions = root.join("versions");
+    let rt = root.join("runtime");
+
+    let current = versions.join("v0.3.3");
+    fs::create_dir_all(current.join(".local/horizon-client/26.3")).unwrap();
+    fs::write(current.join(PROGRAM), "server").unwrap();
+    fs::write(
+        current.join(".local/horizon-client/26.3/horizon-resources.json"),
+        "{}",
+    )
+    .unwrap();
+    write_research_lock(&current, "26.3");
+    set_up_from_versions(&rt, &versions, "v0.3.3").unwrap();
+    assert!(game_files_ready_in(&rt));
+
+    let other = versions.join("v0.4.0");
+    fs::create_dir_all(other.join(".local/horizon-client/26.3-pre-1")).unwrap();
+    fs::write(other.join(PROGRAM), "other-server").unwrap();
+    fs::write(
+        other.join(".local/horizon-client/26.3-pre-1/horizon-resources.json"),
+        "{}",
+    )
+    .unwrap();
+    write_research_lock(&other, "26.3-pre-1");
+
+    let err = set_up_from_versions(&rt, &versions, "v0.4.0").unwrap_err();
+    assert!(err.contains("already set up for Minecraft 26.3"), "{err}");
+    assert!(!game_files(&rt, "26.3-pre-1")
+        .join("horizon-resources.json")
+        .is_file());
+    assert!(game_files_ready_in(&rt));
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn a_server_command_refuses_the_game_home() {
     let refused = command(&crate::backend::game_home(), &["status"]).unwrap_err();
