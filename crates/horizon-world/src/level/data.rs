@@ -299,6 +299,8 @@ named_blocks! {
     obsidian = "obsidian",
     basalt = "basalt",
     soul_soil = "soul_soil",
+    wither_skeleton_skull = "wither_skeleton_skull",
+    wither_skeleton_wall_skull = "wither_skeleton_wall_skull",
     blue_ice = "blue_ice",
     ice = "ice",
     frosted_ice = "frosted_ice",

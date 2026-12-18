@@ -9,6 +9,10 @@ redstone ore clicked with a block item that may or may not be placeable past
 the clicked face, for
 beds in the Nether and the End, and for doors, trapdoors and fence gates, which a
 hand opens unless their material cannot be (`BlockSetType.canOpenByHand`).
+Wither skeleton skulls placed as the fourth skull of the pattern (floor
+skulls clicked on top, wall skulls clicked on a backing block's face), with
+plain skeleton skulls placed and as side skulls as the non-summoning
+controls, summon or not as `WitherSkullBlock.checkSpawn` decides.
 
 Axe, hoe and shovel clicks use the data-driven `minecraft:block_transformer`
 registry (`ItemStack.useOn` -> `Item.useOn` -> `BlockTransformer.transformBlock`):
@@ -977,6 +981,47 @@ def placement_cases(facts, count, seed):
         yield case
 
 
+def wither_skull_cases(facts):
+    """A player places the fourth skull of the wither pattern (`BlockItem.place`
+    -> `setPlacedBy` -> `WitherSkullBlock.checkSpawn`): both skull blocks
+    summon, a plain skeleton skull as the placed item does not, and neither
+    does a wither skull completing a pattern with a skeleton side skull.
+    Six fixed cases from a stream of their own, always run.
+    """
+    states = d.States(facts)
+    soul_sand = states.get('soul_sand')
+    wither_floor = states.get('wither_skeleton_skull')
+    skeleton_floor = states.get('skeleton_skull')
+    wither_wall = states.get('wither_skeleton_wall_skull', facing='south')
+    skeleton_wall = states.get('skeleton_wall_skull', facing='south')
+    stone = states.get('stone')
+    floor_cells = [[0, 0, 0, soul_sand], [-1, 0, 0, soul_sand], [1, 0, 0, soul_sand],
+                   [0, -1, 0, soul_sand], [-1, 1, 0, wither_floor], [1, 1, 0, wither_floor]]
+    wall_cells = [[0, 0, 0, stone], [-1, 0, 0, stone], [1, 0, 0, stone],
+                  [-1, -1, 1, soul_sand], [0, -1, 1, soul_sand], [1, -1, 1, soul_sand], [0, -2, 1, soul_sand],
+                  [-1, 0, 1, wither_wall], [1, 0, 1, wither_wall]]
+    floor_side = [list(cell) for cell in floor_cells]
+    floor_side[5][3] = skeleton_floor
+    wall_side = [list(cell) for cell in wall_cells]
+    wall_side[8][3] = skeleton_wall
+    for index, (cells, face, item) in enumerate([
+            (floor_cells, None, 'wither_skeleton_skull'),
+            (floor_cells, None, 'skeleton_skull'),
+            (floor_side, None, 'wither_skeleton_skull'),
+            (wall_cells, 'south', 'wither_skeleton_skull'),
+            (wall_cells, 'south', 'skeleton_skull'),
+            (wall_side, 'south', 'wither_skeleton_skull')]):
+        case = {**h.environment(random.Random(30000 + index)), 'pos': [0, 0, 0],
+                'cells': [list(cell) for cell in cells], 'items': [], 'mode': 'dispense'}
+        case.pop('raining', None)
+        case.pop('thundering', None)
+        use = {'item': d.plain(item, 1), 'creative': True, 'sneaking': False, 'food': 20, 'yaw': 0.0}
+        if face:
+            use['face'] = face
+        case['use_item'] = use
+        yield case
+
+
 def ore_cases(facts):
     """Redstone ore clicked on its top face (`RedStoneOreBlock.useItemOn`):
     the interact always runs (dust and lit), and it answers PASS only when
@@ -1112,7 +1157,7 @@ def main():
                  *wake_cases(facts, max(args.count // 10, 1), args.seed),
                  *used_stat_cases(facts, max(args.count // 10, 1), args.seed),
                  *placement_cases(facts, max(args.count // 10, 1), args.seed), *forced_respawn_cases(facts),
-                 *shear_equipment_cases(facts), *ore_cases(facts)]
+                 *shear_equipment_cases(facts), *wither_skull_cases(facts), *ore_cases(facts)]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in all_cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)

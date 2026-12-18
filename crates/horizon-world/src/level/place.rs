@@ -1700,6 +1700,16 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 "minecraft:block.dried_ghast.place"
             };
             self.sound(pos, &sound.into(), 1.0, 1.0);
+        } else if block == b.named.wither_skeleton_skull
+            || block == b.named.wither_skeleton_wall_skull
+        {
+            // WitherSkullBlock.setPlacedBy (WitherWallSkullBlock delegates to
+            // it): the caller checks the wither pattern at the placed skull.
+            self.emit(LevelEvent::BlockEvent {
+                pos,
+                state,
+                kind: "wither",
+            });
         } else if data.is(Class::PistonBase) {
             self.piston_check_if_extend(pos, state);
         } else if data.is(Class::TripWireHook) {

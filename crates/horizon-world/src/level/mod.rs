@@ -435,7 +435,9 @@ pub enum LevelEvent {
     /// (a nether portal won its zombified piglin roll; the caller checks
     /// `anyPlayerCloseEnoughForSpawning` and spawns below the portal),
     /// `"golem"` (a carved pumpkin or `#horizon:golem_heads` block was placed;
-    /// the caller builds the golem its blocks complete).
+    /// the caller builds the golem its blocks complete), `"wither"` (a wither
+    /// skeleton skull was placed by a placement; the caller checks the
+    /// wither pattern).
     BlockEvent {
         pos: BlockPos,
         state: BlockStateId,

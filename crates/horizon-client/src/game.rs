@@ -4307,6 +4307,11 @@ impl Game<'_> {
                 } => self.check_golem_spawn([pos.x, pos.y, pos.z])?,
                 LevelEvent::BlockEvent {
                     pos,
+                    kind: "wither",
+                    ..
+                } => self.check_wither_spawn([pos.x, pos.y, pos.z])?,
+                LevelEvent::BlockEvent {
+                    pos,
                     kind: "command_block",
                     ..
                 } => self.command_block_tick(pos),

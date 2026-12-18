@@ -1,0 +1,7 @@
+# A wither skeleton skull placed as a player (guest hand use and the mod
+# player-placement route) summons the wither on the host, using prepared
+# vanilla resources.
+horizon-client game::native_player_place_tests::a_floor_wither_skull_placed_as_a_player_summons_the_wither lib daily resources
+horizon-client game::native_player_place_tests::a_skeleton_skull_placed_as_a_player_does_not_summon_the_wither lib daily resources
+horizon-client game::native_player_place_tests::a_wither_skull_placed_as_a_player_summons_the_wither lib daily resources
+horizon-client game::wither::tests::a_guest_placing_the_fourth_wall_skull_summons_the_wither lib daily resources

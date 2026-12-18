@@ -387,6 +387,74 @@ mod tests {
         assert_eq!(skull_source(Some(Who::Player), at), owned);
     }
 
+    /// A LAN guest placing the fourth skull of the pattern on the host
+    /// summons the wither (`WitherWallSkullBlock.setPlacedBy` runs on the
+    /// host's server turn for the guest's use).
+    #[test]
+    #[ignore = "daily"]
+    fn a_guest_placing_the_fourth_wall_skull_summons_the_wither() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            game.ui.difficulty = 2;
+            game.world
+                .chunks
+                .insert((0, 0), std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let state = |name: &str| {
+                game.pack
+                    .assets
+                    .registry
+                    .default_state(name)
+                    .unwrap()
+            };
+            // Stone at z=3 backs the wall-skull row at z=4; the soul sand T
+            // below it is missing only the row's centre skull.
+            for x in [2, 3, 4] {
+                game.world.set(x, 66, 3, state("minecraft:stone")).unwrap();
+                game.world
+                    .set(x, 65, 4, state("minecraft:soul_sand"))
+                    .unwrap();
+            }
+            game.world.set(3, 64, 4, state("minecraft:soul_sand")).unwrap();
+            for x in [2, 4] {
+                game.world
+                    .set(x, 66, 4, state("minecraft:wither_skeleton_wall_skull"))
+                    .unwrap();
+            }
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |guest| {
+                    guest.inventory[0] = Some(ItemStack::new("minecraft:wither_skeleton_skull", 1));
+                })
+                .unwrap();
+            let gi = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guests
+                .iter()
+                .position(|guest| guest.conn == 12)
+                .unwrap();
+            let hit = crate::game::Hit {
+                pos: [3, 66, 3],
+                face: [0, 0, 1],
+                point: [3.5, 66.0, 3.5],
+                inside: false,
+            };
+            assert!(game.guest_use_item_on(12, gi, hit, mod_api::Hand::Main).is_ok());
+            assert_eq!(
+                game.mobs
+                    .iter()
+                    .filter(|m| m.alive() && m.species() == Species::Wither)
+                    .count(),
+                1,
+                "the guest's fourth skull summons one wither"
+            );
+        });
+    }
+
     #[test]
     fn a_totem_that_fires_is_no_kill() {
         assert!(killed(true, true, false));
