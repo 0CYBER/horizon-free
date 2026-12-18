@@ -2302,7 +2302,7 @@ fn decode_component_patch(
             if map.keys().any(|k| {
                 let key = k.to_string_lossy();
                 let id = key.strip_prefix('!').unwrap_or(&key);
-                !id.is_empty() && !id.contains(':')
+                !id.is_empty() && horizon_world::datafix::dynamic::namespaced(id) != id
             }) =>
         {
             normalized = Tag::Compound(
@@ -2313,10 +2313,11 @@ fn decode_component_patch(
                             Some(rest) => ("!", rest),
                             None => ("", key.as_str()),
                         };
-                        let key = if id.is_empty() || id.contains(':') {
+                        let key = if id.is_empty() {
                             JavaString::from(key.as_str())
                         } else {
-                            JavaString::from(format!("{bang}minecraft:{id}").as_str())
+                            let id = horizon_world::datafix::dynamic::namespaced(id);
+                            JavaString::from(format!("{bang}{id}").as_str())
                         };
                         (key, v.clone())
                     })
@@ -2823,19 +2824,11 @@ pub fn command_components(text: &str) -> Result<Tag, String> {
         rest = &rest[end..];
         if let Some(value) = rest.strip_prefix('=') {
             let (tag, used) = horizon_core::nbt::parse_snbt(value)?;
-            let id = if key.contains(':') {
-                key.to_owned()
-            } else {
-                format!("minecraft:{key}")
-            };
+            let id = horizon_world::datafix::dynamic::namespaced(key);
             entries.insert(JavaString::from(id.as_str()), tag);
             rest = &value[used..];
         } else if let Some(key) = key.strip_prefix('!') {
-            let id = if key.contains(':') {
-                format!("!{key}")
-            } else {
-                format!("!minecraft:{key}")
-            };
+            let id = format!("!{}", horizon_world::datafix::dynamic::namespaced(key));
             entries.insert(
                 JavaString::from(id.as_str()),
                 Tag::compound([] as [(&str, Tag); 0]),
@@ -4516,6 +4509,22 @@ mod tests {
         assert_eq!(
             command_components("[!tool,custom_data]"),
             Err("expected '='".to_string())
+        );
+    }
+
+    #[test]
+    fn component_keys_with_a_leading_colon_use_the_default_namespace() {
+        let tag = command_components("[:max_stack_size=1]").unwrap();
+        assert_eq!(tag.get("minecraft:max_stack_size"), Some(&Tag::Int(1)));
+
+        let tag = command_components(
+            r#"[bundle_contents=[{id:"minecraft:end_stone",count:50,components:{":max_stack_size":1}}]]"#,
+        )
+        .unwrap();
+        let (_, data) = decode_components(Some(&tag));
+        assert_eq!(
+            data.unwrap().bundle_contents[0].own_max_stack_size(),
+            Some(1)
         );
     }
 
