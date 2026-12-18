@@ -619,6 +619,7 @@ impl SectionCoder {
     fn wire(&self, section: &Section) -> (Arc<[u8]>, Entities) {
         let (encoded, entities) = self.section(section);
         let mut w = horizon_protocol::buf::Writer::new();
+        w.data.reserve(encoded.wire_size());
         encoded.write(&mut w);
         (w.data.into(), entities.into())
     }
@@ -670,12 +671,12 @@ impl SectionCoder {
         } else {
             let mut unpacked = [0u32; BLOCKS];
             section.unpack(&mut unpacked);
-            let mut values = Vec::with_capacity(BLOCKS);
+            let mut values = [0i32; BLOCKS];
             for (i, &v) in unpacked.iter().enumerate() {
                 if count(v, 1) {
                     entities.push((i as u16, v));
                 }
-                values.push(v as i32);
+                values[i] = v as i32;
             }
             Paletted::from_values(&values, Strategy::Blocks, global_bits)
         };
@@ -706,7 +707,10 @@ impl SectionCoder {
                 data: Vec::new(),
             };
         }
-        let values: Vec<i32> = (0..BIOMES).map(|j| net(section.biomes.get(j))).collect();
+        let mut values = [0i32; BIOMES];
+        for (j, v) in values.iter_mut().enumerate() {
+            *v = net(section.biomes.get(j));
+        }
         Paletted::from_values(&values, Strategy::Biomes, self.biome_bits)
     }
 }
@@ -905,6 +909,7 @@ impl TerrainEncoder {
                 // Even a replacement that has the same entity kind must not expose the original tag.
                 entities.retain(|&(i, state)| original[usize::from(i)] == state);
                 let mut writer = Writer::new();
+                writer.data.reserve(encoded.wire_size());
                 encoded.write(&mut writer);
                 Some((writer.data.into(), entities.into()))
             })
