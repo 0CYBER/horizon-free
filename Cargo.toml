@@ -26,6 +26,7 @@ members = [
     "crates/horizon-narrator",
     "crates/horizon-threads",
     "crates/horizon-hdr",
+    "crates/horizon-gamecontroller",
     "crates/horizon-world",
     "crates/horizon-chunk-store",
     "crates/horizon-client",

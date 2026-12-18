@@ -1,0 +1,27 @@
+[package]
+name = "horizon-gamecontroller"
+autobins = false
+autoexamples = false
+autotests = false
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Apple's GameController framework for macOS: a pad gilrs can't see, read through the framework instead"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+horizon-client-input = { path = "../horizon-client-input" }
+log = "0.4"
+
+# The GameController framework, through objc2. The framework is linked through the crate's
+# own `#[link]` declarations; there is nothing to build.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString"] }
+objc2-game-controller = { version = "0.3", default-features = false, features = ["GCController", "GCControllerButtonInput", "GCControllerAxisInput", "GCControllerDirectionPad", "GCControllerElement", "GCPhysicalInputProfile", "GCExtendedGamepad", "GCDevice", "block2"] }
+
+[lints]
+workspace = true

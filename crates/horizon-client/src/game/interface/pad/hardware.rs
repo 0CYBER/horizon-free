@@ -19,6 +19,9 @@ mod sdl_row;
 mod trigger_effects;
 mod triggers;
 
+/// How long a connected pad may stay silent before its fallback twin takes over.
+const SILENCE: Duration = Duration::from_secs(2);
+
 /// The controllers gilrs sees and the pads' own outputs.
 #[derive(Default)]
 pub(super) struct Devices {
@@ -59,6 +62,19 @@ pub(super) struct Devices {
     routed: Option<Vec<Value>>,
     /// While `PadRouter` has the reader and isn't lending it: vibrations it hasn't played yet.
     routed_rumbles: Vec<gamepad::Pulse>,
+    /// When the reader opened; a pad's silence is measured from it.
+    opened: Option<Instant>,
+    /// The fallback backend reads a silent pad's input in gilrs' place.
+    gamecontroller: bool,
+    /// The pads the fallback backend reads, for `pad status`.
+    gc_names: Vec<String>,
+    /// The GC pad names already logged and set as the device, so adoption
+    /// logs once and styles the glyphs once per pad.
+    gc_heard: Vec<String>,
+    /// Whether the fallback backend played the last poll.
+    gc_playing: bool,
+    /// The registered fallback pad backend (the platform's GameController reader).
+    fallback: Option<&'static dyn gamepad::fallback::FallbackBackend>,
 }
 
 /// `pad status`'s line for a controller. `uuid` is the id an SDL mapping row starts with, so a
@@ -189,13 +205,17 @@ impl Devices {
             (None, Some(routed)) => routed.clone(),
             (None, None) => Vec::new(),
         };
-        json!({
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut status = json!({
             "backend": self.gilrs.is_some() || self.routed.is_some(),
             "controllers": pads,
             "dualsense_output": self.output.as_ref().and_then(|o| o.open()).map(|t| format!("{t:?}")),
             "pad_output": self.xbox_output.as_ref().and_then(|o| o.open()).map(|t| format!("{t:?}")),
             "trigger_effects": self.shown.map(|s| s.triggers),
-        })
+        });
+        // The pads the fallback backend reads, for `pad status`.
+        status["gamecontroller"] = json!(self.gc_names);
+        status
     }
 }
 
@@ -414,6 +434,9 @@ impl Pads {
         }
         self.devices.started = true;
         self.devices.gilrs = open_reader();
+        self.devices.opened = Some(Instant::now());
+        // The platform's fallback backend, resolved once when the reader opens.
+        self.devices.fallback = gamepad::fallback::backend();
         if let Some(gilrs) = &self.devices.gilrs {
             self.devices
                 .known
@@ -442,6 +465,11 @@ impl Pads {
             self.devices.xbox = false;
             self.devices.dualshock = false;
             self.devices.drop_xbox_output();
+            self.devices.opened = None;
+            self.devices.gamecontroller = false;
+            self.devices.gc_names.clear();
+            self.devices.gc_heard.clear();
+            self.devices.gc_playing = false;
             self.devices.shown = None;
         }
     }
@@ -523,6 +551,63 @@ impl Pads {
             }
             if moves(&event) {
                 self.seen.see(&state_of(&gilrs.gamepad(id)));
+            }
+        }
+        // A pad gilrs lists but never feeds events to is read through the registered
+        // fallback backend once its silence runs out; a pad that talks again takes its
+        // input back.
+        if let Some(fallback) = self.devices.fallback {
+            if self.devices.active.is_some() {
+                // The pad talking again is the only input this game honours now: the
+                // GameController pad's held buttons and opened menus do not carry over.
+                if std::mem::take(&mut self.devices.gc_playing) {
+                    self.seen = gamepad::Seen::broken();
+                    self.menu.armed = None;
+                    self.radial.cancel();
+                    self.menu.stop_craft();
+                }
+                self.devices.gamecontroller = false;
+            }
+            let quiet = self
+                .devices
+                .opened
+                .is_some_and(|opened| opened.elapsed() > SILENCE);
+            if self.devices.gamecontroller || (quiet && self.devices.active.is_none()) {
+                if let Some((state, name)) = fallback.poll() {
+                    if !self.devices.gamecontroller {
+                        self.devices.gamecontroller = true;
+                        fallback.log_adopted(name.as_deref());
+                        if let Some(name) = name.as_deref()
+                        {
+                            if !self.devices.gc_heard.contains(&name.to_owned()) {
+                                self.devices.gc_heard.push(name.to_owned());
+                            }
+                            // Glyphs follow the pad the way a gilrs pad's do, on every adoption.
+                            self.style = style_of(name);
+                            self.device = Some(Device {
+                                name: name.to_owned(),
+                                vendor: None,
+                                product: None,
+                            });
+                        }
+                    }
+                    self.devices.gc_names.clear();
+                    if let Some(name) = &name {
+                        self.devices.gc_names.push(name.clone());
+                    }
+                    keep_peaks(&mut self.peaks, [state.left, state.right]);
+                    self.seen.see(&state);
+                    self.devices.gc_playing = true;
+                    return state;
+                }
+                if std::mem::take(&mut self.devices.gc_playing) {
+                    self.seen = gamepad::Seen::broken();
+                    self.menu.armed = None;
+                    self.radial.cancel();
+                    self.menu.stop_craft();
+                }
+                self.devices.gamecontroller = false;
+                self.devices.gc_names.clear();
             }
         }
         // Another pad, or none: its A going away isn't a release.
@@ -632,6 +717,19 @@ fn touched(event: &gilrs::EventType, pad: &gilrs::Gamepad) -> bool {
         E::AxisChanged(axis, value, _) => axis_takes_over(axis, value, z_is_a_stick(pad)),
         E::ButtonChanged(_, value, _) => value > TAKEOVER,
         _ => false,
+    }
+}
+
+/// The glyph family a fallback pad belongs to, from the vendor name it
+/// reports (the backend gives no USB ids).
+fn style_of(name: &str) -> GlyphStyle {
+    let name = name.to_ascii_lowercase();
+    if name.contains("sony") || name.contains("playstation") {
+        GlyphStyle::PlayStation
+    } else if name.contains("nintendo") {
+        GlyphStyle::Nintendo
+    } else {
+        GlyphStyle::Xbox
     }
 }
 
@@ -832,6 +930,9 @@ impl PadRouter {
             pads.devices.gilrs = Some(gilrs);
             pads.devices.started = true;
             pads.devices.active = owner;
+            // The hand-back reopens the reader: the fallback's silence clock
+            // restarts with it, or a GameController-only pad stays ineligible.
+            pads.devices.opened = Some(Instant::now());
         }
     }
 

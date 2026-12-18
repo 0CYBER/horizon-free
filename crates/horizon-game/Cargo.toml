@@ -14,6 +14,9 @@ horizon-mod-package = { path = "../horizon-mod-package", default-features = fals
 
 horizon-mod-host = { path = "../horizon-mod-host", default-features = false }
 
+# The GameController fallback backend, registered in main() on macOS (docs/layers.md).
+horizon-gamecontroller = { path = "../horizon-gamecontroller", optional = true }
+
 [lints]
 workspace = true
 
@@ -28,7 +31,7 @@ test = false
 # horizon-client/client-lib-default: one build of the game whether or not horizon-client-lib is also named.
 default = ["audio", "controllers", "horizon-extras", "horizon-client/client-lib-default"]
 audio = ["horizon-client/audio"]
-controllers = ["horizon-client/controllers"]
+controllers = ["horizon-client/controllers", "dep:horizon-gamecontroller"]
 horizon-extras = ["horizon-client/horizon-extras"]
 testing = ["horizon-client/testing"]
 friends = ["horizon-client/friends"]

@@ -53,6 +53,8 @@ pub fn give_menu_look() {
 /// first ([`give_menu_look`]); the engine alone draws vanilla's neutral one.
 pub fn main() {
     give_menu_look();
+    #[cfg(feature = "controllers")]
+    horizon_gamecontroller::register();
     horizon_guest_stack::prepare_main();
     horizon_mod_host::exit_if_compile_child();
     let startup = horizon_client::entry::prepare();

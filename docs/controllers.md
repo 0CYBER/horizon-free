@@ -28,6 +28,18 @@ is on ABS_Z/ABS_RX without that row), and corrects that pad by vendor/product
 when no SDL row matched. No second windowing or event stack: gilrs is polled
 once per loop iteration next to winit's events.
 
+On macOS there is one exception, a fallback rather than a second stack. Some
+Bluetooth pads (a Switch-mode pad in particular) arrive through an HID path
+gilrs' IOKit reader never sees, while Apple's GameController framework reads
+the same pad fine. When the reader opened but no pad has made input for two
+seconds and none is active, the game adopts the first attached controller
+(`horizon-gamecontroller`) and polls it once per frame instead; its input
+plays exactly like gilrs' own, and a pad that talks again cancels the
+takeover that frame. `pad status` lists the pads GameController's reader
+reads under `gamecontroller`, and the log says `Controller input via
+GameController ...` once per pad.
+The read is main-thread-only, which the game's poll already is.
+
 - The pure logic (mapping table, deadzones and curves, button edges, the
   settings file, glyph choice) lives in `crates/horizon-client-input/src/gamepad.rs`
   and is unit-tested. The game owns a thin gilrs backend and applies actions.
