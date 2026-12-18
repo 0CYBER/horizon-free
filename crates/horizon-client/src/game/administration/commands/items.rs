@@ -332,11 +332,8 @@ impl Game<'_> {
                 .flat_map(|s| self.inline_slots(owner, s))
                 .collect();
         }
-        match source["type"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches("minecraft:")
-        {
+        let kind = slot_sources::kind(source["type"].as_str().unwrap_or_default());
+        match kind.as_str() {
             "group" => source["terms"].as_array().map_or_else(Vec::new, |terms| {
                 terms
                     .iter()
@@ -425,11 +422,8 @@ impl Game<'_> {
             }
             return;
         }
-        match source["type"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches("minecraft:")
-        {
+        let kind = slot_sources::kind(source["type"].as_str().unwrap_or_default());
+        match kind.as_str() {
             "group" => {
                 if let Some(terms) = source["terms"].as_array() {
                     for term in terms {

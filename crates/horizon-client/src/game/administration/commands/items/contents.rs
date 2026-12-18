@@ -27,7 +27,7 @@ impl<'a> Provider<'a> {
 }
 impl Component {
     pub(super) fn named(name: &str) -> Option<Self> {
-        match name.strip_prefix("minecraft:").unwrap_or(name) {
+        match super::slot_sources::kind(name).as_str() {
             "container" => Some(Self::Container),
             "bundle_contents" => Some(Self::Bundle),
             "charged_projectiles" => Some(Self::Charged),
@@ -353,6 +353,19 @@ mod tests {
             Some(&Tag::compound([("audit", Tag::Int(7))]))
         );
         assert_eq!(Component::Container.items(&parent), slots);
+    }
+
+    #[test]
+    fn leading_colon_component_names_use_the_default_namespace() {
+        assert_eq!(Component::named(":container"), Some(Component::Container));
+        assert_eq!(
+            Component::named(":bundle_contents"),
+            Some(Component::Bundle)
+        );
+        assert_eq!(
+            Component::named(":charged_projectiles"),
+            Some(Component::Charged)
+        );
     }
 
     #[test]

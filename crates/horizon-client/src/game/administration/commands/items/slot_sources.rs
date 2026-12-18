@@ -5,11 +5,13 @@ use horizon_core::nbt::Tag;
 use serde_json::Value;
 use std::collections::BTreeSet;
 fn id(raw: &str) -> String {
-    if raw.contains(':') {
-        raw.to_owned()
-    } else {
-        format!("minecraft:{raw}")
-    }
+    horizon_world::datafix::dynamic::namespaced(raw)
+}
+/// `Identifier.parse` then the namespace-stripped path, for dispatch on the
+/// vanilla source and component types.
+pub(super) fn kind(raw: &str) -> String {
+    let name = horizon_world::datafix::dynamic::namespaced(raw);
+    name.strip_prefix("minecraft:").unwrap_or(&name).to_owned()
 }
 /// `LimitSlotSource`'s limit is `Codec.INT`: any number's `Number.intValue()`,
 /// so a pack's `2.5` and a command's `2.5d` both select two slots.
@@ -86,11 +88,8 @@ pub(in crate::game) fn expand(store: &DataStore, source: &Value) -> Result<Value
                 .map(Value::Array);
         }
         let mut value = source.clone();
-        let kind = source["type"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches("minecraft:");
-        match kind {
+        let source_kind = kind(source["type"].as_str().unwrap_or_default());
+        match source_kind.as_str() {
             "group" => {
                 let terms = &source["terms"];
                 // GroupSlotSource's terms are a holder set: a `#tag`, a list,
@@ -154,11 +153,8 @@ pub(in crate::game) fn check_references(
             .iter()
             .try_for_each(|s| check_references(store, s, active, checked));
     }
-    let kind = source["type"]
-        .as_str()
-        .unwrap_or_default()
-        .trim_start_matches("minecraft:");
-    match kind {
+    let source_kind = kind(source["type"].as_str().unwrap_or_default());
+    match source_kind.as_str() {
         "group" => check_references(store, &source["terms"], active, checked),
         "contents" | "filtered" | "limit_slots" => {
             check_references(store, &source["slot_source"], active, checked)
@@ -241,6 +237,34 @@ mod tests {
             json!({"type":"limit_slots","limit":1,"slot_source":"t:cycle"}),
         );
         assert!(expand(&store, &json!("t:cycle")).is_err());
+    }
+
+    /// `Identifier.parse` accepts a leading colon as the default namespace; both
+    /// source references and source types use the same parser.
+    #[test]
+    fn leading_colon_source_names_use_the_default_namespace() {
+        assert_eq!(id(":range"), "minecraft:range");
+        assert_eq!(kind(":group"), "group");
+        let mut store = DataStore::default();
+        store.slot_sources.insert(
+            "minecraft:range".into(),
+            json!({"type":":slot_range","source":"this","slots":"weapon.mainhand"}),
+        );
+        let range = json!({"type":":slot_range","source":"this","slots":"weapon.mainhand"});
+        assert_eq!(expand(&store, &json!(":range")).unwrap(), range);
+        assert_eq!(
+            expand(&store, &json!({"type":":group","terms":":range"})).unwrap(),
+            json!({"type":":group","terms":[range]})
+        );
+        assert_eq!(
+            check_references(
+                &store,
+                &json!({"type":":group","terms":":absent"}),
+                &mut BTreeSet::new(),
+                &mut BTreeSet::new(),
+            ),
+            Err("Unknown slot source minecraft:absent".into())
+        );
     }
 
     /// A load checks every source; a chain of groups naming the next source twice
