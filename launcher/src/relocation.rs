@@ -361,7 +361,11 @@ impl Worker {
             &source,
             target,
             |message| {
-                say(message);
+                // Step messages go to stderr; per-file updates stay on the progress channel so
+                // large trees do not incur a stderr write per file.
+                if message != data_location::progress::FILE {
+                    say(message);
+                }
                 if let Some(update) = Update::from_progress(message) {
                     (report.borrow_mut())(update);
                 }

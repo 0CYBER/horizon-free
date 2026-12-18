@@ -1491,3 +1491,46 @@ fn a_stop_is_honoured_only_before_the_renames() {
         }
     }
 }
+
+#[test]
+fn streaming_copy_and_verify_handles_empty_multichunk_and_many_small_files() {
+    let mut f = Fixture::new("build");
+    let large: Vec<u8> = (0..(300 * 1024 + 137))
+        .map(|i| ((i * 31 + 17) & 0xff) as u8)
+        .collect();
+    let assets = f.source.game.join("assets/objects");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(assets.join("empty.bin"), b"").unwrap();
+    fs::write(assets.join("large.bin"), &large).unwrap();
+    for dir in 0..8 {
+        let sub = assets.join(format!("{dir:02x}"));
+        fs::create_dir_all(&sub).unwrap();
+        for file in 0..12 {
+            fs::write(
+                sub.join(format!("asset-{file:02}.dat")),
+                format!("payload-{dir}-{file}").as_bytes(),
+            )
+            .unwrap();
+        }
+    }
+    f.original = snapshot(&f.temp.0.join("source"));
+
+    let mut verified = 0usize;
+    let moved = migrate(&f.source, &f.target(), &f.bootstrap, |message| {
+        if message == progress::FILE {
+            verified += 1;
+        }
+    })
+    .unwrap();
+
+    // 3 fixture files + empty.bin + large.bin + 8 * 12 small files = 101 files.
+    assert_eq!(verified, 3 + 2 + 8 * 12);
+    assert_eq!(
+        fs::read(moved.game.join("assets/objects/large.bin")).unwrap(),
+        large
+    );
+    assert!(fs::read(moved.game.join("assets/objects/empty.bin"))
+        .unwrap()
+        .is_empty());
+    f.migrated(&moved);
+}
