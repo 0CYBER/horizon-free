@@ -151,6 +151,44 @@ def piglin_anger_memory(raw_diagnostic=False, whole_memory_diagnostic=False):
         if raw_diagnostic:
             run(f'/data get entity {uuid} Pos', label=name + '-raw-pos-after')
             run(f'/data get entity {uuid} Motion', label=name + '-raw-motion-after')
+    # StopHoldingItemIfNoLongerAdmiring reads blocks_attacks off the held
+    # stack: patched onto an admired gold ingot the adult keeps holding it
+    # instead of bartering; patched off a shield swapped into the off hand
+    # mid-admiration it is put away and re-equipped (one, per the Inventory
+    # read) when the admiring runs out.
+    for name, number, patched_on in (('admire-patched-on', 101, True), ('admire-patched-off', 102, False)):
+        ops.append({'op': 'close_menu'})
+        menu(name + '-closed', 0)
+        run('/kill @e[type=!player]', record=False)
+        step(25, name + '-cleanup-ticks')
+        run('/kill @e[type=minecraft:item]', record=False)
+        run('/clear @s', record=False)
+        tag = 'h322_' + name
+        target = f'@e[type=minecraft:piglin,tag={tag},limit=1]'
+        run(f'/summon minecraft:piglin 6.5 200 1.5 {{UUID:[I;322,0,0,{number}],Tags:["{tag}"],Health:16f,IsBaby:0b,'
+            'IsImmuneToZombification:1b,PersistenceRequired:1b,equipment:{mainhand:{id:"minecraft:golden_sword",count:1}}}', 1)
+        gold = ('{id:"minecraft:gold_ingot",count:1,components:{"minecraft:blocks_attacks":'
+                '{item_damage:{threshold:0.0f,base:1.0f,factor:0.0f}}}}' if patched_on
+                else '{id:"minecraft:gold_ingot",count:1}')
+        run(f'/summon minecraft:item 6.5 200 1.5 {{PickupDelay:0s,Item:{gold}}}', 1)
+        step(40, name + '-pickup-ticks')
+        run(f'/execute if items entity {target} weapon.offhand minecraft:gold_ingot', 1, name + '-admiring')
+        if not patched_on:
+            run(f'/data modify entity {target} equipment.offhand set value '
+                '{id:"minecraft:shield",count:2,components:{"!minecraft:blocks_attacks":{}}}', 1)
+            # No expected result: `execute if items` reports the stack's
+            # count (2 here), compared differentially instead.
+            run(f'/execute if items entity {target} weapon.offhand minecraft:shield', None, name + '-swapped')
+        step(160, name + '-admire-ticks')
+        if patched_on:
+            run(f'/execute if items entity {target} weapon.offhand minecraft:gold_ingot', 1, name + '-offhand')
+            run(f'/execute unless items entity {target} weapon.mainhand minecraft:gold_ingot', 1, name + '-mainhand')
+        else:
+            run(f'/execute if items entity {target} weapon.offhand minecraft:shield', None, name + '-offhand')
+            run(f'/data get entity {target} Inventory', label=name + '-inventory')
+    run('/kill @e[type=!player]', record=False)
+    step(25, 'admire-cleanup-ticks')
+    run('/kill @e[type=minecraft:item]', record=False)
     if not raw_diagnostic and not whole_memory_diagnostic:
         assert sum(op.get('label') in WHOLE_MEMORY_DIAGNOSTICS for op in ops) == 6
         ops = [op for op in ops if op.get('label') not in WHOLE_MEMORY_DIAGNOSTICS]

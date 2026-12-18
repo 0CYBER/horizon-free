@@ -1,0 +1,1 @@
+horizon-client game::piglin_admire_tests::a_piglin_keeps_an_off_hand_item_only_when_its_stack_blocks_attacks lib daily resources

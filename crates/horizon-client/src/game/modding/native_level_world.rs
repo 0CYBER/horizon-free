@@ -64,15 +64,16 @@ pub(super) fn is_raining_at_world(
 }
 
 /// A read-only view of one level's column for `Level.isRainingAt`, so a level parked
-/// while the server ticks another answers like the one in place.
-struct RainView<'a> {
-    world: &'a World,
-    facts: &'a horizon_client::blocks::BlockFacts,
-    biomes: &'a horizon_client::biome::Biomes,
-    dimension: LevelDimension,
-    raining: bool,
+/// while the server ticks another answers like the one in place; also the
+/// mutation-free view a block-transform preview adjusts neighbour shapes through.
+pub(super) struct RainView<'a> {
+    pub(super) world: &'a World,
+    pub(super) facts: &'a horizon_client::blocks::BlockFacts,
+    pub(super) biomes: &'a horizon_client::biome::Biomes,
+    pub(super) dimension: LevelDimension,
+    pub(super) raining: bool,
     /// `LevelAccess::random` asks for a generator; the read draws none.
-    random: LegacyRandom,
+    pub(super) random: LegacyRandom,
 }
 
 impl horizon_world::level::BlockEntityNeighbors for RainView<'_> {}

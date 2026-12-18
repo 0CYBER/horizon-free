@@ -42,11 +42,24 @@ impl Game<'_> {
     }
 
     /// The use a tool ability makes outside the transform table: `new`, the ability's sound
-    /// and particle, no loot, one point of damage and no transform type.
+    /// and particle, no loot, one point of damage and no transform type. There is no
+    /// transform, so the loot pops from the middle (there is none), the use consumes a
+    /// stackable stack as a transform's default does, and the new state is not adjusted
+    /// to its neighbours.
     pub(in crate::game) fn tool_ability_result(
         new: BlockStateId,
         ability: mod_api::ToolAbility,
-    ) -> (BlockStateId, String, Option<String>, u32, String, String) {
+    ) -> (
+        BlockStateId,
+        String,
+        Option<String>,
+        u32,
+        String,
+        String,
+        String,
+        bool,
+        bool,
+    ) {
         use mod_api::ToolAbility::*;
         let (sound, particle) = match ability {
             AxeStrip => ("minecraft:item.axe.strip", "none"),
@@ -64,6 +77,9 @@ impl Game<'_> {
             1,
             particle.to_owned(),
             String::new(),
+            "from_middle".to_owned(),
+            true,
+            false,
         )
     }
 }

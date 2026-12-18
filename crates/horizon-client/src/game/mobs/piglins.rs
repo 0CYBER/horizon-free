@@ -67,9 +67,9 @@ impl Game<'_> {
         }
         currency
     }
-    /// `ItemStack.has(DataComponents.BLOCKS_ATTACKS)` for an item id.
-    fn item_blocks_attacks(&self, item: &str) -> bool {
-        horizon_gameplay::piglins::item_blocks_attacks(self, item)
+    /// `ItemStack.has(DataComponents.BLOCKS_ATTACKS)` for a stack.
+    fn item_blocks_attacks(&self, stack: &ItemStack) -> bool {
+        horizon_gameplay::piglins::item_blocks_attacks(self, stack)
     }
     /// `PiglinAi.isLovedItem` or a preferred weapon (`Piglin.canReplaceCurrentItem`).
     fn piglin_wanted(&self, m: &Mob, item: &str) -> bool {
@@ -419,8 +419,8 @@ impl PiglinLevel for Game<'_> {
     fn piglin_currency(&self, stack: &ItemStack) -> bool {
         Game::piglin_currency(self, stack)
     }
-    fn item_blocks_attacks(&self, item: &str) -> bool {
-        Game::item_blocks_attacks(self, item)
+    fn item_blocks_attacks(&self, stack: &ItemStack) -> bool {
+        Game::item_blocks_attacks(self, stack)
     }
     fn piglin_wanted(&self, m: &Mob, item: &str) -> bool {
         Game::piglin_wanted(self, m, item)

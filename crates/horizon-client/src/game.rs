@@ -6747,13 +6747,24 @@ impl Game<'_> {
 
     /// What `BlockTransformer.transformBlock` would do with a held axe, hoe
     /// or shovel on the block at `pos`, without doing it: the new state, its
-    /// sound, loot table, the durability it costs, its particle and its
-    /// transform type.
+    /// sound, loot table, the durability it costs, its particle, its
+    /// transform type, the loot's drop strategy, whether using it consumes
+    /// it, and whether the new state is adjusted to its neighbours.
     pub(super) fn block_transform(
         &self,
         stack: &ItemStack,
         hit: &Hit,
-    ) -> Option<(BlockStateId, String, Option<String>, u32, String, String)> {
+    ) -> Option<(
+        BlockStateId,
+        String,
+        Option<String>,
+        u32,
+        String,
+        String,
+        String,
+        bool,
+        bool,
+    )> {
         let blocking = self
             .offhand
             .as_ref()
@@ -6777,7 +6788,17 @@ impl Game<'_> {
         stack: &ItemStack,
         hit: &Hit,
         context: TransformContext<'_>,
-    ) -> Option<(BlockStateId, String, Option<String>, u32, String, String)> {
+    ) -> Option<(
+        BlockStateId,
+        String,
+        Option<String>,
+        u32,
+        String,
+        String,
+        String,
+        bool,
+        bool,
+    )> {
         use horizon_client::block_transform::Around;
         let TransformContext {
             world,
@@ -6850,6 +6871,9 @@ impl Game<'_> {
                 t.damage,
                 t.particle.clone(),
                 t.transform_type.clone(),
+                t.drop_strategy.clone(),
+                t.consume_on_use,
+                t.update_from_neighbors,
             )
         };
         let mapped = self.axe_mapped(id, block);
@@ -6903,16 +6927,57 @@ impl Game<'_> {
     fn use_block_transformer(&mut self, stack: &ItemStack, hit: &Hit) -> Result<bool> {
         let pos = hit.pos;
         let face = hit.face;
-        let Some((new, sound, loot, damage, particle, transform_type)) =
-            self.block_transform(stack, hit)
+        let Some((
+            new,
+            sound,
+            loot,
+            damage,
+            particle,
+            transform_type,
+            drop_strategy,
+            consume_on_use,
+            update_from_neighbors,
+        )) = self.block_transform(stack, hit)
         else {
             return Ok(false);
         };
-        // BlockTransformer.transformBlock: ITEM_USED_ON_BLOCK before the swap.
+        // BlockTransformer.transformBlock: ITEM_USED_ON_BLOCK before the swap,
+        // the provided state adjusted to its neighbours when asked, then the
+        // loot table's drops, all before the block changes.
         self.trigger_block("minecraft:item_used_on_block", pos, stack);
-        // A loot table drops on the clicked face, before the block changes.
-        if loot.as_deref() == Some("minecraft:till/rooted_dirt") {
-            self.pop_resource_from_face(pos, face, ItemStack::new("minecraft:hanging_roots", 1));
+        let new = if update_from_neighbors {
+            self.with_level(|b, level, ticks| {
+                b.update_from_neighbour_shapes(
+                    level,
+                    ticks,
+                    BlockPos::new(pos[0], pos[1], pos[2]),
+                    new,
+                )
+            })
+        } else {
+            new
+        };
+        if let Some(table) = &loot {
+            let state = self.world.block(pos[0], pos[1], pos[2]);
+            let mut drops = self.sequence_loot_block(table, table, Some(stack), state);
+            let origin = pos.map(|c| f64::from(c) + 0.5);
+            let player = Some(self.native_acting_id());
+            self.native_use_drops(
+                table,
+                origin,
+                Some((pos, state)),
+                None,
+                player,
+                Some(stack),
+                &mut drops,
+            );
+            for drop in drops {
+                if drop_strategy == "clicked_face" {
+                    self.pop_resource_from_face(pos, face, drop);
+                } else {
+                    self.pop_resource(pos, drop);
+                }
+            }
         }
         let old = self.world.block(pos[0], pos[1], pos[2]);
         self.level_set(pos, new)?;
@@ -6929,7 +6994,21 @@ impl Game<'_> {
         self.play_block_use_sound(&sound, at, 1.0);
         // ItemStack.useOn: a use that acted counts as one of the item.
         self.award_stat("used", &stack.item, 1);
-        self.damage_held(damage);
+        // BlockTransformer.transformBlock: a stackable held stack is consumed
+        // (one, or none when the transform is not consumed on use) instead of
+        // hurt; any other stack takes the transform's damage in the acting
+        // hand.
+        let items = self.items();
+        let info = items.get(&stack.item);
+        let stackable = stack.max_stack_size(items) > 1
+            && !(items.stack_max_damage(stack) > 0 && stack.effective_damage(info) > 0);
+        if stackable {
+            if consume_on_use {
+                self.consume_held();
+            }
+        } else {
+            self.damage_held_in_slot(damage, self.acting_hand_slot());
+        }
         self.post_block_game_event("minecraft:block_change", pos, self.sculk_actor(), Some(new));
         if transform_type == "copper_chest" {
             self.transform_copper_chest_neighbour(pos, old, &particle);

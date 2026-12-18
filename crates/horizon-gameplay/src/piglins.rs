@@ -27,11 +27,11 @@ pub fn item_in_tag<L: PiglinLevel + ?Sized>(l: &L, tag: &str, item: &str) -> boo
 pub fn piglin_loved<L: PiglinLevel + ?Sized>(l: &L, item: &str) -> bool {
     l.item_in_tag("minecraft:piglin_loved", item)
 }
-/// `ItemStack.has(DataComponents.BLOCKS_ATTACKS)` for an item id.
-pub fn item_blocks_attacks<L: PiglinLevel + ?Sized>(l: &L, item: &str) -> bool {
-    l.res_items()
-        .get(item)
-        .is_some_and(|i| i.blocks_attacks.is_some())
+/// `ItemStack.has(DataComponents.BLOCKS_ATTACKS)` for a stack: the stack's
+/// own component when it carries one (a `/item` patch on or off), else its
+/// item's.
+pub fn item_blocks_attacks<L: PiglinLevel + ?Sized>(l: &L, stack: &ItemStack) -> bool {
+    horizon_client::items::BlocksAttacks::of_stack(stack, l.res_items().get(&stack.item)).is_some()
 }
 /// `PiglinAi.isLovedItem` or a preferred weapon (`Piglin.canReplaceCurrentItem`).
 pub fn piglin_wanted<L: PiglinLevel + ?Sized>(l: &L, m: &Mob, item: &str) -> bool {
@@ -429,12 +429,13 @@ pub fn finish_admiring<L: PiglinLevel + ?Sized>(l: &mut L, mob: u32) {
         return;
     };
     let barter = !std::mem::take(&mut l.parts().mobs[i].extra.piglin.hit_stop);
-    if let Some(item) = l.mobs()[i].extra.off_hand_id()
-        && l.item_blocks_attacks(item)
-    {
+    // StopHoldingItemIfNoLongerAdmiring: the off-hand stack's own components
+    // decide, so a patched-on blocks_attacks keeps the piglin holding it.
+    let off_hand = item_stack(&l.mobs()[i], OFFHAND);
+    if off_hand.as_ref().is_some_and(|s| l.item_blocks_attacks(s)) {
         return;
     }
-    let Some(stack) = item_stack(&l.mobs()[i], OFFHAND) else {
+    let Some(stack) = off_hand else {
         return;
     };
     let m = &mut l.parts().mobs[i];

@@ -345,3 +345,53 @@ fn a_piglin_without_a_brain_turn_picks_up_by_box_reach() {
         })
     });
 }
+
+/// `StopHoldingItemIfNoLongerAdmiring` re-reads the held stack's
+/// `blocks_attacks` component: patched on, a gold ingot stays held; patched
+/// off a shield (which blocks by default), it is put away like any other.
+#[test]
+#[ignore = "daily"]
+fn a_piglin_keeps_an_off_hand_item_only_when_its_stack_blocks_attacks() {
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_game(|g| {
+            g.build_registries();
+            g.set_allow_commands(true);
+            g.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            assert!(g.run_command("summon minecraft:piglin 0 100 0 {IsImmuneToZombification:1b}"));
+            let id = g.mobs[0].id;
+            let mut patched = ItemStack::new("minecraft:gold_ingot", 1);
+            patched.data_mut().set_other(
+                "minecraft:blocks_attacks",
+                Some(horizon_core::nbt::Tag::Compound(Default::default())),
+            );
+            g.mobs[0]
+                .extra
+                .set_slot_stack(OFFHAND, Some(patched.clone()));
+            g.finish_admiring(id);
+            assert_eq!(
+                item_stack(&g.mobs[0], OFFHAND).as_ref(),
+                Some(&patched),
+                "the patched-on stack stays held"
+            );
+            // A shield stack of two: kept held whole it would stay two, but
+            // patched off it is put away and re-equipped as one (its
+            // equippable slot is the off hand), so the count drops.
+            let mut stripped = ItemStack::new("minecraft:shield", 2);
+            stripped.data_mut().set_other(
+                "!minecraft:blocks_attacks",
+                Some(horizon_core::nbt::Tag::Compound(Default::default())),
+            );
+            g.mobs[0].extra.set_slot_stack(OFFHAND, Some(stripped));
+            g.finish_admiring(id);
+            let kept = item_stack(&g.mobs[0], OFFHAND).unwrap();
+            assert_eq!(&*kept.item, "minecraft:shield");
+            assert_eq!(
+                kept.count, 1,
+                "the patched-off shield was put away and re-equipped as one"
+            );
+        })
+    });
+}

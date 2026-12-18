@@ -37,19 +37,18 @@ fn horizontal_distance(dx: i32, dz: i32) -> i32 {
         .floor() as i32
 }
 
-/// The text of a clickable bracketed position.
+/// The text of a clickable bracketed position:
+/// `ComponentUtils.wrapInSquareBrackets`, so the brackets are the
+/// `chat.square_brackets` translation's.
 fn link(inner: Text, color: u32, command: String) -> Text {
-    Text::literal("[")
-        .append(inner)
-        .append("]")
-        .with_style(&Style {
-            click: Some(ClickEvent::SuggestCommand(command)),
-            hover: Some(std::sync::Arc::new(Text::translate(
-                "chat.coordinates.tooltip",
-                &[],
-            ))),
-            ..Style::color(color)
-        })
+    Text::translate("chat.square_brackets", &[inner]).with_style(&Style {
+        click: Some(ClickEvent::SuggestCommand(command)),
+        hover: Some(std::sync::Arc::new(Text::translate(
+            "chat.coordinates.tooltip",
+            &[],
+        ))),
+        ..Style::color(color)
+    })
 }
 
 fn path_of(dimension: &str) -> &str {
@@ -355,6 +354,30 @@ mod tests {
             locate_command("minecraft:the_nether", (1, 64, -3), 90),
             "/execute in minecraft:the_nether run tp @s 1 64 -3 90 0"
         );
+    }
+
+    #[test]
+    fn a_locate_link_wraps_its_coordinates_in_the_translated_brackets() {
+        // ComponentUtils.wrapInSquareBrackets: the brackets come from the
+        // chat.square_brackets translation, not a literal pair.
+        let brackets = horizon_client::lang::Language::of(
+            horizon_client::lang::DEFAULT,
+            [("chat.square_brackets".to_owned(), "〈%s〉".to_owned())],
+        );
+        let (link, _) = horizon_client::lang::scoped(brackets, || {
+            link(
+                Text::literal("1 64 0"),
+                text::GREEN,
+                "/execute in minecraft:overworld run tp @s 1 64 0 0 0".to_owned(),
+            )
+        });
+        assert_eq!(link.plain(), "〈1 64 0〉");
+        let component = link.component();
+        assert_eq!(
+            component["translate"],
+            serde_json::json!("chat.square_brackets")
+        );
+        assert_eq!(component["with"][0]["text"], serde_json::json!("1 64 0"));
     }
 
     #[test]

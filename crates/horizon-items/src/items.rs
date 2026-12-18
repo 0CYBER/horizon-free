@@ -2220,15 +2220,30 @@ impl Items {
         held: Option<&ItemStack>,
         random: &mut impl RandomSource,
     ) -> Vec<ItemStack> {
+        let empty = horizon_world::chunk::BlockProperties::new();
+        self.loot_table_from_block(id, killed_by_player, held, "", &empty, random)
+    }
+    /// `loot_table_from` with the clicked block bound, as
+    /// `Block.dropFromBlockInteractLootTable` binds it: a
+    /// `block_state_property` or `match_block` condition in the table sees
+    /// `block` and its `properties`.
+    pub fn loot_table_from_block(
+        &self,
+        id: &str,
+        killed_by_player: bool,
+        held: Option<&ItemStack>,
+        block: &str,
+        properties: &horizon_world::chunk::BlockProperties,
+        random: &mut impl RandomSource,
+    ) -> Vec<ItemStack> {
         let Some(table) = self.loot.get(id) else {
             return vec![];
         };
-        let empty = horizon_world::chunk::BlockProperties::new();
         let ctx = LootContext {
             query: horizon_world::loot::query::current_query(),
             items: self,
-            block: "",
-            properties: &empty,
+            block,
+            properties,
             held,
             killed_by_player,
             luck: 0.0,

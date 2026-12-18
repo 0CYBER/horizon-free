@@ -1,0 +1,2 @@
+horizon-client game::block_transform_tests::a_stackable_transformer_stack_is_consumed_instead_of_hurt lib daily resources
+horizon-client game::block_transform_tests::tilling_rooted_dirt_drops_the_loot_tables_hanging_roots lib daily resources

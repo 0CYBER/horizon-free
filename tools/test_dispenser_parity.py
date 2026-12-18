@@ -321,6 +321,21 @@ def egg_and_pickup_cases(states, only):
                            entities=[entity])
 
 
+def sulfur_swallow_cases(states, only):
+    """Every sulfur-cube swallow posts one `minecraft:unequip` game event
+    (recorded as a `G` line on both sides and compared): an empty-bodied
+    cube's first swallow and a swallow replacing a body it already held."""
+    if only and only not in 'minecraft:stone minecraft:slime_block sulfur_cube':
+        return
+    for body in (None, plain('slime_block')):
+        entity = {'type': 'minecraft:sulfur_cube', 'pos': [0.5, 0.0, -0.5], 'yaw': 0.0}
+        if body is not None:
+            entity['equip'] = {'body': body}
+        yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                   cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]],
+                   items=[[0, 0, 0, 0, plain('stone')]], entities=[entity])
+
+
 def cases(facts, count, seed, only):
     rng = random.Random(seed)
     states = States(facts)
@@ -372,6 +387,7 @@ def cases(facts, count, seed, only):
             yield case
     yield from vehicle_cases(states, seed, only)
     yield from egg_and_pickup_cases(states, only)
+    yield from sulfur_swallow_cases(states, only)
     kinds = list(ITEMS)
     if not only:
         yield {'seed': 42, 'mode': 'dispense', 'pos': [0, 0, 0],
