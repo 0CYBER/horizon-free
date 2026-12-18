@@ -297,7 +297,12 @@ fn frame(
     pack.bind_terrain(device, scene);
     let screen = &world.screen;
     let view = screen.create_view(&Default::default());
-    let world = (&world.color, &world.depth, &pack.frame.surface_view);
+    let world = (
+        &world.color,
+        &world.depth,
+        &pack.frame.surface_view,
+        &pack.frame.albedo_view,
+    );
     pack.post
         .run(device, &mut encoder, world, &view, [4, 4], None, scene);
     let buffer = crate::gfx::copy_frame(device, &mut encoder, screen, [4, 4]);

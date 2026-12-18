@@ -640,16 +640,17 @@ impl Screen {
         }
     }
 
-    /// Runs `post` at R `size`, with the frame's `surface`; the screen's first pixel.
+    /// Runs `post` at R `size`, with the frame's `surface` and `albedo`; the screen's first pixel.
     fn show(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
         post: &mut NativePost,
         surface: &wgpu::TextureView,
+        albedo: &wgpu::TextureView,
         size: [u32; 2],
     ) -> [u8; 4] {
         let mut encoder = device.create_command_encoder(&Default::default());
-        let world = (&self.color, &self.depth, surface);
+        let world = (&self.color, &self.depth, surface, albedo);
         let view = self.screen.create_view(&Default::default());
         post.run(device, &mut encoder, world, &view, size, None, None);
         let buffer = crate::gfx::copy_frame(device, &mut encoder, &self.screen, [4, 4]);
@@ -763,7 +764,8 @@ impl Chain {
         self.post.before_world(device, &mut encoder, None, None);
         queue.submit([encoder.finish()]);
         let surface = &self.frame.surface_view;
-        (self.screen).show((device, queue), &mut self.post, surface, size)
+        let albedo = &self.frame.albedo_view;
+        (self.screen).show((device, queue), &mut self.post, surface, albedo, size)
     }
 }
 
@@ -1368,7 +1370,13 @@ fn through_pack_frames(
         pack.before_world(&device, &mut encoder, None);
         queue.submit([encoder.finish()]);
         let post = &mut pack.post;
-        let got = screen.show((&device, &queue), post, &pack.frame.surface_view, [4, 4]);
+        let got = screen.show(
+            (&device, &queue),
+            post,
+            &pack.frame.surface_view,
+            &pack.frame.albedo_view,
+            [4, 4],
+        );
         assert!(shows(got, [want, 0.0, 0.0]), "{got:?}, {want} expected");
     }
     if !refusal {
@@ -1411,6 +1419,7 @@ fn through_pack_frames(
         (&device, &queue),
         &mut pack.post,
         &pack.frame.surface_view,
+        &pack.frame.albedo_view,
         [4, 4],
     );
     assert!(
@@ -1939,7 +1948,12 @@ fn a_timed_frame_times_each_compute_pass_under_its_name() {
         post.kept_frame([1, 1], [4, 4]);
         let mut encoder = device.create_command_encoder(&Default::default());
         post.before_world(&device, &mut encoder, None, Some(&mut timing));
-        let world = (&screen.color, &screen.depth, &frame.surface_view);
+        let world = (
+            &screen.color,
+            &screen.depth,
+            &frame.surface_view,
+            &frame.albedo_view,
+        );
         let view = screen.screen.create_view(&Default::default());
         post.run(
             &device,

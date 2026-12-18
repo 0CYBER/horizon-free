@@ -172,6 +172,13 @@ pub struct Manifest {
     /// 0.2, `[entity] entity_maps`: the entity stage gets `entity_normal_map` and
     /// `entity_specular_map`, reading the shared atlas's LabPBR maps.
     pub entity_maps: bool,
+    /// 0.2, `[material] surface_material`: the material stage gets `set_surface_material`, and
+    /// `set_surface` packs smoothness, reflectance, porosity, emission, `data` and the id into
+    /// the surface target's 128 bits.
+    pub surface_material: bool,
+    /// 0.2, `[material] surface_albedo`: solid terrain, and under `[entity] surface` the entity
+    /// stage, writes the albedo target the post and compute passes read through `albedo_at`.
+    pub surface_albedo: bool,
     /// `[frame] fog`.
     pub fog: Fog,
     /// `[frame] jitter`.
@@ -560,6 +567,16 @@ pub struct Stage {
     /// to the shared atlas's LabPBR maps (false when absent), `Manifest::entity_maps`.
     #[serde(default)]
     pub entity_maps: Option<bool>,
+    /// 0.2, the material stage only: whether its files get `set_surface_material`, and
+    /// `set_surface` writes the surface target's packed layout (false when absent),
+    /// `Manifest::surface_material`.
+    #[serde(default)]
+    pub surface_material: Option<bool>,
+    /// 0.2, the material stage only: whether solid terrain (and, under `[entity] surface = true`,
+    /// entities) writes the albedo target, which post and compute passes read through
+    /// `albedo_at` (false when absent), `Manifest::surface_albedo`.
+    #[serde(default)]
+    pub surface_albedo: Option<bool>,
     /// The sky stage only: whether Minecraft's clouds still draw (true when absent); false for
     /// a pack whose sky draws its own.
     #[serde(default)]
@@ -797,7 +814,13 @@ struct RawBudget {
 /// `[ray_tracing]`, by its functions (the light sources' only with `lights = true`, the step's
 /// only with `step = true`), or, under
 /// `[motion]`, by the motion guide's `scene_motion` and `motion_at`, or as a word WGSL reserves.
-pub(crate) fn taken(name: &str, ray_tracing: Option<&RayTracing>, motion: bool) -> bool {
+pub(crate) fn taken(
+    name: &str,
+    ray_tracing: Option<&RayTracing>,
+    motion: bool,
+    surface_material: bool,
+    surface_albedo: bool,
+) -> bool {
     // The post prelude's functions `[ray_tracing]` brings.
     let traced = [
         "trace",
@@ -831,6 +854,15 @@ pub(crate) fn taken(name: &str, ray_tracing: Option<&RayTracing>, motion: bool) 
         || (ray_tracing.is_some_and(|r| r.lights) && crate::stages::LIGHT_NAMES.contains(&name))
         || (ray_tracing.is_some_and(|r| r.step) && crate::stages::STEP_NAMES.contains(&name))
         || (motion && guide.contains(&name))
+        || (surface_material && name == "set_surface_material")
+        || (surface_albedo
+            && [
+                "set_surface_albedo",
+                "albedo_at",
+                "AlbedoData",
+                "scene_albedo",
+            ]
+            .contains(&name))
         || naga::keywords::wgsl::RESERVED.contains(&name)
 }
 
@@ -855,6 +887,8 @@ fn check_post_targets(
     post: &[Stage],
     ray_tracing: Option<&RayTracing>,
     motion: bool,
+    surface_material: bool,
+    surface_albedo: bool,
     kept: &[crate::kept::Resource],
 ) -> Result<(), String> {
     let kept_targets = crate::kept::kept_targets(post, kept)?;
@@ -882,7 +916,8 @@ fn check_post_targets(
         if kept.iter().any(|r| r.name == *name) {
             continue;
         }
-        if !target_name(name) || taken(name, ray_tracing, motion) {
+        if !target_name(name) || taken(name, ray_tracing, motion, surface_material, surface_albedo)
+        {
             return Err(format!(
                 "{}: output {name:?} is not a free WGSL name ([a-z][a-z0-9_]*, at most 32)",
                 p.file
@@ -1070,6 +1105,23 @@ impl Manifest {
         }
         let entity_maps = raw.entity.as_ref().and_then(|s| s.entity_maps) == Some(true);
         if raw
+            .sky
+            .iter()
+            .chain(&raw.vertex)
+            .chain(&raw.weather)
+            .chain(&raw.post)
+            .chain(&raw.tonemap)
+            .chain(&raw.entity)
+            .chain(&raw.before_world)
+            .any(|s| s.surface_material.is_some() || s.surface_albedo.is_some())
+        {
+            return Err(err(
+                "`surface_material` and `surface_albedo` are keys of [material] only".into(),
+            ));
+        }
+        let surface_material = raw.material.as_ref().and_then(|s| s.surface_material) == Some(true);
+        let surface_albedo = raw.material.as_ref().and_then(|s| s.surface_albedo) == Some(true);
+        if raw
             .material
             .iter()
             .chain(&raw.vertex)
@@ -1141,6 +1193,8 @@ impl Manifest {
             &raw.post,
             traced,
             moving,
+            surface_material,
+            surface_albedo,
             resets,
         )
         .map_err(err)?;
@@ -1149,7 +1203,15 @@ impl Manifest {
                 crate::kept::drawn(s, &kept, draws).map_err(err)?;
             }
         }
-        check_post_targets(&raw.post, traced, moving, &kept.resources).map_err(err)?;
+        check_post_targets(
+            &raw.post,
+            traced,
+            moving,
+            surface_material,
+            surface_albedo,
+            &kept.resources,
+        )
+        .map_err(err)?;
         let tracer = !raw.post.is_empty()
             || raw.material.is_some()
             || raw.entity.is_some()
@@ -1362,7 +1424,18 @@ impl Manifest {
             // The id is declared in every stage's prelude: a word WGSL reserves would be refused
             // there, at a line of the prelude rather than of the pack.
             let reserved = naga::keywords::wgsl::RESERVED.contains(&t.id.as_str());
-            if !pack_identifier(&t.id) || reserved || textures.iter().any(|o| o.id == t.id) {
+            let api_taken = taken(
+                &t.id,
+                raw.ray_tracing.as_ref(),
+                raw.motion.is_some(),
+                surface_material,
+                surface_albedo,
+            );
+            if !pack_identifier(&t.id)
+                || reserved
+                || api_taken
+                || textures.iter().any(|o| o.id == t.id)
+            {
                 return Err(err(format!(
                     "texture id {:?} is not a WGSL identifier, or is declared twice",
                     t.id
@@ -1678,6 +1751,8 @@ impl Manifest {
             entity_coverage,
             entity_surface,
             entity_maps,
+            surface_material,
+            surface_albedo,
             fog,
             jitter,
             options,

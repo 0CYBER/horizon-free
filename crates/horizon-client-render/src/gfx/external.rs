@@ -411,6 +411,9 @@ pub struct TerrainLayers<'a> {
     pub depth: Option<SolidDepth<'a>>,
     /// The solid layers' second target, which they write beside the world's colour.
     pub surface: Option<&'a wgpu::TextureView>,
+    /// `[material] surface_albedo = true`: the third target the solid layers write beside the
+    /// surface (their draws are single-sampled then).
+    pub albedo: Option<&'a wgpu::TextureView>,
     /// The layers read the world before translucent terrain: the renderer stops there for
     /// `ExternalPipeline::copy_opaque`.
     pub reads_opaque: bool,
@@ -481,6 +484,9 @@ pub struct EntityLayers<'a> {
     /// `[entity] surface = true`: the surface target both pipelines write beside the colour,
     /// the one the material stage's solid terrain writes.
     pub surface: Option<&'a wgpu::TextureView>,
+    /// `[entity] surface = true` with `[material] surface_albedo = true`: the albedo target both
+    /// pipelines write beside the surface.
+    pub albedo: Option<&'a wgpu::TextureView>,
     /// The stage names `EntityInput.entity_material`: both pipelines read the entity buffer's
     /// per-quad ids at `native_entity::QUADS_GROUP` (`EntityQuads`).
     pub materials: bool,
@@ -493,6 +499,7 @@ impl EntityLayers<'_> {
         Self {
             entities: self.colour,
             surface: None,
+            albedo: None,
             ..self
         }
     }

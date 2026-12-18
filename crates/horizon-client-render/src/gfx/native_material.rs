@@ -196,7 +196,7 @@ fn horizon_material_color(in: HorizonMaterialOut, translucent: bool) -> vec4<f32
     let normal = select(horizon_material_normal(in.position), in.normal,
         dot(in.normal, in.normal) > 0.5);
     horizon_material_face_normal = normal;
-    horizon_surface = vec4<f32>(0.0);
+@surface_reset@
     let tangent = horizon_material_tangent(in.base, in.uv, normal);
     let out = material(MaterialInput(vec4(horizon_line_in(albedo.rgb), albedo.a),
         vec4(horizon_line_in(tint), 1.0), horizon_line_in(vec3(horizon_look_shade(code))).x,
@@ -230,17 +230,17 @@ struct HorizonMaterialSolid {
     // The surface target's data: `set_surface`'s, then the fragment's depth, which the post
     // stage's `surface_at` compares with the final depth.
     // Its four floats' bits (`SURFACE_FORMAT` is an integer format).
-    @location(1) surface: vec4<u32>,
+    @location(1) surface: vec4<u32>,@albedo_out@
 }
 struct HorizonMaterialMsaa {
     @location(0) color: vec4<f32>,
     @location(1) surface: vec4<u32>,
-    @builtin(sample_mask) coverage: u32,
+    @builtin(sample_mask) coverage: u32,@albedo_out@
 }
 var<private> horizon_material_coverage: u32;
 @fragment fn horizon_material_fs_msaa(in: HorizonMaterialOut) -> HorizonMaterialMsaa {
     let solid = horizon_material_solid_sampled(in, true);
-    return HorizonMaterialMsaa(solid.color, solid.surface, horizon_material_coverage);
+    return HorizonMaterialMsaa(solid.color, solid.surface, horizon_material_coverage@msaa_return@);
 }
 @fragment fn horizon_material_fs_solid(in: HorizonMaterialOut) -> HorizonMaterialSolid {
     // `[displacement]`'s grid draws these pixels.
@@ -263,12 +263,10 @@ fn horizon_material_solid_sampled(in: HorizonMaterialOut, multisampled: bool) ->
             horizon_material_coverage_pack);
         horizon_material_coverage = horizon_terrain_cutout_coverage(alpha, (in.layer & 0x8000u) != 0u);
     } else if !horizon_material_covers(in, color, 0.5) && (in.layer & 0x8000u) == 0u { discard; }
-    if horizon_surface.w == 0.0 {
-        set_surface(horizon_material_face_normal, 0.0, 0.0);
-    }
+@surface_unset@
     var out: HorizonMaterialSolid;
     out.color = horizon_material_fogged(vec4(color.rgb, 1.0), in.spherical, in.cylindrical);
-    out.surface = bitcast<vec4<u32>>(vec4(horizon_surface.xyz, in.clip.z));
+@surface_write@
     return out;
 }
 // The solid terrain's depth pre-pass (`DepthPipelines`): the solid entries' own cuts without
@@ -281,12 +279,12 @@ fn horizon_material_solid_sampled(in: HorizonMaterialOut, multisampled: bool) ->
     if horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a < 0.5 && (in.layer & 0x8000u) == 0u {
         discard;
     }
-    return HorizonMaterialSolid(vec4(0.0), vec4(0u));
+    return HorizonMaterialSolid(vec4(0.0), vec4(0u)@depth_solid@);
 }
 @fragment fn horizon_material_fs_depth_msaa(in: HorizonMaterialOut) -> HorizonMaterialMsaa {
     let alpha = horizon_terrain_sprite(in.uv, in.layer & 0x7fffu).a;
     let coverage = horizon_terrain_cutout_coverage(alpha, (in.layer & 0x8000u) != 0u);
-    return HorizonMaterialMsaa(vec4(0.0), vec4(0u), coverage);
+    return HorizonMaterialMsaa(vec4(0.0), vec4(0u), coverage@depth_msaa@);
 }
 @fragment fn horizon_material_fs_translucent(in: HorizonMaterialOut) -> @location(0) vec4<f32> {
     // Under `coverage = engine` the texture's alpha cuts: before the material, which would shade
@@ -553,8 +551,11 @@ pub struct NativeMaterial {
     /// Built with a `trace` that misses: every device, every frame without the scene.
     pub pipelines: MaterialPipelines,
     pub(super) scene: Option<TerrainTrace>,
-    /// The stage calls `set_surface`: its solid pipelines also write the surface target.
+    /// The stage calls `set_surface` (or a `[material]` surface key is on): its solid pipelines
+    /// also write the surface target.
     pub writes_surface: bool,
+    /// `[material] surface_albedo`: its solid pipelines also write the albedo target.
+    pub writes_albedo: bool,
     /// `[material] reads`: none without.
     pub(super) kept: Option<StageReads>,
 }
@@ -659,6 +660,72 @@ fn horizon_material_displace(pos: vec3<f32>, uv: vec2<f32>, layer: u32, color: v
 /// the packed normal's bits exact.
 pub const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 
+/// The albedo target (the post stage's `scene_albedo`), `[material] surface_albedo`'s: 64 bits,
+/// x the albedo's rgb and vanilla's ambient occlusion, y block and sky light, 0 and 255 (present).
+/// Unsigned integers for the same reason as `SURFACE_FORMAT`, and 4x MSAA on `Rg32Uint` isn't
+/// guaranteed across devices, so the terrain draws single-sampled under the key.
+pub const ALBEDO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct SurfaceTargets {
+    pub material: bool,
+    pub albedo: bool,
+}
+
+pub fn writes_surface(source: &str, targets: SurfaceTargets) -> bool {
+    horizon_shader_api::stages::calls_set_surface(source) || targets.material || targets.albedo
+}
+
+pub(super) fn surface_marks(text: &str, targets: SurfaceTargets) -> String {
+    let packed = targets.material;
+    let albedo = targets.albedo;
+    let field = if albedo {
+        "\n    @location(2) albedo: vec2<u32>,"
+    } else {
+        ""
+    };
+    let reset = format!(
+        "    horizon_surface = {};{}",
+        if packed {
+            "vec4<u32>(0u)"
+        } else {
+            "vec4<f32>(0.0)"
+        },
+        if albedo {
+            "\n    horizon_albedo = vec2<u32>(\n        pack4x8unorm(vec4<f32>(\n            horizon_line_in(albedo.rgb) * horizon_line_in(tint.rgb),\n            horizon_line_in(vec3<f32>(in.tint.a)).x\n        )),\n        pack4x8unorm(vec4<f32>(in.light, 0.0, 1.0)));"
+        } else {
+            ""
+        }
+    );
+    let unset = if packed {
+        "    if horizon_surface.w == 0u {\n        set_surface(horizon_material_face_normal, 0.0, 0.0);\n    }"
+    } else {
+        "    if horizon_surface.w == 0.0 {\n        set_surface(horizon_material_face_normal, 0.0, 0.0);\n    }"
+    };
+    let write = format!(
+        "    out.surface = {};{}",
+        if packed {
+            "vec4<u32>(horizon_surface.xyz, bitcast<u32>(in.clip.z))"
+        } else {
+            "bitcast<vec4<u32>>(vec4(horizon_surface.xyz, in.clip.z))"
+        },
+        if albedo {
+            "\n    out.albedo = horizon_albedo;"
+        } else {
+            ""
+        }
+    );
+    let depth = if albedo { ", vec2<u32>(0u)" } else { "" };
+    let msaa = if albedo { ", solid.albedo" } else { "" };
+    text.replace("@albedo_out@", field)
+        .replace("@surface_reset@", &reset)
+        .replace("@surface_unset@", unset)
+        .replace("@surface_write@", &write)
+        .replace("@depth_solid@", depth)
+        .replace("@depth_msaa@", depth)
+        .replace("@msaa_return@", msaa)
+}
+
 /// What a pack whose files name `lit_tint` (`CheckedStage::lit_tint`) has at each mark of the
 /// terrain's shader (`ENTRIES`, `DISPLACED_ENTRIES`, `displace::GRID`), and one that doesn't
 /// lacks, so that its shader is the text it was before the field: the varying, in the location
@@ -746,12 +813,34 @@ const LIGHT_SOURCE: &str = ", horizon_material_light_tier(in.look), \
 /// `shaded` (`CheckedStage::shaded_tint`), their light-source fields where `light`
 /// (`CheckedStage::light_source`) and `lit_tint` with its varying where `lit`
 /// (`CheckedStage::lit_tint`).
+#[cfg(test)]
 fn shader_source(
     source: &str,
     tags: &[(u32, u32)],
     materials: &[(u32, u32)],
     (vertex, displaced, shaded, light, lit): Inputs,
     linear: bool,
+) -> String {
+    shader_source_with(
+        source,
+        tags,
+        materials,
+        (vertex, displaced, shaded, light, lit),
+        linear,
+        SurfaceTargets::default(),
+    )
+}
+
+/// `shader_source` with the surface target's layout `targets` (`[material] surface_material`
+/// and `surface_albedo`).
+#[allow(clippy::too_many_arguments)]
+fn shader_source_with(
+    source: &str,
+    tags: &[(u32, u32)],
+    materials: &[(u32, u32)],
+    (vertex, displaced, shaded, light, lit): Inputs,
+    linear: bool,
+    targets: SurfaceTargets,
 ) -> String {
     let shaded = |text: &str| {
         let text = horizon_shader_api::stages::shaded_entries(text, shaded);
@@ -775,7 +864,7 @@ fn shader_source(
         layer_table("horizon_sprite_tags", tags),
         layer_table("horizon_sprite_material", materials),
         section_corner(),
-        shaded(ENTRIES),
+        surface_marks(&shaded(ENTRIES), targets),
         super::displace::RELIEF,
         if displaced {
             lit_marks(&(super::displace::GRID.to_owned() + DISPLACED_ENTRIES), lit)
@@ -793,6 +882,7 @@ type Inputs = (bool, bool, bool, bool, bool);
 /// The separate direct mesh-shader variant of a material stage's WGSL source: prefixes
 /// `enable wgpu_mesh_shader;` and appends `MESH_ENTRIES` while leaving `shader_source`
 /// byte-identical for the legacy vertex/fragment module.
+#[cfg(test)]
 fn mesh_shader_source(
     source: &str,
     tags: &[(u32, u32)],
@@ -802,7 +892,31 @@ fn mesh_shader_source(
     config: mesh_shader::MeshShaderConfig,
     invariant: bool,
 ) -> String {
-    let mut base = shader_source(source, tags, materials, inputs, linear);
+    mesh_shader_source_with(
+        source,
+        tags,
+        materials,
+        inputs,
+        linear,
+        config,
+        invariant,
+        SurfaceTargets::default(),
+    )
+}
+
+/// The mesh shader source with the material's surface target layout.
+#[allow(clippy::too_many_arguments)]
+fn mesh_shader_source_with(
+    source: &str,
+    tags: &[(u32, u32)],
+    materials: &[(u32, u32)],
+    inputs: Inputs,
+    linear: bool,
+    config: mesh_shader::MeshShaderConfig,
+    invariant: bool,
+    targets: SurfaceTargets,
+) -> String {
+    let mut base = shader_source_with(source, tags, materials, inputs, linear, targets);
     if !invariant {
         base = base.replacen(
             "@builtin(position) @invariant clip: vec4<f32>,",
@@ -815,6 +929,7 @@ fn mesh_shader_source(
 
 /// The material's naga module from the stage's `source` (`CheckedStage::source` or
 /// `scene_source`), its errors in the stage's `file`.
+#[cfg(test)]
 fn module(
     (source, file): (&str, &str),
     tags: &[(u32, u32)],
@@ -822,7 +937,27 @@ fn module(
     inputs: Inputs,
     linear: bool,
 ) -> Result<naga::Module, String> {
-    let text = shader_source(source, tags, materials, inputs, linear);
+    module_with(
+        (source, file),
+        tags,
+        materials,
+        inputs,
+        linear,
+        SurfaceTargets::default(),
+    )
+}
+
+/// The material's naga module with the surface target layout `targets`.
+#[allow(clippy::too_many_arguments)]
+fn module_with(
+    (source, file): (&str, &str),
+    tags: &[(u32, u32)],
+    materials: &[(u32, u32)],
+    inputs: Inputs,
+    linear: bool,
+    targets: SurfaceTargets,
+) -> Result<naga::Module, String> {
+    let text = shader_source_with(source, tags, materials, inputs, linear, targets);
     naga::front::wgsl::parse_str(&text).map_err(|e| format!("{file}: {}", e.emit_to_string(&text)))
 }
 
@@ -839,11 +974,13 @@ impl NativeMaterial {
         vertex: bool,
         displaced: Option<&DisplacedShape<'_>>,
         kept: Option<StageReads>,
+        targets: SurfaceTargets,
     ) -> Result<Self, String> {
-        let writes_surface = horizon_shader_api::stages::calls_set_surface(&stage.source);
+        let writes_surface = writes_surface(&stage.source, targets);
+        let writes_albedo = targets.albedo;
         let linear = frame.linear;
         let build = |source: &str, group: &wgpu::BindGroupLayout| {
-            let flags = (fog, vertex, writes_surface, coverage);
+            let flags = (fog, vertex, writes_surface, coverage, targets);
             let terrain = (shape, displaced, constants);
             Self::pipelines(device, terrain, (stage, source), group, flags, linear)
         };
@@ -874,6 +1011,7 @@ impl NativeMaterial {
             pipelines,
             scene,
             writes_surface,
+            writes_albedo,
             kept,
         })
     }
@@ -927,7 +1065,8 @@ impl NativeMaterial {
     }
 
     /// One set of a material stage's terrain pipelines, from its `source`, with `frame_group` as
-    /// their group 3; `(fog, vertex, writes_surface, coverage)` as `NativeMaterial::new` has them.
+    /// their group 3; `(fog, vertex, writes_surface, coverage, targets)` as
+    /// `NativeMaterial::new` has them.
     fn pipelines(
         device: &wgpu::Device,
         (shape, displaced, constants): (
@@ -937,7 +1076,13 @@ impl NativeMaterial {
         ),
         (stage, source): (&CheckedStage, &str),
         frame_group: &wgpu::BindGroupLayout,
-        (fog, vertex, writes_surface, coverage): (bool, bool, bool, horizon_shader_api::Coverage),
+        (fog, vertex, writes_surface, coverage, targets): (
+            bool,
+            bool,
+            bool,
+            horizon_shader_api::Coverage,
+            SurfaceTargets,
+        ),
         linear: bool,
     ) -> Result<MaterialPipelines, String> {
         let source = &(source.to_owned() + super::looks::wgsl(shape.looks.is_some()));
@@ -949,12 +1094,13 @@ impl NativeMaterial {
             stage.lit_tint(),
         );
         let linear_frame = linear;
-        let module = module(
+        let module = module_with(
             (source, &stage.file),
             shape.sprite_tags,
             shape.sprite_materials,
             inputs,
             linear_frame,
+            targets,
         )?;
         let mut constants = present_constants(&module, constants);
         let sprite_names = [
@@ -1034,7 +1180,7 @@ impl NativeMaterial {
                     } else {
                         wgpu::ColorWrites::ALL
                     };
-                    let solid_targets = [
+                    let mut solid_targets = vec![
                         Some(wgpu::ColorTargetState {
                             format: shape.format,
                             blend,
@@ -1046,6 +1192,13 @@ impl NativeMaterial {
                             write_mask: writes,
                         }),
                     ];
+                    if targets.albedo {
+                        solid_targets.push(Some(wgpu::ColorTargetState {
+                            format: ALBEDO_FORMAT,
+                            blend: None,
+                            write_mask: writes,
+                        }));
+                    }
                     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some(&stage.label),
                         layout: Some(layout),
@@ -1165,7 +1318,9 @@ impl NativeMaterial {
                         (paged.as_ref()).map(|layout| flat_with(layout, fragment, samples, depth));
                     (solid, flat)
                 };
-                let msaa = (shape.msaa && displaced.is_none()).then(|| {
+                // 4x MSAA on `Rg32Uint` isn't guaranteed across devices: under
+                // `surface_albedo` the terrain draws single-sampled, as under displacement.
+                let msaa = (shape.msaa && displaced.is_none() && !targets.albedo).then(|| {
                     let colour = msaa_with("horizon_material_fs_msaa", shaded);
                     let depth =
                         prepass.then(|| msaa_with("horizon_material_fs_depth_msaa", Depth::Write));
@@ -1212,7 +1367,13 @@ impl NativeMaterial {
             frame_group,
             (stage, source, inputs, linear_frame),
             &constants,
-            (vertex, displaced.is_some(), writes_surface, depth.is_some()),
+            (
+                vertex,
+                displaced.is_some(),
+                writes_surface,
+                depth.is_some(),
+                targets,
+            ),
         );
         Ok(MaterialPipelines {
             solid,
@@ -1234,7 +1395,13 @@ impl NativeMaterial {
         frame_group: &wgpu::BindGroupLayout,
         (stage, source, inputs, linear): (&CheckedStage, &str, Inputs, bool),
         constants: &[(&str, f64)],
-        (vertex, has_displaced, writes_surface, prepass): (bool, bool, bool, bool),
+        (vertex, has_displaced, writes_surface, prepass, targets): (
+            bool,
+            bool,
+            bool,
+            bool,
+            SurfaceTargets,
+        ),
     ) -> Option<MaterialMeshPipelines> {
         let mesh_shape = shape.mesh?;
         let flat_layout = shape.flat?;
@@ -1270,7 +1437,7 @@ impl NativeMaterial {
         let try_build = |with_prepass: bool,
                          invariant: bool|
          -> Result<MaterialMeshPipelines, String> {
-            let text = mesh_shader_source(
+            let text = mesh_shader_source_with(
                 source,
                 shape.sprite_tags,
                 shape.sprite_materials,
@@ -1278,6 +1445,7 @@ impl NativeMaterial {
                 linear,
                 mesh_shape.config,
                 invariant,
+                targets,
             );
             let parsed = naga::front::wgsl::parse_str(&text)
                 .map_err(|e| format!("WGSL parse failed: {}", e.emit_to_string(&text)))?;
@@ -1296,7 +1464,7 @@ impl NativeMaterial {
                 } else {
                     wgpu::ColorWrites::ALL
                 };
-                let targets = [
+                let mut mesh_targets = vec![
                     Some(wgpu::ColorTargetState {
                         format: shape.format,
                         blend: None,
@@ -1308,6 +1476,13 @@ impl NativeMaterial {
                         write_mask: writes,
                     }),
                 ];
+                if targets.albedo {
+                    mesh_targets.push(Some(wgpu::ColorTargetState {
+                        format: ALBEDO_FORMAT,
+                        blend: None,
+                        write_mask: writes,
+                    }));
+                }
                 mesh_shader::create_mesh_terrain_pipeline_with(
                     device,
                     Some(&stage.label),
@@ -1316,9 +1491,9 @@ impl NativeMaterial {
                     "horizon_material_ms",
                     fragment,
                     if writes_surface {
-                        &targets
+                        &mesh_targets
                     } else {
-                        &targets[..1]
+                        &mesh_targets[..1]
                     },
                     Some(wgpu::TextureFormat::Depth32Float),
                     depth_compare,
@@ -1463,6 +1638,7 @@ impl super::native_pack::NativePack {
                     msaa: d.msaa.as_ref(),
                 }),
             surface: m.writes_surface.then_some(&self.frame.surface_view),
+            albedo: m.writes_albedo.then_some(&self.frame.albedo_view),
             reads_opaque: self.frame.reads_opaque,
             frame,
         })

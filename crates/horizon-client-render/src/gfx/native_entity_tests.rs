@@ -102,7 +102,11 @@ fn the_packs_entity_shader_validates() {
         let source = shader_with(entity, more);
         let reads = entity.contains("entity_material");
         assert_eq!(source.contains("horizon_entity_quads"), reads);
-        let source = if surfaces { surfaced(&source) } else { source };
+        let source = if surfaces {
+            surfaced(&source, false, false)
+        } else {
+            source
+        };
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         naga::valid::Validator::new(
@@ -576,7 +580,7 @@ fn an_entity_s_surface_is_present_where_its_depth_is() {
         let n = depths.len();
         let list: Vec<String> = depths.iter().map(|d| format!("{d:e}")).collect();
         // A flat triangle a depth that covers only its own texel's centre (64 texels a row).
-        let source = surfaced(&shader_with(entity, "surface = true\n"))
+        let source = surfaced(&shader_with(entity, "surface = true\n"), false, false)
             + &format!(
                 "
 @vertex fn test_vs(@builtin(vertex_index) v: u32) -> horizon_entity_out {{

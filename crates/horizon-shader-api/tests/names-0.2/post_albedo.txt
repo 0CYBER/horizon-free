@@ -1,0 +1,5 @@
+# `[material] surface_albedo = true`'s names: the post (and compute) stage of a pack with the
+# key gets them, on top of post.txt's, and a pack without it none (2026-12-15).
+AlbedoData
+albedo_at
+scene_albedo

@@ -830,7 +830,7 @@ fn a_pack_constructs_no_struct_horizon_hands_it() {
 
     // `surface_at`'s result: Horizon's helper builds it, the pack doesn't.
     let post = "fn post(input: PostInput) -> vec4<f32> {\n    \
-                let s = SurfaceData(true, vec3<f32>(0.0, 1.0, 0.0), 0.5, 0.0);\n    \
+                let s = SurfaceData(true, vec3<f32>(0.0, 1.0, 0.0), 0.5, 0.0, 0.0, 0.0, 0.0, 0u);\n    \
                 return input.color * s.smoothness * surface_at(vec2<i32>(input.pixel)).smoothness;\n}\n";
     let p = post_pack(post, TONEMAP, "").expect_err("should fail");
     assert_eq!(

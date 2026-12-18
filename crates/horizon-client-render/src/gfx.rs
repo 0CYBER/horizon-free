@@ -883,40 +883,55 @@ pub struct CelestialVisibility {
 }
 
 /// The world pass's part that draws a shader pack's solid terrain: the world's colour and
-/// depth loaded, and its `surface` target, cleared on the first of these passes.
+/// depth loaded, and its `surface` target, cleared on the first of these passes, with its
+/// `albedo` target where the pack has one (`[material] surface_albedo`).
 fn surface_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     view: &wgpu::TextureView,
     surface: &wgpu::TextureView,
+    albedo: Option<&wgpu::TextureView>,
     depth: &wgpu::TextureView,
-    clear: bool,
+    clear_surface: bool,
+    clear_albedo: bool,
     timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'e> {
     let keep = |load| wgpu::Operations {
         load,
         store: wgpu::StoreOp::Store,
     };
+    let pack_load = |clear| {
+        if clear {
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+        } else {
+            wgpu::LoadOp::Load
+        }
+    };
+    let mut targets = vec![
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: keep(wgpu::LoadOp::Load),
+        }),
+        Some(wgpu::RenderPassColorAttachment {
+            view: surface,
+            resolve_target: None,
+            depth_slice: None,
+            ops: keep(pack_load(clear_surface)),
+        }),
+    ];
+    if let Some(albedo) = albedo {
+        targets.push(Some(wgpu::RenderPassColorAttachment {
+            view: albedo,
+            resolve_target: None,
+            depth_slice: None,
+            ops: keep(pack_load(clear_albedo)),
+        }));
+    }
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("Horizon world, pack terrain"),
         timestamp_writes,
-        color_attachments: &[
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: keep(wgpu::LoadOp::Load),
-            }),
-            Some(wgpu::RenderPassColorAttachment {
-                view: surface,
-                resolve_target: None,
-                depth_slice: None,
-                ops: keep(if clear {
-                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                } else {
-                    wgpu::LoadOp::Load
-                }),
-            }),
-        ],
+        color_attachments: &targets,
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth,
             depth_ops: Some(wgpu::Operations {
@@ -13454,6 +13469,10 @@ impl Renderer {
         let surface = material
             .and_then(|m| m.surface)
             .filter(|_| !pack_draws_terrain);
+        // `[material] surface_albedo`: the target the solid draws write beside the surface.
+        let albedo = material
+            .and_then(|m| m.albedo)
+            .filter(|_| !pack_draws_terrain);
         // Solid terrain through the visibility buffer (`visbuffer`): flat frames without a
         // pack drawing terrain, a material stage, a surface target or a shadow pass.
         let mut vis_frame = (flat_frame || mesh_frame)
@@ -13673,14 +13692,24 @@ impl Renderer {
             }
             let terrain_pass = |encoder: &mut wgpu::CommandEncoder,
                                 surface: &wgpu::TextureView,
-                                clear: bool,
+                                albedo: Option<&wgpu::TextureView>,
+                                clear_surface: bool,
+                                clear_albedo: bool,
                                 timing: Option<&mut pack_timing::PassTiming>,
                                 name: &'static str| {
                 // Its lifetime forgotten: a closure cannot tie it to `encoder`'s.
                 let writes = timing.and_then(|t| t.writes(name));
-                let mut pass =
-                    surface_pass(encoder, world_view, surface, world_depth, clear, writes)
-                        .forget_lifetime();
+                let mut pass = surface_pass(
+                    encoder,
+                    world_view,
+                    surface,
+                    albedo,
+                    world_depth,
+                    clear_surface,
+                    clear_albedo,
+                    writes,
+                )
+                .forget_lifetime();
                 pass.set_bind_group(0, &self.group, &[]);
                 pack_frame(&mut pass);
                 pack_timing::CountedPass::plain(pass)
@@ -13705,6 +13734,8 @@ impl Renderer {
                 pass = terrain_pass(
                     &mut encoder,
                     surface,
+                    albedo,
+                    true,
                     true,
                     self.own_timing.as_mut(),
                     "World, pack terrain",
@@ -13835,6 +13866,8 @@ impl Renderer {
                             Some(surface) => terrain_pass(
                                 &mut encoder,
                                 surface,
+                                albedo,
+                                false,
                                 false,
                                 self.own_timing.as_mut(),
                                 "World after culling",
@@ -13971,6 +14004,8 @@ impl Renderer {
                                 Some(surface) => terrain_pass(
                                     &mut encoder,
                                     surface,
+                                    albedo,
+                                    false,
                                     false,
                                     self.own_timing.as_mut(),
                                     "World after culling",
@@ -14063,6 +14098,8 @@ impl Renderer {
                                 Some(surface) => terrain_pass(
                                     &mut encoder,
                                     surface,
+                                    albedo,
+                                    false,
                                     false,
                                     self.own_timing.as_mut(),
                                     "World after culling",
@@ -14161,6 +14198,8 @@ impl Renderer {
                                     Some(surface) => terrain_pass(
                                         &mut encoder,
                                         surface,
+                                        albedo,
+                                        false,
                                         false,
                                         self.own_timing.as_mut(),
                                         "World after culling",
@@ -14312,13 +14351,16 @@ impl Renderer {
             // material stage's solid terrain or into a cleared one. The mods' prepared draws
             // are Horizon's own pipeline throughout, which writes the colour alone.
             let entity_surface = entity_stage.and_then(|e| e.surface);
+            let entity_albedo = entity_stage.and_then(|e| e.albedo);
             let prepared = !self.prepared_draws.is_empty();
             if let Some(target) = entity_surface {
                 drop(pass);
                 pass = terrain_pass(
                     &mut encoder,
                     target,
+                    entity_albedo,
                     surface.is_none(),
+                    albedo.is_none(),
                     self.own_timing.as_mut(),
                     "World, entity surface",
                 );

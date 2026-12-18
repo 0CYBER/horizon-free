@@ -70,6 +70,18 @@ fn pack_with(keys: &str, replaced: Option<(&str, &str)>) -> Pack {
     Pack::from_files(files).unwrap()
 }
 
+/// `pack` with keys inserted into the `[material]` table.
+fn pack_with_material_keys(keys: &str, replaced: Option<(&str, &str)>) -> Pack {
+    let mut files = pack_with("", replaced).files;
+    let manifest = files.get_mut(MANIFEST).unwrap();
+    let at = String::from_utf8_lossy(manifest)
+        .find("[material]\n")
+        .map(|i| i + "[material]\n".len())
+        .unwrap();
+    manifest.splice(at..at, keys.bytes());
+    Pack::from_files(files).unwrap()
+}
+
 /// Every name `wgsl` declares at its top level, read from the text so that nothing a parser
 /// folds away (an alias) is missed: the identifier after `fn`, `struct`, `alias`, `const`,
 /// `override` or `var`, wherever the lines break.
@@ -469,6 +481,91 @@ fn entity_maps_brings_the_entity_stage_only_the_atlas_maps() {
          return Surface(entity_normal_map(input.uv));\n}\n",
     );
     check(&pack(Some(own))).unwrap();
+}
+
+/// `[material] surface_material = true` brings the material stage `set_surface_material`,
+/// `material_surface.txt`, and no other stage anything; without the key a material stage that
+/// calls it doesn't compile.
+#[test]
+fn surface_material_brings_the_material_stage_only_set_surface_material() {
+    let packed = pack_with_material_keys("surface_material = true\n", None);
+    for kind in StageKind::ALL {
+        let composed = compose(&packed, kind, &format!("{}.wgsl", kind.name()));
+        let mut want = listed_names(kind).0;
+        if kind == StageKind::Material {
+            want.extend(listed("material_surface"));
+        }
+        assert_eq!(prelude_names(&composed, kind), want, "{kind:?}");
+    }
+    check(&packed).unwrap();
+    let calls = (
+        "material.wgsl",
+        r#"fn material(input: MaterialInput) -> Surface {
+    set_surface(input.normal, 0.5, 1.0);
+    set_surface_material(0.5, 0.0, 1.0, 7u);
+    return Surface(input.albedo);
+}
+"#,
+    );
+    check(&pack_with_material_keys(
+        "surface_material = true\n",
+        Some(calls),
+    ))
+    .unwrap();
+    let problems = messages(check(&pack(Some(calls))));
+    assert!(
+        problems.iter().any(|p| p.contains("set_surface_material")),
+        "{problems:#?}"
+    );
+}
+
+/// `[material] surface_albedo = true` brings the material stage `set_surface_albedo` and the
+/// post stage `albedo_at`, `AlbedoData` and `scene_albedo` (`material_albedo.txt`,
+/// `post_albedo.txt`), and no other stage anything; without the key they don't compile.
+#[test]
+fn surface_albedo_brings_the_material_its_setter_and_post_its_reader() {
+    let packed = pack_with_material_keys("surface_albedo = true\n", None);
+    for kind in StageKind::ALL {
+        let composed = compose(&packed, kind, &format!("{}.wgsl", kind.name()));
+        let mut want = listed_names(kind).0;
+        if kind == StageKind::Material {
+            want.extend(listed("material_albedo"));
+        }
+        if kind == StageKind::Post {
+            want.extend(listed("post_albedo"));
+        }
+        assert_eq!(prelude_names(&composed, kind), want, "{kind:?}");
+    }
+    let kind = StageKind::Compute;
+    let composed = compose(&packed, kind, &format!("{}.wgsl", kind.name()));
+    let mut want = listed_names(kind).0;
+    want.extend(listed("post_albedo"));
+    assert_eq!(prelude_names(&composed, kind), want, "{kind:?}");
+    check(&packed).unwrap();
+    let material = r#"fn material(input: MaterialInput) -> Surface {
+    set_surface_albedo(input.albedo.rgb, input.light, input.ao);
+    return Surface(input.albedo);
+}
+"#;
+    let post = r#"fn post(input: PostInput) -> vec4<f32> {
+    let a = albedo_at(vec2<i32>(input.pixel));
+    return select(input.color, vec4<f32>(a.albedo, 1.0), a.present);
+}
+"#;
+    for (file, text) in [("material.wgsl", material), ("post.wgsl", post)] {
+        check(&pack_with_material_keys(
+            "surface_albedo = true\n",
+            Some((file, text)),
+        ))
+        .unwrap();
+        let problems = messages(check(&pack(Some((file, text)))));
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("set_surface_albedo") || p.contains("albedo_at")),
+            "{problems:#?}"
+        );
+    }
 }
 
 /// `[[resource]]` brings the frame's epochs and the reasons' constants to every stage of the pack

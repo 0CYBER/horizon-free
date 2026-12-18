@@ -1,0 +1,3 @@
+# `[material] surface_albedo = true`'s names: the material stage of a pack with the key gets
+# them, on top of material.txt's, and a pack without it none (2026-12-15).
+set_surface_albedo

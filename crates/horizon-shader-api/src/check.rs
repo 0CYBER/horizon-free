@@ -1272,7 +1272,8 @@ fn api_rules(module: &naga::Module, kind: StageKind, own: &Composed) -> Vec<Prob
 }
 
 /// The pack's files construct none of the structs Horizon hands a stage (`Frame`, the
-/// stage inputs, the post helpers' `SurfaceData`, `RayHit`, `RayLight` and `RayCandidate`). They may gain fields, which would break a
+/// stage inputs, the post helpers' `SurfaceData`, `AlbedoData`, `RayHit`, `RayLight` and
+/// `RayCandidate`). They may gain fields, which would break a
 /// positional `PostInput(...)`; reading them and passing them along stay as they are. `Surface`,
 /// which `material` returns, is built.
 fn constructions(module: &naga::Module, own: &Composed) -> Vec<Problem> {
@@ -1284,6 +1285,7 @@ fn constructions(module: &naga::Module, own: &Composed) -> Vec<Problem> {
             DISPLACEMENT_INPUT.name,
             COMPUTE_INPUT.name,
             "SurfaceData",
+            "AlbedoData",
             RAY_HIT.name,
             "RayLight",
             CANDIDATE,

@@ -264,6 +264,8 @@ file = "tonemap.wgsl"
 [material]
 file = "material.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the material cuts its own holes
+surface_material = true    # optional, default false: `set_surface` packs smoothness, reflectance, porosity, emission, data and the id into the surface target, and the stage gets `set_surface_material`
+surface_albedo = true      # optional, default false: terrain (and, under `[entity] surface`, entities) writes the albedo/light/ao target the post's `albedo_at` reads; terrain draws single-sampled
 
 [entity]                   # optional: the colour of entities, block entities, items and particles
 file = "entity.wgsl"
@@ -380,6 +382,18 @@ An overlay showing what each pass draws (F3 already shows what each costs).
   is drawn at that share of the world's size and stretched over the world, at the frame's own format, so a float
   frame keeps its values; Minecraft's sun, moon and stars stay sharp over it (#21385). A pack without the key is
   unchanged. Older 0.2 builds refuse unknown `[sky]` keys, so a pack that sets it doesn't load there.
+- 2026-12-15: API 0.2 (addition, experimental): `[material] surface_material = true` (off by default) packs the
+  surface target's 128 bits: x the normal as before, y smoothness, reflectance, porosity and emission as 4 × unorm8,
+  z `data` as bfloat16 and the pack's 16-bit id, w the fragment's depth. `set_surface` keeps its signature, the
+  material gets `set_surface_material(reflectance, porosity, emission, id)`, and each keeps what the other wrote.
+  `surface_at`'s `SurfaceData` reads them as `reflectance`, `porosity`, `emission` and `id` (0 without the key), and
+  under `[entity] surface` entities write the same packed layout with those four 0. `[material] surface_albedo = true`
+  (off by default) adds a 64-bit `Rg32Uint` albedo target: `set_surface_albedo(albedo, light, ao)` in the material,
+  and `scene_albedo` (binding 12) with `albedo_at` in post and compute passes (texture colour times tint, block and
+  sky light, ambient occlusion; under `[entity] surface` entities write theirs too, with `ao` 1). Traced post and
+  compute LabPBR maps use bindings 82 and 83, leaving binding 12 for albedo. Terrain draws single-sampled under
+  `surface_albedo`, as under `[displacement]`. A pack without the keys allocates no world-sized target,
+  and its WGSL and names are as before (#21393).
 - 2026-12-10: API 0.2 (addition, experimental): `Frame` gets `camera_block` and `camera_fraction` (the camera's
   block as integers and its place in it, for world-anchored noise far from the origin), `has_skylight`,
   `has_ceiling`, `min_y`, `world_height` and `logical_height`, and `darkness_factor`, the Darkness effect's
