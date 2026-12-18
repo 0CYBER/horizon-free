@@ -2519,7 +2519,8 @@ fn mods_hear_input_key_and_mouse_button_pre_during_a_replay() {
     assert_eq!(*mouse_pre.lock().unwrap(), [(0, true)]);
 }
 
-/// A backward seek in a standalone replay resets difficulty and packet-opened screen backing state.
+/// A standalone replay opens at Normal and a backward seek resets difficulty and packet-opened
+/// screen backing state.
 #[test]
 #[ignore = "daily"]
 fn a_backward_seek_resets_difficulty_and_packet_opened_screen_backing_state() {
@@ -2555,6 +2556,11 @@ fn a_backward_seek_resets_difficulty_and_packet_opened_screen_backing_state() {
             .open_studio_replay(&path.display().to_string())
             .unwrap();
         assert_eq!(answer["ok"], true);
+        assert_eq!(
+            game.ui.difficulty, 2,
+            "a fresh standalone replay starts at Normal"
+        );
+        assert!(!game.level.difficulty_locked);
         game.seek_studio_replay(700).unwrap();
         assert_eq!(game.ui.difficulty, 3);
         assert!(game.level.difficulty_locked);
@@ -2562,7 +2568,10 @@ fn a_backward_seek_resets_difficulty_and_packet_opened_screen_backing_state() {
 
         game.seek_studio_replay(200).unwrap();
         assert_eq!(game.replay_state().unwrap().position_ms, 200);
-        assert_eq!(game.ui.difficulty, 0);
+        assert_eq!(
+            game.ui.difficulty, 2,
+            "a fresh ClientLevel starts at Normal"
+        );
         assert!(!game.level.difficulty_locked);
         assert!(game.remote.as_ref().unwrap().menu.as_ref().is_none());
         assert_eq!(game.screen, crate::game::Screen::Playing);
