@@ -320,6 +320,21 @@ checks! {
         /// Extra ticks of swing grace across packet-coalescing boundaries.
         swing_grace_ticks: u8 = 1,
     }
+
+    /// Reach: server-side PvP attack distance validation with fast-path and latency margin.
+    /// Logs only by default; silently skipped when target position is unavailable.
+    reach: Reach => ReachConfig [CheckMode::LogOnly, 5.0, 8.0, 0.5, 0, 3] {
+        /// Base survival attack reach in blocks.
+        survival_reach: f64 = 3.0,
+        /// Base creative attack reach in blocks.
+        creative_reach: f64 = 5.0,
+        /// Base margin (blocks) for movement interpolation / hitbox edge.
+        base_margin: f64 = 0.35,
+        /// Extra margin (blocks) per 100 ms of player ping.
+        latency_margin_per_100ms: f64 = 0.25,
+        /// Maximum latency margin (blocks) granted regardless of ping.
+        max_latency_margin: f64 = 0.75,
+    }
 }
 
 /// How many checks there are.
@@ -403,6 +418,18 @@ impl Config {
             return Err(
                 "anticheat.blatant: shadow_kick and shadow_decay are numbers from 0 up".into(),
             );
+        }
+        if [
+            self.reach.survival_reach,
+            self.reach.creative_reach,
+            self.reach.base_margin,
+            self.reach.latency_margin_per_100ms,
+            self.reach.max_latency_margin,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return Err("anticheat.reach: reach and margin settings must be >= 0".into());
         }
         self.recorder.check()
     }
@@ -933,5 +960,50 @@ mod tests {
         let p2 = Player::default();
         assert_eq!(p2.vl_at(&cfg, Check::Combat, 1200.0), 0.0);
         assert!(!p2.is_restricted(&cfg, Check::Combat, 1200.0));
+    }
+
+    #[test]
+    fn reach_check_fast_path_and_latency_compensation() {
+        let cfg = Config::default();
+        // Close hit: fast-path returns None.
+        let close = combat::ReachInput {
+            attacker_eye: [0.0, 1.62, 0.0],
+            target_pos: [1.5, 0.0, 0.0],
+            target_half_width: 0.3,
+            target_height: 1.8,
+            creative: false,
+            ping_ms: 50,
+        };
+        assert_eq!(combat::check_reach(close, &cfg.reach), None);
+
+        // 3.6 blocks at 200ms ping: within 3.0 + 0.35 + 0.50 = 3.85 margin -> clean.
+        let laggy_legit = combat::ReachInput {
+            attacker_eye: [0.0, 1.62, 0.0],
+            target_pos: [4.0, 0.0, 0.0],
+            target_half_width: 0.3,
+            target_height: 1.8,
+            creative: false,
+            ping_ms: 200,
+        };
+        assert_eq!(combat::check_reach(laggy_legit, &cfg.reach), None);
+
+        // 5.2 blocks in survival: clearly exceeds max allowed -> flagged.
+        let cheat = combat::ReachInput {
+            attacker_eye: [0.0, 1.62, 0.0],
+            target_pos: [5.6, 0.0, 0.0],
+            target_half_width: 0.3,
+            target_height: 1.8,
+            creative: false,
+            ping_ms: 50,
+        };
+        let foul = combat::check_reach(cheat, &cfg.reach).expect("reach foul");
+        assert!(foul.observed > foul.allowed);
+
+        // Missing/NaN target data is silently skipped.
+        let bad = combat::ReachInput {
+            target_pos: [f64::NAN, 0.0, 0.0],
+            ..cheat
+        };
+        assert_eq!(combat::check_reach(bad, &cfg.reach), None);
     }
 }

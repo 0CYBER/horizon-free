@@ -457,7 +457,7 @@ impl Hub {
         }
     }
 
-    /// ServerboundAttackPacket on entity `target`: `combat`. Returns whether the attack is dropped.
+    /// ServerboundAttackPacket on entity `target`: `combat` and `reach`. Returns whether the attack is dropped.
     pub(super) fn anticheat_attack(
         &mut self,
         i: usize,
@@ -467,7 +467,60 @@ impl Hub {
         let Some(ac) = self.anticheat.as_deref() else {
             return false;
         };
-        if !ac.config.runs(Check::Combat) {
+        let runs_reach = ac.config.runs(Check::Reach);
+        let runs_combat = ac.config.runs(Check::Combat);
+        if !runs_reach && !runs_combat {
+            return false;
+        }
+        if runs_reach {
+            let attacker = &self.guests[i];
+            if let Some(victim) = self
+                .guests
+                .iter()
+                .find(|g| g.entity_id == target && g.placed && g.dimension == attacker.dimension)
+            {
+                let dims = victim.dimensions();
+                let eye_h = f64::from(attacker.dimensions().eye_height);
+                let input = horizon_anticheat::combat::ReachInput {
+                    attacker_eye: [
+                        attacker.position[0],
+                        attacker.position[1] + eye_h,
+                        attacker.position[2],
+                    ],
+                    target_pos: victim.position,
+                    target_half_width: f64::from(dims.width) * 0.5,
+                    target_height: f64::from(dims.height),
+                    creative: attacker.creative(),
+                    ping_ms: attacker
+                        .latency
+                        .load(Ordering::Relaxed)
+                        .clamp(0, i32::from(u16::MAX)) as u16,
+                };
+                if let Some(foul) = horizon_anticheat::combat::check_reach(input, &ac.config.reach)
+                {
+                    let detail = format!(
+                        "attacked target {target} at {:.2} blocks (allowed {:.2})",
+                        foul.observed, foul.allowed
+                    );
+                    if self.flag_with_obs(
+                        i,
+                        Check::Reach,
+                        1.0,
+                        &detail,
+                        foul.observed,
+                        foul.allowed,
+                        events,
+                        None,
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        let Some(ac) = self.anticheat.as_deref() else {
+            return false;
+        };
+        if !runs_combat {
             return false;
         }
         let now_ms = ac.now_ms(self.ticks);

@@ -92,6 +92,92 @@ impl Attacks {
     }
 }
 
+/// Parameters for server-side reach validation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReachInput {
+    pub attacker_eye: [f64; 3],
+    pub target_pos: [f64; 3],
+    pub target_half_width: f64,
+    pub target_height: f64,
+    pub creative: bool,
+    pub ping_ms: u16,
+}
+
+/// Result when a combat hit exceeds the allowed latency-compensated reach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReachFoul {
+    pub observed: f64,
+    pub allowed: f64,
+}
+
+/// Two-tier server-side combat reach check:
+/// - **Fast-path (O(1)):** squared center distance check; clearly in-range hits return `None`
+///   without AABB clamping.
+/// - **Slow-path:** exact point-to-AABB distance from `attacker_eye` to the target hitbox
+///   (inflated by vanilla's `0.1` pick radius + `base_margin` + ping-scaled margin).
+///
+/// Returns `None` silently if any coordinate or hitbox dimension is missing/non-finite.
+pub fn check_reach(input: ReachInput, config: &crate::ReachConfig) -> Option<ReachFoul> {
+    if !input.attacker_eye.iter().all(|v| v.is_finite())
+        || !input.target_pos.iter().all(|v| v.is_finite())
+        || !input.target_half_width.is_finite()
+        || !input.target_height.is_finite()
+        || input.target_half_width <= 0.0
+        || input.target_height <= 0.0
+    {
+        return None;
+    }
+
+    let base_reach = if input.creative {
+        config.creative_reach
+    } else {
+        config.survival_reach
+    };
+    let lat_margin = ((f64::from(input.ping_ms) / 100.0) * config.latency_margin_per_100ms)
+        .clamp(0.0, config.max_latency_margin);
+    let allowed = base_reach + config.base_margin + lat_margin;
+
+    // Fast-path: squared distance to target center. If clearly within base_reach, skip AABB math.
+    let cx = input.target_pos[0];
+    let cy = input.target_pos[1] + input.target_height * 0.5;
+    let cz = input.target_pos[2];
+    let dx_c = input.attacker_eye[0] - cx;
+    let dy_c = input.attacker_eye[1] - cy;
+    let dz_c = input.attacker_eye[2] - cz;
+    let fast_threshold = (base_reach - 0.5).max(0.5);
+    if dx_c * dx_c + dy_c * dy_c + dz_c * dz_c <= fast_threshold * fast_threshold {
+        return None;
+    }
+
+    // Slow-path: exact distance from attacker_eye to target AABB (+ 0.1 vanilla pick inflation).
+    let hw = input.target_half_width + 0.1;
+    let min_x = input.target_pos[0] - hw;
+    let max_x = input.target_pos[0] + hw;
+    let min_y = input.target_pos[1] - 0.1;
+    let max_y = input.target_pos[1] + input.target_height + 0.1;
+    let min_z = input.target_pos[2] - hw;
+    let max_z = input.target_pos[2] + hw;
+
+    let clamp_dist = |p: f64, lo: f64, hi: f64| -> f64 {
+        if p < lo {
+            lo - p
+        } else if p > hi {
+            p - hi
+        } else {
+            0.0
+        }
+    };
+    let dx = clamp_dist(input.attacker_eye[0], min_x, max_x);
+    let dy = clamp_dist(input.attacker_eye[1], min_y, max_y);
+    let dz = clamp_dist(input.attacker_eye[2], min_z, max_z);
+    let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+
+    (dist > allowed).then_some(ReachFoul {
+        observed: dist,
+        allowed,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

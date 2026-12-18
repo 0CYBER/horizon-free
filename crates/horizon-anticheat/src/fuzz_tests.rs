@@ -123,7 +123,7 @@ fn random_config(rng: &mut Rng) -> Config {
             c.$field.min_samples = rng.pick(&[1, 1, 2, 3]);
         )*};
     }
-    thresholds!(timer, ground, prediction, blatant, combat);
+    thresholds!(timer, ground, prediction, blatant, combat, reach);
     c.check().expect("every level here is a number from 0 up");
     c
 }
