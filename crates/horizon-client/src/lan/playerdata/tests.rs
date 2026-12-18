@@ -679,9 +679,10 @@ fn a_corrupted_guest_file_is_copied_aside_at_load() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `PlayerDataStorage.load` for the owner (`Level::read`): a `.dat` that does
-/// not read is copied aside at load, with no save, before the `.dat_old`
-/// fallback; a valid `.dat` makes no copy, and the owner's later save adds none.
+/// `PlayerDataStorage.load` for the owner (`Level::read_with_registry`, the
+/// actual world opening): a `.dat` that does not read is copied aside at load,
+/// with no save, before the `.dat_old` fallback; a valid `.dat` makes no copy,
+/// and the owner's later save adds none.
 #[test]
 fn a_corrupted_owner_file_is_copied_aside_at_load() {
     let backups = |dir: &Path, uuid: u128| {
@@ -704,13 +705,14 @@ fn a_corrupted_owner_file_is_copied_aside_at_load() {
     let file = path(&dir, owner);
     std::fs::copy(&file, file.with_extension("dat_old")).unwrap();
     // A valid `.dat` loads and makes no copy.
-    let valid = Level::read(&dir).unwrap();
+    let registry = || Arc::new(crate::gamerules::RuleRegistry::vanilla());
+    let valid = Level::read_with_registry(&dir, registry()).unwrap();
     assert!(valid.singleplayer_file);
     assert!(backups(&dir, owner).is_empty());
     // The broken `.dat` is copied aside by the load itself, before any save,
     // and the readable `.dat_old` still loads.
     std::fs::write(&file, b"cut short").unwrap();
-    let saved = Level::read(&dir).unwrap();
+    let saved = Level::read_with_registry(&dir, registry()).unwrap();
     assert!(
         saved.singleplayer_file,
         "the `.dat_old` fallback still loads"
@@ -753,7 +755,8 @@ fn a_corrupted_own_file_is_copied_aside_when_the_named_file_loads() {
     level.write(&dir).unwrap();
     assert_ne!(ints_uuid(level.player_uuid.unwrap()), owner);
     std::fs::write(path(&dir, owner), b"cut short").unwrap();
-    let saved = Level::read(&dir).unwrap();
+    let registry = Arc::new(crate::gamerules::RuleRegistry::vanilla());
+    let saved = Level::read_with_registry(&dir, registry).unwrap();
     assert!(saved.singleplayer_file);
     assert!(
         backups(&dir, owner).is_empty(),
@@ -769,8 +772,11 @@ fn a_corrupted_own_file_is_copied_aside_when_the_named_file_loads() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A world-summary read (the world list) writes nothing: a corrupted named
-/// player file is copied aside only by an actual load.
+/// Probe reads write nothing: a corrupted named player file is copied aside
+/// only by an actual player load — not by the world list (`read_summary`),
+/// not by a settings/feature-flag probe (`Level::read`, which the flag probes
+/// read through), and not by the stem-compatibility question
+/// (`world_gen_unstable`, a feature-flag probe) a world opening asks first.
 #[test]
 fn a_world_summary_read_does_not_copy_a_corrupted_player_file_aside() {
     let backups = |dir: &Path, uuid: u128| {
@@ -799,6 +805,17 @@ fn a_world_summary_read_does_not_copy_a_corrupted_player_file_aside() {
         "listing the world copies nothing aside"
     );
     assert!(Level::read(&dir).is_some());
+    assert!(
+        backups(&dir, owner).is_empty(),
+        "a probe read copies nothing aside"
+    );
+    let _ = crate::save::world_gen_unstable(&dir);
+    assert!(
+        backups(&dir, owner).is_empty(),
+        "a feature-flag probe copies nothing aside"
+    );
+    let registry = Arc::new(crate::gamerules::RuleRegistry::vanilla());
+    assert!(Level::read_with_registry(&dir, registry).is_some());
     assert_eq!(backups(&dir, owner).len(), 1, "an actual load copies it");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -847,10 +864,15 @@ fn write_player_copies_aside_a_destination_no_load_backed_up() {
     let file = path(&dir, owner);
     std::fs::copy(&file, file.with_extension("dat_old")).unwrap();
     std::fs::write(&file, b"cut short").unwrap();
-    let mut saved = Level::read(&dir).unwrap();
-    assert_eq!(backups(&dir, owner).len(), 1);
+    let registry = Arc::new(crate::gamerules::RuleRegistry::vanilla());
+    let mut saved = Level::read_with_registry(&dir, registry).unwrap();
+    let kept = backups(&dir, owner);
+    assert_eq!(kept.len(), 1);
+    // Move the known copy off any timestamp the save can generate.
+    let earlier = file.with_file_name(format!("{}_corrupted_prior.dat", uuid_string(owner)));
+    std::fs::rename(&kept[0], &earlier).unwrap();
     saved.write_player(&dir).unwrap();
-    assert_eq!(backups(&dir, owner).len(), 1);
+    assert_eq!(backups(&dir, owner), vec![earlier]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

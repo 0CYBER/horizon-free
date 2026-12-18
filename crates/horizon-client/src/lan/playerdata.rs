@@ -105,7 +105,8 @@ pub fn load_disk(
     // `PlayerDataStorage.load`: a `.dat` that does not read is copied aside
     // (`<uuid>_corrupted_<time>.dat`) before the `.dat_old` is tried, so the
     // guest's next save does not bury the only copy of it. The owner's load
-    // from level.dat (`Level::read`) makes the same copy at its load.
+    // from level.dat (`Level::read_with_registry`) makes the same copy at its
+    // load; probe reads (`Level::read`/`read_summary`) make none.
     let main = read_player_dat(&file);
     if main.is_none() {
         crate::save::back_up_unreadable_player(&file);
@@ -143,10 +144,11 @@ pub fn load_owner(
 ) -> bool {
     if let Some(level) = saved.filter(|l| l.singleplayer_file) {
         // The named file loaded, but the owner's own file — the one their
-        // saves write — may be a different file (`Level::read` backed that
-        // one up, not this). Copy an unreadable own file aside at load too,
-        // so a later save cannot bury the only copy of it. When the named
-        // file is their own, `Level::read` already made the copy.
+        // saves write — may be a different file (`read_with_registry` backed
+        // that one up, not this). Copy an unreadable own file aside at load
+        // too, so a later save cannot bury the only copy of it. When the
+        // named file is their own, `read_with_registry` already made the copy
+        // (and the same bytes would not be copied again here in any case).
         if level.player_uuid != Some(uuid_ints(guest.uuid)) {
             crate::save::back_up_unreadable_player(&path(world, guest.uuid));
         }
@@ -254,7 +256,7 @@ pub fn migrate_owner(world: &Path, level: &mut Level, old: u128, new: u128) -> b
             return false;
         }
         // The player this open gives the account is the file that won, not the older one
-        // `Level::read` loaded from `singleplayer_uuid`.
+        // `read_with_registry` loaded from `singleplayer_uuid`.
         level.read_player(&tag);
         level.player_extra = Some(tag);
         level.singleplayer_file = true;

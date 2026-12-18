@@ -6542,10 +6542,20 @@ impl Level {
             (false, m) => m.clamp(0, 3),
         }
     }
+    /// Read level.dat (or its `.dat_old` fallback) without loading any player
+    /// into the game: a probe read, for the world's name, settings or enabled
+    /// features. Vanilla's summary and feature-flag reads
+    /// (`LevelStorageSource.makeLevelSummary`, `parseFeatureFlagsFromSummary`)
+    /// never reach `PlayerDataStorage.load`, so this copies no unreadable
+    /// player file aside — listing worlds or probing flags mints no copies.
+    /// The actual world opening is `Level::read_with_registry`.
     pub fn read(dir: &Path) -> Option<Self> {
-        Self::read_root(dir, read_level_dat(dir)?, Default::default(), true)
+        Self::read_root(dir, read_level_dat(dir)?, Default::default(), false)
     }
-    /// Load a world using its session rule definitions.
+    /// Load a world using its session rule definitions: the actual world
+    /// opening, whose player-file read is vanilla `PlayerDataStorage.load`'s
+    /// (`load_owner`): an unreadable named player file is copied aside before
+    /// its `.dat_old` is tried.
     pub fn read_with_registry(
         dir: &Path,
         registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
@@ -6568,10 +6578,13 @@ impl Level {
             false,
         )
     }
-    /// `backup_unreadable`: an actual load backs a player file that does not
-    /// read up aside first (vanilla `load`); a summary read (the world list)
-    /// writes nothing — the broken file stays broken, so listing must not
-    /// copy it once per visit.
+    /// `backup_unreadable`: only an actual player load backs a player file
+    /// that does not read up aside first (vanilla `PlayerDataStorage.load`,
+    /// reached by the world opening and by `load_owner`/`load` for the
+    /// joining player). Probe reads — `read_summary` (the world list) and
+    /// `read` (feature-flag and settings probes) — write nothing: the broken
+    /// file stays broken until a real load, so listing or probing a world
+    /// must not copy it once per visit.
     fn read_root(
         dir: &Path,
         root: Tag,
@@ -6703,8 +6716,10 @@ impl Level {
         // own file, not another player's (`PlayerList.loadPlayerData`): `load_owner` does.
         let uuid = uuid_from_tag(data.get("singleplayer_uuid"));
         let player_dir = dir.join("players").join("data");
-        // `PlayerDataStorage.load`: the player's file; if it does not read, copy it aside
-        // (`<uuid>_corrupted_<time>.dat`) before its `.dat_old` is tried, as the guest load does.
+        // `PlayerDataStorage.load` (actual loads only, `backup_unreadable`): the player's
+        // file; if it does not read, copy it aside (`<uuid>_corrupted_<time>.dat`) before
+        // its `.dat_old` is tried, as the guest load does. Probe reads try the same files
+        // for their settings and copy nothing.
         let owner = uuid.and_then(|u| {
             let name = uuid_text(u);
             let main = player_dir.join(format!("{name}.dat"));
@@ -7219,8 +7234,8 @@ impl Level {
             .join("data")
             .join(format!("{}.dat", uuid_text(uuid)));
         // Safety net for a destination no load backed up (a legacy world whose
-        // `Data.Player` names this file, which `Level::read` never tried to
-        // read): copy an unreadable file aside before replacing it. A file the
+        // `Data.Player` names this file, which `read_with_registry` never tried
+        // to read): copy an unreadable file aside before replacing it. A file the
         // load already copied is not copied again (same bytes, see
         // `back_up_unreadable_player`).
         back_up_unreadable_player(&player_file);
