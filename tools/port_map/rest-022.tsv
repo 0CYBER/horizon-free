@@ -59,7 +59,7 @@ HttpUtil.updateModificationTime	port	crates/horizon-client/src/server_packs/down
 HttpUtil.hashFile	port	crates/horizon-client/src/server_packs/download.rs::sha1_of
 HttpUtil.checkExistingFile	port	crates/horizon-client/src/server_packs/download.rs::matches
 HttpUtil.downloadAndHash	port	crates/horizon-client/src/server_packs/download.rs::download_file
-HttpUtil.isPortAvailable	port	crates/horizon-client/src/lan/mod.rs::port_available	bind-probes the port on bind_host() and returns whether the bind succeeded; used by valid_port/port_error for the lanServer.port.unavailable check
+HttpUtil.isPortAvailable	port	crates/horizon-client/src/lan/mod.rs::port_available	probes both address families with an exclusive bind on Windows; a conflict yields lanServer.port.unavailable
 InclusiveRange.codec	port	crates/horizon-client/src/mobs/spawner.rs::light_limit	gap: minor: only 0..15 light limits in integer, two-element or min/max form; no generic range codec
 InclusiveRange.create	inline	crates/horizon-client/src/mobs/spawner.rs::light_limit	the min <= max check
 InclusiveRange.map	skip:java		Java generic element mapper; Horizon ranges are concrete integers

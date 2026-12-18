@@ -1977,24 +1977,56 @@ fn handle(stream: TcpStream, addr: SocketAddr, counted: Counted) {
     }
 }
 
-/// The address `HttpUtil`'s helpers bind: loopback in tests, every
-/// interface otherwise.
-fn bind_host() -> &'static str {
-    if cfg!(test) || test_loopback() {
-        "127.0.0.1"
-    } else {
-        "0.0.0.0"
-    }
+fn probe_loopback() -> bool {
+    cfg!(test) || test_loopback()
 }
 
 /// HttpUtil.getAvailablePort: a free local port.
 pub fn available_port() -> u16 {
-    available_port_on(bind_host())
+    available_port_on(if probe_loopback() {
+        "127.0.0.1"
+    } else {
+        "0.0.0.0"
+    })
 }
 
 /// HttpUtil.isPortAvailable: whether a listener can bind the port now.
 pub fn port_available(port: u16) -> bool {
-    TcpListener::bind((bind_host(), port)).is_ok()
+    if probe_loopback() {
+        return TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).is_ok();
+    }
+    wildcard_port_available(port)
+}
+
+/// Java's wildcard ServerSocket checks both families. Falling back after
+/// a conflict would hide an IPv6 listener.
+fn wildcard_port_available(port: u16) -> bool {
+    use io::ErrorKind::{AddrInUse, PermissionDenied};
+    match probe_wildcard((std::net::Ipv6Addr::UNSPECIFIED, port).into()) {
+        Ok(_) => true,
+        Err(e) if matches!(e.kind(), AddrInUse | PermissionDenied) => false,
+        Err(_) => probe_wildcard((std::net::Ipv4Addr::UNSPECIFIED, port).into()).is_ok(),
+    }
+}
+
+fn probe_wildcard(address: SocketAddr) -> io::Result<TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::STREAM,
+        Some(Protocol::TCP),
+    )?;
+    if address.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
+    // Winsock permits a plain wildcard bind over an occupied specific address.
+    #[cfg(windows)]
+    socket.set_exclusive_address(true)?;
+    #[cfg(not(windows))]
+    socket.set_reuse_address(true)?;
+    socket.bind(&address.into())?;
+    socket.listen(1)?;
+    Ok(socket.into())
 }
 
 /// `WorldOptionsScreen.tryParsePort`: a blank box takes a fresh
@@ -2114,8 +2146,15 @@ mod tests {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         assert!(!super::port_available(port));
+        assert!(!super::wildcard_port_available(port));
         drop(listener);
         assert!(super::port_available(port));
+        assert!(super::wildcard_port_available(port));
+        if let Ok(ipv6) = TcpListener::bind("[::1]:0") {
+            assert!(!super::wildcard_port_available(
+                ipv6.local_addr().unwrap().port()
+            ));
+        }
     }
 
     use super::conn::MEMORY_ADDRESS;

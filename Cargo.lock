@@ -2616,7 +2616,7 @@ dependencies = [
  "sha2 0.10.9",
  "shlex",
  "smallvec",
- "socket2 0.5.10",
+ "socket2 0.6.7",
  "tempfile",
  "unicode-bidi",
  "ureq",

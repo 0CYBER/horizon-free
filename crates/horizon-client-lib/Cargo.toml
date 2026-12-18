@@ -42,6 +42,7 @@ rayon = "1.10"
 horizon-hdr = { path = "../horizon-hdr" }
 horizon-world = { path = "../horizon-world" }
 horizon-protocol = { path = "../horizon-protocol" }
+socket2 = { version = "0.6.7", features = ["all"] }
 # server.properties, eula.txt and the user lists, shared with horizon-server.
 horizon-server-files = { path = "../horizon-server-files" }
 # The JDK's clock, for the LAN host's random seed (lan/mod.rs).
@@ -158,7 +159,6 @@ windows-segment-heap = []
 workspace = true
 
 [dev-dependencies]
-socket2 = "0.5"
 horizon-antidupe = { path = "../horizon-antidupe" }
 horizon-threads = { path = "../horizon-threads", features = ["test-allocation-probe", "test-game-dir"] }
 horizon-mod-wasm = { path = "../horizon-mod-wasm", features = ["listener-fixture", "test-copy-probe"] }
