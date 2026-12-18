@@ -167,7 +167,8 @@ impl Game<'_> {
             match decision {
                 ScreenDecision::Keep => return,
                 ScreenDecision::ModScreen(mod_id) => {
-                    replaced = (screen != Screen::Playing && screen != Screen::Mod).then_some(screen);
+                    replaced =
+                        (screen != Screen::Playing && screen != Screen::Mod).then_some(screen);
                     screen = Screen::Mod;
                     owner = Some(mod_id);
                 }
@@ -381,6 +382,7 @@ impl Game<'_> {
     /// What `set_screen` does once the hooks have answered: `screen` opens,
     /// and the mod `owner`'s own screen when one answered `ModScreen`.
     fn apply_screen(&mut self, screen: Screen, owner: Option<&str>) {
+        self.screen_state.build.clear_drawn_widgets();
         let leaving_mod_screen = self.screen == Screen::Mod && screen != Screen::Mod;
         let abandoning_menu =
             leaving_mod_screen && screen != Screen::Inventory && self.mod_screen_menu().is_some();
@@ -645,6 +647,17 @@ impl Game<'_> {
         };
         title.gated = gated;
         let Some((mode, pending)) = title.take_requested() else {
+            let changed_title = self.screen == Screen::Playing
+                && self
+                    .screen_state
+                    .build
+                    .drawn_widgets
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|drawn| drawn.id != title.mode.id());
+            if changed_title {
+                self.screen_state.build.clear_drawn_widgets();
+            }
             return;
         };
         let (current, id) = (title.mode.id(), mode.id());
@@ -732,6 +745,7 @@ impl Game<'_> {
             );
         }
         self.title = None;
+        self.screen_state.build.clear_drawn_widgets();
         self.screen_state.removed_children.clear();
         self.build_screen();
         self.screen_state.observed = self.observed_now();
@@ -794,6 +808,7 @@ impl Game<'_> {
             _ => true,
         };
         if changed {
+            self.screen_state.build.clear_drawn_widgets();
             let old = self
                 .screen_state
                 .observed
@@ -837,6 +852,7 @@ impl Game<'_> {
     /// built controls in registration order, applying any removals until
     /// the next re-init.
     pub(super) fn run_screen_init_post(&mut self, screen: &ScreenView<'_>) {
+        self.screen_state.build.clear_drawn_widgets();
         self.native_screen_init_pre(screen);
         self.native_screen_init_post(screen);
         if !mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2) {
@@ -1236,6 +1252,7 @@ impl Game<'_> {
             HookId::ScreenRenderBackground,
             HookId::ScreenRenderForeground,
             HookId::ScreenRenderPost,
+            HookId::ScreenWidgets,
         ]
         .into_iter()
         .any(mod_api::__private::listened)
@@ -1244,10 +1261,21 @@ impl Game<'_> {
     pub(super) fn screen_render_begin(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) -> bool {
         let mut canceled = false;
         self.native_screen_render_pre(draw, screen, &mut canceled);
+        self.screen_state.build.widget_render_canceled.set(canceled);
         !canceled
     }
     /// `Render.Post`, including when Pre cancelled the screen's drawing.
     pub(super) fn screen_render_end(&self, draw: &mut HudBatch, screen: &ScreenView<'_>) {
+        if self
+            .screen_state
+            .build
+            .widget_render_canceled
+            .replace(false)
+        {
+            self.screen_state.build.clear_drawn_widgets();
+        } else {
+            self.draw_screen_widgets(draw, screen);
+        }
         self.native_screen_render_post(draw, screen);
     }
     /// The open screen as a native mod sees it (`ScreenView`): its id,
@@ -1421,11 +1449,7 @@ impl Game<'_> {
         let Some(screen) = self.screen_view_now() else {
             return;
         };
-        self.native_screen_pointer_motion(
-            &screen,
-            *delta,
-            super::glfw_modifiers(self.modifiers),
-        );
+        self.native_screen_pointer_motion(&screen, *delta, super::glfw_modifiers(self.modifiers));
     }
     /// The Post of a mouse input whose Pre let it through, once the screen's
     /// own handling has run. The screen is the one open then (none, and no
@@ -1810,10 +1834,7 @@ pub(super) fn use_totem(level: DamageLevel<'_>, hurting: Hurting<'_>, off_hand: 
 /// `native_living_death_protection` for the damage code: a non-hand protective item stack
 /// supplied after neither hand carried one, or `None` when no listener supplies a non-empty stack
 /// or any listener cancels.
-pub(super) fn death_protection(
-    level: DamageLevel<'_>,
-    hurting: Hurting<'_>,
-) -> Option<ItemStack> {
+pub(super) fn death_protection(level: DamageLevel<'_>, hurting: Hurting<'_>) -> Option<ItemStack> {
     if !mod_api::__private::listened(mod_api::HookId::LivingDeathProtection) {
         return None;
     }

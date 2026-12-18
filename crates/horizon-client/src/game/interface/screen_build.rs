@@ -332,10 +332,21 @@ struct RoomMemo {
     room: f32,
 }
 
+/// The clickable buttons painted over one screen, in draw order.
+pub(super) struct DrawnScreenWidgets {
+    pub(super) id: &'static str,
+    pub(super) menu: Option<String>,
+    pub(super) menu_generation: Option<u64>,
+    pub(super) rect: [f32; 4],
+    pub(super) widgets: Vec<mod_api::Answered<mod_api::ScreenWidget>>,
+}
+
 /// The open screen's build and what it was made from.
 #[derive(Default)]
 pub(super) struct ScreenBuildState {
     current: Option<ScreenBuild>,
+    pub(super) drawn_widgets: std::cell::RefCell<Option<DrawnScreenWidgets>>,
+    pub(super) widget_render_canceled: std::cell::Cell<bool>,
     /// The frame's effects answer, while this frame asked for one.
     effects: std::cell::Cell<Option<EffectsMemo>>,
     /// The frame's `screen_room` answer, while this frame asked for one.
@@ -348,6 +359,11 @@ impl ScreenBuildState {
     /// A fresh overlay instance must build even when its kind is unchanged.
     pub(super) fn reopened(&mut self) {
         self.current = None;
+        self.clear_drawn_widgets();
+    }
+
+    pub(super) fn clear_drawn_widgets(&self) {
+        self.drawn_widgets.borrow_mut().take();
     }
 
     /// The current build's GUI-scaled size, or `(0.0, 0.0)` when unbuilt.
@@ -438,10 +454,11 @@ impl ScreenBuildState {
         layout: Option<ScreenLayout>,
     ) {
         if !shown {
-            self.current = None;
+            self.reopened();
             return;
         }
         if self.needs_build(screen, shown, identity, gui) {
+            self.clear_drawn_widgets();
             self.current = Some(ScreenBuild::new(screen, identity, gui, layout));
             #[cfg(test)]
             {

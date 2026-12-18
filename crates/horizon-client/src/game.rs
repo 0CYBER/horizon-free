@@ -9652,7 +9652,12 @@ impl Game<'_> {
         if !transient_overlay && self.reuse_hud(&mut hud, size) {
             return hud;
         }
+        self.screen_state.build.clear_drawn_widgets();
+        self.screen_state.build.widget_render_canceled.set(false);
         horizon_client::spans::time("hud", || self.hud_into(size, &mut hud));
+        if transient_overlay {
+            self.screen_state.build.clear_drawn_widgets();
+        }
         self.flush_ime(&mut hud);
         self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
         // A mod hiding the reload overlay drew over this frame in
@@ -10215,6 +10220,17 @@ impl Game<'_> {
             }
             if let Some(post) = &mouse_post
                 && self.container_mouse_input_pre(post)
+            {
+                mouse_post = None;
+                return Ok(());
+            }
+            // Buttons drawn by screen_widgets also receive the pad's synthetic left press.
+            if let WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } = &event
+                && self.press_screen_widget()
             {
                 mouse_post = None;
                 return Ok(());

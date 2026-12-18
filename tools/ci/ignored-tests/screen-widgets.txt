@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::base::screen_open_tests::screen_widgets_route_clicks_to_their_owner lib daily resources

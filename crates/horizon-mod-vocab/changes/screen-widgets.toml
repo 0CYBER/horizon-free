@@ -1,0 +1,3 @@
+ids = ["hook:screen_widgets", "method:Hooks::screen_widgets", "hook:screen_widget_click", "method:Hooks::screen_widget_click", "type:ScreenWidget", "type:ScreenWidgetsEvent.widgets", "type:ScreenWidgetClickEvent"]
+why = "Additive screen widget API: mods can contribute mouse-clickable buttons to vanilla and title screens via screen_widgets, and receive their clicks through screen_widget_click."
+migrate = "Implement screen_widgets, push ScreenWidget::button entries for the open screen, and implement screen_widget_click returning Some(true) to consume a click on a widget you own."

@@ -378,8 +378,7 @@ pub struct ClientAudioOptions {
 /// options [`ClientOptionValue::Int`], decimal options [`ClientOptionValue::Float`],
 /// and [`Self::MainHand`] takes [`ClientOptionValue::Text`] (`"left"` or `"right"`).
 // exhaustive: the game matches every option to its options.txt key, so a new variant must fail to compile there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(horizon_mod_api_macros::Wire)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
 pub enum ClientOption {
     /// Mouse sensitivity, normally between 0 and 1.
     Sensitivity,
@@ -469,8 +468,7 @@ pub enum ClientOption {
 
 /// The value for one [`ClientOption`].
 // exhaustive: the game matches every value shape, so a new shape must fail to compile there.
-#[derive(Clone, Debug, PartialEq)]
-#[derive(horizon_mod_api_macros::Wire)]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
 pub enum ClientOptionValue {
     /// A switch.
     Bool(bool),
@@ -1070,6 +1068,36 @@ impl ScreenChild {
             label: label.into(),
             bounds,
             active,
+        }
+    }
+}
+
+/// A button a mod adds to an open vanilla or title screen through [`Hooks::screen_widgets`].
+///
+/// The game draws it with its own button art on top of the screen and routes a left click on
+/// it to the owning mod's [`Hooks::screen_widget_click`]. A mod supplies the same id on every
+/// frame the button is shown so its callback can tell its buttons apart.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+pub struct ScreenWidget {
+    /// The mod's own identifier for this widget, passed back to [`Hooks::screen_widget_click`].
+    pub id: String,
+    /// Its label, drawn centred with the game's font.
+    pub label: Text,
+    /// `[x, y, width, height]` in GUI pixels.
+    pub rect: [f32; 4],
+    /// An inactive button is greyed out and takes no click.
+    pub active: bool,
+}
+
+impl ScreenWidget {
+    /// An active button labelled `label` at `rect` (`[x, y, width, height]` in GUI pixels).
+    pub fn button(id: impl Into<String>, label: Text, rect: [f32; 4]) -> Self {
+        Self {
+            id: id.into(),
+            label,
+            rect,
+            active: true,
         }
     }
 }
