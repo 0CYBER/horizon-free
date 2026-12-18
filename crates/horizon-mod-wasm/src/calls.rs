@@ -21,7 +21,7 @@ static GAME: std::sync::LazyLock<HashMap<&'static str, (u64, bool)>> =
 /// A hand-written guest's `horizon_hook` body that answers the game's `CALLS` question as a mod
 /// built against this game whose imports are `keys` would, and runs `body` (leaving an `i64`)
 /// for every other export. The table is written at 128 KiB, below the group's stack.
-#[cfg(any(test, feature = "listener-fixture", feature = "runtime-fixture"))]
+#[cfg(any(test, feature = "runtime-fixture"))]
 pub fn answering<K: AsRef<str>>(keys: &[K], body: &str) -> String {
     const AT: u64 = 128 << 10;
     let table: Table = keys
@@ -49,7 +49,7 @@ pub fn answering<K: AsRef<str>>(keys: &[K], body: &str) -> String {
 
 /// The wasm import a hand-written guest calls `owner::method` through (`held-Owner` for a
 /// method of a handler another mod gave the game).
-#[cfg(any(test, feature = "listener-fixture", feature = "runtime-fixture"))]
+#[cfg(any(test, feature = "runtime-fixture"))]
 pub fn import_name(owner: &str, method: &str) -> Option<&'static str> {
     crate::boundary::import_name(owner, method)
 }
@@ -58,7 +58,7 @@ pub fn import_name(owner: &str, method: &str) -> Option<&'static str> {
 /// the imports to declare instead of `horizon.host`, each call's own and `horizon.host` for the
 /// reserved ids, and a `$host` function that sends each of `calls` through its own import.
 /// Answer `CALLS` with [`answering`] and the keys [`shim_keys`] gives.
-#[cfg(any(test, feature = "listener-fixture", feature = "runtime-fixture"))]
+#[cfg(any(test, feature = "runtime-fixture"))]
 pub fn host_shim(calls: &[(&str, &str)]) -> (String, String) {
     let mut imports = String::from(
         r#"(import "horizon" "host" (func $control (param i32 i32 i32 i32 i32) (result i32)))"#,
@@ -99,7 +99,7 @@ pub fn by_name(wat: &str, calls: &[(&str, &str)]) -> String {
 }
 
 /// The keys of `calls` in the game's table, for [`answering`].
-#[cfg(any(test, feature = "listener-fixture", feature = "runtime-fixture"))]
+#[cfg(any(test, feature = "runtime-fixture"))]
 pub fn shim_keys(calls: &[(&str, &str)]) -> Vec<&'static str> {
     calls
         .iter()
@@ -107,7 +107,7 @@ pub fn shim_keys(calls: &[(&str, &str)]) -> Vec<&'static str> {
         .collect()
 }
 
-#[cfg(any(test, feature = "listener-fixture", feature = "runtime-fixture"))]
+#[cfg(any(test, feature = "runtime-fixture"))]
 fn shim_name(owner: &str, method: &str) -> &'static str {
     crate::boundary::import_name(owner, method)
         .or_else(|| crate::boundary::import_name(&format!("held-{owner}"), method))
