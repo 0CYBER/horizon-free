@@ -63,6 +63,8 @@ pub(super) fn refused(path: &Path, stamp: Option<u64>) -> bool {
 pub(super) struct NativeShaders {
     /// The resolved pack path, of either kind (`game/interface/shader_packs.rs`); empty: none.
     pub picked: String,
+    /// Last server-tag-driven classic pack rebuild, shared across replacement PackIds.
+    pub classic_retagged_at: Option<Instant>,
     /// The pack's files when it was last read (`fingerprint`).
     stamp: Option<u64>,
     looked: Option<Instant>,
@@ -171,6 +173,7 @@ impl NativeShaders {
 
     pub fn select(&mut self, name: &str) {
         self.picked = name.to_owned();
+        self.classic_retagged_at = None;
         self.stamp = None;
         self.looked = None;
     }

@@ -2,6 +2,7 @@
 //! Kept separate from material IDs: changing a layer must not change a block's ID.
 
 use crate::Properties;
+use std::collections::{HashMap, HashSet};
 
 /// The terrain pass and alpha handling requested by a pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,12 +18,15 @@ struct Selection {
     name: String,
     filters: Vec<(String, Vec<String>)>,
     layer: RenderLayer,
+    from_tag: bool,
 }
 
-/// Named block-state selections; unknown registry names simply never match.
+/// Named and `%tag` block-state selections; unknown registry names simply never match.
 #[derive(Clone, Debug, Default)]
 pub struct BlockLayers {
     selections: Vec<Selection>,
+    /// Unexpanded `%tag` declarations, retained so a reload can replace all tag members.
+    tags: Vec<Selection>,
     pub notes: Vec<String>,
 }
 
@@ -44,11 +48,21 @@ impl BlockLayers {
                 }
             };
             for token in entry.value.split_whitespace() {
-                if let Some((name, filters)) = selection(token) {
-                    out.selections.push(Selection {
+                let (word, from_tag) = match token.strip_prefix('%') {
+                    Some(tag) => (tag, true),
+                    None => (token, false),
+                };
+                if let Some((name, filters)) = selection(word) {
+                    let list = if from_tag {
+                        &mut out.tags
+                    } else {
+                        &mut out.selections
+                    };
+                    list.push(Selection {
                         name,
                         filters,
                         layer,
+                        from_tag,
                     });
                 } else {
                     out.notes.push(format!(
@@ -61,8 +75,33 @@ impl BlockLayers {
         out
     }
 
-    /// All filters must match; values within one filter are alternatives. More specific
-    /// selections win, with file order breaking ties, as for the accepted named ID rules.
+    /// Resolve `%tag` declarations against a world's current block tags. Re-resolving
+    /// replaces earlier members; missing tags select nothing.
+    pub fn with_block_tags(&self, tags: &HashMap<String, HashSet<String>>) -> Self {
+        let mut out = self.clone();
+        out.selections.retain(|s| !s.from_tag);
+        for tag in &self.tags {
+            for member in tags.get(&tag.name).into_iter().flatten() {
+                out.selections.push(Selection {
+                    name: member.clone(),
+                    ..tag.clone()
+                });
+            }
+        }
+        out
+    }
+
+    pub fn has_block_tags(&self) -> bool {
+        !self.tags.is_empty()
+    }
+
+    /// The names of the block tags the file declares with `%tag`.
+    pub fn block_tag_names(&self) -> impl Iterator<Item = &str> {
+        self.tags.iter().map(|selection| selection.name.as_str())
+    }
+
+    /// All filters must match; values within one filter are alternatives. Ranked as the ID
+    /// rules are: individual entries beat tags, then the most filters, then file order.
     pub fn layer<'a>(
         &self,
         name: &str,
@@ -77,9 +116,9 @@ impl BlockLayers {
             {
                 continue;
             }
-            let specificity = selection.filters.len();
-            if best.is_none_or(|(n, _)| specificity > n) {
-                best = Some((specificity, selection.layer));
+            let rank = (!selection.from_tag, selection.filters.len());
+            if best.is_none_or(|(n, _)| rank > n) {
+                best = Some((rank, selection.layer));
             }
         }
         best.map(|(_, layer)| layer)
@@ -170,6 +209,79 @@ mod tests {
         assert_eq!(
             BlockLayers::default().layer("example:panel", |_| None),
             None
+        );
+    }
+
+    #[test]
+    fn block_tags_resolve_current_members_below_individual_entries() {
+        let parse = |text| BlockLayers::parse(&Properties::parse(text, &Macros::standard()));
+        let declared = parse(
+            "layer.cutout=%grove:axis=y,z:wet=false\n\
+             layer.solid=oak_log %demo:grove\n\
+             layer.translucent=%grove:axis=y,z:wet=false birch_log:axis=x %missing\n",
+        );
+        assert!(declared.notes.is_empty(), "{:?}", declared.notes);
+        // Tag lines alone depend on the world's tags, before any are known.
+        assert!(parse("layer.cutout=%grove").has_block_tags());
+        assert!(!parse("layer.cutout=oak_log").has_block_tags());
+        let mut tags: HashMap<String, HashSet<String>> = HashMap::from([
+            (
+                "minecraft:grove".into(),
+                HashSet::from(["minecraft:oak_log".into(), "minecraft:birch_log".into()]),
+            ),
+            (
+                "demo:grove".into(),
+                HashSet::from(["demo:stem".into(), "minecraft:birch_log".into()]),
+            ),
+        ]);
+        let layers = declared.with_block_tags(&tags);
+        let state = |axis| {
+            move |key: &str| match key {
+                "axis" => Some(axis),
+                "wet" => Some("false"),
+                _ => None,
+            }
+        };
+        // An unfiltered individual entry beats a tag with two matching filters.
+        assert_eq!(
+            layers.layer("minecraft:oak_log", state("y")),
+            Some(RenderLayer::Solid)
+        );
+        assert_eq!(
+            layers.layer("minecraft:birch_log", state("x")),
+            Some(RenderLayer::Translucent)
+        );
+        // Between tags the most filters win, then the earlier line.
+        assert_eq!(
+            layers.layer("minecraft:birch_log", state("z")),
+            Some(RenderLayer::Cutout)
+        );
+        assert_eq!(
+            layers.layer("minecraft:birch_log", |_| None),
+            Some(RenderLayer::Solid)
+        );
+        assert_eq!(
+            layers.layer("demo:stem", |_| None),
+            Some(RenderLayer::Solid)
+        );
+        assert_eq!(layers.layer("minecraft:missing", |_| None), None);
+
+        // Replaced tags drop old members and add new ones.
+        tags.insert(
+            "minecraft:grove".into(),
+            HashSet::from(["minecraft:spruce_log".into()]),
+        );
+        tags.remove("demo:grove");
+        let reloaded = layers.with_block_tags(&tags);
+        assert_eq!(reloaded.layer("minecraft:birch_log", state("y")), None);
+        assert_eq!(reloaded.layer("demo:stem", |_| None), None);
+        assert_eq!(
+            reloaded.layer("minecraft:spruce_log", state("y")),
+            Some(RenderLayer::Cutout)
+        );
+        assert_eq!(
+            reloaded.layer("minecraft:oak_log", state("y")),
+            Some(RenderLayer::Solid)
         );
     }
 }

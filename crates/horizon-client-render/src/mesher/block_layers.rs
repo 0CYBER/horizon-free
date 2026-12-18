@@ -206,6 +206,31 @@ mod tests {
         assert_ne!(table, reset);
     }
 
+    /// A changed tag gives a different table, which is what makes the client remesh.
+    #[test]
+    fn tag_selections_follow_the_current_tags() {
+        use std::collections::{HashMap, HashSet};
+        let registry = registry();
+        let declared = BlockLayers::parse(&Properties::parse(
+            "layer.translucent=%example:clear",
+            &Macros::standard(),
+        ));
+        let resolve = |member: &str| {
+            let tags = HashMap::from([(
+                "example:clear".to_owned(),
+                HashSet::from([member.to_owned()]),
+            )]);
+            BlockLayerTable::resolve(&registry, &declared.with_block_tags(&tags))
+        };
+        let panel = resolve("example:panel");
+        assert_eq!(panel.states[1], [Some(RenderLayer::Translucent), None]);
+        assert_eq!(panel.states[4], [None, None]);
+        let other = resolve("example:other");
+        assert_eq!(other.states[1], [None, None]);
+        assert_eq!(other.states[4], [Some(RenderLayer::Translucent), None]);
+        assert_ne!(panel, other);
+    }
+
     fn quad(layer: u16, x: f32) -> [TerrainVertex; 4] {
         std::array::from_fn(|i| {
             TerrainVertex::new(

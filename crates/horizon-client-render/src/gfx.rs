@@ -281,6 +281,17 @@ pub mod entity_pixel_test;
 mod fluid;
 mod prepared_model;
 #[cfg(feature = "test-support")]
+thread_local! {
+    static FAIL_CLASSIC_PACK_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make the next classic pack build on this thread fail to start.
+#[cfg(feature = "test-support")]
+pub fn fail_next_classic_pack_thread() {
+    FAIL_CLASSIC_PACK_THREAD.with(|flag| flag.set(true));
+}
+
+#[cfg(feature = "test-support")]
 pub use prepared_model::fail_next_prepared_upload;
 pub use prepared_model::{
     PreparedInstanceBuilder, PreparedModelDraw, PreparedModelInstance, PreparedModelVertex,
@@ -8605,7 +8616,15 @@ impl Renderer {
         };
         self.retire_pack_loading();
         // wgpu validates each of the pack's modules again, and runs its backend, on this thread.
-        let thread = horizon_shaders::spawn_on_glsl_stack("Shader pack", build);
+        #[cfg(feature = "test-support")]
+        let fail = FAIL_CLASSIC_PACK_THREAD.with(|flag| flag.replace(false));
+        #[cfg(not(feature = "test-support"))]
+        let fail = false;
+        let thread = if fail {
+            Err(std::io::Error::other("injected shader pack thread failure"))
+        } else {
+            horizon_shaders::spawn_on_glsl_stack("Shader pack", build)
+        };
         match thread {
             Ok(thread) => {
                 // The last pack doesn't draw this dimension meanwhile.
@@ -8660,6 +8679,10 @@ impl Renderer {
     /// background.
     pub fn shader_pack_loading(&self) -> bool {
         self.pack_loading.is_some() || self.native_pack_loader.is_loading()
+    }
+    /// Whether the classic shader pack has a running build.
+    pub fn classic_shader_pack_loading(&self) -> bool {
+        self.pack_loading.is_some()
     }
     /// Whether a Horizon native shader pack is still building in the background
     /// (`load_native_shader_pack`).

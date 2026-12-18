@@ -118,6 +118,11 @@ impl BlockIds {
         !self.tags.is_empty()
     }
 
+    /// The names of the block tags the file declares with `%tag`.
+    pub fn block_tag_names(&self) -> impl Iterator<Item = &str> {
+        self.tags.iter().map(|rule| rule.name.as_str())
+    }
+
     /// The id of block `name` (`minecraft:stone`) in the state with `properties`. The rule with
     /// the most filters that all match wins, then the first in the file. Matching individual
     /// assignments take priority over tag assignments, regardless of filter count. Under

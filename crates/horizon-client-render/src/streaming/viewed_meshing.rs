@@ -16,7 +16,7 @@ use super::{
 use crate::{
     chunk::free_columns,
     fast_hash::FxHashMap,
-    mesher::{MeshScratch, ModelData, Region, SectionMesh},
+    mesher::{BlockLayerTable, MeshScratch, ModelData, Region, SectionMesh},
     section_mask::SectionMask,
     world::World,
 };
@@ -58,6 +58,8 @@ pub struct MeshSource {
     kind: Kind,
     /// Its quads carry their looks (`MeshSettings::looks`): sets meshed otherwise go.
     looks: bool,
+    /// Its render-layer routing (`MeshSettings::block_layers`): sets meshed otherwise go.
+    block_layers: Arc<BlockLayerTable>,
 }
 
 #[derive(Clone)]
@@ -74,6 +76,7 @@ impl MeshSource {
         Self {
             kind: Kind::Custom(Arc::new(mesh)),
             looks: false,
+            block_layers: Arc::default(),
         }
     }
     /// The same, shaded as a level with the Nether's cardinal light or not.
@@ -88,6 +91,7 @@ impl MeshSource {
                     },
                 ),
                 looks: self.looks,
+                block_layers: self.block_layers.clone(),
             },
             Kind::Custom(_) => self.clone(),
         }
@@ -130,6 +134,7 @@ impl Streaming {
         };
         MeshSource {
             looks: settings.looks,
+            block_layers: settings.block_layers.clone(),
             kind: Kind::Mesher(context, settings),
         }
     }
@@ -247,6 +252,8 @@ pub struct ViewedMeshing {
     sequence: u64,
     /// The sets' quads carry their looks (`MeshSource::looks`).
     looks: bool,
+    /// The sets' render-layer routing (`MeshSource::block_layers`).
+    block_layers: Arc<BlockLayerTable>,
 }
 
 impl Default for ViewedMeshing {
@@ -271,6 +278,7 @@ impl ViewedMeshing {
             sets: FxHashMap::default(),
             sequence: 0,
             looks: false,
+            block_layers: Arc::default(),
         }
     }
 
@@ -314,10 +322,11 @@ impl ViewedMeshing {
         now: Instant,
     ) {
         let mut levels: Vec<ViewedLevel<'a>> = levels.into_iter().collect();
-        // Quads with their looks or without: every set meshes again, as the player's level
-        // does (`Renderer::terrain_looks`).
-        if source.looks != self.looks {
+        // Quads with their looks or without, or other render layers: every set meshes again, as
+        // the player's level does (`Renderer::terrain_looks`, `Streaming::block_layers`).
+        if source.looks != self.looks || source.block_layers != self.block_layers {
             self.looks = source.looks;
+            self.block_layers = source.block_layers.clone();
             let all: Vec<u64> = self.sets.keys().copied().collect();
             for id in all {
                 self.forget(id);
@@ -641,6 +650,21 @@ mod tests {
         frame(&mut meshing, &source, &mut world, true);
         assert_eq!(count(&meshing), Some(0));
         assert!(meshing.jobs.outstanding.load(Ordering::Relaxed) > 0);
+        mesh_until(&mut meshing, &source, &mut world, sections);
+    }
+
+    /// New render-layer routing (a pack, or its block tags) meshes a viewed level again.
+    #[test]
+    fn a_viewed_set_meshes_again_when_block_layers_change() {
+        let pool = Pool::new(2, "viewed-layers");
+        let mut meshing = ViewedMeshing::in_pool(&pool);
+        let mut source = MeshSource::custom(|_, _| drawn());
+        let mut world = level();
+        let sections = world.layout().sections();
+        mesh_until(&mut meshing, &source, &mut world, sections);
+        source.block_layers = Arc::new(BlockLayerTable::default().with_lava_layers(vec![1]));
+        frame(&mut meshing, &source, &mut world, true);
+        assert_eq!(count(&meshing), Some(0));
         mesh_until(&mut meshing, &source, &mut world, sections);
     }
 

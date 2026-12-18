@@ -1,3 +1,5 @@
 # Daily shader pack tests for tag updates (horizon-client). Rows: PACKAGE TEST TARGET daily REASON.
 horizon-client game::shader_pack_retag_tests::new_tags_rebuild_a_pack_still_building_with_them lib daily resources
 horizon-client game::remote_tags::tests::shader_ids_follow_item_and_entity_tag_packets lib daily resources
+horizon-client game::shader_pack_retag_tests::new_tags_reroute_a_shaders_pack_s_layers lib daily resources
+horizon-client game::shader_pack_retag_tests::classic_pack_thread_failure_clears_meshing_and_allows_retry lib daily resources
