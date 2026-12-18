@@ -31,6 +31,10 @@ sent the same things over TLS, and every answer is compared exactly:
   properties and restart), the live entity broadcast range read and changed (including invalid input,
   saved properties and restart), and `server/stop`, after which each process ends as vanilla's does (how long
   it took is recorded);
+- `players/kick` for an online player: each case joins the game port as a real (offline-mode) client, is
+  kicked over the management socket and the disconnect component that client receives is compared — a
+  literal holding a selector, an empty literal, a translatable with parameters (addressed by UUID, so the
+  whole request path is exercised), and no message at all (vanilla's default);
 - the TLS version each server agrees on.
 
 A parse error's `data` is Gson's message in vanilla and serde's in Horizon: left out. The notifications the
@@ -38,9 +42,11 @@ servers send meanwhile (`server/stopping`...) are set aside, and their names are
 (`notifications`); Horizon sends `server/started` and `server/stopping` so far, not yet the rest.
 """
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import socket
 import ssl
@@ -48,7 +54,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from uuid import UUID
 
 try:
     from . import fast_bins, lab, oracle_harness as oh, test_rust_parity as base
@@ -79,6 +87,22 @@ KEYSTORE_PASSWORD = 'harness-keystore-password'
 # Nothing listens there: neither server finds a profile service, so names resolve to offline players on both,
 # whatever the network answers.
 NO_SERVICES = 'http://127.0.0.1:9'
+# The online player kicked below: `UUIDUtil.createOfflinePlayerUUID` as both servers compute it for an
+# offline-mode login (a name-based UUID over "OfflinePlayer:<name>").
+KICK_NAME = 'Kick0'
+KICK_UUID = str(UUID(bytes=hashlib.md5(f'OfflinePlayer:{KICK_NAME}'.encode()).digest(), version=3))
+# (label, the kick entry's JSON) for `players/kick`: a selector stays literal text, an empty literal is
+# still a component, and the translatable case is addressed by UUID (dashed, as a client sends it).
+# No message at all is vanilla's default kicked component.
+KICK_CASES = [
+    ('literal', '{"player":{"name":"Kick0"},"message":{"literal":"@a ruled"}}'),
+    ('translatable-by-uuid', '{"player":{"id":"' + KICK_UUID + '"},"message":'
+     '{"translatable":"pack.kicked","translatableParams":["again","@a"]}}'),
+    ('empty', '{"player":{"name":"Kick0"},"message":{"literal":""}}'),
+    ('default', '{"player":{"name":"Kick0"}}'),
+]
+# An operator on both servers, so the client's round trip (`time query gametime`) is answered.
+LISTS['ops.json'].append({'uuid': KICK_UUID, 'name': KICK_NAME, 'level': 4, 'bypassesPlayerLimit': False})
 # What both servers are sent over the socket, in order; None marks what must get no answer.
 MESSAGES = [
     '{nope',
@@ -488,7 +512,143 @@ def normal(text):
     return value
 
 
-def session(port, context, log):
+class KickClient:
+    """A LocatorBarClient (vanilla's protocol code) joined to the game port, driven by script lines on its
+    stdin; only the `synced`/`dumped` answers it prints are read here, on a thread so a wait can time out
+    instead of blocking forever on a client that died."""
+
+    def __init__(self, command, game_port, out, log_path):
+        self.out = out
+        self.log = open(log_path, 'w')
+        self.recent = []
+        self.lines = queue.Queue()
+        self.process = subprocess.Popen([*map(str, command), '127.0.0.1', str(game_port), str(out)],
+                                        cwd=lab.ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, bufsize=1)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def tell(self, line):
+        self.process.stdin.write(line + '\n')
+        self.process.stdin.flush()
+
+    def expect(self, wanted, timeout=180):
+        deadline = time.time() + timeout
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                raise AssertionError(f'the kick client never said {wanted!r} (last lines: {self.recent[-10:]!r})')
+            try:
+                line = self.lines.get(timeout=min(left, 5))
+            except queue.Empty:
+                if self.process.poll() is not None:
+                    raise AssertionError(f'the kick client exited waiting for {wanted!r} (last lines: {self.recent!r})')
+                continue
+            if line is None:
+                raise AssertionError(f'the kick client exited waiting for {wanted!r} (last lines: {self.recent!r})')
+            self.log.write(line)
+            self.log.flush()
+            self.recent.append(line.rstrip())
+            self.recent = self.recent[-50:]
+            if line.strip() == wanted:
+                return
+
+    def dump(self, label):
+        self.tell(f'dump {label}')
+        self.expect(f'dumped {label}')
+
+    def transcript(self):
+        return self.out.read_text() if self.out.exists() else ''
+
+    def end(self):
+        try:
+            self.tell('end')
+            deadline = time.time() + 60
+            while time.time() < deadline:
+                try:
+                    line = self.lines.get(timeout=5)
+                except queue.Empty:
+                    if self.process.poll() is not None:
+                        break
+                    continue
+                if line is None:
+                    break
+                self.log.write(line)
+            self.process.wait(timeout=10)
+        finally:
+            self.log.close()
+
+    def kill(self):
+        if self.process.poll() is None:
+            self.process.kill()
+
+
+def kick_phase(answer, game_port, client_command, kick_out, log_path, side):
+    """`players/kick` for an online player, case by case: join, kick over the management socket, and read
+    back the disconnect component the joined client received, as JSON. Returns (the kick answers, the
+    components by case label)."""
+    client = KickClient(client_command, game_port, kick_out, log_path)
+    answers, disconnects = [], {}
+
+    def online(present, label):
+        deadline = time.time() + 120
+        while True:
+            reply = answer('{"jsonrpc":"2.0","id":420,"method":"minecraft:players"}')
+            result = reply.get('result') if isinstance(reply, dict) else None
+            found = isinstance(result, list) and any(
+                isinstance(p, dict) and (p.get('name') == KICK_NAME
+                                         or str(p.get('id', '')).lower() == KICK_UUID) for p in result)
+            if found == present:
+                return
+            if time.time() >= deadline:
+                raise AssertionError(f'{side} kick {label}: {KICK_NAME} {"never appeared in" if present else "never left"} '
+                                     f'players (last answer {reply!r}; client transcript '
+                                     f'{client.transcript().splitlines()[-10:]!r}, client output {client.recent[-10:]!r})')
+            time.sleep(0.25)
+
+    try:
+        client.tell('disconnects on')
+        for index, (label, entry) in enumerate(KICK_CASES):
+            client.tell(f'step kick-{label}')
+            client.tell(f'join {KICK_NAME}')
+            client.tell(f'sync {KICK_NAME}')
+            client.expect(f'synced {KICK_NAME}')
+            # A failed join or a sync the server never answered still prints `synced`, so fail here with
+            # the client's own record instead of polling `players` for a player who never arrived.
+            client.dump(label)
+            errors = [line for line in client.transcript().splitlines()
+                      if f'step=kick-{label}' in line and (' error join ' in line or 'error no reply' in line)]
+            if errors:
+                raise AssertionError(f'{side} kick {label}: the client could not join ({errors!r}; '
+                                     f'client output {client.recent[-10:]!r})')
+            online(True, label)
+            answers.append(answer('{"jsonrpc":"2.0","id":%d,"method":"minecraft:players/kick",'
+                                  '"params":{"kick":[%s]}}' % (410 + index, entry)))
+            deadline = time.time() + 120
+            while label not in disconnects:
+                client.dump(label)
+                for line in client.transcript().splitlines():
+                    if f'step=kick-{label} disconnected-json ' in line:
+                        disconnects[label] = json.loads(line.split('disconnected-json ', 1)[1])
+                if time.time() >= deadline:
+                    raise AssertionError(f'{side} kick {label}: no disconnect the client recorded '
+                                         f'(transcript: {client.transcript().splitlines()[-10:]!r})')
+                time.sleep(0.2)
+            online(False, label)
+    finally:
+        try:
+            client.end()
+        except Exception:
+            client.kill()
+            raise
+    return answers, disconnects
+
+
+def session(port, context, log, game_port, client_command, kick_out, kick_log, side):
     """Everything one server answers."""
     seen = {}
     for label, headers in [('no secret', []), ('wrong secret', ['Authorization: Bearer nope']),
@@ -516,6 +676,20 @@ def session(port, context, log):
                 continue
             return value
 
+    # Horizon's supervisor prints the game's `Done` line before its phase flips to running, so a query
+    # sent at once can be refused as pre-initialization; wait (on a read-only method) until it answers.
+    deadline = time.time() + 180
+    while True:
+        reply = answer('{"jsonrpc":"2.0","id":430,"method":"minecraft:serversettings/force_game_mode"}')
+        if isinstance(reply, dict) and 'result' in reply:
+            break
+        if time.time() >= deadline:
+            raise AssertionError(f'{side}: still not answering after Done (last reply {reply!r})')
+        time.sleep(0.25)
+    # Before the lists are touched below (when the allowlist turns on), an online player is kicked four
+    # ways and the disconnect component it receives is compared with vanilla's.
+    seen['kick_answers'], seen['kick_disconnects'] = kick_phase(
+        answer, game_port, client_command, kick_out, kick_log, side)
     seen['answers'] = [answer(message) for message in MESSAGES]
     seen['stop'] = answer('{"jsonrpc":"2.0","id":99,"method":"minecraft:server/stop"}')
     seen['notifications'] = notifications
@@ -545,6 +719,17 @@ def main():
     shutil.rmtree(build, ignore_errors=True)
     build.mkdir(parents=True)
     oh.run_logged(fast_bins.command('horizon-client', 'horizon-server'), build, 'compile-rust')
+    # The client that joins each server for the online-player kicks: vanilla's own protocol code.
+    kick_classes = build / 'kick-client-classes'
+    kick_classes.mkdir()
+    classpath = os.pathsep.join(map(str, [jars['server'], *libraries]))
+    subprocess.run(['javac', '--release', str(lock['minecraft']['java_major']), '-proc:none', '-nowarn',
+                    '-sourcepath', str(lab.ROOT / 'mods/horizon/src/test/java'), '-cp', classpath,
+                    '-d', str(kick_classes),
+                    str(lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/LocatorBarClient.java')],
+                   cwd=lab.ROOT, check=True, capture_output=True)
+    kick_client = ['java', '-Xmx1g', '-cp', os.pathsep.join([str(kick_classes), classpath]),
+                   'dev.horizonlab.parity.LocatorBarClient']
     target = lab.cargo_target() / 'fast'
     work = Path(tempfile.mkdtemp(prefix='hz-management-'))
     os.environ['HORIZON_API_DISCOVERY'] = NO_SERVICES
@@ -556,7 +741,9 @@ def main():
             folder.mkdir()
             write_lists(folder)
             port, management = lab.free_port(), lab.free_port()
-            props = {'server-port': str(port), 'online-mode': 'false', 'level-type': 'minecraft:flat',
+            # white-list off and an empty server never paused, so the kick client can join at once.
+            props = {'server-port': str(port), 'online-mode': 'false', 'white-list': 'false',
+                     'pause-when-empty-seconds': '-1', 'level-type': 'minecraft:flat',
                      'generate-structures': 'false', 'view-distance': '3', 'simulation-distance': '3',
                      **management_properties(management, keystore)}
             if side == 'vanilla':
@@ -567,10 +754,11 @@ def main():
                            os.pathsep.join(map(str, [jars['server'], *libraries])), 'net.minecraft.server.Main',
                            'nogui']
             else:
-                typed = ('server-port', 'online-mode', 'view-distance', 'simulation-distance')
+                typed = ('server-port', 'online-mode', 'view-distance', 'simulation-distance', 'white-list')
                 toml = ''.join(f'"{k}" = {json.dumps(v)}\n' for k, v in props.items() if k not in typed)
                 (folder / 'server.toml').write_text(
-                    f'[server]\nport = {port}\nonline_mode = false\nview_distance = 3\nsimulation_distance = 3\n\n'
+                    f'[server]\nport = {port}\nonline_mode = false\nwhitelist = false\n'
+                    f'view_distance = 3\nsimulation_distance = 3\n\n'
                     f'[properties]\n{toml}\n'
                     f'[engine]\npath = {json.dumps(str(target / f"horizon-client{EXE}"))}\n'
                     f'resources = {json.dumps(str(lab.RESOURCES.resolve()))}\nrestart_on_crash = false\n\n'
@@ -580,7 +768,9 @@ def main():
             try:
                 server.wait_for(DONE, 600)
                 with (build / f'{side}-session.log').open('w') as log:
-                    sides[side] = session(management, context, log)
+                    sides[side] = session(management, context, log, port, kick_client,
+                                          build / f'{side}-kick-client.txt', build / f'{side}-kick-client.log',
+                                          side)
                 sides[side]['stop_seconds'] = wait_for_exit(server, side, 180)
                 properties = (folder / 'server.properties').read_text()
                 sides[side]['saved_difficulty'] = next(
@@ -678,6 +868,21 @@ def main():
                 restarted.wait_for(DONE, 600)
                 ws = Socket(management, context, [f'Authorization: Bearer {SECRET}'])
                 try:
+                    # As at the first start: the supervisor's `Done` line precedes its running phase,
+                    # so wait on a read-only method until the restarted server answers it.
+                    ready_deadline = time.time() + 180
+                    while True:
+                        ws.send('{"jsonrpc":"2.0","id":64,"method":"minecraft:serversettings/force_game_mode"}')
+                        while True:
+                            ready = normal(ws.receive(timeout=60))
+                            if not isinstance(ready, dict) or 'method' not in ready or 'id' in ready:
+                                break
+                        if isinstance(ready, dict) and 'result' in ready:
+                            break
+                        if time.time() >= ready_deadline:
+                            raise AssertionError(f'{side}: restarted server still not answering after Done '
+                                                 f'(last reply {ready!r})')
+                        time.sleep(0.25)
                     ws.send('{"jsonrpc":"2.0","id":64,"method":"minecraft:serversettings/force_game_mode"}')
                     while True:
                         reply = normal(ws.receive(timeout=60))
@@ -792,6 +997,23 @@ def main():
         for message, v, h in zip(MESSAGES, vanilla['answers'], horizon['answers']):
             if v != h:
                 failures.append(f'{message}\n  vanilla {json.dumps(v)[:400]}\n  Horizon {json.dumps(h)[:400]}')
+        if vanilla['kick_answers'] != horizon['kick_answers']:
+            failures.append(f"online-player kicks: vanilla {vanilla['kick_answers']!r}\n  Horizon {horizon['kick_answers']!r}")
+        if vanilla['kick_disconnects'] != horizon['kick_disconnects']:
+            failures.append(f"kick disconnect components: vanilla {vanilla['kick_disconnects']!r}\n"
+                            f"  Horizon {horizon['kick_disconnects']!r}")
+        # Vanilla's own answers must show the cases (a selector unexpanded, an empty literal kept, a
+        # translatable's parameters kept, and the default), or matching Horizon proves nothing.
+        shown = vanilla['kick_disconnects']
+        translatable = shown.get('translatable-by-uuid')
+        params = ([a.get('text') if isinstance(a, dict) else a for a in translatable.get('with', [])]
+                  if isinstance(translatable, dict) else None)
+        default = shown.get('default')
+        if shown.get('literal') != '@a ruled' or shown.get('empty') != '' or \
+                not isinstance(translatable, dict) or translatable.get('translate') != 'pack.kicked' or \
+                params != ['again', '@a'] or \
+                not isinstance(default, dict) or default.get('translate') != 'multiplayer.disconnect.kicked':
+            failures.append(f"vanilla's kick disconnects do not show the four cases: {shown!r}")
         told = {side: sorted(n for n in sides[side]['notifications'] if n in COMPARED_NOTIFICATIONS)
                 for side in ('vanilla', 'horizon')}
         if told['vanilla'] != told['horizon']:
@@ -936,8 +1158,9 @@ def main():
             sys.exit(f'{NAME}: {len(failures)} differences (logs in {build}):\n' + '\n'.join(failures))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    print(f'{NAME}: {len(MESSAGES) + 6} exchanges over TLS answered as vanilla answers them; rpc.discover matches '
-          'the report')
+    print(f'{NAME}: {len(MESSAGES) + 6} exchanges over TLS answered as vanilla answers them, '
+          f'{len(KICK_CASES)} online-player kicks disconnecting with the component vanilla sends; '
+          'rpc.discover matches the report')
 
 
 if __name__ == '__main__':

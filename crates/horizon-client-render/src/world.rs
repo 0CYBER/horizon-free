@@ -204,6 +204,12 @@ pub struct World {
     /// Writes of this tick's block events and block entities, held out of
     /// the log while it is sent: they go out with the next tick's.
     pub block_log_held: Vec<(i32, i32, i32)>,
+    /// A state to send guests in the next block-change broadcast of its position
+    /// instead of the authoritative one (`ServerLevel.sendBlockUpdated(pos, old,
+    /// old, 3)` after a block entity load: the packet carries the pre-load state
+    /// while the world keeps the loaded one). The hub clears each entry once it
+    /// has broadcast that position.
+    pub block_packet_states: FxHashMap<(i32, i32, i32), BlockStateId>,
     /// The state each position had before its first write since the hub last took it, for the
     /// projections of the players whose view of the terrain differs (`lan::terrain_view`); kept
     /// only while that hub asks for it.
@@ -441,6 +447,7 @@ impl World {
             weather: Weather::default(),
             block_log: None,
             block_log_held: Vec::new(),
+            block_packet_states: FxHashMap::default(),
             block_previous: None,
             path_writes: None,
             recorder_writes: None,
@@ -1065,6 +1072,14 @@ impl World {
             Some(chunk) => chunk.block(x & 15, y, z & 15),
             None => self.air,
         }
+    }
+    /// The state a block-change broadcast sends for `pos`: the packet override
+    /// ([`World::block_packet_states`]) when one is pending, else the authoritative one.
+    pub fn packet_block(&self, pos: (i32, i32, i32)) -> BlockStateId {
+        self.block_packet_states
+            .get(&pos)
+            .copied()
+            .unwrap_or_else(|| self.block(pos.0, pos.1, pos.2))
     }
     /// The six cardinal neighbours of `(x, y, z)` in [`horizon_core::geometry::Direction::ALL`]
     /// order (`Down, Up, North, South, West, East`). Interior cells resolve with a single chunk

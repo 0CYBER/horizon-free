@@ -1,6 +1,6 @@
 //! The methods of vanilla's management protocol (`management.rs`), as vanilla 26.3's `methods/*Service` answer
-//! them: the players, the server's state, and the lists. Kicks, saves and messages go through the game's
-//! console, so they log and save as an operator's command would; the lists change through the game's
+//! them: the players, the server's state, and the lists. Saves and messages go through the game's
+//! console, so they log and save as an operator's command would; kicks and the lists change through the game's
 //! `management` request (game/interface/dedicated/management.rs), which finds the players and sends the shut-out away as
 //! vanilla's services do.
 
@@ -20,7 +20,7 @@ pub fn call(shared: &Shared, client: u32, short: &str, argument: &Value) -> Resu
     let edit = |entries: Vec<Value>| game.edit(client, short, entries);
     match short {
         "players" => Ok(Value::Array(game.online()?)),
-        "players/kick" => game.kick(argument),
+        "players/kick" => game.kick(client, argument),
         "server/status" => Ok(game.status()),
         "server/save" => {
             let flush = argument
@@ -441,6 +441,19 @@ fn component(message: &Value) -> Option<Value> {
         .map(|text| json!({ "text": text }))
 }
 
+/// The request the game answers for one `PlayerService.kick` entry: the player as the
+/// game takes it (`player()`: the id in 32 hex digits, so a dashed UUID parses there
+/// instead of falling back to the name or to nobody), and its `Message.asComponent`
+/// (null when the message has neither a translatable key nor a literal, so the game
+/// sends vanilla's default kicked component).
+fn kick_request(kick: &Value) -> Result<Value, Failure> {
+    Ok(json!({
+        "method": "players/kick",
+        "player": player(&kick["player"])?,
+        "message": kick.get("message").and_then(component),
+    }))
+}
+
 /// `MinecraftServerSettingsServiceImpl.setStatusHeartbeatInterval`: the supervisor owns the heartbeat, so
 /// the new interval takes effect here, and is kept in server.properties and server.toml's `[properties]`
 /// (which writes server.properties again at the next start). The answer is the interval now in force: the
@@ -448,9 +461,10 @@ fn component(message: &Value) -> Option<Value> {
 /// nothing.
 fn status_heartbeat_interval(shared: &Shared, seconds: i32) -> Result<Value, Failure> {
     let path = shared.dir.join(crate::config::PROPERTIES);
-    let stored = ServerProperties::from_file(&path, &mut SystemEntropy::default())
-        .and_then(|p| p.update("status-heartbeat-interval", seconds.to_string()))
-        .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
+    // Vanilla's `DedicatedServer.setStatusHeartbeatInterval` schedules the
+    // heartbeat first and stores the property only when that succeeded
+    // (`Settings.update` -> `Settings.store`, which logs a failure instead of
+    // failing): an unreadable server.properties cannot keep the old interval.
     if !management::set_heartbeat_seconds(shared, seconds) {
         crate::supervisor::note(
             shared,
@@ -468,16 +482,34 @@ fn status_heartbeat_interval(shared: &Shared, seconds: i32) -> Result<Value, Fai
         );
         return Ok(json!(management::heartbeat_seconds(shared)));
     }
-    stored
-        .store(&path)
-        .map_err(|e| (INTERNAL_ERROR, Some(e.to_string())))?;
-    crate::config::update(
-        &shared.dir,
-        "properties",
-        "status-heartbeat-interval",
-        toml::Value::Integer(i64::from(seconds)),
-    )
-    .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
+    // The store is log-only, as `Settings.store` is: the new interval is already in force.
+    let stored = ServerProperties::from_file(&path, &mut SystemEntropy::default())
+        .and_then(|p| p.update("status-heartbeat-interval", seconds.to_string()))
+        .and_then(|stored| stored.store(&path).map_err(|e| e.to_string()));
+    match stored {
+        Ok(()) => {
+            if let Err(e) = crate::config::update(
+                &shared.dir,
+                "properties",
+                "status-heartbeat-interval",
+                toml::Value::Integer(i64::from(seconds)),
+            ) {
+                crate::supervisor::note(
+                    shared,
+                    "WARN",
+                    &format!("Could not keep the status heartbeat interval in server.toml: {e}"),
+                );
+            }
+        }
+        Err(e) => crate::supervisor::note(
+            shared,
+            "WARN",
+            &format!(
+                "Could not store the status heartbeat interval in {}: {e}",
+                path.display()
+            ),
+        ),
+    }
     // Vanilla reads the interval for its log line after setting it, so both numbers are the new one.
     let now = management::heartbeat_seconds(shared);
     crate::supervisor::note(
@@ -1048,32 +1080,25 @@ impl Game<'_> {
     }
 
     /// `PlayerService.kick`: the players found, as they were asked for.
-    fn kick(&self, argument: &Value) -> Result<Value, Failure> {
+    fn kick(&self, client: u32, argument: &Value) -> Result<Value, Failure> {
         let kicks = argument
             .as_array()
             .ok_or_else(|| invalid_params("Not a list"))?;
         let online = self.online()?;
         let mut kicked = Vec::new();
         for kick in kicks {
-            let Some(name) = self.find(&online, &kick["player"])? else {
+            if self.find(&online, &kick["player"])?.is_none() {
                 continue;
-            };
-            // The reason ends the control channel's line: a newline in it would be a request of
-            // its own (any console command), which the management protocol never offers.
-            let reason = kick.get("message").and_then(component).map(|c| {
-                c["text"]
-                    .as_str()
-                    .or(c["translate"].as_str())
-                    .unwrap_or_default()
-                    .chars()
-                    .filter(|ch| !ch.is_control())
-                    .collect::<String>()
-            });
-            let line = match reason {
-                Some(reason) if !reason.is_empty() => format!("kick {name} {reason}"),
-                _ => format!("kick {name}"),
-            };
-            self.console(&line)?;
+            }
+            // The converted component goes to the game as JSON, as vanilla disconnects
+            // with it: its translatable key and parameters (or its literal text, empty
+            // or with a selector in it) reach the player unexpanded, which a console
+            // `kick` line could not carry.
+            let request = kick_request(kick)?;
+            let reply = self.ask(&format!("management {client} {request}"))?;
+            if let Some(error) = reply["error"].as_str() {
+                return Err((INTERNAL_ERROR, Some(error.to_owned())));
+            }
             kicked.push(kick["player"].clone());
         }
         Ok(Value::Array(kicked))
@@ -1313,6 +1338,55 @@ mod tests {
         }
     }
 
+    /// `PlayerService.kick` disconnects with the converted component itself: a
+    /// translatable message keeps its key and string parameters, a literal (even an
+    /// empty one, or one holding a selector) stays literal text, and a message with
+    /// neither is null, for the game's default kicked component.
+    #[test]
+    fn a_kick_carries_its_component_to_the_game() {
+        let player = json!({ "name": "Kim0" });
+        let request = |message: Value| {
+            kick_request(&json!({ "player": player.clone(), "message": message })).unwrap()
+        };
+        assert_eq!(
+            request(json!({
+                "translatable": "multiplayer.disconnect.kicked",
+                "translatableParams": ["again", "@a"],
+            })),
+            json!({
+                "method": "players/kick",
+                "player": { "id": null, "name": "Kim0" },
+                "message": {
+                    "translate": "multiplayer.disconnect.kicked",
+                    "with": [{ "text": "again" }, { "text": "@a" }],
+                },
+            })
+        );
+        assert_eq!(
+            request(json!({ "literal": "" }))["message"],
+            json!({ "text": "" }),
+            "an empty literal is an empty component, not the default"
+        );
+        assert_eq!(
+            request(json!({ "literal": "@a\nbye" }))["message"],
+            json!({ "text": "@a\nbye" }),
+            "a selector is text here, and a newline is JSON data, not a console line"
+        );
+        assert_eq!(request(json!({}))["message"], Value::Null);
+        assert_eq!(
+            kick_request(&json!({ "player": player })).unwrap()["message"],
+            Value::Null
+        );
+        assert_eq!(
+            kick_request(&json!({
+                "player": { "id": "93e029a5-04a0-349d-90b2-f7e145b2644f" },
+            }))
+            .unwrap()["player"],
+            json!({ "id": "93e029a504a0349d90b2f7e145b2644f", "name": null }),
+            "a dashed UUID reaches the game in the undashed form it parses"
+        );
+    }
+
     fn shared() -> std::sync::Arc<Shared> {
         let dir = std::env::temp_dir().join(format!(
             "horizon-management-methods-{}-{:?}",
@@ -1363,6 +1437,9 @@ status-heartbeat-interval=0
         );
     }
 
+    /// Vanilla schedules the heartbeat before storing the property, and
+    /// `Settings.store` only logs a failure: an unreadable server.properties
+    /// leaves the new interval in force and the file (and server.toml) alone.
     #[cfg(unix)]
     #[test]
     fn heartbeat_update_does_not_replace_unreadable_properties() {
@@ -1375,14 +1452,8 @@ status-heartbeat-interval=0
         for target in [crate::config::PROPERTIES, "missing.properties"] {
             std::os::unix::fs::symlink(target, &properties).unwrap();
 
-            let (code, message) = status_heartbeat_interval(&shared, 0).unwrap_err();
-            assert_eq!(code, INTERNAL_ERROR);
-            assert_eq!(management::heartbeat_seconds(&shared), 15);
-            let message = message.unwrap();
-            assert!(
-                message.contains(properties.to_string_lossy().as_ref()),
-                "{message}"
-            );
+            assert_eq!(status_heartbeat_interval(&shared, 0).unwrap(), json!(0));
+            assert_eq!(management::heartbeat_seconds(&shared), 0);
             assert_eq!(
                 std::fs::read_link(&properties).unwrap().as_path(),
                 std::path::Path::new(target)

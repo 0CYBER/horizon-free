@@ -14,7 +14,8 @@ use horizon_client::{
     },
     text::Text,
 };
-use horizon_protocol::text::translatable;
+use horizon_core::nbt::Tag;
+use horizon_protocol::text::{literal, translatable};
 use serde_json::{Value, json};
 
 /// A `UserBan`: the player, the reason, the source, the end.
@@ -539,6 +540,14 @@ impl Game<'_> {
                 self.set_difficulty_forced(index as u8);
                 return json!({ "value": DIFFICULTIES[self.level.difficulty_id() as usize] });
             }
+            // `PlayerService.kick`: the player found online is disconnected with the
+            // component the supervisor converted from its message, as-is.
+            "players/kick" => {
+                if let Some((id, _)) = self.management_online(&body["player"]) {
+                    self.kick_uuid(id, management_kick_reason(&body["message"]));
+                }
+                return json!({ "ok": true });
+            }
             "allowlist/add" => {
                 for user in entries.iter().filter_map(|e| self.management_user(e)) {
                     rpc(format!("Add player '{}' to allowlist", shown(&user)));
@@ -867,6 +876,29 @@ impl Game<'_> {
     }
 }
 
+/// The disconnect reason of a `PlayerService.kick`: the component the supervisor built
+/// from the message (`Message.asComponent`) as a tag — a literal text (empty included),
+/// or a translatable key with its text parameters — and vanilla's default kicked
+/// component when there is none. A selector in a literal stays text: nothing here
+/// resolves it, as vanilla's disconnect resolves nothing.
+fn management_kick_reason(message: &Value) -> Tag {
+    if let Some(text) = message["text"].as_str() {
+        return literal(text);
+    }
+    if let Some(key) = message["translate"].as_str() {
+        let args: Vec<&str> = message["with"]
+            .as_array()
+            .map(|with| {
+                with.iter()
+                    .filter_map(|param| param["text"].as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        return translatable(key, &args);
+    }
+    translatable("multiplayer.disconnect.kicked", &[])
+}
+
 /// `IpBan`: the reason, the source "Management server" unless one is given, the end; it starts now.
 fn management_ip_ban(entry: &Value, ip: String) -> IpBan {
     let source = entry["source"].as_str().unwrap_or("Management server");
@@ -998,5 +1030,139 @@ mod tests {
             typed_rule(&tick, GameRuleValue::Int(3)),
             json!({ "key": "minecraft:random_tick_speed", "type": "integer", "value": 3 })
         );
+    }
+
+    /// `Message.asComponent` as the disconnect reason tag: a literal (empty
+    /// included) is literal text, a translatable keeps its key and text
+    /// parameters, and no component is vanilla's default kicked component.
+    #[test]
+    fn a_management_kick_reason_is_the_component_as_given() {
+        assert_eq!(
+            management_kick_reason(&json!({ "text": "@a ruled" })),
+            literal("@a ruled"),
+            "a selector in a literal is text, never expanded"
+        );
+        assert_eq!(management_kick_reason(&json!({ "text": "" })), literal(""));
+        assert_eq!(
+            management_kick_reason(&json!({
+                "translate": "pack.kicked",
+                "with": [{ "text": "again" }, { "text": "@a" }],
+            })),
+            translatable("pack.kicked", &["again", "@a"])
+        );
+        assert_eq!(
+            management_kick_reason(&Value::Null),
+            translatable("multiplayer.disconnect.kicked", &[])
+        );
+    }
+
+    /// `PlayerService.kick` through the management request: the named player is
+    /// disconnected with the literal as written, an empty literal sends an empty
+    /// reason instead of the default, and nobody else is sent away.
+    #[test]
+    #[ignore = "daily"]
+    fn a_management_kick_disconnects_with_the_component_as_given() {
+        use super::super::{BanList, IpBanList, Lists, OpList, SLOW_TICK_MS, WhiteList};
+        use std::sync::{Arc, Mutex};
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let dir = std::env::temp_dir()
+                .join(format!("horizon-management-kick-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let lists = Arc::new(Mutex::new(Lists {
+                ops: OpList::new(dir.join("ops.json")),
+                white: WhiteList::new(dir.join("whitelist.json")),
+                bans: BanList::new(dir.join("banned-players.json")),
+                ip_bans: IpBanList::new(dir.join("banned-ips.json")),
+                use_whitelist: false,
+                enforce_whitelist: false,
+                op_level: 4,
+                player_idle_timeout: 0,
+                stop: false,
+                autosave: true,
+                whitelist_bypass: Vec::new(),
+            }));
+            let (_tx, console) = std::sync::mpsc::channel();
+            let mut state = super::super::ServerState {
+                lists,
+                console,
+                empty_ticks: 0,
+                empty_since: None,
+                given_back: 0,
+                released_at: std::time::Instant::now(),
+                pause_when_empty_seconds: 0,
+                ticks: Default::default(),
+                paused: false,
+                broadcast_console: false,
+                broadcast_rcon: false,
+                op_level: 4,
+                report: None,
+                memory_due: None,
+                perf: horizon_client::server_perf::ServerPerf::new(0.0, SLOW_TICK_MS),
+                perf_epoch: std::time::Instant::now(),
+                horizon: horizon_client::server_perf::horizon_options(0, 0, false),
+                view: (2, 2),
+                max_players: 20,
+                compression: 256,
+                game_mode: 0,
+                force_game_mode: false,
+            };
+            let mut kick = |game: &mut Game<'_>, message: Value| {
+                let request = format!(
+                    "7 {}",
+                    json!({
+                        "method": "players/kick",
+                        "player": { "name": "guest12" },
+                        "message": message,
+                    })
+                );
+                game.management(&mut state, &request)
+            };
+            let guest = |game: &Game<'_>, conn: u32| {
+                let g = game
+                    .lan
+                    .as_ref()
+                    .unwrap()
+                    .hub
+                    .guests
+                    .iter()
+                    .find(|g| g.conn == conn)
+                    .unwrap();
+                (g.disconnect_pending, g.left_reason.clone())
+            };
+            assert_eq!(
+                kick(game, json!({ "text": "@a ruled" })),
+                json!({ "ok": true })
+            );
+            let (pending, reason) = guest(game, 12);
+            assert!(pending, "guest12 was disconnected");
+            assert_eq!(reason, "@a ruled", "the literal, unexpanded");
+            assert!(!guest(game, 13).0, "guest13 was not kicked");
+
+            // An empty literal is an empty reason, not the default kicked component.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |g| g.disconnect_pending = false);
+            kick(game, json!({ "text": "" }));
+            let (pending, reason) = guest(game, 12);
+            assert!(pending);
+            assert_eq!(reason, "", "no default reason replaces it");
+
+            // No component at all is vanilla's default.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |g| g.disconnect_pending = false);
+            kick(game, Value::Null);
+            let (pending, reason) = guest(game, 12);
+            assert!(pending);
+            assert!(
+                !reason.is_empty(),
+                "the default kicked component speaks: {reason:?}"
+            );
+            std::fs::remove_dir_all(&dir).ok();
+        });
     }
 }

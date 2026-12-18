@@ -97,7 +97,10 @@ import net.minecraft.world.phys.Vec3;
  * players on|off} (whether each player also records the other players added
  * to and removed from its level, and its own respawns into a dimension),
  * {@code chat on|off} (whether the system chat each player receives is
- * recorded too, as component JSON), {@code state on|off} (whether each player
+ * recorded too, as component JSON), {@code disconnects on|off} (whether the
+ * disconnect component is also recorded as JSON, which keeps a translatable's
+ * key and parameters and an empty literal distinct from the rendered text),
+ * {@code state on|off} (whether each player
  * also records what the server changes about it: its game mode, teleports,
  * motion, inventory slots, effects and death) and {@code end}, which writes each
  * player's lines to OUT. {@code boats on|off} records boat paddle metadata;
@@ -119,6 +122,7 @@ public final class LocatorBarClient {
     private static volatile String step = "start";
     private static volatile boolean players;
     private static volatile boolean chat;
+    private static volatile boolean disconnects;
     private static volatile boolean flatChat;
     private static volatile boolean advancements;
     private static volatile boolean listSyncs;
@@ -262,6 +266,7 @@ public final class LocatorBarClient {
                     case "quit" -> players.get(w[1]).close();
                     case "players" -> LocatorBarClient.players = w[1].equals("on");
                     case "chat" -> chat = w[1].equals("on");
+                    case "disconnects" -> disconnects = w[1].equals("on");
                     case "flat-chat" -> flatChat = w[1].equals("on");
                     case "advancements" -> advancements = w[1].equals("on");
                     case "list-syncs" -> listSyncs = w[1].equals("on");
@@ -1007,6 +1012,11 @@ if (ownPoses && p instanceof net.minecraft.network.protocol.game.ClientboundSetE
                         send(new ServerboundChunkBatchReceivedPacket(64.0F));
                     } else if (p instanceof ClientboundDisconnectPacket d) {
                         record("disconnected " + d.reason().getString());
+                        if (disconnects) {
+                            record("disconnected-json " + net.minecraft.network.chat.ComponentSerialization.CODEC.encodeStart(
+                                ParityData.access.createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE),
+                                d.reason()).getOrThrow());
+                        }
                         return;
                     }
                 }

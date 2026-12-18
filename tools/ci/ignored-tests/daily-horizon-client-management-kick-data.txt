@@ -1,0 +1,3 @@
+# Management kick components and `/data` block stored state, with the prepared 26.3 data.
+horizon-client game::dedicated::management::tests::a_management_kick_disconnects_with_the_component_as_given lib daily resources
+horizon-client game::commands::data::tests::a_data_merge_keeps_the_loaded_mode_in_the_stored_state lib daily resources

@@ -624,8 +624,13 @@ fn parse_prompt(prompt: &str, warnings: &mut Vec<String>) -> Option<Json> {
 }
 fn is_component(v: &Json) -> bool {
     match v {
-        Json::String(_) | Json::Number(_) | Json::Bool(_) => true,
-        Json::Array(items) => !items.is_empty() && items.iter().all(is_component),
+        // Vanilla's component codec (`ComponentSerialization.CODEC`): a string is a
+        // literal component; a number or boolean is none of its shapes.
+        Json::String(_) => true,
+        // Vanilla's list-of-components decoding is lenient: an element that is not a
+        // component is dropped, so the list decodes when one element does (`[1, "hi"]`
+        // is the literal "hi" against vanilla 26.3; a list of none of them is refused).
+        Json::Array(items) => items.iter().any(is_component),
         Json::Object(m) => [
             "text",
             "translate",
@@ -637,7 +642,7 @@ fn is_component(v: &Json) -> bool {
         ]
         .iter()
         .any(|k| m.iter().any(|(n, _)| n == k)),
-        Json::Null => false,
+        Json::Number(_) | Json::Bool(_) | Json::Null => false,
     }
 }
 
@@ -668,6 +673,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     use horizon_java_properties::line_separator;
+
+    /// `parseResourcePackPrompt` decodes the property as a component
+    /// (`ComponentSerialization.CODEC`): a string (a literal), a list holding a
+    /// component (vanilla's list decoding drops the rest), or an object with a
+    /// content field. A number, a boolean, an empty list or a list holding no
+    /// component is refused, with the same warning as unparseable JSON.
+    #[test]
+    fn only_component_shapes_parse_as_a_resource_pack_prompt() {
+        let prompt = |text: &str| {
+            let mut warnings = Vec::new();
+            let parsed = parse_prompt(text, &mut warnings);
+            (parsed, warnings)
+        };
+        for text in [
+            "\"hello\"",
+            "[\"hello\"]",
+            "[\"hello\", {\"text\": \"world\"}]",
+            "[1, \"hi\"]",
+            "{\"translate\": \"pack.prompt\"}",
+        ] {
+            let (parsed, warnings) = prompt(text);
+            assert!(parsed.is_some(), "{text}: {warnings:?}");
+            assert!(warnings.is_empty(), "{text}");
+        }
+        for text in ["123", "true", "[]", "[123]", "{}", "null"] {
+            let (parsed, warnings) = prompt(text);
+            assert_eq!(parsed, None, "{text}");
+            assert_eq!(
+                warnings,
+                [format!("Failed to parse resource pack prompt '{text}'")],
+                "{text}"
+            );
+        }
+    }
+
     struct Fixed;
     impl Entropy for Fixed {
         fn next_long(&mut self) -> i64 {

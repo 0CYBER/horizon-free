@@ -257,6 +257,11 @@ impl Hub {
         for key in protected_sections {
             sections.entry(key).or_default();
         }
+        let changed_positions: Vec<_> = if world.block_packet_states.is_empty() {
+            Vec::new()
+        } else {
+            sections.values().flatten().copied().collect()
+        };
         for ((sx, sy, sz), positions) in sections {
             if let Some(far) = self.far.as_mut() {
                 far.changed(sx, sz);
@@ -266,7 +271,9 @@ impl Hub {
                 continue;
             }
             let section = [sx, sy, sz];
-            let state_at = |(x, y, z)| world.block(x, y, z).0;
+            // The packet state: a pending override (`World::block_packet_states`, a
+            // pre-load state re-sent after a block entity load) or the authoritative one.
+            let state_at = |(x, y, z)| world.packet_block((x, y, z)).0;
             let ordinary = self.ordinary_terrain_holders(&holders, has_views);
             if !ordinary.is_empty() && !positions.is_empty() {
                 let packet = block_packet(section, &positions, state_at);
@@ -397,6 +404,11 @@ impl Hub {
                 .encode();
                 self.send_to_holders(&entitled, &body);
             }
+        }
+        // The overrides this broadcast sent are spent; any other position keeps its
+        // own until its broadcast.
+        for p in changed_positions {
+            world.block_packet_states.remove(&p);
         }
         self.finish_terrain_refresh(&refresh);
     }
