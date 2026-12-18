@@ -4,6 +4,14 @@
 //!     [--center CX CZ] [--verify <material-stage parity dir>] [--no-decorate]
 //!     [--dimension overworld|the_nether|the_end]
 //!     [--warmup] [--json] [--no-map] [--snapshot PATH] [--datapack PATH]...
+//!     [--small] [--check-hash] [--repeats N]
+//! --small: fixed tiny deterministic run for callgrind (seed 3, size 3,
+//!     threads 1, center 0,0, no map, one warmup chunk).
+//! --check-hash: generate twice in-process; exit non-zero if the stable
+//!     chunk hashes (proto and decorated) differ between the runs.
+//! --repeats N: generate N times in-process; JSON adds median/MAD per stage.
+//! Every run prints a stable Sha256 hash over canonical chunk bytes
+//! (position-sorted; snapshot field order) as `hash_proto`/`hash_decorated`.
 //! --datapack: a world data pack, a folder or a `.zip` with `pack.mcmeta`
 //!     (repeatable, lowest first), over the bundles as a world's packs are.
 //!     Every biome a pack gives is kept: the game leaves a pack's new biomes
@@ -12,6 +20,7 @@
 //!     the client's, so they are not applied, and a warning says so.
 use horizon_core::position::ChunkPos;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -281,6 +290,360 @@ fn glyph(name: &str) -> char {
     }
 }
 
+/// Median of a non-empty sample set (mean of the two middle values on even counts).
+fn median_of(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        sorted[mid]
+    } else {
+        (sorted[mid - 1] + sorted[mid]) / 2.
+    }
+}
+
+/// Median absolute deviation around `median`.
+fn mad_of(values: &[f64], median: f64) -> f64 {
+    median_of(
+        &values
+            .iter()
+            .map(|v| (v - median).abs())
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Stable Sha256 over canonical chunk bytes, in snapshot field order:
+/// position, structure-start references, per-section raw block ids (LE),
+/// quart biomes, heightmap raw words, postprocessing offsets, block/fluid
+/// tick packs, block-entity NBT and entity NBT. Chunks are sorted by
+/// position first (and structure references / block entities / entities
+/// canonicalised within a chunk), so the hash is independent of
+/// generation/decoration completion order and thread count.
+fn hash_chunks(chunks: &[Option<ProtoChunk>]) -> Result<String, Error> {
+    if chunks.is_empty() {
+        return Err("cannot hash an empty chunk region".into());
+    }
+    let mut ordered: Vec<&ProtoChunk> = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        ordered.push(
+            chunk
+                .as_ref()
+                .ok_or("cannot hash a region with a missing chunk")?,
+        );
+    }
+    ordered.sort_by_key(|c| {
+        let p = c.position();
+        (p.x, p.z)
+    });
+    let mut hasher = Sha256::new();
+    for chunk in ordered {
+        let pos = chunk.position();
+        hasher.update(pos.x.to_le_bytes());
+        hasher.update(pos.z.to_le_bytes());
+        hasher.update([chunk.is_decorated() as u8]);
+        // Structure references a piece may place no blocks through (bbox-edge
+        // starts), which the snapshot header includes; omitting them would
+        // let such a change pass while saved references differ.
+        let mut structures = chunk.structures();
+        structures.sort_by_key(|s| (s.0, s.1.x, s.1.z, s.2, s.3));
+        hasher.update((structures.len() as u64).to_le_bytes());
+        for (name, start, min, max) in &structures {
+            hasher.update((name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update(start.x.to_le_bytes());
+            hasher.update(start.z.to_le_bytes());
+            for coord in min {
+                hasher.update(coord.to_le_bytes());
+            }
+            for coord in max {
+                hasher.update(coord.to_le_bytes());
+            }
+        }
+        let terrain = &chunk.terrain;
+        let sections = terrain.height() as usize / 16;
+        hasher.update((sections as u64).to_le_bytes());
+        for section in 0..sections {
+            let data = terrain.section(section).unwrap();
+            let mut bytes = Vec::with_capacity(4096 * 4);
+            for index in 0..4096 {
+                bytes.extend_from_slice(&data.get(index)?.0.to_le_bytes());
+            }
+            hasher.update(&bytes);
+        }
+        let biomes = chunk.biomes();
+        let mut biome_sections = 0usize;
+        while biomes.section(biome_sections).is_some() {
+            biome_sections += 1;
+        }
+        hasher.update((biome_sections as u64).to_le_bytes());
+        for section in 0..biome_sections {
+            for id in biomes.section(section).unwrap() {
+                hasher.update(id.0.to_le_bytes());
+            }
+        }
+        for kind in HeightmapType::ALL {
+            hasher.update([kind as u8]);
+            match terrain.heightmap(kind) {
+                None => hasher.update([0u8]),
+                Some(map) => {
+                    hasher.update([1u8]);
+                    hasher.update((map.raw_data().len() as u64).to_le_bytes());
+                    for word in map.raw_data() {
+                        hasher.update(word.to_le_bytes());
+                    }
+                }
+            }
+        }
+        for offsets in terrain.postprocessing() {
+            hasher.update((offsets.len() as u64).to_le_bytes());
+            for offset in offsets {
+                hasher.update(offset.to_le_bytes());
+            }
+        }
+        for ticks in [terrain.block_ticks().pack(0), terrain.fluid_ticks().pack(0)] {
+            hasher.update((ticks.len() as u64).to_le_bytes());
+            for tick in ticks {
+                hasher.update(tick.kind.0.to_le_bytes());
+                hasher.update(tick.pos.x.to_le_bytes());
+                hasher.update(tick.pos.y.to_le_bytes());
+                hasher.update(tick.pos.z.to_le_bytes());
+                hasher.update(tick.delay.to_le_bytes());
+                hasher.update((tick.priority as i8).to_le_bytes());
+            }
+        }
+        let mut block_entities: Vec<_> = chunk.block_entities.iter().collect();
+        block_entities.sort_by_key(|(at, _)| *at);
+        hasher.update((block_entities.len() as u64).to_le_bytes());
+        for (at, tag) in block_entities {
+            for coord in at {
+                hasher.update(coord.to_le_bytes());
+            }
+            let bytes =
+                horizon_core::nbt::write_network(&Tag::Compound(tag.clone()), Default::default())?;
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(&bytes);
+        }
+        let mut entity_bytes: Vec<Vec<u8>> = Vec::with_capacity(chunk.entities.len());
+        for entity in &chunk.entities {
+            entity_bytes.push(horizon_core::nbt::write_network(
+                &Tag::Compound(entity.clone()),
+                Default::default(),
+            )?);
+        }
+        entity_bytes.sort();
+        hasher.update((entity_bytes.len() as u64).to_le_bytes());
+        for bytes in &entity_bytes {
+            hasher.update((bytes.len() as u64).to_le_bytes());
+            hasher.update(bytes);
+        }
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// One full region generation (proto, then decoration when requested).
+/// Hashing and snapshots happen outside the timed proto/decorate phases.
+struct RegionRun {
+    chunks: Vec<Option<ProtoChunk>>,
+    hash_proto: String,
+    hash_decorated: Option<String>,
+    proto_elapsed: std::time::Duration,
+    proto_cpu_s: f64,
+    /// biomes, noise, surface, carvers, structures (ms per chunk).
+    stage_ms_chunk: [f64; 5],
+    decorate: Option<DecorateRun>,
+}
+struct DecorateRun {
+    elapsed: std::time::Duration,
+    decorated: usize,
+    stats: DecorateStats,
+}
+
+fn generate_region(
+    generator: &OverworldGenerator,
+    center: (i32, i32),
+    size: i32,
+    threads: usize,
+    decorate: bool,
+    snapshot_path: Option<&Path>,
+) -> Result<RegionRun, Error> {
+    if threads == 0 {
+        return Err("--threads must be at least 1".into());
+    }
+    if size < 1 {
+        return Err("--size must be at least 1".into());
+    }
+    let (x0, z0) = (center.0 - size / 2, center.1 - size / 2);
+    let count = (size * size) as usize;
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<ProtoChunk>>> = (0..count).map(|_| Mutex::new(None)).collect();
+    let timings = Mutex::new(Vec::new());
+    let cpu = cpu_seconds();
+    let start = Instant::now();
+    std::thread::scope(|scope| -> Result<(), Error> {
+        let handles = (0..threads)
+            .map(|_| {
+                scope.spawn(|| -> Result<(), Error> {
+                    let mut worker = generator.worker();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= count {
+                            timings.lock().unwrap().push(worker.stage_timings());
+                            return Ok(());
+                        }
+                        let pos = ChunkPos::new(x0 + (i as i32 % size), z0 + (i as i32 / size));
+                        *slots[i].lock().unwrap() = Some(worker.generate_proto(pos)?);
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        handles.into_iter().try_for_each(|h| h.join().unwrap())
+    })?;
+    let proto_elapsed = start.elapsed();
+    let proto_cpu_s = cpu_seconds() - cpu;
+    let timings = timings.into_inner().unwrap();
+    let per_chunk = |f: fn(&StageTimings) -> std::time::Duration| {
+        timings
+            .iter()
+            .map(f)
+            .sum::<std::time::Duration>()
+            .as_secs_f64()
+            * 1000.
+            / count as f64
+    };
+    let stage_ms_chunk = [
+        per_chunk(|t| t.biomes),
+        per_chunk(|t| t.noise),
+        per_chunk(|t| t.surface),
+        per_chunk(|t| t.carvers),
+        per_chunk(|t| t.structures),
+    ];
+    let mut chunks: Vec<Option<ProtoChunk>> = slots
+        .into_iter()
+        .map(|slot| slot.into_inner().unwrap())
+        .collect();
+    let missing = chunks.iter().filter(|chunk| chunk.is_none()).count();
+    if missing > 0 {
+        return Err(format!("generation left {missing} of {count} chunk(s) missing").into());
+    }
+    let hash_proto = hash_chunks(&chunks)?;
+    if let Some(path) = snapshot_path {
+        snapshot(&chunks, path, "terrain")?;
+    }
+    let mut decorate_run = None;
+    if decorate && size >= 3 {
+        let totals = Mutex::new(DecorateStats::default());
+        let start = Instant::now();
+        let mut decorated = 0;
+        // Disjoint 3x3 regions per phase can be decorated concurrently.
+        for phase in 0..9 {
+            let mut regions = Vec::new();
+            for z in 1..size - 1 {
+                for x in 1..size - 1 {
+                    if (x % 3) * 3 + z % 3 != phase {
+                        continue;
+                    }
+                    let mut region = Vec::with_capacity(9);
+                    for dz in -1..=1 {
+                        for dx in -1..=1 {
+                            region
+                                .push(chunks[((z + dz) * size + x + dx) as usize].take().unwrap());
+                        }
+                    }
+                    regions.push(((x, z), region));
+                }
+            }
+            decorated += regions.len();
+            let queue = Mutex::new(regions);
+            let done = Mutex::new(Vec::new());
+            std::thread::scope(|scope| -> Result<(), Error> {
+                let handles = (0..threads)
+                    .map(|_| {
+                        scope.spawn(|| -> Result<(), Error> {
+                            let mut worker: GeneratorWorker = generator.worker();
+                            loop {
+                                let Some((at, region)) = queue.lock().unwrap().pop() else {
+                                    return Ok(());
+                                };
+                                let mut region: [ProtoChunk; 9] =
+                                    region.try_into().map_err(|_| "region size")?;
+                                let stats = worker.decorate(&mut region)?;
+                                let mut totals = totals.lock().unwrap();
+                                totals.placed += stats.placed;
+                                totals.unsupported += stats.unsupported;
+                                totals.failed += stats.failed;
+                                totals.skipped.extend(stats.skipped);
+                                drop(totals);
+                                done.lock().unwrap().push((at, region));
+                            }
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                handles.into_iter().try_for_each(|h| h.join().unwrap())
+            })?;
+            for ((x, z), region) in done.into_inner().unwrap() {
+                for (i, chunk) in region.into_iter().enumerate() {
+                    let (dx, dz) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
+                    chunks[((z + dz) * size + x + dx) as usize] = Some(chunk);
+                }
+            }
+        }
+        let elapsed = start.elapsed();
+        let hash_decorated = hash_chunks(&chunks)?;
+        decorate_run = Some(DecorateRun {
+            elapsed,
+            decorated,
+            stats: totals.into_inner().unwrap(),
+        });
+        return finish_region(
+            chunks,
+            hash_proto,
+            Some(hash_decorated),
+            proto_elapsed,
+            proto_cpu_s,
+            stage_ms_chunk,
+            decorate_run,
+            snapshot_path,
+        );
+    }
+    finish_region(
+        chunks,
+        hash_proto,
+        None,
+        proto_elapsed,
+        proto_cpu_s,
+        stage_ms_chunk,
+        decorate_run,
+        snapshot_path,
+    )
+}
+
+fn finish_region(
+    chunks: Vec<Option<ProtoChunk>>,
+    hash_proto: String,
+    hash_decorated: Option<String>,
+    proto_elapsed: std::time::Duration,
+    proto_cpu_s: f64,
+    stage_ms_chunk: [f64; 5],
+    decorate: Option<DecorateRun>,
+    snapshot_path: Option<&Path>,
+) -> Result<RegionRun, Error> {
+    if let Some(path) = snapshot_path {
+        snapshot(&chunks, path, "decorated")?;
+    }
+    Ok(RegionRun {
+        chunks,
+        hash_proto,
+        hash_decorated,
+        proto_elapsed,
+        proto_cpu_s,
+        stage_ms_chunk,
+        decorate,
+    })
+}
+
 fn main() -> Result<(), Error> {
     let mut args = std::env::args().skip(1);
     let resources = PathBuf::from(args.next().expect("client resource directory"));
@@ -290,6 +653,7 @@ fn main() -> Result<(), Error> {
     let mut decorate = true;
     let mut datapacks = Vec::new();
     let (mut warmup, mut json, mut map) = (false, false, true);
+    let (mut small, mut check_hash, mut repeats) = (false, false, 1usize);
     let mut dimension = String::from("minecraft:overworld");
     let mut starts: Option<(i32, i32, i32, i32, PathBuf)> = None;
     while let Some(arg) = args.next() {
@@ -306,6 +670,9 @@ fn main() -> Result<(), Error> {
             "--warmup" => warmup = true,
             "--json" => json = true,
             "--no-map" => map = false,
+            "--small" => small = true,
+            "--check-hash" => check_hash = true,
+            "--repeats" => repeats = next().parse()?,
             "--dimension" => {
                 let d = next();
                 dimension = if d.contains(':') {
@@ -325,6 +692,32 @@ fn main() -> Result<(), Error> {
             }
             _ => return Err(format!("unknown argument {arg}").into()),
         }
+    }
+    if repeats == 0 {
+        return Err("--repeats must be at least 1".into());
+    }
+    if small {
+        // Fixed tiny deterministic run (callgrind): overrides seed/size/
+        // threads/center regardless of argument order.
+        seed = 3;
+        size = 3;
+        threads = 1;
+        center = (0, 0);
+        map = false;
+        warmup = false;
+    }
+    if threads == 0 {
+        return Err("--threads must be at least 1".into());
+    }
+    if size < 1 {
+        return Err("--size must be at least 1".into());
+    }
+    if check_hash && decorate && size < 3 {
+        return Err(format!(
+            "--check-hash with decoration requires --size at least 3 (got {size}); \
+             pass --no-decorate to hash proto chunks only"
+        )
+        .into());
     }
     let start = Instant::now();
     let registry = registry(&resources)?;
@@ -385,44 +778,79 @@ fn main() -> Result<(), Error> {
         dump_starts(&generator, seed, [x0, z0, x1, z1], &out)?;
         return Ok(());
     }
-    if warmup {
-        let mut worker = generator.worker();
-        for z in -4..=4 {
-            for x in -4..=4 {
-                std::hint::black_box(
-                    worker.generate_proto(ChunkPos::new(center.0 + 64 + x, center.1 + 64 + z))?,
-                );
+    let count = (size * size) as usize;
+    let runs = if check_hash { repeats.max(2) } else { repeats };
+    let mut first: Option<RegionRun> = None;
+    let mut stage_samples: Vec<[f64; 5]> = Vec::new();
+    let mut decorate_wall_samples: Vec<f64> = Vec::new();
+    let mut hashes_match = true;
+    for r in 0..runs {
+        // Fresh generator per repeat so its shared biome/structure caches
+        // start cold, as in a fresh process; repeats share only the loaded
+        // resources. This also makes --check-hash compare independent runs.
+        // Warmup therefore runs on this generator, not the pre-loop one.
+        let run_generator =
+            OverworldGenerator::for_dimension(data.clone(), seed, "minecraft:normal", &dimension)?;
+        if small {
+            // One-chunk warmup for a deterministic callgrind profile.
+            let mut worker = run_generator.worker();
+            std::hint::black_box(worker.generate_proto(ChunkPos::new(center.0, center.1))?);
+        } else if warmup {
+            let mut worker = run_generator.worker();
+            for z in -4..=4 {
+                for x in -4..=4 {
+                    std::hint::black_box(
+                        worker
+                            .generate_proto(ChunkPos::new(center.0 + 64 + x, center.1 + 64 + z))?,
+                    );
+                }
+            }
+        }
+        let run = generate_region(
+            &run_generator,
+            center,
+            size,
+            threads,
+            decorate,
+            if r == 0 {
+                snapshot_path.as_deref()
+            } else {
+                None
+            },
+        )?;
+        stage_samples.push(run.stage_ms_chunk);
+        if let Some(dec) = &run.decorate {
+            decorate_wall_samples.push(dec.elapsed.as_secs_f64());
+        }
+        let prev_hashes = first
+            .as_ref()
+            .map(|prev| (prev.hash_proto.clone(), prev.hash_decorated.clone()));
+        match prev_hashes {
+            None => first = Some(run),
+            Some((prev_proto, prev_decorated)) => {
+                if prev_proto != run.hash_proto || prev_decorated != run.hash_decorated {
+                    hashes_match = false;
+                    eprintln!(
+                        "hash mismatch on repeat {}: proto {} vs {}, decorated {:?} vs {:?}",
+                        r + 1,
+                        prev_proto,
+                        run.hash_proto,
+                        prev_decorated,
+                        run.hash_decorated
+                    );
+                }
             }
         }
     }
-    let (x0, z0) = (center.0 - size / 2, center.1 - size / 2);
-    let count = (size * size) as usize;
-    let next = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<ProtoChunk>>> = (0..count).map(|_| Mutex::new(None)).collect();
-    let timings = Mutex::new(Vec::new());
-    let cpu = cpu_seconds();
-    let start = Instant::now();
-    std::thread::scope(|scope| -> Result<(), Error> {
-        let handles = (0..threads)
-            .map(|_| {
-                scope.spawn(|| -> Result<(), Error> {
-                    let mut worker = generator.worker();
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= count {
-                            timings.lock().unwrap().push(worker.stage_timings());
-                            return Ok(());
-                        }
-                        let pos = ChunkPos::new(x0 + (i as i32 % size), z0 + (i as i32 / size));
-                        *slots[i].lock().unwrap() = Some(worker.generate_proto(pos)?);
-                    }
-                })
-            })
-            .collect::<Vec<_>>();
-        handles.into_iter().try_for_each(|h| h.join().unwrap())
-    })?;
-    let elapsed = start.elapsed();
-    let cpu_elapsed = cpu_seconds() - cpu;
+    let RegionRun {
+        chunks,
+        hash_proto,
+        hash_decorated,
+        proto_elapsed: elapsed,
+        proto_cpu_s: cpu_elapsed,
+        stage_ms_chunk: stage,
+        decorate: decorate_run,
+    } = first.unwrap();
     println!(
         "generated {count} proto chunks with {threads} threads in {elapsed:.2?}: {:.1} chunks/s ({:.1} ms/chunk/thread)",
         count as f64 / elapsed.as_secs_f64(),
@@ -432,128 +860,114 @@ fn main() -> Result<(), Error> {
         "  cpu time {:.1} ms/chunk",
         cpu_elapsed * 1000. / count as f64
     );
-    let timings = timings.into_inner().unwrap();
-    let per_chunk = |f: fn(&StageTimings) -> std::time::Duration| {
-        timings
-            .iter()
-            .map(f)
-            .sum::<std::time::Duration>()
-            .as_secs_f64()
-            * 1000.
-            / count as f64
-    };
     println!(
         "  per chunk: biomes {:.2} ms, noise {:.2} ms, surface {:.2} ms, carvers {:.2} ms",
-        per_chunk(|t| t.biomes),
-        per_chunk(|t| t.noise),
-        per_chunk(|t| t.surface),
-        per_chunk(|t| t.carvers)
+        stage[0], stage[1], stage[2], stage[3]
     );
+    println!("  hash_proto {hash_proto}");
+    if runs > 1 {
+        let medians: Vec<f64> = (0..5)
+            .map(|i| median_of(&stage_samples.iter().map(|s| s[i]).collect::<Vec<_>>()))
+            .collect();
+        let mads: Vec<f64> = (0..5)
+            .map(|i| {
+                mad_of(
+                    &stage_samples.iter().map(|s| s[i]).collect::<Vec<_>>(),
+                    medians[i],
+                )
+            })
+            .collect();
+        println!(
+            "  median over {runs} repeats: biomes {:.2} ms (MAD {:.2}), noise {:.2} ms (MAD {:.2}), surface {:.2} ms (MAD {:.2}), carvers {:.2} ms (MAD {:.2}), structures {:.2} ms (MAD {:.2}); mad_over_median target <= 0.05",
+            medians[0],
+            mads[0],
+            medians[1],
+            mads[1],
+            medians[2],
+            mads[2],
+            medians[3],
+            mads[3],
+            medians[4],
+            mads[4]
+        );
+    }
     if json {
         let mut bench = serde_json::json!({"phase": "proto", "chunks": count,
         "threads": threads, "wall_s": elapsed.as_secs_f64(), "cpu_s": cpu_elapsed,
-        "biomes_ms_chunk": per_chunk(|t| t.biomes), "noise_ms_chunk": per_chunk(|t| t.noise),
-        "structures_ms_chunk": per_chunk(|t| t.structures),
-        "surface_ms_chunk": per_chunk(|t| t.surface), "carvers_ms_chunk": per_chunk(|t| t.carvers)});
+        "biomes_ms_chunk": stage[0], "noise_ms_chunk": stage[1],
+        "structures_ms_chunk": stage[4],
+        "surface_ms_chunk": stage[2], "carvers_ms_chunk": stage[3],
+        "hash_proto": hash_proto.clone()});
+        if runs > 1 {
+            bench["repeats"] = serde_json::json!(runs);
+            bench["hashes_match"] = serde_json::json!(hashes_match);
+            for (i, name) in ["biomes", "noise", "surface", "carvers", "structures"]
+                .iter()
+                .enumerate()
+            {
+                let samples: Vec<f64> = stage_samples.iter().map(|s| s[i]).collect();
+                let med = median_of(&samples);
+                let mad = mad_of(&samples, med);
+                bench[format!("median_{name}_ms_chunk")] = serde_json::json!(med);
+                bench[format!("mad_{name}_ms_chunk")] = serde_json::json!(mad);
+                bench[format!("mad_over_median_{name}")] =
+                    serde_json::json!(if med > 0. { mad / med } else { 0. });
+            }
+        }
         if !pack_names.is_empty() {
             bench["packs"] = serde_json::json!(pack_names);
         }
         println!("BENCH {bench}");
     }
-    let mut chunks: Vec<Option<ProtoChunk>> = slots
-        .into_iter()
-        .map(|slot| slot.into_inner().unwrap())
-        .collect();
-    if let Some(path) = &snapshot_path {
-        snapshot(&chunks, path, "terrain")?;
-    }
-    if decorate && size >= 3 {
-        let totals = Mutex::new(DecorateStats::default());
-        let start = Instant::now();
-        let mut decorated = 0;
-        // Disjoint 3×3 regions per phase can be decorated concurrently.
-        for phase in 0..9 {
-            let mut regions = Vec::new();
-            for z in 1..size - 1 {
-                for x in 1..size - 1 {
-                    if (x % 3) * 3 + z % 3 != phase {
-                        continue;
-                    }
-                    let mut region = Vec::with_capacity(9);
-                    for dz in -1..=1 {
-                        for dx in -1..=1 {
-                            region
-                                .push(chunks[((z + dz) * size + x + dx) as usize].take().unwrap());
-                        }
-                    }
-                    regions.push(((x, z), region));
-                }
-            }
-            decorated += regions.len();
-            let queue = Mutex::new(regions);
-            let done = Mutex::new(Vec::new());
-            std::thread::scope(|scope| -> Result<(), Error> {
-                let handles = (0..threads)
-                    .map(|_| {
-                        scope.spawn(|| -> Result<(), Error> {
-                            let mut worker: GeneratorWorker = generator.worker();
-                            loop {
-                                let Some((at, region)) = queue.lock().unwrap().pop() else {
-                                    return Ok(());
-                                };
-                                let mut region: [ProtoChunk; 9] =
-                                    region.try_into().map_err(|_| "region size")?;
-                                let stats = worker.decorate(&mut region)?;
-                                let mut totals = totals.lock().unwrap();
-                                totals.placed += stats.placed;
-                                totals.unsupported += stats.unsupported;
-                                totals.failed += stats.failed;
-                                totals.skipped.extend(stats.skipped);
-                                drop(totals);
-                                done.lock().unwrap().push((at, region));
-                            }
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                handles.into_iter().try_for_each(|h| h.join().unwrap())
-            })?;
-            for ((x, z), region) in done.into_inner().unwrap() {
-                for (i, chunk) in region.into_iter().enumerate() {
-                    let (dx, dz) = (i as i32 % 3 - 1, i as i32 / 3 - 1);
-                    chunks[((z + dz) * size + x + dx) as usize] = Some(chunk);
-                }
-            }
-        }
-        let elapsed = start.elapsed();
+    if let Some(dec) = &decorate_run {
+        let elapsed = dec.elapsed;
         if json {
-            println!(
-                "BENCH {}",
-                serde_json::json!({"phase": "decorate", "chunks": decorated,
-                "wall_s": elapsed.as_secs_f64()})
-            );
+            let mut bench = serde_json::json!({"phase": "decorate", "chunks": dec.decorated,
+            "wall_s": elapsed.as_secs_f64(), "hash_proto": hash_proto.clone(),
+            "hash_decorated": hash_decorated.clone()});
+            if runs > 1 {
+                let med = median_of(&decorate_wall_samples);
+                let mad = mad_of(&decorate_wall_samples, med);
+                bench["repeats"] = serde_json::json!(runs);
+                bench["hashes_match"] = serde_json::json!(hashes_match);
+                bench["median_wall_s"] = serde_json::json!(med);
+                bench["mad_wall_s"] = serde_json::json!(mad);
+                bench["mad_over_median_wall"] =
+                    serde_json::json!(if med > 0. { mad / med } else { 0. });
+            }
+            println!("BENCH {bench}");
         }
-        let totals = totals.into_inner().unwrap();
         println!(
-            "decorated {decorated} chunks in {elapsed:.2?}: {:.1} chunks/s; feature roots placed {}, unsupported {}, failed {}",
-            decorated as f64 / elapsed.as_secs_f64(),
-            totals.placed,
-            totals.unsupported,
-            totals.failed
+            "  hash_decorated {}",
+            hash_decorated.as_deref().unwrap_or("-")
+        );
+        println!(
+            "decorated {} chunks in {elapsed:.2?}: {:.1} chunks/s; feature roots placed {}, unsupported {}, failed {}",
+            dec.decorated,
+            dec.decorated as f64 / elapsed.as_secs_f64(),
+            dec.stats.placed,
+            dec.stats.unsupported,
+            dec.stats.failed
         );
         if std::env::var_os("HORIZON_FEATURE_ERRORS").is_some() {
             for (name, error) in generator.unsupported_features() {
                 println!("unsupported {name}: {error}");
             }
         }
-        if !totals.skipped.is_empty() {
+        if !dec.stats.skipped.is_empty() {
             println!(
                 "skipped roots: {}",
-                totals.skipped.into_iter().collect::<Vec<_>>().join(" ")
+                dec.stats
+                    .skipped
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ")
             );
         }
     }
-    if let Some(path) = &snapshot_path {
-        snapshot(&chunks, path, "decorated")?;
+    if check_hash && !hashes_match {
+        return Err("chunk hash mismatch between repeats".into());
     }
     let mut structures = BTreeMap::<(String, i32, i32), [[i32; 3]; 2]>::new();
     for chunk in chunks.iter().flatten() {
