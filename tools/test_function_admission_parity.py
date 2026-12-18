@@ -3,12 +3,20 @@
 import hashlib,json,sys,tempfile
 from pathlib import Path
 import test_command_exec_parity as driver
-CASES=['good','other','bad','forbidden','missing']
+CASES=['good','other','bad','forbidden','missing','atlimit','overlimit','astralover','continuedover']
 FUNCTIONS={
  'h144:good':'scoreboard players set good h144 11\n',
  'h144:other':'scoreboard players add other h144 3\n',
  'h144:bad':'scoreboard players set bad h144 1\nh144_unrecognized_command\nscoreboard players set bad h144 2\n',
  'h144:forbidden':'scoreboard players set forbidden h144 1\ntick freeze\nscoreboard players set forbidden h144 2\n',
+ # CommandFunction.checkCommandLineLength (2,000,000 UTF-16 units, checked on
+ # the trimmed continuation-joined line before the comment skip): a comment
+ # at the limit loads and runs; one unit over (plain, astral-counted, or
+ # joined by a continuation) drops the whole file in vanilla and Horizon.
+ 'h144:atlimit':'#'+'a'*1_999_999+'\nscoreboard players set atlimit h144 11\n',
+ 'h144:overlimit':'#'+'a'*2_000_000+'\nscoreboard players set overlimit h144 11\n',
+ 'h144:astralover':'#'+'\U0001f600'*1_000_000+'\nscoreboard players set astralover h144 11\n',
+ 'h144:continuedover':'#'+'a'*1_500_000+' \\\n'+'a'*600_000+'\nscoreboard players set continuedover h144 11\n',
 }
 def program():
  ops=[]
@@ -37,8 +45,8 @@ def program():
    for key in ['result','success']:cmd(f'/scoreboard players set {key} h144 -99',label+'-reset-'+key,-99)
    cmd(f'/execute store result score result h144 store success score success h144 run function h144:{case}',label+'-call',admission=False)
    for key in ['result','success']:cmd(f'/scoreboard players get {key} h144',label+'-'+key,admission=False)
-   expected=11 if case=='good' else 7 if case=='other' else -99
-   cmd(f'/scoreboard players get {target} h144',label+'-after',expected,admission=case in ['good','other'])
+   expected=11 if case in ('good','atlimit') else 7 if case=='other' else -99
+   cmd(f'/scoreboard players get {target} h144',label+'-after',expected,admission=case in ['good','other','atlimit'])
   cmd('/execute if entity @s[type=player,nbt={Health:20f,playerGameType:1,Pos:[4.5d,200d,4.5d]}]',phase+'-owner-still-valid',1)
  cmd('/execute store result score end h144 run time query gametime','clock-end',diagnostic=True)
  cmd('/scoreboard players operation end h144 -= start h144','clock-delta-operation',0);cmd('/scoreboard players get end h144','clock-delta',0)

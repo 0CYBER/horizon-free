@@ -3225,6 +3225,10 @@ impl Game<'_> {
         let deadline = Instant::now() + Duration::from_secs(600);
         if self.is_dedicated_server() {
             if self.level.spawn.is_none() {
+                // `setInitialSpawn`'s `PREPARE_GLOBAL_SPAWN` start, as
+                // `LoggingLevelLoadListener` logs it (a dedicated server has
+                // no load view to hear the stage).
+                log("INFO", "Selecting global world spawn...");
                 let [x, y, z] = loop {
                     if self.stopped_by_a_crash() {
                         return Err("a worker panicked while the world was loading".into());
@@ -3243,16 +3247,21 @@ impl Game<'_> {
                 self.level.world_spawn.get_or_insert([x, y, z]);
                 // setInitialSpawn's bonus chest, by the spawn just found, from the
                 // world's saved `bonus_chest`. Its chunk loads first (getChunk(FULL)),
-                // and so do the four beside it: a side torch's support can lie there,
-                // and vanilla's level loads that chunk when the torch reads it.
+                // and so does the 3x3 around it: a side torch's support can lie in a
+                // neighbouring chunk, and a data-pack replacement for the
+                // `bonus_chest` feature — placed through the live sim, which drops
+                // writes to unloaded chunks — can reach a diagonal one, where
+                // vanilla's level loads the chunk on read/write.
                 let bonus_chest = self
                     .level
                     .world_gen(&self.world_root)
                     .is_some_and(|g| g.bonus_chest);
                 if !self.spawn_hook_cancelled && bonus_chest {
-                    for [dx, dz] in [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]] {
-                        let key = ((x >> 4) + dx, (z >> 4) + dz);
-                        self.streaming.load_full_chunk(&mut self.world, key);
+                    for dx in -1..=1 {
+                        for dz in -1..=1 {
+                            let key = ((x >> 4) + dx, (z >> 4) + dz);
+                            self.streaming.load_full_chunk(&mut self.world, key);
+                        }
                     }
                     self.place_bonus_chest([x, y, z])?;
                 }

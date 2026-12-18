@@ -323,6 +323,11 @@ pub struct ServerLoadView {
 impl ServerLoadView {
     /// `LevelLoadListener.start`.
     pub fn start(&self, stage: Stage, total_chunks: usize) {
+        // `LoggingLevelLoadListener.start` announces the global-spawn stage
+        // in the log; the tracker ignores the stage, so progress is unmoved.
+        if stage == Stage::PrepareGlobalSpawn {
+            log::info!("Selecting global world spawn...");
+        }
         Self::lock(&self.tracker).start(stage, total_chunks);
         // `serverStage = stage`, whatever the stage.
         self.has_progress
@@ -1096,6 +1101,24 @@ mod tracker_tests {
         view.update(Stage::LoadPlayerChunks, 49, 49);
         view.finish(Stage::LoadPlayerChunks);
         assert_eq!(view.server_progress(), 1.0);
+    }
+
+    /// `LoggingLevelLoadListener.start` logs "Selecting global world spawn..."
+    /// for the stage the progress tracker ignores: the line is emitted and
+    /// progress does not move.
+    #[test]
+    fn starting_the_global_spawn_stage_logs_without_moving_progress() {
+        let view = ServerLoadView::default();
+        let ((), logs) = crate::test_log::capture(|| {
+            view.start(Stage::PrepareGlobalSpawn, 0);
+        });
+        assert!(
+            logs.iter()
+                .any(|line| line == "Selecting global world spawn..."),
+            "{logs:?}"
+        );
+        assert!(view.has_progress());
+        assert_eq!(view.server_progress(), 0.0);
     }
 
     #[test]

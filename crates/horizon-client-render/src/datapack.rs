@@ -696,6 +696,9 @@ fn macro_parameters(line: &str) -> Result<Vec<String>, String> {
     }
     Ok(out)
 }
+/// `CommandFunction.checkCommandLineLength`: the longest line (in UTF-16
+/// units, as Java's `String.length` counts) a function may carry.
+const MAX_FUNCTION_LINE_LENGTH: usize = 2_000_000;
 /// `CommandFunction.fromLines`: comments, blank lines, `\` continuation and
 /// `$` macro lines. Command syntax is checked by the caller.
 pub fn parse_function(id: &str, text: &str) -> Result<Function, String> {
@@ -720,7 +723,21 @@ pub fn parse_function(id: &str, text: &str) -> Result<Function, String> {
             }
         }
         i += 1;
-        if line.is_empty() || line.starts_with('#') {
+        if line.is_empty() {
+            continue;
+        }
+        // `checkCommandLineLength`, on the trimmed, continuation-joined
+        // line before the comment skip: an over-long line fails the whole
+        // function (the caller keeps none of it), not just that line. The
+        // byte length bounds the UTF-16 count, so short lines never count.
+        if line.len() > MAX_FUNCTION_LINE_LENGTH
+            && line.encode_utf16().count() > MAX_FUNCTION_LINE_LENGTH
+        {
+            return Err(format!(
+                "Command line too long on line {number} (>{MAX_FUNCTION_LINE_LENGTH} characters)"
+            ));
+        }
+        if line.starts_with('#') {
             continue;
         }
         if let Some(rest) = line.strip_prefix('/') {
@@ -2542,6 +2559,24 @@ mod tests {
         );
         assert!(parse_function("a:b", "say \\").is_err());
         assert!(parse_function("a:b", "$say $(bad name)").is_err());
+    }
+
+    /// `CommandFunction.checkCommandLineLength`: a line over 2,000,000
+    /// (UTF-16 units) refuses the whole function, however good the lines
+    /// around it are; at the limit it still loads.
+    #[test]
+    fn a_line_over_the_limit_fails_the_whole_function() {
+        let at_limit = "a".repeat(2_000_000);
+        assert!(parse_function("a:b", &at_limit).is_ok());
+        let over = "a".repeat(2_000_001);
+        assert!(parse_function("a:b", &format!("say ok\n{over}")).is_err());
+        // A continuation joins into one line before the check.
+        let joined = format!("{} \\\n{}", "a".repeat(1_500_000), "a".repeat(600_000));
+        assert!(parse_function("a:b", &joined).is_err());
+        // An astral character counts as the two UTF-16 units Java counts.
+        assert!(parse_function("a:b", &"😀".repeat(1_000_001)).is_err());
+        // The check precedes the comment skip.
+        assert!(parse_function("a:b", &format!("#{}", "a".repeat(2_000_000))).is_err());
     }
 
     #[test]

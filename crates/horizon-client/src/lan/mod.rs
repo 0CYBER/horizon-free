@@ -549,6 +549,10 @@ pub struct Shared {
     status_hook: AtomicBool,
     /// The status requests waiting for the mods, oldest first.
     status_asks: Mutex<std::collections::VecDeque<StatusAsk>>,
+    /// `MinecraftServer`'s cached status (`STATUS_EXPIRE_TIME_NANOS`): the
+    /// last built parts and when. A ping inside the window is answered from
+    /// them, however the players, motd or limits have since changed.
+    status_cache: Mutex<Option<(Instant, StatusParts)>>,
     /// The mods' say over a login connection's handshake (`player_handshake`).
     pub handshake: handshake_gate::Gate,
     /// Terrain view definitions and per-player assignments (anti-xray), shared across the server
@@ -590,6 +594,9 @@ pub struct StatusAsk {
 const MAX_STATUS_ASKS: usize = 64;
 /// How long a status request waits for the mods before the plain answer goes out.
 const STATUS_HOOK_WAIT: Duration = Duration::from_millis(500);
+/// `MinecraftServer.STATUS_EXPIRE_TIME_NANOS`: how long a built status is
+/// reused before the next ping rebuilds it.
+const STATUS_EXPIRE: Duration = Duration::from_secs(5);
 /// The longest status answer a client reads (a `String` of 32767 UTF-16 units).
 const STATUS_ANSWER_LIMIT: usize = 32767;
 /// The most names a status answer's sample keeps from a mod.
@@ -784,8 +791,29 @@ impl Shared {
     pub fn status_json_for(&self, protocol: i32) -> String {
         self.render_status(&self.status_parts(), protocol)
     }
-    /// What `MinecraftServer.buildServerStatus` puts in the answer, before the mods change it.
+    /// What `MinecraftServer.buildServerStatus` puts in the answer, before the mods change it:
+    /// rebuilt at most once per [`STATUS_EXPIRE`], as vanilla caches the whole
+    /// status (description, players and sample included), so a ping inside
+    /// the window sees the status as of the build, not of the moment.
     pub fn status_parts(&self) -> StatusParts {
+        // Hold the cache lock across the check, the build and the publish,
+        // reading the clock only once it is held: two concurrent pings that
+        // both miss must not build twice in one window, nor let the slower
+        // build publish over the newer entry. `build_status_parts` never
+        // takes this lock, so holding it across the build cannot deadlock.
+        let mut cache = self.status_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let now = self.clock.now();
+        if let Some((built, parts)) = cache.as_ref()
+            && now.duration_since(*built) < STATUS_EXPIRE
+        {
+            return parts.clone();
+        }
+        let parts = self.build_status_parts();
+        *cache = Some((now, parts.clone()));
+        parts
+    }
+    /// One fresh status build: [`Self::status_parts`] without the cache.
+    fn build_status_parts(&self) -> StatusParts {
         use crate::server::json::Json;
         let online: Vec<(u128, String, bool)> = self.online.lock().unwrap().clone();
         let mut sample = Vec::new();
@@ -1331,6 +1359,7 @@ impl Lan {
             shutting_down: AtomicBool::new(false),
             status_hook: AtomicBool::new(false),
             status_asks: Mutex::new(std::collections::VecDeque::new()),
+            status_cache: Mutex::new(None),
             handshake: handshake_gate::Gate::default(),
             terrain: terrain_view::SharedViews::default(),
             random: Mutex::new(horizon_java_properties::now_millis() as u64 | 1),
@@ -2429,6 +2458,10 @@ mod tests {
         assert!(lan.shared.try_admit(MEMORY_ADDRESS, 1, "Player").is_none());
         assert!(lan.shared.status_json().contains("\"sample\""));
         lan.shared.set_hide_online_players(true);
+        // Inside the cache window the built status still lists the player;
+        // past it the next ping rebuilds without the sample.
+        assert!(lan.shared.status_json().contains("\"sample\""));
+        lan.shared.clock.advance(STATUS_EXPIRE);
         let hidden = lan.shared.status_json();
         assert!(!hidden.contains("\"sample\""));
         assert!(!hidden.contains("Player"));
@@ -2486,6 +2519,26 @@ mod tests {
             r#"{"description":"Status","players":{"max":8,"online":0},"version":{"name":"26.3","protocol":775}}"#
         );
         assert!(lan.shared.take_status_asks().is_empty());
+    }
+
+    /// `MinecraftServer` caches the built status for
+    /// `STATUS_EXPIRE_TIME_NANOS`: inside the window a ping repeats the
+    /// answer as built (sample, motd and counts), and the first ping past
+    /// it rebuilds from the world as it now is.
+    #[test]
+    fn a_built_status_is_reused_inside_the_expiry_window() {
+        let lan = status_lan();
+        assert!(lan.shared.try_admit(MEMORY_ADDRESS, 1, "Player").is_none());
+        let built = lan.shared.status_json();
+        assert!(built.contains("Player"), "{built}");
+        assert!(built.contains(r#""online":1"#), "{built}");
+        assert!(lan.shared.try_admit(MEMORY_ADDRESS, 2, "Second").is_none());
+        lan.shared.set_motd("Changed".into());
+        assert_eq!(lan.shared.status_json(), built);
+        lan.shared.clock.advance(STATUS_EXPIRE);
+        let rebuilt = lan.shared.status_json();
+        assert!(rebuilt.contains("Changed"), "{rebuilt}");
+        assert!(rebuilt.contains(r#""online":2"#), "{rebuilt}");
     }
 
     /// The game answers a waiting request: what it writes into the parts is what goes out,
@@ -2606,6 +2659,8 @@ mod tests {
         assert!(!status.contains("12345678-9abc-def0"), "{status}");
         assert!(status.contains(r#""online":1"#), "{status}");
         lan.shared.set_listed(uuid, true);
+        // The listing change reaches the answer only once the cache expires.
+        lan.shared.clock.advance(STATUS_EXPIRE);
         let status = lan.shared.status_json();
         assert!(
             status.contains(

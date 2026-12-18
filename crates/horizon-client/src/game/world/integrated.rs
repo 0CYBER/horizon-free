@@ -1181,6 +1181,12 @@ impl Game<'_> {
             .lan
             .connect_local()?;
         let _ = ready.send(Ok((pipe, self.level.name.clone())));
+        // `MinecraftServer.setInitialSpawn` on an uninitialized level (its
+        // spawn not yet saved): `PREPARE_GLOBAL_SPAWN` opens the search
+        // `settle_spawn` runs, and its start is logged as vanilla's is.
+        if self.level.spawn.is_none() {
+            view.start(Stage::PrepareGlobalSpawn, 0);
+        }
         startup::time("server.settle_spawn", || self.settle_spawn())
     }
 

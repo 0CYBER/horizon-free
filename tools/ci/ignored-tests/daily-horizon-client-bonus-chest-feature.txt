@@ -1,0 +1,2 @@
+# A data pack's replaced bonus_chest feature is the one placed at the initial spawn.
+horizon-client game::initial_spawn::preset_spawn_tests::a_replaced_bonus_chest_feature_is_the_one_placed lib daily resources

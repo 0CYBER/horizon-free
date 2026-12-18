@@ -259,13 +259,6 @@ impl Game<'_> {
     pub(in crate::game) fn place_bonus_chest(&mut self, origin: [i32; 3]) -> Result<()> {
         use horizon_client::containers::BlockEntity;
         let (cx, cz) = (origin[0] >> 4, origin[2] >> 4);
-        let registry = &self.pack.assets.registry;
-        let (Some(chest), Some(torch)) = (
-            registry.default_state("minecraft:chest"),
-            registry.default_state("minecraft:torch"),
-        ) else {
-            return Ok(());
-        };
         let loaded = if self.is_dedicated_server() {
             self.world.chunks.contains_key(&(cx, cz))
         } else {
@@ -274,6 +267,30 @@ impl Game<'_> {
         if !loaded {
             return Ok(());
         }
+        // `MinecraftServer.setInitialSpawn`: the bonus-chest feature out of
+        // the `CONFIGURED_FEATURE` registry, placed at the spawn — the
+        // vanilla `bonus_chest` unless a data pack replaced it, in which
+        // case the replacement is what places.
+        let at = BlockPos::new(origin[0], origin[1], origin[2]);
+        if let Some((_, entities)) = self.with_level(|b, level, ticks| {
+            b.place_feature(level, ticks, "minecraft:bonus_chest", at)
+        }) {
+            // `level.addFreshEntity` in the feature, as `/place feature` hears.
+            for entity in entities {
+                self.spawn_entity_from_nbt(Tag::Compound(entity));
+            }
+            self.process_level_events()?;
+            return Ok(());
+        }
+        // No feature to place (no worldgen bundle here, or the entry does
+        // not decode): the vanilla feature's own placement below.
+        let registry = &self.pack.assets.registry;
+        let (Some(chest), Some(torch)) = (
+            registry.default_state("minecraft:chest"),
+            registry.default_state("minecraft:torch"),
+        ) else {
+            return Ok(());
+        };
         // `level.getRandom()`. Util.toShuffledList of the chunk's x and z.
         let random = &mut self.world.random;
         let mut shuffled = |min: i32| -> [i32; 16] {
@@ -607,6 +624,67 @@ mod preset_spawn_tests {
                 assert_eq!(game.find_world_spawn().unwrap(), Some([217, 90, -47]));
                 assert_eq!(game.level.world_spawn_angle, [19.0, -12.0]);
             });
+        });
+    }
+
+    /// `setInitialSpawn` looks the bonus-chest feature up in the
+    /// `CONFIGURED_FEATURE` registry: a data pack that replaced
+    /// `minecraft:bonus_chest` sees its own feature placed at the spawn,
+    /// and no chest is filled.
+    #[test]
+    #[ignore = "daily"]
+    fn a_replaced_bonus_chest_feature_is_the_one_placed() {
+        use horizon_world::worldgen::{
+            generator::GeneratorData, live::LiveFeatures, overrides::WorldgenOverrides,
+        };
+        use std::sync::Arc;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let mut overrides = WorldgenOverrides::default();
+            overrides.set(
+                "features",
+                "minecraft:bonus_chest",
+                r#"{"type":"minecraft:simple_block","to_place":{"type":"minecraft:simple","state":{"id":"minecraft:stone"}}}"#.into(),
+            );
+            let data = GeneratorData::load_with(
+                &game.options.resources.join("worldgen"),
+                game.pack.assets.registry,
+                &overrides,
+            )
+            .unwrap();
+            game.res
+                .behaviours()
+                .set_live_features(Arc::new(LiveFeatures::new(&data).unwrap().unwrap()));
+            // As in a dedicated server's settle: the spawn chunk resident.
+            game.options.execution_role =
+                crate::game::execution_role::ExecutionRole::DedicatedServer;
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    game.world.chunks.insert(
+                        (cx, cz),
+                        Arc::new(horizon_client::chunk::Chunk::empty(cx, cz)),
+                    );
+                    game.block_ticks
+                        .add_empty_chunk(ChunkPos::new(cx, cz))
+                        .unwrap();
+                }
+            }
+            game.place_bonus_chest([8, 100, 8]).unwrap();
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            assert_eq!(
+                game.world.block(8, 100, 8),
+                stone,
+                "the replaced feature placed its block at the spawn"
+            );
+            assert!(
+                game.world.block_entities.is_empty(),
+                "no bonus chest was filled: {:?}",
+                game.world.block_entities.keys().collect::<Vec<_>>()
+            );
         });
     }
 

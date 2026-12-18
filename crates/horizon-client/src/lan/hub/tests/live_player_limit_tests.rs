@@ -37,9 +37,18 @@ fn the_login_packet_and_the_status_answer_state_the_live_limit() {
     assert_eq!(status_limit(&hub), 2);
     hub.lan.shared.set_max_players(7);
     assert_eq!(login_limit(&mut hub, &rx), 7);
+    // The status answer is cached for STATUS_EXPIRE_TIME_NANOS, as vanilla's.
+    hub.lan
+        .shared
+        .clock
+        .advance(std::time::Duration::from_secs(5));
     assert_eq!(status_limit(&hub), 7);
     hub.lan.shared.set_max_players(0);
     assert_eq!(login_limit(&mut hub, &rx), 0);
+    hub.lan
+        .shared
+        .clock
+        .advance(std::time::Duration::from_secs(5));
     assert_eq!(status_limit(&hub), 0);
     hub.lan.shared.set_max_players(usize::MAX);
     assert_eq!(login_limit(&mut hub, &rx), i32::MAX);
