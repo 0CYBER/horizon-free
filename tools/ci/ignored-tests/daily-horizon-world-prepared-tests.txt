@@ -211,6 +211,7 @@ horizon-world level::tick::fire_tick_tests::each_burn_roll_asks_its_target_and_n
 horizon-world level::tick::fire_tick_tests::odds_boundaries_and_maximum_spread_speed_do_not_overflow lib daily resources
 horizon-world level::tick::fire_tick_tests::survival_shape_and_spread_ask_the_neighbours_position_and_inward_face lib daily resources
 horizon-world worldgen::generator::tests::a_chunk_holds_its_starts_whose_pieces_lie_elsewhere lib daily resources
+horizon-world worldgen::generator::tests::a_coordinate_map_moves_where_terrain_and_biomes_are_read lib daily resources
 horizon-world worldgen::generator::tests::a_chunk_shaper_keeps_structures_out_of_its_shape lib daily resources
 horizon-world worldgen::generator::tests::a_level_stem_naming_an_unknown_generator_is_an_error lib daily resources
 horizon-world worldgen::generator::tests::a_pack_level_stem_names_taller_noise_which_clamps_to_the_build_height lib daily resources

@@ -15,6 +15,8 @@ pub use beardifier::{
 };
 mod cache;
 mod cells;
+pub mod coordinate_map;
+pub use coordinate_map::CoordinateMap;
 mod world_fields;
 pub use world_fields::{
     BlendDensitySampler, ContextBoundSampler, DensityBlender, EmptyBlender, WorldField, WorldFields,
@@ -109,6 +111,8 @@ pub struct SamplerContext {
     /// Known lattice samples interpolated samplers may read instead of
     /// sampling their (pointwise) input again.
     lattice: Vec<LatticeSamples>,
+    /// Inside a mapped leaf (`coordinate_map`): positions are already the mapped ones.
+    mapped: bool,
     /// The column `find_top_surface` is probing, so a mod density sampler can fill
     /// the whole column once instead of being sampled height by height.
     probe_batch: Option<ProbeBatch>,
