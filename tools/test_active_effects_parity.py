@@ -50,7 +50,7 @@ def main():
     if args.prepare:lab.prepare()
     lock,jars,libraries=base.verify_artifacts()
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaActiveEffectsOracle.java'
-    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/active_effects_fixture.rs']
+    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/active_effects_fixture.rs',lab.ROOT/'crates/horizon-client/examples/probe/stand_effects_fixture.rs',lab.ROOT/'crates/horizon-client/src/entities.rs',lab.ROOT/'crates/horizon-client/src/entity_nbt.rs',lab.ROOT/'crates/horizon-client-render/src/effects.rs']
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)
     def run(command,name):
@@ -64,6 +64,9 @@ def main():
     run(['cargo','build','--profile','fast','-p','horizon-world','--example','world_probe'],'compile-rust')
     metadata=json.loads(subprocess.check_output(['cargo','metadata','--no-deps','--format-version','1'],cwd=lab.ROOT,text=True))
     binary=Path(metadata['target_directory'])/'fast/examples'/('world_probe.exe' if os.name=='nt' else 'world_probe')
+    run(['cargo','build','--profile','fast','-p','horizon-client-lib','--example','client_probe'],'compile-rust-client')
+    client_binary=Path(metadata['target_directory'])/'fast/examples'/('client_probe.exe' if os.name=='nt' else 'client_probe')
+    run([client_binary,'stand_effects_fixture',build/'rust-stand.txt'],'rust-stand')
     references=[]
     for side,jar in jars.items():
         java(side,side,build)
@@ -74,8 +77,13 @@ def main():
         tested_fixtures.update(enriched_hash);fixture_paths.append(enriched)
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'rust_output_sha256':lab.digest(rust_output,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} active effect output lines match Rust',flush=True)
+        java(side,'stand',build)
+        stand_reference=build/f'vanilla-stand-{side}.txt';(build/'stand.txt').replace(stand_reference)
+        stand_matched=base.compare(stand_reference,build/'rust-stand.txt')
+        references.append({'side':side+'-stand','jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(stand_reference,'sha256'),'rust_output_sha256':lab.digest(build/'rust-stand.txt','sha256'),'matched_output_lines':stand_matched})
+        print(f'{side} stand: {stand_matched:,} armor stand effect lines match the client probe',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
-    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'references':references,'scope':'Inherited LivingEntity addEffect, forceAddEffect, removeEffect/NoUpdate, removeAllEffects, queries and blend lookup with actual status instances and JDK maps. Native holder hash and identity-hash values are captured for Rust per run. Compares callback ordering, fresh versus existing instances, hidden updates, blend transfer, source identity, incoming effect lifecycle hooks, map-copy removal order and mutation/failure prefixes. Eligibility, attribute/packet side effects and registered effect behavior remain controlled; complete entity lifecycle and gameplay remain pending.'}
+    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'references':references,'scope':'Inherited LivingEntity addEffect, forceAddEffect, removeEffect/NoUpdate, removeAllEffects, queries and blend lookup with actual status instances and JDK maps. Native holder hash and identity-hash values are captured for Rust per run. Compares callback ordering, fresh versus existing instances, hidden updates, blend transfer, source identity, incoming effect lifecycle hooks, map-copy removal order and mutation/failure prefixes. Eligibility, attribute/packet side effects and registered effect behavior remain controlled; complete entity lifecycle and gameplay remain pending. The stand phase runs a real ArmorStand through addEffect, tickEffects countdown/promotion, removeEffect/removeAllEffects and saveWithoutId/load, compared with the client probe (ArmorStand add/tick/retain and entity_nbt active_effects save/load) as sorted live and saved effect tuples.'}
     lab.write_json(report_path,report);print(f'Scoped Java HashMap parity passed: {report_path}')
 
 

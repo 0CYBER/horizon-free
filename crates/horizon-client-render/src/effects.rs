@@ -141,12 +141,17 @@ impl EffectInstance {
         self.client_blend = (self.client_blend.1, !self.ends_within(0));
     }
     /// Counts down this instance and its hidden chain without promoting it.
+    /// `MobEffectInstance.mapDuration` leaves -1 (infinite) and 0 unchanged,
+    /// so a hidden instance that spent its ticks behind a stronger one stays
+    /// at 0 and drops on promotion instead of turning infinite. Saturating:
+    /// a loaded `i32::MIN` duration would wrap to `MAX` (or panic in checked
+    /// builds) on a plain decrement; it stays put for the caller to drop.
     pub fn tick_down(&mut self) {
         if let Some(h) = self.hidden.as_mut() {
             h.tick_down();
         }
-        if !self.infinite() {
-            self.duration -= 1;
+        if !self.infinite() && self.duration != 0 {
+            self.duration = self.duration.saturating_sub(1);
         }
     }
     fn downgrade(&mut self) {
@@ -901,6 +906,30 @@ mod tests {
         }
         let poison = loaded.get("poison").expect("level I resumed");
         assert_eq!((poison.amplifier, poison.duration), (0, 480));
+    }
+    /// `MobEffectInstance.mapDuration` leaves -1 and 0 unchanged: a weaker
+    /// hidden instance that spends its 20 ticks behind a 100-tick stronger
+    /// one sits at 0 (not -1) and drops when promoted, instead of resuming
+    /// as an infinite effect.
+    #[test]
+    fn a_spent_hidden_instance_does_not_turn_infinite_on_promotion() {
+        let mut fx = PlayerEffects::default();
+        let mut strong = EffectInstance::new("speed", 100, 1);
+        strong.hidden = Some(Box::new(EffectInstance::new("speed", 20, 0)));
+        fx.list.push(strong);
+        for _ in 0..21 {
+            fx.tick();
+        }
+        let speed = fx.get("speed").unwrap();
+        assert_eq!((speed.amplifier, speed.duration), (1, 79));
+        assert_eq!(
+            speed.hidden.as_ref().map(|h| (h.amplifier, h.duration)),
+            Some((0, 0))
+        );
+        for _ in 21..100 {
+            fx.tick();
+        }
+        assert!(fx.get("speed").is_none(), "the spent hidden instance drops");
     }
     /// The only test here that registers mod effects (once per process).
     #[test]

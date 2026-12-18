@@ -2965,6 +2965,80 @@ fn a_loaded_stand_gains_the_speed_instance_its_first_tick_makes() {
     assert_eq!(ids(&stand, &saved), [health, speed]);
 }
 #[test]
+fn a_stand_saves_and_loads_its_active_effects() {
+    // LivingEntity.addAdditionalSaveData writes `active_effects` for a stand
+    // too (ArmorStand extends LivingEntity), hidden instance included, and
+    // readAdditionalSaveData reads it back: the modeled effects win over a
+    // stale loaded compound.
+    let input = horizon_core::nbt::parse_snbt(r#"{id:"minecraft:armor_stand",Pos:[2.5d,200d,4.5d],NoGravity:1b,active_effects:[{id:"minecraft:speed",amplifier:1b,duration:40,show_icon:1b,hidden_effect:{duration:200,ambient:1b,show_particles:0b,show_icon:0b}}]}"#).unwrap().0;
+    let mut stand = armor_stand_from_nbt(&input, 7).unwrap();
+    assert_eq!(
+        stand
+            .effects
+            .iter()
+            .map(|e| (e.id, e.duration, e.amplifier, e.show_icon))
+            .collect::<Vec<_>>(),
+        [("minecraft:speed", 40, 1, true)]
+    );
+    let hidden = &stand.effect_chains[0];
+    assert_eq!(
+        (
+            hidden.id,
+            hidden.duration,
+            hidden.amplifier,
+            hidden.ambient,
+            hidden.visible,
+            hidden.show_icon
+        ),
+        ("minecraft:speed", 200, 0, true, false, false)
+    );
+    let saved = armor_stand_to_nbt(&stand, [0; 4], None);
+    let first = match saved.get("active_effects") {
+        Some(Tag::List(v)) => v[0].clone(),
+        other => panic!("active_effects: {other:?}"),
+    };
+    assert_eq!(text(first.get("id")).as_deref(), Some("minecraft:speed"));
+    assert_eq!(first.get("amplifier"), Some(&Tag::Byte(1)));
+    assert_eq!(first.get("duration"), Some(&Tag::Int(40)));
+    assert_eq!(first.get("show_icon"), Some(&Tag::Byte(1)));
+    assert_eq!(first.get("ambient"), None);
+    assert_eq!(
+        first.get("hidden_effect").and_then(|t| t.get("duration")),
+        Some(&Tag::Int(200))
+    );
+    // The save reads back with the same effects.
+    let restored = armor_stand_from_nbt(&saved, 7).unwrap();
+    assert_eq!(
+        restored
+            .effects
+            .iter()
+            .map(|e| (e.id, e.duration, e.amplifier))
+            .collect::<Vec<_>>(),
+        [("minecraft:speed", 40, 1)]
+    );
+    assert_eq!(restored.effect_chains.len(), 1);
+    assert_eq!(restored.effect_chains[0].duration, 200);
+    // Clearing the modeled effects clears the saved list, stale raw included.
+    stand.retain_effects(|_| false);
+    let cleared = armor_stand_to_nbt(&stand, [0; 4], Some(&input));
+    assert_eq!(cleared.get("active_effects"), None);
+}
+#[test]
+fn a_stand_with_a_min_duration_effect_loads_and_drops_it_without_ticking() {
+    // `MobEffectInstance.tickServer` returns false before counting down when
+    // the duration has nothing left (`hasRemainingDuration`: infinite or
+    // positive only); a loaded i32::MIN must drop, not wrap to MAX.
+    let input = horizon_core::nbt::parse_snbt(r#"{id:"minecraft:armor_stand",Pos:[2.5d,200d,4.5d],active_effects:[{id:"minecraft:speed",duration:-2147483648,hidden_effect:{duration:-2147483648}}]}"#).unwrap().0;
+    let mut stand = armor_stand_from_nbt(&input, 7).unwrap();
+    assert_eq!(stand.effects[0].duration, i32::MIN);
+    stand.tick_effects();
+    assert!(stand.effects.is_empty(), "the spent effect dropped");
+    assert!(
+        stand.effect_chains.is_empty(),
+        "its hidden chain went with it"
+    );
+}
+#[test]
 fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
     let raw = Tag::compound([
         ("Pos", doubles(&[0.0, 0.0, 0.0])),

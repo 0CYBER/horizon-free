@@ -1,0 +1,3 @@
+horizon-client game::commands::world_cmds::stand_effect_tests::effect_give_applies_to_a_stand_and_counts_it_beside_a_mob lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::a_failed_burning_time_modifier_remove_registers_it_on_a_stand lib daily resources
+horizon-client game::commands::world_cmds::stand_effect_tests::burning_time_base_reset_registers_nothing_fresh_but_clears_an_override lib daily resources

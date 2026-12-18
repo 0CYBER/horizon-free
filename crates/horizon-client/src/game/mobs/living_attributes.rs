@@ -671,6 +671,21 @@ impl Game<'_> {
             }
             _ => return,
         };
+        // `AttributeMap.resetBaseValue`: an instance that was never created
+        // stays absent (the reset is a no-op the command still reports as
+        // success); creating one here would pack an entry vanilla's save
+        // does not have.
+        if matches!(write, AttributeWrite::ResetBase) {
+            let has_instance = live.built().is_some_and(|map| {
+                map.key(name)
+                    .is_some_and(|key| map.lookup(Some(&key)).is_some())
+            });
+            if !has_instance && !live.holds(name) && !seed.iter().any(|e| {
+                horizon_client_core::nbt_value::text(e.get("id")).as_deref() == Some(name)
+            }) {
+                return;
+            }
+        }
         let record = write.transient_record().map(|(id, m)| (id.to_owned(), m));
         let done = live
             .edit(

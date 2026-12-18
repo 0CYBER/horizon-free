@@ -2270,6 +2270,17 @@ pub struct ArmorStand {
     /// `LivingEntity.absorptionAmount`: loaded unclamped
     /// (`internalSetAbsorptionAmount`) and saved live; no stand tick changes it.
     pub absorption_amount: f32,
+    /// `LivingEntity.activeEffects`, in the mob store's shape: an armor stand
+    /// is a `LivingEntity`, so `/effect give` applies to it (its
+    /// `isAffectedByPotions` false only keeps potions off it) and the save
+    /// writes `active_effects`.
+    pub effects: Vec<crate::mobs::StoredEffect>,
+    /// The weaker instances hidden behind an active effect, by effect id.
+    pub effect_chains: Vec<crate::effects::EffectInstance>,
+    /// The effects above given with `hideParticles`: no swirls for them.
+    pub hidden_effects: Vec<&'static str>,
+    /// The effects above that are ambient, whose swirls are faint.
+    pub ambient_effects: Vec<&'static str>,
     /// `Entity`'s air supply (`Air`): refills by 4 a tick below the max (300).
     pub air_supply: i32,
     /// `LivingEntity` shared flag 7 (`FallFlying`): `updateFallFlying`
@@ -2354,11 +2365,6 @@ pub struct ArmorStand {
     pub first_tick: bool,
     /// `Entity.mainSupportingBlockPos` after the last move.
     pub support: horizon_world::ground_support::GroundState,
-    /// `LivingEntity.activeEffects`: effects a command or a save gave the
-    /// stand, saved as `active_effects` and counted down in its tick.
-    pub effects: Vec<crate::mobs::StoredEffect>,
-    /// Active effects saved with `show_particles` off.
-    pub hidden_effects: Vec<&'static str>,
     /// Its `AttributeMap` holds a `movement_speed` instance, which
     /// `AttributeMap.pack` saves. `LivingEntity.aiStep`'s `removeFrost` makes it
     /// (`getAttribute`) on the stand's first server tick, and a save that lists
@@ -2602,6 +2608,159 @@ impl ArmorStand {
     pub fn render_yaw(&self, alpha: f32) -> f32 {
         self.previous_yaw + alpha * crate::camera::wrap_degrees(self.yaw - self.previous_yaw)
     }
+    /// Whether `effect` (namespaced) is active on the stand.
+    pub fn has_effect(&self, effect: &str) -> bool {
+        self.effects.iter().any(|e| e.id == effect)
+    }
+    /// `LivingEntity.addEffect` for a stand, as `Mob::add_effect_with` stores
+    /// it: `MobEffectInstance.update`'s rules for one already there, hidden
+    /// weaker instances included. Returns whether the active instance or its
+    /// flags changed. A stand's `canBeAffected` is the tag check the caller
+    /// asks before this.
+    pub fn add_effect_with(
+        &mut self,
+        effect: &'static str,
+        ticks: i32,
+        amplifier: i32,
+        ambient: bool,
+        visible: bool,
+    ) -> bool {
+        let effect = horizon_client_core::potions::namespaced(effect);
+        let incoming = crate::effects::EffectInstance::new(effect, ticks, amplifier)
+            .with_flags(ambient, visible);
+        self.add_effect_instance(effect, incoming)
+    }
+    /// [`ArmorStand::add_effect_with`] of an already resolved instance.
+    pub fn add_effect_instance(
+        &mut self,
+        effect: &'static str,
+        mut incoming: crate::effects::EffectInstance,
+    ) -> bool {
+        incoming.id = effect;
+        let index = self.effects.iter().position(|e| e.id == effect);
+        let mut active = if let Some(i) = index {
+            let stored = &self.effects[i];
+            let mut active = crate::effects::EffectInstance {
+                id: stored.id,
+                registry_index: stored.registry_index,
+                duration: stored.duration,
+                amplifier: stored.amplifier,
+                ambient: false,
+                visible: true,
+                show_icon: stored.show_icon,
+                client_blend: (false, false),
+                hidden: None,
+            };
+            active.ambient = self.ambient_effects.contains(&effect);
+            active.visible = !self.hidden_effects.contains(&effect);
+            if let Some(i) = self.effect_chains.iter().position(|e| e.id == effect) {
+                active.hidden = Some(Box::new(self.effect_chains.remove(i)));
+            }
+            active
+        } else {
+            incoming.clone()
+        };
+        let changed = index.is_none() || active.update(&incoming);
+        if let Some(hidden) = active.hidden.take() {
+            self.effect_chains.push(*hidden);
+        }
+        match index {
+            Some(i) => self.effects[i] = crate::mobs::StoredEffect::from_instance(effect, &active),
+            None => self
+                .effects
+                .push(crate::mobs::StoredEffect::from_instance(effect, &active)),
+        }
+        self.ambient_effects.retain(|h| *h != effect);
+        if active.ambient {
+            self.ambient_effects.push(effect);
+        }
+        self.hidden_effects.retain(|h| *h != effect);
+        if !active.visible {
+            self.hidden_effects.push(effect);
+        }
+        changed
+    }
+    /// Drops the effects `keep` refuses, with their hidden chains and flags:
+    /// `LivingEntity.removeEffect` / `removeAllEffects` as the mob store does.
+    pub fn retain_effects(
+        &mut self,
+        mut keep: impl FnMut(&crate::mobs::StoredEffect) -> bool,
+    ) -> bool {
+        let before = self.effects.len();
+        self.effects.retain(|e| keep(e));
+        let changed = self.effects.len() != before;
+        if changed {
+            let effects = &self.effects;
+            self.effect_chains
+                .retain(|e| effects.iter().any(|x| x.id == e.id));
+            self.hidden_effects
+                .retain(|e| effects.iter().any(|x| x.id == *e));
+            self.ambient_effects
+                .retain(|e| effects.iter().any(|x| x.id == *e));
+        }
+        changed
+    }
+    /// Whether `tick_effects` would change anything this tick: a finite
+    /// effect counts down, a spent one (0, or a loaded negative other than
+    /// -1) drops, and an infinite one still counts its hidden chain down.
+    /// An infinite effect whose hidden chain has nothing left to count
+    /// down is the only fixed point, so a stand carrying just that need
+    /// not be touched (see the counters gate in `tick_one_armor_stand`).
+    pub fn effects_will_tick(&self) -> bool {
+        fn chain_will_tick(effect: &crate::effects::EffectInstance) -> bool {
+            (effect.duration != -1 && effect.duration != 0 && effect.duration != i32::MIN)
+                || effect.hidden.as_deref().is_some_and(chain_will_tick)
+        }
+        self.effects.iter().any(|e| {
+            e.duration != -1
+                || self
+                    .effect_chains
+                    .iter()
+                    .find(|h| h.id == e.id)
+                    .is_some_and(chain_will_tick)
+        })
+    }
+    /// `LivingEntity.tickEffects`' counting for a stand: each finite effect
+    /// counts down with its hidden chain, a spent one promotes its hidden
+    /// instance or drops. Only the counting runs here; the periodic
+    /// `applyEffectTick` applications are not modelled for a stand.
+    pub fn tick_effects(&mut self) {
+        for slot in 0..self.effects.len() {
+            let effect = self.effects[slot].id;
+            // `hasRemainingDuration`: infinite (-1) or positive. Anything
+            // else (0, or a loaded negative such as i32::MIN) ticks nothing
+            // (not even the hidden chain) and the retain below drops it;
+            // decrementing it would wrap MIN to MAX.
+            let duration = self.effects[slot].duration;
+            if duration != -1 && duration <= 0 {
+                continue;
+            }
+            if let Some(hidden) = self.effect_chains.iter_mut().find(|e| e.id == effect) {
+                hidden.tick_down();
+            }
+            if duration > 0 {
+                self.effects[slot].duration -= 1;
+            }
+            if self.effects[slot].duration == 0
+                && let Some(chain) = self.effect_chains.iter().position(|e| e.id == effect)
+            {
+                let mut hidden = self.effect_chains.remove(chain);
+                self.effects[slot] = crate::mobs::StoredEffect::from_instance(effect, &hidden);
+                self.ambient_effects.retain(|e| *e != effect);
+                if hidden.ambient {
+                    self.ambient_effects.push(effect);
+                }
+                self.hidden_effects.retain(|e| *e != effect);
+                if !hidden.visible {
+                    self.hidden_effects.push(effect);
+                }
+                if let Some(next) = hidden.hidden.take() {
+                    self.effect_chains.push(*next);
+                }
+            }
+        }
+        self.retain_effects(|e| e.duration > 0 || e.duration == -1);
+    }
     /// A server's stand on its client, each tick:
     /// `setOldPosAndRot` (`ClientLevel.tickNonPassenger`), then the step of
     /// its `SteppedInterpolationHandler` (`step`: the position and yaw it is
@@ -2636,6 +2795,10 @@ impl ArmorStand {
             death_time: 0,
             hurt_time: 0,
             absorption_amount: 0.0,
+            effects: Vec::new(),
+            effect_chains: Vec::new(),
+            hidden_effects: Vec::new(),
+            ambient_effects: Vec::new(),
             air_supply: 300,
             fall_flying: false,
             fall_fly_ticks: 0,
@@ -2671,8 +2834,6 @@ impl ArmorStand {
             stuck: Vec3::ZERO,
             enchantment_equipment: Default::default(),
             live: Default::default(),
-            effects: Vec::new(),
-            hidden_effects: Vec::new(),
             first_tick: true,
             support: Default::default(),
             speed_instance: false,
@@ -2692,44 +2853,15 @@ impl ArmorStand {
         self.previous_head_yaw = yaw;
     }
     /// `LivingEntity.addEffect` for a stand: the incoming instance updates
-    /// the active one by vanilla's comparison. (Mobs keep a weaker beaten
-    /// instance as a hidden chain; stands model no chain, so it is dropped.)
+    /// the active one by vanilla's comparison, as in
+    /// [`Self::add_effect_instance`].
     pub fn add_effect(
         &mut self,
         effect: &'static str,
         incoming: crate::effects::EffectInstance,
     ) -> bool {
         let effect = horizon_client_core::potions::namespaced(effect);
-        let index = self.effects.iter().position(|e| e.id == effect);
-        let (active, changed) = if let Some(i) = index {
-            let stored = &self.effects[i];
-            let mut active = crate::effects::EffectInstance {
-                id: stored.id,
-                registry_index: stored.registry_index,
-                duration: stored.duration,
-                amplifier: stored.amplifier,
-                ambient: false,
-                visible: !self.hidden_effects.contains(&effect),
-                show_icon: stored.show_icon,
-                client_blend: (false, false),
-                hidden: None,
-            };
-            let changed = active.update(&incoming);
-            (active, changed)
-        } else {
-            (incoming.clone(), true)
-        };
-        let stored = crate::mobs::StoredEffect::from_instance(effect, &active);
-        if let Some(i) = index {
-            self.effects[i] = stored;
-        } else {
-            self.effects.push(stored);
-        }
-        self.hidden_effects.retain(|h| *h != effect);
-        if !active.visible {
-            self.hidden_effects.push(effect);
-        }
-        changed
+        self.add_effect_instance(effect, incoming)
     }
     /// The cells [`Self::on_pos_legacy`] answers one of, whatever `tall` says: the supporting
     /// block and the cell 0.2 below the feet in its column, or the cell the feet are in.
@@ -6225,6 +6357,81 @@ mod experience_cost_tests {
             Experience::needed(i32::MIN),
             i32::MIN.wrapping_mul(2).wrapping_add(7)
         );
+    }
+}
+#[cfg(test)]
+mod stand_effect_tests {
+    use super::*;
+
+    /// `MobEffectInstance.tickServer` on a stand: a finite effect counts
+    /// down and promotes its hidden weaker instance when it spends;
+    /// an infinite one never counts down.
+    #[test]
+    fn a_stands_effects_count_down_and_promote_their_hidden_instance() {
+        let mut stand = ArmorStand::new(1, Vec3::ZERO, 0.0);
+        assert!(stand.add_effect_with("minecraft:speed", 2, 1, false, true));
+        assert!(stand.add_effect_with("minecraft:speed", 200, 0, true, false));
+        assert!(stand.add_effect_with("minecraft:unluck", -1, 0, false, true));
+        assert_eq!(stand.effect_chains.len(), 1);
+        stand.tick_effects();
+        assert_eq!(
+            stand
+                .effects
+                .iter()
+                .find(|e| e.id == "minecraft:speed")
+                .map(|e| e.duration),
+            Some(1)
+        );
+        stand.tick_effects();
+        // The spent strong instance is replaced by its hidden weaker one,
+        // which itself counted down with it (200 -> 198).
+        let speed = stand
+            .effects
+            .iter()
+            .find(|e| e.id == "minecraft:speed")
+            .expect("promoted hidden speed");
+        assert_eq!((speed.amplifier, speed.duration), (0, 198));
+        assert_eq!(stand.effect_chains.len(), 0);
+        assert!(stand.ambient_effects.contains(&"minecraft:speed"));
+        assert!(stand.hidden_effects.contains(&"minecraft:speed"));
+        assert_eq!(
+            stand
+                .effects
+                .iter()
+                .find(|e| e.id == "minecraft:unluck")
+                .map(|e| e.duration),
+            Some(-1),
+            "an infinite effect never counts down"
+        );
+    }
+    /// The stand tick's counters gate: an infinite effect with no hidden
+    /// chain ticking behind it changes nothing, so the stand stays
+    /// untouched; a finite hidden chain behind an infinite effect, a
+    /// finite effect and a spent effect (which `tick_effects` drops) all
+    /// still wake it.
+    #[test]
+    fn effects_will_tick_only_when_tick_effects_would_change_something() {
+        let mut stand = ArmorStand::new(1, Vec3::ZERO, 0.0);
+        assert!(stand.add_effect_with("minecraft:glowing", -1, 0, false, true));
+        assert!(!stand.effects_will_tick());
+        stand
+            .effect_chains
+            .push(crate::effects::EffectInstance::new(
+                "minecraft:glowing",
+                100,
+                0,
+            ));
+        assert!(stand.effects_will_tick());
+        stand.effect_chains[0].duration = 0;
+        assert!(!stand.effects_will_tick());
+
+        let mut finite = ArmorStand::new(2, Vec3::ZERO, 0.0);
+        assert!(finite.add_effect_with("minecraft:speed", 100, 0, false, true));
+        assert!(finite.effects_will_tick());
+
+        let mut spent = ArmorStand::new(3, Vec3::ZERO, 0.0);
+        assert!(spent.add_effect_with("minecraft:speed", 0, 0, false, true));
+        assert!(spent.effects_will_tick());
     }
 }
 #[cfg(test)]
