@@ -1,4 +1,12 @@
-"""Real command-loaded arrow permission scenes; all records remain in the report."""
+"""Real command-loaded arrow permission scenes; all records remain in the report.
+
+The snowball scenes below are the same scenes for a non-arrow projectile
+(`ThrowableItemProjectile` over the base `Projectile`): a top-level
+`can_break` loads, saves back in the admitted form, and gates the block hit
+exactly as an arrow's does, and forms the predicate codec cannot read load
+as no predicate at all. They use the generic cmd/tick transports only: the
+`projectile_saved_type` op is arrow-only on both oracles (see the runner).
+"""
 import uuid
 
 
@@ -102,6 +110,55 @@ def program():
             observed('execute if entity @e[type=item,'+region+',nbt={Item:{id:"minecraft:chorus_flower",count:1}}]', label+'-typed-drop', 'drop', 1)
         add('/execute as @e[type=item,'+region+'] run data get entity @s', label+'-full-drops', category='raw-drop')
         add(f'/data get entity {arrow}', label+'-final-body', category='raw')
+    # Non-arrow permission/persistence: a mob-owned snowball (base-class
+    # `Projectile.canBreak`) under the same mob_griefing gate as the arrows.
+    # `saved` is the admitted saved form, or None when the codec form loads
+    # as no predicate; the empty-list scene is recorded strictly but not
+    # admitted, so a saved-form disagreement shows as a record difference
+    # rather than aborting the fresh Java run.
+    snowball_cases = [('snowball_mob_match_true',19,5,'{blocks:"minecraft:chorus_flower"}',True,True,'{blocks:"minecraft:chorus_flower"}'),
+             ('snowball_mob_deny_true',19,9,'{blocks:"minecraft:stone"}',True,False,'{blocks:"minecraft:stone"}'),
+             ('snowball_mob_match_false',19,13,'{blocks:"minecraft:chorus_flower"}',False,False,'{blocks:"minecraft:chorus_flower"}'),
+             ('snowball_mob_list_match_true',27,13,'[{blocks:"minecraft:stone"},{blocks:"minecraft:chorus_flower"}]',True,True,'[{blocks:"minecraft:stone"},{blocks:"minecraft:chorus_flower"}]'),
+             ('snowball_mob_rejected_scalar',23,5,'3',True,False,None),
+             ('snowball_mob_rejected_string_list',23,9,'["minecraft:chorus_flower"]',True,False,None),
+             ('snowball_mob_rejected_empty_list',23,13,'[]',True,False,'unadmitted-absent')]
+    for n,(label,x,z,predicate,griefing,breaks,saved) in enumerate(snowball_cases):
+        words=[197,1,n+1,2]; snowball=identity(words)
+        add(f'/gamerule mob_griefing {str(griefing).lower()}', label+'-griefing-set', admission=True)
+        guard('/gamerule mob_griefing', label+'-griefing-read', int(griefing))
+        guard('/gamerule projectiles_can_break_blocks', label+'-projectile-rule')
+        guard(f'/setblock {x} 199 {z} end_stone', label+'-support-set')
+        guard(f'/setblock {x} 200 {z} chorus_flower[age=0]', label+'-flower-set')
+        guard(f'/execute if block {x} 200 {z} chorus_flower[age=0]', label+'-initial-flower')
+        guard(f'/execute if block {x} 199 {z} end_stone', label+'-support')
+        guard(f'/execute if loaded {x} 200 {z}', label+'-loaded')
+        region=f'x={x-1},y=199,z={z-1},dx=3,dy=3,dz=3'
+        guard('/execute unless entity @e[type=item,'+region+']', label+'-initial-no-items')
+        guard(f'/summon snowball {x-1.5} 200.5 {z+.5} {{UUID:[I;197,1,{n+1},2],NoGravity:1b,Motion:[2d,0d,0d],Owner:[I;197,0,0,1],can_break:{predicate}}}', label+'-snowball-summon')
+        guard(f'/execute if data entity {snowball} {{UUID:[I;197,1,{n+1},2],NoGravity:1b,Pos:[{x-1.5}d,200.5d,{z+.5}d],Motion:[2d,0d,0d],Owner:[I;197,0,0,1]}}', label+'-snowball-state')
+        guard(f'/execute if data entity {snowball} {{Owner:[I;197,0,0,1]}}', label+'-saved-owner')
+        if saved is None:
+            guard(f'/execute unless data entity {snowball} can_break', label+'-absent-predicate')
+        elif saved == 'unadmitted-absent':
+            add(f'/execute unless data entity {snowball} can_break', label+'-absent-predicate', category='permission')
+        else:
+            guard(f'/execute if data entity {snowball} {{can_break:{saved}}}', label+'-saved-predicate')
+        add(f'/data get entity {snowball}', label+'-initial-body', category='raw')
+        add('/execute store result score before h197 run time query gametime', label+'-clock-start', category='raw')
+        add('/tick step 1', label+'-step', admission=True)
+        out.append(dict(op='tick',n=1,record=True,label=label+'-actual-tick',admission=True,category='control'))
+        add('/execute store result score elapsed h197 run time query gametime', label+'-clock-end', category='raw')
+        guard('/scoreboard players operation elapsed h197 -= before h197', label+'-clock-subtract', 1)
+        guard('/scoreboard players get elapsed h197', label+'-elapsed', 1)
+        guard('/execute if loaded 20 200 14', label+'-owner-loaded-after')
+        guard(f'/execute if entity {pig}', label+'-owner-live-after')
+        observed(f'execute if block {x} 200 {z} '+('air' if breaks else 'chorus_flower[age=0]'), label+'-block', 'permission', 1)
+        observed('execute '+('if' if breaks else 'unless')+' entity @e[type=item,'+region+']', label+'-unfiltered-drop', 'drop', 1)
+        if breaks:
+            observed('execute if entity @e[type=item,'+region+',nbt={Item:{id:"minecraft:chorus_flower",count:1}}]', label+'-typed-drop', 'drop', 1)
+        add('/execute as @e[type=item,'+region+'] run data get entity @s', label+'-full-drops', category='raw-drop')
+        add(f'/data get entity {snowball}', label+'-final-body', category='raw')
     for n,block in enumerate(['chorus_flower','dirt']):
         x,z=27,3+5*n
         if block=='chorus_flower':

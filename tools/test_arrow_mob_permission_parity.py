@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Top-level arrow can_break and a real loaded Mob owner, with every drop row strict.
+"""Top-level arrow and snowball can_break and a real loaded Mob owner, with every drop row strict.
 
 The full report compares complete chronological records without masks. The
 permission subset is additional; it never turns a failed block test into a drop
@@ -36,7 +36,7 @@ def main():
     declaration=dict(records=len(recorded),labels=[x['label'] for x in recorded],
         categories=[x['category'] for x in recorded],script_sha256=sha(source),
         comparison='every full chronological record including ALL drops; no masks, sorting, random/epoch normalization',
-        runtime='ordinary command-loaded arrow; loaded Mob owner; measured blocks-only predicate',
+        runtime='ordinary command-loaded arrow and snowball; loaded Mob owner; measured blocks-only predicate',
         unknown_phase_times=None)
     (out/'declaration.json').write_text(json.dumps(declaration,indent=2)+'\n')
 
