@@ -763,8 +763,8 @@ impl Game<'_> {
         {
             self.jukebox_placed(pos, stack);
         }
-        let _ = self.process_level_events();
         self.block_set_placed_by(level, at, None, stack);
+        let _ = self.process_level_events();
         true
     }
     /// Remove a block in place (`Level.removeBlock`), preserving its fluid.

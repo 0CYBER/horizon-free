@@ -16,9 +16,10 @@ fn placement_flags(update_neighbour_shapes: bool) -> BlockUpdateFlags {
 }
 
 impl Game<'_> {
+    /// Runs vanilla `Block.setPlacedBy`; the caller processes the level events it queued
+    /// after the `BlockPart::set_placed_by` hook, as the hand placement path does.
     fn run_set_placed_by(&mut self, at: BlockPos, state: BlockStateId) {
         self.with_level(|b, level, ticks| b.set_placed_by_state(level, ticks, at, state));
-        let _ = self.process_level_events();
     }
 
     /// Writes `state` at `pos` on the level in place with a placement's flags, then runs
@@ -37,6 +38,7 @@ impl Game<'_> {
         let at = BlockPos::new(pos[0], pos[1], pos[2]);
         self.run_set_placed_by(at, state);
         self.block_set_placed_by(level, at, None, None);
+        let _ = self.process_level_events();
         Ok(true)
     }
 
@@ -97,6 +99,7 @@ impl Game<'_> {
         let ran = self.native_as_player_handle(player, |game| {
             game.run_set_placed_by(at, state);
             game.block_set_placed_by_at(at, None, None);
+            let _ = game.process_level_events();
         });
         if ran { Ok(()) } else { Err(Refusal::Stale) }
     }

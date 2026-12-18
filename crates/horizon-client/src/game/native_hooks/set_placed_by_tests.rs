@@ -113,7 +113,12 @@ impl Hooks for Probe {
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
         let kind = r.block_entity_type("pedestal").blocks(&[PEDESTAL]).build();
         r.block_entity_part(&kind, ProbeEntity).unwrap();
-        for block in [PEDESTAL, "minecraft:shulker_box"] {
+        for block in [
+            PEDESTAL,
+            "minecraft:shulker_box",
+            "minecraft:wither_skeleton_skull",
+            "minecraft:wither_skeleton_wall_skull",
+        ] {
             let key = r.block_key(block);
             r.block_part(key, self.clone());
         }
@@ -370,6 +375,99 @@ fn block_part_set_placed_by_runs_from_code_transactions_and_items() {
         assert_eq!(
             *probe.item_notices.lock().unwrap(),
             [[8, 64, 2], [10, 64, 6], [12, 64, 2]]
+        );
+
+        // 8. The fourth wither skull enqueues a wither BlockEvent. Processing it clears the
+        //    pattern and drops the skull's listener, so BlockPart::set_placed_by must run first.
+        let soul_sand = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:soul_sand")
+            .unwrap();
+        let skull = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:wither_skeleton_skull")
+            .unwrap();
+        let wall_skull = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:wither_skeleton_wall_skull")
+            .unwrap();
+        let api_skull = skull.try_into_api().unwrap();
+        let api_wall_skull = wall_skull.try_into_api().unwrap();
+        for (z, side_skull) in [(6, skull), (8, wall_skull), (10, skull)] {
+            for pos in [[2, 65, z], [3, 65, z], [4, 65, z], [3, 64, z]] {
+                game.world.set(pos[0], pos[1], pos[2], soul_sand).unwrap();
+            }
+            for pos in [[2, 66, z], [4, 66, z]] {
+                game.world.set(pos[0], pos[1], pos[2], side_skull).unwrap();
+            }
+        }
+        game.ui.difficulty = 2;
+        assert_eq!(
+            player.place_block(game, level, [3, 66, 6], api_skull, true),
+            Ok(())
+        );
+        assert_eq!(
+            level.place_block(game, [3, 66, 8], api_wall_skull, true),
+            Ok(true)
+        );
+        assert_eq!(
+            level.set_block(game, [3, 66, 10], api_skull, BlockUpdateFlags::NONE),
+            Ok(true)
+        );
+        assert_eq!(level.set_placed_by(game, [3, 66, 10], None), Ok(true));
+        {
+            let notices = probe.block_notices.lock().unwrap();
+            let tail = &notices[notices.len() - 3..];
+            assert_eq!(
+                tail[0].pos,
+                [3, 66, 6],
+                "PlayerRef::place_block missed the hook"
+            );
+            assert_eq!(
+                tail[1].pos,
+                [3, 66, 8],
+                "LevelRef::place_block missed the hook"
+            );
+            assert_eq!(
+                tail[2].pos,
+                [3, 66, 10],
+                "LevelRef::set_placed_by missed the hook"
+            );
+        }
+        let air = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:air")
+            .unwrap();
+        assert_eq!(
+            game.world.block(3, 66, 6),
+            air,
+            "the queued level event still clears the player-placed pattern"
+        );
+        assert_eq!(
+            game.world.block(3, 66, 8),
+            air,
+            "the queued level event still clears the level-placed pattern"
+        );
+        assert_eq!(
+            game.world.block(3, 66, 10),
+            air,
+            "the queued level event still clears the set_placed_by pattern"
+        );
+        assert_eq!(
+            game.mobs
+                .iter()
+                .filter(|m| m.alive() && m.species() == horizon_client::mobs::Species::Wither)
+                .count(),
+            3,
+            "all queued level events still summon a wither"
         );
     });
 }
