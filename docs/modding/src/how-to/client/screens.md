@@ -64,6 +64,25 @@ slots. Pause follows the replaced screen: replacing the pause menu, options, or 
 single-player game, replacing the inventory, chat, or creative screen does not, and a mod screen over
 the world does not pause.
 
+## Controller and keyboard navigation
+
+Use `Hooks::screen_action_pre` on a mod-owned screen or a replaced game screen. `event.screen`
+identifies the current screen. `event.input.action` reports a direction, tab-order step, activation,
+back, stick scroll, or page change. `event.input.source` distinguishes controller from keyboard
+without exposing hardware button numbers. Return `Flow::Cancel` when your mod handles the action;
+the built-in screen does not act on it. An unhandled action keeps its normal behavior and timing.
+
+Register the buttons with `DrawContext::widget_button` during rendering and let direction and Tab
+actions continue. Controller and keyboard focus use those same registered targets. When `Activate`
+arrives, compare `event.input.focused` with the rectangle you passed to `widget_button`, run your
+button's action, and cancel. A replacement with its own focus model can instead consume the
+navigation actions and maintain its selection. A gamepad's clicks, wheel and drags reach the
+mouse hooks as the mouse's do.
+
+The action hook follows the ready title and in-world screens; the startup loader, protected prompts,
+and the on-screen keyboard keep their own input. Controller repeats and scroll speed use the
+player's settings.
+
 ## The mouse cursor over a mod's controls
 
 The game shows a pointing hand over its buttons and an I-beam over its text fields. A mod that draws its own

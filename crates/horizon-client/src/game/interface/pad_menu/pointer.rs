@@ -6,6 +6,7 @@ use super::{StickScrolled, list_amount};
 use super::super::event_loop::EventLoopCtl;
 use horizon_client::gamepad::Button;
 use horizon_client::widgets::{self, Target};
+use mod_api::ScreenAction;
 use std::time::Instant;
 use winit::{
     event::{DeviceId, ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
@@ -176,6 +177,9 @@ impl Game<'_> {
         targets: &[Target],
         [x, y]: [f32; 2],
     ) {
+        if !self.pad_binding() && self.pad_screen_action_canceled(ScreenAction::Scroll { x, y }) {
+            return;
+        }
         if focus_mode && y != 0.0 && self.pad.menu.stick_scrolled.is_none() {
             let amount = self
                 .pad

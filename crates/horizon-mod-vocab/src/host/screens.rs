@@ -111,6 +111,7 @@ pub trait ScreensClientHost {
     /// the window's own client (the server thread, a dedicated server). A
     /// gamepad's clicks, wheel and drags reach the mouse hooks as the mouse's do, B and Start ask
     /// the Escape hook first, and the on-screen keyboard types into a focused `widget_text_field`.
+    /// Controller activation also reaches `screen_action_pre`.
     #[access(ClientSetup)]
     fn mod_screen_open(&mut self, mod_id: &str) -> bool;
     /// Side: client.
