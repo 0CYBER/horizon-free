@@ -7,7 +7,6 @@ names the binary, mode and field, and must leave an existing report untouched.
 Valid zero/finite samples must produce a report a strict JSON decoder accepts.
 No game, game data or network is involved.
 """
-import importlib.util
 import json
 import math
 import os
@@ -18,11 +17,10 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+from tools import profile_shared_json as profile
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "profile_shared_json.py"
-_spec = importlib.util.spec_from_file_location("profile_shared_json", TOOL)
-profile = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(profile)
 
 FIXTURE = f"""#!{sys.executable}
 import os, sys
