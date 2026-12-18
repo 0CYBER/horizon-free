@@ -1,0 +1,2 @@
+# A remote attack predicts the redstone ore lit (RedStoneOreBlock.attack interact): boots a client Game on the prepared data.
+horizon-client game::remote::tests::predicted_block_notice_tests::attack_prediction_lights_redstone_ore_and_refusal_reverts lib daily game-boot

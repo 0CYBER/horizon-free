@@ -329,6 +329,38 @@ fn predicted_break_of_a_watery_block_leaves_its_water() {
     );
 }
 
+/// `RedStoneOreBlock.attack` on the client lights the ore in the prediction
+/// (`interact`'s `setBlockAndUpdate`), for the deepslate variant too; an ack
+/// without the server's lit update (a refused break) puts the unlit ore back.
+#[test]
+#[ignore = "daily"]
+fn attack_prediction_lights_redstone_ore_and_refusal_reverts() {
+    with_client(
+        "attack_prediction_lights_redstone_ore_and_refusal_reverts",
+        |game, _, _| {
+            for name in ["minecraft:redstone_ore", "minecraft:deepslate_redstone_ore"] {
+                let ore = game.pack.assets.registry.default_state(name).unwrap();
+                let lit = game.block_state_id(&format!("{name}[lit=true]")).unwrap();
+                game.world.set(1, 64, 1, ore).unwrap();
+                game.predict_redstone_ore_lit([1, 64, 1], ore, 7);
+                assert_eq!(game.world.block(1, 64, 1), lit, "{name} previews lit");
+                ack(game);
+                assert_eq!(game.world.block(1, 64, 1), ore, "{name} refusal reverts");
+                assert!(game.remote.as_ref().unwrap().predictions.is_empty());
+                game.predict_redstone_ore_lit([1, 64, 1], ore, 7);
+                update(game, [1, 64, 1], lit);
+                ack(game);
+                assert_eq!(
+                    game.world.block(1, 64, 1),
+                    lit,
+                    "{name} confirmed lit stays"
+                );
+                assert!(game.remote.as_ref().unwrap().predictions.is_empty());
+            }
+        },
+    );
+}
+
 /// Predicted breaks update neighbour shapes immediately, expose the post-shape neighbour state to
 /// `on_block_state_change` listeners, reconcile both broken and neighbour writes under the same
 /// sequence on denial or confirmation, and leave ordinary server updates free of local shape rules.
