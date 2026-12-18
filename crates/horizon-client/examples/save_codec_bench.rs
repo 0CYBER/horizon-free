@@ -3,6 +3,18 @@
 //!
 //!     cargo run --profile fast -p horizon-client-lib --example save_codec_bench -- \
 //!         [--chunks 4096] [--rounds 5] [--threads N] [--scratch DIR] [--world DIR]
+//!     cargo run --release -p horizon-client-lib --example save_codec_bench -- --json
+//!     cargo run --profile fast -p horizon-client-lib --example save_codec_bench -- --small --json
+//!
+//! `--small` (8 chunks, 1 round) is sized for valgrind/callgrind (add
+//! `HORIZON_BENCH_WALLCLOCK=1`: rustix's vDSO `clock_gettime` behind
+//! `thread_cpu` segfaults under valgrind 3.22, so the fallback times with
+//! `Instant` instead — callgrind counts instructions either way); `--json`
+//! emits one JSON document (per-phase ns/chunk and ns/entity medians with
+//! spread, counts, seed, output hashes) instead of the tables. The encoded
+//! bytes and the re-encoded decoded state are hashed over repeated
+//! independent passes; a mismatch exits non-zero. `--seed N` overrides the
+//! fixed default seed (the fixture is deterministic at any seed).
 //!
 //! The chunks are deterministic synthetic overworld columns (no game files):
 //! rolling terrain over deepslate and bedrock, stone variants, ores, caves, sea
@@ -27,7 +39,9 @@ use flate2::{Compression as Level, write::ZlibEncoder};
 use horizon_client::{
     biome::Biomes,
     chunk::{BIOME_STRATEGY, Chunk, ColumnLayout, LevelShape, Light, Section, block_strategy},
-    save::{self, SaveDir},
+    containers::BlockEntity,
+    items::ItemStack,
+    save::{self, ChunkExtras, SaveDir},
     spans::thread_cpu,
 };
 use horizon_core::{
@@ -81,7 +95,10 @@ impl Drop for Scratch {
 }
 
 const STATES: &str = "air stone deepslate dirt grass_block water sand gravel bedrock granite diorite \
-    andesite tuff coal_ore iron_ore copper_ore deepslate_iron_ore deepslate_diamond_ore lava cave_air";
+    andesite tuff coal_ore iron_ore copper_ore deepslate_iron_ore deepslate_diamond_ore lava cave_air \
+    chest furnace oak_sign";
+const DEFAULT_SEED: u64 = 0xC0FF_EE01;
+const HASH_REPEATS: usize = 3;
 const BIOMES: [&str; 4] = ["plains", "forest", "river", "ocean"];
 
 fn hash(x: i32, y: i32, z: i32, salt: u32) -> u32 {
@@ -98,7 +115,7 @@ fn surface(x: i32, z: i32) -> i32 {
 }
 
 /// One synthetic overworld column; state IDs index [`STATES`].
-fn column(cx: i32, cz: i32) -> Chunk {
+fn column(cx: i32, cz: i32, seed: u32) -> Chunk {
     let id = |name| STATES.split_whitespace().position(|s| s == name).unwrap() as u32;
     let mut chunk = Chunk::empty(cx, cz);
     chunk.lit = true;
@@ -112,10 +129,12 @@ fn column(cx: i32, cz: i32) -> Chunk {
                 base + (i >> 8) as i32,
                 cz * 16 + (i >> 4 & 15) as i32,
             );
-            let h = surface(x, z) + (hash(x, 0, z, 5) % 3) as i32 - 1;
-            let r = hash(x, y, z, 1) % 1000;
-            let blob = hash(x >> 1, y >> 1, z >> 1, 2) % 100;
-            let cave = hash(x >> 2, y >> 1, z >> 2, 3) % 100 < 9 && y < h - 6 && y > -58;
+            let h = surface(x, z) + (hash(x, 0, z, seed.wrapping_add(5)) % 3) as i32 - 1;
+            let r = hash(x, y, z, seed.wrapping_add(1)) % 1000;
+            let blob = hash(x >> 1, y >> 1, z >> 1, seed.wrapping_add(2)) % 100;
+            let cave = hash(x >> 2, y >> 1, z >> 2, seed.wrapping_add(3)) % 100 < 9
+                && y < h - 6
+                && y > -58;
             *block = match y {
                 _ if y < -60 && r < 600 - (y + 64) as u32 * 150 => id("bedrock"),
                 _ if cave => id(if y < -54 { "lava" } else { "cave_air" }),
@@ -144,7 +163,7 @@ fn column(cx: i32, cz: i32) -> Chunk {
             // Sky light fading under the ground and the sea, block light in caves (lava, torches).
             let sky = 15 - (h - y).clamp(0, 15) - (62 - y).clamp(0, 15).min(i32::from(y > h) * 15);
             let block = if cave {
-                hash(x >> 1, y, z >> 1, 6) % 12
+                hash(x >> 1, y, z >> 1, seed.wrapping_add(6)) % 12
             } else {
                 0
             };
@@ -152,7 +171,8 @@ fn column(cx: i32, cz: i32) -> Chunk {
         }
         let biome = |i: usize| {
             let (x, z) = (cx * 4 + (i & 3) as i32, cz * 4 + (i >> 2 & 3) as i32);
-            (hash(x >> 4, 0, z >> 4, 4) % BIOMES.len() as u32 + u32::from(i >= 48 && si > 6))
+            (hash(x >> 4, 0, z >> 4, seed.wrapping_add(4)) % BIOMES.len() as u32
+                + u32::from(i >= 48 && si > 6))
                 % BIOMES.len() as u32
         };
         let biomes: Vec<u32> = (0..64).map(biome).collect();
@@ -162,6 +182,105 @@ fn column(cx: i32, cz: i32) -> Chunk {
         section.light = Light::packed(light);
     }
     chunk
+}
+
+fn state_id(name: &str) -> u32 {
+    STATES.split_whitespace().position(|s| s == name).unwrap() as u32
+}
+
+/// An all-air column (the shared empty sections): the cheapest encode.
+fn empty_chunk(cx: i32, cz: i32) -> Chunk {
+    let mut chunk = Chunk::empty(cx, cz);
+    chunk.lit = true;
+    chunk
+}
+
+/// One solid block in every section (single-entry palettes, uniform light).
+fn single_chunk(cx: i32, cz: i32) -> Chunk {
+    let mut chunk = Chunk::empty(cx, cz);
+    chunk.lit = true;
+    for section in &mut chunk.sections {
+        let section = Arc::make_mut(section);
+        section.blocks = PalettedContainer::new(block_strategy(), state_id("stone"));
+        section.biomes = PalettedContainer::new(BIOME_STRATEGY, 0);
+        section.light = Light::Uniform(0xff);
+    }
+    chunk
+}
+
+/// A terrain column carrying 48 modelled block entities (chests with stacks,
+/// a furnace, signs) plus one unmodelled entity kept in `saved`: the
+/// entity-heavy shape of the save_batch fixture.
+fn entity_chunk(cx: i32, cz: i32, seed: u32) -> Chunk {
+    let mut chunk = column(cx, cz, seed);
+    let stack = ItemStack {
+        stack_id: horizon_core::provenance::StackId::NONE,
+        item: "minecraft:stone".into(),
+        count: 64,
+        damage: 0,
+        extra: horizon_client::item_data::decode_components(Some(&Tag::compound([(
+            "minecraft:custom_data",
+            Tag::compound([("fixture", Tag::String("save codec".into()))]),
+        )])))
+        .1,
+    };
+    let mut extras = ChunkExtras::default();
+    extras.root.insert("InhabitedTime".into(), Tag::Long(12000));
+    for j in 0..48usize {
+        let (lx, lz, y) = ((j % 16) as i32, (j / 16) as i32, 70);
+        let p = (cx * 16 + lx, y, cz * 16 + lz);
+        let (block, mut e) = match j % 4 {
+            0 => (
+                state_id("oak_sign"),
+                BlockEntity::for_block("minecraft:oak_sign").unwrap(),
+            ),
+            1 => (
+                state_id("furnace"),
+                BlockEntity::for_block("minecraft:furnace").unwrap(),
+            ),
+            _ => (
+                state_id("chest"),
+                BlockEntity::Chest(vec![Some(stack.clone()); 27]),
+            ),
+        };
+        if let BlockEntity::Furnace(f) = &mut e {
+            f.items[0] = Some(stack.clone());
+            f.lit_remaining = 120;
+            f.cooking_timer = 45;
+        }
+        if let BlockEntity::Sign(s) = &mut e {
+            s.front.lines[0] = "Village storage".into();
+        }
+        chunk.set(lx, y, lz, block);
+        if j % 4 == 2 {
+            chunk.block_names.push((
+                p,
+                Tag::String(format!("Storage {cx},{cz}/{j}").as_str().into()),
+            ));
+        }
+        extras.block_entity_order.push(p);
+        chunk.block_entities.push((p, e));
+    }
+    extras.block_entities.push(Tag::compound([
+        ("id", Tag::String("minecraft:end_gateway".into())),
+        ("x", Tag::Int(cx * 16)),
+        ("y", Tag::Int(80)),
+        ("z", Tag::Int(cz * 16)),
+        ("Age", Tag::Long(200)),
+    ]));
+    chunk.saved = Some(Arc::new(extras));
+    chunk
+}
+
+/// Fixture variety by index: 1 in 8 empty, 1 in 8 single-block, 1 in 8
+/// entity-heavy, the rest multi-palette terrain.
+fn make_chunk(i: usize, cx: i32, cz: i32, seed: u32) -> Chunk {
+    match i % 8 {
+        0 => empty_chunk(cx, cz),
+        1 => single_chunk(cx, cz),
+        2 => entity_chunk(cx, cz, seed),
+        _ => column(cx, cz, seed),
+    }
 }
 
 fn fixture() -> Result<(&'static BlockRegistry, Arc<Biomes>), Error> {
@@ -296,11 +415,26 @@ fn zlib(level: u32, bytes: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// This thread's CPU µs per item of `f` over `items`.
+/// This thread's CPU µs per item of `f` over `items`. With
+/// `HORIZON_BENCH_WALLCLOCK=1` (for valgrind, see the header) wall time from
+/// `Instant` is used instead and `thread_cpu` is never called.
 fn cpu_us<T, U>(items: &[T], mut f: impl FnMut(&T) -> U) -> f64 {
-    let start = thread_cpu().unwrap_or_default();
+    static WALLCLOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let wallclock =
+        *WALLCLOCK.get_or_init(|| std::env::var_os("HORIZON_BENCH_WALLCLOCK").is_some());
+    let start = if wallclock {
+        std::time::Duration::ZERO
+    } else {
+        thread_cpu().unwrap_or_default()
+    };
+    let wall_start = Instant::now();
     items.iter().for_each(|i| drop(black_box(f(i))));
-    (thread_cpu().unwrap_or_default() - start).as_secs_f64() * 1e6 / items.len().max(1) as f64
+    let elapsed = if wallclock {
+        wall_start.elapsed()
+    } else {
+        thread_cpu().unwrap_or_default() - start
+    };
+    elapsed.as_secs_f64() * 1e6 / items.len().max(1) as f64
 }
 
 /// "median [min–max]" of `samples`.
@@ -316,6 +450,93 @@ fn spread(samples: &mut [f64]) -> String {
         digits,
         samples[samples.len() - 1]
     )
+}
+
+/// FNV-1a digest over lengths and bytes: deterministic across runs and
+/// processes, no dependency. Printed as 16 hex digits.
+struct Digest(u64);
+impl Digest {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        for &x in b {
+            self.0 ^= u64::from(x);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    fn len_prefixed(&mut self, b: &[u8]) {
+        self.bytes(&(b.len() as u64).to_le_bytes());
+        self.bytes(b);
+    }
+    fn count(&mut self, n: usize) {
+        self.bytes(&(n as u64).to_le_bytes());
+    }
+    fn hex(&self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+/// One timed phase as ns/chunk samples, for `--json`. `chunks`/`entities`
+/// are the population this phase actually measured (a SaveDir batch or the
+/// edit subset differs from the whole fixture), so ns/entity divides by the
+/// phase's own counts, not the fixture-wide ratio.
+struct PhaseStat {
+    name: String,
+    samples_ns: Vec<f64>,
+    chunks: usize,
+    entities: usize,
+}
+
+/// Entities one synthetic chunk carries: modelled block entities, entities,
+/// and unmodelled block entities retained in `saved`.
+fn chunk_entities(chunk: &Chunk) -> usize {
+    chunk.block_entities.len()
+        + chunk.entities.len()
+        + chunk.saved.as_ref().map_or(0, |e| e.block_entities.len())
+}
+
+fn stats(samples: &[f64]) -> (f64, f64, f64) {
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let mid = sorted.len() / 2;
+    (sorted[mid], sorted[0], sorted[sorted.len() - 1])
+}
+
+fn phase_json(phase: &PhaseStat) -> String {
+    let (median, min, max) = stats(&phase.samples_ns);
+    let per_entity = if phase.entities > 0 {
+        format!(
+            "{:.1}",
+            median * phase.chunks as f64 / phase.entities as f64
+        )
+    } else {
+        "null".to_string()
+    };
+    format!(
+        "{{\"phase\":\"{}\",\"ns_per_chunk\":{{\"median\":{median:.1},\"min\":{min:.1},\"max\":{max:.1}}},\"ns_per_entity\":{per_entity},\"samples\":{}}}",
+        phase.name.replace('\\', "\\\\").replace('"', "\\\""),
+        phase.samples_ns.len()
+    )
+}
+
+fn print_json(
+    phases: &[PhaseStat],
+    chunks: usize,
+    entities: usize,
+    seed: u64,
+    small: bool,
+    rounds: usize,
+    output_hash: &str,
+    encoded_hash: &str,
+    decoded_hash: &str,
+    mode: &str,
+) {
+    let body: Vec<String> = phases.iter().map(phase_json).collect();
+    println!(
+        "{{\"bench\":\"save_codec_bench\",\"mode\":\"{mode}\",\"seed\":{seed},\"small\":{small},\"chunks\":{chunks},\"entities\":{entities},\"rounds\":{rounds},\"hash_repeats\":{HASH_REPEATS},\"output_hash\":\"{output_hash}\",\"encoded_hash\":\"{encoded_hash}\",\"decoded_hash\":\"{decoded_hash}\",\"phases\":[{}]}}",
+        body.join(",")
+    );
 }
 
 /// The value after `name`, `None` when the flag is absent; a flag with no
@@ -337,8 +558,11 @@ fn flag<T: std::str::FromStr>(args: &[String], name: &str) -> Result<Option<T>, 
 
 fn main() -> Result<(), Error> {
     let args: Vec<String> = std::env::args().collect();
-    let count: usize = flag(&args, "--chunks")?.unwrap_or(4096);
-    let rounds: usize = flag(&args, "--rounds")?.unwrap_or(5);
+    let small = args.iter().any(|a| a == "--small");
+    let json = args.iter().any(|a| a == "--json");
+    let seed: u64 = flag(&args, "--seed")?.unwrap_or(DEFAULT_SEED);
+    let count: usize = flag(&args, "--chunks")?.unwrap_or(if small { 8 } else { 4096 });
+    let rounds: usize = flag(&args, "--rounds")?.unwrap_or(if small { 1 } else { 5 });
     let threads: usize = flag(&args, "--threads")?
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
     for (name, value) in [
@@ -397,8 +621,8 @@ fn main() -> Result<(), Error> {
             (Vec::new(), records)
         } else {
             let side = (count as f64).sqrt().ceil() as i32;
-            let chunks: Vec<_> = (0..count as i32)
-                .map(|i| Arc::new(column(i % side, i / side)))
+            let chunks: Vec<_> = (0..count)
+                .map(|i| Arc::new(make_chunk(i, i as i32 % side, i as i32 / side, seed as u32)))
                 .collect();
             for c in &chunks {
                 let back = unwire(&wire(c)).ok_or("wire payload did not read back")?;
@@ -425,9 +649,80 @@ fn main() -> Result<(), Error> {
             (chunks, bytes)
         };
     let n = nbt_bytes.len();
-    println!(
-        "{n} chunks, {rounds} rounds, profile and machine as built; CPU µs/chunk on this thread, median [range]"
-    );
+    let have_chunks_early = !chunks.is_empty();
+    let total_entities: usize = if have_chunks_early {
+        chunks.iter().map(|c| chunk_entities(c)).sum()
+    } else {
+        // World mode builds no `Chunk`s (decoding needs that world's
+        // registry, not the synthetic one), so count entities from the
+        // sampled records' `block_entities`/`entities` lists directly.
+        let mut total = 0usize;
+        for bytes in &nbt_bytes {
+            if let Ok((root, _)) = nbt::read_named(bytes, limits) {
+                for key in ["block_entities", "entities"] {
+                    if let Some(Tag::List(list)) = root.tag.get(key) {
+                        total += list.len();
+                    }
+                }
+            }
+        }
+        total
+    };
+    // Output oracle: hash every encoded byte and the re-encoded decoded
+    // state over HASH_REPEATS independent passes. Any drift between repeats
+    // (or between the two digests' inputs) is a hard failure, exit non-zero.
+    let digest_pass = || -> Result<(String, String), Error> {
+        let mut enc = Digest::new();
+        let mut dec = Digest::new();
+        // The fixture only uses `seed as u32` (and world mode uses no seed
+        // at all), so count only that effective value: seeds differing by
+        // 2^32 produce byte-identical output and must hash identically.
+        enc.count(if have_chunks_early {
+            (seed as u32) as usize
+        } else {
+            0
+        });
+        if have_chunks_early {
+            for c in &chunks {
+                let bytes = nbt::write_named(&encode(c), limits)?;
+                enc.len_prefixed(&bytes);
+                let back = decode(&nbt::read_named(&bytes, limits)?.0);
+                dec.bytes(&wire(&back));
+                dec.len_prefixed(&nbt::write_named(&encode(&back), limits)?);
+                dec.count(back.block_entities.len());
+                dec.count(back.saved.as_ref().map_or(0, |e| e.block_entities.len()));
+            }
+        } else {
+            for b in &nbt_bytes {
+                enc.len_prefixed(b);
+                let (root, _) = nbt::read_named(b, limits)?;
+                dec.len_prefixed(&nbt::write_named(&root, limits)?);
+            }
+        }
+        Ok((enc.hex(), dec.hex()))
+    };
+    let (encoded_hash, decoded_hash) = digest_pass()?;
+    for _ in 1..HASH_REPEATS {
+        if digest_pass()? != (encoded_hash.clone(), decoded_hash.clone()) {
+            return Err(format!(
+                "output hash mismatch across repeats: encoded {encoded_hash}, decoded {decoded_hash}"
+            )
+            .into());
+        }
+    }
+    let mut combined = Digest::new();
+    combined.bytes(encoded_hash.as_bytes());
+    combined.bytes(decoded_hash.as_bytes());
+    let output_hash = combined.hex();
+    let mut phases: Vec<PhaseStat> = Vec::new();
+    if !json {
+        println!(
+            "{n} chunks, {rounds} rounds, profile and machine as built; CPU µs/chunk on this thread, median [range]"
+        );
+        println!(
+            "output_hash {output_hash} (encoded {encoded_hash}, decoded {decoded_hash}; {HASH_REPEATS} repeats identical, {total_entities} entities)"
+        );
+    }
 
     // Stage breakdown of one chunk's save and load.
     let roots: Vec<NamedTag> = nbt_bytes
@@ -460,9 +755,19 @@ fn main() -> Result<(), Error> {
             .zip(times)
             .for_each(|((_, s), t)| s.push(t));
     }
-    println!("\n| Stage | CPU µs/chunk |\n|---|---:|");
+    if !json {
+        println!("\n| Stage | CPU µs/chunk |\n|---|---:|");
+    }
     for (name, mut samples) in stages.into_iter().filter(|(name, _)| ran(name)) {
-        println!("| {name} | {} |", spread(&mut samples));
+        phases.push(PhaseStat {
+            name: name.to_string(),
+            samples_ns: samples.iter().map(|u| u * 1000.0).collect(),
+            chunks: n,
+            entities: total_entities,
+        });
+        if !json {
+            println!("| {name} | {} |", spread(&mut samples));
+        }
     }
 
     // Codec matrix. Each row: payload, codec, and its bytes once compressed.
@@ -511,11 +816,28 @@ fn main() -> Result<(), Error> {
         }
     }
     let reference = packed[0].iter().map(Vec::len).sum::<usize>() as f64 / n as f64;
-    println!(
-        "\n| Payload + codec | Bytes/chunk | vs nbt + zlib-6 | In 4 KiB sectors | Compress µs | Decompress µs |"
-    );
-    println!("|---|---:|---:|---:|---:|---:|");
+    if !json {
+        println!(
+            "\n| Payload + codec | Bytes/chunk | vs nbt + zlib-6 | In 4 KiB sectors | Compress µs | Decompress µs |"
+        );
+        println!("|---|---:|---:|---:|---:|---:|");
+    }
     for (i, ((payload, (codec, _, _), _), (enc, dec))) in rows.iter().zip(&mut times).enumerate() {
+        phases.push(PhaseStat {
+            name: format!("{payload}+{codec} compress"),
+            samples_ns: enc.iter().map(|u| u * 1000.0).collect(),
+            chunks: n,
+            entities: total_entities,
+        });
+        phases.push(PhaseStat {
+            name: format!("{payload}+{codec} decompress"),
+            samples_ns: dec.iter().map(|u| u * 1000.0).collect(),
+            chunks: n,
+            entities: total_entities,
+        });
+        if json {
+            continue;
+        }
         let bytes = packed[i].iter().map(Vec::len).sum::<usize>() as f64 / n as f64;
         let sectors = packed[i]
             .iter()
@@ -530,14 +852,43 @@ fn main() -> Result<(), Error> {
         );
     }
     if !have_chunks {
+        if json {
+            print_json(
+                &phases,
+                n,
+                total_entities,
+                seed,
+                small,
+                rounds,
+                &output_hash,
+                &encoded_hash,
+                &decoded_hash,
+                "world",
+            );
+        }
         return Ok(());
     }
 
     // SaveDir workloads: durable autosaves, warm loads, small-edit rounds.
     let mut results: Vec<(String, Vec<f64>)> = Vec::new();
-    let mut record = |name: String, value: f64| match results.iter_mut().find(|(n, _)| *n == name) {
-        Some((_, v)) => v.push(value),
-        None => results.push((name, vec![value])),
+    let mut record = |name: String,
+                      value: f64,
+                      ns_per_chunk: f64,
+                      measured_chunks: usize,
+                      measured_entities: usize| {
+        match results.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, v)) => v.push(value),
+            None => results.push((name.clone(), vec![value])),
+        }
+        match phases.iter_mut().find(|p| p.name == name) {
+            Some(p) => p.samples_ns.push(ns_per_chunk),
+            None => phases.push(PhaseStat {
+                name,
+                samples_ns: vec![ns_per_chunk],
+                chunks: measured_chunks,
+                entities: measured_entities,
+            }),
+        }
     };
     let mut disk = 0.0;
     let largest = [1024, 4096].into_iter().rfind(|&b| b <= chunks.len());
@@ -545,12 +896,17 @@ fn main() -> Result<(), Error> {
         for batch in [1024, 4096].into_iter().filter(|&b| b <= chunks.len()) {
             let dir = scratch.join(format!("autosave-{batch}-{round}"));
             let saves = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
+            let batch_entities: usize = chunks[..batch].iter().map(|c| chunk_entities(c)).sum();
             for pass in ["first", "again"] {
                 let start = Instant::now();
                 saves.save(&chunks[..batch], registry, &biomes)?;
+                let elapsed = start.elapsed();
                 record(
                     format!("autosave {batch}, {pass} (ms)"),
-                    start.elapsed().as_secs_f64() * 1e3,
+                    elapsed.as_secs_f64() * 1e3,
+                    elapsed.as_nanos() as f64 / batch as f64,
+                    batch,
+                    batch_entities,
                 );
             }
             drop(saves);
@@ -577,21 +933,27 @@ fn main() -> Result<(), Error> {
                             });
                         }
                     });
+                    let elapsed = start.elapsed();
                     record(
                         format!("warm load, {t} thread(s) (chunks/s)"),
-                        batch as f64 / start.elapsed().as_secs_f64(),
+                        batch as f64 / elapsed.as_secs_f64(),
+                        elapsed.as_nanos() as f64 / batch as f64,
+                        batch,
+                        batch_entities,
                     );
                 }
             }
             std::fs::remove_dir_all(&dir)?;
         }
-        // 256 chunks saved, then 20 rounds that each change one block in one section of each.
+        // Up to 256 chunks saved, then 20 rounds (2 in `--small`) that each change one block in one section of each.
         let dir = scratch.join(format!("edits-{round}"));
         let saves = SaveDir::new(dir.clone(), LevelShape::OVERWORLD);
         let mut edited: Vec<Arc<Chunk>> = chunks[..256.min(chunks.len())].to_vec();
+        let edited_entities: usize = edited.iter().map(|c| chunk_entities(c)).sum();
         saves.save(&edited, registry, &biomes)?;
         let mut per_round = Vec::new();
-        for edit in 0..20 {
+        let edits = if small { 2 } else { 20 };
+        for edit in 0..edits {
             for c in &mut edited {
                 Arc::make_mut(c).set(edit % 16, 40 + edit, 7, 1 + (edit as u32 % 3));
             }
@@ -600,13 +962,40 @@ fn main() -> Result<(), Error> {
             per_round.push(start.elapsed().as_secs_f64() * 1e3);
         }
         per_round.sort_by(f64::total_cmp);
-        record("edit round, 256 chunks, p50 (ms)".into(), per_round[10]);
+        let edited_len = edited.len() as f64;
+        let p50 = per_round[per_round.len() / 2];
+        let worst = per_round[per_round.len() - 1];
         record(
-            "edit round, 256 chunks, worst of 20 (ms)".into(),
-            per_round[19],
+            format!("edit round, {} chunks, p50 (ms)", edited.len()),
+            p50,
+            p50 * 1e6 / edited_len,
+            edited.len(),
+            edited_entities,
+        );
+        record(
+            format!("edit round, {} chunks, worst of {edits} (ms)", edited.len()),
+            worst,
+            worst * 1e6 / edited_len,
+            edited.len(),
+            edited_entities,
         );
         drop(saves);
         std::fs::remove_dir_all(&dir)?;
+    }
+    if json {
+        print_json(
+            &phases,
+            n,
+            total_entities,
+            seed,
+            small,
+            rounds,
+            &output_hash,
+            &encoded_hash,
+            &decoded_hash,
+            "synthetic",
+        );
+        return Ok(());
     }
     println!(
         "\n| SaveDir workload ({}) | Median [range] |\n|---|---:|",
