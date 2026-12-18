@@ -190,6 +190,19 @@ pub enum Input {
 }
 
 impl Input {
+    /// The `ClickType` name (`ClickType.name()` in a crash report).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Pickup => "PICKUP",
+            Self::QuickMove => "QUICK_MOVE",
+            Self::Swap => "SWAP",
+            Self::Clone => "CLONE",
+            Self::Throw => "THROW",
+            Self::QuickCraft => "QUICK_CRAFT",
+            Self::PickupAll => "PICKUP_ALL",
+        }
+    }
+
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "PICKUP" => Self::Pickup,

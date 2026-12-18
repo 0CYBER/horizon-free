@@ -150,6 +150,7 @@ impl Game<'_> {
             carried: host.hub.stack(&carried),
         });
         host.hub.send_to(conn, &content);
+        host.hub.note_carried_sent(conn, &carried);
     }
 
     /// A click on the guest's mount window; false for other windows.

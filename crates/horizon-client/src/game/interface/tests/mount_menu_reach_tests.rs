@@ -164,3 +164,104 @@ fn a_guests_mount_menu_holds_to_its_own_entity_interaction_range_plus_four() {
         "a creative guest's menu stayed open 9.5 blocks from the donkey's box"
     );
 }
+
+/// A bundle holding `inside` (or empty), as a click would carry it.
+fn bundle_holding(game: &Game<'_>, inside: Option<ItemStack>) -> ItemStack {
+    use horizon_client::bundle::Contents;
+    let mut bundle = ItemStack::new("minecraft:bundle", 1);
+    if let Some(mut stack) = inside {
+        let mut contents = Contents::of(game.res.items(), &bundle).expect("a bundle");
+        let count = stack.count;
+        assert_eq!(
+            contents.try_insert(game.res.items(), &mut stack, true),
+            count
+        );
+        contents.store(&mut bundle);
+    }
+    bundle
+}
+
+/// What a bundle stack holds, as `(item, count)` pairs.
+fn bundle_contents(game: &Game<'_>, stack: &ItemStack) -> Vec<(String, u32)> {
+    use horizon_client::bundle::Contents;
+    Contents::of(game.res.items(), stack)
+        .map(|c| {
+            c.items()
+                .iter()
+                .map(|s| (s.item.to_string(), s.count))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `doClick` PICKUP asks a bundle first (`tryItemClickBehaviourOverride`),
+/// on a mount menu too: a carried bundle absorbs the chest slot's stack
+/// instead of swapping with it, a bundle in the slot absorbs the carried
+/// stack, and a right click takes the bundle's next stack out into the
+/// empty slot.
+#[test]
+#[ignore = "daily"]
+fn a_bundle_takes_a_mount_menu_click_before_the_plain_pickup() {
+    let dirt = || ItemStack::new("minecraft:dirt", 3);
+    // The carried bundle left-clicked on a filled chest slot: the dirt
+    // goes inside, the bundle stays on the cursor.
+    let mut resources = None;
+    let mut game = game_with_open_donkey(0.0, &mut resources);
+    game.carried = Some(bundle_holding(&game, None));
+    *game.mount_slot_mut(super::CHEST) = Some(dirt());
+    game.click_filtered(super::CHEST, false);
+    assert!(
+        game.mount_slot(super::CHEST).is_none(),
+        "the dirt left the chest slot for the bundle"
+    );
+    let held = game.carried.clone().expect("the bundle stays carried");
+    assert_eq!(held.item.to_string(), "minecraft:bundle");
+    assert_eq!(
+        bundle_contents(&game, &held),
+        [("minecraft:dirt".to_owned(), 3)],
+        "the bundle holds the dirt"
+    );
+    drop(game);
+    // A bundle in the chest slot left-clicked with dirt on the cursor:
+    // the dirt goes inside, the bundle stays in the slot.
+    let mut resources = None;
+    let mut game = game_with_open_donkey(0.0, &mut resources);
+    game.carried = Some(dirt());
+    *game.mount_slot_mut(super::CHEST) = Some(bundle_holding(&game, None));
+    game.click_filtered(super::CHEST, false);
+    assert_eq!(
+        game.carried, None,
+        "the dirt left the cursor for the bundle"
+    );
+    let slotted = game
+        .mount_slot(super::CHEST)
+        .clone()
+        .expect("the bundle stays in the slot");
+    assert_eq!(slotted.item.to_string(), "minecraft:bundle");
+    assert_eq!(
+        bundle_contents(&game, &slotted),
+        [("minecraft:dirt".to_owned(), 3)],
+        "the slotted bundle holds the dirt"
+    );
+    drop(game);
+    // The carried bundle right-clicked on the empty chest slot: its next
+    // stack comes out into the slot, not the bundle itself.
+    let mut resources = None;
+    let mut game = game_with_open_donkey(0.0, &mut resources);
+    game.carried = Some(bundle_holding(&game, Some(dirt())));
+    game.click_filtered(super::CHEST, true);
+    let slotted = game
+        .mount_slot(super::CHEST)
+        .clone()
+        .expect("the dirt comes out into the slot");
+    assert_eq!(
+        (slotted.item.to_string(), slotted.count),
+        ("minecraft:dirt".to_owned(), 3)
+    );
+    let held = game.carried.clone().expect("the bundle stays carried");
+    assert_eq!(held.item.to_string(), "minecraft:bundle");
+    assert!(
+        bundle_contents(&game, &held).is_empty(),
+        "the bundle is empty after"
+    );
+}

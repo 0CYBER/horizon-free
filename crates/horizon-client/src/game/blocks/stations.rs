@@ -833,8 +833,141 @@ impl Game<'_> {
         }
         (s.kind != Kind::Loom, 64)
     }
+    /// `tryItemClickBehaviourOverride` on a filtered (mount) slot: the
+    /// carried stack's `BundleItem.overrideStackedOnOther`, then the
+    /// clicked one's `overrideOtherStackedOnMe`, as the menu engine's
+    /// PICKUP does. True when a bundle took the click. Every stack here
+    /// is worked on as an owned copy first, so the `Items` borrow of the
+    /// contents ops never crosses a `&mut self` write-back.
+    fn bundle_click_filtered(&mut self, slot: usize, right: bool) -> bool {
+        use horizon_client::bundle::{Contents, INSERT, INSERT_FAIL, REMOVE_ONE};
+        use horizon_client::menu::container_items::{
+            can_be_in_bundle, fits_inside_container_items,
+        };
+        let other = self.slot_mut(slot).clone();
+        let carried = self.carried.clone();
+        let items = self.items();
+        // `BundleItem.overrideStackedOnOther`: the carried bundle.
+        if let Some(mut bundle) = carried.clone()
+            && let Some(mut contents) = Contents::of(items, &bundle)
+            && other.is_some() != right
+        {
+            let sound = match &other {
+                // tryTransfer: what fits, taken from the slot.
+                Some(other) => {
+                    let mut moved = 0;
+                    let mut slot_after = Some(other.clone());
+                    if can_be_in_bundle(&self.loop_context, other) {
+                        let take = other.count.min(contents.room_for(items, other));
+                        if take > 0 {
+                            let mut taken = other.clone();
+                            taken.count = take;
+                            moved = contents.try_insert(items, &mut taken, true);
+                            let left = other.count - take + taken.count;
+                            slot_after = (left > 0).then(|| ItemStack {
+                                count: left,
+                                ..other.clone()
+                            });
+                        }
+                    }
+                    contents.store(&mut bundle);
+                    *self.slot_mut(slot) = slot_after;
+                    self.carried = Some(bundle);
+                    if moved > 0 { INSERT } else { INSERT_FAIL }
+                }
+                // removeOne into the empty slot; the rest goes back inside.
+                None => {
+                    let mut slot_after = None;
+                    let mut sound = None;
+                    let mut restore = false;
+                    if let Some(mut stack) = contents.remove_one(items) {
+                        let (ok, cap) = self.slot_rules(slot, &stack);
+                        if ok {
+                            let amount = stack.count.min(cap.min(self.max_stack(&stack)));
+                            slot_after = Some(ItemStack {
+                                count: amount,
+                                ..stack.clone()
+                            });
+                            stack.count -= amount;
+                        }
+                        if stack.count > 0 {
+                            let fits = fits_inside_container_items(&self.loop_context, &stack);
+                            contents.try_insert(items, &mut stack, fits);
+                            if stack.count > 0 {
+                                // The rest refused to go back inside (a mod
+                                // part now refuses this kind inside container
+                                // items): keep the bundle as it was, and the
+                                // slot empty, instead of losing the rest.
+                                restore = true;
+                                slot_after = None;
+                            }
+                        } else {
+                            sound = Some(REMOVE_ONE);
+                        }
+                    }
+                    if !restore {
+                        contents.store(&mut bundle);
+                    }
+                    *self.slot_mut(slot) = slot_after;
+                    self.carried = Some(bundle);
+                    sound.unwrap_or("")
+                }
+            };
+            if !sound.is_empty() {
+                self.player_menu_sound(sound);
+            }
+            return true;
+        }
+        // `BundleItem.overrideOtherStackedOnMe`: a click on a bundle in
+        // the slot. `allowModification` is the slot's rules for a mount
+        // slot (`mayPlace`); `mayPickup` always holds here.
+        let Some(mut bundle) = other.clone() else {
+            return false;
+        };
+        let Some(mut contents) = Contents::of(items, &bundle) else {
+            return false;
+        };
+        let allowed = self.slot_rules(slot, &bundle).0;
+        match (carried, right) {
+            (Some(mut held), false) => {
+                let moved = if allowed {
+                    let fits = fits_inside_container_items(&self.loop_context, &held);
+                    contents.try_insert(items, &mut held, fits)
+                } else {
+                    0
+                };
+                let sound = if moved > 0 { INSERT } else { INSERT_FAIL };
+                contents.store(&mut bundle);
+                *self.slot_mut(slot) = Some(bundle);
+                self.carried = (held.count > 0).then_some(held);
+                self.player_menu_sound(sound);
+                true
+            }
+            (None, true) => {
+                let removed = allowed.then(|| contents.remove_one(items)).flatten();
+                contents.store(&mut bundle);
+                *self.slot_mut(slot) = Some(bundle);
+                if let Some(removed) = removed {
+                    self.carried = Some(removed);
+                    self.player_menu_sound(REMOVE_ONE);
+                }
+                true
+            }
+            (held, _) => {
+                // toggleSelectedItem(-1), then the click goes on.
+                horizon_client::bundle::toggle_selected(&mut bundle, -1);
+                *self.slot_mut(slot) = Some(bundle);
+                self.carried = held;
+                false
+            }
+        }
+    }
+
     /// `AbstractContainerMenu.doClick` PICKUP on a filtered slot.
     pub(super) fn click_filtered(&mut self, slot: usize, right: bool) {
+        if self.bundle_click_filtered(slot, right) {
+            return;
+        }
         let carried = self.carried.take();
         let current = self.slot_mut(slot).take();
         let (new_slot, new_carried) = match (carried, current) {

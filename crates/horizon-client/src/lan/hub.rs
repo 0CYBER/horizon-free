@@ -3457,16 +3457,18 @@ impl Hub {
         let items: Vec<Option<ItemStack>> = (0..46).map(|s| self.guests[i].menu_slot(s)).collect();
         let net: Vec<_> = items.iter().map(|s| self.stack(s)).collect();
         let carried = self.guests[i].carried.clone();
-        let carried = self.stack(&carried);
+        let carried_net = self.stack(&carried);
         self.guests.update(i, |g| {
             g.menu_state = (g.menu_state + 1) & 0x7FFF;
             g.send(&C::ContainerSetContent(play::ContainerSetContent {
                 container: 0,
                 state: g.menu_state,
                 items: net,
-                carried,
+                carried: carried_net,
             }));
             g.menu_sent = items;
+            // `broadcastFullState` also tells the carried stack.
+            g.sent_carried = Some(carried);
             g.sent_selected = g.selected;
         })
     }
@@ -5788,6 +5790,9 @@ impl Hub {
                 g.menu_sent[slot] = now;
             });
         }
+        // broadcastChanges syncs the carried stack right after the slots
+        // (the inventory menu has no data slots after it).
+        self.sync_carried(i);
     }
     /// `ServerRecipeBook.sendInitialRecipeBook`: each book's open and
     /// filtering flags, then every known recipe.

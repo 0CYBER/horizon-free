@@ -82,6 +82,27 @@ fn slots_sent(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<play::Cont
     sent
 }
 
+/// The `SetCursorItem` packets the guest was sent since the last drain.
+fn cursor_sent(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<play::SetCursorItem> {
+    let mut bodies = Vec::new();
+    while let Ok(out) = rx.try_recv() {
+        match out {
+            crate::lan::Out::Packet(body) => bodies.push(body),
+            crate::lan::Out::Packets(batch) => bodies.extend(batch),
+            crate::lan::Out::Disconnect(_) => {}
+        }
+    }
+    let mut sent = Vec::new();
+    for body in bodies {
+        let mut reader = horizon_protocol::buf::Reader::new(&body);
+        let id = reader.varint().unwrap();
+        if let C::SetCursorItem(packet) = C::decode(id, reader.rest()).unwrap() {
+            sent.push(packet);
+        }
+    }
+    sent
+}
+
 /// The inventory menu (`ContainerSetSlot` window 0): the client is told the
 /// slots it was never sent, nothing more when the tick changed nothing, and
 /// only the slot whose stack changed underneath, its contents included.
@@ -220,6 +241,59 @@ fn an_open_container_syncs_the_slots_that_changed_and_no_others() {
     let resent = slots_sent(&rx);
     assert_eq!(resent.len(), 36, "the 36 player slots have no record");
     assert!(resent.iter().all(|p| p.item.is_none()), "and hold nothing");
+}
+
+/// `AbstractContainerMenu.broadcastChanges` ends with
+/// `synchronizeCarriedToRemote`: the inventory menu's per-tick sync tells
+/// the client a carried stack that changed outside any click answer,
+/// once, and nothing while it stays as last sent.
+#[test]
+fn the_inventory_sync_tells_a_carried_stack_changed_outside_a_click() {
+    let (mut hub, rx) = hub_with_a_guest();
+    // A fresh guest carries nothing and was told nothing: no packet.
+    hub.sync_player_state(0);
+    assert!(cursor_sent(&rx).is_empty(), "nothing carried, nothing sent");
+    // The server puts a stack on the cursor (no click involved).
+    hub.guests
+        .update(0, |g| g.carried = Some(ItemStack::new("minecraft:dirt", 3)));
+    hub.sync_player_state(0);
+    let sent = cursor_sent(&rx);
+    assert_eq!(sent.len(), 1, "the new carried stack, once");
+    assert_eq!(sent[0].item.as_ref().map(|item| item.count), Some(3));
+    hub.sync_player_state(0);
+    assert!(cursor_sent(&rx).is_empty(), "and only once");
+    // It leaves the cursor again, again outside a click.
+    hub.guests.update(0, |g| g.carried = None);
+    hub.sync_player_state(0);
+    let sent = cursor_sent(&rx);
+    assert_eq!(sent.len(), 1, "the empty cursor, once");
+    assert!(sent[0].item.is_none(), "and empty");
+    hub.sync_player_state(0);
+    assert!(cursor_sent(&rx).is_empty(), "and only once");
+}
+
+/// The open container's per-tick sync carries the same ending: a carried
+/// stack changed outside a click answer reaches the client once.
+#[test]
+fn an_open_container_sync_tells_a_carried_stack_changed_outside_a_click() {
+    let (mut hub, rx) = hub_with_a_guest();
+    let world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    hub.guests.update(0, |g| g.menu = Some(ender_menu(3)));
+    hub.sync_containers(&world);
+    assert!(cursor_sent(&rx).is_empty(), "nothing carried, nothing sent");
+    hub.guests
+        .update(0, |g| g.carried = Some(ItemStack::new("minecraft:dirt", 5)));
+    hub.sync_containers(&world);
+    let sent = cursor_sent(&rx);
+    assert_eq!(sent.len(), 1, "the new carried stack, once");
+    assert_eq!(sent[0].item.as_ref().map(|item| item.count), Some(5));
+    hub.sync_containers(&world);
+    assert!(cursor_sent(&rx).is_empty(), "and only once");
+    hub.guests.update(0, |g| g.carried = None);
+    hub.sync_containers(&world);
+    let sent = cursor_sent(&rx);
+    assert_eq!(sent.len(), 1, "the empty cursor, once");
+    assert!(sent[0].item.is_none(), "and empty");
 }
 
 /// A slot the click didn't touch but that changed before its answer (a block's

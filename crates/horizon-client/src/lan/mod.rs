@@ -18,6 +18,7 @@ mod body;
 pub mod border;
 pub mod box_memo;
 pub mod brake;
+pub mod carried_sync;
 pub mod chunk_cache;
 pub mod chunk_watch;
 pub mod chunks;

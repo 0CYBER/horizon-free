@@ -649,6 +649,10 @@ pub struct Guest {
     pub vehicle_effects: Option<(u32, Vec<SentEffect>)>,
     /// What the client believes the inventory menu holds (for change detection).
     pub menu_sent: Vec<Option<ItemStack>>,
+    /// `AbstractContainerMenu.lastSentCarried`: the carried stack the
+    /// client was last told, `None` until the first tell. Seeded with the
+    /// empty stack a fresh client starts with.
+    pub sent_carried: Option<Option<ItemStack>>,
     pub menu_state: i32,
     /// `lastSentHealth`, `lastSentFood` and `lastFoodSaturationZero`.
     pub sent_health: Option<(f32, i32, bool)>,
@@ -1153,6 +1157,7 @@ impl Guest {
             sent_boss_bars: std::collections::HashMap::new(),
             vehicle_effects: None,
             menu_sent: vec![None; 46],
+            sent_carried: Some(None),
             menu_state: 0,
             sent_health: None,
             sent_xp: None,

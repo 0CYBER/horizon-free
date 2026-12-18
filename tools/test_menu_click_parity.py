@@ -25,7 +25,9 @@ server's furnace menus over their block entities (`*_be`: a new input restarts
 cooking, other clicks keep its progress). Bundles (empty, partly and fully
 loaded, nested) are among the stacks and often in hand, for BundleItem's click
 overrides. After every click the slots, carried stack, data slots, drops and
-the player's sounds are compared.
+the player's sounds are compared; a click that throws compares the exception
+name and the "Container click" crash details (Menu Type, Menu Class, Slot
+Count, Slot, Button, Type) the oracle reads off vanilla's ReportedException.
 """
 import argparse
 import json

@@ -1,0 +1,1 @@
+horizon-client game::mount_menu::reach_tests::a_bundle_takes_a_mount_menu_click_before_the_plain_pickup lib daily resources

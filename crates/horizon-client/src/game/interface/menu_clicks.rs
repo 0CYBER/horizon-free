@@ -219,11 +219,28 @@ impl Game<'_> {
                 };
                 clicks.push((menu_slot, button, input));
             }
+            let mut detail_keys = Vec::new();
             for (menu_slot, button, input) in clicks {
-                if menu.click(env, menu_slot, button, input).is_err() {
-                    // Vanilla's server throws: nothing of this click is kept.
-                    return Some(false);
+                // `AbstractContainerMenu.clicked`: the "Container click"
+                // crash details are set before the click runs, because a
+                // throw becomes a `ReportedException` naming them.
+                let details = menu.crash_details(menu_slot, button, input);
+                for (key, value) in &details {
+                    horizon_client::crash::set_detail(key, value.clone());
+                    if !detail_keys.contains(key) {
+                        detail_keys.push(*key);
+                    }
                 }
+                if let Err(exception) = menu.click(env, menu_slot, button, input) {
+                    // The `ReportedException` equivalent: the crash hook
+                    // writes the report with the details above. The panic
+                    // unwinds `menu_session` before anything is copied
+                    // back, so nothing of this click is kept.
+                    panic!("{exception}");
+                }
+            }
+            for key in detail_keys {
+                horizon_client::crash::clear_detail(key);
             }
             Some(true)
         });

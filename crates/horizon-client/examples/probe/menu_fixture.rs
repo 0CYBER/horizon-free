@@ -255,6 +255,11 @@ pub fn main() -> horizon_client::Result<()> {
                 }
                 _ => {}
             }
+            // `AbstractContainerMenu.clicked` sets the "Container click"
+            // crash details before the click runs; on an error the line
+            // below prints them, as the oracle reads them off the
+            // `ReportedException`.
+            let mut crash_details = None;
             let clicked = if op[2] == "QUICK_MOVE_ALL" {
                 // A Shift double click: lastQuickMoved is the op's fourth field.
                 let moved = parse_stack(op[3].as_str().unwrap_or("-"))?;
@@ -264,6 +269,7 @@ pub fn main() -> horizon_client::Result<()> {
                 }
             } else {
                 let kind = Input::parse(op[2].as_str().unwrap_or_default()).ok_or("input")?;
+                crash_details = Some(menu.crash_details(slot, button, kind));
                 menu.click(&env, slot, button, kind)
             };
             if let Some(f) = furnace.as_mut() {
@@ -280,7 +286,15 @@ pub fn main() -> horizon_client::Result<()> {
             }
             match clicked {
                 Ok(()) => out += &format!("{}\n", state(&menu)),
-                Err(name) => out += &format!("error {name}\n"),
+                Err(name) => {
+                    out += &format!("error {name}");
+                    if let Some(details) = crash_details {
+                        for (key, value) in details {
+                            out += &format!(" | {key}={value}");
+                        }
+                    }
+                    out += "\n";
+                }
             }
         }
         out += "end\n";
