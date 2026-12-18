@@ -328,6 +328,10 @@ path = "../horizon-client/tests/wide_states.rs"
 name = "chunk_encoding_bench"
 path = "../horizon-client/examples/chunk_encoding_bench.rs"
 
+[[bin]]
+name = "chunk_install_bench"
+path = "../horizon-client/examples/chunk_install_bench.rs"
+
 [[example]]
 name = "entity_tick_bench"
 path = "../horizon-client/examples/entity_tick_bench.rs"

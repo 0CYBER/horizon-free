@@ -1,0 +1,6 @@
+# The bench's #[path] inclusion of game/network/remote_chunks.rs puts that
+# file's daily test in this binary's source tree, so the ignored-test
+# inventory requires an exact row for the bin target. The test itself runs
+# daily under horizon-client's lib target (daily-horizon-client-ingress.txt);
+# this target's test build excludes the included file (chunk_install_bench.rs).
+horizon-client-lib game::remote_chunks::tests::client_tick_retires_only_the_captured_packets_in_order bin:chunk_install_bench daily resources
