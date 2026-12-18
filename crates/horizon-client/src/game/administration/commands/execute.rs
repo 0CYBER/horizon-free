@@ -231,6 +231,80 @@ impl Game<'_> {
                 .raw
                 .get(&id)
                 .map_or([0.0; 2], horizon_client::entity_nbt::loaded_rotation),
+            // The kinds `/rotate` turns in `set_rotation_in_level`: each reads
+            // back the slot its writer wrote (see vehicle_teleport.rs), so a
+            // rotation selector or a relative turn (`rotate @s ~ ~` under
+            // `at @s`) sees the turn instead of [0, 0].
+            Target::Tnt(id) => self
+                .tnts
+                .iter()
+                .find(|t| t.id == id)
+                .map_or([0.0; 2], |t| t.rotation),
+            Target::Falling(id) => self
+                .falling
+                .iter()
+                .find(|f| f.id == id)
+                .map_or([0.0; 2], |f| f.rotation),
+            Target::Rocket(id) => self
+                .rockets
+                .iter()
+                .find(|r| r.id == id)
+                .map_or([0.0; 2], |r| r.rotation),
+            Target::Trident(id) => self
+                .tridents
+                .iter()
+                .find(|t| t.id == id)
+                .map_or([0.0; 2], |t| [t.yaw, t.pitch]),
+            Target::Crystal(id) => self
+                .crystals
+                .iter()
+                .find(|c| c.id == id)
+                .map_or([0.0; 2], |c| c.rotation),
+            // The dragon model keeps no pitch: its save writes 0.0.
+            Target::Dragon(id) => self
+                .dragon
+                .as_ref()
+                .filter(|d| d.id == id)
+                .map_or([0.0; 2], |d| [d.yaw, 0.0]),
+            // A cushion's yaw is its own; its pitch stays in its saved
+            // compound, as `cushion_to_nbt` reads it.
+            Target::Cushion(id) => self.cushions.iter().find(|c| c.id == id).map_or(
+                [0.0; 2],
+                |c| {
+                    [
+                        c.yaw,
+                        self.persist
+                            .raw
+                            .get(&id)
+                            .map_or(0.0, |raw| horizon_client::entity_nbt::loaded_rotation(raw)[1]),
+                    ]
+                },
+            ),
+            // A spawner's rotation lives in its saved compound (normalized
+            // at load), where `/rotate` writes it.
+            Target::Spawner(id) => self
+                .ominous_spawners
+                .iter()
+                .find(|s| s.id == id)
+                .map_or([0.0; 2], |s| {
+                    s.raw
+                        .as_deref()
+                        .map_or([0.0; 2], horizon_client::entity_nbt::loaded_rotation)
+                }),
+            // A painting's yaw is its facing's (`painting_to_nbt`); its pitch
+            // is the loaded one `/rotate` writes into its saved compound.
+            Target::Painting(id) => self
+                .paintings
+                .iter()
+                .find(|p| p.id == id)
+                .map_or([0.0; 2], |p| {
+                    [
+                        f32::from(p.facing) * 90.0,
+                        self.persist.raw.get(&id).map_or(0.0, |raw| {
+                            horizon_client::entity_nbt::loaded_rotation(raw)[1]
+                        }),
+                    ]
+                }),
             _ => [0.0; 2],
         }
     }

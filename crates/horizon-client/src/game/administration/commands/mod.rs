@@ -1623,7 +1623,7 @@ impl Game<'_> {
     }
     /// Writes `rotation` to the saved compound of an entity whose model has no slot for it (a cloud, a
     /// cushion's pitch): where `/data get` and the save read it.
-    fn write_raw_rotation(&mut self, id: u32, rotation: [f32; 2]) {
+    pub(in crate::game) fn write_raw_rotation(&mut self, id: u32, rotation: [f32; 2]) {
         use horizon_core::nbt::{Compound, JavaString, Tag};
         let float = |v: f32| Tag::Float(if v == 0.0 { 0 } else { v.to_bits() });
         if let Tag::Compound(raw) = self

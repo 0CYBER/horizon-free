@@ -1,0 +1,2 @@
+# `/rotate` (`Entity.forceSetRotation`) turns the remaining entity kinds in the slot their save reads `Rotation` from, with the prepared 26.3 data.
+horizon-client game::vehicle_teleport::tests::rotate_turns_remaining_kinds lib daily resources

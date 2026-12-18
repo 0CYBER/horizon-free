@@ -855,6 +855,159 @@ impl Game<'_> {
                     });
                 }
             }
+            // The kinds below: `Entity.forceSetRotation` sets every entity's
+            // yRot/xRot (and their old values), and `Entity.saveWithoutId`
+            // writes that pair as `Rotation`. Each arm turns the slot the
+            // kind's save reads its `Rotation` from, where it has one.
+            Target::Tnt(id) => {
+                if let Some(t) = self.tnts.iter_mut().find(|t| t.id == id) {
+                    t.set_rotation([yaw, pitch.unwrap_or(f32::NAN)]);
+                }
+            }
+            Target::Falling(id) => {
+                if let Some(i) = self.falling.iter().position(|f| f.id == id) {
+                    self.falling
+                        .update(i, |f| f.set_rotation([yaw, pitch.unwrap_or(f32::NAN)]));
+                }
+            }
+            Target::Rocket(id) => {
+                if let Some(r) = self.rockets.iter_mut().find(|r| r.id == id) {
+                    r.set_rotation([yaw, pitch.unwrap_or(f32::NAN)]);
+                }
+            }
+            Target::Trident(id) => {
+                if let Some(t) = self.tridents.iter_mut().find(|t| t.id == id) {
+                    t.set_rotation([yaw, pitch.unwrap_or(f32::NAN)]);
+                }
+            }
+            Target::Crystal(id) => {
+                if let Some(c) = self.crystals.iter_mut().find(|c| c.id == id) {
+                    if yaw.is_finite() {
+                        c.rotation[0] = yaw;
+                    }
+                    if let Some(pitch) = pitch {
+                        c.rotation[1] = pitch;
+                    }
+                }
+            }
+            // The dragon model keeps no pitch: its save writes 0.0, as a
+            // loaded pitch is dropped there too.
+            Target::Dragon(id) => {
+                if let Some(d) = self.dragon.get_mut(id)
+                    && yaw.is_finite()
+                {
+                    d.yaw = yaw;
+                    d.previous_yaw = yaw;
+                }
+            }
+            Target::Cushion(id) => {
+                // `cushion_to_nbt`: the yaw is the cushion's, the pitch stays
+                // in its saved compound, as loaded.
+                let mut cushion_yaw = None;
+                if let Some(c) = self.cushions.iter_mut().find(|c| c.id == id) {
+                    if yaw.is_finite() {
+                        c.yaw = yaw;
+                    }
+                    cushion_yaw = Some(c.yaw);
+                }
+                if let (Some(pitch), Some(yaw)) = (pitch, cushion_yaw) {
+                    self.write_raw_rotation(id, [yaw, pitch]);
+                }
+            }
+            Target::Cloud(id) => {
+                // A cloud's model has no rotation slot: its saved compound
+                // holds it, where `/data get` and the save read it.
+                if self.breath_clouds.iter().any(|c| c.id == id) {
+                    let cur = self.persist.raw.get(&id).map_or(
+                        [0.0, 0.0],
+                        horizon_client::entity_nbt::loaded_rotation,
+                    );
+                    self.write_raw_rotation(
+                        id,
+                        [
+                            if yaw.is_finite() { yaw } else { cur[0] },
+                            pitch.unwrap_or(cur[1]),
+                        ],
+                    );
+                }
+            }
+            Target::Spawner(id) => {
+                // The spawner's saved compound holds its rotation (normalized
+                // at load); its save writes it back from there.
+                if let Some(i) = self.ominous_spawners.iter().position(|e| e.id == id) {
+                    self.ominous_spawners.update(i, |s| {
+                        let cur = s.raw.as_deref().map_or(
+                            [0.0, 0.0],
+                            horizon_client::entity_nbt::loaded_rotation,
+                        );
+                        let rotation = [
+                            if yaw.is_finite() { yaw } else { cur[0] },
+                            pitch.unwrap_or(cur[1]),
+                        ];
+                        let raw = s.raw.get_or_insert_with(|| {
+                            Box::new(Tag::Compound(horizon_core::nbt::Compound::new()))
+                        });
+                        if let Tag::Compound(map) = &mut **raw {
+                            map.insert(
+                                "Rotation".into(),
+                                Tag::List(
+                                    rotation
+                                        .iter()
+                                        .map(|v| {
+                                            Tag::Float(if *v == 0.0 { 0 } else { v.to_bits() })
+                                        })
+                                        .collect(),
+                                ),
+                            );
+                        }
+                    });
+                }
+            }
+            Target::General(id) => {
+                if let Some(row) = self
+                    .resident_entities
+                    .general
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.id == id)
+                {
+                    if yaw.is_finite() {
+                        row.rotation[0] = yaw;
+                    }
+                    if let Some(pitch) = pitch {
+                        row.rotation[1] = pitch;
+                    }
+                }
+            }
+            Target::Painting(id) => {
+                // `Painting.readAdditionalSaveData` -> `HangingEntity.setDirection`
+                // rewrites the yaw from the facing on load but leaves the pitch
+                // as loaded, so the pitch alone persists: it lives in the saved
+                // compound, where `painting_to_nbt` reads it. The yaw a turn
+                // sets is transient in vanilla too (dropped at the next load).
+                if let Some(pitch) = pitch
+                    && self.paintings.iter().any(|p| p.id == id)
+                {
+                    let cur = self.persist.raw.get(&id).map_or(
+                        [0.0, pitch],
+                        horizon_client::entity_nbt::loaded_rotation,
+                    );
+                    self.write_raw_rotation(id, [cur[0], pitch]);
+                }
+            }
+            // No turn survives (or is modelled) for these kinds:
+            // - `ItemFrame.setDirection` rewrites yaw and pitch from the facing
+            //   on load (`readAdditionalSaveData`), and the frame's bounds,
+            //   facing and item rotation never follow yRot/xRot; the saved
+            //   `Rotation` is the facing's, as vanilla's is after load.
+            // - A fishing hook keeps no saved form here (`/data get` answers
+            //   none) and its flight recomputes the angles from its motion;
+            //   only a mod's handle names one.
+            // - A dragon part is unsaved (`shouldBeSaved` false) and is placed
+            //   by its dragon each tick.
+            // - A natural leash knot is left out by `without_knots` before
+            //   `/rotate` ever turns a target.
+            Target::Frame(_) | Target::Hook(_) | Target::DragonPart(_) | Target::Knot(_) => {}
             _ => {}
         }
     }
@@ -919,6 +1072,118 @@ mod tests {
             horizon_client::entity_nbt::rotation(&arrow_tag),
             [90.0, -45.0]
         );
+    }
+    /// `/rotate` is `Entity.forceSetRotation` on every entity: the remaining
+    /// kinds take the turn in the slot their save reads `Rotation` from. A
+    /// painting's yaw reverts to its facing's (as vanilla's does at load:
+    /// `HangingEntity.setDirection` rewrites it), its pitch persists; an item
+    /// frame's turn does not survive at all (its `setDirection` rewrites both
+    /// axes on load), and a dragon keeps no pitch.
+    #[test]
+    #[ignore = "daily"]
+    fn rotate_turns_remaining_kinds() {
+        use crate::game::game_tests::tests::server_game;
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        for command in [
+            "summon minecraft:tnt 0.5 100 0.5 {NoGravity:1b,Fuse:10000}",
+            "summon minecraft:falling_block 5.5 100 0.5 {BlockState:{Name:\"minecraft:sand\"},Time:1,NoGravity:1b}",
+            "summon minecraft:firework_rocket 10.5 100 0.5 {NoGravity:1b}",
+            "summon minecraft:trident 15.5 100 0.5 {NoGravity:1b,inGround:1b}",
+            "summon minecraft:end_crystal 20.5 100 0.5",
+            "summon minecraft:cushion 25.5 100 0.5",
+            "summon minecraft:area_effect_cloud 30.5 100 0.5 {Duration:100000}",
+            "summon minecraft:ominous_item_spawner 35.5 100 0.5 {item:{id:\"minecraft:diamond\",count:1},spawn_item_after_ticks:1000000}",
+            "summon minecraft:painting 40.5 100 0.5 {block_pos:[I;40,100,0],facing:0b,variant:\"minecraft:kebab\"}",
+            "summon minecraft:item_frame 45.5 100 0.5 {block_pos:[I;45,100,0],Facing:2b}",
+            "summon minecraft:ender_dragon 50.5 100 0.5 {NoAI:1b}",
+        ] {
+            assert!(game.run_command(command), "{command}");
+        }
+        for ty in [
+            "minecraft:tnt",
+            "minecraft:falling_block",
+            "minecraft:firework_rocket",
+            "minecraft:trident",
+            "minecraft:end_crystal",
+            "minecraft:cushion",
+            "minecraft:area_effect_cloud",
+            "minecraft:ominous_item_spawner",
+            "minecraft:painting",
+            "minecraft:item_frame",
+            "minecraft:ender_dragon",
+        ] {
+            assert!(
+                game.run_command(&format!("rotate @e[type={ty},limit=1] 90 -45")),
+                "{ty}"
+            );
+        }
+        macro_rules! rotation {
+            ($t:expr) => {
+                horizon_client::entity_nbt::rotation(&game.command_target_nbt($t).unwrap())
+            };
+        }
+        assert_eq!(game.tnts.last().unwrap().rotation, [90.0, -45.0]);
+        let tnt = game.tnts.last().unwrap().id;
+        assert_eq!(rotation!(Target::Tnt(tnt)), [90.0, -45.0]);
+        assert_eq!(game.falling.last().unwrap().rotation, [90.0, -45.0]);
+        let falling = game.falling.last().unwrap().id;
+        assert_eq!(rotation!(Target::Falling(falling)), [90.0, -45.0]);
+        assert_eq!(game.rockets.last().unwrap().rotation, [90.0, -45.0]);
+        let rocket = game.rockets.last().unwrap().id;
+        assert_eq!(rotation!(Target::Rocket(rocket)), [90.0, -45.0]);
+        let trident = game.tridents.last().unwrap();
+        assert_eq!([trident.yaw, trident.pitch], [90.0, -45.0]);
+        let trident_id = trident.id;
+        assert_eq!(rotation!(Target::Trident(trident_id)), [90.0, -45.0]);
+        assert_eq!(game.crystals.last().unwrap().rotation, [90.0, -45.0]);
+        let crystal = game.crystals.last().unwrap().id;
+        assert_eq!(rotation!(Target::Crystal(crystal)), [90.0, -45.0]);
+        assert_eq!(game.cushions.last().unwrap().yaw, 90.0);
+        let cushion = game.cushions.last().unwrap().id;
+        assert_eq!(rotation!(Target::Cushion(cushion)), [90.0, -45.0]);
+        let cloud = game.breath_clouds.last().unwrap().id;
+        assert_eq!(rotation!(Target::Cloud(cloud)), [90.0, -45.0]);
+        let spawner = game.ominous_spawners.last().unwrap().id;
+        assert_eq!(rotation!(Target::Spawner(spawner)), [90.0, -45.0]);
+        // Facing 0 (south): the yaw stays the facing's, the pitch persists.
+        let painting = game.paintings.last().unwrap().id;
+        assert_eq!(rotation!(Target::Painting(painting)), [0.0, -45.0]);
+        // Facing 2 (north): both axes stay the facing's; the turn is dropped,
+        // as vanilla drops it at load.
+        let frame = game.item_frames.last().unwrap().id;
+        assert_eq!(rotation!(Target::Frame(frame)), [180.0, 0.0]);
+        let dragon = game.dragon.as_ref().unwrap();
+        assert_eq!([dragon.yaw, dragon.previous_yaw], [90.0, 90.0]);
+        let dragon_id = dragon.id;
+        assert_eq!(rotation!(Target::Dragon(dragon_id)), [90.0, 0.0]);
+        // The command readers (`target_rotation`, behind the `x_rotation` /
+        // `y_rotation` selector arguments, `execute at`/`rotated as` and a
+        // relative turn) read the same slots back, not [0, 0].
+        assert_eq!(game.target_rotation(Target::Tnt(tnt)), [90.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Falling(falling)), [90.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Rocket(rocket)), [90.0, -45.0]);
+        assert_eq!(
+            game.target_rotation(Target::Trident(trident_id)),
+            [90.0, -45.0]
+        );
+        assert_eq!(game.target_rotation(Target::Crystal(crystal)), [90.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Cushion(cushion)), [90.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Cloud(cloud)), [90.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Spawner(spawner)), [90.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Painting(painting)), [0.0, -45.0]);
+        assert_eq!(game.target_rotation(Target::Dragon(dragon_id)), [90.0, 0.0]);
+        // A relative turn under `at @s` keeps the turned angles, and the
+        // rotation selector arguments match them.
+        assert!(game.run_command(
+            "execute as @e[type=minecraft:tnt,limit=1] at @s run rotate @s ~ ~"
+        ));
+        assert_eq!(game.tnts.last().unwrap().rotation, [90.0, -45.0]);
+        assert!(game.run_command(
+            "execute if entity @e[type=minecraft:tnt,y_rotation=90,x_rotation=-45,limit=1]"
+        ));
     }
     #[test]
     fn an_absolute_turn_keeps_the_riders_angle_to_the_vehicle() {
