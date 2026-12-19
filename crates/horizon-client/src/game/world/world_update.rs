@@ -564,12 +564,8 @@ impl Game<'_> {
             .add(super::region_profile::Step::StreamEntities, timing);
         self.native_full_chunk_snapshots(&modified);
         let saved: Result<()> = if modified.is_empty() {
-            if census.is_some()
-                && keys
-                    .iter()
-                    .any(|&key| self.save.has_pending_region_write(key))
-            {
-                self.save.flush()
+            if census.is_some() {
+                self.save.flush_columns(keys)
             } else {
                 Ok(())
             }
@@ -584,38 +580,35 @@ impl Game<'_> {
                     Some(poi_claims),
                 )?;
                 if census.is_some() {
-                    self.save.flush()?;
+                    self.save.flush_columns(keys)?;
                 }
                 Ok(())
             })
         };
-        let ok = if let Err(e) = &saved {
-            if !e.is::<horizon_client::save::StorageFailed>() {
-                log::warn!("Horizon: keeping dirty chunks after a failed unload save: {e}");
-            }
-            if let Some(census) = &mut census {
-                census.retain(|(place, _)| {
-                    !matches!(*place, Place::Chunk { cx, cz, .. } if self.world.modified.contains(&(cx, cz)))
-                });
-            }
-            false
-        } else {
-            if let Some(census) = &census {
-                let failed = self.save.failed_chunk_writes();
-                let saved_chunks: std::collections::HashSet<_> = modified
-                    .iter()
-                    .map(|chunk| (chunk.x, chunk.z))
-                    .filter(|key| !failed.contains(key))
-                    .collect();
+        let rejected = census.is_some() && {
+            let failed = self.restore_failed_chunks();
+            keys.iter().any(|key| failed.contains(key))
+        };
+        if let Err(e) = &saved
+            && !e.is::<horizon_client::save::StorageFailed>()
+        {
+            log::warn!("Horizon: keeping dirty chunks after a failed unload save: {e}");
+        }
+        let ok = saved.is_ok() && !rejected;
+        if let Some(census) = &mut census {
+            if ok {
                 for entry in census {
-                    if matches!(entry.0, Place::Chunk { cx, cz, .. } if saved_chunks.contains(&(cx, cz)))
+                    if matches!(entry.0, Place::Chunk { cx, cz, .. } if self.world.modified.contains(&(cx, cz)))
                     {
                         self.publish_provenance_census(Pass::Save, std::slice::from_ref(entry));
                     }
                 }
+            } else {
+                census.retain(|(place, _)| {
+                    !matches!(*place, Place::Chunk { cx, cz, .. } if self.world.modified.contains(&(cx, cz)))
+                });
             }
-            true
-        };
+        }
         if let Some(census) = census {
             self.publish_provenance_census(Pass::Unload, &census);
         }

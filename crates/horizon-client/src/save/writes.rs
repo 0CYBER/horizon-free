@@ -30,6 +30,11 @@ pub(super) struct Writer {
     thread: std::thread::JoinHandle<()>,
 }
 
+struct Rejection {
+    sequence: u64,
+    error: String,
+}
+
 /// Writes still queued or running, with a condition to wait for none.
 pub(super) struct Outstanding {
     count: Mutex<usize>,
@@ -37,7 +42,7 @@ pub(super) struct Outstanding {
     pub(super) error: Mutex<Option<String>>,
     /// Per-record errors belong to the snapshot still in `pending`, not
     /// to the writer. A successful replacement clears only its own error.
-    rejected: Mutex<HashMap<(Folder, i32, i32), String>>,
+    rejected: Mutex<HashMap<(Folder, i32, i32), Rejection>>,
     done: Condvar,
     /// What the folder's writes make stale: the portal blocks a search read from saved chunks.
     portals: saved_portals::SavedPortals,
@@ -68,6 +73,19 @@ impl Default for Outstanding {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Wait<'a> {
+    Async,
+    All,
+    Columns(&'a [(i32, i32)]),
+}
+
+impl From<bool> for Wait<'_> {
+    fn from(wait: bool) -> Self {
+        if wait { Self::All } else { Self::Async }
+    }
+}
+
 impl SaveDir {
     /// Queue `records` for the writer thread; with `wait`, return once
     /// they and every earlier write are on disk.
@@ -79,11 +97,11 @@ impl SaveDir {
     ) -> Result<()> {
         self.write_records_fenced(folder, records, wait, None)
     }
-    pub(super) fn write_records_fenced(
+    pub(super) fn write_records_fenced<'a>(
         &self,
         folder: &str,
         records: Vec<((i32, i32), Option<NamedTag>)>,
-        wait: bool,
+        wait: impl Into<Wait<'a>>,
         fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         let records = records
@@ -100,11 +118,11 @@ impl SaveDir {
     ) -> Result<()> {
         self.queue_fenced(folder, records, wait, None)
     }
-    pub(super) fn queue_fenced(
+    pub(super) fn queue_fenced<'a>(
         &self,
         folder: Folder,
         records: Vec<((i32, i32), Record)>,
-        wait: bool,
+        wait: impl Into<Wait<'a>>,
         fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         let records = records
@@ -126,23 +144,29 @@ impl SaveDir {
             .collect();
         self.queue_fenced_with_poi_and_callbacks(folder, records, poi, wait, None)
     }
-    pub(super) fn queue_fenced_with_poi_and_callbacks(
+    pub(super) fn queue_fenced_with_poi_and_callbacks<'a>(
         &self,
         folder: Folder,
         records: Vec<((i32, i32), Record, Option<PersistCallback>)>,
         poi: Vec<Record>,
-        wait: bool,
+        wait: impl Into<Wait<'a>>,
         fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         self.check_storage()?;
         if fence.is_some_and(|abandoned| abandoned.load(Ordering::Acquire)) {
             return Err(WriteFenced.into());
         }
+        let wait = wait.into();
+        let barrier = || match wait {
+            Wait::Async => Ok(()),
+            Wait::All => self.flush(),
+            Wait::Columns(keys) => self.flush_columns(keys),
+        };
         if records.is_empty() {
-            return if wait { self.flush() } else { Ok(()) };
+            return barrier();
         }
         let mut batch = self.register_fenced_with_poi_and_callbacks(folder, records, poi, fence)?;
-        if !wait {
+        if matches!(wait, Wait::Async) {
             return self.submit(batch);
         }
         // The current rejection map may already describe a later submission
@@ -153,7 +177,7 @@ impl SaveDir {
         if fence.is_some_and(|abandoned| abandoned.load(Ordering::Acquire)) {
             return Err(WriteFenced.into());
         }
-        self.flush()?;
+        barrier()?;
         let errors = result.recv().map_err(|_| "the region writer stopped")?;
         if errors.is_empty() {
             Ok(())
@@ -500,7 +524,13 @@ impl SaveDir {
                             let key = (folder, k.0, k.1);
                             if pending.get(&key).is_some_and(|p| p.0 == *seq) {
                                 if let Some(error) = outcome.records.remove(k) {
-                                    rejected.insert(key, error);
+                                    rejected.insert(
+                                        key,
+                                        Rejection {
+                                            sequence: *seq,
+                                            error,
+                                        },
+                                    );
                                 } else {
                                     pending.remove(&key);
                                     rejected.remove(&key);
@@ -552,7 +582,7 @@ impl SaveDir {
         if rejected.is_empty() {
             return Ok(());
         }
-        let mut errors: Vec<_> = rejected.values().map(String::as_str).collect();
+        let mut errors: Vec<_> = rejected.values().map(|r| r.error.as_str()).collect();
         errors.sort_unstable();
         Err(format!("unsaved {}", errors.join("; ")).into())
     }
@@ -561,6 +591,44 @@ impl SaveDir {
     pub fn flush_durable(&self) -> Result<()> {
         self.flush()?;
         self.ensure_durable()
+    }
+
+    /// Wait for the terrain, entities, POI and completion callbacks covered by a
+    /// provenance census. A replacement keeps its column pending. As with `flush`,
+    /// the caller handles individual rejections through `failed_chunk_writes`.
+    pub fn flush_columns(&self, columns: &[(i32, i32)]) -> Result<()> {
+        let mut count = self
+            .outstanding
+            .count
+            .lock()
+            .map_err(|_| "writer poisoned")?;
+        loop {
+            let writing = {
+                let pending = self.pending.lock().map_err(|_| "pending writes poisoned")?;
+                let rejected = self.outstanding.rejected.lock().unwrap();
+                columns.iter().any(|&(x, z)| {
+                    [Folder::Region, Folder::Entities, Folder::Poi]
+                        .into_iter()
+                        .any(|folder| {
+                            let key = (folder, x, z);
+                            pending.get(&key).is_some_and(|(seq, _)| {
+                                rejected.get(&key).is_none_or(|r| r.sequence != *seq)
+                            })
+                        })
+                })
+            };
+            if !writing {
+                break;
+            }
+            self.write_result()?;
+            count = self
+                .outstanding
+                .done
+                .wait(count)
+                .map_err(|_| "writer poisoned")?;
+        }
+        drop(count);
+        self.write_result()
     }
 
     /// Wait for the writer to drain and sync. Record encoding failures are

@@ -690,7 +690,7 @@ impl Game<'_> {
     /// Eager saves and asynchronous passes take their dirty keys before the
     /// encoder runs. Retry rejected snapshots that are still resident on the
     /// next level save, not on every tick.
-    fn restore_failed_chunks(&mut self) -> HashSet<(i32, i32)> {
+    pub(super) fn restore_failed_chunks(&mut self) -> HashSet<(i32, i32)> {
         let failed = self.save.failed_chunk_writes();
         for &key in &failed {
             if self.world.chunks.contains_key(&key) {
@@ -847,7 +847,11 @@ impl Game<'_> {
             if !self.region_write_allowed() {
                 return Err(super::region_saves::RegionAbandoned.into());
             }
-            let result = self.save.flush();
+            let result = if durable {
+                self.save.flush()
+            } else {
+                self.save.flush_columns(&keys)
+            };
             let failed = self.restore_failed_chunks();
             result?;
             if let Some(mut census) = census {

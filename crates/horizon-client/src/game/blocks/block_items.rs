@@ -1245,6 +1245,23 @@ mod styled_name_model_tests {
 
     #[test]
     #[ignore = "daily"]
+    fn provenance_rejected_unload_keeps_the_chunk_dirty() {
+        with_provenance_box(|game, _, _, _| {
+            let mut extra = horizon_client::save::ChunkExtras::default();
+            extra
+                .root
+                .insert("example:bad".into(), horizon_core::nbt::Tag::End);
+            Arc::make_mut(game.world.chunks.get_mut(&(0, 0)).unwrap()).saved =
+                Some(Arc::new(extra));
+            game.world.modified.insert((0, 0));
+            assert!(!game.save_departing_chunk_keys(&[(0, 0)]));
+            assert!(game.save.failed_chunk_writes().contains(&(0, 0)));
+            assert!(game.world.modified.contains(&(0, 0)));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn provenance_two_blasts_move_then_consume_the_shulker_shell() {
         use crate::game::explosion::{BlockInteraction, ExplosionSource};
         use horizon_core::provenance::{AlertKind, Pass};

@@ -5,6 +5,7 @@ horizon-client game::lan_actions::interaction::provenance_tests::provenance_gues
 horizon-client game::lan_actions::interaction::provenance_tests::provenance_ground_tick_consumes_burn_damage_void_and_despawn lib daily resources
 horizon-client game::block_items::styled_name_model_tests::provenance_same_block_commands_replace_the_shulker_shell lib daily resources
 horizon-client game::block_items::styled_name_model_tests::provenance_two_blasts_move_then_consume_the_shulker_shell lib daily resources
+horizon-client game::block_items::styled_name_model_tests::provenance_rejected_unload_keeps_the_chunk_dirty lib daily resources
 horizon-client game::block_items::styled_name_model_tests::provenance_unload_census_queues_the_removed_chunk_for_saving lib daily resources
 horizon-client game::lan::provenance_vehicle_tests::provenance_login_restores_watched_vehicle_into_a_sealed_empty_chunk lib daily resources
 horizon-client game::lan_actions::interaction::provenance_tests::provenance_unchanged_nested_turn_does_not_allocate lib daily resources

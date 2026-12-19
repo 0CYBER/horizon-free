@@ -2768,6 +2768,78 @@ fn a_failed_entity_read_preserves_the_stored_record_while_terrain_and_neighbours
 }
 
 #[test]
+fn a_column_barrier_waits_for_its_replacement_and_ignores_other_columns() {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    let old = save
+        .register(Folder::Entities, vec![((0, 0), Record::Delete)], Vec::new())
+        .unwrap();
+    let (entered, blocked) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let pause: PersistCallback = Box::new(move || {
+        entered.send(()).unwrap();
+        resume.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    save.queue_fenced_with_poi_and_callbacks(
+        Folder::Entities,
+        vec![((1, 0), Record::Delete, Some(pause))],
+        Vec::new(),
+        false,
+        None,
+    )
+    .unwrap();
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+    let entity = Tag::compound([("version", Tag::Int(7))]);
+    save.save_entities_later(vec![((0, 0), vec![entity.clone()])])
+        .unwrap();
+    save.submit(old).unwrap();
+    std::thread::scope(|scope| {
+        let (done, finished) = mpsc::channel();
+        let writer = &save;
+        scope.spawn(move || {
+            writer
+                .save_entities_for_census(Vec::new(), &HashSet::from([(2, 0)]), None)
+                .unwrap();
+            done.send(false).unwrap();
+            writer.flush_columns(&[(2, 0), (0, 0)]).unwrap();
+            done.send(true).unwrap();
+        });
+        assert!(!finished.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert!(finished.recv_timeout(Duration::from_millis(50)).is_err());
+        let earlier = save
+            .register(Folder::Entities, vec![((2, 0), Record::Delete)], Vec::new())
+            .unwrap();
+        release.send(()).unwrap();
+        save.flush_columns(&[(0, 0)]).unwrap();
+        assert!(finished.recv_timeout(Duration::from_millis(50)).is_err());
+        save.submit(earlier).unwrap();
+        assert!(finished.recv_timeout(Duration::from_secs(2)).unwrap());
+    });
+    let reopened = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    assert_eq!(reopened.load_entities(0, 0), vec![entity]);
+}
+
+#[test]
+fn entity_census_reports_its_rejected_submission() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    let invalid = Tag::compound([("invalid", Tag::End)]);
+    let error = save
+        .save_entities_for_census(
+            vec![((3, 4), vec![invalid])],
+            &HashSet::from([(3, 4)]),
+            None,
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("entities record 3,4"), "{error}");
+}
+
+#[test]
 fn failed_async_writes_are_readable_and_never_reported_durable() {
     let dir = std::env::temp_dir().join(format!("horizon-save-failure-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2778,6 +2850,7 @@ fn failed_async_writes_are_readable_and_never_reported_durable() {
     let entity = Tag::compound([("version", Tag::Int(3))]);
     save.save_entities_later(vec![((0, 0), vec![entity.clone()])])
         .unwrap();
+    assert!(save.flush_columns(&[(0, 0)]).is_err());
     assert!(save.flush().is_err());
     assert!(save.writes_finished().is_err());
     assert_eq!(save.load_entities(0, 0), vec![entity]);

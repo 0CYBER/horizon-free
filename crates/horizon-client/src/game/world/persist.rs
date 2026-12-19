@@ -2558,8 +2558,12 @@ impl Game<'_> {
             }
             self.prune_entity_memory();
             let fence = self.regions.abandoned.as_deref();
-            self.save
-                .save_entities_fenced(chunks, wait || census.is_some(), fence)?;
+            if !wait && census.is_some() {
+                self.save
+                    .save_entities_for_census(chunks, &held_keys, fence)?;
+            } else {
+                self.save.save_entities_fenced(chunks, wait, fence)?;
+            }
             if let Some(census) = census {
                 self.publish_provenance_census(horizon_core::provenance::Pass::Save, &census);
             }
@@ -2659,8 +2663,11 @@ impl Game<'_> {
         }
         self.prune_entity_memory();
         let fence = self.regions.abandoned.as_deref();
-        self.save
-            .save_entities_fenced(chunks, wait || census.is_some(), fence)?;
+        if !wait && census.is_some() {
+            self.save.save_entities_for_census(chunks, &keys, fence)?;
+        } else {
+            self.save.save_entities_fenced(chunks, wait, fence)?;
+        }
         if let Some(census) = census {
             self.publish_provenance_census(horizon_core::provenance::Pass::Save, &census);
         }
@@ -2842,7 +2849,7 @@ impl Game<'_> {
             .map(|(key, entities)| (*key, entities.len()))
             .collect();
         let saved = if census.is_some() {
-            self.save.save_entities(chunks)
+            self.save.save_entities_for_census(chunks, &keys, None)
         } else {
             self.save.save_entities_later(chunks)
         };

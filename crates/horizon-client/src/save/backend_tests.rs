@@ -293,6 +293,8 @@ fn asynchronous_terrain_rejections_keep_old_poi_until_the_repair_is_durable() {
     extra.root.insert("example:bad".into(), Tag::End);
     Arc::make_mut(&mut chunks[1]).saved = Some(Arc::new(extra));
     save.save_later(&chunks, registry(), biomes()).unwrap();
+    save.flush_columns(&[(1, 0)]).unwrap();
+    assert_eq!(save.failed_chunk_writes(), HashSet::from([(1, 0)]));
     save.flush().unwrap();
     assert!(save.writes_finished().unwrap());
     let error = save.ensure_durable().unwrap_err().to_string();
@@ -310,6 +312,8 @@ fn asynchronous_terrain_rejections_keep_old_poi_until_the_repair_is_durable() {
     drop(on_disk);
 
     save.save_later(&[repaired], registry(), biomes()).unwrap();
+    save.flush_columns(&[(1, 0)]).unwrap();
+    assert!(save.failed_chunk_writes().is_empty());
     save.flush_durable().unwrap();
     assert!(save.failed_chunk_writes().is_empty());
     assert_eq!(save.pending_writes(), 0);

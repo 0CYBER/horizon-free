@@ -4949,10 +4949,20 @@ impl SaveDir {
     ) -> Result<()> {
         self.write_entities(chunks, wait, fence)
     }
-    fn write_entities(
+    /// Wait for the census columns even when every empty record was elided.
+    pub fn save_entities_for_census(
         &self,
         chunks: Vec<((i32, i32), Vec<Tag>)>,
-        wait: bool,
+        keys: &HashSet<(i32, i32)>,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let columns: Vec<_> = keys.iter().copied().collect();
+        self.write_entities(chunks, writes::Wait::Columns(&columns), fence)
+    }
+    fn write_entities<'a>(
+        &self,
+        chunks: Vec<((i32, i32), Vec<Tag>)>,
+        wait: impl Into<writes::Wait<'a>>,
         fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<()> {
         // A chunk whose entity read failed keeps its stored record: writing
