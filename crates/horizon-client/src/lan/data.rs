@@ -1488,12 +1488,12 @@ impl SyncData {
                     && serde_json::from_slice::<serde_json::Value>(bytes)
                         .is_ok_and(|v| decoded(&v)))
         };
-        // The built-in `neoforge:` tags hold `c:` references too, so a pack file
-        // extending one needs the layer below it.
+        // The built-in `neoforge:enchanting_fuels` holds a `c:` reference too, so a
+        // pack file extending it needs the layer below it.
         !horizon_items::content_namespaces::namespaces(resources).is_empty()
             || overlay.files.iter().any(|(key, files)| {
                 key.contains("/c:")
-                    || key.contains("/neoforge:")
+                    || key == "tags/neoforge:item/enchanting_fuels"
                     || files.iter().any(|bytes| names(bytes))
             })
     }
@@ -1688,6 +1688,16 @@ mod tests {
         assert_eq!(
             sent_names(&horizon_world::loot::PackOverlay::new(&files)),
             ["minecraft:sticks", "test:extra"]
+        );
+
+        // Nor does a file of another `neoforge:` tag, which holds no convention reference.
+        let files = [(
+            "tags/neoforge:item/custom".to_owned(),
+            vec![br#"{"values":["minecraft:stick"]}"#.to_vec()],
+        )];
+        assert_eq!(
+            sent_names(&horizon_world::loot::PackOverlay::new(&files)),
+            ["minecraft:sticks", "neoforge:custom"]
         );
 
         // A pack naming a convention tag (in a tag value, a recipe, or as a tag file of
