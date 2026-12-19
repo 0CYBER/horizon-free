@@ -420,7 +420,14 @@ impl Resources {
             })
         };
         let vertex = module(&program.vertex);
-        let fragment = module(&program.fragment);
+        // The GUI item pass has no depth attachment, so a fragment shader that writes
+        // gl_FragDepth would fail pipeline validation on wgpu. Strip that output when
+        // !self.world (matching GL, where writes without a depth buffer are ignored).
+        let stripped = (!self.world)
+            .then(|| strip_frag_depth(&program.fragment, "main"))
+            .flatten();
+        let fragment_module = stripped.as_ref().unwrap_or(&program.fragment);
+        let fragment = module(fragment_module);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label,
             bind_group_layouts: &[Some(&self.layout)],
@@ -466,7 +473,7 @@ impl Resources {
         let result = super::hud_coverage::Pipeline::new(
             device,
             &desc,
-            wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(program.fragment.clone())),
+            wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(fragment_module.clone())),
             coverage,
         );
         if let Some(error) = pollster::block_on(scope.pop()) {
@@ -475,6 +482,142 @@ impl Resources {
         }
         result
     }
+}
+
+fn is_frag_depth(binding: Option<&naga::Binding>) -> bool {
+    matches!(
+        binding,
+        Some(naga::Binding::BuiltIn(naga::BuiltIn::FragDepth))
+    )
+}
+
+/// Drops `@builtin(frag_depth)` from a fragment entry point's struct return so pipelines
+/// without a depth attachment pass validation. Returns `None` when the shader does not
+/// write depth or when depth is its only output (no remaining color output).
+fn strip_frag_depth(source: &naga::Module, entry_name: &str) -> Option<naga::Module> {
+    let ep_idx = source
+        .entry_points
+        .iter()
+        .position(|e| e.stage == naga::ShaderStage::Fragment && e.name == entry_name)?;
+    let result = source.entry_points[ep_idx].function.result.clone()?;
+    let naga::TypeInner::Struct { members, span } = &source.types[result.ty].inner else {
+        return None;
+    };
+    if !members.iter().any(|m| is_frag_depth(m.binding.as_ref())) {
+        return None;
+    }
+    let kept_indices: Vec<usize> = members
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !is_frag_depth(m.binding.as_ref()))
+        .map(|(i, _)| i)
+        .collect();
+    if kept_indices.is_empty() {
+        return None;
+    }
+    let kept_members: Vec<naga::StructMember> =
+        kept_indices.iter().map(|&i| members[i].clone()).collect();
+    let struct_span = *span;
+    let mut module = source.clone();
+    let ir_span = naga::Span::UNDEFINED;
+    let mut original = std::mem::take(&mut module.entry_points[ep_idx].function);
+    let wrapper_args = original.arguments.clone();
+    for arg in &mut original.arguments {
+        arg.binding = None;
+    }
+    original.result.as_mut()?.binding = None;
+    original.name = Some("model_color_with_depth".into());
+    let helper = module.functions.append(original, ir_span);
+    let (new_result, ret_expr) = {
+        let f = &mut module.entry_points[ep_idx].function;
+        f.arguments = wrapper_args;
+        let args: Vec<_> = (0..f.arguments.len())
+            .map(|i| {
+                f.expressions
+                    .append(naga::Expression::FunctionArgument(i as u32), ir_span)
+            })
+            .collect();
+        let call = f
+            .expressions
+            .append(naga::Expression::CallResult(helper), ir_span);
+        f.body.push(
+            naga::Statement::Call {
+                function: helper,
+                arguments: args,
+                result: Some(call),
+            },
+            ir_span,
+        );
+        let emit_start = f.expressions.len();
+        let (new_result, ret_expr) = if kept_indices.len() == 1 {
+            let member = &kept_members[0];
+            let value = f.expressions.append(
+                naga::Expression::AccessIndex {
+                    base: call,
+                    index: kept_indices[0] as u32,
+                },
+                ir_span,
+            );
+            (
+                naga::FunctionResult {
+                    ty: member.ty,
+                    binding: member.binding.clone(),
+                },
+                value,
+            )
+        } else {
+            let components: Vec<_> = kept_indices
+                .iter()
+                .map(|&i| {
+                    f.expressions.append(
+                        naga::Expression::AccessIndex {
+                            base: call,
+                            index: i as u32,
+                        },
+                        ir_span,
+                    )
+                })
+                .collect();
+            let out_ty = module.types.insert(
+                naga::Type {
+                    name: None,
+                    inner: naga::TypeInner::Struct {
+                        members: kept_members,
+                        span: struct_span,
+                    },
+                },
+                ir_span,
+            );
+            let value = f.expressions.append(
+                naga::Expression::Compose {
+                    ty: out_ty,
+                    components,
+                },
+                ir_span,
+            );
+            (
+                naga::FunctionResult {
+                    ty: out_ty,
+                    binding: None,
+                },
+                value,
+            )
+        };
+        f.body.push(
+            naga::Statement::Emit(f.expressions.range_from(emit_start)),
+            ir_span,
+        );
+        (new_result, ret_expr)
+    };
+    let f = &mut module.entry_points[ep_idx].function;
+    f.result = Some(new_result);
+    f.body.push(
+        naga::Statement::Return {
+            value: Some(ret_expr),
+        },
+        ir_span,
+    );
+    Some(module)
 }
 
 fn key([u, v]: [f32; 2]) -> [u32; 2] {
@@ -925,5 +1068,94 @@ mod tests {
                 .item
                 .is_some()
         );
+    }
+
+    fn writes_frag_depth(module: &naga::Module) -> bool {
+        let Some(ep) = module
+            .entry_points
+            .iter()
+            .find(|e| e.stage == naga::ShaderStage::Fragment && e.name == "main")
+        else {
+            return false;
+        };
+        let Some(res) = ep.function.result.as_ref() else {
+            return false;
+        };
+        match &module.types[res.ty].inner {
+            naga::TypeInner::Struct { members, .. } => {
+                members.iter().any(|m| is_frag_depth(m.binding.as_ref()))
+            }
+            _ => is_frag_depth(res.binding.as_ref()),
+        }
+    }
+
+    fn parse_fragment(source: &str) -> naga::Module {
+        let options = naga::front::glsl::Options::from(naga::ShaderStage::Fragment);
+        let module = horizon_shaders::parse_glsl(&options, source).expect("parse glsl");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("validate source");
+        module
+    }
+
+    #[test]
+    fn strip_frag_depth_drops_depth_for_pipelines_without_depth_attachment() {
+        let with_depth = parse_fragment(
+            "#version 450 core\n\
+             layout(location = 0) out vec4 fragColor;\n\
+             void main() { fragColor = vec4(1.0); gl_FragDepth = 0.25; }\n",
+        );
+        assert!(writes_frag_depth(&with_depth));
+        let stripped = strip_frag_depth(&with_depth, "main").expect("strip frag depth");
+        assert!(!writes_frag_depth(&stripped));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&stripped)
+        .expect("validate stripped");
+
+        let without_depth = parse_fragment(
+            "#version 450 core\n\
+             layout(location = 0) out vec4 fragColor;\n\
+             void main() { fragColor = vec4(1.0); }\n",
+        );
+        assert!(strip_frag_depth(&without_depth, "main").is_none());
+
+        let depth_only = parse_fragment(
+            "#version 450 core\n\
+             void main() { gl_FragDepth = 0.5; }\n",
+        );
+        assert!(strip_frag_depth(&depth_only, "main").is_none());
+
+        let with_extra_output = parse_fragment(
+            "#version 450 core\n\
+             layout(location = 0) out vec4 fragColor;\n\
+             layout(location = 1) out vec4 extra;\n\
+             void main() { fragColor = vec4(1.0); extra = vec4(0.5); gl_FragDepth = 0.25; }\n",
+        );
+        assert!(writes_frag_depth(&with_extra_output));
+        let stripped_extra =
+            strip_frag_depth(&with_extra_output, "main").expect("strip frag depth keeping extra");
+        assert!(!writes_frag_depth(&stripped_extra));
+        let ep = stripped_extra
+            .entry_points
+            .iter()
+            .find(|e| e.stage == naga::ShaderStage::Fragment && e.name == "main")
+            .expect("entry point");
+        let res = ep.function.result.as_ref().expect("result");
+        let naga::TypeInner::Struct { members, .. } = &stripped_extra.types[res.ty].inner else {
+            panic!("expected struct return keeping both color outputs");
+        };
+        assert_eq!(members.len(), 2);
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&stripped_extra)
+        .expect("validate stripped with extra output");
     }
 }
