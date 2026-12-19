@@ -6,7 +6,7 @@
 //! from the driver's compiler, which keeps as a loop what it would have unrolled. A loop that
 //! [`is_finite`] needs neither: it ends within 2^32 iterations whatever its variables hold.
 //!
-//! This module is Horizon's (THIRD_PARTY_NOTICES.md); only the SPIR-V backend asks it.
+//! This module is Horizon's (THIRD_PARTY_NOTICES.md); the SPIR-V and MSL backends ask it.
 
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};

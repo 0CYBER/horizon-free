@@ -713,9 +713,9 @@ fn mesh_lod_solid_ranges(
     }
 }
 
-/// On Vulkan, naga's SPIR-V writer leaves a loop it proves finite without the bound wgpu forces
-/// on every loop (`naga::back::bounded_loop`, THIRD_PARTY_NOTICES.md), so the driver's compiler
-/// sees its trip count; its HLSL and MSL writers still bound them all.
+/// On Vulkan and Metal, naga's SPIR-V and MSL writers leave a loop they prove finite without the
+/// bound wgpu forces on every loop (`naga::back::bounded_loop`, THIRD_PARTY_NOTICES.md), so the
+/// driver's compiler sees its trip count; its HLSL writer still bounds them all.
 /// `HORIZON_SHADER_LOOP_PROOFS=0` bounds every loop of every shader again, for A/B checks: read
 /// once, before the renderer makes its first pipeline.
 fn shader_loop_proofs() {

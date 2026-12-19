@@ -4343,8 +4343,19 @@ impl<W: Write> Writer<W> {
                     ref continuing,
                     break_if,
                 } => {
-                    let force_loop_bound_statements =
-                        self.gen_force_bounded_loop_statements(level, context);
+                    // Horizon: a loop that ends by itself needs no bound, and keeps a trip
+                    // count the driver's compiler can see (`back::bounded_loop`).
+                    let bound = context.expression.force_loop_bounding
+                        && !(back::bounded_loop::enabled()
+                            && back::bounded_loop::is_finite(
+                                context.expression.module,
+                                context.expression.function,
+                                body,
+                                continuing,
+                            ));
+                    let force_loop_bound_statements = bound
+                        .then(|| self.gen_force_bounded_loop_statements(level, context))
+                        .flatten();
                     let gate_name = (!continuing.is_empty() || break_if.is_some())
                         .then(|| self.namer.call("loop_init"));
 

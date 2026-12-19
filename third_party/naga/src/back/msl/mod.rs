@@ -317,8 +317,8 @@ pub struct Options {
     pub bounds_check_policies: index::BoundsCheckPolicies,
     /// Should workgroup variables be zero initialized (by polyfilling)?
     pub zero_initialize_workgroup_memory: bool,
-    /// If set, loops will have code injected into them, forcing the compiler
-    /// to think the number of iterations is bounded.
+    /// If set, loops not proven finite by `back::bounded_loop` will have code injected
+    /// into them, forcing the compiler to think the number of iterations is bounded.
     pub force_loop_bounding: bool,
     /// Whether and how checks in the task shader should verify the dispatched
     /// mesh grid size.
