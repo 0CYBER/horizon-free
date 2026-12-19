@@ -1189,6 +1189,22 @@ impl Game<'_> {
                         .as_ref()
                         .ok_or("command harness: no server")?
                         .owner;
+                    // The oracle's player has no connection, so a `/tp` never leaves it
+                    // waiting on a client. Let this guest's client accept the teleport
+                    // (handleAcceptTeleportPacket) on connection-only passes before it
+                    // clicks, since a click is refused while one is pending.
+                    while self.lan.as_ref().is_some_and(|h| {
+                        h.hub
+                            .guests
+                            .iter()
+                            .any(|g| g.uuid == owner && g.awaiting_teleport.is_some())
+                    }) {
+                        self.tick_server(true)?;
+                        if Instant::now() > deadline {
+                            return Err("command harness: owner never accepted its teleport".into());
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                     self.in_owner_level(|g| -> Result<()> {
                         let conn = g
                             .lan
