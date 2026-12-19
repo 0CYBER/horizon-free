@@ -741,6 +741,7 @@ pub(super) struct Report {
 pub(super) struct Seen {
     pub(super) chunks: usize,
     pub(super) entities: usize,
+    pub(super) entity_types: Vec<(String, u32)>,
     pub(super) places: Vec<(i32, i32)>,
     pub(super) sleep: (i64, i64, i64),
     pub(super) wake_epoch: u64,
@@ -813,6 +814,7 @@ pub(super) struct Slot {
     /// Its players as `server-status` tells of them, and what it held, as it last reported.
     pub(super) status: Vec<AwayStatus>,
     pub(super) entities: usize,
+    pub(super) entity_types: Vec<(String, u32)>,
     /// The last save request posted to it ([`Game::save_ask`]).
     pub(super) save_sent: u64,
     /// The last save round this region reported as completed.
@@ -851,7 +853,10 @@ impl Slot {
         let wake_sent = game.lan.as_ref().map_or(0, |h| h.hub.wake_epoch);
         cell.saved.store(save_saved, Ordering::Release);
         game.regions.abandoned = Some(Arc::clone(&cell.abandoned));
-        Self {
+        // A capture can read this slot before the first worker tick.
+        let mut report = Report::default();
+        game.fill_region_report(&mut report);
+        let mut slot = Self {
             uid,
             game: Some(game),
             cell,
@@ -869,11 +874,14 @@ impl Slot {
             chat: Vec::new(),
             status: Vec::new(),
             entities: 0,
+            entity_types: Vec::new(),
             save_sent: 0,
             save_saved,
             stopped: false,
             keep: false,
-        }
+        };
+        slot.take_in(report);
+        slot
     }
 
     /// The latest save round this region is known to have completed.
@@ -905,6 +913,7 @@ impl Slot {
         if let Some(seen) = seen {
             self.chunks = seen.chunks;
             self.entities = seen.entities;
+            self.entity_types = seen.entity_types;
             self.places = seen.places;
             self.sleep = if seen.wake_epoch < self.wake_sent {
                 (seen.sleep.0, 0, 0)
@@ -2884,6 +2893,7 @@ impl Game<'_> {
 
     /// One region game's phases of the tick: the level's entities and blocks in its chunks, around its players.
     pub(super) fn tick_region_phases(&mut self) -> Result<()> {
+        use super::region_profile::{Phase, lap};
         // Keep `change_cause::active()` synced on the worker thread before any tasks, hooks,
         // player packets, or block ticks run (including tick 1).
         Self::sync_block_change_causes();
@@ -2903,6 +2913,7 @@ impl Game<'_> {
             running: Some(true),
             packets_drained: false,
         };
+        lap(Phase::Setup);
         // The native mods' tasks for its entities and chunks, then its part of the level's tick hooks: a level's
         // `level_tick_pre` and `level_tick_post` run for the server's part and for each region's, each reading the
         // chunks and entities it holds.
@@ -2911,6 +2922,7 @@ impl Game<'_> {
         if let Some(level) = level {
             self.native_level_tick_pre(level);
         }
+        lap(Phase::Hooks);
         // A sleeper handed off by a task above (or before this tick) must free
         // their bed before `update_world` can unload and save its chunk.
         self.free_left_beds();
@@ -2932,6 +2944,7 @@ impl Game<'_> {
         // baselines start-of-tick state rather than folding this tick's movement into the baseline.
         self.sculk_prime_if_listening();
         self.postprocess_chunks()?;
+        lap(Phase::Stream);
         // The anticheat's timer is given its players' time since their last tick here: a region's hub does not
         // poll the network, where the server's hub does it.
         if let Some(host) = self.lan.as_mut() {
@@ -2939,7 +2952,9 @@ impl Game<'_> {
         }
         // Its players' packets first, before its block ticks, as vanilla.
         self.tick_lan_packets();
+        lap(Phase::Network);
         let sent = self.tick_blocks()?;
+        lap(Phase::Blocks);
         // What the blocks spawned (a dispensed minecart, a lit TNT, a placed boat) joins before entities tick.
         self.native_joins_flush(false, 0);
         self.lan_mark_synced();
@@ -2985,7 +3000,9 @@ impl Game<'_> {
         // The players' ender pearls whose chunks have loaded here, after the chunks' own entities.
         self.land_waiting_ender_pearls();
         self.ordered_before(super::ordered_tick::Batch::Mobs)?;
+        lap(Phase::Entities);
         self.tick_mobs()?;
+        lap(Phase::Mobs);
         if !late_stands.is_empty() {
             let born = self.ordered.born;
             let moved =
@@ -3010,6 +3027,7 @@ impl Game<'_> {
         if let (Some(sent), Some(log)) = (sent, self.world.block_log.as_mut()) {
             self.world.block_log_held = log.split_off(sent.min(log.len()));
         }
+        lap(Phase::Entities);
         // Its players' turn: their own ticks, entities, chunks and block changes, from its own world.
         self.tick_lan(false);
         let held = std::mem::take(&mut self.world.block_log_held);
@@ -3018,6 +3036,7 @@ impl Game<'_> {
         }
         // A player who went through a portal into another level goes to the server thread for the trip.
         self.send_portal_trips();
+        lap(Phase::Network);
         // The End's fight when this region holds the island (game/runtime/region_level_data.rs), its crystals,
         // breath and thrown eyes, and End gateway travel/arrivals, after its players as on the server's tick.
         self.tick_end()?;
@@ -3031,6 +3050,7 @@ impl Game<'_> {
         self.run_ordered_ticks(horizon_client::join_seq::JoinSeq::MAX, true)?;
         self.apply_late_wind_pushes();
         self.ordered.announced = horizon_client::join_seq::JoinSeq::upcoming();
+        lap(Phase::Entities);
         self.tick_moving_pistons()?;
         self.tick_block_entities()?;
         // Sculk in its own chunks: the vibrations its players and mobs make, and the sensors, shriekers and
@@ -3040,6 +3060,7 @@ impl Game<'_> {
         // The bells' and conduits' server tickers, then hurt teleports (e.g. conduit hurting an enderman).
         self.tick_block_entity_servers();
         self.settle_hurt_teleports()?;
+        lap(Phase::BlockEntities);
         self.tick_particles();
         // `entityManager.tick()` after every block entity ticker, as the server's tick ends its level pass
         // (`tick_world`): the chunks its own streamer loaded before this pass have their entities loaded from the
@@ -3063,9 +3084,11 @@ impl Game<'_> {
         if let Some(h) = self.lan.as_mut() {
             h.hub.set_away_sleep(dim_id, counts);
         }
+        lap(Phase::Finish);
         if let Some(level) = level {
             self.native_level_tick_post(level);
         }
+        lap(Phase::Hooks);
         // Where its players stand now, for the other games: a command's target, a native mod's far players (the
         // server's hub does this at its own tick's end, which a region's pass never is).
         if let Some(h) = self.lan.as_ref() {
@@ -3368,7 +3391,8 @@ impl Game<'_> {
     pub(super) fn fill_region_report(&mut self, report: &mut Report) {
         report.saved = Some(self.regions.saves.saved);
         let chunks = self.world.chunks.len();
-        let entities = self.entity_count();
+        let entity_types = self.active_perf_view().registry_counts();
+        let entities = entity_types.iter().map(|(_, n)| *n as usize).sum();
         let Some(shell) = self.lan.as_mut() else {
             return;
         };
@@ -3378,6 +3402,7 @@ impl Game<'_> {
         report.seen = Some(Seen {
             chunks,
             entities,
+            entity_types,
             places: hub.guests.iter().map(|g| g.chunk()).collect(),
             sleep: hub.away_sleep_for(self.dim.id()),
             wake_epoch: hub.wake_epoch,
@@ -3660,6 +3685,7 @@ impl Game<'_> {
             slot.born.append(&mut gone_slot.born);
             slot.status.append(&mut gone_slot.status);
             slot.entities += gone_slot.entities;
+            slot.entity_types.append(&mut gone_slot.entity_types);
             slot.keep = false;
             slot.players.append(&mut gone_slot.players);
             slot.places.append(&mut gone_slot.places);
@@ -4663,6 +4689,49 @@ pub(super) mod tests {
         });
         conns.sort_unstable();
         conns
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn performance_capture_keeps_the_far_players_chunks_and_cow_after_a_split() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            let drone = mod_api::__private::GeneralEntityTypeDeclaration {
+                mod_id: "regiontest".into(),
+                id: "regiontest:drone".into(),
+                ..Default::default()
+            };
+            crate::game::general::with_test_general_catalog(&[drone], || {
+                region_of_two_far_players(|home, spare, shared, spares| {
+                    home.spawn_fresh_general_row(0, [4800.5, 64.0, 5.5], [0.0; 3], [0.0; 2])
+                        .unwrap();
+                    spares.give(spare);
+                    let worker = home.region_topology().born.pop().unwrap().game;
+                    assert_eq!(worker.entity_count(), 2);
+                    let slot = Slot::new(worker, 8);
+                    home.regions.resident.insert(
+                        Dim::Overworld,
+                        ResidentSet {
+                            shared,
+                            games: vec![slot],
+                            lent: Arc::default(),
+                        },
+                    );
+
+                    let counts = home.perf_world_counts();
+                    assert_eq!((counts.players, counts.chunks, counts.entities), (2, 18, 3));
+                    let levels = home.level_counts();
+                    let level = levels
+                        .iter()
+                        .find(|l| l.dimension == Dim::Overworld.id())
+                        .unwrap();
+                    assert_eq!(level.chunks, 18);
+                    assert_eq!(
+                        level.entities,
+                        [("minecraft:cow".into(), 2), ("regiontest:drone".into(), 1)]
+                    );
+                });
+            });
+        });
     }
 
     #[test]
@@ -6666,6 +6735,7 @@ pub(super) mod tests {
                     seen: Some(Seen {
                         chunks: 1,
                         entities: 0,
+                        entity_types: Vec::new(),
                         places: vec![(0, 0)],
                         sleep: (1, 1, 1),
                         wake_epoch: 0,

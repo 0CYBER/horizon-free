@@ -215,20 +215,10 @@ impl Game<'_> {
 
     /// What a capture of this server records as it starts.
     fn server_capture_options(&self, options: &StartOptions, trigger: Trigger) -> CaptureOptions {
-        let (view, simulation, max_players, players) =
-            self.lan.as_ref().map_or((0, 0, 1, 0), |h| {
-                let c = &h.hub.config;
-                (
-                    c.view_distance,
-                    c.simulation_distance,
-                    c.max_players,
-                    h.hub
-                        .guests
-                        .iter()
-                        .filter(|g| g.participates_online())
-                        .count(),
-                )
-            });
+        let (view, simulation, max_players) = self.lan.as_ref().map_or((0, 0, 1), |h| {
+            let c = &h.hub.config;
+            (c.view_distance, c.simulation_distance, c.max_players)
+        });
         let start = Start {
             mods: self.perf_mods(),
             build: Some(server_perf::build()),
@@ -243,7 +233,7 @@ impl Game<'_> {
             )),
             game_rules: Some(server_perf::game_rules(&self.ui.rules)),
             same_process: true,
-            players: players as u32,
+            players: self.perf_players(),
             ..Start::default()
         };
         CaptureOptions {

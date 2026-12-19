@@ -58,31 +58,30 @@ impl EntityCountView<'_> {
             + self.others.len()
     }
     pub(super) fn registry_counts(&self) -> Vec<(String, u32)> {
-        let mut counts = std::collections::BTreeMap::<String, u32>::new();
+        let mut counts = std::collections::BTreeMap::<&str, u32>::new();
         for &(id, n) in &self.fixed {
             if n > 0 {
-                *counts.entry(id.to_owned()).or_default() += n as u32;
+                *counts.entry(id).or_default() += n as u32;
             }
         }
         for projectile in self.projectiles {
-            *counts.entry(projectile.kind.id().to_owned()).or_default() += 1;
+            *counts.entry(projectile.kind.id()).or_default() += 1;
         }
         for mob in self.mobs.iter().filter(|mob| !mob.removed) {
-            *counts.entry(mob.kind.id.clone()).or_default() += 1;
+            *counts.entry(&mob.kind.id).or_default() += 1;
         }
         for row in self.general.iter() {
             *counts
-                .entry(
-                    super::general::general_type_catalog()
-                        .key(row.type_slot)
-                        .to_owned(),
-                )
+                .entry(super::general::general_type_catalog().key(row.type_slot))
                 .or_default() += 1;
         }
         for row in self.others {
-            *counts.entry(row.kind.clone()).or_default() += 1;
+            *counts.entry(&row.kind).or_default() += 1;
         }
-        counts.into_iter().collect()
+        counts
+            .into_iter()
+            .map(|(id, n)| (id.to_owned(), n))
+            .collect()
     }
 }
 

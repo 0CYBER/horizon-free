@@ -4,27 +4,113 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long each region tick took (ms) since the last window, every region's: the regions' own side of the log line.
-static REGION_TICKS: Mutex<Vec<f32>> = Mutex::new(Vec::new());
+/// One worker's CPU clock. Measure phases on the executing thread so time
+/// waiting for a core or a lock is excluded. No allocation or lock per phase.
+#[derive(Clone, Copy)]
+pub(super) enum Phase {
+    Setup,
+    Stream,
+    Network,
+    Blocks,
+    Entities,
+    Spawning,
+    Mobs,
+    BlockEntities,
+    Hooks,
+    Finish,
+}
+const PHASES: [&str; 10] = [
+    "setup",
+    "stream",
+    "network",
+    "blocks",
+    "entities",
+    "spawning",
+    "mobs",
+    "block_entities",
+    "hooks",
+    "finish",
+];
 
-/// A region's own tick, on its thread (region_cell.rs).
-pub(super) fn record_region_tick(took: Duration) {
-    let mut t = REGION_TICKS
+#[derive(Default)]
+struct Worker {
+    last: Option<Duration>,
+    cpu: [Duration; PHASES.len()],
+}
+
+thread_local! {
+    static WORKER: std::cell::RefCell<Worker> = std::cell::RefCell::default();
+}
+
+pub(super) fn begin_worker() {
+    WORKER.with_borrow_mut(|w| {
+        w.last = horizon_client::spans::thread_cpu();
+        w.cpu.fill(Duration::ZERO);
+    });
+}
+
+pub(super) fn lap(phase: Phase) {
+    WORKER.with_borrow_mut(|w| {
+        if let Some(last) = w.last {
+            w.last = horizon_client::spans::thread_cpu();
+            if let Some(now) = w.last {
+                w.cpu[phase as usize] += now.saturating_sub(last);
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct WorkerWindow {
+    wall: Vec<f32>,
+    measured: usize,
+    cpu: [Duration; PHASES.len()],
+}
+static REGION_TICKS: std::sync::LazyLock<Mutex<WorkerWindow>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// Merge the completed tick once, under the existing wall-time lock.
+pub(super) fn record_region_tick(took: Duration, completed: bool) {
+    lap(Phase::Finish);
+    let worker = WORKER.take();
+    let mut window = REGION_TICKS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // A window that never logs (no region resident) keeps a bounded list.
-    if t.len() < 1 << 20 {
-        t.push(took.as_secs_f32() * 1000.0);
+    if window.wall.len() < 1 << 20 {
+        window.wall.push(took.as_secs_f32() * 1000.0);
+        if completed && worker.last.is_some() {
+            window.measured += 1;
+            for (sum, elapsed) in window.cpu.iter_mut().zip(worker.cpu) {
+                *sum += elapsed;
+            }
+        }
     }
 }
 
 /// The region ticks since the last window: how many, average, p95, p99 and max (ms).
 fn region_tick_stats() -> (usize, f32, f32, f32, f32) {
-    let mut t = std::mem::take(
+    let WorkerWindow {
+        wall: mut t,
+        measured,
+        cpu,
+    } = std::mem::take(
         &mut *REGION_TICKS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     );
+    if measured > 0 {
+        let scale = 1000.0 / measured as f64;
+        let phases = PHASES
+            .iter()
+            .zip(cpu)
+            .map(|(name, time)| format!("{name} {:.3}", time.as_secs_f64() * scale))
+            .collect::<Vec<_>>();
+        log::info!(
+            "regions: worker CPU {:.3} ms/tick over {measured} ticks: {}",
+            cpu.iter().sum::<Duration>().as_secs_f64() * scale,
+            phases.join(", ")
+        );
+    }
     if t.is_empty() {
         return (0, 0.0, 0.0, 0.0, 0.0);
     }

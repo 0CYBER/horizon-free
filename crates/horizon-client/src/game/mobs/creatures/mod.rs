@@ -1478,7 +1478,10 @@ impl Game<'_> {
         self.refresh_gear_knockback_resistance();
         self.tick_leads();
         // Vanilla's spawning and raids run before ChunkMap.tick.
+        use crate::game::region_profile::{Phase, lap};
+        lap(Phase::Mobs);
         self.tick_spawners();
+        lap(Phase::Spawning);
         let ticked =
             horizon_client::spans::time("tick_creature_entities", || self.tick_creature_entities());
         self.dismount_underwater_mob_riders();

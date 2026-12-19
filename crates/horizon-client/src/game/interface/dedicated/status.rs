@@ -204,7 +204,7 @@ impl Game<'_> {
 
     /// The entities of the level in place: mobs, items, orbs, projectiles, vehicles, falling blocks,
     /// hangings, armor stands, cushions, tridents, rockets, primed TNT, crystals, breath clouds,
-    /// ominous spawners, other entities, lightning bolts, fangs, the Ender Dragon and leash knots.
+    /// ominous spawners, other entities, lightning bolts, fangs, the Ender Dragon, leash knots and general entities.
     pub(in crate::game) fn entity_count(&self) -> usize {
         self.mobs.iter().filter(|m| !m.removed).count()
             + self.dropped.len()
@@ -228,6 +228,7 @@ impl Game<'_> {
             + self.fangs.list.len()
             + usize::from(self.dragon.as_ref().is_some())
             + self.resident_entities.knots.len()
+            + self.resident_entities.general.rows.len()
     }
 
     fn server_status(&self, state: &ServerState) -> Value {

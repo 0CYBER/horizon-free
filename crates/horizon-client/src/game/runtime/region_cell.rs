@@ -448,6 +448,7 @@ impl RegionCell {
                 }
             };
             let began = Instant::now();
+            super::region_profile::begin_worker();
             let mut report = Report::default();
             // The passes its tick takes are its own: its save waits for them, not for another region's.
             let scope = w.regions.pass_owner.scope();
@@ -486,7 +487,10 @@ impl RegionCell {
             .unwrap_or_else(|_| Err("a region thread panicked".to_owned()));
             drop(scope);
             let took = began.elapsed();
-            super::region_profile::record_region_tick(took);
+            super::region_profile::record_region_tick(
+                took,
+                result.is_ok() && report.seen.is_some(),
+            );
             if let Some(host) = w.lan.as_mut() {
                 host.hub.anticheat_record_tick_duration(took);
             }
