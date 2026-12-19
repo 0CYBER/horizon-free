@@ -677,8 +677,8 @@ says the world changed, not the camera's distance or `frame_index`.
 | `REASON_DISPLAY` | 64 | view | The output turned HDR or SDR. |
 | `REASON_OPTION` | 128 | its `resets` | The player changed an option marked `resets`. |
 
-Limits: 16 resources, 4 `[[before_world]]` entries, 8 compute
-`[[post]]` entries; 32 MiB of buffers and 32 MiB of fixed-size textures, both versions counted; each R-relative
+Limits: 32 resources, 8 `[[before_world]]` entries, 8 compute
+`[[post]]` entries; 256 MiB of buffers and 32 MiB of fixed-size textures, both versions counted; each R-relative
 kept texture takes its two versions' size of the post targets' budget (Limits); a workgroup of up to [256, 256, 64] and
 256 invocations; 33554432 invocations a dispatch and 67108864 a frame over every
 compute pass, `[[before_world]]` and `[[post]]` together, counted as whole workgroups, a `"pixels"` dispatch as 3840×2160 (R isn't known at load).

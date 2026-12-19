@@ -584,17 +584,27 @@ fn a_pack_that_traces_only_before_the_world_runs() {
     assert!(error.is_none(), "{error:?}");
 }
 
-/// A pack at `MAX_RESOURCES`, half buffers and half textures, whose compute pass writes every
-/// one and traces, and whose post pass reads every one and traces: its layouts, with the
-/// scene's bindings beside the kept ones, fit the device's limits and draw without a
-/// validation error.
+/// A pack at `MAX_RESOURCES`, half buffers and half textures, whose two compute passes write
+/// every one between them (each half, so a pass binds as many storage textures as the device's
+/// limits have always allowed) and trace, and whose post pass reads every one and traces: its
+/// layouts, with the scene's bindings beside the kept ones, fit the device's limits and draw
+/// without a validation error.
 #[test]
 fn a_pack_with_every_kept_resource_traces() {
+    // The post pass reads every texture and buffer in the fragment stage, beside the scene's.
+    const SCENE_BINDINGS: u32 = 8;
     let Some((_, device, queue)) = ray_device() else {
         return;
     };
-    let scene = Scene::new(&device, &queue, 4.0, 1);
     let max = horizon_shader_api::kept::MAX_RESOURCES;
+    let limits = device.limits();
+    let reads = (max / 2) as u32 + SCENE_BINDINGS;
+    if limits.max_sampled_textures_per_shader_stage < reads
+        || limits.max_storage_buffers_per_shader_stage < reads
+    {
+        return;
+    }
+    let scene = Scene::new(&device, &queue, 4.0, 1);
     let mut manifest = String::from("[ray_tracing]\n");
     let names: Vec<String> = (0..max).map(|i| format!("r{i}")).collect();
     for (i, name) in names.iter().enumerate() {
@@ -608,29 +618,45 @@ fn a_pack_with_every_kept_resource_traces() {
             )
         };
     }
-    let list = names
-        .iter()
-        .map(|n| format!("\"{n}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    manifest += &format!(
-        "[[post]]\nfile = \"c.wgsl\"\ncompute = true\ndispatch = [1, 1, 1]\nworkgroup = [1, 1, 1]\n\
-         writes = [{list}]\n[[post]]\nfile = \"l.wgsl\"\nreads = [{list}]\n"
-    );
+    let list = |names: &[String]| {
+        names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (first, second) = names.split_at(max / 2);
+    for (file, half) in [("c0.wgsl", first), ("c1.wgsl", second)] {
+        manifest += &format!(
+            "[[post]]\nfile = \"{file}\"\ncompute = true\ndispatch = [1, 1, 1]\n\
+             workgroup = [1, 1, 1]\nwrites = [{}]\n",
+            list(half)
+        );
+    }
+    manifest += &format!("[[post]]\nfile = \"l.wgsl\"\nreads = [{}]\n", list(&names));
     let d = "trace(vec3<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), 64.0).distance";
-    let mut compute = format!("fn compute(input: ComputeInput) {{\n    let d = {d};\n");
+    let compute_for = |half: &[String]| {
+        let mut compute = format!("fn compute(input: ComputeInput) {{\n    let d = {d};\n");
+        for name in half {
+            let index: usize = name[1..].parse().unwrap();
+            compute += &if index.is_multiple_of(2) {
+                format!("    {name}[0] = d;\n")
+            } else {
+                format!("    textureStore({name}, vec2<i32>(0), vec4<f32>(d));\n")
+            };
+        }
+        compute + "}\n"
+    };
+    let (first_compute, second_compute) = (compute_for(first), compute_for(second));
     let mut post = format!("fn post(input: PostInput) -> vec4<f32> {{\n    var d = {d};\n");
     for (i, name) in names.iter().enumerate() {
-        if i % 2 == 0 {
-            compute += &format!("    {name}[0] = d;\n");
-            post += &format!("    d += {name}[0];\n");
+        post += &if i % 2 == 0 {
+            format!("    d += {name}[0];\n")
         } else {
-            compute += &format!("    textureStore({name}, vec2<i32>(0), vec4<f32>(d));\n");
-            post += &format!("    d += textureLoad({name}, vec2<i32>(0), 0).x;\n");
-        }
+            format!("    d += textureLoad({name}, vec2<i32>(0), 0).x;\n")
+        };
     }
-    compute += "}\n";
-    post += "    return vec4<f32>(d / 128.0, 0.0, 0.0, 1.0);\n}\n";
+    post += "    return vec4<f32>(d / 256.0, 0.0, 0.0, 1.0);\n}\n";
     let world = World::new(&device);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut pack = pack(
@@ -638,12 +664,16 @@ fn a_pack_with_every_kept_resource_traces() {
         &queue,
         &scene,
         &manifest,
-        &[("c.wgsl", &compute), ("l.wgsl", &post)],
+        &[
+            ("c0.wgsl", &first_compute),
+            ("c1.wgsl", &second_compute),
+            ("l.wgsl", &post),
+        ],
     );
     let traced = scene.traced();
-    // Four into each resource, and four traced here, of 128 for red.
+    // Four into each resource, and four traced here, of 256 for red.
     let got = frame((&device, &queue, &world), &mut pack, 1, Some(&traced));
-    let red = (4 * max + 4) as f32 / 128.0;
+    let red = (4 * max + 4) as f32 / 256.0;
     assert!(shows(got, [red, 0.0, 0.0]), "{got:?}");
     let error = pollster::block_on(scope.pop());
     assert!(error.is_none(), "{error:?}");

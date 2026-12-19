@@ -247,19 +247,19 @@ fn counts_and_memory_are_bounded() {
             .collect::<String>()
     };
     let small = "buffer = 4\nelement = \"u32\"";
-    parse(&many(16, small)).unwrap();
+    parse(&many(32, small)).unwrap();
     refused(
-        &many(17, small),
-        "17 [[resource]] entries; a pack may declare 16",
+        &many(33, small),
+        "33 [[resource]] entries; a pack may declare 32",
     );
-    // Two 16 MiB caches fit, and nothing more.
-    let half = "buffer = 16777216\nelement = \"vec4<u32>\"";
+    // Two 128 MiB caches fit, and nothing more.
+    let half = "buffer = 134217728\nelement = \"vec4<u32>\"";
     parse(&many(2, half)).unwrap();
     refused(
         &format!("{}{}", many(2, half), resource("more", small)),
-        "buffers take 33554436 bytes",
+        "buffers take 268435460 bytes; a pack may keep 268435456",
     );
-    // 32 MiB of fixed textures, both versions counted, as buffers. What 1 MiB took still passes
+    // 32 MiB of fixed textures, both versions counted. What 1 MiB took still passes
     // (two 128² of 16-byte texels), and so do a 512² trail or height map, a 1024² `rgba16float`
     // (16 MiB) and two of those, but not a texel more.
     for format in ["rgba32float", "rgba32uint"] {

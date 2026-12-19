@@ -555,10 +555,10 @@ fn pass_counts_are_bounded() {
             "[[before_world]]\nfile = \"b{i}.wgsl\"\ndispatch = [1, 1, 1]\nworkgroup = [1, 1, 1]\n"
         )
     };
-    parse(&(0..4).map(before).collect::<String>()).unwrap();
+    parse(&(0..8).map(before).collect::<String>()).unwrap();
     refused(
-        &(0..5).map(before).collect::<String>(),
-        "5 [[before_world]] entries; a pack may have 4",
+        &(0..9).map(before).collect::<String>(),
+        "9 [[before_world]] entries; a pack may have 8",
     );
     let computes = |n: usize| (0..n).map(|_| compute("")).collect::<String>();
     parse(&computes(8)).unwrap();
