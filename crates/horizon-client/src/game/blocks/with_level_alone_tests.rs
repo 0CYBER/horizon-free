@@ -130,3 +130,33 @@ fn a_part_s_level_answers_the_face_support_of_its_blocks() {
         );
     });
 }
+
+/// `LevelHost::is_solid_render` of the level a block part reads: stone is solid-render, glass
+/// (a full face, but see-through), a bottom slab, leaves and air are not; an unloaded column
+/// answers None.
+#[test]
+#[ignore = "daily"]
+fn a_part_s_level_answers_whether_a_block_is_solid_render() {
+    use mod_api::LevelHost;
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for command in [
+        "setblock 2 64 2 minecraft:glass",
+        "setblock 4 64 4 minecraft:stone_slab[type=bottom]",
+        "setblock 6 64 6 minecraft:oak_leaves",
+        "setblock 8 64 8 minecraft:stone",
+        "setblock 10 64 10 minecraft:tinted_glass",
+    ] {
+        assert!(game.run_command(command), "{command}");
+    }
+    game.with_level_alone(|_, level, _| {
+        let solid = |pos| level.is_solid_render(pos);
+        assert_eq!(solid([8, 64, 8]), Some(true), "stone");
+        assert_eq!(solid([2, 64, 2]), Some(false), "glass");
+        assert_eq!(solid([10, 64, 10]), Some(false), "tinted glass");
+        assert_eq!(solid([4, 64, 4]), Some(false), "bottom slab");
+        assert_eq!(solid([6, 64, 6]), Some(false), "leaves");
+        assert_eq!(solid([0, 70, 0]), Some(false), "air");
+        assert_eq!(solid([8, 64, 3_000_000]), None, "unloaded");
+    });
+}

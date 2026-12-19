@@ -318,6 +318,13 @@ impl LevelHost for ReadLevel<'_, '_> {
             support,
         )
     }
+    fn is_solid_render(&self, pos: [i32; 3]) -> Option<bool> {
+        if !self.game.world.is_loaded_at(pos[0], pos[1], pos[2]) {
+            return None;
+        }
+        let state = self.game.world.block(pos[0], pos[1], pos[2]);
+        Some(self.game.res.facts().get(state).solid_render)
+    }
     fn can_see_sky(&self, pos: [i32; 3]) -> Option<bool> {
         Some(super::native_viewed_levels::world_can_see_sky(
             &self.game.world,
