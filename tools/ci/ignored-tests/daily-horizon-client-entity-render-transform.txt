@@ -1,0 +1,2 @@
+# The entity transform beside the render state (#18409): the mob frame carries its current and previous pose.
+horizon-client game::native_living_renderers_tests::entity_transform_carries_the_pose_at_the_partial_tick lib daily resources

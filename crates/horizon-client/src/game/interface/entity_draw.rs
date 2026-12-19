@@ -151,7 +151,16 @@ impl Game<'_> {
                                 o.previous.y + (o.position.y - o.previous.y) * alpha,
                                 o.previous.z + (o.position.z - o.previous.z) * alpha,
                             ];
-                            draw(o, at, alpha as f32, out);
+                            draw(
+                                crate::game::orb_draw::OrbFrame {
+                                    orb: o,
+                                    at,
+                                    previous: [o.previous.x, o.previous.y, o.previous.z],
+                                    position: [o.position.x, o.position.y, o.position.z],
+                                    partial: alpha as f32,
+                                },
+                                out,
+                            );
                         }
                     }),
                     &mut family(&self.falling, || self.falling_drawer(camera, alpha)),

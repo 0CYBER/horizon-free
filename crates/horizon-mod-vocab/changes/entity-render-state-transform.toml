@@ -1,0 +1,3 @@
+ids = ["type:EntityTransform", "method:BlockEntityDrawContext::entity_transform"]
+why = "Exposes a drawn entity's pose beside EntityRenderState instead of on it: EntityTransform carries its current and previous position and rotation, with position_at/rotation_at resampling the previous-to-current pose at any partial tick, read through BlockEntityDrawContext::entity_transform (#18409). EntityRenderState keeps its 0.2 Wire layout."
+migrate = "Additive: EntityRenderState is unchanged, so mods built against the previous layout keep loading and a draw that never calls entity_transform is unaffected. A renderer that kept its own pose history for a moving custom entity can read the transform from the draw instead."

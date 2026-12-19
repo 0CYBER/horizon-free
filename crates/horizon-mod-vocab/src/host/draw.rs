@@ -808,6 +808,17 @@ pub trait BlockEntityDrawContext {
     ) -> Result<(), FluidBoxError> {
         unimplemented!("BlockEntityDrawContext::draw_fluid_box")
     }
+    /// The pose of the entity being drawn this frame, when one is: its
+    /// current and previous position and rotation, for a renderer that
+    /// places passengers, mounted blocks or a camera relative to it
+    /// ([`EntityTransform::position_at`] and [`EntityTransform::rotation_at`]
+    /// resample it at a partial tick). None in a block entity's own draw, and
+    /// for a draw with no entity behind it. Poses are stored per server tick
+    /// and interpolated by the partial tick; the client does not predict a
+    /// custom entity's movement.
+    fn entity_transform(&self) -> Option<EntityTransform> {
+        unimplemented!("BlockEntityDrawContext::draw_entity_transform")
+    }
 }
 /// What `block_screen_effect_draw` draws with, one per hook call: quads in camera space, in
 /// blocks, with `+x` right, `+y` up and the camera at the origin looking down `-z`. It is the

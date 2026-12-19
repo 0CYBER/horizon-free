@@ -114,7 +114,16 @@ impl Game<'_> {
                         &mut entity,
                     );
                 }
-                if self.mod_entity_renderer_geometry(resolved, &entity, feet, block, packed, out) {
+                // Primed TNT stores no previous rotation: its transform repeats the current one.
+                let transform = mod_api::EntityTransform::new(
+                    [t.position.x, t.position.y, t.position.z],
+                    [t.previous.x, t.previous.y, t.previous.z],
+                    t.rotation,
+                    None,
+                );
+                if self.mod_entity_renderer_geometry(
+                    resolved, &entity, transform, feet, block, packed, out,
+                ) {
                     if !sight.camera {
                         self.ray_only(out, start);
                     }

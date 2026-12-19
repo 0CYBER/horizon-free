@@ -41,6 +41,18 @@ impl EntityRenderer for Bolt {
 | `yaw`, `pitch` | The way it faces, in degrees, interpolated to the frame (0 is south, positive pitch looks down). |
 | `living` | A living entity's own frame (`LivingRenderState`, below); none for any other entity. |
 
+`draw.entity_transform()` gives the entity's pose beside the state while an entity is drawn
+(`None` in a block entity's own draw): its current and previous `position` (its feet, or an item
+frame's centre), `rotation` (`[yaw, pitch]` in degrees), and `previous_rotation` (`None` for a kind
+that stores no previous rotation, such as an experience orb or primed TNT). `position_at(partial)`
+and `rotation_at(partial)` resample it at any partial tick (yaw takes the short way round); at
+`draw.partial()` they are where the pose stack starts and the state's `yaw`/`pitch`. Poses are
+stored per server tick and interpolated between them by the partial tick, so a custom entity
+moving at the server tick rate renders smoothly at the frame rate with no pose history of your
+own -- read it to place passengers, mounted blocks or a camera. There is no client prediction or
+reconciliation for custom entities: the server's pose is authoritative. Vanilla display entities
+keep their own per-entity interpolation duration (`DisplayRef`); other entities have none.
+
 The pose stack starts at the entity's interpolated position, in blocks, and is not turned. `draw`
 also has the partial tick, the game time and the entity's light. What `submit` draws replaces the
 type's own drawing; the glowing outline draws around it. Every entity of the type shares the

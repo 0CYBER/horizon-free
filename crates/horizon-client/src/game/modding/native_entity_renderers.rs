@@ -335,10 +335,12 @@ impl Game<'_> {
     /// block it stands in), lit by `light` as the entity pass packs it: true when it drew, and the
     /// type's own drawing is left out. False, with nothing it drew kept, when it fails this frame
     /// and from then until the next resource load resolves it again.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn mod_entity_renderer_geometry(
         &self,
         resolved: &Resolved<dyn EntityRenderer>,
         entity: &EntityRenderState,
+        transform: mod_api::EntityTransform,
         at: DVec3,
         block: [i32; 3],
         light: u32,
@@ -348,6 +350,7 @@ impl Game<'_> {
         self.guarded_entity_draw(
             &resolved.failed,
             entity.partial,
+            Some(transform),
             block,
             pose,
             None,
@@ -369,6 +372,7 @@ impl Game<'_> {
         &self,
         failed: &AtomicBool,
         partial: f32,
+        transform: Option<mod_api::EntityTransform>,
         block: [i32; 3],
         pose: Mat4,
         model_frame: Option<Mat4>,
@@ -390,6 +394,7 @@ impl Game<'_> {
             std::mem::take(out),
         )
         .animated(self.animation_time())
+        .with_entity_transform(transform)
         .with_model_frame(model_frame);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             submit(&mut GameBlockEntityDrawContext {
@@ -500,9 +505,16 @@ impl Game<'_> {
                     &mut entity,
                 );
             }
+            let transform = mod_api::EntityTransform::new(
+                [row.position.x, row.position.y, row.position.z],
+                [row.previous.x, row.previous.y, row.previous.z],
+                row.rotation,
+                Some(row.previous_rotation),
+            );
             if self.mod_entity_renderer_geometry(
                 &resolved,
                 &entity,
+                transform,
                 at_d - camera,
                 block,
                 packed,

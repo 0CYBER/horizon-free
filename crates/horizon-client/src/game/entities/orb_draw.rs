@@ -1,19 +1,33 @@
 //! `ExperienceOrbRenderer`: camera-facing orb billboard, or a mod's registered
 //! `minecraft:experience_orb` renderer (`register_entity_renderers`) when present.
 use super::Game;
+use horizon_client::entities::ExperienceOrb;
 use horizon_client::mesher::Vertex;
+
+/// One orb's frame: the orb, the pose the frame draws it at, the pose history
+/// `EntityTransform::position_at` resamples, and the frame's partial tick.
+pub(crate) struct OrbFrame<'a> {
+    pub orb: &'a ExperienceOrb,
+    /// The interpolated position: where the pose stack starts.
+    pub at: [f64; 3],
+    /// `previous_position`: the pose `position_at` starts from.
+    pub previous: [f64; 3],
+    /// `position`: the pose `position_at` reaches at partial tick 1.
+    pub position: [f64; 3],
+    pub partial: f32,
+}
 
 impl Game<'_> {
     pub(super) fn orb_geometry<'a>(
         &self,
         camera: glam::DVec3,
-        orbs: impl Iterator<Item = (&'a horizon_client::entities::ExperienceOrb, [f64; 3], f32)>,
+        orbs: impl Iterator<Item = OrbFrame<'a>>,
         orb_view: Option<&horizon_client::gfx::JoinedFrusta>,
         out: &mut Vec<Vertex>,
     ) {
         let draw = self.orb_drawer(camera, orb_view);
-        for (o, at, partial) in orbs {
-            draw(o, at, partial, out);
+        for frame in orbs {
+            draw(frame, out);
         }
     }
 
@@ -21,8 +35,7 @@ impl Game<'_> {
         &'a self,
         camera: glam::DVec3,
         orb_view: Option<&'a horizon_client::gfx::JoinedFrusta>,
-    ) -> impl Fn(&horizon_client::entities::ExperienceOrb, [f64; 3], f32, &mut Vec<Vertex>) + 'a
-    {
+    ) -> impl Fn(OrbFrame<'_>, &mut Vec<Vertex>) + 'a {
         let mod_renderer = super::native_entity_renderers::experience_orb_renderer();
         let sprite = self
             .gui
@@ -38,7 +51,14 @@ impl Game<'_> {
         );
         let right = forward.cross(glam::Vec3::Y).normalize_or_zero();
         let up = right.cross(forward).normalize_or_zero();
-        move |o, at, partial, out| {
+        move |frame, out| {
+            let OrbFrame {
+                orb: o,
+                at,
+                previous,
+                position,
+                partial,
+            } = frame;
             if mod_renderer.is_none() && sprite.is_none() {
                 return;
             }
@@ -81,7 +101,11 @@ impl Game<'_> {
                     );
                 }
                 let feet = glam::DVec3::new(at[0], at[1], at[2]) - camera;
-                if self.mod_entity_renderer_geometry(resolved, &entity, feet, block, packed, out) {
+                // An orb stores no previous rotation: its transform repeats the current one.
+                let transform = mod_api::EntityTransform::new(position, previous, o.rotation, None);
+                if self.mod_entity_renderer_geometry(
+                    resolved, &entity, transform, feet, block, packed, out,
+                ) {
                     if out.len() > start {
                         self.mark_entity_material(start, "minecraft:experience_orb", false);
                         self.lit_entity(start..out.len());

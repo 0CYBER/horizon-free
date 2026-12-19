@@ -324,6 +324,9 @@ fn in_frustum(frustum: Option<&impl Cull>, origin: Vec3, bounds: [f32; 6]) -> bo
 pub struct BlockEntityDraw {
     /// The frame's partial tick, 0 to 1 (`BlockEntityRenderState`).
     partial: f32,
+    /// The pose of the entity this draw belongs to, if any
+    /// (`BlockEntityDrawContext::entity_transform`).
+    entity_transform: Option<mod_api::EntityTransform>,
     /// The level's game time, for animations.
     game_time: i64,
     /// The client's animation clock, in ticks with the partial tick (`spin`):
@@ -539,6 +542,7 @@ impl BlockEntityDraw {
     ) -> Self {
         Self {
             partial,
+            entity_transform: None,
             game_time,
             animation: 0.0,
             light,
@@ -591,6 +595,15 @@ impl BlockEntityDraw {
     /// which turns its `spin` parts and `animation_time` reads.
     pub(super) fn animated(mut self, time: f64) -> Self {
         self.animation = time;
+        self
+    }
+    /// The pose of the entity this draw belongs to, for
+    /// `BlockEntityDrawContext::entity_transform`.
+    pub(super) fn with_entity_transform(
+        mut self,
+        entity_transform: Option<mod_api::EntityTransform>,
+    ) -> Self {
+        self.entity_transform = entity_transform;
         self
     }
     /// An entity layer's frame: `step` takes its first pose to vanilla's model frame of the
@@ -1226,6 +1239,7 @@ impl Game<'_> {
         }
         let mut draw = BlockEntityDraw {
             partial,
+            entity_transform: None,
             game_time: self.world.game_time,
             animation: self.animation_time(),
             light: 0,
@@ -1460,6 +1474,13 @@ impl Game<'_> {
     /// The frame's partial tick, 0 to 1 (`BlockEntityRenderState`).
     pub(super) fn native_draw_partial(&self, draw: &BlockEntityDraw) -> f32 {
         draw.partial
+    }
+    /// The pose of the entity being drawn, if any (`BlockEntityDraw::with_entity_transform`).
+    pub(super) fn native_draw_entity_transform(
+        &self,
+        draw: &BlockEntityDraw,
+    ) -> Option<mod_api::EntityTransform> {
+        draw.entity_transform
     }
     /// The level's game time, for animations.
     pub(super) fn native_draw_game_time(&self, draw: &BlockEntityDraw) -> i64 {
@@ -2146,6 +2167,7 @@ mod tests {
     fn draw() -> BlockEntityDraw {
         BlockEntityDraw {
             partial: 0.0,
+            entity_transform: None,
             game_time: 0,
             animation: 0.0,
             light: 0xF0F0,

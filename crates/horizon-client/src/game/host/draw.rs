@@ -433,6 +433,9 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
     fn partial(&self) -> f32 {
         self.game.native_draw_partial(&*self.surface)
     }
+    fn entity_transform(&self) -> Option<mod_api::EntityTransform> {
+        self.game.native_draw_entity_transform(&*self.surface)
+    }
     fn game_time(&self) -> i64 {
         self.game.native_draw_game_time(&*self.surface)
     }
