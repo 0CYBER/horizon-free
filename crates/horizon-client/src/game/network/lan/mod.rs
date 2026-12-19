@@ -306,6 +306,24 @@ impl LanHost {
     }
 }
 
+pub(super) fn write_arrival_progress(
+    tree: &horizon_client::advancements::Tree,
+    guest: &horizon_client::lan::guest::Guest,
+    statistics: Option<&super::stats::Stats>,
+    write: impl Fn(&str, &serde_json::Value) -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    write(
+        "advancements",
+        &guest
+            .advancements
+            .to_json(tree, horizon_world::DATA_VERSION),
+    )?;
+    if let Some(stats) = statistics {
+        write("stats", &stats.to_json())?;
+    }
+    Ok(())
+}
+
 impl Game<'_> {
     /// `PlayerList.remove`: `player.awardStat(Stats.LEAVE_GAME)` before the
     /// player is saved, heard by native mods first. Once per guest, however
@@ -2163,16 +2181,12 @@ impl Game<'_> {
             let path = super::stats::player_json(&self.world_root, dir, uuid);
             super::stats::write_player_json(&path, json)
         };
-        write(
-            "advancements",
-            &guest
-                .advancements
-                .to_json(&self.adv.tree, horizon_world::DATA_VERSION),
-        )?;
-        if let Some(play) = host.play.get(&guest.conn) {
-            write("stats", &play.stats.to_json())?;
-        }
-        Ok(())
+        write_arrival_progress(
+            &self.adv.tree,
+            guest,
+            host.play.get(&guest.conn).map(|play| &play.stats),
+            write,
+        )
     }
     /// `PlayerAdvancements.load` and `ServerStatsCounter.parseLocal` of a
     /// network player who joined; every statistic goes out on the first

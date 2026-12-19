@@ -4,6 +4,83 @@ use crate::game::{Audio, Options, Progress, Settings, load_resources};
 use horizon_client::chunk::Chunk;
 use std::sync::Arc;
 
+/// A pending portal arrival and the destination entity region have separate
+/// commits. A failed removal leaves two readable copies of the same UUID.
+/// Deciding which one to admit on restart requires a cross-file policy.
+#[test]
+fn portal_arrival_still_pending_after_destination_commit() {
+    use horizon_client::{entity_nbt, save};
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    let file = world.join("data/horizon_portal_arrivals.dat");
+    let open = || {
+        save::SaveDir::for_world(world, "minecraft:the_nether", save::LevelShape::NETHER).unwrap()
+    };
+    let uuid = [1, 2, 3, 4];
+    let arrival = Arrival {
+        plan: Plan {
+            dim: Dim::Nether,
+            approximate: BlockPos::new(33, 70, 1),
+            entry_x_axis: true,
+            offset: Vec3::ZERO,
+            width: 0.9,
+            height: 0.9,
+            end: false,
+            end_entry: false,
+        },
+        tag: Tag::compound([
+            ("id", Tag::String("minecraft:pig".into())),
+            ("UUID", Tag::IntArray(uuid.to_vec())),
+            ("Pos", doubles([264.5, 70.0, 8.5])),
+            ("PortalCooldown", Tag::Int(300)),
+        ]),
+        transferred: None,
+        tnt_used_portal: false,
+    };
+    let write_arrivals = |arrivals: &[Arrival]| {
+        let root = Tag::compound([("arrivals", Tag::List(arrival_tags(arrivals)))]);
+        save::write_dat(&file, root)
+    };
+    let pending = || {
+        let tag = save::read_dat(&file).unwrap();
+        let Some(Tag::List(entries)) = tag.get("arrivals") else {
+            panic!("missing portal arrival list");
+        };
+        entries
+            .iter()
+            .map(|a| arrival_from_tag(a).unwrap())
+            .collect::<Vec<_>>()
+    };
+    write_arrivals(&[arrival]).unwrap();
+    let mut waiting = pending();
+    assert_eq!(waiting.len(), 1);
+    let mut restored = waiting.pop().unwrap();
+    assert_eq!(restored.plan.dim, Dim::Nether);
+    assert_eq!(restored.plan.approximate, BlockPos::new(33, 70, 1));
+    assert!(open().try_load_entities(2, 0).unwrap().is_empty());
+
+    let exit = Vec3::new(33.5, 70.0, 1.5);
+    set_arrival_pose(&mut restored.tag, exit, Vec3::ZERO, [0.0; 2], [0.0; 2]);
+    open()
+        .save_entities(vec![((2, 0), vec![restored.tag])])
+        .unwrap();
+    let blocked = file.with_extension("dat_new");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(write_arrivals(&[]).is_err());
+    let waiting = pending();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(entity_nbt::uuid(&waiting[0].tag), Some(uuid));
+    let landed = open().try_load_entities(2, 0).unwrap();
+    assert_eq!(landed.len(), 1);
+    assert_eq!(entity_nbt::uuid(&landed[0]), Some(uuid));
+    assert_eq!(entity_nbt::position(&landed[0]), Some(exit));
+    assert_eq!(landed[0].get("PortalCooldown"), Some(&Tag::Int(300)));
+    std::fs::remove_dir(blocked).unwrap();
+    write_arrivals(&[]).unwrap();
+    assert!(pending().is_empty());
+    assert_eq!(open().try_load_entities(2, 0).unwrap(), landed);
+}
+
 #[test]
 #[ignore = "needs explicit HORIZON_TEST_RESOURCES and HORIZON_PORTAL_REFERENCE"]
 fn live_and_saved_portal_counters_follow_runtime_and_data_updates() {

@@ -389,11 +389,8 @@ impl Game<'_> {
                         &g,
                     )
                 });
-        let name = g.name.clone();
         let host = self.lan.as_mut().expect("server host is present");
-        host.hub.guests.insert(i, g);
-        written?;
-        let announced = host.hub.confirm_arrival(uuid, id)?;
+        let (name, announced) = finish_arrival(&mut host.hub, i, g, id, written)?;
         if let Some(conn) = self
             .lan
             .as_ref()
@@ -486,3 +483,22 @@ impl Game<'_> {
         }
     }
 }
+
+/// Restore the held guest even on a failed write so the proxy can retry.
+fn finish_arrival(
+    hub: &mut horizon_client::lan::hub::Hub,
+    index: usize,
+    guest: horizon_client::lan::guest::Guest,
+    id: u128,
+    written: Result<(), String>,
+) -> Result<(String, bool), String> {
+    let uuid = guest.uuid;
+    let name = guest.name.clone();
+    hub.guests.insert(index, guest);
+    written?;
+    let announced = hub.confirm_arrival(uuid, id)?;
+    Ok((name, announced))
+}
+
+#[cfg(test)]
+mod crash_save_tests;

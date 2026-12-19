@@ -8173,6 +8173,8 @@ fn effect_details(e: &crate::effects::SavedEffect) -> Vec<(&'static str, Tag)> {
 #[cfg(test)]
 mod backend_tests;
 #[cfg(test)]
+mod cross_file_tests;
+#[cfg(test)]
 mod tests;
 
 /// Far-terrain floating-cell census on a real save: `HORIZON_TEST_RESOURCES`

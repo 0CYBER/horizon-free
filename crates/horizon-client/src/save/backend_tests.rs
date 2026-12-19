@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
-fn registry() -> &'static BlockRegistry {
+pub(super) fn registry() -> &'static BlockRegistry {
     static REGISTRY: OnceLock<BlockRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let facts: &[u8] = br#"{
@@ -15,7 +15,7 @@ fn registry() -> &'static BlockRegistry {
     })
 }
 
-fn biomes() -> &'static Arc<Biomes> {
+pub(super) fn biomes() -> &'static Arc<Biomes> {
     static BIOMES: OnceLock<Arc<Biomes>> = OnceLock::new();
     BIOMES.get_or_init(|| {
         let root = tempfile::tempdir().unwrap();
