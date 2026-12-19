@@ -1,16 +1,20 @@
 //! Native component registration, value limits and content identity.
 extern crate horizon_client_lib as horizon_client;
+use horizon_client::crafting::Recipes;
 use horizon_client::{
     content_identity,
-    mod_content::{ContentMod, accept_mod, build, known_components},
+    mod_content::{ContentMod, accept_mod, build, install_components, known_components},
 };
 use horizon_core::nbt::{Tag, validate_component_value};
 use horizon_protocol::{
     buf::NBT_QUOTA,
     item::custom::{self, InstallError},
 };
-use std::fs;
-use std::path::Path;
+use horizon_world::{
+    loot::PackOverlay,
+    native_load_context::{DataLoadOrigin, LoadContext, LoadInputs},
+};
+use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
 #[test]
 fn registration_limits_and_defaults_are_bound_to_the_connection() {
@@ -22,7 +26,7 @@ fn registration_limits_and_defaults_are_bound_to_the_connection() {
         custom::install(122, vec!["sample:x".into(), "sample:x".into()]),
         Err(InstallError::DuplicateName)
     );
-    custom::install(122, vec!["sample:z".into(), "sample:a".into()]).unwrap();
+    install_components(122, vec!["sample:z".into(), "sample:a".into()]).unwrap();
     assert_eq!(custom::id("sample:a"), Some(122));
     assert_eq!(custom::id("sample:z"), Some(123));
     assert_eq!(
@@ -167,6 +171,30 @@ fn registration_limits_and_defaults_are_bound_to_the_connection() {
         catalog.get("good:thing").unwrap().custom_components["sample:a"],
         Tag::compound([("value", Tag::Int(5))])
     );
+
+    fs::create_dir_all(out.join("data/minecraft/recipe")).unwrap();
+    // A recipe may give a registered component, and its patch is checked as content loads.
+    let recipes = |component: &str| {
+        let path = out.join("data/good/recipe/marked.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            format!(
+                r#"{{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:stone"],"result":{{"id":"good:thing","components":{{"{component}":{{"value":7}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        let context = LoadContext::new(
+            DataLoadOrigin::ServerDataLoad,
+            Arc::new(LoadInputs::new(BTreeMap::new(), out.join("settings"))),
+            [],
+        );
+        Recipes::load(&out, &catalog, &PackOverlay::NONE, &context)
+    };
+    let loaded = recipes("sample:a").unwrap();
+    assert!(loaded.recipe("good:marked").is_some());
+    let refused = recipes("missing:type").err().unwrap().to_string();
+    assert!(refused.contains("missing:type"), "{refused}");
     fs::remove_dir_all(scratch).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

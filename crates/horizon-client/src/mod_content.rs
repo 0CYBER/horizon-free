@@ -1108,6 +1108,20 @@ struct Plan<'a> {
     stew_effects: BTreeMap<String, Vec<(String, i32)>>,
 }
 
+/// Freeze the component types native mods register, from network id `first`, for the wire
+/// codec and for the item patch decoder alike. Recipes decode component patches as their
+/// content loads, so both must know the names before any content is read.
+pub fn install_components(
+    first: i32,
+    names: Vec<String>,
+) -> std::result::Result<(), horizon_protocol::item::custom::InstallError> {
+    horizon_protocol::item::custom::install(first, names)?;
+    horizon_items::item_data::component_values::register_native_component_types(
+        horizon_protocol::item::custom::entries().map(|(_, name)| name),
+    );
+    Ok(())
+}
+
 /// Component types present in the vanilla item table.
 pub fn known_components(base: &Path) -> Result<BTreeSet<String>> {
     let path = base.join("items.json");

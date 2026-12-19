@@ -985,9 +985,6 @@ impl Game<'_> {
         }
         // Native component names were validated and frozen before resources loaded.
         // The same inventory supplies both wire IDs and command components.
-        horizon_client::item_data::component_values::register_native_component_types(
-            horizon_protocol::item::custom::entries().map(|(_, name)| name),
-        );
         for (_, name) in horizon_protocol::item::custom::entries() {
             if !reg.persistent_components.iter().any(|entry| entry == name) {
                 reg.persistent_components.push(name.to_owned());

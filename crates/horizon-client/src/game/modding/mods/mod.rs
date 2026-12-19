@@ -334,7 +334,7 @@ pub(super) fn register_components(root: &std::path::Path) -> horizon_client::Res
         .get("minecraft:data_component_type")
         .ok_or("missing data component registry")?;
     let first = i32::try_from(types.names.len())?;
-    horizon_protocol::item::custom::install(first, names)
+    horizon_client::mod_content::install_components(first, names)
         .map_err(|error| format!("invalid native component registration: {error}"))?;
     Ok(())
 }
