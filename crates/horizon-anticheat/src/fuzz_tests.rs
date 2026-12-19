@@ -1,5 +1,5 @@
 //! Seeded property fuzz of the anticheat's state machine: the violation levels ([`Player`]), the
-//! settings ([`Config`]), and the timer's balance ([`timer::Balance`]).
+//! settings ([`Config`]), combat reach, and the timer's balance ([`timer::Balance`]).
 //!
 //! Every run is a fixed stream per seed, so a failure names the seed and step that rerun it.
 //! `cargo test` plays a short stream; `ANTICHEAT_FUZZ_STEPS=50000` plays the long one, and
@@ -65,6 +65,63 @@ fn seeds() -> Vec<u64> {
         vec![1, 2, 3, 5, 8, 13, 0xC0FFEE, 0x5EED_2026]
     } else {
         given
+    }
+}
+
+/// Start at a point on the inflated box and move out along a face normal, an edge
+/// bisector or a corner diagonal. The starting point stays the nearest point, so the
+/// distance is known without repeating the reach check's clamping calculation.
+#[test]
+fn reach_is_measured_to_the_nearest_point_of_the_target() {
+    let config = ReachConfig {
+        base_margin: 0.0,
+        survival_reach: 3.0,
+        creative_reach: 5.0,
+        ..Default::default()
+    };
+    for seed in seeds() {
+        let mut rng = Rng::new(seed);
+        for step in 0..steps() {
+            let creative = rng.chance(0.5);
+            let reach = if creative { 5.0 } else { 3.0 };
+            let height = rng.pick(&[0.6, 1.5, 1.8]);
+            let feet = [rng.range(-100.0, 100.0), 64.0, rng.range(-100.0, 100.0)];
+            let center = [feet[0], feet[1] + height / 2.0, feet[2]];
+            // Player half-width and half-height with the 0.1 pick radius.
+            let extent = [0.4, height / 2.0 + 0.1, 0.4];
+            let axes = 1 + rng.below(7);
+            let outside = rng.chance(0.5);
+            let distance = if outside { reach + 0.01 } else { reach - 0.01 };
+            let offset = distance / f64::from(axes.count_ones()).sqrt();
+            let eye = std::array::from_fn(|axis| {
+                let delta = if axes & (1 << axis) == 0 {
+                    rng.range(-extent[axis], extent[axis])
+                } else {
+                    rng.pick(&[-1.0, 1.0]) * (extent[axis] + offset)
+                };
+                center[axis] + delta
+            });
+            let input = combat::ReachInput {
+                attacker_eye: eye,
+                target_pos: feet,
+                target_half_width: 0.3,
+                target_height: height,
+                creative,
+                ping_ms: 0,
+            };
+            let result = combat::check_reach(input, &config);
+            assert_eq!(
+                result.is_some(),
+                outside,
+                "seed {seed}, step {step}: {input:?}"
+            );
+            if let Some(foul) = result {
+                assert!(
+                    (foul.observed - distance).abs() < 1e-9,
+                    "seed {seed}, step {step}"
+                );
+            }
+        }
     }
 }
 
