@@ -29,6 +29,11 @@ pub struct MovementHistory {
     records: VecDeque<MovementRecord>,
 }
 impl MovementHistory {
+    pub const fn new() -> Self {
+        Self {
+            records: VecDeque::new(),
+        }
+    }
     pub fn records(&self) -> &VecDeque<MovementRecord> {
         &self.records
     }

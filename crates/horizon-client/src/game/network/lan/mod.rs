@@ -76,9 +76,9 @@ pub(super) struct LanHost {
     /// The mods heard that everyone still here leaves with the server.
     pub players_told_left: bool,
     pub settings: LanSettings,
-    pub play: HashMap<u32, super::lan_actions::GuestPlay>,
+    pub play: horizon_client::fast_hash::FxHashMap<u32, super::lan_actions::GuestPlay>,
     /// Each guest's menu owners, outside `play` (`as_guest` lifts that).
-    pub menus: HashMap<u32, super::lan_menus::GuestMenus>,
+    pub menus: horizon_client::fast_hash::FxHashMap<u32, super::lan_menus::GuestMenus>,
     /// Blocks broken this tick (their sound is a level event for the guests).
     pub broken: Vec<[f64; 3]>,
     /// Hurt time, death and swing time (while swinging) of the mobs guests
@@ -141,8 +141,8 @@ impl LanHost {
             hub: self.hub.region_shell(),
             players_told_left: false,
             settings: self.settings,
-            play: HashMap::new(),
-            menus: HashMap::new(),
+            play: Default::default(),
+            menus: Default::default(),
             broken: Vec::new(),
             mob_state: HashMap::new(),
             poses: HashMap::new(),
@@ -1635,8 +1635,8 @@ impl Game<'_> {
             braked: std::time::Instant::now(),
             hub,
             settings: LanSettings { port, ..settings },
-            play: HashMap::new(),
-            menus: HashMap::new(),
+            play: Default::default(),
+            menus: Default::default(),
             broken: Vec::new(),
             mob_state: HashMap::new(),
             poses: HashMap::new(),

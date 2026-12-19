@@ -1952,15 +1952,23 @@ impl MotionWorld<'_, '_, '_> {
         }
         let p = &mut *self.player;
         let (position, ground, collision) = (p.position, p.ground, p.collision);
-        let (history, fall_distance, steps) =
-            (std::mem::take(&mut p.history), p.fall_distance, p.steps);
+        // The travel starts from an empty history and its records are dropped after:
+        // a kept empty one (cleared, its capacity stays) saves a regrow every tick.
+        let (history, fall_distance, steps) = (
+            std::mem::replace(&mut p.history, SERVER_TRAVEL_HISTORY.take()),
+            p.fall_distance,
+            p.steps,
+        );
         let events = p.events.len();
         p.server_copy = true;
         let travelled = self.player_travel(Vec3::ZERO);
         let p = &mut *self.player;
         p.server_copy = false;
         (p.position, p.ground, p.collision) = (position, ground, collision);
-        (p.history, p.fall_distance, p.steps) = (history, fall_distance, steps);
+        let mut scratch = std::mem::replace(&mut p.history, history);
+        scratch.clear();
+        SERVER_TRAVEL_HISTORY.set(scratch);
+        (p.fall_distance, p.steps) = (fall_distance, steps);
         // The wall hit is the server's own: its sound and damage events stay.
         let kept: Vec<_> = p
             .wall_hit_events
@@ -4087,6 +4095,13 @@ impl crate::block_contact::InsideWalk for PlayerInside<'_, '_, '_, '_> {
         }
         Ok(())
     }
+}
+
+thread_local! {
+    /// The empty movement history `server_travel` runs its copy of the body on, kept between
+    /// ticks so its records do not allocate afresh each time.
+    static SERVER_TRAVEL_HISTORY: std::cell::Cell<MovementHistory> =
+        const { std::cell::Cell::new(MovementHistory::new()) };
 }
 
 #[cfg(test)]

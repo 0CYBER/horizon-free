@@ -1886,7 +1886,7 @@ impl Game<'_> {
         // on the held sword counts, and one held out of its slot does not.
         // Recomputed on an equipment change: a change of the enchantments,
         // not the wear every hit puts on the armor.
-        let equipment: Vec<Option<ItemStack>> = vec![
+        let equipment: [Option<ItemStack>; 6] = [
             self.inventory[self.selected].clone(),
             self.offhand.clone(),
             self.armor[3].clone(),
@@ -1955,7 +1955,7 @@ impl Game<'_> {
                     table.push((def.name.clone(), total));
                 }
             }
-            self.potions.protection_for = Some((self.damage_tag_generation, equipment));
+            self.potions.protection_for = Some((self.damage_tag_generation, equipment.to_vec()));
             if let Some(p) = self.player.as_mut() {
                 p.status.protection = table;
             }
