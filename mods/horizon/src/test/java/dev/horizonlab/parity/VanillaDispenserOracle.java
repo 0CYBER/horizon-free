@@ -836,6 +836,8 @@ public final class VanillaDispenserOracle {
     static final class Attacker extends net.minecraft.server.level.ServerPlayer {
         VanillaBlockUpdateOracle.World world;
         boolean creative, fallFlying;
+        /** `ServerPlayer.onEquippedItemBroken` counts `broken.<item>`; attack cases leave it out. */
+        boolean countsBrokenItems;
         ItemStack hand;
         List<String> stats;
         Attacker() {
@@ -866,7 +868,9 @@ public final class VanillaDispenserOracle {
             setLivingEntityFlag(1, true);
             if (off) setLivingEntityFlag(2, true);
         }
-        @Override public void onEquippedItemBroken(ItemStack stack, EquipmentSlot slot) { }
+        @Override public void onEquippedItemBroken(ItemStack stack, EquipmentSlot slot) {
+            if (countsBrokenItems) awardStat(net.minecraft.stats.Stats.ITEM_BROKEN.get(stack.getItem()), 1);
+        }
         @Override public void awardStat(net.minecraft.stats.Stat<?> stat, int count) {
             stats.add("stat " + User.key(stat) + " " + BuiltInRegistries.STAT_TYPE.getKey(stat.getType()) + " " + count);
         }
@@ -1253,6 +1257,7 @@ public final class VanillaDispenserOracle {
      */
     static List<String> useEntity(VanillaBlockUpdateOracle.World w, JsonObject op, List<Entity> targets) throws Exception {
         Attacker player = attacker(w, op);
+        player.countsBrokenItems = true;
         player.setShiftKeyDown(op.has("sneaking") && op.get("sneaking").getAsBoolean());
         var result = player.interactOn(targets.get(0), net.minecraft.world.InteractionHand.MAIN_HAND, net.minecraft.world.phys.Vec3.ZERO);
         w.entities.remove(player);
