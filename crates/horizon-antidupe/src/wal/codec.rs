@@ -792,6 +792,7 @@ struct WatchedRows<'a> {
     len: usize,
     maps: Vec<&'a WatchedCounts>,
     by_value: HashMap<&'a WatchedCounts, u32>,
+    by_ptr: HashMap<*const WatchedCounts, u32>,
     last: Option<(&'a Arc<WatchedCounts>, u32)>,
 }
 
@@ -817,7 +818,15 @@ impl<'a> WatchedRows<'a> {
         let at = match self.last {
             Some((previous, at)) if Arc::ptr_eq(previous, counts) => at,
             _ => {
-                let at = self.index(counts)?;
+                // The input Arcs stay borrowed for 'a, so their addresses cannot be reused.
+                let ptr = Arc::as_ptr(counts);
+                let at = if let Some(&at) = self.by_ptr.get(&ptr) {
+                    at
+                } else {
+                    let at = self.index(counts)?;
+                    self.by_ptr.insert(ptr, at);
+                    at
+                };
                 self.last = Some((counts, at));
                 at
             }

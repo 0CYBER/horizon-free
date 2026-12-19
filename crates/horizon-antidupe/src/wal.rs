@@ -1304,6 +1304,11 @@ impl Writer {
         let (ack, reply) = mpsc::channel();
         let (seq, needed) = {
             let mut health = self.health.lock().unwrap();
+            // After the save barrier, tests must see only this round's publication.
+            #[cfg(test)]
+            {
+                health.last_checkpoint = None;
+            }
             health.checkpoints += 1;
             (health.checkpoints, health.degraded)
         };

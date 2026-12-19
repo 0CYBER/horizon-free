@@ -944,6 +944,23 @@ fn empty_manifest_entries_and_local_tombstones_compact_while_foreign_tombstones_
 }
 
 #[test]
+fn a_failed_checkpoint_does_not_report_the_previous_rounds_cost() {
+    let scratch = Scratch::new();
+    let config = crate::parse_section(&format!("{ENABLED}\ncheckpoint_mb = 0")).unwrap();
+    let ledger = Ledger::open(config, &scratch.world()).unwrap();
+    assert_eq!(ledger.save_held().1, Some(false));
+    ledger.wait_writer();
+    assert!(ledger.last_checkpoint().is_some());
+
+    let block_wal = scratch.storage().join("wal.log.tmp");
+    fs::create_dir(&block_wal).unwrap();
+    assert_eq!(ledger.save_held().1, Some(false));
+    ledger.wait_writer();
+    assert!(ledger.last_checkpoint().is_none());
+    fs::remove_dir(block_wal).unwrap();
+}
+
+#[test]
 fn checkpoint_reports_failure_once_and_recovers_authoritative_state_and_wal() {
     let scratch = Scratch::new();
     let ledger = scratch.configured(&format!("{ENABLED}\ncheckpoint_mb = 0"));
