@@ -39,6 +39,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -634,6 +635,18 @@ def load_regions(folder):
     return out
 
 
+def singleplayer_file(world):
+    """players/data/<uuid>.dat named by the world's level.dat `singleplayer_uuid`, or None."""
+    tag = unwrap(anvil_dump.read_dat(str(world / 'level.dat'))).get('Data', {}).get('singleplayer_uuid')
+    if not isinstance(tag, tuple) or len(tag) != 2 or tag[0] != "I":
+        return None
+    ints = tag[1]
+    if len(ints) != 4:
+        return None
+    n = int.from_bytes(b''.join((int(i) & 0xFFFFFFFF).to_bytes(4, 'big') for i in ints), 'big')
+    return f'players/data/{uuid.UUID(int=n)}.dat'
+
+
 def compare_dat(name, a, b, report):
     out = []
     diff(unwrap(a), unwrap(b), name, out)
@@ -669,8 +682,13 @@ def compare_worlds(vanilla, horizon, *, exact_entity_bytes=False):
         dat_files.update(p.relative_to(world).as_posix()
                          for world in (vanilla, horizon)
                          for p in world.glob(pattern))
+    # The player Horizon runs as (the client's own profile, which level.dat names as
+    # `singleplayer_uuid`) is not in V0, which only its bot joined; its file is expected.
+    own = singleplayer_file(horizon)
     for rel in sorted(dat_files):
         a, b = vanilla / rel, horizon / rel
+        if not a.exists() and rel == own:
+            continue
         if not a.exists():
             report.append((rel, 'missing from vanilla', 'present'))
         elif not b.exists():

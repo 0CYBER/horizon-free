@@ -232,6 +232,7 @@ impl WorldRequest {
         // under the offline profile moves its owner to the account at open — the player
         // file, its `UUID` and level.dat's `singleplayer_uuid`. Its entities follow as
         // their chunks load (`owner_migration`, `entity_nbt::migrate_player_uuid`).
+        let account = owner.as_ref().map(|(_, account)| *account);
         let owner_migration = owner.and_then(|(player, account)| {
             let old = horizon_protocol::crypto::offline_uuid(&player);
             (old != account).then(|| {
@@ -250,6 +251,16 @@ impl WorldRequest {
                 (old, account)
             })
         });
+        // `MinecraftServer.saveAllChunks` names the profile's own file on every save
+        // (`saveDataTag(worldData, getSingleplayerProfile().id())`): a world with no owner
+        // yet (a vanilla server's, a Realms download) belongs to the account too, so the
+        // first autosave writes the account's player file and not a second one for the
+        // placeholder `offline_uuid("Player")`.
+        if let Some(account) = account
+            && level.player_uuid.is_none()
+        {
+            level.player_uuid = Some(horizon_client::lan::playerdata::uuid_ints(account));
+        }
         // CreateWorldScreen's choices, before streaming reads the generator.
         if created && let Some(o) = create {
             level.hardcore = o.hardcore;
