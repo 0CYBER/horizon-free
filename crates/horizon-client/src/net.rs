@@ -1167,17 +1167,29 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// ([`READ_TIMEOUT`]) on every read. The friends relay supplies a concrete
 /// endpoint, not a Minecraft hostname, so it skips the SRV lookup. Returns the
 /// resolved host and port for `ConnectScreen`'s login handshake.
+/// Opens a multiplayer connection, returning the address selected for login.
+/// Relay endpoints skip SRV; status callers keep their original handshake address.
+#[horizon_mod_api_macros::replaceable]
+fn open_server_socket(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    relayed: bool,
+) -> horizon_protocol::Result<(Connection, String, u16)> {
+    if relayed {
+        Connection::connect(host, port, timeout).map(|c| (c, host.to_owned(), port))
+    } else {
+        Connection::connect_server_with_address(host, port, timeout)
+    }
+}
+
 fn connect_tcp(
     host: &str,
     port: u16,
     relayed: bool,
     read_timeout: Duration,
 ) -> horizon_protocol::Result<(Connection, String, u16)> {
-    let (c, host, port) = if relayed {
-        Connection::connect(host, port, Duration::from_secs(10)).map(|c| (c, host.to_owned(), port))
-    } else {
-        Connection::connect_server_with_address(host, port, Duration::from_secs(10))
-    }?;
+    let (c, host, port) = open_server_socket(host, port, Duration::from_secs(10), relayed)?;
     c.reader.set_read_timeout(Some(read_timeout))?;
     Ok((c, host, port))
 }
@@ -2690,7 +2702,7 @@ pub fn ping(
     use horizon_protocol::packets::status;
     let (host, port) =
         parse_address(address).ok_or_else(|| horizon_protocol::Error::new("Invalid address"))?;
-    let mut c = Connection::connect_server(&host, port, timeout)?;
+    let (mut c, _, _) = open_server_socket(&host, port, timeout, false)?;
     c.reader.set_read_timeout(Some(timeout))?;
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
@@ -2771,7 +2783,8 @@ fn legacy_ping_request(host: &str, port: u16) -> Vec<u8> {
 /// the status handshake with the pre-1.7 ping.
 pub fn ping_legacy(address: &str, timeout: Duration) -> Result<LegacyStatus, String> {
     let (host, port) = parse_address(address).ok_or("Invalid address")?;
-    let mut c = Connection::connect_server(&host, port, timeout).map_err(|e| e.to_string())?;
+    let (mut c, _, _) =
+        open_server_socket(&host, port, timeout, false).map_err(|e| e.to_string())?;
     c.reader
         .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
