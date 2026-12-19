@@ -277,6 +277,16 @@ impl Launcher {
                         }))
                 }));
         }
+        let owner = if horizon_launcher::developer_offline::selected() {
+            Some(true)
+        } else {
+            self.owner
+        };
+        let press = play_press(
+            ready,
+            owner,
+            self.preparing || any_game_active || self.pending_build_import.is_some(),
+        );
         let mut play = if let Some((phase, status)) = other_game {
             let dot = match phase {
                 frame::RowPhase::Running => t.success,
@@ -302,18 +312,10 @@ impl Launcher {
                         self.play_step.now().unwrap_or(tr("Starting")).to_owned()
                     }
                     SelectedGameState::SelectedRunning { .. } => tr("Running").to_string(),
-                    _ => tr("Play").to_string(),
+                    _ => tr(play_label(press, owner)).to_string(),
                 }))
         };
-        match play_press(
-            ready,
-            if horizon_launcher::developer_offline::selected() {
-                Some(true)
-            } else {
-                self.owner
-            },
-            self.preparing || any_game_active || self.pending_build_import.is_some(),
-        ) {
+        match press {
             PlayPress::Nothing => play = disabled(play),
             PlayPress::Play => {
                 play = play.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {

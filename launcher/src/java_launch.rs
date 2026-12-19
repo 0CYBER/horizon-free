@@ -20,6 +20,10 @@ pub struct Player {
     pub uuid: String,
     pub token: String,
     pub xuid: String,
+    /// Horizon-free: no Microsoft account plays (`backend::OFFLINE_PLAY`), so the game gets the
+    /// offline UUID for `name`, a token of "0" and `--userType legacy`. Singleplayer and
+    /// offline-mode servers accept it; an online-mode server asks it to sign in.
+    pub offline: bool,
 }
 
 impl std::fmt::Debug for Player {
@@ -383,7 +387,9 @@ pub fn command(version: &Value, launch: &Launch) -> Result<Command, String> {
         ("auth_session", format!("token:{}:{}", p.token, p.uuid)),
         ("auth_xuid", p.xuid.clone()),
         ("clientid", String::new()),
-        ("user_type", "msa".into()),
+        // Microsoft accounts authenticate through the services; an offline player (Horizon-free)
+        // has no session to validate, as Mojang's own launcher starts a demo player.
+        ("user_type", if p.offline { "legacy" } else { "msa" }.into()),
         ("user_properties", "{}".into()),
         ("version_name", id.to_string()),
         (
