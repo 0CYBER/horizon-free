@@ -241,7 +241,7 @@ impl PermissionHost for Game<'_> {
             .hub
             .guests
             .iter()
-            .find(|guest| guest.uuid == uuid && guest.participates_online())
+            .find(|guest| guest.uuid == uuid && guest.receives_packets())
             .map(|guest| guest.permission);
         guest
             .or_else(|| host.hub.far_player(uuid).map(|far| far.permission))

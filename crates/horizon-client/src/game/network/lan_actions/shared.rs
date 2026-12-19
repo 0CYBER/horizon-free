@@ -238,6 +238,8 @@ pub(super) struct GuestSwap {
     ),
     /// Whether the outer turn is a fake player.
     acting_fake: bool,
+    /// Whether the outer turn is the hidden virtual operator.
+    acting_virtual_operator: bool,
     /// That turn's other-player building boxes.
     building_boxes: BuildingPlayers,
     /// That turn's `known_movement`.

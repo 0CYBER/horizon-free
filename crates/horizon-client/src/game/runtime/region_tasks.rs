@@ -476,6 +476,10 @@ impl Tasks {
         });
     }
 
+    pub(in crate::game) fn pending_gathers_len(&self) -> usize {
+        lock(&self.gathers).len()
+    }
+
     /// The gathered commands that have every answer, or have waited long enough, with what came in.
     fn finished_gathers(&self) -> Vec<(Finish, Outcome, Vec<Outcome>)> {
         let now = self.now();
@@ -795,7 +799,12 @@ impl Game<'_> {
         let Some(conn) = self
             .lan
             .as_ref()
-            .and_then(|h| h.hub.guests.iter().find(|g| g.uuid == uuid && g.placed))
+            .and_then(|h| {
+                h.hub
+                    .guests
+                    .iter()
+                    .find(|g| g.uuid == uuid && g.placed && !g.is_virtual_operator())
+            })
             .map(|g| g.conn)
         else {
             return;

@@ -561,6 +561,8 @@ pub struct PlayerSender {
 enum To {
     /// A connectionless actor: nothing is ever delivered.
     Disabled,
+    /// A server-side virtual operator: bounded in-memory capture, no TCP socket.
+    Virtual(Arc<super::virtual_op::CaptureSink>),
     /// A test's channel.
     Channel(Sender<Out>),
     /// A connection on the network threads, and its keep-alive clock.
@@ -590,6 +592,7 @@ impl PlayerSender {
         let (outbox, kind) = match &self.to {
             To::Pool(outbox, _) => (Some(Arc::downgrade(outbox)), "pool"),
             To::Disabled => (None, "disabled"),
+            To::Virtual(_) => (None, "virtual"),
             To::Channel(_) => (None, "test channel"),
         };
         Box::new(move || {
@@ -705,6 +708,21 @@ impl PlayerSender {
     }
     /// A connectionless actor has no writer, queue or packet delivery.
     pub fn disabled() -> Self {
+        Self::with_to(To::Disabled)
+    }
+    /// A virtual operator actor captures feedback and menu packets into an in-memory ring buffer
+    /// with no TCP socket or network thread.
+    pub fn virtual_capture(sink: Arc<super::virtual_op::CaptureSink>) -> Self {
+        Self::with_to(To::Virtual(sink))
+    }
+    /// The virtual operator capture sink, when this sender backs a virtual operator.
+    pub fn virtual_sink(&self) -> Option<&Arc<super::virtual_op::CaptureSink>> {
+        match &self.to {
+            To::Virtual(sink) => Some(sink),
+            _ => None,
+        }
+    }
+    fn with_to(to: To) -> Self {
         Self {
             undrained: Arc::default(),
             pending: Arc::default(),
@@ -713,7 +731,7 @@ impl PlayerSender {
             late: Arc::default(),
             taken: Arc::default(),
             framing: horizon_protocol::connection::Framing::Network(None),
-            to: To::Disabled,
+            to,
             wire: None,
             payload_transport: Transport::empty(),
             hidden_cauldron_kind: None,
@@ -789,8 +807,15 @@ impl PlayerSender {
         self.send_body(body.into());
     }
     fn send_body(&self, body: Body) {
-        if matches!(self.to, To::Disabled) {
-            return;
+        match &self.to {
+            To::Disabled => return,
+            To::Virtual(sink) => {
+                for packet in body.packets() {
+                    sink.record_packet(packet);
+                }
+                return;
+            }
+            _ => {}
         }
         let from_mod = sent_by_mod();
         // A run a ruling could reach goes out as its packets, each ruled on its own (see
@@ -809,7 +834,7 @@ impl PlayerSender {
                 } else {
                     self.flush();
                     match &self.to {
-                        To::Disabled => {}
+                        To::Disabled | To::Virtual(_) => {}
                         To::Channel(tx) => {
                             // As one body at a time was: a run's packets each as a packet.
                             if matches!(body, Body::Run(_)) {
@@ -836,12 +861,12 @@ impl PlayerSender {
     }
     /// Packets queued for the network thread or held by the tick, and their bytes.
     pub fn queued(&self) -> (usize, usize) {
-        if matches!(self.to, To::Disabled) {
+        if matches!(self.to, To::Disabled | To::Virtual(_)) {
             return (0, 0);
         }
         let waiting = match &self.to {
             To::Pool(outbox, _) => outbox.queued(),
-            To::Channel(_) | To::Disabled => 0,
+            To::Channel(_) | To::Disabled | To::Virtual(_) => 0,
         };
         (
             waiting + self.held().len(),
@@ -855,13 +880,23 @@ impl PlayerSender {
     }
     /// Whether the tick holds packets it has not handed to the network thread yet.
     pub fn flush_pending(&self) -> bool {
-        !matches!(self.to, To::Disabled) && !self.held().is_empty()
+        !matches!(self.to, To::Disabled | To::Virtual(_)) && !self.held().is_empty()
     }
     /// Several packets in order, as [`Self::send`] each: under one lock
     /// while the tick holds them. Shared bodies stay shared up to the wire.
     pub fn send_many<B: Into<Body>>(&self, bodies: impl IntoIterator<Item = B>) {
-        if matches!(self.to, To::Disabled) {
-            return;
+        match &self.to {
+            To::Disabled => return,
+            To::Virtual(sink) => {
+                for body in bodies {
+                    let body = body.into();
+                    for packet in body.packets() {
+                        sink.record_packet(packet);
+                    }
+                }
+                return;
+            }
+            _ => {}
         }
         if !HOLDING.get() && !self.staging() {
             bodies
@@ -1068,6 +1103,13 @@ impl PlayerSender {
         }
         match &self.to {
             To::Disabled => bodies.clear(),
+            To::Virtual(sink) => {
+                for body in bodies.drain(..) {
+                    for packet in body.packets() {
+                        sink.record_packet(packet);
+                    }
+                }
+            }
             To::Channel(tx) => drop(tx.send(unshared(std::mem::take(bodies)))),
             To::Pool(outbox, _) => outbox.send_from(bodies, None),
         }
@@ -1098,6 +1140,13 @@ impl PlayerSender {
         }
         match &self.to {
             To::Disabled => held.clear(),
+            To::Virtual(sink) => {
+                for body in held.drain(..) {
+                    for packet in body.packets() {
+                        sink.record_packet(packet);
+                    }
+                }
+            }
             To::Channel(tx) => drop(tx.send(unshared(std::mem::take(&mut *held)))),
             To::Pool(outbox, _) => outbox.send_from(&mut held, None),
         }
@@ -1119,6 +1168,7 @@ impl PlayerSender {
         }
         match &self.to {
             To::Disabled => {}
+            To::Virtual(sink) => sink.record_disconnect(&reason),
             To::Channel(tx) => drop(tx.send(Out::Disconnect(reason))),
             To::Pool(outbox, _) => {
                 let body = play::Clientbound::Disconnect(cfg::Disconnect { reason }).encode();
@@ -1201,6 +1251,13 @@ pub fn flush_all<'a>(senders: impl IntoIterator<Item = &'a PlayerSender>) {
         }
         match &s.to {
             To::Disabled => held.clear(),
+            To::Virtual(sink) => {
+                for body in held.drain(..) {
+                    for packet in body.packets() {
+                        sink.record_packet(packet);
+                    }
+                }
+            }
             To::Channel(tx) => drop(tx.send(unshared(std::mem::take(&mut *held)))),
             To::Pool(outbox, _) => {
                 if let Some(worker) = outbox.push_from(&mut held, None)

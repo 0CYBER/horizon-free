@@ -49,6 +49,7 @@ mod management;
 pub(super) mod report;
 mod status;
 mod transfer;
+mod virtual_op;
 
 /// Records one of the management protocol's world-upgrade events for the supervisor to forward.
 pub(in crate::game) fn record_world_upgrade(kind: &str, fields: serde_json::Value) {
@@ -2195,6 +2196,8 @@ pub(in crate::game) struct ServerState {
     max_players: usize,
     /// `network-compression-threshold`, for the capture's settings.
     compression: i32,
+    /// Opt-in server-side virtual operator (`server.toml [virtual_operator]`).
+    virtual_operator: virtual_op::VirtualOperatorSettings,
     /// The mutable `gamemode` server property (`DedicatedServer.gameMode`).
     game_mode: i32,
     /// The mutable `force-gamemode` server property (`DedicatedServer.forceGameMode`).
@@ -2996,6 +2999,7 @@ impl Game<'_> {
         }
         // The dedicated server's open is complete before its first tick.
         self.native_lifecycle_world_ready();
+        let virtual_operator = virtual_op::load_settings();
         let mut state = ServerState {
             lists,
             console,
@@ -3035,6 +3039,7 @@ impl Game<'_> {
                 props.simulation_distance.max(0) as u32,
             ),
             max_players: props.max_players.max(0) as usize,
+            virtual_operator,
         };
         horizon_client::server_perf::warm_hardware();
         if let Some(file) = std::env::var_os("HORIZON_TRACE").filter(|f| !f.is_empty()) {
@@ -3058,6 +3063,7 @@ impl Game<'_> {
         let mut next = Instant::now();
         // The panic that ended the tick loop, when one did.
         let mut crashed: Option<String> = None;
+        let mut loop_err: Option<Box<dyn std::error::Error>> = None;
         self.fns.permission = Some(props.function_permission_level.clamp(0, 4) as u8);
         let watchdog = Watchdog::start(props.max_tick_time);
         let _stop_watchdog = StopWatchdog(watchdog.clone());
@@ -3127,8 +3133,11 @@ impl Game<'_> {
                     ),
                 );
                 // The pause transition is an autosave, not a forced /save-all.
-                if auto_save(&state) {
-                    self.save_game_if_storage_healthy(true)?;
+                if auto_save(&state)
+                    && let Err(err) = self.save_game_if_storage_healthy(true)
+                {
+                    loop_err = Some(err);
+                    break;
                 }
             }
             if !paused && !auto_save(&state) {
@@ -3176,7 +3185,11 @@ impl Game<'_> {
                 }
             }));
             match ticked {
-                Ok(result) => result?,
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    loop_err = Some(err);
+                    break;
+                }
                 Err(payload) => {
                     crashed = Some(panic_message(payload.as_ref()));
                     break;
@@ -3263,11 +3276,19 @@ impl Game<'_> {
         if let Some(watchdog) = &watchdog {
             watchdog.running.store(false, Ordering::Relaxed);
         }
+        // Always despawn any active virtual operator (closing its native menu) on both normal and
+        // error/panic exits, without letting a close-hook panic prevent the shutdown save.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.despawn_virtual_operator();
+        }));
         self.finish_perf_capture(&mut state, StopReason::Shutdown);
         let done = report::log_saved(&mut state.perf, true);
         self.perf_captures_done(done);
-        match crashed {
-            Some(message) => std::panic::resume_unwind(Box::new(message)),
+        if let Some(message) = crashed {
+            std::panic::resume_unwind(Box::new(message));
+        }
+        match loop_err {
+            Some(err) => Err(err),
             None => Ok(()),
         }
     }
@@ -3773,6 +3794,23 @@ impl Game<'_> {
                 let reply = request_restart(supervised(), &mut lists.stop);
                 drop(lists);
                 self.console_reply(reply);
+            }
+            // Horizon's own, on the console only: opt-in server-side virtual operator (virtual_op.rs).
+            // When disabled (or invoked without console state), preserve any mod-registered `vop` root.
+            "vop" if state.as_ref().is_some_and(|s| s.virtual_operator.enabled) => {
+                if let Some(state) = state {
+                    self.console_vop(state, line);
+                }
+            }
+            "vop" if self.native_commands.level("vop").is_none() => {
+                if state.is_none() {
+                    log("INFO", "vop runs from the console only");
+                } else {
+                    log(
+                        "INFO",
+                        "Virtual operator is disabled (set [virtual_operator] enabled = true in server.toml)",
+                    );
+                }
             }
             // Horizon's own, on the console only: a performance report (report.rs).
             "horizon-report" | "horizon-trace" => {

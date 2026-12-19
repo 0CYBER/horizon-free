@@ -2035,6 +2035,7 @@ impl Game<'_> {
         // this region's part of its level: another region's, nobody's, or another level's (game/runtime/
         // region_tasks.rs). No region comes home for it.
         if let Some(uuid) = self.guest_uuid_of(t)
+            && !self.guest_is_virtual_operator(t)
             && let Some(link) = self.regions.link.as_ref()
         {
             let chunk = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
@@ -2116,6 +2117,23 @@ impl Game<'_> {
                 .and_then(|c| host.hub.guest(c))
                 .map(|g| g.uuid),
             _ => None,
+        }
+    }
+    /// Whether `t` refers to the hidden dedicated-server virtual operator actor.
+    fn guest_is_virtual_operator(&self, t: Target) -> bool {
+        let Some(host) = self.lan.as_ref() else {
+            return false;
+        };
+        match t {
+            Target::Guest(conn) => host
+                .hub
+                .guest(conn)
+                .is_some_and(|g| g.is_virtual_operator()),
+            Target::Player => self
+                .lan_acting
+                .and_then(|c| host.hub.guest(c))
+                .is_some_and(|g| g.is_virtual_operator()),
+            _ => false,
         }
     }
     /// `ServerPlayer.lookAt`: besides turning the player, tell their client

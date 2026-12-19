@@ -1084,6 +1084,7 @@ mod tests {
             let (_tx, console) = std::sync::mpsc::channel();
             let mut state = super::super::ServerState {
                 lists,
+                virtual_operator: Default::default(),
                 console,
                 empty_ticks: 0,
                 empty_since: None,

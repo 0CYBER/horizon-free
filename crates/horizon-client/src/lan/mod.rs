@@ -68,6 +68,7 @@ mod sound_order;
 mod terrain_view;
 pub mod tracking;
 pub mod viewed_levels;
+pub mod virtual_op;
 pub mod waypoints;
 
 pub use body::{Body, OneOrMany};

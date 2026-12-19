@@ -1749,6 +1749,7 @@ impl Game<'_> {
                 });
             }
             if d.announce
+                && !self.lan_acting_virtual_operator
                 && self
                     .ui
                     .rules

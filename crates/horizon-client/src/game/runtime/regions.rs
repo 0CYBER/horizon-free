@@ -1843,7 +1843,7 @@ impl Game<'_> {
             .hub
             .guests
             .iter()
-            .filter(|g| host.hub.here(g))
+            .filter(|g| host.hub.here(g) && !g.is_virtual_operator())
             .map(|g| {
                 (
                     (g.position[0].floor() as i32) >> 4,
@@ -1919,7 +1919,7 @@ impl Game<'_> {
                 h.hub
                     .guests
                     .iter()
-                    .filter(|g| h.hub.here(g))
+                    .filter(|g| h.hub.here(g) && !g.is_virtual_operator())
                     .filter_map(|g| {
                         let chunk = (
                             (g.position[0].floor() as i32) >> 4,
@@ -3176,7 +3176,7 @@ impl Game<'_> {
             .hub
             .guests
             .iter()
-            .filter(|g| host.hub.here(g))
+            .filter(|g| host.hub.here(g) && !g.is_virtual_operator())
             .map(|g| g.chunk())
             .collect();
         if players.is_empty() {
@@ -3490,7 +3490,11 @@ impl Game<'_> {
             .hub
             .guests
             .iter()
-            .filter(|g| host.hub.here(g) && layout.of_chunk(g.chunk()).is_some())
+            .filter(|g| {
+                host.hub.here(g)
+                    && !g.is_virtual_operator()
+                    && layout.of_chunk(g.chunk()).is_some()
+            })
             .map(|g| g.conn)
             .collect();
         let guests = host.hub.hand_guests(&conns);
@@ -6445,6 +6449,68 @@ pub(super) mod tests {
                     "owning Overworld worker region received the respawn trip"
                 );
             });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn route_strays_keeps_virtual_operator_pinned_to_server_hub() {
+        use horizon_client::lan::{guest::Guest, virtual_op::CaptureSink};
+        crate::game::native_guest_turn_tests::with_guests(|home| {
+            let vop_conn = 9060;
+            let sink = Arc::new(CaptureSink::new(16, None));
+            {
+                let host = home.lan.as_mut().unwrap();
+                host.hub.guests.push(Guest::virtual_operator(
+                    vop_conn,
+                    0xDEAD_BEEF_CAFE_0060u128,
+                    "VirtualOp".into(),
+                    9061,
+                    (Dim::Overworld.id().to_owned(), [0.5, 64.0, 0.5]),
+                    None,
+                    sink,
+                ));
+                host.play
+                    .insert(vop_conn, crate::game::lan_actions::GuestPlay::default());
+            }
+            let ow_shared = Arc::new(SetShared::default());
+            assert_eq!(
+                ow_shared.map.claim(42, (0, 0), Kind::Ticking),
+                Claim::Held
+            );
+            let mut spare = spare_game(home);
+            spare.dim = Dim::Overworld;
+            spare.regions.worker = true;
+            let mut ow_shell = home.lan.as_ref().unwrap().region_shell();
+            ow_shell.hub.config.dimension = Dim::Overworld.id().to_owned();
+            spare.lan = Some(ow_shell);
+            let mut set = ResidentSet {
+                shared: ow_shared,
+                games: vec![Slot::new(spare, 42)],
+                lent: Arc::default(),
+            };
+
+            home.route_strays(&mut set);
+
+            let host = home.lan.as_ref().unwrap();
+            assert_eq!(
+                host.hub.virtual_operator().map(|g| g.conn),
+                Some(vop_conn),
+                "virtual operator must remain on the server hub after route_strays"
+            );
+            assert!(
+                !host.hub.away.contains(&vop_conn),
+                "virtual operator must never be marked away"
+            );
+            assert!(
+                host.play.contains_key(&vop_conn),
+                "virtual operator GuestPlay must stay on the server hub"
+            );
+            assert!(
+                !set.games[0].conns.contains(&vop_conn),
+                "worker region slot must not claim virtual operator conn"
+            );
+            assert_eq!(set.games.len(), 1);
         });
     }
 

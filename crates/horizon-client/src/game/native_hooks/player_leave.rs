@@ -11,8 +11,8 @@ impl Game<'_> {
         self.native_commands
             .held_trees
             .retain(|&conn| conn != guest.conn);
-        // A fake silently displaced by a real login was never announced as online.
-        if guest.is_fake() && !guest.disconnect_pending {
+        // A virtual operator or an unkicked fake was never announced as online.
+        if guest.is_virtual_operator() || (guest.is_fake() && !guest.disconnect_pending) {
             return;
         }
         // A held player was recorded as joined at its login: it leaves too.

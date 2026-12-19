@@ -520,7 +520,7 @@ impl Game<'_> {
             return Ok(());
         };
         host.hub.guests.update_all(|g| {
-            if g.placed && !is_abandoned() {
+            if g.placed && g.participates_in_player_simulation() && !is_abandoned() {
                 self.player_autosaves.enqueue(g, &self.world_root);
             }
         });

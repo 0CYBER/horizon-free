@@ -341,7 +341,11 @@ impl Hub {
             content,
             overlay: false,
         });
-        for guest in self.guests.iter().filter(|g| g.placed && hears(g)) {
+        for guest in self
+            .guests
+            .iter()
+            .filter(|g| g.placed && g.participates_online() && hears(g))
+        {
             guest.send(&packet);
         }
     }
@@ -383,6 +387,9 @@ impl Hub {
         index: usize,
         max_stack: &dyn Fn(&ItemStack) -> u32,
     ) -> Option<Vec<Held>> {
+        if self.guests[index].is_virtual_operator() {
+            return None;
+        }
         let shared = self.provenance.clone()?;
         let host = shared
             .lock()
@@ -394,6 +401,9 @@ impl Hub {
     }
 
     pub fn mark_provenance_mod_write(&mut self, uuid: u128) {
+        if self.virtual_operator().is_some_and(|g| g.uuid == uuid) {
+            return;
+        }
         if let Some(mut host) = self.provenance_lock() {
             host.mod_writes.insert(uuid);
         }
@@ -401,6 +411,9 @@ impl Hub {
 
     pub fn provenance_turn_pending(&self, index: usize) -> bool {
         let guest = &self.guests[index];
+        if guest.is_virtual_operator() {
+            return false;
+        }
         !(guest
             .provenance_observation
             .as_ref()
@@ -419,6 +432,9 @@ impl Hub {
             {
                 host.mod_writes.remove(&uuid);
             }
+            return;
+        }
+        if self.guests[index].is_virtual_operator() {
             return;
         }
         let Some(shared) = self.provenance.clone() else {
@@ -484,6 +500,9 @@ impl Hub {
         mint: MintSource,
         mut visit: impl FnMut(&mut View<'_>),
     ) {
+        if self.guests[index].is_virtual_operator() {
+            return;
+        }
         let Some(shared) = self.provenance.clone() else {
             return;
         };

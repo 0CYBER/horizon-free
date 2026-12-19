@@ -16,6 +16,7 @@ use horizon_platform::server_files::mod_http::ModHttp;
 use horizon_platform::server_files::properties::{
     DIFFICULTIES, GAME_MODES, ServerProperties, SystemEntropy,
 };
+use horizon_platform::server_files::virtual_operator::VirtualOperatorConfig;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io, path::Path};
 
@@ -169,6 +170,14 @@ enabled = true               # false pauses it and keeps the webhook
 # local_hosts = ["nas.lan:8080"]   # names that may resolve to a local address (a name in hosts may not)
 # max_body_kib = 1024        # the longest response body, 1 to 8192
 # timeout_seconds = 10       # the longest a request may take, 1 to 30
+#
+# Server-side virtual operator for driving player-scoped mod commands and menus from the console/RCON (`vop`).
+# Hidden from players, tab list, `/list`, sleep voting, and mob caps. Off by default:
+# [virtual_operator]
+# enabled = true
+# name = "VirtualOp"         # 1 to 16 printable ASCII characters without spaces
+# uuid = ""                  # optional fixed UUID; empty derives a deterministic VirtualOperator v3 UUID
+# log_capacity = 256         # bounded in-memory capture ring buffer size (16 to 4096)
 "##;
 
 /// Each typed setting: its section, its name, and the vanilla key it writes.
@@ -300,6 +309,10 @@ pub struct Config {
     /// written only when it isn't the default.
     #[serde(default, skip_serializing_if = "Proxy::is_default")]
     pub proxy: Proxy,
+    /// `[virtual_operator]`: opt-in server-side virtual admin actor for the console (`vop`);
+    /// written only when it isn't the default.
+    #[serde(default, skip_serializing_if = "VirtualOperatorConfig::is_default")]
+    pub virtual_operator: VirtualOperatorConfig,
 }
 
 /// `[regions]`: `enabled = true` ticks the world by resident regions on threads of their own (the game's
@@ -1010,6 +1023,7 @@ impl Config {
         self.prune_chunks.check()?;
         self.entities.check()?;
         self.mod_http.check()?;
+        self.virtual_operator.check()?;
         if !(1..=3600).contains(&self.proxy.hold_seconds) {
             return Err("proxy.hold_seconds must be from 1 to 3600".into());
         }
@@ -2747,5 +2761,31 @@ words_file = \"../a.txt\"
         let mut c = Config::default();
         c.anticheat.log = "logs/anticheat.log".into();
         c.check().unwrap();
+    }
+
+    #[test]
+    fn virtual_operator_section_is_opt_in_and_validated() {
+        let default = Config::parse("").unwrap();
+        assert!(!default.virtual_operator.enabled);
+        assert!(
+            !toml::to_string(&default)
+                .unwrap()
+                .contains("virtual_operator")
+        );
+
+        let enabled = Config::parse(
+            "[virtual_operator]\nenabled = true\nname = \"OpsBot\"\nlog_capacity = 128\n",
+        )
+        .unwrap();
+        assert!(enabled.virtual_operator.enabled);
+        assert_eq!(enabled.virtual_operator.name, "OpsBot");
+        assert_eq!(enabled.virtual_operator.log_capacity, 128);
+        enabled.check().unwrap();
+
+        assert!(
+            Config::parse("[virtual_operator]\nenabled = true\nname = \"bad name\"\n").is_err()
+        );
+
+        assert!(Config::parse("[virtual_operator]\nunknown_key = true\n").is_err());
     }
 }

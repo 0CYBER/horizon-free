@@ -369,7 +369,10 @@ impl Hub {
         let secure = message.trusted(now_millis());
         events.push(HostEvent::Chat { line, secure });
         for k in 0..self.guests.len() {
-            if self.guests[k].placed && !hidden.contains(&self.guests[k].uuid) {
+            if self.guests[k].placed
+                && self.guests[k].participates_online()
+                && !hidden.contains(&self.guests[k].uuid)
+            {
                 self.send_chat(k, message, bound);
             }
         }
@@ -387,7 +390,10 @@ impl Hub {
     /// A line said elsewhere (in another region, or on the server's thread) to the players of this hub.
     pub fn deliver_chat(&mut self, line: &RegionChat) {
         for k in 0..self.guests.len() {
-            if self.guests[k].placed && !line.hidden.contains(&self.guests[k].uuid) {
+            if self.guests[k].placed
+                && self.guests[k].participates_online()
+                && !line.hidden.contains(&self.guests[k].uuid)
+            {
                 self.send_chat(k, &line.message, &line.bound);
             }
         }
@@ -399,7 +405,7 @@ impl Hub {
     /// messages the player must acknowledge.
     pub fn send_chat(&mut self, k: usize, message: &ChatMessage, bound: &play::ChatTypeBound) {
         let overflow = self.guests.update(k, |g| {
-            if g.info.chat_visibility != 0 {
+            if !g.participates_online() || g.info.chat_visibility != 0 {
                 return false;
             }
             let last_seen = message
@@ -489,7 +495,11 @@ impl Hub {
     /// `PlayerList.broadcastSystemMessage` to every placed local guest and every
     /// remote player in the shared roster (resident regions).
     pub fn broadcast_system_all(&self, packet: &C) {
-        for g in self.guests.iter().filter(|g| g.placed) {
+        for g in self
+            .guests
+            .iter()
+            .filter(|g| g.placed && g.participates_online())
+        {
             self.send_to(g.conn, packet);
         }
         let others = self.roster_others_list();
@@ -532,7 +542,7 @@ impl Hub {
             target: None,
         };
         for k in 0..self.guests.len() {
-            if self.guests[k].placed {
+            if self.guests[k].placed && self.guests[k].participates_online() {
                 self.send_disguised(k, message.clone(), bound.clone());
             }
         }
@@ -617,7 +627,11 @@ impl Hub {
         hidden: &[u128],
     ) {
         for (k, guest) in self.guests.iter().enumerate() {
-            if guest.placed && Some(guest.conn) != except && !hidden.contains(&guest.uuid) {
+            if guest.placed
+                && guest.participates_online()
+                && Some(guest.conn) != except
+                && !hidden.contains(&guest.uuid)
+            {
                 self.send_disguised(k, message.clone(), bound.clone());
             }
         }
@@ -684,7 +698,10 @@ impl Hub {
                 });
                 let msg = literal(text);
                 for k in 0..self.guests.len() {
-                    if self.guests[k].placed && !hidden.contains(&self.guests[k].uuid) {
+                    if self.guests[k].placed
+                        && self.guests[k].participates_online()
+                        && !hidden.contains(&self.guests[k].uuid)
+                    {
                         self.send_disguised(k, msg.clone(), bound.clone());
                     }
                 }

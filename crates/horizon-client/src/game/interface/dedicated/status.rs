@@ -391,6 +391,7 @@ mod tests {
             compression: 256,
             game_mode: 0,
             force_game_mode: false,
+            virtual_operator: Default::default(),
         }
     }
 

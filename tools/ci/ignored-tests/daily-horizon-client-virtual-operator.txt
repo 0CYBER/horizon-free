@@ -1,0 +1,4 @@
+# Dedicated server virtual operator end-to-end mod command/menu test: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::dedicated::virtual_op::tests::virtual_operator_runs_mod_commands_and_menus_while_hidden_from_world lib daily resources
+horizon-client game::regions::tests::route_strays_keeps_virtual_operator_pinned_to_server_hub lib daily resources

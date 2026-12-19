@@ -92,6 +92,9 @@ impl Game<'_> {
         mut stack: ItemStack,
         reason: Destroy,
     ) {
+        if self.lan_acting_virtual_operator {
+            return;
+        }
         let Some(player) = self.lan_acting_uuid else {
             return;
         };
@@ -143,6 +146,9 @@ impl Game<'_> {
             return;
         };
         let guest = &lan.hub.guests[index];
+        if guest.is_virtual_operator() {
+            return;
+        }
         if guest
             .provenance_observation
             .as_ref()

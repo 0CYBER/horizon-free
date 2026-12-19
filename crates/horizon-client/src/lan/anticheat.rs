@@ -963,7 +963,7 @@ impl Hub {
                 let content = alert_component(&name, check.name(), v.vl, outcome, &hover);
                 self.system_message_to_guests(
                     content,
-                    |o| o.permission >= alert_level,
+                    |o| o.participates_online() && o.permission >= alert_level,
                     |e| e.permission >= alert_level && e.chat_visibility != 2,
                 );
             }

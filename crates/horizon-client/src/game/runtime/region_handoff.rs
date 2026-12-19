@@ -153,6 +153,7 @@ impl Game<'_> {
             .iter()
             .filter(|g| {
                 host.hub.here(g)
+                    && !g.is_virtual_operator()
                     && !set.games.iter().any(|s| s.conns.contains(&g.conn))
                     && !self.server_trip_needs_server(g.conn)
             })
@@ -271,6 +272,7 @@ impl Game<'_> {
             .iter()
             .filter(|g| {
                 host.hub.here(g)
+                    && !g.is_virtual_operator()
                     && layout.of_chunk(g.chunk()).is_some()
                     && !self.server_trip_needs_server(g.conn)
             })

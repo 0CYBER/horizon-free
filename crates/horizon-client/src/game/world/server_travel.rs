@@ -302,6 +302,14 @@ impl Game<'_> {
     /// them before the player arrives, so the player is held as a trip holds them (their body is left alone, their
     /// client's moves ignored) until the chunks are lit, then placed there again (#15727).
     pub(super) fn hold_for_chunks(&mut self, conn: u32, target: Vec3) {
+        if self
+            .lan
+            .as_ref()
+            .and_then(|h| h.hub.guest(conn))
+            .is_some_and(|g| g.is_virtual_operator())
+        {
+            return;
+        }
         // The arrival the player was waiting for elsewhere is abandoned.
         self.server_trips.retain(|t| !t.is(conn));
         let (cx, cz) = (
@@ -2228,6 +2236,39 @@ impl Game<'_> {
                 );
                 continue;
             };
+            // Hidden virtual operators stay pinned to the server hub and never enter server_trips or
+            // region handoffs; update their position/dimension locally instead.
+            if host.hub.guests[i].is_virtual_operator() {
+                let old_dim = Dim::from_name(host.hub.guests[i].dimension);
+                let dim_changed = old_dim != t.dim;
+                host.hub.guests.update(i, |g| {
+                    g.position = t.at;
+                    g.last_reported.0 = t.at;
+                    if let Some([yaw, pitch]) = t.rotation {
+                        g.yaw = yaw;
+                        g.pitch = pitch;
+                    }
+                    if let Some(motion) = g.motion.as_deref_mut() {
+                        motion.position = Vec3::new(t.at[0], t.at[1], t.at[2]);
+                    }
+                    g.dimension = t.dim.id().into();
+                });
+                if dim_changed {
+                    host.hub.close_container(t.conn);
+                    let prev = self.dim;
+                    if prev != t.dim
+                        && let Err(e) = self.enter_level(t.dim)
+                    {
+                        log::error!("could not open {}: {e}", t.dim.id());
+                        continue;
+                    }
+                    self.tell_mods_changed_dimension(t.conn, Some(old_dim), t.dim);
+                    if prev != t.dim {
+                        let _ = self.enter_level(prev);
+                    }
+                }
+                continue;
+            }
             // A region's game holds one level: its player goes where the teleport puts them by the same hand-off
             // as a command's teleport (`teleport_player_task`), to the region that owns the place or the server
             // thread, with no region brought home.

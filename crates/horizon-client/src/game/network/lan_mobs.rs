@@ -435,6 +435,7 @@ impl Game<'_> {
             self.lan_acting_name.replace(name),
             self.lan_acting_uuid.replace(uuid),
             std::mem::replace(&mut self.lan_acting_fake, false),
+            std::mem::replace(&mut self.lan_acting_virtual_operator, false),
         );
         // The view can call a native armor hook. Restore both players before unwinding.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| view(self)));
@@ -443,6 +444,7 @@ impl Game<'_> {
             self.lan_acting_name,
             self.lan_acting_uuid,
             self.lan_acting_fake,
+            self.lan_acting_virtual_operator,
         ) = acting;
         self.sleep_timer = sleep_timer;
         self.sleeping = sleeping;

@@ -13,7 +13,9 @@ impl Hub {
             let Some(index) = self.guests.connection_index(*conn) else {
                 continue;
             };
-            if !self.guests[index].is_fake() || !self.guests[index].disconnect_pending {
+            if !(self.guests[index].is_fake() || self.guests[index].is_virtual_operator())
+                || !self.guests[index].disconnect_pending
+            {
                 continue;
             }
             let guest = self.remove_guest(index, "");
