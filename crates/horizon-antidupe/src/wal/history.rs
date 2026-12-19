@@ -304,7 +304,11 @@ impl TraceOutput {
         // WAL frames are written oldest first. Keep only the most recent
         // matching events in each file before merging it into the report.
         while !self.fits(bytes) {
-            self.bytes -= self.lines.pop_front().unwrap().len() + 1;
+            let Some(old) = self.lines.pop_front() else {
+                self.truncated = true;
+                return;
+            };
+            self.bytes = self.bytes.saturating_sub(old.len().saturating_add(1));
             self.truncated = true;
         }
         self.line(line);
@@ -482,7 +486,8 @@ impl History {
                         log::error!("maintain anti-dupe WAL history: {err}");
                     }
                     let (pending, ready) = &*catalogue.pending;
-                    *pending.lock().unwrap() -= 1;
+                    let mut count = pending.lock().unwrap();
+                    *count = count.saturating_sub(1);
                     ready.notify_all();
                 }
             })?;
@@ -531,8 +536,12 @@ pub(super) struct IndexWriter {
 impl IndexWriter {
     pub(super) fn refresh(&self) {
         let mut pending = self.catalogue.pending.0.lock().unwrap();
-        if self.send.as_ref().unwrap().try_send(()).is_ok() {
-            *pending += 1;
+        if self
+            .send
+            .as_ref()
+            .is_some_and(|send| send.try_send(()).is_ok())
+        {
+            *pending = pending.saturating_add(1);
         }
     }
 }
@@ -540,7 +549,9 @@ impl IndexWriter {
 impl Drop for IndexWriter {
     fn drop(&mut self) {
         self.send.take();
-        if self.join.take().unwrap().join().is_err() {
+        if let Some(join) = self.join.take()
+            && join.join().is_err()
+        {
             log::error!("anti-dupe history index writer panicked");
             *self.catalogue.pending.0.lock().unwrap() = 0;
             self.catalogue.pending.1.notify_all();
