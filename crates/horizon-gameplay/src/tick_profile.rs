@@ -51,6 +51,8 @@ thread_local! {
 /// Who wants the tick's spans recorded besides nobody: `HORIZON_SPIKES` (the slow ring's steps),
 /// a report's recording.
 pub const SPANS_SPIKES: u8 = 1;
+/// The dedicated server's own slow ring (no `HORIZON_SPIKES`): wall times only, no CPU clock reads.
+pub const SPANS_RING: u8 = 16;
 pub const SPANS_REPORT: u8 = 2;
 /// A profiler session (`profiler_start`) wants them.
 pub const SPANS_SESSION: u8 = 8;
@@ -65,7 +67,7 @@ pub fn want_spans(user: u8, on: bool) {
     } else {
         SPAN_USERS.fetch_and(!user, Ordering::Relaxed) & !user
     };
-    horizon_client::spans::enable(users != 0);
+    horizon_client::spans::enable_with(users != 0, users & !SPANS_RING != 0);
 }
 
 /// Whether `user` has spans on (for horizon-client's tests, which now sit in another crate).

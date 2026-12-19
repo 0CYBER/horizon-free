@@ -6,6 +6,9 @@ use std::{
 };
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
+/// Whether spans recorded for every thread also read the thread's CPU clock (two syscalls a span).
+/// Off while only the dedicated server's slow ring wants them: wall time is what a lag spike needs.
+static CPU: AtomicBool = AtomicBool::new(true);
 thread_local! {
     static SPANS: RefCell<Vec<Span>> = const { RefCell::new(Vec::new()) };
     /// Spans recorded on this thread alone, wall time only ([`record_here`]).
@@ -37,6 +40,11 @@ pub struct Span {
 }
 
 pub fn enable(on: bool) {
+    enable_with(on, true);
+}
+/// [`enable`], with the spans' CPU time measured only when `cpu`.
+pub fn enable_with(on: bool, cpu: bool) {
+    CPU.store(cpu, Ordering::Relaxed);
     ENABLED.store(on, Ordering::Relaxed);
 }
 /// Whether spans are being recorded.
@@ -65,7 +73,7 @@ pub fn observed() -> bool {
 /// by `record_here` alone keep wall time only.
 #[inline]
 fn cpu_if_enabled() -> Option<Duration> {
-    if ENABLED.load(Ordering::Relaxed) {
+    if ENABLED.load(Ordering::Relaxed) && CPU.load(Ordering::Relaxed) {
         thread_cpu()
     } else {
         None
@@ -83,14 +91,21 @@ pub fn time<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
 pub struct Guard {
     open: Option<(&'static str, Instant, Option<Duration>, u8)>,
     _heap: Option<horizon_threads::heap_census::Tag>,
-    /// The sampler's span before this one.
+    /// The sampler's span before this one; [`NOT_SAMPLED`] when no sampling session ran at the start.
     outer: u16,
 }
+/// `Guard::outer` of a span entered while no sampling session ran: the thread's span cell
+/// (which only the sampler reads) was left alone, so leaving restores nothing.
+const NOT_SAMPLED: u16 = u16::MAX;
 /// Start a span named `name` that ends when the returned [`Guard`] is dropped.
 #[inline]
 pub fn guard(name: &'static str) -> Guard {
     let _heap = horizon_threads::heap_tag(name);
-    let outer = horizon_threads::work::enter_span(name);
+    let outer = if horizon_threads::work::sampling() {
+        horizon_threads::work::enter_span(name)
+    } else {
+        NOT_SAMPLED
+    };
     if !recording_here() {
         return Guard {
             open: None,
@@ -107,7 +122,9 @@ pub fn guard(name: &'static str) -> Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        horizon_threads::work::leave_span(self.outer);
+        if self.outer != NOT_SAMPLED {
+            horizon_threads::work::leave_span(self.outer);
+        }
         let Some((name, started, cpu, depth)) = self.open.take() else {
             return;
         };
@@ -731,6 +748,22 @@ mod tests {
     fn spans_switch() -> MutexGuard<'static, ()> {
         static SWITCH: Mutex<()> = Mutex::new(());
         SWITCH.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Spans on without CPU time keep their wall time and leave the CPU time unmeasured.
+    #[test]
+    fn wall_only_spans_leave_cpu_unmeasured() {
+        let _switch = spans_switch();
+        super::take_raw();
+        super::enable_with(true, false);
+        super::time("wall_only", || ());
+        super::enable(true);
+        super::time("with_cpu", || ());
+        super::enable(false);
+        let spans = super::take_raw();
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].cpu_ms, None);
+        assert_eq!(spans[1].cpu_ms.is_some(), super::thread_cpu().is_some());
     }
 
     /// Samples taken inside a named span carry its id, with spans off, and the span is left after it.
