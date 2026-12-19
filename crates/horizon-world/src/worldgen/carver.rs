@@ -229,14 +229,13 @@ impl<O: CarverOutput> CaveRun<'_, O> {
         let split = random.next_int_bound(path.end / 2)? + path.end / 4;
         let gentle = random.next_int_bound(6)? == 0;
         let (mut yaw_change, mut pitch_change) = (0f32, 0f32);
+        // Every column center is within 11 blocks of the chunk center
+        // (7.5 * sqrt(2)). Bound the whole sine profile once per tunnel.
+        let center_x = f64::from(self.target.x.wrapping_shl(4).wrapping_add(8));
+        let center_z = f64::from(self.target.z.wrapping_shl(4).wrapping_add(8));
+        let max_radius = (1.5 + f64::from(path.thickness.abs())) * self.horizontal.abs();
+        let reach_sq = (11. + max_radius) * (11. + max_radius);
         for step in path.start..path.end {
-            let radius = 1.5
-                + f64::from(
-                    sin(f64::from(
-                        std::f32::consts::PI * step as f32 / path.end as f32,
-                    )) * path.thickness,
-                );
-            let vertical = radius * path.vertical_scale;
             let (sin_pitch, cos_pitch) = sin_cos(f64::from(path.pitch));
             let (sin_yaw, cos_yaw) = sin_cos(f64::from(path.yaw));
             path.position[0] += f64::from(cos_yaw * cos_pitch);
@@ -287,6 +286,18 @@ impl<O: CarverOutput> CaveRun<'_, O> {
             ) {
                 return Ok(());
             }
+            let dx = path.position[0] - center_x;
+            let dz = path.position[2] - center_z;
+            if max_radius > 0. && dx * dx + dz * dz > reach_sq {
+                continue;
+            }
+            let radius = 1.5
+                + f64::from(
+                    sin(f64::from(
+                        std::f32::consts::PI * step as f32 / path.end as f32,
+                    )) * path.thickness,
+                );
+            let vertical = radius * path.vertical_scale;
             self.ellipsoid(
                 path.position,
                 radius * self.horizontal,
