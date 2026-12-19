@@ -97,17 +97,17 @@ else
   awk 'function val(l) { sub(/^[^:]*: "/, "", l); sub(/".*/, "", l); return l }
     /^  "/ { top = $0; sub(/^  "/, "", top); sub(/".*/, "", top) }
     top != "tags" { next }
-    /^    {/ { tag = ""; n = 0; files = 0 }
+    /^    [{]/ { tag = ""; n = 0; files = 0 }
     /^      "tag": "/ { tag = val($0) }
     /^      "files": \[$/ { files = 1 }
     /^      \]/ { files = 0 }
-    /^    }/ { for (i = 1; i <= n; i++) print tag, f[i] }
+    /^    [}]/ { for (i = 1; i <= n; i++) print tag, f[i] }
     !files { next }
-    /^        {/ { name = ""; sha = ""; size = "" }
+    /^        [{]/ { name = ""; sha = ""; size = "" }
     /^          "name": "/ { name = val($0) }
     /^          "sha256": "/ { sha = val($0) }
     /^          "size": / { size = $2; sub(/,$/, "", size) }
-    /^        }/ { f[++n] = name " " sha " " size }' "$TMP/payload" > "$TMP/files"
+    /^        [}]/ { f[++n] = name " " sha " " size }' "$TMP/payload" > "$TMP/files"
   BASES=$(sed -n '/^  "bases": \[/,/^  \]/s/^    "\(https:[^"]*\)",*$/\1/p' "$TMP/payload")
   # The newest Nightly with an archive for this computer (of one day's, the later listed); the moving `nightly`
   # tag is never listed.
