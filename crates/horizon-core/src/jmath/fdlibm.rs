@@ -208,7 +208,7 @@ pub fn cbrt(x: f64) -> f64 {
     let sign = hx & i32::MIN;
     let hx = hx ^ sign;
     if hx >= 0x7ff0_0000 {
-        return x + x; // NaN or ±inf
+        return x; // StrictMath preserves even a signaling NaN's bits.
     }
     if (hx as u32 | low_word(x)) == 0 {
         return x; // ±0

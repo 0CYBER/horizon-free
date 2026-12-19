@@ -19,9 +19,8 @@
 //!   is `StrictMath`, which the Java SE API defines as fdlibm 5.3's results
 //!   ([`fdlibm`]).
 //!
-//! So these functions return what vanilla returns on the same machine, on
-//! Linux and on an Apple silicon Mac alike. They are JVM methods, not ports of
-//! a vanilla class, so the comments below name the Java function they compute.
+//! Measure remaining differences on the target JVM with `tools/jmath_oracle.py`.
+//! The comments below name the Java methods these helpers implement.
 
 pub mod fdlibm;
 
@@ -178,6 +177,10 @@ pub fn log10(x: f64) -> f64 {
 
 /// Java `pow`.
 pub fn pow(x: f64, y: f64) -> f64 {
+    // Host pow can quiet a signaling NaN before it checks the exponent.
+    if y == 0.0 {
+        return 1.0;
+    }
     // Java differs from C here: a NaN exponent, or |x| == 1 with an infinite
     // exponent, yields NaN (C returns 1.0). A zero exponent stays 1.0 for any x.
     if y.is_nan() || (x.abs() == 1.0 && y.is_infinite()) {
@@ -189,7 +192,8 @@ pub fn pow(x: f64, y: f64) -> f64 {
     }
 }
 
-/// Java `cbrt`.
+/// Java `cbrt`. On x86-64 HotSpot 25, the host library is closer to the
+/// Math intrinsic than StrictMath's fdlibm (see tools/jmath_oracle.py).
 pub fn cbrt(x: f64) -> f64 {
     if cfg!(target_arch = "aarch64") {
         fdlibm::cbrt(x)
@@ -622,6 +626,9 @@ mod tests {
         assert!(super::pow(2.0, f64::NAN).is_nan());
         assert_eq!(super::pow(f64::NAN, 0.0), 1.0);
         assert_eq!(super::pow(f64::NAN, -0.0), 1.0);
+        let signaling = f64::from_bits(0x7ff0_0000_0000_0001);
+        assert_eq!(super::pow(signaling, 0.0), 1.0);
+        assert_eq!(super::pow(-signaling, -0.0), 1.0);
         assert_eq!(super::pow(2.0, 3.0), 8.0);
         assert_eq!(super::pow(2.0, inf), inf);
     }
@@ -894,6 +901,7 @@ mod tests {
         check1(fdlibm::log10, (0x3fe735a40edf77ba, 0xbfc1da98cbb8974c));
         check1(fdlibm::log10, (0x3fe7febd9ca1bab0, 0xbfc000e8e3b0b56e));
         // cbrt
+        check1(fdlibm::cbrt, (0x7ff0000000000001, 0x7ff0000000000001));
         check1(fdlibm::cbrt, (0x401bb21f8568bd0c, 0x3ffe7ee30c7a56f9));
         check1(fdlibm::cbrt, (0x3fc59f3a45c8fb80, 0x3fe1b0791e0f8a74));
         check1(fdlibm::cbrt, (0xbfdd73cdc693ddab, 0xbfe8b4a6f43f1b73));
