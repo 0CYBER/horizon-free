@@ -11,14 +11,17 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from tests.environment import patched_environment
+
+if __package__:
+    from .environment import patched_environment, workflow_bash
+else:
+    from environment import patched_environment, workflow_bash
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -31,12 +34,11 @@ VERIFY_PARTS = ("verify-scope", "verify-tree", "verify-lint", "verify-server", "
 WINDOWS_WASM_JOB = "verify-windows-wasm-cache"
 # native-clippy runs on hosted Windows/macOS, so verify judges it alongside the pooled parts above.
 VERIFY_NEEDS = (*VERIFY_PARTS, WINDOWS_WASM_JOB, "native-clippy")
-# On Windows the bash on PATH is Git's; a bare "bash" there would be WSL's (tests/test_pr_ready.py).
-BASH = shutil.which("bash")
+BASH = workflow_bash()
 
 
 def bash_at_least(major: int, minor: int) -> bool:
-    """Whether the bash on PATH is this version or later. `set -u` treats an empty array as unbound before 4.4, and
+    """Whether the selected bash is this version or later. `set -u` treats an empty array as unbound before 4.4, and
     macOS ships 3.2; the plan step expands one."""
     if not BASH:
         return False

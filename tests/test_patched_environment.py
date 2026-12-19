@@ -4,9 +4,10 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from contextlib import chdir
 from pathlib import Path
 
-from tests.environment import patched_environment
+from tests.environment import patched_environment, workflow_bash
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -101,6 +102,28 @@ class PatchedEnvironmentTests(unittest.TestCase):
         return subprocess.run(
             [sys.executable, "-c", f"import os; print(os.environ.get({name!r}))"],
             capture_output=True, text=True, check=True).stdout.strip()
+
+
+@unittest.skipUnless(os.name == "nt", "Windows executable lookup")
+class WorkflowBashTests(unittest.TestCase):
+    def test_wsl_launchers_do_not_mask_native_bash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmd = root / "Git" / "cmd"
+            git_bash = root / "Git" / "bin" / "bash.exe"
+            native = root / "other" / "bash.exe"
+            paths = [root / "WindowsApps", root / "System32", cmd]
+            for path in [paths[0] / "bash.exe", paths[1] / "bash.exe", cmd / "git.exe", native]:
+                path.parent.mkdir(parents=True)
+                path.touch()
+            # The working directory must not take precedence over the explicit search path.
+            with chdir(paths[1]), patched_environment(PATH=os.pathsep.join(map(str, paths))):
+                self.assertIsNone(workflow_bash())
+                git_bash.parent.mkdir()
+                git_bash.touch()
+                self.assertEqual(Path(workflow_bash()), git_bash)
+                os.environ["PATH"] += os.pathsep + str(native.parent)
+                self.assertEqual(Path(workflow_bash()), native)
 
 
 if __name__ == "__main__":
