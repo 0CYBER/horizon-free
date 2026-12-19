@@ -121,6 +121,9 @@ pub struct Report {
     /// left out), moved to `outside/`: vanilla refuses a recipe for an unknown item, and the
     /// game would craft air.
     pub recipes_unregistered: Vec<String>,
+    /// Loot tables naming one of the mod's own items that isn't declared, moved to `outside/`:
+    /// vanilla refuses the registry for one unknown item, and no world opens.
+    pub loot_tables_unregistered: Vec<String>,
     /// Recipes whose NeoForge conditions don't pass (the oracle didn't load them), in `outside/`.
     pub recipes_off: Vec<String>,
     pub item_definitions_added: usize,
@@ -649,11 +652,7 @@ pub fn upgrade_loot(v: &mut Value) {
                 o.insert("condition".to_owned(), one);
             }
             if let Some(Value::Array(mut list)) = o.remove("functions") {
-                for f in &mut list {
-                    rename_kind(f, "function");
-                    type_function_numbers(f);
-                    upgrade_loot(f);
-                }
+                list.iter_mut().for_each(upgrade_function);
                 o.insert("modifier".to_owned(), Value::Array(list));
             }
             for (k, x) in o.iter_mut() {
@@ -664,6 +663,36 @@ pub fn upgrade_loot(v: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// One 1.21.1 loot function in 26.3's shape. 26.3 has no `minecraft:reference`: a
+/// function naming an item modifier file is that file's id (one with its own
+/// conditions has no such form, and stays). A `minecraft:sequence` keeps its steps in
+/// `functions`, where every other list of functions is a `modifier`.
+fn upgrade_function(f: &mut Value) {
+    rename_kind(f, "function");
+    let kind = f["type"].as_str().unwrap_or_default();
+    match kind.strip_prefix("minecraft:").unwrap_or(kind) {
+        "reference" if f.get("conditions").is_none() => {
+            if let Some(name) = f.get("name").filter(|n| n.is_string()) {
+                *f = name.clone();
+                return;
+            }
+        }
+        "sequence" => {
+            if let Some(Value::Array(mut steps)) =
+                f.as_object_mut().and_then(|o| o.remove("functions"))
+            {
+                steps.iter_mut().for_each(upgrade_function);
+                upgrade_loot(f);
+                f["functions"] = Value::Array(steps);
+                return;
+            }
+        }
+        _ => {}
+    }
+    type_function_numbers(f);
+    upgrade_loot(f);
 }
 
 /// A number provider in 26.3's shape, in place. 1.21.1 read a `{min, max}`
@@ -789,6 +818,17 @@ fn upgrade_condition(c: &mut Value) {
     {
         *c = name.clone();
         return;
+    }
+    // 26.3 folded LootItemBlockStatePropertyCondition into `match_block`, a block predicate.
+    if c["type"] == "minecraft:block_state_property"
+        && let Some(o) = c.as_object_mut()
+    {
+        o.insert("type".to_owned(), json!("minecraft:match_block"));
+        for (old, new) in [("block", "blocks"), ("properties", "state")] {
+            if let Some(v) = o.remove(old) {
+                o.insert(new.to_owned(), v);
+            }
+        }
     }
     if let Some(term) = c.get_mut("term") {
         upgrade_condition(term);
@@ -1921,7 +1961,7 @@ pub fn carry(
     }
     let owned: Vec<String> = owned.iter().map(|n| n.to_string()).collect();
     let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
-    unregistered_recipes(&inside, &outside, id, &owned, &mut report)?;
+    unregistered_files(&inside, &outside, id, &owned, &mut report)?;
     // A mod's own processing recipes become machine declarations the game ticks
     // from when no native mod claims the block (`horizon/machine/`). A recipe
     // moved to `outside/` above leaves its machine out too.
@@ -2057,10 +2097,70 @@ fn recipe_results(recipe: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Moves the recipes whose result is an undeclared item of the mod's own namespaces from
-/// `inside` to `outside` ([`Report::recipes_unregistered`]). The declared items are the blocks
-/// with their item and the items under `data/<id>/horizon/`.
-fn unregistered_recipes(
+/// The items a recipe takes, in any of vanilla's ingredient keys: a bare id, an object's `item`, or
+/// a list or pattern map of them. A `#tag` isn't an item.
+fn recipe_ingredients(recipe: &Value) -> Vec<&str> {
+    fn items<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+        match v {
+            Value::String(item) if !item.starts_with('#') => out.push(item),
+            Value::Array(list) => list.iter().for_each(|v| items(v, out)),
+            Value::Object(map) => out.extend(map.get("item").and_then(Value::as_str)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for key in ["ingredient", "ingredients", "base", "addition", "template"] {
+        items(&recipe[key], &mut out);
+    }
+    for symbol in recipe["key"]
+        .as_object()
+        .into_iter()
+        .flat_map(|key| key.values())
+    {
+        items(symbol, &mut out);
+    }
+    out
+}
+
+/// The items a loot table names: its item entries, `set_item`'s item and the item predicates'
+/// `items`, at any depth. A `#tag` isn't an item, and custom data isn't read: its keys are the mod's.
+fn loot_items<'a>(table: &'a Value, out: &mut Vec<&'a str>) {
+    match table {
+        Value::Array(list) => list.iter().for_each(|v| loot_items(v, out)),
+        Value::Object(map) => {
+            let is = |key: &str, kind: &str| {
+                map.get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| v.strip_prefix("minecraft:").unwrap_or(v) == kind)
+            };
+            if is("type", "item") {
+                out.extend(map.get("name").and_then(Value::as_str));
+            }
+            if is("type", "set_item") || is("function", "set_item") {
+                out.extend(map.get("item").and_then(Value::as_str));
+            }
+            match map.get("items") {
+                Some(Value::String(item)) => out.push(item),
+                Some(Value::Array(items)) => out.extend(items.iter().filter_map(Value::as_str)),
+                _ => {}
+            }
+            let sets_data = is("type", "set_custom_data") || is("function", "set_custom_data");
+            for (key, v) in map {
+                let custom = key.strip_prefix("minecraft:").unwrap_or(key) == "custom_data";
+                if !custom && !(sets_data && key == "tag") {
+                    loot_items(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Moves the recipes making or taking an undeclared item of the mod's own namespaces, and the
+/// loot tables naming one, from `inside` to `outside` ([`Report::recipes_unregistered`],
+/// [`Report::loot_tables_unregistered`]). The declared items are the blocks with their item and
+/// the items under `data/<id>/horizon/`.
+fn unregistered_files(
     inside: &Path,
     outside: &Path,
     id: &str,
@@ -2070,28 +2170,8 @@ fn unregistered_recipes(
     let decl = inside.join(format!("data/{id}/horizon"));
     let mut declared = BTreeSet::new();
     for kind in ["block", "item"] {
-        for f in fs::read_dir(decl.join(kind))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = f.path();
-            let Some(name) = path.file_stem().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let has_item = kind == "item"
-                || fs::read(&path)
-                    .ok()
-                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                    .is_none_or(|v| v["item"] != json!(false));
-            if has_item {
-                declared.insert(format!("{id}:{name}"));
-            }
-        }
-    }
-    for ns in owned {
-        let dir = inside.join(format!("data/{ns}/recipe"));
-        let mut stack = vec![dir.clone()];
+        let root = decl.join(kind);
+        let mut stack = vec![root.clone()];
         while let Some(d) = stack.pop() {
             for f in fs::read_dir(&d).into_iter().flatten().flatten() {
                 let path = f.path();
@@ -2099,20 +2179,50 @@ fn unregistered_recipes(
                     stack.push(path);
                     continue;
                 }
-                let Some(recipe) = fs::read(&path)
+                // A declaration in a folder has the folder in its id, as the content loader reads it.
+                let rel = path.with_extension("");
+                let Some(name) = rel.strip_prefix(&root).ok().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let has_item = kind == "item"
+                    || fs::read(&path)
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                        .is_none_or(|v| v["item"] != json!(false));
+                if has_item {
+                    declared.insert(format!("{id}:{}", name.replace('\\', "/")));
+                }
+            }
+        }
+    }
+    let folders = owned
+        .iter()
+        .flat_map(|ns| ["recipe", "loot_table"].map(|kind| (ns, kind)));
+    for (ns, kind) in folders {
+        let mut stack = vec![inside.join(format!("data/{ns}/{kind}"))];
+        while let Some(d) = stack.pop() {
+            for f in fs::read_dir(&d).into_iter().flatten().flatten() {
+                let path = f.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let Some(file) = fs::read(&path)
                     .ok()
                     .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 else {
                     continue;
                 };
-                let results = recipe_results(&recipe);
-                if results.is_empty() {
-                    continue;
+                let mut items = Vec::new();
+                if kind == "recipe" {
+                    items = recipe_results(&file);
+                    items.extend(recipe_ingredients(&file));
+                } else {
+                    loot_items(&file, &mut items);
                 }
-                let unknown = results.iter().any(|result| {
-                    result
-                        .split_once(':')
-                        .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(*result))
+                let unknown = items.iter().any(|item| {
+                    item.split_once(':')
+                        .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(*item))
                 });
                 if !unknown {
                     continue;
@@ -2124,13 +2234,17 @@ fn unregistered_recipes(
                 }
                 fs::rename(&path, &to).map_err(|e| format!("{}: {e}", to.display()))?;
                 report.copied = report.copied.saturating_sub(1);
-                report
-                    .recipes_unregistered
-                    .push(rel.to_string_lossy().replace('\\', "/"));
+                let moved = if kind == "recipe" {
+                    &mut report.recipes_unregistered
+                } else {
+                    &mut report.loot_tables_unregistered
+                };
+                moved.push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
     }
     report.recipes_unregistered.sort();
+    report.loot_tables_unregistered.sort();
     Ok(())
 }
 
@@ -3189,6 +3303,54 @@ mod tests {
         );
     }
 
+    /// 26.3 has neither `block_state_property` nor a `reference` function, and refuses to open a
+    /// world over a table naming one; a `sequence` keeps its steps in `functions`.
+    #[test]
+    fn loot_names_26_3_dropped_are_rewritten() {
+        let state = |old: bool| {
+            if old {
+                json!({"condition": "block_state_property", "block": "m:crop", "properties": {"age": {"min": "3"}}})
+            } else {
+                json!({"type": "minecraft:match_block", "blocks": "m:crop", "state": {"age": {"min": "3"}}})
+            }
+        };
+        let mut table = json!({"pools": [{"rolls": 1.0, "entries": [],
+            "conditions": [{"condition": "minecraft:inverted", "term": state(true)}]},
+            {"rolls": 1.0, "entries": [],
+            "conditions": [{"condition": "minecraft:any_of", "terms": [state(true),
+                {"condition": "minecraft:block_state_property", "block": "m:crop"}]}]}],
+            "functions": [{"function": "minecraft:reference", "name": "m:double_it"},
+                {"function": "reference", "name": "m:bare"},
+                {"function": "minecraft:sequence", "functions": [
+                    {"function": "minecraft:reference", "name": "m:inner"},
+                    {"function": "minecraft:set_count", "count": 2.0, "conditions": [state(true)]}]}]});
+        upgrade_loot(&mut table);
+        assert_eq!(
+            table["pools"][0]["condition"],
+            json!({"type": "minecraft:inverted", "term": state(false)})
+        );
+        assert_eq!(
+            table["pools"][1]["condition"]["terms"],
+            json!([state(false), {"type": "minecraft:match_block", "blocks": "m:crop"}])
+        );
+        assert_eq!(
+            table["modifier"],
+            json!(["m:double_it", "m:bare", {"type": "minecraft:sequence", "functions": ["m:inner",
+                {"type": "minecraft:set_count", "count": 2.0, "condition": state(false)}]}])
+        );
+        let done = table.clone();
+        upgrade_loot(&mut table);
+        assert_eq!(table, done, "a table already in 26.3's shape is left alone");
+        // A conditional reference has no 26.3 form as a bare id: its condition must not be lost.
+        let mut conditional = json!({"functions": [{"function": "minecraft:reference", "name": "m:x",
+            "conditions": [{"condition": "minecraft:survives_explosion"}]}]});
+        upgrade_loot(&mut conditional);
+        assert_eq!(
+            conditional["modifier"][0]["condition"],
+            json!({"type": "minecraft:survives_explosion"})
+        );
+    }
+
     #[test]
     fn upgrades_loot_tables() {
         let mut slab = json!({"type": "minecraft:block", "pools": [{"rolls": 1.0, "entries": [{
@@ -3201,8 +3363,8 @@ mod tests {
         assert_eq!(
             slab["pools"][0]["entries"][0]["modifier"][0],
             json!({"type": "minecraft:set_count", "count": 2.0, "add": false,
-                "condition": {"type": "minecraft:block_state_property", "block": "m:slab",
-                    "properties": {"type": "double"}}})
+                "condition": {"type": "minecraft:match_block", "blocks": "m:slab",
+                    "state": {"type": "double"}}})
         );
         let silk = json!({"condition": "minecraft:match_tool", "predicate": {"predicates": {
             "minecraft:enchantments": [{"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}});
@@ -3663,6 +3825,84 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A loot table naming an item the carry left out stays outside, wherever it names it;
+    /// tables with only declared items, vanilla's items or tags are carried.
+    #[test]
+    fn loot_tables_naming_an_undeclared_item_stay_outside() {
+        let dir = temp_dir("loot-unregistered");
+        let jar = dir.join("loot.jar");
+        let entry = |name: &str, more: &str| {
+            String::from(
+                r#"{"type": "minecraft:block", "pools": [{"rolls": 1, "entries": [{"type": "minecraft:alternatives", "children": [{"type": "minecraft:item", "name": "NAME"MORE}]}]}]}"#
+            )
+            .replace("NAME", name)
+            .replace("MORE", more)
+        };
+        let tool = |items: &str| {
+            String::from(
+                r#", "conditions": [{"condition": "minecraft:match_tool", "predicate": {"items": ITEMS}}]"#
+            )
+            .replace("ITEMS", items)
+        };
+        let set = r#", "functions": [{"function": "minecraft:set_item", "item": "example:ghost"}]"#;
+        // Custom data is the mod's own: an `items` in it isn't a predicate's.
+        let data = r#", "functions": [{"function": "minecraft:set_components", "components": {"minecraft:custom_data": {"items": "example:ghost"}}}, {"function": "minecraft:set_custom_data", "tag": {"items": "example:ghost"}}]"#;
+        let tables = [
+            ("dust", entry("example:dust", ""), true),
+            ("dirt", entry("minecraft:dirt", ""), true),
+            (
+                "tagged",
+                entry("example:dust", &tool("\"#example:ghost\"")),
+                true,
+            ),
+            ("folder", entry("example:materials/dust", ""), true),
+            ("data", entry("example:dust", data), true),
+            ("ghost", entry("example:ghost", ""), false),
+            ("nested/set", entry("example:dust", set), false),
+            (
+                "tool",
+                entry("example:dust", &tool("\"example:ghost\"")),
+                false,
+            ),
+            (
+                "tools",
+                entry("example:dust", &tool("[\"example:ghost\"]")),
+                false,
+            ),
+        ]
+        .map(|(name, table, kept)| {
+            (
+                format!("data/example/loot_table/blocks/{name}.json"),
+                table,
+                kept,
+            )
+        });
+        let model: &[u8] = br#"{"parent": "minecraft:item/generated"}"#;
+        let mut files = vec![
+            ("assets/example/models/item/dust.json", model),
+            ("assets/example/models/item/materials/dust.json", model),
+        ];
+        files.extend(
+            tables
+                .iter()
+                .map(|(name, table, _)| (name.as_str(), table.as_bytes())),
+        );
+        write_jar(&jar, &files);
+        let out = dir.join("out");
+        let report = carry_alone(&jar, &out).unwrap();
+        for (name, _, kept) in &tables {
+            assert_eq!(out.join("carry").join(name).exists(), *kept, "{name}");
+            assert_eq!(out.join("outside").join(name).exists(), !kept, "{name}");
+            assert_eq!(
+                report.loot_tables_unregistered.contains(name),
+                !kept,
+                "{name}"
+            );
+        }
+        assert!(report.recipes_unregistered.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A mod's own processing recipes become machine declarations the content
     /// loader reads, grouped by recipe type; another mod's type stays out, and a
     /// recipe the game would refuse (an undeclared result) leaves its machine out.
@@ -3693,6 +3933,14 @@ mod tests {
                     br#"{"type": "example:crushing", "ingredients": [{"item": "example:dust"}], "result": {"id": "example:ghost"}, "processing_time": 10}"#,
                 ),
                 (
+                    "data/example/recipe/from_ghost.json",
+                    br#"{"type": "minecraft:crafting_shapeless", "ingredients": [{"item": "example:ghost"}], "result": {"id": "example:dust"}}"#,
+                ),
+                (
+                    "data/example/recipe/shaped_ghost.json",
+                    br##"{"type": "minecraft:crafting_shaped", "pattern": ["#"], "key": {"#": {"item": "example:ghost"}}, "result": {"id": "example:dust"}}"##,
+                ),
+                (
                     "data/example/recipe/other.json",
                     br#"{"type": "other:crushing", "ingredients": [{"item": "example:dust"}], "result": {"id": "example:dust"}, "time": 10}"#,
                 ),
@@ -3703,7 +3951,11 @@ mod tests {
         assert_eq!((report.machines, report.machine_recipes), (1, 2));
         assert_eq!(
             report.recipes_unregistered,
-            ["data/example/recipe/crushing/ghost.json"]
+            [
+                "data/example/recipe/crushing/ghost.json",
+                "data/example/recipe/from_ghost.json",
+                "data/example/recipe/shaped_ghost.json",
+            ]
         );
         // Converted machine recipes are no longer reported as kept unknown types.
         assert!(

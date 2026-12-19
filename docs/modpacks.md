@@ -486,13 +486,14 @@ sources it adds to vanilla's atlases (`assets/minecraft/atlases/`) into `mods/<i
 keeps what a content mod may not hold (other namespaces, vanilla data) in `outside/`. Files of
 the mod's own content that the game's content loader would refuse whole also go to `outside/`,
 listed with the reason in the report's `unreadable`: paths vanilla does not read (upper case),
-and JSON that does not parse. Vanilla skips them one by one. A vanilla or convention tag
+and JSON that does not parse. Vanilla skips them one by one. So do the mod's own recipes that make or take an item the
+carry left out, and loot tables naming one (`recipes_unregistered`, `loot_tables_unregistered`): the game refuses them. A vanilla or convention tag
 with `"replace": true` is carried as it is: the game honours it as a data pack's, with a warning
 (docs/modding/src/how-to/content-mods.md); Towns and Towers' seven `minecraft:has_structure/*` biome tags are such.
 A byte-order mark is dropped. For ATM10's 42 mods that is 6 files in 4 mods, and the 42 load as
 carried. No class file is copied. It upgrades from 1.21.1 to 26.3: vanilla-type recipes (ingredients), loot tables
 (`conditions` lists become one `condition`, `functions` become `modifier`, kinds move to `type`,
-tool matches on silk touch or shears become `minecraft:tool/can_silk_touch` and
+`block_state_property` becomes `match_block`, tool matches on silk touch or shears become `minecraft:tool/can_silk_touch` and
 `minecraft:tool/can_shear`, and number providers written as a bare `{"min", "max"}` get
 `"type": "minecraft:uniform"`), and the `items/` definitions 1.21.4 introduced. 1.21.1 read such
 a bare range as uniform and 26.3 refuses it: 304 of ATM10's carried tables have them (rolls,
@@ -508,7 +509,8 @@ of its own), and the blocks left out. When no vanilla block of the class has the
 the one sharing the most of its properties is the template and the block declares the rest
 (`state_properties`, with its defaults in `default_state`): an ore with a `lit` flag, a pillar with a
 growth stage. Only a block with a property name or value the content format cannot spell (upper
-case, say) is left out for its states. An ore's template drops the experience the oracle exports for it
+case, say) is left out for its states. A plain `HorizontalDirectionalBlock` takes glazed terracotta, since vanilla's
+class is abstract, with `push_reaction` set back to `PUSH_PULL`. An ore's template drops the experience the oracle exports for it
 (`xp_range`, a `DropExperienceBlock`'s `xpRange`): iron ore for none, diamond ore for 3–7; with facts exported before
 that, a template dropping none. An item of a vanilla tool or armour class
 (`SwordItem`, `PickaxeItem`, `ArmorItem`, ...) gets the iron item of that class and slot as its
