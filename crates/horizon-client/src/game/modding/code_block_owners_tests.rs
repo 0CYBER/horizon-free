@@ -193,7 +193,7 @@ fn furnace(game: &mut Game<'_>) {
         .unwrap(),
     );
     game.update_chunk_tickets();
-    assert!(game.block_ticking_area()(8, 8), "the furnace's chunk ticks");
+    assert!(game.block_ticking_at(8, 8), "the furnace's chunk ticks");
     let lit = |game: &Game<'_>| match game.world.block_entities.get(&pos) {
         Some(BlockEntity::Furnace(f)) => f.lit_remaining,
         _ => panic!("no furnace"),

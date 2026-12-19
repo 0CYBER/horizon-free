@@ -184,7 +184,7 @@ fn a_ticking_gateway_counts_its_age_in_its_block_entity() {
         game.as_console(|game| game.run_command("setblock 40 64 8 minecraft:end_gateway{Age:0L}"))
     );
     game.update_chunk_tickets();
-    assert!(game.block_ticking_area()(40, 8));
+    assert!(game.block_ticking_at(40, 8));
     // What `/data get block` and the chunk save encode (`TheEndGatewayBlockEntity.saveAdditional`).
     let age = |game: &super::super::Game<'_>| match game.world.block_entities.get(&(40, 64, 8)) {
         Some(BlockEntity::EndGateway(g)) => Some(g.age),

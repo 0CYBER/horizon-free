@@ -1,0 +1,2 @@
+# Block entities waiting for their chunk entities boots Game with prepared resources.
+horizon-client game::block_entity_ticks::slot_mutation_tests::block_entities_wait_for_their_chunks_entities lib daily resources
