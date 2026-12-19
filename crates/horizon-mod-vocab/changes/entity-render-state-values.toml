@@ -1,3 +1,3 @@
-ids = ["method:EntityRenderLayer::submit", "method:EntityRenderer::submit", "method:Hooks::render_first_person_body", "type:EntityRenderState"]
+ids = ["type:EntityRenderState"]
 why = "EntityRenderState carries values supplied by entity render-state modifiers. The new values field changes its Wire layout and means EntityRenderState is no longer Copy, so the compiled layouts of the renderer, layer and first-person body calls that carry it change; wasm mods built against the previous layout are refused when they load."
 migrate = "Rebuild wasm mods against this SDK. Treat EntityRenderState as a borrowed, non-Copy value and use values.get, values.set or values.remove to access modifier values when the mod provides or consumes them."

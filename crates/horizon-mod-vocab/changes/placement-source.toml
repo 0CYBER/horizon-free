@@ -1,6 +1,4 @@
 ids = [
-  "call:BackendMut::level_state_for_placement",
-  "method:BlockPart::state_for_placement",
   "hook:state_for_placement",
   "type:world::snapshots::PlacementContext",
   "type:world::snapshots::PlacementContext.yaw",

@@ -1,11 +1,4 @@
 ids = [
-    "call:ClientHost::instance_group_destroy",
-    "call:ClientHost::instance_group_set_len",
-    "call:ClientHost::instance_group_set_transform",
-    "call:ClientHost::instance_group_write",
-    "method:InstanceGroups::create_group",
-    "method:WorldDrawContext::draw_instance_group",
-    "method:WorldDrawContext::draw_model_instances",
     "type:GroupError",
     "type:GroupError.Translucent",
     "type:InstanceError",

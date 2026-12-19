@@ -4,8 +4,6 @@ ids = [
     "type:GuiPaintError",
     "type:GuiPaintError.Text",
     "type:GuiPaintError.TextureSize",
-    "method:DrawContext::gui_paint",
-    "method:Hooks::health_hud",
 ]
 why = "gui_paint can draw a standalone texture outside the GUI atlas (#22660): GuiDraw::Texture { id, x, y, w, h, uv, src, tex, color }, matching vanilla's GuiGraphicsExtractor.blit with an Identifier. The id is the exact resource path (assets/<namespace>/<path>) from the active resource stack, never rewritten; it loads on first use and stays cached until resource reload, honours the winning .png.mcmeta sampler flags (blur -> linear, clamp -> clamp-to-edge, 1 mip), and draws vanilla's missing texture in place when absent or undecodable. A zero texture dimension or non-finite UV refuses the whole buffer with GuiPaintError::TextureSize from the new DrawContext::gui_paint_checked, which returns Result<(), GuiPaintError>; gui_paint keeps returning TextFormError."
 migrate = "Add an arm (or wildcard) for GuiDraw::Texture in exhaustive matches on GuiDraw. Keep handling DrawContext::gui_paint as Result<(), TextFormError>, or switch to gui_paint_checked for GuiPaintError (which wraps Text(TextFormError) and adds TextureSize). Rebuild wasm mods against this SDK for the changed wire layout."

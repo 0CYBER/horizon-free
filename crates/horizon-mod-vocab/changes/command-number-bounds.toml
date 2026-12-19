@@ -7,8 +7,6 @@ ids = [
     "type:command::CommandArgument",
     "type:command::CommandInvocation",
     "method:ClientSession::client_command_invocation",
-    "method:CommandArgumentType::kind",
-    "method:Hooks::run_mod_command",
 ]
 why = "Wire layout change: CommandArgumentKind gains bounded Integer { min, max } and Long { min, max } variants (and CommandArgumentValue gains Long(i64)) so mod usages and custom argument types can declare bounded 32-bit and 64-bit integer arguments matching Brigadier's brigadier:integer and brigadier:long parsers."
 migrate = "Rebuild wasm mods against this SDK for the changed wire layout."

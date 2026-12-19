@@ -1,11 +1,5 @@
 ids = [
     "core:wire",
-    "call:Registrar::register_ticket_controller",
-    "call:Backend::level_mod_forced_chunks",
-    "call:BackendMut::chunk_set_mod_forced",
-    "call:BackendMut::chunk_set_transient_forced",
-    "call:BackendMut::level_request_chunk",
-    "method:Hooks::validate_tickets",
     "type:TicketController",
 ]
 why = "TicketController now crosses the wire as its host slot plus its registered id, so a wasm guest handle resolves TicketController::id() to the id the host registered instead of an empty string from the guest's empty controller table. The hand-written codec and every call reaching TicketController change layout, so wasm mods built against the previous SDK are refused at load until rebuilt."

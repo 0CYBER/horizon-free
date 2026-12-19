@@ -1,3 +1,3 @@
-ids = ["type:GuiDraw", "type:GuiDraw.PlayerFace", "method:DrawContext::gui_paint", "method:DrawContext::gui_paint_checked", "method:Hooks::health_hud"]
+ids = ["type:GuiDraw", "type:GuiDraw.PlayerFace", "method:DrawContext::gui_paint_checked"]
 why = "HUD layers and screens can draw a player's skin face by UUID through gui_paint (PlayerFaceExtractor.extractRenderState, #22556): GuiDraw::PlayerFace { uuid, x, y, size, hat, flip, color } draws the face and optional hat layer in the current pose, clip, and tint, using a listed player's skin when present and falling back to non-blocking profile resolution and the UUID's default skin until uploaded. Appended at the end of GuiDraw so existing variant discriminants stay unchanged."
 migrate = "A match on GuiDraw needs an arm for PlayerFace (or a wildcard). Wasm mods built against the old GuiDraw layout (gui_paint, gui_paint_checked, health_hud) are refused at load and must be rebuilt."

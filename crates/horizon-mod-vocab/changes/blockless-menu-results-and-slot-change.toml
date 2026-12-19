@@ -10,18 +10,11 @@ ids = [
     "handle:MenuSlotChange::new",
     "type:MenuSlotWrite",
     "handle:MenuSlotWrite::new",
-    "type:MenuSlotChangedEvent.changed",
-    "type:MenuSlotChangedEvent.player",
-    "type:MenuSlotChangedEvent.pos",
-    "type:MenuSlotChangedEvent.result_writes",
-    "type:MenuSlotChangedEvent.snapshot",
     "type:MenuSlotChangedEvent.changes",
     "type:MenuSlotChangedEvent.context",
     "type:MenuSlotChangedEvent.writes",
     "hook:menu_slot_changed",
     "method:MenuPart::menu_slot_changed",
-    "call:Backend::menu_slot_backing",
-    "call:BackendMut::player_back_mod_menu_slots",
 ]
 why = "Backed blockless mod menus can declare take-only result slots (MenuSlotPlace::Result(MenuSlotStorage)) and listen to batched committed non-result input changes via MenuPart::menu_slot_changed, returning MenuSlotWrite updates applied inside the transaction with rollback on invalid writes (#22923). Adding MenuSlotPlace::Result changes the wire layout of MenuSlotPlace and MenuSlotBacking (and the calls carrying them: Backend::menu_slot_backing, BackendMut::player_back_mod_menu_slots) for wasm mods."
 migrate = "Existing MenuSlotPlace matches keep their non_exhaustive fallback. Rebuild wasm mods against this SDK for the updated wire layout. To use take-only result slots, wrap a place with .into_result() and implement MenuPart::menu_slot_changed."

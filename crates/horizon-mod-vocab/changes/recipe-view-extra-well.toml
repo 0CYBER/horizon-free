@@ -1,6 +1,4 @@
 ids = [
-  "call:ClientHost::panel_recipes",
-  "method:Hooks::panel_event",
   "hook:panel_event",
   "type:PanelEvent",
   "type:PanelEvent.SlotClicked",

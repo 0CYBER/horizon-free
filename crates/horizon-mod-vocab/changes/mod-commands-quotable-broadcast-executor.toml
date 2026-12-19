@@ -9,8 +9,6 @@ ids = [
   "handle:command::CommandInvocation::with_entity",
   "handle:command::CommandInvocation::with_player",
   "handle:command::CommandInvocation::player",
-  "method:CommandArgumentType::kind",
-  "method:Hooks::run_mod_command",
 ]
 why = "Extends server mod commands additively: adds CommandArgumentKind::Quotable (and the built-in <name:string> usage kind) for mid-command quotable strings, adds Commands::feedback_broadcast for admin-broadcast success feedback while keeping Commands::feedback unchanged, and exposes the effective executor entity, [yaw, pitch] rotation, and player() projection on CommandInvocation. The wire layouts of CommandArgumentKind and CommandInvocation gain the new variant/fields, and the CommandArgumentType::kind and Hooks::run_mod_command hook shapes change with the new argument kind."
 migrate = "Rebuild wasm mods against this version. Existing Commands::feedback and CommandInvocation::new callers continue to compile unchanged; use CommandArgumentKind::Quotable (or <name:string>), Commands::feedback_broadcast, and CommandInvocation::{entity, rotation, player()} where needed. Argument types and mod-command executors rebuild against the updated kind()/run_mod_command() hook shapes."

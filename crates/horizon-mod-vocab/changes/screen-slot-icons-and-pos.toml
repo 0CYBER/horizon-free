@@ -4,9 +4,6 @@ ids = [
     "type:ScreenSlot",
     "hook:screen_draw_v2",
     "method:BlockEntityPart::screen_draw_v2",
-    "call:Registrar::menu_recipe_book",
-    "method:BlockEntityPart::screen",
-    "method:MenuPart::menu_screen",
 ]
 why = "Mod container slots now pair each slot's position with an optional empty-slot GUI sprite id (ScreenSlot { position, no_item_icon }), matching vanilla Slot.getNoItemIcon, and screen_draw_v2 exposes event.pos: Option<[i32; 3]> so block screens can inspect their block entity's client level."
 migrate = "Replace Some([x, y]) slot entries in Screen.slots with Some(ScreenSlot { position: [x, y], no_item_icon: None }) (or set no_item_icon to a GUI sprite id). Implement screen_draw_v2 instead of screen_draw and read event.pos when inspecting the open block."

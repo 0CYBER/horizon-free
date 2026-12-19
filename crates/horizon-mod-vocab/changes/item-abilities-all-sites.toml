@@ -1,3 +1,3 @@
-ids = ["type:ToolAbility", "type:ToolUse", "method:BlockPart::tool_modified_state", "method:Hooks::block_tool_modification", "method:prelude::ItemsHost::item_abilities"]
+ids = ["type:ToolAbility", "type:ToolUse", "method:prelude::ItemsHost::item_abilities"]
 why = "Adds ToolAbility::FirestarterLight for lighting campfires, candles and candle cakes through block_tool_modification, and adds ItemsHost::item_abilities to list the sorted vanilla item ability names asked of ItemPart::can_perform_action."
 migrate = "Additive for ItemsHost::item_abilities. ToolAbility is #[non_exhaustive] and appends FirestarterLight, changing its Wire layout hash; rebuild native and wasm mods against the new vocabulary."

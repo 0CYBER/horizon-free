@@ -1,3 +1,3 @@
-ids = ["method:prelude::ToastsClientHost::add_toast", "type:ModToast", "type:AddToastError", "type:ToastKind", "method:Hooks::toast_add"]
+ids = ["method:prelude::ToastsClientHost::add_toast", "type:ModToast", "type:AddToastError", "type:ToastKind"]
 why = "Adds ToastsClientHost::add_toast (#21557): a client mod shows a system toast of its own, as SystemToast.add and addOrUpdate do in Java, with an optional display time and a replace token. It is admitted on the next frame through toast_add as the new ToastKind::Mod, so every listener can edit or cancel it. Each refusal is named: Text, Unavailable."
 migrate = "ToastKind was already #[non_exhaustive], so matches compile unchanged. Its wire layout gains Mod: a wasm mod that implements toast_add has to be rebuilt."

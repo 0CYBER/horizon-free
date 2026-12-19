@@ -3,7 +3,6 @@ ids = [
     "type:command::CommandArgumentValue.Vec2",
     "type:command::CommandArgument",
     "type:command::CommandInvocation",
-    "method:Hooks::run_mod_command",
 ]
 why = "CommandArgumentValue gains a Vec2([f64; 2]) variant appended at the end of the enum for the new vec2 and vec2_uncentered command argument kinds (minecraft:vec2). Appending the variant preserves all existing wire discriminants, while updating the wire layout hashes of CommandArgumentValue and the command types that contain it."
 migrate = "Additive on a #[non_exhaustive] enum. Rebuild mods that listen to run_mod_command against this SDK; existing command usages and match arms with a wildcard continue to work unchanged."

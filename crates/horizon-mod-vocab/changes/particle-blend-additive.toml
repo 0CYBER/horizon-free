@@ -1,3 +1,3 @@
-ids = ["type:ParticleBlend", "type:ParticleGroup", "method:Hooks::register_particle_groups"]
+ids = ["type:ParticleBlend", "type:ParticleGroup"]
 why = "Adds ParticleBlend::Additive and marks ParticleBlend #[non_exhaustive] so client mods can register additive-blended particle groups (depth-tested, non-depth-writing, SrcAlpha/One additive blend matching BlendFunction.LIGHTNING) drawn after the translucent particle layer."
 migrate = "Any match on ParticleBlend outside horizon-mod-vocab now needs a wildcard arm (or an explicit ParticleBlend::Additive arm); existing Opaque and Translucent group registrations are unchanged."

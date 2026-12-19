@@ -1,6 +1,5 @@
 ids = [
   "handle:NamedSlotGroup::new",
-  "method:Hooks::item_attribute_modifier",
   "type:ItemAttributeModifier",
   "type:ItemAttributeModifiers",
   "type:NamedSlotGroup",

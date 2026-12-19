@@ -1,9 +1,5 @@
 ids = [
     "core:wire",
-    "call:ClientHost::create_dynamic_texture",
-    "call:ClientHost::update_dynamic_texture",
-    "call:ClientHost::free_dynamic_texture",
-    "call:ClientHost::dynamic_texture_budget",
     "type:DynamicTextureError",
     "type:DynamicTextureError.OutOfBounds",
     "type:RenderTypeRef",

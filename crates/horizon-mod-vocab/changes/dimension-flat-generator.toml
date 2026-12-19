@@ -1,3 +1,3 @@
-ids = ["call:Registrar::add_dimension", "type:DimensionSettings"]
+ids = ["type:DimensionSettings"]
 why = "DimensionSettings gains a flat field (FlatGenerator: layers, features, lakes, structure_sets) so register_dimension can name the game's flat generator (minecraft:flat, FLAT_GENERATOR) for flat and void levels. The new field changes DimensionSettings' Wire layout, and so the compiled layout of Registrar::add_dimension, which carries it."
 migrate = "Native mods: nothing to change; DimensionSettings' Default leaves flat empty (a void level only when the generator is minecraft:flat). Wasm mods that register a dimension: rebuild against this SDK. A wasm mod built before it is refused at that call, by name, until rebuilt."

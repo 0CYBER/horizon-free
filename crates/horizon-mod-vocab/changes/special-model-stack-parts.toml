@@ -1,3 +1,3 @@
-ids = ["type:SpecialModelPart", "type:SpecialModelPart.model", "method:SpecialModelRenderer::extract"]
+ids = ["type:SpecialModelPart", "type:SpecialModelPart.model"]
 why = "Replaces SpecialModelPart::model with SpecialModelPart::content (SpecialPartContent::Model or SpecialPartContent::Stack) and adds SpecialModelPart::stack and MAX_NESTED_STACK_PARTS so special model renderers can draw nested item stacks that follow the player's resource packs."
 migrate = "Rebuild wasm mods against the new SDK; SpecialModelPart::new keeps its existing signature, while direct reads of part.model should match on part.content."

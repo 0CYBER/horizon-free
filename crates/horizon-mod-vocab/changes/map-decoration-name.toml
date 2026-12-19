@@ -1,3 +1,3 @@
-ids = ["method:Hooks::map_decorations", "type:MapDecoration"]
+ids = ["type:MapDecoration"]
 why = "MapDecoration gains a name testing: an optional Text label drawn below the decoration, as vanilla banner markers draw their custom name. The added field changes MapDecoration's wire layout and the compiled layout of Hooks::map_decorations, so wasm mods built before this change are refused at load and must be rebuilt. The new per-map mod store calls (level_map_custom_data, level_set_map_custom_data) are additive."
 migrate = "Rebuild wasm mods. Native mods constructing MapDecoration with a full literal must add the new field (`name: None` for no label); mods matching it exhaustively need a `name` arm or `..`. Set `name: Some(text)` to label a decoration."

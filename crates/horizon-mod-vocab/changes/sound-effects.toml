@@ -1,3 +1,3 @@
-ids = ["type:SoundPlay", "type:SoundEffects", "call:ClientHost::play_local_pcm", "call:ClientHost::play_local_sound", "method:Hooks::play_sound", "method:Hooks::play_sound_source", "method:Hooks::play_streaming_source"]
+ids = ["type:SoundPlay", "type:SoundEffects"]
 why = "Sounds played through play_sound and play_local_sound can carry per-sound gain, direct low-pass and high-pass filters, and sends to three shared reverb buses (room, hall, cavern) with a reverb send low-pass. SoundEffects::NONE plays unchanged through the plain mixing path."
 migrate = "SoundPlay::ui and SoundPlay::at default effects to SoundEffects::NONE; use SoundPlay::with_effects or edit sound.effects in play_sound."

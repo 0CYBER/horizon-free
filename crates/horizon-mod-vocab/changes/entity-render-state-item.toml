@@ -1,3 +1,3 @@
-ids = ["type:EntityRenderState", "type:ItemRenderState", "method:EntityRenderer::submit", "method:EntityRenderLayer::submit", "method:Hooks::living_model_posed", "method:Hooks::render_first_person_body"]
+ids = ["type:EntityRenderState", "type:ItemRenderState", "method:Hooks::living_model_posed"]
 why = "EntityRenderState gains an item field carrying ItemRenderState (stack, bob offset, despawn countdown) on the dropped item route, so a renderer registered for minecraft:item can draw dropped items. The added field changes the EntityRenderState wire layout, which reaches EntityRenderer::submit, EntityRenderLayer::submit, Hooks::living_model_posed, and Hooks::render_first_person_body."
 migrate = "Rebuild wasm mods against the new layout; mods built before it are refused at load. Native mods read state.item, which is set only on the dropped item route."

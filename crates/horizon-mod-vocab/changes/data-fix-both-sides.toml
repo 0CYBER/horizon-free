@@ -1,6 +1,4 @@
 ids = [
-    "call:ServerHost::data_fix",
-    "call:Host::data_fix",
     "trait:Host",
     "trait:prelude::WorldEditHost",
     "type:DataKind",

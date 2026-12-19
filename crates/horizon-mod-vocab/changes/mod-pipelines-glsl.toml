@@ -4,7 +4,6 @@ ids = [
     "handle:RenderPipeline::define",
     "handle:RenderPipeline::define_value",
     "handle:RenderPipeline::validate_defines",
-    "method:Hooks::register_render_pipelines",
 ]
 why = "A mod render pipeline can declare vanilla-style two-stage GLSL core shaders (vertex .vsh and fragment .fsh with preprocessor defines and #include/#moj_import) via RenderPipeline::vertex_shader, define, and define_value, while keeping single-stage WGSL fragment pipelines unchanged. RenderPipeline gains vertex and defines fields, changing its wire layout for wasm mods."
 migrate = "Existing WGSL pipelines using RenderPipeline::new are unchanged. Rebuild wasm mods against this SDK for the updated RenderPipeline wire layout."

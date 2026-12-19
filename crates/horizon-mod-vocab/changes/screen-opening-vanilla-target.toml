@@ -1,3 +1,3 @@
-ids = ["type:ScreenOpening", "call:ClientHost::mod_screen_open", "call:ClientHost::mod_screen_close", "method:Hooks::screen_opening"]
+ids = ["type:ScreenOpening", "call:ClientHost::mod_screen_open", "call:ClientHost::mod_screen_close"]
 why = "ScreenOpening gains a Vanilla(ScreenTarget) variant so client mods answering screen_opening can switch to another vanilla screen (changing ScreenOpening's wire layout), and ClientHost::mod_screen_open / mod_screen_close move from WorldOnly to ClientSetup access so client mods can open and close their own screens over the title screen without a world loaded."
 migrate = "Rebuild wasm mods against the new SDK. Native and wasm mods matching ScreenOpening already handle #[non_exhaustive]; callers can now return ScreenOpening::Vanilla(ScreenTarget::...) or call mod_screen_open / mod_screen_close on the title screen."

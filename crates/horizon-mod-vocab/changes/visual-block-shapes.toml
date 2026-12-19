@@ -1,3 +1,3 @@
-ids = ["call:Backend::level_block_shape", "call:Backend::level_clip", "call:Backend::level_clip_typed", "type:BlockShapeKind", "type:ClipBlock"]
+ids = ["type:BlockShapeKind", "type:ClipBlock"]
 why = "`BlockShapeKind` and `ClipBlock` gained a `Visual` variant (vanilla `BlockState.getVisualShape`), so mods can ask a level for a block's visual shape and clip rays against it. Adding the variants changes both enums' wire layouts and the compiled layouts of the `level_block_shape`, `level_clip` and `level_clip_typed` backend calls that reach them, so wasm mods built before this SDK are refused at load."
 migrate = "Rebuild wasm mods against this SDK. Native mods matching `BlockShapeKind` or `ClipBlock` exhaustively need a `Visual` arm (both enums are `#[non_exhaustive]`, so a wildcard arm suffices)."
