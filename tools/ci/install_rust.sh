@@ -27,7 +27,13 @@ finish_apt() {
 }
 if [ "${HOSTED:-false}" = true ] && [ $# -gt 0 ]; then
   log=$(mktemp)
-  apt_get() { sudo timeout -k 30 "${APT_TIMEOUT:-300}" apt-get "$@"; }
+  apt_get() {
+    local status=0
+    sudo timeout -k 30 "${APT_TIMEOUT:-300}" apt-get "$@" || status=$?
+    # GNU timeout reports a stopped command as 124, BusyBox timeout as 143 (128+SIGTERM): one stall, one status.
+    [ "$status" = 143 ] && status=124
+    return "$status"
+  }
   { apt_get update -o Acquire::Languages=none \
       -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
       -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false \
