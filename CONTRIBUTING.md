@@ -211,6 +211,8 @@ is verified fixed on the current head, another `@horizon-rust/horizon-team` revi
 PRs do not collide.
 A bot, CodeRabbit, also comments when a pull request opens. Treat it like any reviewer: fix what's right, say why
 when it isn't, and resolve the thread. It can't block a merge; `@coderabbitai review` asks it to look again.
+Stay with your pull request after opening it: watch it until CI passes and CodeRabbit's first round of comments
+is fixed or answered, so reviewers find it green and ready.
 
 Every merge to main is released automatically ([release flow](docs/release-flow.md)), so main always stays playable.
 How agents, checks, releases and signed updates keep this safe: [security](docs/security.md).

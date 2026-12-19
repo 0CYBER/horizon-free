@@ -28,6 +28,7 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - **Don't poll:** background long commands or wait once; never use `sleep` or `until grep` loops on builds, harnesses, or CI.
 - **Don't take the person's screen:** agent runs use `--offscreen` (no window, no pointer grab) or a `--control` window, which stays unfocused until they click it; a visible pointer-grabbing window (`--show`) only when they asked to look.
 - **Unrelated CI failures:** if `verify` fails in a test your change cannot reach, note it in the PR and move on.
+- **Stay with your PR:** after opening or pushing, monitor it until CI passes and CodeRabbit's initial review comments are addressed (fixed, or answered and resolved); don't hand off a red or unreviewed PR.
 - **CodeRabbit reviews are advice:** fix valid findings, reply once with the reason and resolve wrong ones; missing/rate-limited reviews block nothing.
 - **Unsure about a rule?** Pick the reading that lets you finish, state it in the PR, and don't stop or reverse mid-task.
 
