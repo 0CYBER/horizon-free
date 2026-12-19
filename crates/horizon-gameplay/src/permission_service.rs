@@ -14,33 +14,32 @@ use std::{
 
 /// The id of the built-in handler, which answers every node from its default. No mod can gather a
 /// handler under this id.
-pub(crate) const DEFAULT_HANDLER_ID: &str = "default";
+pub const DEFAULT_HANDLER_ID: &str = "default";
 
 /// The longest accepted handler id, in bytes.
 const MAX_HANDLER_ID_LEN: usize = 128;
 
 /// The operator level of a player, asked by UUID. `online` is the UUID when the player is on this
 /// server. The game supplies it when the server starts; it reads an online player's live level.
-pub(crate) type LevelSource = Arc<dyn Fn(Option<u128>, u128) -> PermissionLevel + Send + Sync>;
+pub type LevelSource = Arc<dyn Fn(Option<u128>, u128) -> PermissionLevel + Send + Sync>;
 
 /// Builds a handler from the complete, validated set of declared nodes.
-pub(crate) type HandlerFactory =
-    Box<dyn FnOnce(&[PermissionNode]) -> Box<dyn PermissionHandler> + Send>;
+pub type HandlerFactory = Box<dyn FnOnce(&[PermissionNode]) -> Box<dyn PermissionHandler> + Send>;
 
 /// What a mod answered to one handler query, and the mod that gave the answer.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ModAnswer {
+pub struct ModAnswer {
     /// The `[mod] id` of the mod that answered.
-    pub(crate) mod_id: String,
+    pub mod_id: String,
     /// Its answer: the node's typed value, or the explicit error it chose.
-    pub(crate) answer: Result<PermissionValue, PermissionError>,
+    pub answer: Result<PermissionValue, PermissionError>,
 }
 
 /// Asks the mods for one query of a handler they provide. The answer names the mod that gave
 /// it; `None` means no mod answered. The game implements it by firing `permission_handler_query`,
 /// which hands the mod the game's own server host, so the service never holds the game.
 /// Side: server.
-pub(crate) trait ModAnswers {
+pub trait ModAnswers {
     /// Asks the mod `provider`, which provided handler `handler`, for `node` (declared with
     /// `default`), for the player
     /// `uuid` (`online` is the same UUID when the player is on this server, `None` when offline)
@@ -59,7 +58,7 @@ pub(crate) trait ModAnswers {
 
 /// The one policy that answers every node of a server. It is `Send` because the service that
 /// holds it lives in the game.
-pub(crate) trait PermissionHandler: Send {
+pub trait PermissionHandler: Send {
     /// A worker needs its own live operator levels. Unknown handlers fail closed.
     fn for_region(&self, _levels: LevelSource) -> Option<Box<dyn PermissionHandler>> {
         None
@@ -88,7 +87,7 @@ type NodeKey = (String, PermissionValueType);
 /// Who decides the command usages that ask a permission node, as the service stands after its
 /// setup. Side: server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NodePolicy {
+pub enum NodePolicy {
     /// A handler answers, the built-in one or a mod's: the node decides for a player, and the
     /// usage's level is asked only of a source with no player behind it.
     Handler,
@@ -100,7 +99,7 @@ pub(crate) enum NodePolicy {
 
 /// Declared nodes, gathered handler factories and the selected handler of one server. A server
 /// owns one, created when it starts and dropped when it closes.
-pub(crate) struct PermissionService {
+pub struct PermissionService {
     nodes: BTreeMap<NodeKey, (PermissionNode, NodeDefault)>,
     factories: BTreeMap<String, HandlerFactory>,
     levels: Option<LevelSource>,
@@ -117,7 +116,7 @@ impl Default for PermissionService {
 
 impl PermissionService {
     /// Copy the selected policy without running the server-start hooks again.
-    pub(crate) fn for_region(&self, levels: LevelSource) -> Self {
+    pub fn for_region(&self, levels: LevelSource) -> Self {
         Self {
             nodes: self.nodes.clone(),
             handler: self.handler.as_ref().and_then(|h| h.for_region(levels)),
@@ -127,7 +126,7 @@ impl PermissionService {
     }
 
     /// An empty service that answers nothing until its gathering finishes.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             nodes: BTreeMap::new(),
             factories: BTreeMap::new(),
@@ -140,7 +139,7 @@ impl PermissionService {
     /// A service whose setup failed (a duplicate node or handler, or a mod that panicked while
     /// gathering): gathered, with no handler, so every query is `HandlerFailed`, and
     /// `node_policy` is `Refused`. A service that merely has not gathered yet is a different state.
-    pub(crate) fn failed() -> Self {
+    pub fn failed() -> Self {
         let mut service = Self::new();
         service.mark_setup_failed();
         service
@@ -148,7 +147,7 @@ impl PermissionService {
 
     /// Records that gathering failed (a node or a handler declared twice, or a panicking
     /// gather) and ends it with no handler selected: every later query is `HandlerFailed`.
-    pub(crate) fn mark_setup_failed(&mut self) {
+    pub fn mark_setup_failed(&mut self) {
         self.gathered = true;
         self.factories.clear();
         self.handler = None;
@@ -166,19 +165,19 @@ impl PermissionService {
     }
 
     /// Whether gathering has finished, so queries are answered.
-    pub(crate) fn is_initialized(&self) -> bool {
+    pub fn is_initialized(&self) -> bool {
         self.handler.is_some()
     }
 
     /// The operator level source the built-in handler reads. Set it before `finish_gathering`.
-    pub(crate) fn set_level_source(&mut self, levels: LevelSource) {
+    pub fn set_level_source(&mut self, levels: LevelSource) {
         self.levels = Some(levels);
     }
 
     /// Declares `node` with `default`. Refused after gathering has finished, for a bad name, for
     /// a default of the wrong shape, and for a node already declared with the same name and type.
     /// Side: server.
-    pub(crate) fn register_node(
+    pub fn register_node(
         &mut self,
         node: PermissionNode,
         default: NodeDefault,
@@ -199,7 +198,7 @@ impl PermissionService {
     /// Gathers a handler factory under `id`. Refused after gathering has finished, for an empty or
     /// over-long id, and for an id already gathered or reserved for the built-in handler.
     /// Side: server.
-    pub(crate) fn register_handler_factory(
+    pub fn register_handler_factory(
         &mut self,
         id: &str,
         factory: HandlerFactory,
@@ -222,7 +221,7 @@ impl PermissionService {
     /// id no mod gathered is logged by name, and no handler answers: every query is refused, and
     /// `node_policy` is `Refused`, so a command usage with a node does not run at an operator
     /// level either. A second call does nothing.
-    pub(crate) fn finish_gathering(&mut self, configured_handler: Option<&str>) {
+    pub fn finish_gathering(&mut self, configured_handler: Option<&str>) {
         if std::mem::replace(&mut self.gathered, true) {
             return;
         }
@@ -258,7 +257,7 @@ impl PermissionService {
     /// Who decides the command usages that ask a node: the selected handler, the built-in one or
     /// a mod's, or nobody (`Refused`): a failed setup, a configured handler no mod provided and
     /// a service that has not gathered. Side: server.
-    pub(crate) fn node_policy(&self) -> NodePolicy {
+    pub fn node_policy(&self) -> NodePolicy {
         if self.is_initialized() {
             NodePolicy::Handler
         } else {
@@ -273,7 +272,7 @@ impl PermissionService {
     /// node's. A handler's failure or panic is `HandlerFailed`. A query asked again while one is
     /// answered never reaches this method: the game refuses it (`native_permissions::run_query`).
     /// Side: server.
-    pub(crate) fn query_with(
+    pub fn query_with(
         &mut self,
         node: &PermissionNode,
         online: Option<u128>,
@@ -319,7 +318,7 @@ impl PermissionService {
 
     /// `query_with` for a service whose handler asks no mod, as in the tests.
     #[cfg(test)]
-    pub(crate) fn query(
+    fn query(
         &mut self,
         node: &PermissionNode,
         online: Option<u128>,
@@ -332,7 +331,7 @@ impl PermissionService {
     /// `query` for a node that answers Boolean, refused with `WrongType` for any other node before
     /// the handler runs, as in the tests.
     #[cfg(test)]
-    pub(crate) fn query_bool(
+    fn query_bool(
         &mut self,
         node: &PermissionNode,
         online: Option<u128>,
@@ -350,7 +349,7 @@ impl PermissionService {
 
 /// Answers nothing, for tests of handlers that never ask a mod.
 #[cfg(test)]
-pub(crate) struct NoMods;
+struct NoMods;
 
 #[cfg(test)]
 impl ModAnswers for NoMods {
@@ -441,3 +440,6 @@ impl PermissionHandler for DefaultHandler {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -28,6 +28,7 @@ pub mod mob_looting;
 pub mod paintings;
 pub mod panda_level;
 pub mod pandas;
+pub mod permission_service;
 pub mod piglin_level;
 pub mod piglins;
 pub mod seats;

@@ -1,7 +1,7 @@
 //! Acceptance rows for the permission service: typed nodes, duplicates, unregistered queries,
 //! contexts, online and offline UUIDs, initialization, handler selection and failures.
 
-use super::permission_service::{
+use super::{
     DEFAULT_HANDLER_ID, HandlerFactory, LevelSource, ModAnswers, NodePolicy, PermissionHandler,
     PermissionService,
 };
