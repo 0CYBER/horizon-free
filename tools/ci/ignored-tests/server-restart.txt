@@ -1,0 +1,1 @@
+horizon-server supervisor::tests::invalid_config_refuses_console_and_requested_restarts_before_stopping_the_game lib daily child-process

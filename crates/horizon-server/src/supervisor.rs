@@ -989,6 +989,37 @@ fn classify_exit(
     ExitKind::Crashed
 }
 
+/// Consume the request together with the work queued for that restart. A refused
+/// restore must never replace a world on an unrelated future start.
+fn take_restart(shared: &Shared) -> bool {
+    if !shared.restart.load(Ordering::SeqCst) {
+        return false;
+    }
+    let mut restore = shared.restore.lock().unwrap();
+    let mut update = shared.update.lock().unwrap();
+    shared.restart.store(false, Ordering::SeqCst);
+    let Err(reason) = shared.check_restart() else {
+        return true;
+    };
+    let restoring = restore.take().is_some();
+    let switching = update.pending.take().is_some();
+    drop(update);
+    drop(restore);
+    if switching {
+        shared.finish_update(false, reason);
+    } else {
+        note(shared, "ERROR", &reason);
+    }
+    if restoring {
+        note(
+            shared,
+            "WARN",
+            "Restore cancelled. Fix server.toml and request the restore again.",
+        );
+    }
+    false
+}
+
 /// Runs one engine process to its end: console lines in, the log out, and a clean `stop` when asked.
 fn supervise(
     shared: &Arc<Shared>,
@@ -1041,6 +1072,12 @@ fn supervise(
         }
         while let Ok(line) = console.try_recv() {
             let command = line.trim().trim_start_matches('/');
+            if command.split_whitespace().next() == Some("restart")
+                && let Err(error) = shared.check_restart()
+            {
+                note(shared, "ERROR", &error);
+                continue;
+            }
             if command == "horizon:force-stop" {
                 handle_force_stop(shared);
                 restart = false;
@@ -1079,7 +1116,7 @@ fn supervise(
         if signal {
             shared.shutdown.store(true, Ordering::SeqCst);
         }
-        if shared.restart.swap(false, Ordering::SeqCst) && stopping.is_none() {
+        if take_restart(shared) && stopping.is_none() {
             restart = true;
             note(shared, "INFO", "Restarting the server");
             // Before the game stops, so that its kick is not what the players see.
@@ -2012,6 +2049,50 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap()
+    }
+
+    #[test]
+    fn refusing_a_restart_cancels_the_queued_restore_and_finishes_the_update() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-refused-restart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), "[server]\nport = 'bad'\n").unwrap();
+        let shared = Shared::with_install(&dir, None);
+        *shared.restore.lock().unwrap() = Some(("backup.zip".into(), None));
+        {
+            let mut update = shared.update.lock().unwrap();
+            update.busy = Some("Restarting".into());
+            update.pending = Some(("v2".into(), Duration::from_secs(30)));
+        }
+        shared.restart.store(true, Ordering::SeqCst);
+        assert!(!take_restart(&shared));
+        assert!(shared.restore.lock().unwrap().is_none());
+        let update = shared.update.lock().unwrap();
+        assert!(update.pending.is_none() && update.busy.is_none());
+        assert!(!update.ok);
+        assert_eq!(update.finished, 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "daily"]
+    fn invalid_config_refuses_console_and_requested_restarts_before_stopping_the_game() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-restart-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server.toml"), "[server]\nport = 'bad'\n").unwrap();
+        let shared = Shared::with_install(&dir, None);
+        let (sender, console) = mpsc::channel();
+        sender.send("/restart".to_owned()).unwrap();
+        sender.send("list".to_owned()).unwrap();
+        shared.restart.store(true, Ordering::SeqCst);
+        // The game should receive the next command immediately and exit normally.
+        let mut child = game(r#"read line && [ "$line" = list ]"#);
+        let exit = supervise(&shared, &mut child, &console, &mut None);
+        assert!(matches!(exit, Exit::Stopped));
+        assert!(child.wait().unwrap().success());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
