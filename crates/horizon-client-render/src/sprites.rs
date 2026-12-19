@@ -175,21 +175,43 @@ impl SpriteAnimation {
     /// A frame nearest-resampled to `width` x `height`. A frame that is not square yet reads as
     /// its square (of its longer side) would: the texels the layer will hold.
     pub fn resized_pixels(&self, frame: usize, width: u32, height: u32) -> Vec<u8> {
+        let mut scratch = Vec::new();
+        let len = self.frame_pixels(frame, width, height, &mut scratch).len();
+        if len == 0 {
+            return Vec::new();
+        }
+        if scratch.is_empty() {
+            self.pixels(frame).to_vec()
+        } else {
+            scratch
+        }
+    }
+    /// Returns the frame's RGBA8 bytes at `width` x `height`, borrowing the raw frame directly
+    /// when its dimensions already match, or resampling into `scratch` without reallocating it
+    /// once large enough.
+    pub(crate) fn frame_pixels<'a>(
+        &'a self,
+        frame: usize,
+        width: u32,
+        height: u32,
+        scratch: &'a mut Vec<u8>,
+    ) -> &'a [u8] {
+        scratch.clear();
         let source = self.pixels(frame);
         let [fw, fh] = self
             .shape
             .unwrap_or_else(|| [(source.len() / 4).isqrt() as u32; 2]);
         if width == 0 || height == 0 || fw == 0 || fh == 0 {
-            return Vec::new();
+            return &[];
         }
         if fw == fh {
             if width == fw && height == fh {
-                return source.to_vec();
+                return source;
             }
             if width == height {
-                let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-                resample_into(source, fw, width, &mut out);
-                return out;
+                scratch.reserve(width as usize * height as usize * 4);
+                resample_into(source, fw, width, scratch);
+                return scratch;
             }
         }
         let side = u64::from(fw.max(fh));
@@ -199,15 +221,15 @@ impl SpriteAnimation {
         let col_map: smallvec::SmallVec<[usize; 64]> =
             (0..width).map(|x| pick(x, width, fw)).collect();
         let fw_usize = fw as usize;
-        let mut out = Vec::with_capacity(width as usize * height as usize * 4);
+        scratch.reserve(width as usize * height as usize * 4);
         for y in 0..height {
             let row = pick(y, height, fh) * fw_usize;
             for &sx in &col_map {
                 let offset = (row + sx) * 4;
-                out.extend_from_slice(&source[offset..offset + 4]);
+                scratch.extend_from_slice(&source[offset..offset + 4]);
             }
         }
-        out
+        scratch
     }
     pub fn pixels(&self, frame: usize) -> &[u8] {
         self.frames.pixels(frame)

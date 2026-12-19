@@ -61,6 +61,7 @@ enum Writer {
     Cpu {
         frames: Vec<Vec<u8>>,
         textures: Vec<wgpu::Texture>,
+        scratch: Vec<u8>,
     },
 }
 
@@ -270,6 +271,7 @@ impl SpriteAnimator {
                 writer: Writer::Cpu {
                     frames,
                     textures: textures.to_vec(),
+                    scratch: Vec::new(),
                 },
                 size,
                 changed: Vec::new(),
@@ -459,9 +461,13 @@ impl SpriteAnimator {
         if self.collect(tick, inputs, active) == 0 {
             return;
         }
-        let (jobs, pipeline) = match &self.writer {
+        let (jobs, pipeline) = match &mut self.writer {
             Writer::Gpu { jobs, pipeline } => (jobs, pipeline),
-            Writer::Cpu { frames, textures } => {
+            Writer::Cpu {
+                frames,
+                textures,
+                scratch,
+            } => {
                 for group in &mut self.groups {
                     let (frames, texture) = (&frames[group.buffer], &textures[group.array]);
                     for job in group.jobs.as_chunks::<JOB_BYTES>().0 {
@@ -469,6 +475,7 @@ impl SpriteAnimator {
                         let job: [u32; 5] = std::array::from_fn(|i| u32::from_le_bytes(words[i]));
                         for level in 0..texture.mip_level_count() {
                             let width = self.size >> level;
+                            mix_level(frames, job, width, scratch);
                             uploads.texture(
                                 encoder,
                                 wgpu::TexelCopyTextureInfo {
@@ -483,7 +490,7 @@ impl SpriteAnimator {
                                 },
                                 width,
                                 width,
-                                &mix_level(frames, job, width),
+                                scratch,
                             );
                         }
                     }
@@ -591,9 +598,16 @@ fn pipeline(device: &wgpu::Device) -> Option<(wgpu::ComputePipeline, wgpu::BindG
 }
 
 /// `animate.wgsl` on the CPU: one `width` wide level of a job
-/// (`[layer, current, next, millis, edge]`) from `frames`' chains.
-fn mix_level(frames: &[u8], [_, current, next, millis, edge]: [u32; 5], width: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity((width * width * 4) as usize);
+/// (`[layer, current, next, millis, edge]`) from `frames`' chains, written into `out`.
+fn mix_level(
+    frames: &[u8],
+    [_, current, next, millis, edge]: [u32; 5],
+    width: u32,
+    out: &mut Vec<u8>,
+) {
+    out.clear();
+    out.reserve((width * width * 4) as usize);
+    let inv = 1000 - millis;
     for y in 0..width {
         for x in 0..width {
             let texel = if width >= edge {
@@ -609,12 +623,13 @@ fn mix_level(frames: &[u8], [_, current, next, millis, edge]: [u32; 5], width: u
                 continue;
             }
             let b = &frames[at(next)..at(next) + 4];
-            out.extend(a.iter().zip(b).map(|(&a, &b)| {
-                ((u32::from(a) * (1000 - millis) + u32::from(b) * millis + 500) / 1000) as u8
-            }));
+            out.extend(
+                a.iter().zip(b).map(|(&a, &b)| {
+                    ((u32::from(a) * inv + u32::from(b) * millis + 500) / 1000) as u8
+                }),
+            );
         }
     }
-    out
 }
 
 /// The first level's edge of a layer's chains: its native side when that is a power of two
