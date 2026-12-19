@@ -400,6 +400,30 @@ impl Hub {
                 state: state as i32,
             }),
         );
+        if world.block_entities.contains_key(&(x, y, z))
+            && let Some(guest) = self.guest(conn)
+        {
+            let block = (self.config.dimension.as_str().into(), [x, y, z]);
+            let mut corrected = guest.corrected_blocks.borrow_mut();
+            if !corrected.contains(&block) {
+                corrected.push(block);
+            }
+        }
+    }
+
+    /// The block entity of a corrected block, if this player has its chunk and may see it.
+    pub(super) fn corrected_block_entity(
+        &self,
+        guest: &super::Guest,
+        world: &World,
+        pos @ [x, y, z]: [i32; 3],
+    ) -> Option<C> {
+        if !guest.sent_chunks.contains(&terrain_view::column((x, y, z)))
+            || !self.terrain_metadata_visible(guest.conn, world, pos)
+        {
+            return None;
+        }
+        self.terrain_reveal_packets(world, (x, y, z)).nth(1)
     }
 
     pub fn terrain_metadata_visible(&self, conn: u32, world: &World, [x, y, z]: [i32; 3]) -> bool {
