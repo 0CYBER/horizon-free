@@ -402,6 +402,29 @@ impl Game<'_> {
                 }
                 horizon_client::spans::time("random_ticks", || {
                     for (x, z) in scratch.ticking.drain(..) {
+                        // A chunk read with no randomly ticking section, with no block
+                        // changed and no chunk loaded or unloaded since: only the
+                        // precipitation draws of `tickChunk` are left.
+                        let stamp = (
+                            level.world.revision,
+                            level.world.chunks.membership_revision(),
+                        );
+                        let pos = horizon_core::position::ChunkPos::new(x, z);
+                        let mut precipitated = false;
+                        if level.random_tick_sections.known_empty((x, z), stamp) {
+                            b.tick_chunk_precipitation(level, ticks, pos);
+                            // Precipitation may have changed a block (water to ice):
+                            // vanilla reads the sections after it, so then run the
+                            // section phase as well, without drawing precipitation again.
+                            if (
+                                level.world.revision,
+                                level.world.chunks.membership_revision(),
+                            ) == stamp
+                            {
+                                continue;
+                            }
+                            precipitated = true;
+                        }
                         // The chunk's cached sections, out of the map for this
                         // tick: asking it for the next section (below) is then
                         // no map lookup, and no chunk fetch while no block has
@@ -412,15 +435,16 @@ impl Game<'_> {
                         // that section's until a block changes; the mask itself is
                         // retained by tick_chunk_random_masked between callback asks.
                         let mut last: Option<(u64, i32, Option<i32>)> = None;
-                        let pos = horizon_core::position::ChunkPos::new(x, z);
-                        b.tick_chunk_random_masked(level, ticks, pos, |level, from| {
+                        if !precipitated {
+                            b.tick_chunk_precipitation(level, ticks, pos);
+                        }
+                        b.tick_chunk_sections_masked(level, ticks, pos, |level, from| {
                             let revision = level.world.revision;
                             if let Some((r, f, next_y)) = last
                                 && r == revision
                             {
                                 if f <= from && next_y.is_none_or(|y| from <= y) {
-                                    return next_y
-                                        .map(|y| (y, RandomTickMaskUpdate::Keep));
+                                    return next_y.map(|y| (y, RandomTickMaskUpdate::Keep));
                                 }
                                 // The next section up in a chunk no block has
                                 // changed in since it was read: the cursor's
@@ -447,7 +471,17 @@ impl Game<'_> {
                             last = Some((revision, from, next_y));
                             next.map(|(y, mask)| (y, RandomTickMaskUpdate::Replace(Some(mask))))
                         });
-                        level.random_tick_sections.put_back((x, z), cursor);
+                        if (
+                            level.world.revision,
+                            level.world.chunks.membership_revision(),
+                        ) == stamp
+                        {
+                            level
+                                .random_tick_sections
+                                .put_back_at((x, z), cursor, stamp);
+                        } else {
+                            level.random_tick_sections.put_back((x, z), cursor);
+                        }
                     }
                 });
             });

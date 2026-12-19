@@ -181,13 +181,19 @@ fn set_groups(bits: &mut [u64; 4], first: usize, last: usize) {
 #[derive(Default)]
 pub struct RandomTickSections {
     chunks: FxHashMap<(i32, i32), Cached>,
+    /// The chunks read with no randomly ticking section, at the `(world revision,
+    /// chunk membership revision)` of the read: while both stand, they still have
+    /// none. Apart from `chunks` so a chunk that does tick costs no extra read.
+    empty: FxHashMap<(i32, i32), (u64, u64)>,
 }
 impl RandomTickSections {
     pub fn clear(&mut self) {
         self.chunks.clear();
+        self.empty.clear();
     }
     pub fn remove(&mut self, key: &(i32, i32)) {
         self.chunks.remove(key);
+        self.empty.remove(key);
     }
     /// Each region's chunks' cached sections, moved out for the region's ticks.
     pub fn lend(
@@ -255,6 +261,22 @@ impl RandomTickSections {
     /// Return a [`Self::take_cursor`] cursor to the map.
     pub fn put_back(&mut self, key: (i32, i32), cursor: ChunkCursor) {
         self.chunks.insert(key, cursor.cached);
+    }
+    /// [`Self::put_back`] of a chunk read at `stamp`: when it has no randomly
+    /// ticking section, [`Self::known_empty`] holds for `stamp`.
+    pub fn put_back_at(&mut self, key: (i32, i32), cursor: ChunkCursor, stamp: (u64, u64)) {
+        if cursor.is_empty_read() {
+            self.empty.insert(key, stamp);
+        } else if !self.empty.is_empty() {
+            self.empty.remove(&key);
+        }
+        self.put_back(key, cursor);
+    }
+    /// Whether `key` was read with no randomly ticking section at `stamp` (the
+    /// world and membership revisions): no block has changed since, so it has none.
+    #[inline]
+    pub fn known_empty(&self, key: (i32, i32), stamp: (u64, u64)) -> bool {
+        !self.empty.is_empty() && self.empty.get(&key) == Some(&stamp)
     }
     /// The lowest ticking section of `chunk` ([`Self::get`]) from block
     /// `from_y` up: its minimum Y and its mask of the blocks a random tick can
@@ -357,6 +379,10 @@ pub struct ChunkCursor {
     cached: Cached,
 }
 impl ChunkCursor {
+    /// Whether the chunk was read and has no randomly ticking section.
+    fn is_empty_read(&self) -> bool {
+        self.cached.sections.mask.iter().next().is_none() && self.cached.chunk.strong_count() > 0
+    }
     /// The lowest ticking section of `chunk` from `from_y` up, re-reading
     /// the sections that changed since the cursor last read `chunk`, and
     /// its mask. As [`RandomTickSections::next_masked`], without the map.
@@ -510,6 +536,30 @@ mod tests {
             RandomTickMask([0; 4]),
             RandomTickSections::candidate_mask(&section, |id| id == 8)
         );
+    }
+
+    #[test]
+    fn known_empty_holds_only_for_an_empty_chunk_at_its_stamp() {
+        let mut chunk = Arc::new(Chunk::empty(0, 0));
+        let mut cache = RandomTickSections::default();
+        // Never read: not known empty.
+        let cursor = cache.take_cursor((0, 0));
+        cache.put_back_at((0, 0), cursor, (7, 1));
+        assert!(!cache.known_empty((0, 0), (7, 1)));
+        let mut cursor = cache.take_cursor((0, 0));
+        cursor.cached.refresh(&chunk, &mut |id| id != 0);
+        cache.put_back_at((0, 0), cursor, (7, 1));
+        assert!(cache.known_empty((0, 0), (7, 1)));
+        assert!(!cache.known_empty((0, 0), (8, 1)));
+        assert!(!cache.known_empty((0, 0), (7, 2)));
+        assert!(!cache.known_empty((1, 0), (7, 1)));
+        // A chunk with a ticking section is no longer known empty.
+        Arc::make_mut(&mut chunk).set(0, MIN_Y, 0, 1);
+        let mut cursor = cache.take_cursor((0, 0));
+        cursor.cached.refresh(&chunk, &mut |id| id != 0);
+        cache.put_back_at((0, 0), cursor, (9, 1));
+        assert!(!cache.known_empty((0, 0), (7, 1)));
+        assert!(!cache.known_empty((0, 0), (9, 1)));
     }
 
     #[test]
