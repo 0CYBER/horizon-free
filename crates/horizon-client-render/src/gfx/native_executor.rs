@@ -45,8 +45,10 @@ impl ExternalPipeline for NativePack {
         debug_assert!(freed.is_ok(), "{freed:?}");
     }
 
-    /// The kept resources start over, and the light sources with the new world's sections.
+    /// The kept resources start over, the light sources with the new world's sections, and the
+    /// next frame follows no last frame.
     fn world_cleared(&mut self) {
+        self.frame.forget_last_frame();
         if let Some(epochs) = &mut self.frame.epochs {
             epochs.note(horizon_shader_api::kept::REASON_WORLD);
         }

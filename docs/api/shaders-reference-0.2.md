@@ -672,7 +672,7 @@ says the world changed, not the camera's distance or `frame_index`.
 | `REASON_RESET` | 2 | both | Horizon restarted the pack's history (a screenshot sequence's first shot). |
 | `REASON_WORLD` | 4 | both | Another world or dimension, or its meshes were rebuilt (a render setting). |
 | `REASON_TELEPORT` | 8 | both | The camera moved further than `[kept] reach` since last frame. |
-| `REASON_PAUSE` | 16 | view | Over half a second since last frame, as `delta_time` 0. |
+| `REASON_PAUSE` | 16 | view | A gap since last frame of at least half a second and at least four recent frame times, as `delta_time` 0: a renderer slower than 8 fps keeps its own frames' real `delta_time`. |
 | `REASON_SIZE` | 32 | view | The render size or the window's changed. |
 | `REASON_DISPLAY` | 64 | view | The output turned HDR or SDR. |
 | `REASON_OPTION` | 128 | its `resets` | The player changed an option marked `resets`. |
@@ -882,7 +882,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `temperature` | `f32` | 404 | The biome at the camera's temperature (vanilla's, -0.7..2.0; it snows below 0.15). |
 | `downfall` | `f32` | 408 | The biome at the camera's downfall, 0..1. |
 | `wetness` | `f32` | 412 | `rain`, smoothed: rises over about 30 seconds and dries over about 10, 0..1. |
-| `previous_view_projection` | `mat4x4<f32>` | 416 | Last frame's camera-relative world to clip space (its `projection * view`); a point at camera-relative `p` now was at `p + camera_motion` relative to last frame's camera. This frame's on the first frame and after a gap of over half a second (a pause, a world load), when last frame's camera says nothing about this one. |
+| `previous_view_projection` | `mat4x4<f32>` | 416 | Last frame's camera-relative world to clip space (its `projection * view`); a point at camera-relative `p` now was at `p + camera_motion` relative to last frame's camera. This frame's on the first frame and after a pause or a world load (a gap of at least half a second and at least four recent frame times), when last frame's camera says nothing about this one. |
 | `camera_motion` | `vec3<f32>` | 480 | How far the camera moved since last frame, in blocks (0 after such a gap). |
 | `delta_time` | `f32` | 492 | Seconds since last frame (0 on the first and after such a gap). |
 | `eye_light_smooth` | `vec2<f32>` | 496 | `eye_light` eased with a half-life of 2 seconds: it follows the light levels' steps without stepping itself (for exposure and indoor fog). |

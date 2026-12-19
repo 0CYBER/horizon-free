@@ -163,8 +163,9 @@ uniform! {
         wetness: f32,
         /// Last frame's camera-relative world to clip space (its `projection * view`); a point
         /// at camera-relative `p` now was at `p + camera_motion` relative to last frame's camera.
-        /// This frame's on the first frame and after a gap of over half a second (a pause, a
-        /// world load), when last frame's camera says nothing about this one.
+        /// This frame's on the first frame and after a pause or a world load (a gap of at least
+        /// half a second and at least four recent frame times), when last frame's camera says
+        /// nothing about this one.
         previous_view_projection: [[f32; 4]; 4],
         /// How far the camera moved since last frame, in blocks (0 after such a gap).
         camera_motion: [f32; 3],

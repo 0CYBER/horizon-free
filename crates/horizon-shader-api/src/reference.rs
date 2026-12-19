@@ -403,7 +403,7 @@ fn kept() -> String {
                 both | Horizon restarted the pack's history (a screenshot sequence's first shot).\n\
                 both | Another world or dimension, or its meshes were rebuilt (a render setting).\n\
                 both | The camera moved further than `[kept] reach` since last frame.\n\
-                view | Over half a second since last frame, as `delta_time` 0.\n\
+                view | A gap since last frame of at least half a second and at least four recent frame times, as `delta_time` 0: a renderer slower than 8 fps keeps its own frames' real `delta_time`.\n\
                 view | The render size or the window's changed.\n\
                 view | The output turned HDR or SDR.\n\
                 its `resets` | The player changed an option marked `resets`.";

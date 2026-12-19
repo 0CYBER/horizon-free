@@ -818,11 +818,19 @@ impl super::super::native_pack::NativePack {
 }
 
 impl super::NativeFrame {
-    /// Takes the epochs of `old`, the pack this one rebuilds (`NativePack::carry`), and its last
-    /// frame: a pause or a teleport across the rebuild still resets the carried resources.
+    /// Takes the epochs of `old`, the pack this one rebuilds (`NativePack::carry`), its last
+    /// frame and its recent frame time: a pause or a teleport across the rebuild still resets the
+    /// carried resources, and a slow renderer's next frame is still no pause.
     pub(in crate::gfx) fn carry(&mut self, old: &mut Self) {
         self.epochs = old.epochs.take();
         self.last = old.last;
+        self.frame_gap = old.frame_gap;
+    }
+
+    /// Another world or dimension came in: last frame's camera says nothing about the next
+    /// frame, however soon it comes.
+    pub(in crate::gfx) fn forget_last_frame(&mut self) {
+        self.last = None;
     }
 }
 
