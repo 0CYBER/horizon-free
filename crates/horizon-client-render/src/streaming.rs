@@ -1035,6 +1035,42 @@ pub struct StreamingCommit {
     paused: bool,
 }
 
+/// What `complete_commit`'s `decorated` cleanup looked at last: the cleanup runs again only when
+/// this differs, a mark was added or a keeper left (`dirty`).
+#[derive(Default)]
+struct DecoratedScan {
+    seen: Option<DecoratedSeen>,
+    dirty: bool,
+}
+
+/// The sets that keep a `decorated` mark, as far as a change shows in a count: the world's
+/// membership (identity and revision), the lent columns and the sizes of the protos and finishing
+/// jobs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DecoratedSeen {
+    chunks: (u64, u64),
+    lent: (usize, usize),
+    protos: usize,
+    finishing: usize,
+}
+
+impl DecoratedSeen {
+    fn of(s: &Streaming, world: &World) -> Self {
+        Self {
+            chunks: (
+                world.chunks.touch_cursor().0,
+                world.chunks.membership_revision(),
+            ),
+            lent: s
+                .lent
+                .as_ref()
+                .map_or((0, 0), |l| (Arc::as_ptr(l) as usize, l.len())),
+            protos: s.protos.len(),
+            finishing: s.finishing.len(),
+        }
+    }
+}
+
 pub struct Streaming {
     shared: Arc<Shared>,
     /// Makes another streamer for the same terrain generator ([`Streaming::fork`]).
@@ -1089,6 +1125,9 @@ pub struct Streaming {
     /// the proto is checked out, replaced or removed.
     light_views: FxHashMap<(i32, i32), Arc<Chunk>>,
     decorated: FxHashSet<(i32, i32)>,
+    /// What the last `decorated` cleanup in `complete_commit` saw, and whether a mark was added or a
+    /// keeper left since.
+    decorated_scan: DecoratedScan,
     decorating: usize,
     /// The final chunks a running decoration writes into: another one that
     /// reaches them waits, as vanilla's features run one after the other and
@@ -1851,6 +1890,7 @@ impl Streaming {
             protos: Default::default(),
             light_views: Default::default(),
             decorated: Default::default(),
+            decorated_scan: DecoratedScan::default(),
             dropped_new: Default::default(),
             decorating: 0,
             decorating_finals: HashSet::new(),
@@ -1979,6 +2019,7 @@ impl Streaming {
             self.dropped_new.remove(&key);
             self.failed.remove(&key);
             self.decorated.insert(key);
+            self.decorated_scan.dirty = true;
             self.protos.remove(&key);
             self.light_views.remove(&key);
             self.generating.remove(&key);
@@ -2242,6 +2283,7 @@ impl Streaming {
         // around it wait for the failed one, which is asked for again later.
         if failed.is_empty() {
             self.decorated.insert((x, z));
+            self.decorated_scan.dirty = true;
         }
         if world.chunks.contains_key(&(x, z)) {
             return;
@@ -2291,6 +2333,7 @@ impl Streaming {
                 .and_then(|proto| proto.as_ref())
                 .is_some_and(|proto| !self.generated(proto));
             if failed {
+                self.decorated_scan.dirty = true;
                 self.protos.remove(&pos);
                 self.light_views.remove(&pos);
                 self.written.remove(&pos);
@@ -2314,6 +2357,7 @@ impl Streaming {
         let key = (chunk.x, chunk.z);
         self.generating.remove(&key);
         self.finishing.remove(&key);
+        self.decorated_scan.dirty = true;
         // A column adopted into this world (e.g., on region merge) while an
         // earlier load/finish job was in flight is already live: drop the
         // stale result so it cannot overwrite the live chunk, its block
@@ -2721,6 +2765,7 @@ impl Streaming {
                         self.light_views.remove(&(x, z));
                         self.protos.insert((x, z), Some(proto));
                         if decorated || !self.decorates {
+                            self.decorated_scan.dirty = true;
                             self.decorated.insert((x, z));
                         }
                     }
@@ -2901,6 +2946,7 @@ impl Streaming {
                     .collect();
                 if !far.is_empty() {
                     self.generation_scan.invalidate();
+                    self.decorated_scan.dirty = true;
                     // Those decoration wrote to are saved first (see
                     // `ChunkGenerator::save_protos`), and dropped once back.
                     let written = drop_unsaved_protos(
@@ -2956,7 +3002,15 @@ impl Streaming {
         let mut columns = std::mem::take(&mut self.mesh_columns_scratch);
         columns.clear();
         let mut hz_laps = crate::spans::laps();
-        if !self.protos.is_empty() || !removed.is_empty() {
+        // The marks only lose a column when what keeps it (a proto, a finishing job, a resident or lent
+        // chunk) goes: with none of those seen and no mark added since, the pass finds nothing.
+        let seen = DecoratedSeen::of(self, world);
+        if self.decorated_scan.dirty
+            || self.decorated_scan.seen != Some(seen)
+            || !removed.is_empty()
+        {
+            self.decorated_scan.dirty = false;
+            self.decorated_scan.seen = Some(seen);
             let (protos, finishing) = (&self.protos, &self.finishing);
             let lent = self.lent.as_deref();
             self.decorated.retain(|k| {
@@ -3124,6 +3178,7 @@ impl Streaming {
                     let has_final = keys.iter().any(|k| world.chunks.contains_key(k));
                     if has_final && !self.saves_beside_final {
                         self.decorated.insert((x, z));
+                        self.decorated_scan.dirty = true;
                         waiting.borrow_mut().insert((x, z), false);
                         continue;
                     }
@@ -3577,6 +3632,7 @@ impl Streaming {
         self.decorating = 0;
         self.decorating_finals.clear();
         self.finishing.clear();
+        self.decorated_scan.dirty = true;
         self.viewing.clear();
         self.waiting.clear();
         self.edge_since = None;
@@ -8916,5 +8972,52 @@ mod reload_tests {
         assert_eq!(streaming.generation_scan.next, 0);
         assert!(streaming.foreign.capacity() < foreign_cap);
         assert!(streaming.failed.capacity() < failed_cap);
+    }
+
+    #[test]
+    fn decorated_mark_of_a_column_that_left_the_world_is_dropped_on_the_next_update() {
+        use horizon_world::registry::BlockStateId;
+        struct NoopGen;
+        impl ChunkGenerator for NoopGen {
+            type Worker = ();
+            fn worker(&self) {}
+            fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+                Box::new((x, z))
+            }
+            fn finish(&self, proto: Proto) -> Chunk {
+                let (x, z) = *proto.downcast::<(i32, i32)>().unwrap();
+                Chunk::empty(x, z)
+            }
+        }
+        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
+        let context = Arc::new(WorkerContext {
+            assets: Arc::new(assets),
+            render: Arc::new(render),
+            tables: Arc::new(tables),
+            biomes: Arc::new(biomes),
+            light: Arc::new(crate::light::tests::tables()),
+            hidden_states: Arc::from([]),
+            part_tables: Default::default(),
+        });
+        let mut streaming = Streaming::new(Arc::new(NoopGen), context, 1);
+        streaming.mesh = false;
+        streaming.radius = -1;
+        streaming.center = (0, 0);
+        streaming.extra = vec![((40, 40), 0)];
+        let mut world = World::new(BlockStateId(0), 0);
+        world
+            .chunks
+            .insert((40, 40), Arc::new(Chunk::empty(40, 40)));
+        streaming.decorated.insert((40, 40));
+        // Several quiet updates: the column is resident, so its mark stays.
+        for _ in 0..3 {
+            let _ = streaming.update(&mut world);
+            assert!(streaming.decorated.contains(&(40, 40)));
+        }
+        // The column leaves the world without the streamer being told.
+        streaming.extra.clear();
+        world.chunks.remove(&(40, 40));
+        let _ = streaming.update(&mut world);
+        assert!(!streaming.decorated.contains(&(40, 40)));
     }
 }
