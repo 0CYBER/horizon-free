@@ -1096,6 +1096,9 @@ struct SectionGpu {
     /// while its instance carries a fade (`drawn_faded`), and GPU culling's
     /// pass leaves it out.
     gpu_fading: bool,
+    /// First upload in this column's lifetime, also kept by key for empty
+    /// sections and remeshes. Visible draws already have the resident slot.
+    uploaded: Option<Instant>,
     /// When it came in over the far terrain it replaces (drawn whole at once,
     /// `fade`): a section new where far tiles are drawn, which skips vanilla's
     /// fade-in. Meshed again, it stays as it was.
@@ -6725,7 +6728,11 @@ impl Renderer {
         fading: Option<Instant>,
     ) {
         self.ray_mark(key);
-        let section = section.map(|section| SectionGpu { fading, ..section });
+        let section = section.map(|section| SectionGpu {
+            uploaded: self.section_uploaded.get(&key).copied(),
+            fading,
+            ..section
+        });
         self.set_detail(key, section.is_some() || mesh.empty);
         if let Some(mut section) = section {
             let sections = self.layout.sections();
@@ -6983,6 +6990,7 @@ impl Renderer {
             flat_id,
             gpu_id: None,
             gpu_fading: false,
+            uploaded: None,
             fading: None,
             leaving: None,
             animated_layers,
@@ -7858,6 +7866,12 @@ impl Renderer {
                     self.light_revision += 1;
                 }
                 self.section_uploaded.remove(&key);
+                // A column retained over far terrain no longer fades in.
+                if (retiring || !self.lods.is_empty())
+                    && let Some(section) = self.sections.find_mut(key)
+                {
+                    section.uploaded = None;
+                }
                 if retiring {
                     // Distant tiles still leave its column out: drawn until they don't.
                     self.lod_retiring.insert(key);
@@ -10990,12 +11004,11 @@ impl Renderer {
                 0
             }
         };
-        let uploaded = &self.section_uploaded;
-        let visibility = move |key: SectionKey| {
+        let visibility = move |section: &SectionGpu| {
             if !fading_in {
                 return 1.0;
             }
-            section_visibility(uploaded.get(&key), fade_ms, now)
+            section_visibility(section.uploaded.as_ref(), fade_ms, now)
         };
         self.origins.reserve(
             visible.len()
@@ -11022,9 +11035,10 @@ impl Renderer {
             }
         } else {
             for v in &visible {
-                let code = fade_code(sections.get(v.slot), &v.key);
+                let section = sections.get(v.slot);
+                let code = fade_code(section, &v.key);
                 self.origins
-                    .push(section_instance(v.origin, code, visibility(v.key)));
+                    .push(section_instance(v.origin, code, visibility(section)));
             }
             for v in &visible_lods {
                 self.origins.push(lod::instance(v.origin, v.fade));
@@ -11033,13 +11047,17 @@ impl Renderer {
                 self.origins.push(lod::instance(v.origin, v.fade));
             }
             for v in &shadow_visible {
-                self.origins
-                    .push(section_instance(v.origin, 0, visibility(v.key)));
+                self.origins.push(section_instance(
+                    v.origin,
+                    0,
+                    visibility(sections.get(v.slot)),
+                ));
             }
             for v in self.world_views.sections.sections() {
-                let code = fade_code(sections.get(v.slot), &v.key);
+                let section = sections.get(v.slot);
+                let code = fade_code(section, &v.key);
                 self.origins
-                    .push(section_instance(v.origin, code, visibility(v.key)));
+                    .push(section_instance(v.origin, code, visibility(section)));
             }
         }
         if !self.origins.is_empty() {
@@ -12895,7 +12913,7 @@ impl Renderer {
                                 let code = fade_code(section, &v.key);
                                 Some((
                                     section.flat_id?,
-                                    section_instance(v.origin, code, visibility(v.key)),
+                                    section_instance(v.origin, code, visibility(section)),
                                 ))
                             })
                             .chain(visible_lods.iter().filter_map(|v| {
@@ -12927,7 +12945,7 @@ impl Renderer {
                     let code = fade_code(section, &v.key);
                     Some((
                         section.flat_id?,
-                        section_instance(v.origin, code, visibility(v.key)),
+                        section_instance(v.origin, code, visibility(section)),
                     ))
                 }),
             );
@@ -18127,6 +18145,7 @@ mod tests {
             flat_id: None,
             gpu_id: None,
             gpu_fading: false,
+            uploaded: None,
             fading,
             leaving: None,
             animated_layers: Box::new([]),

@@ -298,10 +298,19 @@ impl Game<'_> {
         skin: Option<HeldSkin<'_>>,
         out: &mut Vec<Vertex>,
     ) {
-        self.captain_banner_geometry(mob, camera, alpha, light, out);
-        self.held_item_geometry(mob, camera, alpha, light, true, skin, out);
+        // The local player wears the inventory's helmet. Other head items
+        // come from the head slot or a sulfur cube's swallowed skull.
+        let head = mob.extra.head_id().is_some();
+        if head {
+            self.captain_banner_geometry(mob, camera, alpha, light, out);
+        }
+        if mob.extra.main_hand_id().is_some() || mob.extra.off_hand_id().is_some() {
+            self.held_item_geometry(mob, camera, alpha, light, true, skin, out);
+        }
         self.worn_block_geometry(mob, camera, alpha, light, out);
-        self.head_item_geometry(mob, camera, alpha, light, true, out);
+        if head || mob.species() == Species::SulfurCube || &*mob.kind.id == "minecraft:player" {
+            self.head_item_geometry(mob, camera, alpha, light, true, out);
+        }
         self.golem_flower_geometry(mob, camera, alpha, light, out);
         self.antenna_block_geometry(mob, camera, alpha, light, out);
         if mob.species() == Species::Enderman

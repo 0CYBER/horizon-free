@@ -258,10 +258,18 @@ impl Game<'_> {
         // (`MinecraftServer.waitUntilNextTick`): once a tick, a few jobs per
         // worker (`schedule_generation`) capped joining a world at about 120
         // columns a second with two workers, the workers idle most of the
-        // time. Not while a respawn search waits for a chunk: its area is
-        // only asked for by the tick's own `update_world`.
-        // A viewed area's chunks (arismoko/horizon#3716) as the forced ones.
-        let players = !paused && self.spawn_wait.is_empty();
+        // time. Keep the spawn search's requests in every pass, including
+        // the next tick's update. Otherwise the first pass consumes them
+        // and the second can evict chunks a joining player still needs.
+        let areas = self.streaming.extra.len();
+        let mut waiting = std::mem::take(&mut self.spawn_wait);
+        self.streaming.extra.extend(
+            waiting
+                .iter()
+                .filter(|(dim, _)| *dim == self.dim)
+                .map(|(_, chunk)| (*chunk, 0)),
+        );
+        let players = !paused;
         let viewed = self.viewed_level(self.dim).is_some();
         while self.pregen_runs_here()
             || ((players || viewed || !self.streaming.forced.is_empty()) && self.streaming.busy())
@@ -274,6 +282,9 @@ impl Game<'_> {
                 .wait((until - now).min(Duration::from_millis(5)));
             self.update_world();
         }
+        self.streaming.extra.truncate(areas);
+        waiting.append(&mut self.spawn_wait);
+        self.spawn_wait = waiting;
     }
 
     /// The console and the player who started the task get the progress.
