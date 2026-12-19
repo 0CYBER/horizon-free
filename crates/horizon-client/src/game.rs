@@ -226,6 +226,29 @@ thread_local! {
     static BUILD_LEVEL_AT_ANY_BLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplacedScreen {
+    Stock(Screen),
+    /// A title mode (its screen id) covered by a mod screen.
+    Title(&'static str),
+}
+
+impl ReplacedScreen {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Stock(screen) => screen.id(),
+            Self::Title(id) => id,
+        }
+    }
+
+    fn is_pause_screen(self) -> bool {
+        match self {
+            Self::Stock(screen) => screen.is_pause_screen(),
+            Self::Title(_) => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
     Playing,
     GameModeSwitcher,
@@ -2108,7 +2131,7 @@ struct Game<'a> {
     /// Private custom-book connection and placement state.
     native_net: native_net::NativeNet,
     /// The stock screen a mod screen replaced or covers, or `None` over the world.
-    native_replaced_screen: Option<Screen>,
+    native_replaced_screen: Option<ReplacedScreen>,
     /// The mod whose own screen is open (`Screen::Mod`).
     native_mod_screen: Option<String>,
     /// The server menu `(window_id, generation)` a mod's sub-screen opened over

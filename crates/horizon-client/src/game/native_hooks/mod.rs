@@ -19,7 +19,7 @@ use mod_api::{
 
 use super::native_data_maps::DataMapType;
 use super::{
-    Game, GameLevel, LevelDimension, Screen,
+    Game, GameLevel, LevelDimension, ReplacedScreen, Screen,
     execution_role::{self, ExecutionRole},
     mod_api_host::{self, LevelView},
     native_block_entity_draw::BlockEntityDraw,

@@ -1,6 +1,10 @@
 # Built-in screen replacement contract: replaced identity, pause inheritance, opt-out.
 horizon-client game::native_hooks::base::screen_open_tests::replaced_screen_records_the_stock_screen_and_inherits_its_pause lib daily resources
 horizon-client game::native_hooks::base::screen_open_tests::disabling_mod_screen_replacement_falls_back_to_the_stock_screen lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::title_main_page_replacement_records_title_and_close_returns_to_stock lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::protected_title_modes_fall_back_and_preempt_the_replacement lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::disabling_replacement_also_governs_the_title_main_page lib daily resources
+horizon-client game::native_hooks::base::screen_open_tests::showing_the_title_can_open_the_replacement lib daily resources
 horizon-client game::native_menu_refs::tests::inventory_replacement_menu_reads_and_clicks_are_item_safe lib daily resources
 horizon-client game::native_menu_refs::tests::creative_replacement_catalog_reads_but_clicks_are_refused lib daily resources
 horizon-client game::native_hooks::base::screen_open_tests::closing_a_replacement_returns_or_clears_the_carried_stack_as_stock lib daily resources

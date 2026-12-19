@@ -557,6 +557,162 @@ fn disabling_mod_screen_replacement_falls_back_to_the_stock_screen() {
     });
 }
 
+/// A title mode is coverable: the mod screen records the covered mode's id,
+/// the title stays in that mode underneath, and closing returns to the stock
+/// mode even while the answer still says `ModScreen`.
+#[test]
+#[ignore = "daily"]
+fn title_main_page_replacement_records_title_and_close_returns_to_stock() {
+    use horizon_client::title::Mode;
+    run(|game, _log, answer| {
+        let saves = std::env::temp_dir().join("horizon-title-gate-test-no-saves");
+        game.title = Some(game.new_title(saves));
+        game.settle_title_mode();
+        *answer.lock().unwrap() = Some(ScreenOpening::ModScreen);
+        game.title.as_mut().unwrap().set_mode(Mode::Select {
+            worlds: Vec::new(),
+            selected: None,
+        });
+        game.settle_title_mode();
+        assert_eq!(game.screen, Screen::Mod);
+        assert_eq!(game.mod_screen(), Some("screens"));
+        assert_eq!(
+            game.replaced_screen(),
+            Some(mod_api::ScreenIdentity {
+                id: "title".into(),
+                menu: None,
+            })
+        );
+        assert!(matches!(game.title.as_ref().unwrap().mode, Mode::Main));
+        // The answer still says `ModScreen`: closing must not cover again.
+        game.close_mod_screen();
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.replaced_screen(), None);
+        assert!(matches!(game.title.as_ref().unwrap().mode, Mode::Main));
+    });
+}
+
+/// Protected title modes are never covered: onboarding falls back to the
+/// screen asked for and preempts an up replacement.
+#[test]
+#[ignore = "daily"]
+fn protected_title_modes_fall_back_and_preempt_the_replacement() {
+    use horizon_client::title::Mode;
+    run(|game, _log, answer| {
+        let saves = std::env::temp_dir().join("horizon-title-gate-test-no-saves");
+        game.title = Some(game.new_title(saves));
+        game.settle_title_mode();
+        *answer.lock().unwrap() = Some(ScreenOpening::ModScreen);
+        game.title.as_mut().unwrap().set_mode(Mode::Select {
+            worlds: Vec::new(),
+            selected: None,
+        });
+        game.settle_title_mode();
+        assert_eq!(game.screen, Screen::Mod);
+        game.title
+            .as_mut()
+            .unwrap()
+            .set_mode(Mode::Onboarding(horizon_client::title::Onboarding::new()));
+        game.settle_title_mode();
+        assert!(matches!(
+            game.title.as_ref().unwrap().mode,
+            Mode::Onboarding(_)
+        ));
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.replaced_screen(), None);
+    });
+}
+
+/// The replacement option also governs covering a title mode.
+#[test]
+#[ignore = "daily"]
+fn disabling_replacement_also_governs_the_title_main_page() {
+    use horizon_client::title::Mode;
+    run(|game, _log, answer| {
+        let saves = std::env::temp_dir().join("horizon-title-gate-test-no-saves");
+        game.title = Some(game.new_title(saves));
+        game.settle_title_mode();
+        game.settings.file.set(
+            "horizonAllowModScreenReplacement",
+            horizon_client::options_file::V::Bool(false),
+        );
+        *answer.lock().unwrap() = Some(ScreenOpening::ModScreen);
+        game.title.as_mut().unwrap().set_mode(Mode::Select {
+            worlds: Vec::new(),
+            selected: None,
+        });
+        game.settle_title_mode();
+        assert_eq!(game.screen, Screen::Playing);
+        assert!(matches!(
+            game.title.as_ref().unwrap().mode,
+            Mode::Select { .. }
+        ));
+        game.title.as_mut().unwrap().set_mode(Mode::Main);
+        game.settle_title_mode();
+        assert_eq!(game.screen, Screen::Playing);
+        assert!(matches!(game.title.as_ref().unwrap().mode, Mode::Main));
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.replaced_screen(), None);
+    });
+}
+
+/// Showing the title with a `ModScreen` answer opens the replacement, and
+/// hiding it takes the replacement down with the title.
+#[test]
+#[ignore = "daily"]
+fn showing_the_title_can_open_the_replacement() {
+    run(|game, log, answer| {
+        let saves = std::env::temp_dir().join("horizon-title-gate-test-no-saves");
+        game.title = None;
+        *answer.lock().unwrap() = Some(ScreenOpening::ModScreen);
+        game.show_title(game.new_title(saves));
+        assert_eq!(game.screen, Screen::Mod);
+        assert_eq!(
+            game.replaced_screen(),
+            Some(mod_api::ScreenIdentity {
+                id: "title".into(),
+                menu: None,
+            })
+        );
+        *answer.lock().unwrap() = None;
+        take(log);
+        game.hide_title();
+        // The replacement is the screen closing, so it reports as `mod`,
+        // not as the stock `title` underneath it.
+        assert_eq!(take(log), ["opening mod->playing", "closing mod"]);
+        assert!(game.title.is_none());
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.replaced_screen(), None);
+
+        // The option governs showing too, and a protected mode shows stock.
+        let saves = std::env::temp_dir().join("horizon-title-gate-test-no-saves");
+        game.settings.file.set(
+            "horizonAllowModScreenReplacement",
+            horizon_client::options_file::V::Bool(false),
+        );
+        *answer.lock().unwrap() = Some(ScreenOpening::ModScreen);
+        game.show_title(game.new_title(saves.clone()));
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.mod_screen(), None);
+        game.settings.file.set(
+            "horizonAllowModScreenReplacement",
+            horizon_client::options_file::V::Bool(true),
+        );
+        game.title = None;
+        let mut title = game.new_title(saves);
+        title.mode = horizon_client::title::Mode::Onboarding(
+            horizon_client::title::Onboarding::new(),
+        );
+        game.show_title(title);
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.replaced_screen(), None);
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn the_same_screen_again_fires_nothing() {

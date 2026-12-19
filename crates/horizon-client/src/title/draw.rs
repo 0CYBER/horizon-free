@@ -271,6 +271,58 @@ impl Title {
         );
     }
 
+    pub fn draw_notice(&self, atlas: &HudAtlas, batch: &mut HudBatch, cursor: (f32, f32)) {
+        let (w, h) = (batch.width.ceil(), batch.height.ceil());
+        let notice = &lang::get_or(
+            "horizon.title.not_affiliated",
+            "Not affiliated with Mojang or Microsoft",
+        );
+        // TitleScreen.init's `PlainTextButton`: the text's width wide, 10
+        // high at `height - 10`; `extractContents` underlines it while
+        // hovered or focused, and its press opens the credits.
+        let tw = HudBatch::text_width(atlas, notice).ceil();
+        let rect = [w - tw - 2.0, h - 10.0, tw, 10.0];
+        self.credits_button.set(rect);
+        crate::widgets::record_with_id(
+            Some(Self::NOTICE_CHILD_ID),
+            notice,
+            rect,
+            true,
+            crate::widgets::Kind::Button,
+        );
+        let inside = cursor.0 >= rect[0]
+            && cursor.0 < rect[0] + rect[2]
+            && cursor.1 >= rect[1]
+            && cursor.1 < rect[1] + rect[3];
+        crate::widgets::widget_cursor(inside, true);
+        let mut text = Text::literal(notice);
+        if inside {
+            text = text.underlined();
+        }
+        batch.text_styled(atlas, &text, rect[0], rect[1], u32::MAX, true);
+    }
+
+    /// The notice as plain text over a mod screen replacing the title main
+    /// page: same words, same spot, but no button, hover or focus target,
+    /// since the credits press is unreachable from the replacement.
+    pub fn draw_notice_text(&self, atlas: &HudAtlas, batch: &mut HudBatch) {
+        let (w, h) = (batch.width.ceil(), batch.height.ceil());
+        let notice = &lang::get_or(
+            "horizon.title.not_affiliated",
+            "Not affiliated with Mojang or Microsoft",
+        );
+        let tw = HudBatch::text_width(atlas, notice).ceil();
+        let rect = [w - tw - 2.0, h - 10.0, tw, 10.0];
+        batch.text_styled(
+            atlas,
+            &Text::literal(notice),
+            rect[0],
+            rect[1],
+            u32::MAX,
+            true,
+        );
+    }
+
     pub fn draw(
         &self,
         atlas: &HudAtlas,
@@ -402,33 +454,7 @@ impl Title {
                     batch.text(atlas, &nightly, 2.0, 2.0, u32::MAX, true);
                 }
                 if !self.is_child_removed(Self::NOTICE_CHILD_ID) {
-                    let notice = &lang::get_or(
-                        "horizon.title.not_affiliated",
-                        "Not affiliated with Mojang or Microsoft",
-                    );
-                    // TitleScreen.init's `PlainTextButton`: the text's width wide, 10
-                    // high at `height - 10`; `extractContents` underlines it while
-                    // hovered or focused, and its press opens the credits.
-                    let tw = HudBatch::text_width(atlas, notice).ceil();
-                    let rect = [w - tw - 2.0, h - 10.0, tw, 10.0];
-                    self.credits_button.set(rect);
-                    crate::widgets::record_with_id(
-                        Some(Self::NOTICE_CHILD_ID),
-                        notice,
-                        rect,
-                        true,
-                        crate::widgets::Kind::Button,
-                    );
-                    let inside = cursor.0 >= rect[0]
-                        && cursor.0 < rect[0] + rect[2]
-                        && cursor.1 >= rect[1]
-                        && cursor.1 < rect[1] + rect[3];
-                    crate::widgets::widget_cursor(inside, true);
-                    let mut text = Text::literal(notice);
-                    if inside {
-                        text = text.underlined();
-                    }
-                    batch.text_styled(atlas, &text, rect[0], rect[1], u32::MAX, true);
+                    self.draw_notice(atlas, batch, cursor);
                 } else {
                     self.credits_button.set([0.0; 4]);
                 }

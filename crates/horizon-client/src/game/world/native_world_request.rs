@@ -107,7 +107,7 @@ pub(in crate::game) fn grant_from<'a>(
 
 impl Game<'_> {
     pub(in crate::game) fn title_state(&self) -> TitleState {
-        if self.screen != Screen::Playing {
+        if self.screen != Screen::Playing && !self.title_replacement_up() {
             return TitleState::Elsewhere;
         }
         match self.title.as_ref().map(|title| &title.mode) {

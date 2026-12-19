@@ -1,5 +1,5 @@
 //! Client layout roles; never inspect stacks or server container identities.
-use super::{Game, Screen};
+use super::{Game, ReplacedScreen, Screen};
 use horizon_client::containers::{ModMenuType, mod_menu_type};
 use mod_api::{MenuRef, MenuSlotKind};
 
@@ -9,7 +9,7 @@ impl Game<'_> {
             || (self.screen == Screen::Mod
                 && matches!(
                     self.native_replaced_screen,
-                    Some(Screen::Inventory | Screen::Creative)
+                    Some(ReplacedScreen::Stock(Screen::Inventory | Screen::Creative))
                 ));
         if !layout_screen {
             return None;

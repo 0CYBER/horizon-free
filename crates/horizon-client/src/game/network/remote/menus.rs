@@ -1,6 +1,7 @@
 //! Container menus on a server: clicks, quick moves, opening and closing screens.
 
 use super::*;
+use crate::game::ReplacedScreen;
 
 const DROP_COST: u32 = 20;
 const LOCAL_DROP_THRESHOLD: u32 = 1280;
@@ -475,7 +476,7 @@ impl Game<'_> {
         // server-close path stores its fresh capture after this, every
         // other close or replacement leaves it dropped.
         self.native_mod_screen_menu = None;
-        if self.native_replaced_screen == Some(Screen::Inventory) {
+        if self.native_replaced_screen == Some(ReplacedScreen::Stock(Screen::Inventory)) {
             self.native_replaced_screen = None;
         }
         self.mod_screen_detached_menu = None;

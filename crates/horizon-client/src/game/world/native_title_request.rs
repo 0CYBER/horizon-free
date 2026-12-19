@@ -87,7 +87,8 @@ impl Game<'_> {
 
     /// A title screen is up (the main page or any other) with no world and no in-game screen over it.
     fn on_title_screen(&self) -> bool {
-        self.title.is_some() && self.screen == Screen::Playing
+        self.title.is_some()
+            && (self.screen == Screen::Playing || self.title_replacement_up())
     }
 
     /// Whether `request` may still run where the title is: `MainPage` from any title screen, the rest on the main page.

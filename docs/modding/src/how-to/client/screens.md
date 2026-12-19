@@ -99,6 +99,12 @@ slots. Pause follows the replaced screen: replacing the pause menu, options, or 
 single-player game, replacing the inventory, chat, or creative screen does not, and a mod screen over
 the world does not pause.
 
+A mod screen may cover a title mode, under the same option. The replacement draws as a mod screen,
+the not-affiliated notice is drawn over it after its own drawing, `replaced_screen()` reports the
+covered mode's id, and Escape returns to the stock title mode, unless a `screen_opening` listener
+returns `Cancel`, which keeps the replacement open; the close answer cannot cover it again.
+`request_title` navigation works from the replacement. Protected title modes, onboarding and the
+account ban notice, are never covered and preempt a replacement when they open.
 Under a mod screen replacing the inventory, slot kinds, slot backing, slot holds and gives, the
 carried stack and clicks work through the normal prediction and `ContainerClick` path; server
 corrections win, and closing returns the carried stack exactly as stock. Under a mod screen replacing
@@ -108,7 +114,6 @@ The recipe book panel and recipe placement and the stock exclusion areas do not 
 `screen_exclusion()` answers only the `screen_exclusion_areas` hook areas, and the replacement
 declares its own panels through that hook. A replacing mod that wants recipe placement must offer
 its own handling, because recipe book placement still requires the stock inventory screen.
-
 ## Controller and keyboard navigation
 
 Use `Hooks::screen_action_pre` on a mod-owned screen or a replaced game screen. `event.screen`
