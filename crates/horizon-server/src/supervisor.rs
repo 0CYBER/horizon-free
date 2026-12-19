@@ -243,6 +243,17 @@ pub fn run(dir: &Path) -> Result<(), String> {
     engine::check_starts(&program)?;
     let _lock = lock(dir)?;
     let shared = Shared::new(dir);
+    if config
+        .properties
+        .contains_key("disable_vanilla_chunk_loaders")
+        && let Err(error) = config::promote_loader_toggle(dir)
+    {
+        note(
+            &shared,
+            "WARN",
+            &format!("Keeping the loader property: {error}"),
+        );
+    }
     let _endpoint = api::start(shared.clone())?;
     if let Some(address) = crate::management::start(shared.clone())? {
         note(

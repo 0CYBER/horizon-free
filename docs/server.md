@@ -703,9 +703,14 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
   despawn_range_hard = 80
   despawn_range_soft = 28
   ```
-- **Duplication exploit toggles (`[exploits]`).** Opt-in, vanilla when omitted: every key defaults to `false` for 1:1
-  vanilla 26.3 parity, and `init` leaves the section out until you set one. Setting a key to `true` disables only
-  that duplication path:
+- **Chunk loading and duplication toggles (`[exploits]`).** Every key defaults to `false`. Restart the
+  server to apply changes.
+  - `disable_vanilla_chunk_loaders` keeps portal, End gateway and ender pearl destinations loaded for
+    travel without granting block or entity ticks. This applies to saved portal tickets too. Snowballs
+    expire at an inactive exit to prevent a backlog of golem shots. Players, forced chunks, mod tickets
+    and the dragon fight can still simulate the area.
+    During a rolling upgrade with an older supervisor, set the boolean in `[properties]` until the
+    upgraded supervisor starts. It moves the setting to `[exploits]`, where an explicit value takes precedence.
   - `disable_rail_duplication = false` — when `true`, if a piston move breaks and drops a rail (`rail`,
     `powered_rail`, `detector_rail`, `activator_rail`) mid-push, Horizon cancels the duplicate moving-piston copy so
     total rail count stays conserved.
@@ -732,6 +737,7 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
   disable_carpet_duplication = true
   disable_gravity_block_duplication = true
   # disable_tnt_duplication = true
+  # disable_vanilla_chunk_loaders = true
   ```
 - **Import.** `horizon-server init` in a folder with a `server.properties`, or `horizon-server import
   server.properties`, reads it with vanilla's own parser (`ServerProperties`). Keys with typed fields go into

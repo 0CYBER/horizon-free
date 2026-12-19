@@ -979,16 +979,26 @@ fn parse_exploits(
 ) -> std::result::Result<horizon_server_files::exploits::Exploits, String> {
     use horizon_server_files::exploits::Exploits;
     let mut table = toml::from_str::<toml::Table>(text).map_err(|e| e.to_string())?;
-    match table.remove("exploits") {
-        Some(section) => section
-            .try_into::<Exploits>()
-            .map_err(|e| format!("[exploits]: {e}")),
-        None => Ok(Exploits::default()),
+    // A rolling /restart keeps the old supervisor alive. It rejects newer
+    // [exploits] keys, but forwards scalar [properties] settings.
+    let key = "disable_vanilla_chunk_loaders";
+    let mut section = table
+        .remove("exploits")
+        .unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
+    if let Some(exploits) = section.as_table_mut()
+        && !exploits.contains_key(key)
+        && let Some(value @ toml::Value::Boolean(_)) =
+            table.get("properties").and_then(|props| props.get(key))
+    {
+        exploits.insert(key.into(), value.clone());
     }
+    section
+        .try_into::<Exploits>()
+        .map_err(|e| format!("[exploits]: {e}"))
 }
 
-/// `server.toml`'s `[exploits]` (docs/server.md): opt-in toggles to patch vanilla duplication
-/// exploits. All default to `false` (1:1 vanilla 26.3 parity) without the file or section, and
+/// `server.toml`'s `[exploits]` (docs/server.md): opt-in controls for chunk loading and item
+/// duplication. All default to `false` (1:1 vanilla 26.3 parity) without the file or section, and
 /// (with an error logged) when the section is invalid.
 fn load_exploits() -> horizon_server_files::exploits::Exploits {
     use horizon_server_files::exploits::Exploits;
@@ -1001,11 +1011,12 @@ fn load_exploits() -> horizon_server_files::exploits::Exploits {
                 log(
                     "INFO",
                     &format!(
-                        "Exploit toggles active (server.toml [exploits]): disable_rail_duplication={}, disable_carpet_duplication={}, disable_gravity_block_duplication={}, disable_tnt_duplication={}",
+                        "Exploit toggles active (server.toml [exploits]): disable_rail_duplication={}, disable_carpet_duplication={}, disable_gravity_block_duplication={}, disable_tnt_duplication={}, disable_vanilla_chunk_loaders={}",
                         exploits.disable_rail_duplication,
                         exploits.disable_carpet_duplication,
                         exploits.disable_gravity_block_duplication,
                         exploits.disable_tnt_duplication,
+                        exploits.disable_vanilla_chunk_loaders,
                     ),
                 );
             }
@@ -2650,6 +2661,8 @@ impl Game<'_> {
         // Load `[entities]` before mod startup hooks and level opens so mods reading or
         // partially overriding spawn limits see `server.toml`'s configured defaults.
         load_entities();
+        // Apply the ticket policy before the first level restores saved portal tickets.
+        self.exploits = load_exploits();
         log("INFO", &format!("Preparing level \"{level_name}\""));
         let folder = world_dir.to_string_lossy().into_owned();
         // The mods' common and server configs, read before the server starts.
@@ -2944,7 +2957,6 @@ impl Game<'_> {
         // The server's rule, kept on the server side: the window's own PvP option stays the
         // player's and is never overwritten by server.toml.
         self.set_pvp_legacy_rules(load_combat());
-        self.exploits = load_exploits();
         self.read_runtime_level_cap(|key| props.raw.get(key));
         self.set_mod_http(load_mod_http());
         // Horizon's far ring (docs/hosting.md): server.toml's `max_view_distance`.
@@ -5153,6 +5165,19 @@ mod tests {
     }
 
     #[test]
+    fn rolling_restart_accepts_the_loader_property_until_the_supervisor_upgrades() {
+        let compatibility = "[properties]\ndisable_vanilla_chunk_loaders = true\n[exploits]\ndisable_rail_duplication = true\n";
+        let settings = super::parse_exploits(compatibility).unwrap();
+        assert!(settings.disable_vanilla_chunk_loaders && settings.disable_rail_duplication);
+        let explicit = format!("{compatibility}disable_vanilla_chunk_loaders = false\n");
+        assert!(
+            !super::parse_exploits(&explicit)
+                .unwrap()
+                .disable_vanilla_chunk_loaders
+        );
+    }
+
+    #[test]
     fn exploits_section_defaults_to_vanilla_and_refuses_unknown_keys() {
         use super::parse_exploits;
         use horizon_server_files::exploits::Exploits;
@@ -5164,17 +5189,19 @@ mod tests {
                 disable_carpet_duplication: false,
                 disable_gravity_block_duplication: false,
                 disable_tnt_duplication: false,
+                disable_vanilla_chunk_loaders: false,
             })
         );
         assert_eq!(
             parse_exploits(
-                "[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\ndisable_tnt_duplication = true\n"
+                "[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\ndisable_tnt_duplication = true\ndisable_vanilla_chunk_loaders = true\n"
             ),
             Ok(Exploits {
                 disable_rail_duplication: true,
                 disable_carpet_duplication: true,
                 disable_gravity_block_duplication: true,
                 disable_tnt_duplication: true,
+                disable_vanilla_chunk_loaders: true,
             })
         );
         for bad in [

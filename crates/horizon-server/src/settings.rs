@@ -184,7 +184,8 @@ fn optional_setting_type(section: &str, field: &str) -> Option<toml::Value> {
             "disable_rail_duplication"
             | "disable_carpet_duplication"
             | "disable_gravity_block_duplication"
-            | "disable_tnt_duplication",
+            | "disable_tnt_duplication"
+            | "disable_vanilla_chunk_loaders",
         ) => Some(toml::Value::Boolean(false)),
         ("virtual_operator", "enabled") => Some(toml::Value::Boolean(false)),
         ("virtual_operator", "name" | "uuid") => Some(toml::Value::String(String::new())),
@@ -837,6 +838,7 @@ mod tests {
                 "exploits.disable_carpet_duplication=true",
                 "exploits.disable_gravity_block_duplication=true",
                 "exploits.disable_tnt_duplication=true",
+                "exploits.disable_vanilla_chunk_loaders=true",
             ],
             None,
         )
@@ -848,6 +850,7 @@ mod tests {
                 "exploits.disable_carpet_duplication",
                 "exploits.disable_gravity_block_duplication",
                 "exploits.disable_tnt_duplication",
+                "exploits.disable_vanilla_chunk_loaders",
             ]
         );
         let cfg = config::Config::load(&dir).unwrap();
@@ -855,6 +858,7 @@ mod tests {
         assert!(cfg.exploits.disable_carpet_duplication);
         assert!(cfg.exploits.disable_gravity_block_duplication);
         assert!(cfg.exploits.disable_tnt_duplication);
+        assert!(cfg.exploits.disable_vanilla_chunk_loaders);
         assert!(apply(&dir, &["exploits.disable_rail_duplication=maybe"], None).is_err());
         assert!(apply(&dir, &["exploits.unknown_toggle=true"], None).is_err());
         assert_eq!(config::Config::load(&dir).unwrap(), cfg);

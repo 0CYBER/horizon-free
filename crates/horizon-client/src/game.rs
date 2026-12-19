@@ -6491,6 +6491,7 @@ impl Game<'_> {
             horizon_client::ticket_levels::ChunkTickets::with_saved_portal(
                 self.save.load_portal_tickets(),
             )
+            .with_travel_only_tickets(self.exploits.disable_vanilla_chunk_loaders)
         };
         // The ride the player's file names, once the vehicle is in the world.
         self.pending_vehicle = level.root_vehicle;
