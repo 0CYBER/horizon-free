@@ -100,6 +100,12 @@ impl ModBlockEntity {
         self.revision.changes += 1;
         true
     }
+    /// Takes over what `old`, this block entity before its data was written, had published. The
+    /// shapes are not part of the data, and a clear may still have to be sent.
+    pub fn keep_shapes_of(&mut self, old: &Self) {
+        self.shapes.clone_from(&old.shapes);
+        self.shapes_sent = old.shapes_sent;
+    }
     /// What goes to clients under [`super::SHAPES_KEY`]: the shapes, an empty compound once
     /// they are cleared, None while none were ever published.
     pub fn shapes_tag(&self) -> Option<Compound> {
