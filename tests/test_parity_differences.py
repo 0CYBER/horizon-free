@@ -17,6 +17,7 @@ KNOWN_FAILING = {
     "datafix": "#18133: runner's .local resolves into shared-local, so every shard refuses its default root",
     "dragon_render": "#18133: dragon tests exit 101; Rust log not in the artifact",
     "portal_cooldown": "#18133: cooldown test fails; Rust log not in the artifact",
+    "run_coordinate_feedback": "#25417: after the nether scene, Horizon answers 'That position is not loaded' for the forceloaded overworld chunk 0 0 where vanilla finds the test instance block",
     "save_roundtrip": "#18133: level.dat gains fml and horizon keys",
     "seed_sync": "#18133: summoned armor stand gets a different UUID",
 }
@@ -41,7 +42,7 @@ def entry(**overrides):
 class RegistryTests(unittest.TestCase):
     def test_the_registry_holds_one_entry_per_migrated_case_with_verbatim_reasons(self):
         entries = differences.load()
-        self.assertEqual(len(entries), 14)
+        self.assertEqual(len(entries), 15)
         self.assertEqual({e["kind"] for e in entries}, {"deliberate", "quarantine", "known-failing", "known-flaky"})
         self.assertEqual(differences.harness_reasons("known-failing", entries=entries), KNOWN_FAILING)
         self.assertEqual(differences.harness_reasons("known-flaky", entries=entries), KNOWN_FLAKY)
@@ -235,7 +236,7 @@ class CliTests(unittest.TestCase):
                 code = differences.main(["--results", str(results)])
         text = out.getvalue()
         self.assertEqual(code, 0)
-        self.assertEqual(sum(line.startswith("ENTRY ") for line in text.splitlines()), 14)
+        self.assertEqual(sum(line.startswith("ENTRY ") for line in text.splitlines()), 15)
         self.assertIn("STALE known-failing-crafter:", text)
         self.assertNotIn("STALE known-failing-datafix:", text)
 
