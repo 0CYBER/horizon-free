@@ -218,7 +218,8 @@ def cluster(signature, where):
         elif (isinstance(vanilla, str) and isinstance(horizon, str) and number.fullmatch(vanilla)
               and number.fullmatch(horizon) and number.fullmatch(vanilla)[1] == number.fullmatch(horizon)[1]):
             kind = 'tag type'
-    return f'{family}|{subject}|{re.sub(r"[\[(]\d+[\])]", "[]", str(field))}|{kind}'
+    field = re.sub(r'[\[(]\d+[\])]', '[]', str(field))
+    return f'{family}|{subject}|{field}|{kind}'
 
 
 def smoke_passed(text):
