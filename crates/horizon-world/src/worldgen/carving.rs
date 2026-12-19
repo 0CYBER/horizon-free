@@ -148,27 +148,15 @@ where
     };
     let cx = chunk.position().x.wrapping_shl(4);
     let cz = chunk.position().z.wrapping_shl(4);
-    // Dirt repairs in interior columns are deferred to the end of their
-    // column. A repair whose cell a later iteration of the same column
-    // carves would be overwritten unseen, so only survivors are evaluated,
-    // in the original descending order. Rule randomness is positional and
-    // density/biome queries are pure functions of position, so skipping an
-    // overwritten evaluation cannot change a surviving one; an interior
-    // column's `top_material_cell` heightmap gradients read only the
-    // neighbouring columns, which are in the same state at column end as
-    // mid-loop. At chunk edges the clamped gradients include this column
-    // itself, whose heightmaps change as it is carved, so edge columns
-    // evaluate repairs immediately, exactly as before. Remaining
-    // divergences are confined to error paths (a skipped evaluation cannot
-    // fail; a surviving evaluation's error surfaces after its column is
-    // carved) and to a replacement that is itself uncarvable or fluid,
-    // whose intermediate write the carve-then-repair order could expose.
+    // Each dirt repair is evaluated right after the carve that exposed it,
+    // as vanilla does: its biome lookups interleave with the aquifer's, and a
+    // repair whose cell a later iteration carves still leaves its fluid
+    // postprocessing mark behind.
     let mut repairs: Vec<(i32, bool)> = Vec::new();
     for column in mask.columns() {
         let mut found_surface = false;
         let x = cx.wrapping_add(column.x);
         let z = cz.wrapping_add(column.z);
-        let edge_column = column.x == 0 || column.x == 15 || column.z == 0 || column.z == 15;
         for y in (column.min_y..=column.max_y).rev() {
             if !filter([column.x, y, column.z]) {
                 continue;
@@ -185,50 +173,31 @@ where
                 continue;
             };
             chunk.set_block_worldgen(x, y, z, state)?;
-            // Repairs are recorded in descending-y order, so only the most
-            // recent can name this cell; carving it cancels that repair.
-            if repairs.last().is_some_and(|&(repair_y, _)| repair_y == y) {
-                repairs.pop();
-            }
             if aquifer.should_schedule_fluid_update() && chunk.block_properties(state).has_fluid() {
                 chunk.mark_postprocessing(x, y, z);
             }
             let below = y.wrapping_sub(1);
             if found_surface && blocks.flags(chunk.block(x, below, z))? & 4 != 0 {
                 repairs.push((below, chunk.block_properties(state).has_fluid()));
-                if edge_column {
-                    evaluate_repairs(
-                        chunk,
-                        blocks,
-                        x,
-                        z,
-                        &mut repairs,
-                        &mut top_worker,
-                        &mut top_inputs,
-                        rule,
-                        shared,
-                    )?;
-                }
+                evaluate_repairs(
+                    chunk,
+                    blocks,
+                    x,
+                    z,
+                    &mut repairs,
+                    &mut top_worker,
+                    &mut top_inputs,
+                    rule,
+                    shared,
+                )?;
             }
         }
-        evaluate_repairs(
-            chunk,
-            blocks,
-            x,
-            z,
-            &mut repairs,
-            &mut top_worker,
-            &mut top_inputs,
-            rule,
-            shared,
-        )?;
     }
     Ok(())
 }
 
-/// Evaluate deferred dirt repairs for one column in descending-y order,
-/// creating the top-material worker on first use. A repair whose cell is no
-/// longer dirt (carved after it was recorded) is skipped.
+/// Evaluate the pending dirt repair, creating the top-material worker on
+/// first use.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_repairs<R, S, B>(
     chunk: &mut TerrainChunk<'_, B>,
