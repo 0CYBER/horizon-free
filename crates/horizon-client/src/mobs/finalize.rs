@@ -3058,6 +3058,39 @@ pub fn variant_sound(m: &Mob, kind: &str) -> Option<&'static str> {
 /// registry names for it, None before a server sent the registry or for a
 /// species without one.
 pub fn variant_look(m: &Mob) -> Option<super::pack_variants::VariantLook> {
+    use super::pack_variants::VariantLook;
+    type Cache = (u64, Vec<(Species, u8, Option<VariantLook>)>);
+    // Drawing asks for every visible mob each frame, and the registries
+    // change only when a server sends them: the answers per species and
+    // index, kept until `pack_variants::generation` moves.
+    thread_local! {
+        static CACHE: std::cell::RefCell<Cache> = const { std::cell::RefCell::new((u64::MAX, Vec::new())) };
+    }
+    const KEPT: usize = 64;
+    let species = m.species();
+    variant_registry(species)?;
+    let generation = super::pack_variants::generation();
+    let key = (species, m.extra.variant);
+    if let Some(found) = CACHE.with_borrow(|(at, kept)| {
+        (*at == generation)
+            .then(|| kept.iter().find(|e| (e.0, e.1) == key).map(|e| e.2))
+            .flatten()
+    }) {
+        return found;
+    }
+    let look = uncached_variant_look(m);
+    CACHE.with_borrow_mut(|(at, kept)| {
+        if *at != generation {
+            *at = generation;
+            kept.clear();
+        }
+        if kept.len() < KEPT {
+            kept.push((key.0, key.1, look));
+        }
+    });
+    look
+}
+fn uncached_variant_look(m: &Mob) -> Option<super::pack_variants::VariantLook> {
     let (registry, builtin) = variant_registry(m.species())?;
     let i = m.extra.variant as usize;
     // Only an index the registry actually has (a builtin or an added entry)

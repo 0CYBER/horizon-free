@@ -6522,6 +6522,9 @@ mod texture_table_tests {
         crate::mobs::pack_variants::install_synced_looks(
             &horizon_protocol::registry::Dynamic::default(),
         );
+        // A new configuration's looks replace the drawn ones at once: the pale
+        // wolf is vanilla's own again (`wolf_variant/pale`'s wild asset).
+        assert_eq!(body(&pale).1, "entity/wolf/wolf");
     }
 
     #[test]

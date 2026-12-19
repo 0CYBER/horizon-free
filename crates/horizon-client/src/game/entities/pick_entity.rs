@@ -27,8 +27,12 @@ pub(super) fn mob_can_be_picked_from_inside(m: &Mob) -> bool {
 /// vanilla recursion would not survive) resolves to the smallest id in the
 /// cycle, so every chain entering it shares one representative.
 pub(super) fn root_with_parents(id: u32, parent_of: &dyn Fn(u32) -> Option<u32>) -> u32 {
-    let mut path: Vec<u32> = Vec::new();
-    let mut current = id;
+    // Most entities ride nothing: their own root, without the cycle path's allocation.
+    let mut current = match parent_of(id) {
+        Some(parent) if parent != id => parent,
+        _ => return id,
+    };
+    let mut path: Vec<u32> = vec![id];
     loop {
         if let Some(at) = path.iter().position(|&seen| seen == current) {
             return *path[at..].iter().min().unwrap();
@@ -59,11 +63,7 @@ pub(super) fn pick_mob_within(
         // the root vehicle) and the camera entity the pick starts from. CAN_BE_PICKED
         // is isPickable, `!isRemoved` rather than alive (a health-0 fake player still
         // answers a click), and NO_SPECTATORS skips a player in spectator mode.
-        if m.removed
-            || m.extra.spectator
-            || skipped.contains(&Some(m.id))
-            || camera_root.is_some_and(|root| root_with_parents(m.id, parent_of) == root)
-        {
+        if m.removed || m.extra.spectator || skipped.contains(&Some(m.id)) {
             continue;
         }
         if m.extra.model_scale <= 1.0
@@ -73,6 +73,10 @@ pub(super) fn pick_mob_within(
                 || (m.position.z - eye[2]).abs() > cheap_limit
                 || (m.position.y - eye[1]).abs() > cheap_limit)
         {
+            continue;
+        }
+        // After the distance test: a skipped mob is skipped whichever test drops it.
+        if camera_root.is_some_and(|root| root_with_parents(m.id, parent_of) == root) {
             continue;
         }
         if let Some(t) = ray_box(eye, dir, reach, m.bounds())

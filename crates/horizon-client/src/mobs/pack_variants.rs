@@ -12,7 +12,10 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
-    sync::{PoisonError, RwLock},
+    sync::{
+        PoisonError, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// The variant registries `finalizeSpawn` picks from, by folder.
@@ -85,6 +88,20 @@ pub fn entries(root: &Path, dir: &str, overlay: &PackOverlay) -> Vec<(String, Va
 /// first seen: an added entry's index is the game's count plus its place here.
 static ADDED: RwLock<BTreeMap<&'static str, Vec<&'static str>>> = RwLock::new(BTreeMap::new());
 
+/// Bumped after every change to [`ADDED`] or [`LOOKS`], so a reader may keep
+/// what it resolved until the number moves.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The current [`GENERATION`]: a look resolved after reading it stays right
+/// while it is unchanged.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+fn changed() {
+    GENERATION.fetch_add(1, Ordering::Release);
+}
+
 /// The place of `name` among the entries `registry` gained after the game's own.
 pub fn added_index(registry: &str, name: &str) -> Option<usize> {
     let name = short(name);
@@ -125,6 +142,7 @@ pub fn add(
         return None;
     }
     names.push(Box::leak(name.to_owned().into_boxed_str()));
+    changed();
     Some(names.len() - 1)
 }
 
@@ -425,6 +443,7 @@ fn interned_names(value: &Value) -> Vec<&str> {
 pub fn install_looks(registry: &'static str, looks: HashMap<String, VariantLook>) {
     let mut all = LOOKS.write().unwrap_or_else(PoisonError::into_inner);
     all.insert(registry, looks);
+    changed();
 }
 
 /// The looks of the variant registries a server synchronized
@@ -437,6 +456,7 @@ pub fn install_synced_looks(registries: &horizon_protocol::registry::Dynamic) {
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
+    changed();
     // The entries this session brings, and every name they would intern,
     // counted before anything is interned.
     let mut session: Vec<(&'static str, Vec<(String, Value)>)> = Vec::new();
