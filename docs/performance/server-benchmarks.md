@@ -218,3 +218,57 @@ Pass A takes about 3 hours and pass B about 40 minutes. `tools/server_bench.py` 
 26.3 build and the Fabric loader and Lithium pinned in `tools/benchmark-deps/`, checking their hashes. The
 vanilla server jar is your own copy from `lab.py prepare`. The benchmark plan is in
 [server.md](../server.md#9-benchmark-plan-bots-against-vanilla-and-paper).
+
+## Profiling region ticks
+
+Start with the existing bot benchmark and a fixed seed. This example runs the same player counts with regions
+off and on, reversing the order in the second round. Use the same release binaries, machine, view distance,
+simulation distance and world for both sides. A fresh copy of a prepared world (`--world DIR`) helps separate
+steady tick cost from terrain generation.
+
+```sh
+python3 tools/server_bench.py --servers horizon --regions alternate --repeat 2 \
+    --bots 10,50,100 --behaviour stand --grid 1024 --wait-ready --seed 42 \
+    --warmup 30 --seconds 120 --region-profile --out separated.json
+```
+
+Change one condition at a time.
+
+- Omit `--grid` for players together at spawn. One group may never form resident regions.
+- Add `--grid-group 5` to put five players at each location. The grid uses the original 13 columns at Y 169,
+  with 45 seconds to settle after teleporting. `HORIZON_BENCH_GRID` still supplies the default spacing.
+  The readiness gate runs **before** teleportation. Inspect `ready_min` and chunk throughput afterwards.
+  A location is not guaranteed to become a separate region.
+- Use `--behaviour walk` for movement or `explore` for terrain generation. Check new and total chunks per
+  second, waits and pullbacks. Use `--churn` or `--hop` separately to exercise joins or dimension transfers.
+- Repeat without `--region-profile` to check measurement overhead. Use the existing `--profile` capture for
+  function-level attribution. Do not mix instrumented and uninstrumented runs in a speedup claim.
+
+### Reading the report
+
+`region_pairs` compares each alternate round against regions off. Positive percentages mean higher cost.
+Pairs with errors, incomplete populations, missing CPU or chunk samples, no measured region ticks, or
+unequal work under the benchmark's chunk rule carry an exclusion reason. Equal chunk rates alone do not
+guarantee equal simulation work. Check tick counts, deadlines and world load before interpreting CPU savings.
+
+- `cpu_ms_per_player_second` covers the whole server process tree per connected player per real second.
+  `worker_cpu_ms_per_player_server_tick` covers only measured region workers, divided by the server ticks
+  in those windows and the player count. It requires CPU samples for every reported region tick.
+  Neither assumes the server sustained 20 TPS. Runs with `--slow` or `--churn` omit both costs because
+  the benchmark does not sample the extra players' connected time.
+- `region_windows` uses summaries emitted before teardown. The first summary can overlap warmup and is
+  discarded, as are worker lines without a closing summary. Allow at least two 200-tick periods. Split and
+  merge events count across the measured interval. The older `regions_profile` field keeps the last six
+  raw summaries for inspection.
+- `worker_cpu` and `worker_wall` are milliseconds per **region tick**, weighted by completed samples.
+  CPU excludes time waiting on the executing thread. Elapsed time includes preemption and waits.
+  A gap does not identify a specific lock. The CPU field is absent without a thread clock.
+  `server_ms_per_tick` is elapsed time on the server thread. Its streaming substeps overlap `stream`.
+- `--region-profile` sets `HORIZON_REGION_PROFILE=1` for Horizon. It separates inbox work, stray entity
+  handoff, saving, topology and reporting from setup and finish. `worker_detail` counts loaded chunks visited
+  during topology fingerprinting and attempts to rebuild the partition. Start lag includes prior overruns
+  and time parked for the server. A tick misses its deadline when start lag plus execution exceeds the
+  configured interval. Sprints have no deadline.
+- On Linux, `region_threads` samples the region pool, including parked threads, separately from the shared
+  job pool. CPU cores, busy share and voluntary and involuntary context switches use only intervals with
+  unchanged thread identities. Check `sample_seconds` for coverage. The result is null without stable samples.

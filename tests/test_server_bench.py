@@ -406,6 +406,76 @@ class ServerBenchWorldTests(unittest.TestCase):
         self.assertEqual(got['reasons'], {'no host': 10})
         self.assertIsNone(region_windows(['no profile here']))
 
+    def test_worker_samples_follow_complete_windows_and_weight_by_tick_count(self):
+        from tools.server_bench import region_windows
+        summary = ('regions: region ticks 3 (avg 1.0 p95 1.0 p99 1.0 max 1.0 ms), split ticks 0 (avg 0); '
+                   'per tick: copy {ms}, other -0.1; landed for: ')
+        warm = 'regions: worker CPU 100.000 ms/tick over 200 ticks: setup 100.000'
+        lines = [warm, summary.format(ms=99),
+                 'regions: worker CPU 1.000 ms/tick over 3 ticks: setup 0.500, topology 0.500',
+                 'regions: worker wall 1.500 ms/tick over 3 ticks: setup 1.000, topology 0.500',
+                 'regions: worker detail ticks 3 scheduled 2 missed 1 lag_sum_ms 2.000 lag_max_ms 1.500 scanned 80 rebuilds 1',
+                 summary.format(ms=2), 'regions: worker CPU 3.000 ms/tick over 1 ticks: setup 1.500, topology 1.500',
+                 'regions: worker detail ticks 3 scheduled 3 missed 0 lag_sum_ms 2.000 lag_max_ms 1.000 scanned 40 rebuilds 0',
+                 summary.format(ms=4), warm]
+        result = region_windows(lines, skip_partial=True)
+        self.assertEqual(result['worker_cpu'], {'ticks': 4, 'ms_per_tick': 1.5,
+                                                'phases_ms': {'setup': 0.75, 'topology': 0.75}})
+        self.assertEqual(result['worker_wall']['ticks'], 3)
+        self.assertEqual(result['server_ms_per_tick'], {'copy': 3, 'other': -0.1})
+        self.assertEqual(result['worker_detail'], {'ticks': 6, 'scheduled': 5, 'missed': 1, 'start_lag_ms': 0.8,
+                                                   'max_start_lag_ms': 1.5, 'chunks_scanned': 120, 'topology_rebuilds': 1})
+        self.assertIsNone(region_windows(lines[:3], skip_partial=True))
+
+    def test_elapsed_phases_without_cpu_or_deadlines(self):
+        from tools.server_bench import region_windows
+        result = region_windows(['regions: worker wall 3.000 ms/tick over 1 ticks: handoff 3.000',
+                                 'regions: worker detail ticks 1 scheduled 0 missed 0 lag_sum_ms 0 lag_max_ms 0 scanned 0 rebuilds 0',
+                                 'regions: region ticks 1 (avg 3 p95 3 p99 3 max 3 ms), split ticks 0 (avg 0); landed for: '])
+        self.assertNotIn('worker_cpu', result)
+        self.assertEqual(result['worker_wall']['phases_ms'], {'handoff': 3})
+        self.assertIsNone(result['worker_detail']['start_lag_ms'])
+
+    def test_region_threads_exclude_retirements_and_reused_thread_ids(self):
+        from tools.server_bench import region_thread_usage
+        samples = [{'at': 0, 'region_threads': {(1, 1): (1, 1, 1)}},
+                   {'at': 1, 'region_threads': {(1, 2): (2, 1, 1), (2, 1): (1, 1, 1)}},
+                   {'at': 3, 'region_threads': {(1, 2): (3, 3, 1), (2, 1): (1.5, 5, 4)}},
+                   {'at': 4, 'region_threads': {(1, 2): (4, 4, 4)}}]
+        self.assertIsNone(region_thread_usage(samples[:2]))
+        self.assertEqual(region_thread_usage(samples), {
+            'mean_threads': 2, 'sample_seconds': 2, 'cpu_cores': 0.75, 'utilization': 0.375,
+            'voluntary_switches_per_second': 3, 'involuntary_switches_per_second': 1.5})
+
+    def test_cpu_normalization_checks_population_and_worker_coverage(self):
+        from tools.server_bench import region_cost
+        fixture = {'bots': 10, 'bots_failed': [], 'bots_joined': 10, 'cpu_percent': 125,
+                   'region_windows': {'ticks': 200, 'region_ticks': {'ticks': 1000},
+                                      'worker_cpu': {'ticks': 1000, 'ms_per_tick': 3}}}
+        full = [{'online': 10, 'ready': 9}, {'online': 10, 'ready': 10}]
+        result = region_cost(fixture, full)
+        self.assertEqual(result['cpu_ms_per_player_second'], 125)
+        self.assertEqual(result['worker_cpu_ms_per_player_server_tick'], 1.5)
+        self.assertEqual(region_cost(fixture, full, extra_players=True), {'online_min': 10, 'ready_min': 9})
+        fixture['region_windows']['worker_cpu']['ticks'] = 500
+        self.assertNotIn('worker_cpu_ms_per_player_server_tick', region_cost(fixture, full))
+        self.assertNotIn('cpu_ms_per_player_second', region_cost(fixture, full + [{'online': 9, 'ready': 9}]))
+
+    def test_alternate_pairs_use_off_as_baseline_and_reject_unequal_work(self):
+        from tools.server_bench import region_pairs
+        off = dict(run('horizon-regions-off', 10, 50, 20), round=1, cpu_percent=200, cpu_ms_per_player_second=200,
+                   mspt={'average': 20, 'p95': 40, 'p99': 60}, rss_mb={'mean': 500})
+        on = dict(off, server='horizon-regions-on', cpu_percent=150, cpu_ms_per_player_second=150,
+                  region_windows={'region_ticks': {'ticks': 600}}, mspt={'average': 15, 'p95': 40, 'p99': 90})
+        [pair] = region_pairs([on, off])
+        self.assertEqual(pair['cpu_change_pct'], -25)
+        self.assertEqual(pair['p99_change_pct'], 50)
+        for change in [{'chunks_per_second': 30}, {'unique_per_second': None}, {'cpu_ms_per_player_second': None},
+                       {'region_windows': None}, {'error': 'failed'}]:
+            [pair] = region_pairs([dict(on, **change), off])
+            self.assertIn('excluded', pair)
+            self.assertNotIn('cpu_change_pct', pair)
+
     def test_region_events_are_independent_of_server_split_ticks(self):
         from tools.server_bench import region_windows
         got = region_windows(['regions: region 2 split off region 3 in 15.250 ms',

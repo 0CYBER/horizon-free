@@ -1069,6 +1069,11 @@ can't keep up (more than two seconds behind, it skips the ticks it missed), and 
 thread keep their 20 ticks a second. `/tps` shows each region's own ticks a second. `deadline_ms`, how long a tick
 waited for its regions, is gone: a `server.toml` that still sets it loads and ignores it.
 
+For a CPU investigation, start the server with `HORIZON_REGION_PROFILE=1`. The 200-tick region log then
+includes elapsed time alongside worker CPU, missed deadlines, start lag and topology counters.
+See [Profiling region ticks](performance/server-benchmarks.md#profiling-region-ticks) for the measurements
+and how to compare runs with the same players.
+
 A watchdog looks after each region alone. A region whose tick panics, or runs for longer than a minute
 (`HORIZON_REGION_WATCHDOG_MS`), is let go: its players are disconnected (their files stay as the last save left
 them), its part of the level is freed, and its chunks and entities are read again from disk by the next region or

@@ -18,8 +18,13 @@ pub(super) enum Phase {
     BlockEntities,
     Hooks,
     Finish,
+    Inbox,
+    Handoff,
+    Save,
+    Topology,
+    Report,
 }
-const PHASES: [&str; 10] = [
+const PHASES: [&str; 15] = [
     "setup",
     "stream",
     "network",
@@ -30,10 +35,19 @@ const PHASES: [&str; 10] = [
     "block_entities",
     "hooks",
     "finish",
+    "inbox",
+    "handoff",
+    "save",
+    "topology",
+    "report",
 ];
 
 #[derive(Default)]
 struct Worker {
+    wall_start: Option<Instant>,
+    wall: [Duration; PHASES.len()],
+    scanned: usize,
+    rebuilt: bool,
     last: Option<Duration>,
     cpu: [Duration; PHASES.len()],
 }
@@ -42,15 +56,40 @@ thread_local! {
     static WORKER: std::cell::RefCell<Worker> = std::cell::RefCell::default();
 }
 
+// Extra clock reads and topology counters are opt-in. Keep the usual CPU
+// samples and their phase boundaries unchanged outside a detailed run.
+static DETAIL: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("HORIZON_REGION_PROFILE").as_deref() == Ok("1"));
+
 pub(super) fn begin_worker() {
     WORKER.with_borrow_mut(|w| {
+        w.wall_start = (*DETAIL).then(Instant::now);
         w.last = horizon_client::spans::thread_cpu();
-        w.cpu.fill(Duration::ZERO);
     });
+}
+
+pub(super) fn detail_lap(phase: Phase) {
+    if *DETAIL {
+        lap(phase);
+    }
+}
+
+pub(super) fn topology_scan(chunks: usize, rebuilt: bool) {
+    if *DETAIL {
+        WORKER.with_borrow_mut(|w| {
+            w.scanned = chunks;
+            w.rebuilt = rebuilt;
+        });
+    }
 }
 
 pub(super) fn lap(phase: Phase) {
     WORKER.with_borrow_mut(|w| {
+        if let Some(start) = w.wall_start {
+            let now = Instant::now();
+            w.wall[phase as usize] += now.duration_since(start);
+            w.wall_start = Some(now);
+        }
         if let Some(last) = w.last {
             w.last = horizon_client::spans::thread_cpu();
             if let Some(now) = w.last {
@@ -62,15 +101,41 @@ pub(super) fn lap(phase: Phase) {
 
 #[derive(Default)]
 struct WorkerWindow {
+    detailed: usize,
+    phase_wall: [Duration; PHASES.len()],
+    late: Duration,
+    max_late: Duration,
+    missed: usize,
+    scheduled: usize,
+    scanned: usize,
+    rebuilds: usize,
     wall: Vec<f32>,
     measured: usize,
     cpu: [Duration; PHASES.len()],
 }
+impl WorkerWindow {
+    fn schedule(&mut self, late: Duration, took: Duration, interval: Duration) {
+        // A sprint has no deadline. Start lag includes previous overruns
+        // and time parked for the server, as well as OS scheduling delays.
+        if !interval.is_zero() {
+            self.scheduled += 1;
+            self.late += late;
+            self.max_late = self.max_late.max(late);
+            self.missed += usize::from(late + took > interval);
+        }
+    }
+}
+
 static REGION_TICKS: std::sync::LazyLock<Mutex<WorkerWindow>> =
     std::sync::LazyLock::new(Mutex::default);
 
 /// Merge the completed tick once, under the existing wall-time lock.
-pub(super) fn record_region_tick(took: Duration, completed: bool) {
+pub(super) fn record_region_tick(
+    took: Duration,
+    completed: bool,
+    late: Duration,
+    interval: Duration,
+) {
     lap(Phase::Finish);
     let worker = WORKER.take();
     let mut window = REGION_TICKS
@@ -78,6 +143,15 @@ pub(super) fn record_region_tick(took: Duration, completed: bool) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if window.wall.len() < 1 << 20 {
         window.wall.push(took.as_secs_f32() * 1000.0);
+        if completed && worker.wall_start.is_some() {
+            window.detailed += 1;
+            for (sum, elapsed) in window.phase_wall.iter_mut().zip(worker.wall) {
+                *sum += elapsed;
+            }
+            window.scanned += worker.scanned;
+            window.rebuilds += usize::from(worker.rebuilt);
+            window.schedule(late, took, interval);
+        }
         if completed && worker.last.is_some() {
             window.measured += 1;
             for (sum, elapsed) in window.cpu.iter_mut().zip(worker.cpu) {
@@ -89,26 +163,46 @@ pub(super) fn record_region_tick(took: Duration, completed: bool) {
 
 /// The region ticks since the last window: how many, average, p95, p99 and max (ms).
 fn region_tick_stats() -> (usize, f32, f32, f32, f32) {
-    let WorkerWindow {
-        wall: mut t,
-        measured,
-        cpu,
-    } = std::mem::take(
+    let window = std::mem::take(
         &mut *REGION_TICKS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
     );
-    if measured > 0 {
+    let mut t = window.wall;
+    for (clock, measured, times) in [
+        ("CPU", window.measured, window.cpu),
+        ("wall", window.detailed, window.phase_wall),
+    ] {
+        if measured == 0 {
+            continue;
+        }
         let scale = 1000.0 / measured as f64;
         let phases = PHASES
             .iter()
-            .zip(cpu)
+            .zip(times)
+            .take(if window.detailed > 0 {
+                PHASES.len()
+            } else {
+                Phase::Inbox as usize
+            })
             .map(|(name, time)| format!("{name} {:.3}", time.as_secs_f64() * scale))
             .collect::<Vec<_>>();
         log::info!(
-            "regions: worker CPU {:.3} ms/tick over {measured} ticks: {}",
-            cpu.iter().sum::<Duration>().as_secs_f64() * scale,
+            "regions: worker {clock} {:.3} ms/tick over {measured} ticks: {}",
+            times.iter().sum::<Duration>().as_secs_f64() * scale,
             phases.join(", ")
+        );
+    }
+    if window.detailed > 0 {
+        log::info!(
+            "regions: worker detail ticks {} scheduled {} missed {} lag_sum_ms {:.3} lag_max_ms {:.3} scanned {} rebuilds {}",
+            window.detailed,
+            window.scheduled,
+            window.missed,
+            window.late.as_secs_f64() * 1000.0,
+            window.max_late.as_secs_f64() * 1000.0,
+            window.scanned,
+            window.rebuilds,
         );
     }
     if t.is_empty() {
@@ -360,6 +454,18 @@ impl SplitLaps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deadlines_count_start_lag_and_exclude_sprints() {
+        let mut window = WorkerWindow::default();
+        let ms = Duration::from_millis;
+        window.schedule(ms(20), ms(30), ms(50));
+        window.schedule(ms(5), ms(46), ms(50));
+        window.schedule(ms(0), ms(26), ms(25));
+        window.schedule(ms(90), ms(70), Duration::ZERO);
+        assert_eq!((window.scheduled, window.missed), (3, 2));
+        assert_eq!((window.late, window.max_late), (ms(25), ms(20)));
+    }
 
     #[test]
     fn a_slow_split_is_logged_with_its_longest_part_first_and_a_quick_one_is_not() {

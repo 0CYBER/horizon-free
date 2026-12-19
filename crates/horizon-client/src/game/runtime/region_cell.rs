@@ -397,7 +397,7 @@ impl RegionCell {
         let mut block_states = BlockStateScope::enter();
         horizon_threads::release_if_asked();
         loop {
-            let (mut w, work) = {
+            let (mut w, work, due_at) = {
                 let mut st = self.lock();
                 loop {
                     if st.retired || st.failed.is_some() {
@@ -432,9 +432,10 @@ impl RegionCell {
                 let began = Instant::now();
                 st.ticking = Some(began);
                 // The schedule counts from when the tick was due, not from when it started.
-                st.next = Some(st.next.map_or(began, |at| at.min(began)));
+                let due_at = st.next.map_or(began, |at| at.min(began));
+                st.next = Some(due_at);
                 let game = st.game.take().expect("parked");
-                (game, std::mem::take(&mut st.inbox))
+                (game, std::mem::take(&mut st.inbox), due_at)
             };
             block_states.sync(w.pack.assets.registry);
             Game::sync_block_change_causes();
@@ -448,6 +449,7 @@ impl RegionCell {
                 }
             };
             let began = Instant::now();
+            use super::region_profile::{Phase, detail_lap};
             super::region_profile::begin_worker();
             let mut report = Report::default();
             // The passes its tick takes are its own: its save waits for them, not for another region's.
@@ -472,6 +474,7 @@ impl RegionCell {
                 if w.region_abandoned() {
                     return Ok(());
                 }
+                detail_lap(Phase::Inbox);
                 w.with_residency_tick(|w| w.tick_region_phases())
                     .map_err(|e| e.to_string())?;
                 // Let go during its tick (a hang that ended): it claims nothing more.
@@ -479,22 +482,27 @@ impl RegionCell {
                     return Ok(());
                 }
                 // The end of its own tick: the sections it needs, a split, a merge to ask for.
+                detail_lap(Phase::Finish);
                 report = w.region_topology();
+                detail_lap(Phase::Topology);
                 w.fill_region_report(&mut report);
                 w.post_level_owned_copies();
+                detail_lap(Phase::Report);
                 Ok(())
             }))
             .unwrap_or_else(|_| Err("a region thread panicked".to_owned()));
             drop(scope);
             let took = began.elapsed();
+            let interval = w.region_tick_interval();
             super::region_profile::record_region_tick(
                 took,
                 result.is_ok() && report.seen.is_some(),
+                began.saturating_duration_since(due_at),
+                interval,
             );
             if let Some(host) = w.lan.as_mut() {
                 host.hub.anticheat_record_tick_duration(took);
             }
-            let interval = w.region_tick_interval();
             let mut st = self.lock();
             let now = Instant::now();
             st.ticking = None;
