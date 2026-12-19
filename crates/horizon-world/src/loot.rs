@@ -400,7 +400,17 @@ struct ItemFacts {
     has_damage: bool,
     has_unbreakable: bool,
     enchantable: Option<i32>,
+    /// Which of [`LIST_DEFAULTS`] the item's default components carry (bit per entry).
+    list_defaults: u8,
 }
+
+/// List components some items default to empty; `ItemStack.set` drops an empty
+/// value only where the prototype holds one.
+const LIST_DEFAULTS: [&str; 3] = [
+    "minecraft:container",
+    "minecraft:bees",
+    "minecraft:banner_patterns",
+];
 #[derive(Debug)]
 struct Enchantment {
     name: String,
@@ -1812,6 +1822,15 @@ impl LootData {
                         enchantable: c["minecraft:enchantable"]["value"]
                             .as_i64()
                             .map(|v| v as i32),
+                        list_defaults: LIST_DEFAULTS
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, id)| {
+                                c.get(**id)
+                                    .and_then(Value::as_array)
+                                    .is_some_and(Vec::is_empty)
+                            })
+                            .fold(0, |bits, (i, _)| bits | 1 << i),
                     },
                 )
             })
@@ -3803,11 +3822,13 @@ impl<R: RandomSource> Context<'_, R> {
                         }
                         // `ItemStack.set` drops a value equal to the item's own default
                         // from the patch: an empty container (or bee list, or banner
-                        // layers) copied from the block entity leaves no component.
-                        if matches!(
-                            id.as_str(),
-                            "minecraft:container" | "minecraft:bees" | "minecraft:banner_patterns"
-                        ) && matches!(&tag, Tag::List(l) if l.is_empty())
+                        // layers) copied onto an item defaulting to one leaves none.
+                        let defaults = data.facts(&stack.item).list_defaults;
+                        if LIST_DEFAULTS
+                            .iter()
+                            .position(|d| *d == id)
+                            .is_some_and(|i| defaults & 1 << i != 0)
+                            && matches!(&tag, Tag::List(l) if l.is_empty())
                         {
                             stack.components.retain(|(k, _)| *k != id);
                             continue;
@@ -5556,6 +5577,7 @@ mod native_kinds_tests {
                 has_damage: false,
                 has_unbreakable: false,
                 enchantable: Some(8),
+                list_defaults: 0,
             },
         );
         for seed in 0..8 {
@@ -5620,6 +5642,7 @@ mod native_kinds_tests {
                 has_damage: false,
                 has_unbreakable: false,
                 enchantable: Some(8),
+                list_defaults: 0,
             },
         );
         for seed in 0..8 {
@@ -6227,27 +6250,57 @@ mod native_kinds_tests {
         );
     }
 
-    /// A block entity's empty container equals the item's default, so the
-    /// drop of an empty shulker box carries no `minecraft:container`.
+    /// A block entity's empty container equals the shulker box's default, so its
+    /// drop carries no `minecraft:container`; an item without that default keeps
+    /// the copied empty list, as `ItemStack.set` adds it to the patch.
     #[test]
-    fn copy_components_skips_an_empty_container() {
-        let data = table(
-            "copy_components_empty",
-            r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:red_shulker_box",
-                "modifier":{"type":"minecraft:copy_components","source":"block_entity","include":["minecraft:container"]}}]}]}"#,
-        );
-        let place = LootPlace {
-            block_entity_components: Some(Tag::compound([(
-                "minecraft:container",
-                Tag::List(Vec::new()),
-            )])),
-            ..LootPlace::default()
+    fn copy_components_drops_an_empty_container_only_where_it_is_the_default() {
+        let root = std::env::temp_dir().join(format!("loot-copy-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("data/minecraft/loot_table");
+        std::fs::create_dir_all(&dir).unwrap();
+        for item in ["red_shulker_box", "stick", "blue_shulker_box"] {
+            std::fs::write(
+                dir.join(format!("{item}.json")),
+                format!(
+                    r#"{{"pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"minecraft:{item}",
+                    "modifier":{{"type":"minecraft:copy_components","source":"block_entity","include":["minecraft:container"]}}}}]}}]}}"#
+                ),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            root.join("items.json"),
+            r#"{"minecraft:red_shulker_box":{"minecraft:container":[]},"minecraft:stick":{},"minecraft:blue_shulker_box":{"minecraft:container":[{"slot":0,"item":{"id":"minecraft:stone","count":1}}]}}"#,
+        )
+        .unwrap();
+        let defaults = crate::item_defaults::read(&root).unwrap();
+        let data = LootData::load(&root, &PackOverlay::NONE, &defaults).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let roll = |table: &str| {
+            let place = LootPlace {
+                block_entity_components: Some(Tag::compound([(
+                    "minecraft:container",
+                    Tag::List(Vec::new()),
+                )])),
+                ..LootPlace::default()
+            };
+            let mut random = LegacyRandom::new(1);
+            with_native_loot_place(place, || {
+                data.roll_entity(table, &mut random, &EntityLootParams::default())
+            })
+            .remove(0)
+            .components
         };
-        let mut random = LegacyRandom::new(1);
-        let items = with_native_loot_place(place, || {
-            data.roll_entity("minecraft:test", &mut random, &EntityLootParams::default())
-        });
-        assert!(items[0].components.is_empty(), "{:?}", items[0].components);
+        assert_eq!(roll("minecraft:red_shulker_box"), []);
+        assert_eq!(roll("minecraft:blue_shulker_box"), roll("minecraft:stick"));
+        assert_eq!(
+            roll("minecraft:stick"),
+            [(
+                "minecraft:container".to_owned(),
+                Some(Tag::List(Vec::new()))
+            )]
+        );
     }
 
     /// `SetRandomDyesFunction` mixes one picked dye in and takes the
