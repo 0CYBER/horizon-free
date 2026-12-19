@@ -44,6 +44,8 @@ Its world side, taking a block entity out with its attachments and none of its r
 side effects and installing it elsewhere as a new holder, is `BlockEntities::carry` and
 `land` (`crates/horizon-client-render/src/block_entities/carry.rs`), which pistons use
 for a block whose part answers `piston_carries_block_entity` with `Some(true)` (arismoko/horizon#3184).
+An in-line push-only block uses the same carry path without asking that hook;
+the live-payload guard must still allow the move.
 
 Assembly preflights a bounded selection in loaded, ticking chunks, permissions,
 block support and cell epochs. A server callback may veto within a transaction;

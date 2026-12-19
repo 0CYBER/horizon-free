@@ -365,14 +365,22 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             match b.piston_reaction(state) {
                 PushReaction::Immoveable => return false,
                 PushReaction::Popped => return allow_destroyable,
-                PushReaction::Push if direction != connection => return false,
+                // Vanilla's tableswitch returns `direction == connection` here
+                // (offsets 181-192), before the block-entity rule below. The
+                // carries hook is not asked, but its live-payload guard still
+                // refuses a block whose entity cannot be carried without
+                // losing its position-owned data.
+                PushReaction::Push => {
+                    return direction == connection
+                        && self.level.piston_block_entity_carriable(pos, state);
+                }
                 _ => {}
             }
         } else if b.table.bool(state, b.props.extended) {
             return false;
         }
-        // One order for every moving reaction: reaction first, then the block-entity rule.
-        // Diverges from vanilla: push only never discards a block entity.
+        // The default tableswitch branch: `!hasBlockEntity`, with the mod hook
+        // allowed to answer instead (see `adjust_piston_carries_block_entity`).
         let has_entity = b.has_flag(state, super::data::state_flags::BLOCK_ENTITY)
             || self.level.has_mod_block_entity(pos)
             || self.level.has_native_block_entity(state);

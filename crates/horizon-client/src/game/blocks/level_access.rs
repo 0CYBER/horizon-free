@@ -1305,6 +1305,9 @@ impl LevelAccess for GameLevel<'_> {
     ) -> Option<bool> {
         self.piston_carries_block_entity(pos, state)
     }
+    fn piston_block_entity_carriable(&self, pos: BlockPos, state: BlockStateId) -> bool {
+        self.block_entity_carriable(pos, state)
+    }
     fn carry_block_entity(&mut self, from: BlockPos, to: BlockPos) {
         self.carry_mod_block_entity(from, to);
     }

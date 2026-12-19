@@ -14,20 +14,23 @@ pub trait Hooks {
     /// that position, with a new ticker slot; a handle to the old position no
     /// longer resolves. If the moving block is replaced before it lands, the
     /// block entity is removed there as a broken block's is (a container drops
-    /// its contents). A save mid-move keeps it in the moving piston's tag. A
-    /// block entity, including a chest, moves only after its reaction permits movement
-    /// and this hook answers true. While the block moves it draws as its state, without its
-    /// block entity's drawing. Asked on both sides, as a client replays the
+    /// its contents). A save mid-move keeps it in the moving piston's tag. On
+    /// the default branch a block entity, including a chest, moves only after its
+    /// reaction permits movement and this hook answers true. While the block
+    /// moves it draws as its state, without its block entity's drawing. Asked on
+    /// both sides, as a client replays the
     /// move on its own copy: answer the same on both, from the arguments,
     /// without touching the world. Only attached block parts are asked; blocks
     /// without a subscribed part pay only the dispatch guards. A block that only needs to move or not, or
     /// to be popped or pushed only, is the push reaction's question, asked
     /// before this one. The order is reaction first, then this shared block-entity
-    /// rule for push-pull, ignore-entity and push only; a wrong-direction push-only
-    /// answer refuses before this hook. Popped destroys and drops without asking it.
-    /// This hook is asked only for an otherwise-pushable block. A live owned payload
+    /// rule for push-pull and ignore-entity only. A push-only block pushed in line
+    /// (`direction == connection`) moves with its block entity without this hook
+    /// being asked — `None` or `Some(false)` cannot keep it in place — and a
+    /// wrong-direction push-only answer refuses before this hook. Popped destroys
+    /// and drops without asking it. This hook is asked only for an
+    /// otherwise-pushable block on the default branch. A live owned payload
     /// is required: data-only or unmaterialized vanilla entities remain refused.
-    /// Diverges from vanilla: push only never discards a block entity.
     /// NeoForge has no counterpart: its
     /// `IBlockExtension.getRelocability` is an unrelated region-copy query that
     /// pistons do not ask. Diverges from upstream: new hook.
