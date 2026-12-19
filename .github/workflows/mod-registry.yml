@@ -7,11 +7,13 @@ on:
     paths:
       - 'crates/horizon-mod-package/**'
       - 'crates/horizon-mod-registry/**'
+      - 'third_party/naga/**'
       - '.github/workflows/mod-registry.yml'
   pull_request:
     paths:
       - 'crates/horizon-mod-package/**'
       - 'crates/horizon-mod-registry/**'
+      - 'third_party/naga/**'
       - '.github/workflows/mod-registry.yml'
 permissions:
   contents: read

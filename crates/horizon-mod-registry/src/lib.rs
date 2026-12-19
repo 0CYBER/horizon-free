@@ -9,6 +9,7 @@ mod archive;
 pub mod github;
 pub mod page;
 pub mod ratings;
+mod signed_index;
 
 use axum::{
     Extension, Json, Router,
@@ -164,6 +165,7 @@ struct Inner {
     ratings: Mutex<Ratings>,
     /// `GET /api/mods/ratings`' body, and when it was made.
     totals: Mutex<Option<(Instant, String)>>,
+    signed_index: signed_index::Cache,
 }
 
 impl App {
@@ -171,6 +173,7 @@ impl App {
     pub fn new(config: Config) -> Result<App, String> {
         let ratings = Ratings::open(&config.database)
             .map_err(|e| format!("{}: {e}", config.database.display()))?;
+        let signed_index = signed_index::Cache::new(&config.database);
         Ok(App(Arc::new(Inner {
             config,
             recent: Mutex::default(),
@@ -180,6 +183,7 @@ impl App {
             poll_windows: Mutex::default(),
             ratings: Mutex::new(ratings),
             totals: Mutex::default(),
+            signed_index,
         })))
     }
 }
@@ -202,6 +206,7 @@ pub fn router(app: App) -> Router {
         .route("/api/mods/auth/logout", post(logout))
         .route("/api/mods/me", get(me))
         .route("/api/mods/ratings", get(totals))
+        .route("/api/mods/index", get(signed_index::serve))
         .route("/api/mods/{id}/rating", get(my_rating).post(rate))
         .route(
             "/api/mods/submit",

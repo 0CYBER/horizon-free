@@ -12,8 +12,8 @@ repository's CI with no pull request ("publish a GitHub release in <repo>", a 40
 [docs/modding/src/reference/registry-index.md](../../docs/modding/src/reference/registry-index.md).
 
 Signed-in players also rate published projects, 1 to 5 stars: one rating per GitHub account and project, which they can
-change, never their own project's. That is the only data it keeps, in one SQLite file (`REGISTRY_DB`); it only ever
-shows totals, never who rated. A session is a signed cookie holding the GitHub login and id, and the user's OAuth token
+change, never their own project's. The service keeps ratings in SQLite (`REGISTRY_DB`) and shows only totals
+to other players. A session is a signed cookie holding the GitHub login and id, and the user's OAuth token
 is used once, to read them, and dropped. The sign-in asks for no scope.
 
 | Route | |
@@ -22,6 +22,7 @@ is used once, to read them, and dropped. The sign-in asks for no scope.
 | `GET /api/mods/auth/callback` | GitHub's redirect: sets the session, back to `/mods/submit` or the `back` page |
 | `POST /api/mods/auth/logout` | Ends it |
 | `GET /api/mods/me` | `{login, csrf}`, or 401 |
+| `GET /api/mods/index` | Verified catalogue JSON, cached for 30 seconds. Returns 503 if verification or retrieval fails. |
 | `POST /api/mods/submit` | Multipart: `entry` (JSON: `id kind name summary description authors license icon key`, and either `repo` (no file: lists the project) or `source signature version game changelog` with the `file` (a project with no `repo`)); `{pull_request}` or `{error}` |
 | `GET /api/mods/ratings` | `{projects: {<id>: {average, count}}}` for every rated project; cached a minute |
 | `GET /api/mods/<id>/rating` | The signed-in account's own `{stars}` (null when it hasn't rated), or 401 |
@@ -81,7 +82,7 @@ REGISTRY_PUBLIC_URL=http://localhost:4173 REGISTRY_SESSION_KEY=... GITHUB_CLIENT
 | `REGISTRY_APP_ID`, `REGISTRY_APP_INSTALLATION_ID`, `REGISTRY_APP_KEY_FILE` | The service's GitHub App (below): its App ID or client ID, its installation's number, and the path of its private key (`.pem`). All three or none: only some of them stops the service at start |
 | `REGISTRY_UPDATE_KEY` | Optional, random, 32 characters or more: signs owner updates' trailers (below). Unset: every update waits for a reviewer. The same value is the secret `REGISTRY_UPDATE_KEY` of horizon-mods |
 | `REGISTRY_REPO` | Default `horizon-rust/horizon-mods` |
-| `REGISTRY_DB` | The ratings' SQLite file: default `/data/registry.sqlite3`, the volume |
+| `REGISTRY_DB` | SQLite file for ratings and the last accepted catalogue version. Defaults to `/data/registry.sqlite3`. |
 | `PORT` | Default 8080 |
 | `HOST` | Default `0.0.0.0` |
 | `REGISTRY_TRUST_PROXY` | `1` behind a proxy that overwrites `CF-Connecting-IP` (the Cloudflare Tunnel): the per-address limits then count that header (else the last `X-Forwarded-For` hop). Unset, the TCP peer counts and the headers are ignored, so a service reachable directly can't have its limits dodged. Behind a proxy without it, every client shares the proxy's address |
@@ -127,3 +128,21 @@ restarts the service, checks `/healthz` and rolls back if it fails. The `Dockerf
 (the `mod-registry` workflow checks it). Secrets are one environment file in 1Password (Agents, `Horizon host env
 registry`), written to the host by `horizon-secrets registry`. The service sets `REGISTRY_TRUST_PROXY=1`, so the client
 address for limits is Cloudflare's `CF-Connecting-IP`.
+
+### Catalogue backup and recovery
+
+Back up the SQLite database and its sibling `registry.dist/` together. The directory holds signed roles and
+catalogue records. Its path replaces the database extension with `.dist`, or `.dist-records` if the database
+itself ends in `.dist`. Include the whole directory in the host backup. Use SQLite's online backup API for a
+running database, or stop the service before copying the database and any WAL files.
+
+Keep catalogue traffic disabled during recovery. Restore both from the latest trusted backup with the
+directory owned by the service account and mode 0700. SQLite also records the highest accepted epoch,
+sequence and envelope digest, so a database-only restore rejects older or conflicting lists even if the
+directory is lost. A backup only covers its own point in time. Recover any newer checkpoint from a trusted
+replica or verify the latest signed version independently with the publisher before resuming traffic.
+
+Before switching the website to this route, and after each restore, request `GET /api/mods/index` directly
+from the service. Require HTTP 200 and compare the response size and SHA-256 with the independently
+verified registry index pin. Repeat after a restart to check persistence. `/healthz` checks service liveness
+only. Keep the existing catalogue source in use if either check fails.

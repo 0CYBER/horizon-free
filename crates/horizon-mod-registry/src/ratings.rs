@@ -15,6 +15,12 @@ CREATE TABLE IF NOT EXISTS ratings (
     updated INTEGER NOT NULL,
     PRIMARY KEY (project, account)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS registry_checkpoint (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    epoch BLOB NOT NULL,
+    sequence BLOB NOT NULL,
+    digest TEXT NOT NULL
+);
 ";
 
 /// A project's ratings: their mean, and how many.
@@ -34,6 +40,23 @@ impl Ratings {
         let db = Connection::open(path)?;
         db.execute_batch(SCHEMA)?;
         Ok(Ratings { db })
+    }
+
+    /// Keep a rollback floor in SQLite backups even if the signed files are lost.
+    /// Fixed-width big-endian blobs compare in unsigned order over the full u64 range.
+    pub(crate) fn accept_catalogue(
+        &self,
+        list: &horizon_release_sign::dist::List,
+    ) -> rusqlite::Result<bool> {
+        let accepted = self.db.execute(
+            "INSERT INTO registry_checkpoint (id, epoch, sequence, digest) VALUES (1, ?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET epoch = excluded.epoch, sequence = excluded.sequence,
+                                          digest = excluded.digest
+             WHERE (excluded.epoch, excluded.sequence) > (epoch, sequence)
+                OR (excluded.epoch, excluded.sequence, excluded.digest) = (epoch, sequence, digest)",
+            params![list.epoch.to_be_bytes(), list.seq.to_be_bytes(), list.digest],
+        )?;
+        Ok(accepted == 1)
     }
 
     /// Sets `account`'s rating of `project`, replacing an earlier one.

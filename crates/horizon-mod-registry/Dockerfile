@@ -10,6 +10,7 @@ COPY Cargo.toml Cargo.toml
 COPY crates crates
 # The vendored mimalloc this workspace's Cargo.toml patches libmimalloc-sys to; without it the build has no such package.
 COPY third_party/libmimalloc-sys third_party/libmimalloc-sys
+COPY third_party/naga third_party/naga
 # The files outside crates/ that the build reads: the generator's data and what a crate includes (tests/test_service_images.py
 # derives the list from their sources).
 COPY tools/layering/mod_vocab_state.json tools/layering/mod_vocab_state.json

@@ -3,6 +3,7 @@
   "watchPatterns": [
     "/crates/**",
     "/third_party/libmimalloc-sys/**",
+    "/third_party/naga/**",
     "/tools/layering/mod_vocab_state.json",
     "/Cargo.toml",
     "/.dockerignore"

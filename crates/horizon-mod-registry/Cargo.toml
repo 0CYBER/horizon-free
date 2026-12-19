@@ -15,7 +15,7 @@ horizon-addresses = { path = "../horizon-addresses" }
 horizon-platform = { path = "../horizon-platform", features = ["mod-index"] }
 horizon-release-sign = { path = "../horizon-release-sign" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "multipart"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "fs", "io-util", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
@@ -44,6 +44,8 @@ tower = { version = "0.5", features = ["util"] }
 # report uses the vendored `mi_thread_id` export.
 [patch.crates-io]
 libmimalloc-sys = { path = "../../third_party/libmimalloc-sys" }
+# horizon-shader-api uses the game's HLSL multisampling option.
+naga = { path = "../../third_party/naga" }
 
 [profile.release]
 strip = true
