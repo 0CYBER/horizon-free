@@ -1786,10 +1786,6 @@ pub fn decode_predicate(id: &str, t: &Tag) -> Result<(), String> {
 
 /// DataComponentPredicate type codecs validated against the active registries.
 pub fn decode_predicate_with(id: &str, t: &Tag, reg: &Registries) -> Result<(), String> {
-    // A bare `component~` carries an empty typed predicate: no bound.
-    if matches!(t, Tag::End) {
-        return Ok(());
-    }
     decode_predicate_depth(id, t, reg, 0)
 }
 
@@ -2343,7 +2339,7 @@ fn predicate_grammar() -> Grammar<IV> {
         "test",
         alt(vec![
             seq(vec![comp, ch('='), Term::Cut, tag_a]),
-            seq(vec![pred, ch('~'), Term::Cut, opt(tag_b)]),
+            seq(vec![pred, ch('~'), Term::Cut, tag_b]),
             comp2,
         ]),
         |s| {

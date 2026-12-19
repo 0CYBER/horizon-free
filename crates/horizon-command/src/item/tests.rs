@@ -1031,15 +1031,6 @@ fn item_predicate_codecs_match_vanilla_26_3_sub_predicates_and_reject_malformed(
         "*[minecraft:custom_data~{a:1b}]",
         r#"*[minecraft:custom_data~"{a:1b}"]"#,
         "*[minecraft:damage~{}]",
-        // Bare `~`: an empty typed predicate imposes no bound (#24127).
-        "*[minecraft:damage~]",
-        "*[minecraft:enchantments~]",
-        "*[minecraft:container~]",
-        "*[minecraft:fireworks~]",
-        "*[minecraft:custom_data~]",
-        "*[!minecraft:damage~]",
-        "*[minecraft:damage~,minecraft:custom_data~]",
-        "*[minecraft:damage~|minecraft:custom_data~]",
         "*[minecraft:damage~{damage:0}]",
         "*[minecraft:damage~{durability:{min:1,max:250}}]",
         "*[minecraft:enchantments~[]]",
@@ -1089,6 +1080,10 @@ fn item_predicate_codecs_match_vanilla_26_3_sub_predicates_and_reject_malformed(
     }
 
     for invalid in [
+        // Vanilla's `predicate~` rule takes a required value (no `Term.optional`).
+        "*[minecraft:damage~]",
+        "*[!minecraft:damage~]",
+        "*[minecraft:damage~,minecraft:custom_data~{}]",
         // 26.3 PotionsPredicate is a record `{potions?, effects?}`, not a bare HolderSet.
         r#"*[minecraft:potion_contents~"minecraft:swiftness"]"#,
         r#"*[minecraft:potion_contents~["minecraft:swiftness","minecraft:water"]]"#,

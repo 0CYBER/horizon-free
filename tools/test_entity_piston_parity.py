@@ -5,15 +5,15 @@ import os
 import subprocess
 
 try:
-    from . import lab
+    from . import lab, test_rust_parity as base
 except ImportError:
-    import lab
+    import lab, test_rust_parity as base
 
 
 def main():
-    lock, directory = lab.config()
-    server = lab.import_server(lock, directory)
-    jar, libraries = lab.unpack_server(server, directory, lock['minecraft']['version'])
+    # The prepared server jar and libraries, read only: parity-main mounts .local read-only.
+    lock, jars, libraries = base.verify_artifacts()
+    jar = jars['server']
     build = lab.LOCAL / 'entity-piston-parity'
     build.mkdir(parents=True, exist_ok=True)
     sources = lab.ROOT / 'mods/horizon/src/test/java'

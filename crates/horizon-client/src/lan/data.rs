@@ -1456,6 +1456,28 @@ impl SyncData {
         }
     }
 
+    /// Whether the built-in convention tags (`c:` names no vanilla data file
+    /// defines) go to clients. Vanilla sends exactly the tags its data files and
+    /// packs define, so a root with no content mods sends none, and neither does
+    /// a pack stack that never names a convention tag; the layer still binds on
+    /// the server for its own queries. Content mods expect it. A pack that names
+    /// one (a `#c:` ingredient or enchantment set, or a tag file of its own in
+    /// `c:`) is resolved by the server through the layer, so the client needs the
+    /// same layer to read that recipe or provider as the server does.
+    fn sync_convention_tags(resources: &Path, overlay: &horizon_world::loot::PackOverlay) -> bool {
+        const NEEDLES: [&[u8]; 3] = [b"\"c:", b"\"#c:", b"neoforge:enchanting_fuels"];
+        let names = |bytes: &[u8]| {
+            NEEDLES
+                .iter()
+                .any(|needle| bytes.windows(needle.len()).any(|w| w == *needle))
+        };
+        !horizon_items::content_namespaces::namespaces(resources).is_empty()
+            || overlay
+                .files
+                .iter()
+                .any(|(key, files)| key.contains("/c:") || files.iter().any(|bytes| names(bytes)))
+    }
+
     /// `TagNetworkSerialization.serializeTagsToNetwork`: bind each registry
     /// once, against the complete stack, both on world entry and on reload.
     fn load_tags(
@@ -1467,6 +1489,7 @@ impl SyncData {
         let mut registries = Vec::new();
         let content = horizon_items::content_namespaces::tag_namespaces(resources);
         let enchantments = horizon_world::json_folder::namespaces(&resources.join("data"));
+        let conventions = Self::sync_convention_tags(resources, overlay);
         let mut keys: Vec<&String> = builtin
             .registries
             .keys()
@@ -1489,8 +1512,13 @@ impl SyncData {
                 "enchantment" => &enchantments,
                 _ => &content,
             };
-            let definitions =
-                crate::items::load_tag_definitions(resources, namespaces, &kind, overlay);
+            let definitions = crate::items::load_tag_definitions_with(
+                resources,
+                namespaces,
+                &kind,
+                overlay,
+                conventions,
+            );
             if definitions.definitions().is_empty() {
                 continue;
             }
@@ -1589,6 +1617,91 @@ mod tests {
         let menus = &sent.registries[0].tags[0];
         assert_eq!(menus.name, "test:menus");
         assert_eq!(menus.ids, [0]);
+    }
+
+    /// Vanilla's `serializeTagsToNetwork` sends the tags its data files and packs
+    /// define. Horizon's built-in `c:` layer is not among them: it reaches clients
+    /// only with content mods or a pack that names a convention tag, while the
+    /// server's own queries always keep it.
+    #[test]
+    fn convention_tags_are_not_sent_for_a_vanilla_root() {
+        let root = tempfile::tempdir().unwrap();
+        let names = ["minecraft:gold_ingot", "minecraft:stick"];
+        std::fs::write(
+            root.path().join("command-registries.json"),
+            serde_json::json!({"by_registry": {"minecraft:item": {"ids": names}}}).to_string(),
+        )
+        .unwrap();
+        let tags_dir = root.path().join("data/minecraft/tags/item");
+        std::fs::create_dir_all(&tags_dir).unwrap();
+        std::fs::write(
+            tags_dir.join("sticks.json"),
+            r#"{"values":["minecraft:stick"]}"#,
+        )
+        .unwrap();
+        let builtin = Builtin {
+            registries: HashMap::from([(
+                "minecraft:item".to_owned(),
+                horizon_protocol::registry::Ids::from_names(names.map(str::to_owned).to_vec()),
+            )]),
+        };
+        let sent_names = |overlay: &horizon_world::loot::PackOverlay| {
+            let sent = SyncData::load_tags(root.path(), &builtin, &Dynamic::default(), overlay);
+            sent.registries[0]
+                .tags
+                .iter()
+                .map(|t| t.name.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let none = horizon_world::loot::PackOverlay::NONE;
+        assert_eq!(sent_names(&none), ["minecraft:sticks"]);
+        // The server's own queries still bind the layer.
+        let local = crate::items::load_tags(root.path(), "item", &none).unwrap();
+        assert!(local["c:ingots/gold"].contains("minecraft:gold_ingot"));
+
+        // A pack that defines tags and names no convention tag sends exactly its own.
+        let files = [(
+            "tags/test:item/extra".to_owned(),
+            vec![br#"{"values":["minecraft:stick"]}"#.to_vec()],
+        )];
+        assert_eq!(
+            sent_names(&horizon_world::loot::PackOverlay::new(&files)),
+            ["minecraft:sticks", "test:extra"]
+        );
+
+        // A pack naming a convention tag (in a tag value, a recipe, or as a tag file of
+        // its own in `c:`) brings the layer the server resolves it with.
+        for (key, json) in [
+            ("tags/test:item/extra", r##"{"values":["#c:ingots"]}"##),
+            (
+                "recipe/test:thing",
+                r##"{"ingredient":"#c:ingots/gold","type":"x"}"##,
+            ),
+            (
+                "tags/c:item/ingots/gold",
+                r#"{"values":["minecraft:stick"]}"#,
+            ),
+        ] {
+            let files = [(key.to_owned(), vec![json.as_bytes().to_vec()])];
+            let sent = sent_names(&horizon_world::loot::PackOverlay::new(&files));
+            assert!(
+                sent.contains(&"c:ingots/gold".to_owned()),
+                "{key}: {sent:?}"
+            );
+        }
+
+        // So does a root built with content mods.
+        std::fs::write(
+            root.path().join(horizon_items::content_namespaces::MARKER),
+            r#"["salvage"]"#,
+        )
+        .unwrap();
+        let with_mods = sent_names(&none);
+        assert!(
+            with_mods.contains(&"c:ingots/gold".to_owned()),
+            "{with_mods:?}"
+        );
     }
 
     #[test]
@@ -2202,7 +2315,6 @@ mod tests {
             .unwrap();
         assert_eq!(items.tags, original.tags);
         assert_eq!(sent("minecraft:item", "minecraft:sticks"), [0]);
-        assert_eq!(sent("minecraft:item", "c:rods/wooden"), [0]);
         assert_eq!(
             tags.registries
                 .iter()

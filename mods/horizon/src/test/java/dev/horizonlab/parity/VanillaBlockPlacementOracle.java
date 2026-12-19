@@ -132,6 +132,7 @@ public final class VanillaBlockPlacementOracle {
                 var pos = new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
                 var face = Direction.from3DDataValue(f.get("face").getAsInt());
                 String result;
+                FakePlayer player = null;
                 try {
                     var held = new ItemStack(item);
                     BlockPlaceContext context;
@@ -139,7 +140,7 @@ public final class VanillaBlockPlacementOracle {
                         var direction = Direction.from3DDataValue(f.get("direction").getAsInt());
                         context = new DirectionalPlaceContext(world, pos, direction, held, face);
                     } else {
-                        var player = make(FakePlayer.class);
+                        player = make(FakePlayer.class);
                         player.world = world;
                         player.held = held;
                         player.yaw = f.get("yaw").getAsFloat();
@@ -170,7 +171,7 @@ public final class VanillaBlockPlacementOracle {
                         cause.printStackTrace();
                     }
                 }
-                if (player.limitSent) {
+                if (player != null && player.limitSent) {
                     result += " limit=" + player.buildLimit;
                 }
                 out.println("place " + result);

@@ -43,7 +43,7 @@ public final class VanillaBlockEntityStorageOracle {
         var loot=ResourceKey.create(Registries.LOOT_TABLE,Identifier.parse("horizon:storage_probe"));
         var pos = new BlockPos(35, 70, -43);
         var source = new ChestBlockEntity(pos, Blocks.CHEST.defaultBlockState());
-        source.setCustomName(net.minecraft.network.chat.Component.literal("Vault"));
+        source.applyComponents(net.minecraft.core.component.DataComponentMap.builder().set(net.minecraft.core.component.DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Vault")).build(), net.minecraft.core.component.DataComponentPatch.EMPTY);
         source.setLootTable(ResourceKey.create(Registries.LOOT_TABLE, Identifier.parse("minecraft:chests/simple_dungeon")), 42L);
         var proto = new ProtoChunk(new ChunkPos(2, -3), UpgradeData.EMPTY, LevelHeightAccessor.create(0, 256), factory, null);
         proto.setBlockEntityNbt(source.saveWithFullMetadata(registries));

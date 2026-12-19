@@ -64,7 +64,16 @@ pub fn main() {
         let case: Value = serde_json::from_str(line).unwrap();
         let (data, _) = parse_snbt(case["saved"].as_str().unwrap()).unwrap();
         let file = root.join("data/minecraft/chunk_tickets.dat");
-        write_dat(&file, Tag::compound([("data", data)])).unwrap();
+        // At the current DataVersion, as the oracle decodes the compound: a file
+        // without one is upgraded from 1343 as it is read (`SavedDataStorage`).
+        write_dat(
+            &file,
+            Tag::compound([
+                ("data", data),
+                ("DataVersion", Tag::Int(horizon_core::version::DATA_VERSION)),
+            ]),
+        )
+        .unwrap();
         // How the game opens a level (`world_loading::make_streaming`, `open_level`).
         let save = SaveDir::new(root.clone(), LevelShape::OVERWORLD);
         let mut forced = save.load_forced_chunks();

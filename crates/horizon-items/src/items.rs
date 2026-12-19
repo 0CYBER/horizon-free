@@ -826,9 +826,21 @@ pub fn load_tag_definitions(
     kind: &str,
     overlay: &PackOverlay,
 ) -> TagDefinitions {
+    load_tag_definitions_with(root, namespaces, kind, overlay, true)
+}
+
+/// [`load_tag_definitions`], with the built-in convention layer (`c:` names no
+/// vanilla data file defines) left out when `conventions` is false.
+pub fn load_tag_definitions_with(
+    root: &Path,
+    namespaces: &[String],
+    kind: &str,
+    overlay: &PackOverlay,
+    conventions: bool,
+) -> TagDefinitions {
     let mut definitions = TagDefinitions::default();
     let folder = format!("tags/{kind}");
-    for (id, entries) in horizon_core::convention_tags::defaults(kind) {
+    for (id, entries) in horizon_core::convention_tags::defaults(kind).filter(|_| conventions) {
         if !overlay.hides_id(&folder, id)
             && let Err(e) = definitions.add_convention(id, entries)
         {

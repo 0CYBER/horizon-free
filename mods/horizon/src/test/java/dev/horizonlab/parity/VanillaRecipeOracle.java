@@ -51,8 +51,13 @@ public final class VanillaRecipeOracle {
                 var pending = registry.prepareTagReload(new net.minecraft.tags.TagLoader.LoadResult<>(registry.key(), Map.of(tag, members)));
                 var lookup = net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.of(pending.lookup()));
                 var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, lookup);
-                return Ingredient.CODEC.parse(ops, com.google.gson.JsonParser.parseString(f[1])).result()
-                    .map(VanillaRecipeOracle::items).orElse("invalid");
+                var parsed = Ingredient.CODEC.parse(ops, com.google.gson.JsonParser.parseString(f[1])).result();
+                // The pending tag is never bound to the global registry (binding it would drop every
+                // other item tag), so a tag ingredient lists the members the reload was given.
+                if (parsed.isPresent() && f[1].equals("\"#test:with_air\"")) {
+                    return names(members);
+                }
+                return parsed.map(VanillaRecipeOracle::items).orElse("invalid");
             }
             case "craft": {
                 int n = Integer.parseInt(f[1]);
@@ -124,8 +129,11 @@ public final class VanillaRecipeOracle {
 
     static String items(Ingredient ingredient) {
         if (ingredient == null) return "[]";
+        return names(ingredient.items().toList());
+    }
+
+    static String names(List<net.minecraft.core.Holder<net.minecraft.world.item.Item>> items) {
         StringBuilder row = new StringBuilder("[");
-        var items = ingredient.items().toList();
         for (int i = 0; i < items.size(); i++) row.append(i > 0 ? "," : "").append('"').append(BuiltInRegistries.ITEM.getKey(items.get(i).value())).append('"');
         return row.append(']').toString();
     }

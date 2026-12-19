@@ -760,7 +760,13 @@ fn a_damage_listener_reads_vanilla_and_datapack_damage_type_tags_across_reload()
                     game.mobs[0].hurt_time = 0;
                     game.mobs[0].invulnerable_time = 0;
                     game.mobs[0].health = 20.0;
-                    assert_eq!(victim.hurt(game, damage_type, 1.0, None, None), Some(true));
+                    // The damage cooldown a 1-damage hit inside would be refused by.
+                    game.mobs[0].invulnerable = 0;
+                    assert_eq!(
+                        victim.hurt(game, damage_type, 1.0, None, None),
+                        Some(true),
+                        "{damage_type}"
+                    );
                 }
 
                 std::fs::write(&hot_tag_file, br#"{"values":["minecraft:mob_attack"]}"#).unwrap();
@@ -769,6 +775,7 @@ fn a_damage_listener_reads_vanilla_and_datapack_damage_type_tags_across_reload()
                 for damage_type in ["demo:shock", "minecraft:mob_attack"] {
                     game.mobs[0].hurt_time = 0;
                     game.mobs[0].invulnerable_time = 0;
+                    game.mobs[0].invulnerable = 0;
                     game.mobs[0].health = 20.0;
                     assert_eq!(victim.hurt(game, damage_type, 1.0, None, None), Some(true));
                 }

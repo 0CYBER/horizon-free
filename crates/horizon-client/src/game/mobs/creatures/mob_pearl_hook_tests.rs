@@ -144,8 +144,8 @@ fn player_pearl_keeps_acting_context_cancellation_and_mutable_damage() {
             assert_eq!(game.player.as_ref().unwrap().health.health(), health);
             assert_eq!(game.world.random.next_long(), expected_random.next_long());
             mode.store(1, Ordering::SeqCst);
+            // The endermite roll is the pearl's own random (`this.random`), not the level's.
             expected_random = game.world.random.clone();
-            expected_random.next_float();
             game.projectile_hit(&pearl, hit()).unwrap();
             let player = game.player.as_ref().unwrap();
             assert_eq!(player.position, Vec3::new(12.0, 80.0, -4.0));

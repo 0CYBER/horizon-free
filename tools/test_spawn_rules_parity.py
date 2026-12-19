@@ -189,7 +189,9 @@ def empty_spawn_cases():
     for mob in ('blaze', 'zombie'):
         for block in ('minecraft:air', 'minecraft:torch', 'minecraft:redstone_torch',
                       'minecraft:redstone_torch[lit=false]', 'minecraft:lever', 'minecraft:stone'):
-            cases.append(f'{mob}/empty-spawn/{block} type=minecraft:{mob} mode=empty_spawn at0={block} y=64')
+            # A case's name is its one token without `=`, so a block state's properties use `-`.
+            name = f'{mob}/empty-spawn/{block}'.replace('=', '-')
+            cases.append(f'{name} type=minecraft:{mob} mode=empty_spawn at0={block} y=64')
     return cases
 
 

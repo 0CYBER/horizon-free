@@ -1747,6 +1747,8 @@ fn the_server_sends_a_dragons_silence_and_never_its_flaps_or_growls() {
 #[ignore = "daily"]
 fn an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on() {
     super::super::native_entity_refs::tests::with_game(|game| {
+        // Only the End's level has a fight for its crystals to report to.
+        game.dim = super::super::Dim::End;
         game.crystals.clear();
         let portal = [
             Vec3::new(3.5, 65.0, 0.5),
