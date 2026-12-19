@@ -428,15 +428,22 @@ pub const SLOT_SIDEBAR: &str = "sidebar";
 pub const SLOT_BELOW_NAME: &str = "below_name";
 /// Every `DisplaySlot` name, in id order.
 pub fn display_slots() -> Vec<String> {
-    let mut v: Vec<String> = ["list", "sidebar", "below_name"]
-        .iter()
-        .map(|s| (*s).to_owned())
-        .collect();
-    v.extend(team_colors().map(|c| format!("sidebar.team.{c}")));
-    v
+    display_slot_names().to_vec()
+}
+/// [`display_slots`], built once: for what runs every tick.
+pub fn display_slot_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut v: Vec<String> = ["list", "sidebar", "below_name"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        v.extend(team_colors().map(|c| format!("sidebar.team.{c}")));
+        v
+    })
 }
 pub fn display_slot_valid(name: &str) -> bool {
-    display_slots().iter().any(|s| s == name)
+    display_slot_names().iter().any(|s| s == name)
 }
 
 // ---- teams ---------------------------------------------------------------
@@ -1485,6 +1492,20 @@ pub use horizon_assets::component_codec::{canonical_component, canonical_style};
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn display_slot_names_are_vanillas_in_id_order() {
+        // DisplaySlot: list, sidebar, below_name, then sidebar.team.<color> in ChatFormatting order.
+        let slots = super::display_slots();
+        assert_eq!(slots.len(), 19);
+        assert_eq!(
+            &slots[..4],
+            ["list", "sidebar", "below_name", "sidebar.team.black"]
+        );
+        assert_eq!(slots[18], "sidebar.team.white");
+        assert_eq!(super::display_slot_names(), slots.as_slice());
+        assert!(super::display_slot_valid("sidebar.team.red"));
+        assert!(!super::display_slot_valid("sidebar.team.none"));
+    }
     use super::*;
     /// #14279: `PlayerTeam`'s `displayNameStyle` puts the team's name on hover
     /// and as insertion; `getFormattedDisplayName` brackets the name in it.

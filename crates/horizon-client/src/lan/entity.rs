@@ -1335,6 +1335,11 @@ pub struct Entities {
     flags: Vec<Vec<u8>>,
     /// Per-viewer entity indices newly paired this tick, kept between ticks.
     starts_scratch: Vec<Vec<usize>>,
+    /// `send_two_phase`'s and its caller's working vectors, kept between ticks (cleared each use).
+    active_scratch: Vec<usize>,
+    wanted_scratch: Vec<u8>,
+    needs_scratch: Vec<(bool, bool)>,
+    made_scratch: Vec<runs::Made<'static>>,
     /// Whether a client starts tracking each entity this tick.
     pairs: Vec<bool>,
     /// The entities that appeared or moved to another section this tick
@@ -2116,9 +2121,9 @@ impl Entities {
         self.starts_scratch = starts;
         // The entities with something to send or someone to pair with: an unchanged leash
         // is all the pass below would do with the rest, which is nothing.
-        let active: Vec<usize> = (0..entities.len())
-            .filter(|&index| !self.quiet[index] || self.pairs[index])
-            .collect();
+        let mut active = std::mem::take(&mut self.active_scratch);
+        active.clear();
+        active.extend((0..entities.len()).filter(|&index| !self.quiet[index] || self.pairs[index]));
         let apart = self.send_apart(viewers.len(), active.len());
         if self.send_runs() {
             self.send_two_phase(entities, riding, viewers, &active, apart, true);
@@ -2127,6 +2132,7 @@ impl Entities {
         } else {
             self.send_in_order(entities, riding, viewers, &active);
         }
+        self.active_scratch = active;
         // ChunkMap.removeEntity for the ones no longer in the level.
         if self.states.len() > stamped {
             self.states.retain(|s| s.seen == now);

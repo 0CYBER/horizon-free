@@ -906,7 +906,12 @@ impl Game<'_> {
         for b in self.bolts.iter().filter(|b| b.id > after) {
             add_state(out, b.id, "minecraft:lightning_bolt", b.at, 0.0, false);
         }
-        let default_tnt_state = self.pack.assets.registry.default_state("minecraft:tnt");
+        let default_tnt_state = self
+            .tnts
+            .iter()
+            .any(|t| t.id > after)
+            .then(|| self.pack.assets.registry.default_state("minecraft:tnt"))
+            .flatten();
         for t in self.tnts.iter().filter(|t| t.id > after) {
             let e = add_state(out, t.id, "minecraft:tnt", at(t.position), 0.0, t.on_ground);
             e.velocity = at(t.velocity);

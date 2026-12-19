@@ -8,7 +8,7 @@
 //! A server's commands change the board in place; each tick a player is
 //! sent the packets that turn what it was last sent into what it should
 //! have now, which are the ones `ServerScoreboard`'s callbacks send.
-use crate::scoreboard::{NumberFormat, RenderType, Scoreboard, component_tag, display_slots};
+use crate::scoreboard::{NumberFormat, RenderType, Scoreboard, component_tag, display_slot_names};
 use crate::text::COLORS;
 use horizon_core::nbt::Tag;
 use horizon_protocol::packets::play::{
@@ -48,7 +48,7 @@ fn format(f: Option<&NumberFormat>) -> Format {
 impl View {
     /// What the board's state gives a client.
     pub fn of(board: &Scoreboard) -> Self {
-        let slots = display_slots();
+        let slots = display_slot_names();
         let display: BTreeMap<i32, String> = board
             .display
             .iter()
