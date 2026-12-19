@@ -25,3 +25,21 @@ On success, `PatternMatch` reports `origin()`, `placement()`, `position(local)`,
 ```rust
 {{#include ../../examples/src/multiblocks.rs:validate_multiblock}}
 ```
+
+## Variable-size cuboids
+
+Tanks, boilers and reactors are often hollow cuboids built at any size within limits. `mod_api::CuboidPattern` finds one from a single block instead of a `Pattern` per size. `CuboidPattern::new(min, max, frame, faces, interior)` takes the smallest and largest outer sides `[x, y, z]` (frame included, each from 3 to `CuboidPattern::MAX_SIDE`, 64) and a `CellMatcher` for each part of the cuboid:
+
+- the frame: its edges and corners, the cells on two or three of its outer planes;
+- the faces: the cells on exactly one outer plane, such as casing, glass, valves or a controller;
+- the interior: every cell inside.
+
+`new` returns a `CuboidError` for a side under 3 (`TooSmall`), above 64 (`TooLarge`), or a minimum above its maximum (`MinAboveMax`).
+
+`CuboidPattern::find_level(level, host, origin)` (or `find(&world, origin)` against a `PatternWorld`) starts at `origin`, which must be a frame or face block, follows the frame and face blocks connected to it to the cuboid's bounds, and checks every cell inside those bounds. It returns `None` if `origin` is inside the cuboid, the bounds fall outside the size limits, a cell doesn't match its part, or a block in the bounds or next to the frame and faces isn't loaded. It never loads chunks or changes the world, and it reads each block in the bounds (at most `MAX_SIDE` on each side) and in the layer around them at most twice. A frame or face block touching the cuboid from outside stretches the bounds, so the cuboid isn't found: keep two structures a block apart, or give their casings different blocks.
+
+On success, `CuboidMatch` reports `min()`, `max()`, `size()`, whether a position `is_frame`, `is_face` or `is_interior`, the frame and face blocks as they were found (`shell()`), and the positions whose block matches a `CellMatcher` (`positions_matching_level(host, matcher)`), such as the valves on its faces.
+
+```rust
+{{#include ../../examples/src/multiblocks.rs:find_cuboid}}
+```

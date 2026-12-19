@@ -3,8 +3,12 @@
 //! A [`Pattern`] describes a 3D arrangement of blocks as bottom-to-top layers of
 //! character rows, interpreted through a [`Legend`]. Matching never mutates the
 //! world, never loads chunks, and performs no heap allocations.
+//!
+//! A [`CuboidPattern`] finds a hollow cuboid whose size the player chooses, within
+//! limits, from one of its frame or face blocks. It also never mutates the world or
+//! loads chunks; its search allocates and is bounded by [`CuboidPattern::MAX_SIDE`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
 
 use crate::{
@@ -433,6 +437,332 @@ impl<'a> PatternMatch<'a> {
     }
 }
 
+/// Why [`CuboidPattern::new`] refused a size range.
+// no wire: local construction error returned by CuboidPattern::new; never crosses the host/guest wire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CuboidError {
+    /// A minimum side is under 3, the smallest side with a frame on both ends and an interior between.
+    TooSmall {
+        /// Axis index: 0 for x, 1 for y, 2 for z.
+        axis: usize,
+        /// The refused minimum side.
+        side: i32,
+    },
+    /// A minimum side is larger than the maximum side on the same axis.
+    MinAboveMax {
+        /// Axis index: 0 for x, 1 for y, 2 for z.
+        axis: usize,
+        /// The minimum side.
+        min: i32,
+        /// The maximum side.
+        max: i32,
+    },
+    /// A maximum side is larger than [`CuboidPattern::MAX_SIDE`].
+    TooLarge {
+        /// Axis index: 0 for x, 1 for y, 2 for z.
+        axis: usize,
+        /// The refused maximum side.
+        side: i32,
+    },
+}
+
+impl fmt::Display for CuboidError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooSmall { axis, side } => write!(
+                f,
+                "cuboid multiblock minimum side {side} on axis {axis} is under 3"
+            ),
+            Self::MinAboveMax { axis, min, max } => write!(
+                f,
+                "cuboid multiblock minimum side {min} on axis {axis} is above its maximum {max}"
+            ),
+            Self::TooLarge { axis, side } => write!(
+                f,
+                "cuboid multiblock maximum side {side} on axis {axis} is above {}",
+                CuboidPattern::MAX_SIDE
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CuboidError {}
+
+/// A hollow cuboid multiblock whose size the player chooses, within limits on each axis.
+///
+/// Each cell of the cuboid is classified by how many of its six outer planes it lies on:
+/// two or more make it part of the frame (edges and corners), exactly one makes it a face
+/// cell, and none makes it interior. Unlike [`Pattern`], a search allocates: it remembers
+/// the blocks it visited.
+// no wire: local cuboid specification evaluated inside the mod; never crosses the host/guest wire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+// exhaustive: fields are private; constructed through CuboidPattern::new.
+pub struct CuboidPattern {
+    min: [i32; 3],
+    max: [i32; 3],
+    frame: CellMatcher,
+    faces: CellMatcher,
+    interior: CellMatcher,
+}
+
+impl CuboidPattern {
+    /// The largest side accepted on any axis, frame included. It bounds one search: the
+    /// bounds it follows stay within `MAX_SIDE` on each axis, and it reads each block in
+    /// them and in the layer around them at most twice.
+    pub const MAX_SIDE: i32 = 64;
+
+    /// A cuboid between `min` and `max` outer sides (`[x, y, z]`, frame included) whose
+    /// edges match `frame`, whose face cells match `faces` and whose inside matches
+    /// `interior`.
+    pub fn new(
+        min: [i32; 3],
+        max: [i32; 3],
+        frame: CellMatcher,
+        faces: CellMatcher,
+        interior: CellMatcher,
+    ) -> Result<Self, CuboidError> {
+        for (axis, (&low, &high)) in min.iter().zip(max.iter()).enumerate() {
+            if low < 3 {
+                return Err(CuboidError::TooSmall { axis, side: low });
+            }
+            if high > Self::MAX_SIDE {
+                return Err(CuboidError::TooLarge { axis, side: high });
+            }
+            if low > high {
+                return Err(CuboidError::MinAboveMax {
+                    axis,
+                    min: low,
+                    max: high,
+                });
+            }
+        }
+        Ok(Self {
+            min,
+            max,
+            frame,
+            faces,
+            interior,
+        })
+    }
+
+    /// The smallest outer sides accepted, `[x, y, z]`.
+    pub const fn min(&self) -> [i32; 3] {
+        self.min
+    }
+
+    /// The largest outer sides accepted, `[x, y, z]`.
+    pub const fn max(&self) -> [i32; 3] {
+        self.max
+    }
+
+    /// Find the cuboid that the frame or face block at `origin` belongs to in `world`.
+    ///
+    /// The search follows the frame and face blocks connected to `origin` and takes their
+    /// bounds as the cuboid, then checks every cell inside those bounds. It returns `None`
+    /// when `origin` is not a frame or face block of the cuboid, the bounds fall outside the
+    /// size limits, a cell doesn't match its part, or a block in the bounds or next to the
+    /// frame and faces can't be read. A frame or face block that touches the cuboid from
+    /// outside stretches the bounds, so the cuboid isn't found.
+    pub fn find(&self, world: &dyn PatternWorld, origin: [i32; 3]) -> Option<CuboidMatch> {
+        self.find_with(
+            origin,
+            |pos| world.block_state(pos),
+            |matcher, state| cell_matches_world(matcher, state, world),
+        )
+    }
+
+    /// Find the cuboid that the frame or face block at `origin` belongs to in `level`.
+    ///
+    /// Reads through `LevelRef::block_state` and never loads chunks: an unloaded block in
+    /// the bounds or next to the frame and faces makes it return `None`. See
+    /// [`CuboidPattern::find`] for the rules.
+    pub fn find_level(
+        &self,
+        level: LevelRef,
+        host: &dyn Host,
+        origin: [i32; 3],
+    ) -> Option<CuboidMatch> {
+        self.find_with(
+            origin,
+            |pos| level.block_state(host, pos),
+            |matcher, state| cell_matches_host(matcher, state, host),
+        )
+    }
+
+    fn find_with(
+        &self,
+        origin: [i32; 3],
+        read: impl Fn([i32; 3]) -> Option<BlockState>,
+        matches: impl Fn(&CellMatcher, BlockState) -> bool,
+    ) -> Option<CuboidMatch> {
+        let is_shell =
+            |state: BlockState| matches(&self.frame, state) || matches(&self.faces, state);
+        let (low, high) = self.shell_bounds(origin, &read, &is_shell)?;
+        let size = cuboid_size(low, high);
+        if (0..3).any(|axis| size[axis] < self.min[axis] || size[axis] > self.max[axis])
+            || outer_planes(origin, low, high) == 0
+        {
+            return None;
+        }
+        let mut shell = Vec::new();
+        for y in low[1]..=high[1] {
+            for z in low[2]..=high[2] {
+                for x in low[0]..=high[0] {
+                    let pos = [x, y, z];
+                    let state = read(pos)?;
+                    let planes = outer_planes(pos, low, high);
+                    let matcher = match planes {
+                        0 => &self.interior,
+                        1 => &self.faces,
+                        _ => &self.frame,
+                    };
+                    if !matches(matcher, state) {
+                        return None;
+                    }
+                    if planes > 0 {
+                        shell.push((pos, state));
+                    }
+                }
+            }
+        }
+        Some(CuboidMatch {
+            min: low,
+            max: high,
+            shell,
+        })
+    }
+
+    /// The bounds of the frame and face blocks connected to `origin` through their faces,
+    /// or `None` if `origin` isn't one, a block next to one can't be read, or the bounds grow
+    /// past `max` on any axis. Each block is read once.
+    fn shell_bounds(
+        &self,
+        origin: [i32; 3],
+        read: &impl Fn([i32; 3]) -> Option<BlockState>,
+        is_shell: &impl Fn(BlockState) -> bool,
+    ) -> Option<([i32; 3], [i32; 3])> {
+        const STEPS: [(usize, i32); 6] = [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)];
+        if !is_shell(read(origin)?) {
+            return None;
+        }
+        let (mut low, mut high) = (origin, origin);
+        let mut seen = HashSet::from([origin]);
+        let mut queue = VecDeque::from([origin]);
+        while let Some(pos) = queue.pop_front() {
+            for (axis, step) in STEPS {
+                let mut next = pos;
+                let Some(coordinate) = pos[axis].checked_add(step) else {
+                    continue;
+                };
+                next[axis] = coordinate;
+                if !seen.insert(next) || !is_shell(read(next)?) {
+                    continue;
+                }
+                low[axis] = low[axis].min(coordinate);
+                high[axis] = high[axis].max(coordinate);
+                if cuboid_size(low, high)[axis] > self.max[axis] {
+                    return None;
+                }
+                queue.push_back(next);
+            }
+        }
+        Some((low, high))
+    }
+}
+
+/// A hollow cuboid found by [`CuboidPattern::find`] or [`CuboidPattern::find_level`].
+// no wire: local search result kept inside the mod; never crosses the host/guest wire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+// exhaustive: fields are private; constructed only by CuboidPattern::find and CuboidPattern::find_level.
+pub struct CuboidMatch {
+    min: [i32; 3],
+    max: [i32; 3],
+    shell: Vec<([i32; 3], BlockState)>,
+}
+
+impl CuboidMatch {
+    /// The corner with the smallest x, y and z.
+    pub const fn min(&self) -> [i32; 3] {
+        self.min
+    }
+
+    /// The corner with the largest x, y and z.
+    pub const fn max(&self) -> [i32; 3] {
+        self.max
+    }
+
+    /// The outer sides `[x, y, z]`, frame included.
+    pub fn size(&self) -> [i32; 3] {
+        cuboid_size(self.min, self.max)
+    }
+
+    /// Whether `pos` is inside the cuboid, frame included.
+    pub fn contains(&self, pos: [i32; 3]) -> bool {
+        (0..3).all(|axis| (self.min[axis]..=self.max[axis]).contains(&pos[axis]))
+    }
+
+    /// Whether `pos` is on the frame: an edge or a corner.
+    pub fn is_frame(&self, pos: [i32; 3]) -> bool {
+        self.contains(pos) && outer_planes(pos, self.min, self.max) >= 2
+    }
+
+    /// Whether `pos` is a face cell: on the outside, but not on an edge.
+    pub fn is_face(&self, pos: [i32; 3]) -> bool {
+        self.contains(pos) && outer_planes(pos, self.min, self.max) == 1
+    }
+
+    /// Whether `pos` is inside the frame and faces.
+    pub fn is_interior(&self, pos: [i32; 3]) -> bool {
+        self.contains(pos) && outer_planes(pos, self.min, self.max) == 0
+    }
+
+    /// Every frame and face cell with the block state it had when the cuboid was found,
+    /// in y, then z, then x order.
+    pub fn shell(&self) -> impl Iterator<Item = ([i32; 3], BlockState)> + '_ {
+        self.shell.iter().copied()
+    }
+
+    /// Frame and face positions whose block, as found, satisfies `matcher` in `world`,
+    /// such as the valves on a tank's faces.
+    pub fn positions_matching<'a>(
+        &'a self,
+        world: &'a dyn PatternWorld,
+        matcher: &'a CellMatcher,
+    ) -> impl Iterator<Item = [i32; 3]> + 'a {
+        self.shell
+            .iter()
+            .filter(move |(_, state)| cell_matches_world(matcher, *state, world))
+            .map(|(pos, _)| *pos)
+    }
+
+    /// Frame and face positions whose block, as found, satisfies `matcher` through `host`.
+    pub fn positions_matching_level<'a>(
+        &'a self,
+        host: &'a dyn Host,
+        matcher: &'a CellMatcher,
+    ) -> impl Iterator<Item = [i32; 3]> + 'a {
+        self.shell
+            .iter()
+            .filter(move |(_, state)| cell_matches_host(matcher, *state, host))
+            .map(|(pos, _)| *pos)
+    }
+}
+
+fn cuboid_size(low: [i32; 3], high: [i32; 3]) -> [i32; 3] {
+    std::array::from_fn(|axis| {
+        (i64::from(high[axis]) - i64::from(low[axis]) + 1)
+            .try_into()
+            .unwrap_or(i32::MAX)
+    })
+}
+
+fn outer_planes(pos: [i32; 3], low: [i32; 3], high: [i32; 3]) -> usize {
+    (0..3)
+        .filter(|&axis| pos[axis] == low[axis] || pos[axis] == high[axis])
+        .count()
+}
+
 fn check_dimensions(size: [usize; 3]) -> Result<[i32; 3], PatternError> {
     let Ok(w) = i32::try_from(size[0]) else {
         return Err(PatternError::TooLarge { size });
@@ -509,6 +839,10 @@ fn is_air_in_host(host: &dyn Host, state: BlockState) -> bool {
         Ok("minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
     )
 }
+
+#[cfg(test)]
+#[path = "multiblock/cuboid_tests.rs"]
+mod cuboid_tests;
 
 #[cfg(test)]
 mod tests {

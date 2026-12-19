@@ -34,3 +34,33 @@ pub fn find_hatches(
     None
 }
 // ANCHOR_END: validate_multiblock
+
+// ANCHOR: find_cuboid
+/// A tank between 3×3×3 and 18×18×18: a casing frame, tagged faces (casing, glass or
+/// valves) and air inside.
+pub fn tank_pattern(casing: BlockKey) -> Result<mod_api::CuboidPattern, mod_api::CuboidError> {
+    mod_api::CuboidPattern::new(
+        [3, 3, 3],
+        [18, 18, 18],
+        CellMatcher::Block(casing),
+        CellMatcher::Tag("example:tank_faces".into()),
+        CellMatcher::Air,
+    )
+}
+
+/// The valves of the tank that `clicked`, one of its frame or face blocks, belongs to,
+/// or `None` while the tank isn't whole.
+pub fn tank_valves(
+    pattern: &mod_api::CuboidPattern,
+    level: LevelRef,
+    host: &dyn Host,
+    clicked: [i32; 3],
+    valve: BlockKey,
+) -> Option<Vec<[i32; 3]>> {
+    let tank = pattern.find_level(level, host, clicked)?;
+    Some(
+        tank.positions_matching_level(host, &CellMatcher::Block(valve))
+            .collect(),
+    )
+}
+// ANCHOR_END: find_cuboid
