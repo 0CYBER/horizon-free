@@ -8,29 +8,34 @@ struct Sprite {
 
 pub(super) struct MaterialAnimations {
     sprites: Vec<Sprite>,
+    by_layer: std::collections::HashMap<u32, usize>,
 }
 
 impl MaterialAnimations {
     pub(super) fn new(animations: &[SpriteAnimation]) -> Self {
-        Self {
-            sprites: animations
-                .iter()
-                .filter(|animation| animation.has_materials())
-                .map(|animation| {
-                    // Resource upload uses the clip's declared first frame too.
-                    let first = animation.frame(0);
-                    let shown = std::array::from_fn(|kind| {
-                        animation
-                            .material_frames(kind)
-                            .map(|frames| first % frames.len())
-                    });
-                    Sprite {
-                        animation: animation.clone(),
-                        shown,
-                    }
-                })
-                .collect(),
-        }
+        let sprites: Vec<Sprite> = animations
+            .iter()
+            .filter(|animation| animation.has_materials())
+            .map(|animation| {
+                // Resource upload uses the clip's declared first frame too.
+                let first = animation.frame(0);
+                let shown = std::array::from_fn(|kind| {
+                    animation
+                        .material_frames(kind)
+                        .map(|frames| first % frames.len())
+                });
+                Sprite {
+                    animation: animation.clone(),
+                    shown,
+                }
+            })
+            .collect();
+        let by_layer = sprites
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.animation.layer, i))
+            .collect();
+        Self { sprites, by_layer }
     }
 
     /// Emit complete data mip chains only for companions whose selected frame changed.
@@ -51,9 +56,10 @@ impl MaterialAnimations {
     ) -> [Vec<u32>; 2] {
         let mut changed = [Vec::new(), Vec::new()];
         for (layer, frame) in selected {
-            let Some(sprite) = self.sprites.iter_mut().find(|s| s.animation.layer == layer) else {
+            let Some(&index) = self.by_layer.get(&layer) else {
                 continue;
             };
+            let sprite = &mut self.sprites[index];
             for kind in 0..2 {
                 let Some(frames) = sprite.animation.material_frames(kind) else {
                     continue;
