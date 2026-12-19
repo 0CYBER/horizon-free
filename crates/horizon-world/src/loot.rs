@@ -3801,6 +3801,17 @@ impl<R: RandomSource> Context<'_, R> {
                         if id == "minecraft:custom_name" || id == "minecraft:item_name" {
                             stack.names.retain(|(k, _)| *k != id);
                         }
+                        // `ItemStack.set` drops a value equal to the item's own default
+                        // from the patch: an empty container (or bee list, or banner
+                        // layers) copied from the block entity leaves no component.
+                        if matches!(
+                            id.as_str(),
+                            "minecraft:container" | "minecraft:bees" | "minecraft:banner_patterns"
+                        ) && matches!(&tag, Tag::List(l) if l.is_empty())
+                        {
+                            stack.components.retain(|(k, _)| *k != id);
+                            continue;
+                        }
                         set_loot_component(&mut stack, &id, Some(tag));
                     }
                 }
@@ -6214,6 +6225,29 @@ mod native_kinds_tests {
             "{:?}",
             items[0].components
         );
+    }
+
+    /// A block entity's empty container equals the item's default, so the
+    /// drop of an empty shulker box carries no `minecraft:container`.
+    #[test]
+    fn copy_components_skips_an_empty_container() {
+        let data = table(
+            "copy_components_empty",
+            r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:red_shulker_box",
+                "modifier":{"type":"minecraft:copy_components","source":"block_entity","include":["minecraft:container"]}}]}]}"#,
+        );
+        let place = LootPlace {
+            block_entity_components: Some(Tag::compound([(
+                "minecraft:container",
+                Tag::List(Vec::new()),
+            )])),
+            ..LootPlace::default()
+        };
+        let mut random = LegacyRandom::new(1);
+        let items = with_native_loot_place(place, || {
+            data.roll_entity("minecraft:test", &mut random, &EntityLootParams::default())
+        });
+        assert!(items[0].components.is_empty(), "{:?}", items[0].components);
     }
 
     /// `SetRandomDyesFunction` mixes one picked dye in and takes the
