@@ -274,7 +274,6 @@ pub(super) fn acts_on_player(e: &MobEvent) -> bool {
 /// helps whoever owns it (`OwnerHurtByTargetGoal`, `OwnerHurtTargetGoal`), and
 /// the window's own player is a guest of its server thread.
 fn guest_view(mut v: PlayerView, uuid: u128, moved: [f64; 3], hidden: bool) -> PlayerView {
-    v.hero = false;
     v.velocity = Vec3::new(moved[0], moved[1], moved[2]);
     v.uuid = horizon_client::lan::playerdata::uuid_ints(uuid);
     v.allies = Default::default();
