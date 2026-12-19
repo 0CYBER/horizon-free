@@ -424,6 +424,10 @@ pub struct NativeFrame {
     /// Whether the pack's material reads `reflection` (`NativePack::new`): else no mirror
     /// is drawn and `has_reflection` stays 0.
     pub reflects: bool,
+    /// Whether the water mirror draws at full world resolution (`[reflection] scale = 1`).
+    pub reflection_full: bool,
+    /// The device's `max_texture_dimension_2d`, for clamping `frame.reflection_resolution`.
+    max_texture_dimension_2d: u32,
     /// Whether the pack's material reads `opaque_depth` or `opaque_color`
     /// (`NativePack::new`): else they stay 1×1 and unwritten, and the world pass doesn't break
     /// before translucent terrain to copy them.
@@ -523,19 +527,29 @@ fn frame_entry(visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-/// The size of the water mirror for a world of `size`: half of it, its longer side at most
+/// The size of the water mirror for a world of `size`: half of it with its longer side at most
 /// `MIRROR_MAX` (a supersampled world's mirror would cost as much as the world itself, and the
-/// waves blur it anyway).
-pub fn reflection_size(size: [u32; 2]) -> [u32; 2] {
-    let half = size.map(|s| s.div_ceil(2).max(1));
-    let long = half[0].max(half[1]);
-    if long <= MIRROR_MAX {
-        return half;
+/// waves blur it anyway), or the world's full size when `full` is true (`[reflection] scale = 1`),
+/// in both cases capped at `max_side` (the device's `max_texture_dimension_2d`).
+pub fn reflection_size(size: [u32; 2], full: bool, max_side: u32) -> [u32; 2] {
+    let target = if full {
+        size.map(|s| s.max(1))
+    } else {
+        size.map(|s| s.div_ceil(2).max(1))
+    };
+    let cap = if full {
+        max_side.max(1)
+    } else {
+        MIRROR_MAX.min(max_side.max(1))
+    };
+    let long = target[0].max(target[1]);
+    if long <= cap {
+        return target;
     }
-    half.map(|s| ((u64::from(s) * u64::from(MIRROR_MAX)).div_ceil(u64::from(long)) as u32).max(1))
+    target.map(|s| ((u64::from(s) * u64::from(cap)).div_ceil(u64::from(long)) as u32).max(1))
 }
 
-/// The longest side of the water mirror, in pixels: half of a 4K world at 100%.
+/// The longest side of the half-resolution water mirror, in pixels: half of a 4K world at 100%.
 const MIRROR_MAX: u32 = 1920;
 
 #[cfg(test)]
@@ -544,13 +558,26 @@ mod reflection_size_tests {
 
     #[test]
     fn the_mirror_is_half_the_world_up_to_1920_on_its_long_side() {
-        assert_eq!(reflection_size([3840, 2160]), [1920, 1080]);
-        assert_eq!(reflection_size([1921, 1081]), [961, 541]);
+        assert_eq!(reflection_size([3840, 2160], false, 8192), [1920, 1080]);
+        assert_eq!(reflection_size([1921, 1081], false, 8192), [961, 541]);
         // a world at 200% of a 4K window: the mirror stays at half of 4K
-        assert_eq!(reflection_size([7680, 4320]), [1920, 1080]);
+        assert_eq!(reflection_size([7680, 4320], false, 8192), [1920, 1080]);
         // a tall window caps its height
-        assert_eq!(reflection_size([2000, 8000]), [480, 1920]);
-        assert_eq!(reflection_size([0, 0]), [1, 1]);
+        assert_eq!(reflection_size([2000, 8000], false, 8192), [480, 1920]);
+        assert_eq!(reflection_size([0, 0], false, 8192), [1, 1]);
+        // a device limit below MIRROR_MAX still clamps safely
+        assert_eq!(reflection_size([3840, 2160], false, 1024), [1024, 576]);
+    }
+
+    #[test]
+    fn full_scale_mirror_keeps_world_size_up_to_device_limit() {
+        assert_eq!(reflection_size([1920, 1080], true, 8192), [1920, 1080]);
+        assert_eq!(reflection_size([2560, 1440], true, 8192), [2560, 1440]);
+        assert_eq!(reflection_size([3840, 2160], true, 8192), [3840, 2160]);
+        assert_eq!(reflection_size([10000, 5000], true, 8192), [8192, 4096]);
+        assert_eq!(reflection_size([5000, 10000], true, 8192), [4096, 8192]);
+        assert_eq!(reflection_size([0, 0], true, 8192), [1, 1]);
+        assert_eq!(reflection_size([3840, 2160], true, 0), [1, 1]);
     }
 }
 
@@ -737,6 +764,8 @@ impl NativeFrame {
             shadow_keepable: false,
             moon_period: None,
             reflects: false,
+            reflection_full: false,
+            max_texture_dimension_2d: device.limits().max_texture_dimension_2d,
             reads_opaque: false,
             linear,
             decoder: Decoder::new(device, linear),
@@ -1177,6 +1206,9 @@ impl NativeFrame {
         if !self.reflects {
             inputs.has_reflection = 0;
         }
+        inputs.reflection_resolution =
+            reflection_size(size, self.reflection_full, self.max_texture_dimension_2d)
+                .map(|s| s as f32);
         let view_proj = (Mat4::from_cols_array_2d(&inputs.projection)
             * Mat4::from_cols_array_2d(&inputs.view))
         .to_cols_array_2d();
@@ -2138,7 +2170,7 @@ pub fn frame_inputs(
         in_lava: f32::from(u8::from(pack.eye_in as u32 == 2)),
         water_plane: frame.water_plane.unwrap_or(0.0),
         has_reflection: u32::from(frame.water_plane.is_some()),
-        reflection_resolution: reflection_size(size).map(|s| s as f32),
+        reflection_resolution: reflection_size(size, false, MIRROR_MAX).map(|s| s as f32),
         mods: pack.mod_params,
         light_direction: match shadow {
             Some(s) => super::pack_uniforms::moon_light(frame, s, moon),

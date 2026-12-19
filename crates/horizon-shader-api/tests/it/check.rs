@@ -175,6 +175,53 @@ fn sky(input: SkyInput) -> vec4<f32> {
 }
 
 #[test]
+fn reflection_scale_option_needs_no_override() {
+    let manifest = |keys: &str, opt: &str| {
+        format!(
+            "schema = 1\nid = \"mirror_scale\"\nname = \"Mirror scale\"\nversion = \"1\"\n\
+             api = \"0.2\"\n[material]\nfile = \"m.wgsl\"\n[reflection]\n{keys}\n{opt}"
+        )
+    };
+    let material = "fn material(input: MaterialInput) -> Surface {\n    \
+                    return Surface(textureSampleLevel(reflection, reflection_sampler, input.screen, 0.0));\n}\n";
+    let bool_opt = "[[options]]\nid = \"hi_mirror\"\nname = \"Sharp mirror\"\ntype = \"bool\"\n\
+                    default = false\n";
+    let choice_opt = "[[options]]\nid = \"mirror_res\"\nname = \"Mirror scale\"\ntype = \"choice\"\n\
+                      values = [\"0.5\", \"1\"]\ndefault = \"0.5\"\n";
+
+    for (keys, opt, expected_id) in [
+        ("scale_option = \"hi_mirror\"\n", bool_opt, "hi_mirror"),
+        ("scale_option = \"mirror_res\"\n", choice_opt, "mirror_res"),
+    ] {
+        let files = [
+            (MANIFEST.to_owned(), manifest(keys, opt).into_bytes()),
+            ("m.wgsl".to_owned(), material.as_bytes().to_vec()),
+        ]
+        .into();
+        let report = check(&Pack::from_files(files).unwrap()).unwrap();
+        assert_eq!(
+            report.reflection.unwrap().scale_option.as_deref(),
+            Some(expected_id)
+        );
+    }
+
+    // Without `scale_option`, the unreferenced option is still rejected for missing an override.
+    let files = [
+        (MANIFEST.to_owned(), manifest("", bool_opt).into_bytes()),
+        ("m.wgsl".to_owned(), material.as_bytes().to_vec()),
+    ]
+    .into();
+    let errs = check(&Pack::from_files(files).unwrap()).unwrap_err();
+    assert!(
+        errs.iter().any(|p| {
+            p.message
+                .contains("option \"hi_mirror\": no stage declares `override hi_mirror: bool`")
+        }),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn world_and_darkness_frame_fields_compile_when_named() {
     let manifest = "\
 schema = 1

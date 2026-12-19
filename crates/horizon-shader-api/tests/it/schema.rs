@@ -1347,3 +1347,128 @@ fn a_pack_texture_with_depth_is_a_3d_texture_of_stacked_slices() {
         assert!(e.contains("2 to 256 slices"), "{e}");
     }
 }
+
+#[test]
+fn reflection_scale_accepts_half_or_one_and_validates_scale_option() {
+    let head = "schema = 1\nid = \"r\"\nname = \"R\"\nversion = \"1\"\napi = \"0.2\"\n\
+                [material]\nfile = \"m.wgsl\"\n";
+    let refused = |body: &str, needle: &str| {
+        let e = Manifest::parse(&format!("{head}{body}"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(needle), "{needle:?} not in {e:?}");
+    };
+
+    // Absent `[reflection]` and empty `[reflection]` leave scale unset (0.5 at runtime).
+    assert_eq!(Manifest::parse(head).unwrap().reflection, None);
+    let empty = Manifest::parse(&format!("{head}[reflection]\n")).unwrap();
+    let r = empty.reflection.unwrap();
+    assert_eq!((r.option, r.scale, r.scale_option), (None, None, None));
+
+    // Explicit valid scales: 0.5, integer 1, float 1.0.
+    for (toml_val, expected) in [("0.5", 0.5), ("1", 1.0), ("1.0", 1.0)] {
+        let m = Manifest::parse(&format!("{head}[reflection]\nscale = {toml_val}\n")).unwrap();
+        assert_eq!(m.reflection.unwrap().scale, Some(expected));
+    }
+
+    // Valid scale_option kinds: bool, choice of 0.5/1/1.0.
+    let bool_opt = Manifest::parse(&format!(
+        "{head}[reflection]\nscale_option = \"hi\"\n\
+         [[options]]\nid = \"hi\"\nname = \"Hi\"\ntype = \"bool\"\ndefault = false\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        bool_opt.reflection.unwrap().scale_option.as_deref(),
+        Some("hi")
+    );
+    let choice_opt = Manifest::parse(&format!(
+        "{head}[reflection]\nscale_option = \"mscale\"\n\
+         [[options]]\nid = \"mscale\"\nname = \"Scale\"\ntype = \"choice\"\n\
+         values = [\"0.5\", \"1\", \"1.0\"]\ndefault = \"0.5\"\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        choice_opt.reflection.unwrap().scale_option.as_deref(),
+        Some("mscale")
+    );
+
+    // Invalid scale values.
+    for bad in ["0.25", "0.3", "0.0", "-0.5", "2.0"] {
+        refused(
+            &format!("[reflection]\nscale = {bad}\n"),
+            "[reflection] scale",
+        );
+    }
+
+    // Invalid scale_option references and types.
+    refused(
+        "[reflection]\nscale_option = \"missing\"\n",
+        "reflection.scale_option: `missing` is no bool or choice of scales",
+    );
+    refused(
+        "[reflection]\nscale_option = \"s\"\n\
+         [[options]]\nid = \"s\"\nname = \"S\"\ntype = \"float\"\n\
+         min = 0.5\nmax = 1.0\nstep = 0.5\ndefault = 0.5\n",
+        "reflection.scale_option: `s` is no bool or choice of scales",
+    );
+    refused(
+        "[reflection]\nscale_option = \"s\"\n\
+         [[options]]\nid = \"s\"\nname = \"S\"\ntype = \"choice\"\n\
+         values = [\"0.5\", \"0.25\"]\ndefault = \"0.5\"\n",
+        "reflection.scale_option: `s` is no bool or choice of scales",
+    );
+    refused(
+        "[reflection]\nscale_option = \"s\"\n\
+         [[options]]\nid = \"s\"\nname = \"S\"\ntype = \"choice\"\n\
+         values = [\"0.50000001\", \"1\"]\ndefault = \"1\"\n",
+        "reflection.scale_option: `s` is no bool or choice of scales",
+    );
+    refused(
+        "[reflection]\nscale_option = \"s\"\n\
+         [[options]]\nid = \"s\"\nname = \"S\"\ntype = \"choice\"\n\
+         values = [\"low\", \"high\"]\ndefault = \"low\"\n",
+        "reflection.scale_option: `s` is no bool or choice of scales",
+    );
+    refused(
+        "[reflection]\nscale_option = \"s\"\n\
+         [[options]]\nid = \"s\"\nname = \"S\"\ntype = \"int\"\n\
+         min = 0\nmax = 1\ndefault = 1\n",
+        "reflection.scale_option: `s` is no bool or choice of scales",
+    );
+
+    // `[reflection]` with scale or scale_option still requires `[material]`.
+    let no_mat = "schema = 1\nid = \"r\"\nname = \"R\"\nversion = \"1\"\napi = \"0.2\"\n\
+                  [sky]\nfile = \"s.wgsl\"\n[reflection]\nscale = 1.0\n";
+    assert!(
+        Manifest::parse(no_mat)
+            .unwrap_err()
+            .to_string()
+            .contains("[reflection] needs [material]")
+    );
+
+    // Reject `scale` and `scale_option` on non-`[reflection]` stages/sections.
+    let small = "schema = 1\nid = \"p\"\nname = \"P\"\nversion = \"1\"\napi = \"0.2\"\n";
+    for (section, needle) in [
+        (
+            "[material]\nfile = \"m.wgsl\"\nscale = 1.0\n",
+            "`scale` and `output` are keys of [[post]] only",
+        ),
+        (
+            "[sky]\nfile = \"s.wgsl\"\nscale_option = \"hi\"\n",
+            "unknown field `scale_option`",
+        ),
+        (
+            "[material]\nfile = \"m.wgsl\"\nscale_option = \"hi\"\n",
+            "unknown field `scale_option`",
+        ),
+        (
+            "[material]\nfile = \"m.wgsl\"\n[shadow]\nscale = 1.0\n",
+            "unknown field `scale`",
+        ),
+    ] {
+        let e = Manifest::parse(&format!("{small}{section}"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(needle), "{needle:?} not in {e:?}");
+    }
+}

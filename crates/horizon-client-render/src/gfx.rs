@@ -1089,7 +1089,7 @@ impl<'a> MeshFacts<'a> {
     }
 }
 /// The water mirror's targets: the world as a camera mirrored about the water plane sees
-/// it, at half the world's resolution (the material stage's `reflection`).
+/// it, at half or full resolution (`[reflection] scale`; the material stage's `reflection`).
 struct MirrorTarget {
     size: [u32; 2],
     color: wgpu::TextureView,
@@ -13356,8 +13356,8 @@ impl Renderer {
         }
         laps.lap("r_pack_inputs");
         // The water mirror, for one of Horizon's own packs that reads it: the world as a
-        // camera mirrored about the water plane sees it, into a half-resolution target the
-        // material stage samples as `reflection`.
+        // camera mirrored about the water plane sees it, into a target the material stage
+        // samples as `reflection` (half resolution by default, full under `[reflection] scale = 1`).
         let mut reflection = None;
         if let Some(plane) = mirror_plane {
             let world = self
@@ -13365,7 +13365,12 @@ impl Renderer {
                 .size()
                 .filter(|_| scaled.is_some())
                 .unwrap_or([self.config.width, self.config.height]);
-            let size = native_post::reflection_size(world);
+            let full = self.executor.is_some_and(|c| c.reflection_full);
+            let size = native_post::reflection_size(
+                world,
+                full,
+                self.device.limits().max_texture_dimension_2d,
+            );
             // Without the room for its targets (#13624) water draws without the reflection;
             // the old ones go first, and that size is not tried again.
             if self.mirror.as_ref().is_none_or(|m| m.size != size)

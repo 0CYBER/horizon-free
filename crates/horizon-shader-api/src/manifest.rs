@@ -357,7 +357,8 @@ fn default_shadow_distance() -> f32 {
 }
 
 /// `[reflection]`: when Horizon draws the water mirror the material stage reads as
-/// `reflection`. Without it, whenever the stage reads that texture.
+/// `reflection`, and at what share of the world's size. Without it, whenever the stage reads
+/// that texture, at half resolution.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Reflection {
@@ -365,6 +366,14 @@ pub struct Reflection {
     /// if any.
     #[serde(default)]
     pub option: Option<String>,
+    /// The share of the world's size the mirror draws at: `1` or `0.5` (`0.5` when absent).
+    #[serde(default)]
+    pub scale: Option<f32>,
+    /// An option that picks the mirror's scale: a `bool` (`false` for `0.5`, `true` for `1.0`),
+    /// or a `choice` whose values are all in `REFLECTION_SCALES`. When set, its value replaces
+    /// `scale`.
+    #[serde(default)]
+    pub scale_option: Option<String>,
 }
 
 /// `[[textures]]`: a PNG of the pack every stage reads, as `<id>` and `<id>_sampler`.
@@ -647,6 +656,8 @@ pub struct Stage {
 
 /// The scales a post pass may draw at.
 pub const POST_SCALES: [f32; 3] = [1.0, 0.5, 0.25];
+/// The scales the water mirror (`[reflection] scale`) may draw at.
+pub const REFLECTION_SCALES: [f32; 2] = [1.0, 0.5];
 /// The tilts `[sky] sun_path_rotation` may take, in degrees.
 pub const SUN_PATH_ROTATIONS: std::ops::RangeInclusive<f32> = -90.0..=90.0;
 /// The days `[sky] moon_period` may take.
@@ -1132,7 +1143,7 @@ impl Manifest {
             || raw.sky.iter().any(|s| s.output.is_some())
         {
             return Err(err(
-                "`scale` and `output` are keys of [[post]] only (and `scale` of [sky])".into(),
+                "`scale` and `output` are keys of [[post]] only (and `scale` of [sky] and [reflection])".into(),
             ));
         }
         if raw
@@ -1594,6 +1605,31 @@ impl Manifest {
                 && !options.iter().any(|o| o.id == *id)
             {
                 return Err(err(format!("reflection.option: `{id}` is no option")));
+            }
+            if let Some(scale) = r.scale
+                && !REFLECTION_SCALES.contains(&scale)
+            {
+                return Err(err(format!(
+                    "[reflection] scale {scale} is not one of {REFLECTION_SCALES:?}"
+                )));
+            }
+            if let Some(id) = &r.scale_option {
+                let scale_ok = |v: f64| REFLECTION_SCALES.iter().any(|&s| v == f64::from(s));
+                let valid = options.iter().any(|o| {
+                    o.id == *id
+                        && match &o.kind {
+                            OptionKind::Bool { .. } => true,
+                            OptionKind::Choice { values, .. } => (0..values.len())
+                                .all(|i| o.kind.number(i as f64).is_some_and(scale_ok)),
+                            _ => false,
+                        }
+                });
+                if !valid {
+                    return Err(err(format!(
+                        "reflection.scale_option: `{id}` is no bool or choice of scales in \
+                         {REFLECTION_SCALES:?}"
+                    )));
+                }
             }
         }
         if let Some(s) = &raw.shadow {

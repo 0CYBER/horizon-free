@@ -543,6 +543,7 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
                 .chain(&s.distance_option)
                 .chain(&s.entities_option)
         })
+        .chain(m.reflection.iter().flat_map(|r| &r.scale_option))
         .chain(m.sky.iter().flat_map(|s| &s.moon_period_option))
         .chain(m.sky.iter().flat_map(|s| &s.sun_path_rotation_option))
         .chain(m.post.iter().filter_map(|s| s.option.as_ref()))
