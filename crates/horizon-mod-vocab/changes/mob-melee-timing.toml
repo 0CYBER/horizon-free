@@ -1,0 +1,3 @@
+ids = ["type:GoalSpec", "call:BackendMut::mob_add_goal", "call:BackendMut::mob_add_target_goal"]
+why = "Adds the last GoalSpec variant MeleeAttackTimed { speed, follow_unseen, delay, hit_tick, reach_sqr } for mobs whose melee blow lands at a tick of an attack animation; mob_add_goal and mob_add_target_goal take it."
+migrate = "Additive: the new variant comes last, so the wire numbers of the older variants do not change. A mod that matches GoalSpec exhaustively needs an arm for it."

@@ -562,6 +562,28 @@ pub enum GoalSpec {
         /// Also alert nearby mobs of the same kind, as `setAlert()`.
         alert: bool,
     },
+    /// A `MeleeAttackGoal` whose blow lands at a tick of an attack
+    /// animation, not after a cooldown: the constructor a mod's
+    /// `AnimationAttackGoal(mob, speed, followUnseen, attackDelay,
+    /// attackTick)` has. A target within `reach_sqr` starts a counter at 1;
+    /// it counts up each tick and goes back to 0 on reaching `delay`; the
+    /// blow is dealt on the tick the counter equals `hit_tick`, while the
+    /// target is in reach (a `hit_tick` of `delay` or more never hits). The
+    /// goal gives up after 60 ticks without the target in reach. Its kind id
+    /// is `melee_attack`, like [`GoalSpec::MeleeAttack`]'s.
+    MeleeAttackTimed {
+        /// Movement speed multiplier while the goal runs; 1.0 is the mob's normal speed.
+        speed: f64,
+        /// Keep chasing a target the mob can no longer see.
+        follow_unseen: bool,
+        /// `attackDelay`: ticks of one swing; at least 1.
+        delay: i32,
+        /// `attackTick`: the tick of the swing that deals the blow; at least 1.
+        hit_tick: i32,
+        /// `getMeleeAttackRangeSqr`: the squared distance between the mob's
+        /// and the target's positions that counts as in reach.
+        reach_sqr: f64,
+    },
 }
 
 impl GoalSpec {
@@ -591,6 +613,7 @@ impl GoalSpec {
             Self::TryFindWater => "try_find_water",
             Self::NearestTarget { .. } => "nearest_target",
             Self::HurtByTarget { .. } => "hurt_by_target",
+            Self::MeleeAttackTimed { .. } => "melee_attack",
         }
     }
 }

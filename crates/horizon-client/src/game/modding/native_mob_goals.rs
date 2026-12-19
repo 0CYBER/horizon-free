@@ -6,7 +6,8 @@ use horizon_client::mobs::{
     goals::{
         Avoid, AvoidEntity, BreathAir, Breed, ClimbOnTopOfPowderSnow, Cx, EatBlock, FleeSun, Float,
         FollowMob, FollowParent, Goal, HurtByTarget, LeapAtTarget, LookAtPlayer, MeleeAttack,
-        NearestTarget, Panic, Prey, RandomLookAround, RestrictSun, Stroll, Tempt, TryFindWater,
+        MeleeTiming, NearestTarget, Panic, Prey, RandomLookAround, RestrictSun, Stroll, Tempt,
+        TryFindWater,
     },
     nav::NavKind,
 };
@@ -412,6 +413,30 @@ impl Game<'_> {
                     return None;
                 }
                 Some(Box::new(MeleeAttack::new(*speed, *follow_unseen)))
+            }
+            GoalSpec::MeleeAttackTimed {
+                speed,
+                follow_unseen,
+                delay,
+                hit_tick,
+                reach_sqr,
+            } => {
+                if !speed.is_finite()
+                    || *speed < 0.0
+                    || !reach_sqr.is_finite()
+                    || *reach_sqr < 0.0
+                    || *delay < 1
+                    || *hit_tick < 1
+                {
+                    return None;
+                }
+                Some(Box::new(MeleeAttack::new(*speed, *follow_unseen).timed(
+                    MeleeTiming {
+                        delay: *delay,
+                        hit_tick: *hit_tick,
+                        reach_sqr: *reach_sqr,
+                    },
+                )))
             }
             GoalSpec::LeapAtTarget { yd } => {
                 if !yd.is_finite() {
