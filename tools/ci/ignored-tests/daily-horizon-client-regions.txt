@@ -82,6 +82,7 @@ horizon-client game::regions::tests::a_disconnected_last_sleeper_and_stop_region
 horizon-client game::regions::tests::region_split_merge_and_take_back_preserve_player_beds_with_their_chunk lib daily resources
 horizon-client game::regions::tests::stop_regions_adopts_born_drains_transfers_and_takes_returned_raids lib daily resources
 horizon-client game::regions::tests::persist_unknown_unsaved_and_spent_entity_families lib daily resources
+horizon-client game::regions::tests::an_overworld_region_return_cannot_reopen_a_won_dragon_fight lib daily resources
 horizon-client game::regions::tests::fight_move_preserves_pending_gateways lib daily resources
 horizon-client game::regions::tests::nether_worker_respawn_without_bed_hands_off_to_overworld_and_routes_trip lib daily resources
 horizon-client game::regions::tests::night_skip_across_worker_regions_advances_one_morning_and_reaches_overworld_only lib daily resources

@@ -62,6 +62,11 @@ impl Game<'_> {
             self.discard_resident_dragon();
             if fight {
                 self.dragon_killed();
+            } else if self.dimension_type().has_ender_dragon_fight && !self.fight.killed {
+                log::warn!(
+                    "End fight: dragon {id} died without matching the active fight, arena loaded: {}",
+                    self.arena_loaded()
+                );
             }
             // remove, then gameEvent(ENTITY_DIE): with no health left,
             // `Warden.canTargetEntity` refuses the dragon, so no warden hears it.

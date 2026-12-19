@@ -267,7 +267,9 @@ impl Game<'_> {
 
     /// Region game `w`'s raids and fight back in this game: `w` came home, or merged into this one.
     pub(super) fn take_level_owned_back(&mut self, w: &mut Game<'_>) {
-        if w.holds_fight() && !self.holds_fight() {
+        // The server keeps the End's fight across level swaps. A fresh Overworld
+        // worker's default fight must not take ownership while the island is away.
+        if w.dimension_type().has_ender_dragon_fight && w.holds_fight() && !self.holds_fight() {
             let moving = w.take_fight_out();
             self.put_fight_in(moving);
         }

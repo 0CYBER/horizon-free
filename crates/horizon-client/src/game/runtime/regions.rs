@@ -6259,6 +6259,38 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn an_overworld_region_return_cannot_reopen_a_won_dragon_fight() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            crate::game::native_guest_turn_tests::with_guests(|server| {
+                let mut island = spare_game(server);
+                let mut overworld = spare_game(server);
+                server.dim = Dim::End;
+                island.dim = Dim::End;
+                server.lend_level_owned(&mut island, &|_| true);
+                assert!(!server.holds_fight());
+
+                // While the island is ticking, an unrelated Overworld worker comes home.
+                server.dim = Dim::Overworld;
+                server.lend_level_owned(&mut overworld, &|_| true);
+                server.take_level_owned_back(&mut overworld);
+                server.dim = Dim::End;
+
+                // The next split loads the fight if the server thinks it owns it.
+                if server.holds_fight() {
+                    server.load_fight();
+                }
+                island.fight.killed = true;
+                island.fight.previously_killed = true;
+                server.take_level_owned_back(&mut island);
+                assert!(server.holds_fight());
+                assert!(server.fight.killed);
+                assert_eq!(server.dragon_boss_progress([0.0, 80.0, 0.0], true), None);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn fight_move_preserves_pending_gateways() {
         crate::game::region_teleport_tests::on_server_stack(|| {
             region_of_two_far_players(|a, mut spare, _shared, _spares| {

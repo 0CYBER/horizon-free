@@ -3555,7 +3555,19 @@ impl Game<'_> {
 
     /// `EnderDragonFight.setDragonKilled`.
     fn dragon_killed(&mut self) {
-        let _ = self.activate_exit_portal();
+        match self.activate_exit_portal() {
+            Err(error) => log::error!("End fight: exit portal activation failed: {error}"),
+            Ok(()) if !self.end_portal_active() => {
+                log::error!(
+                    "End fight: fountain inactive after placement at {:?}",
+                    self.fight.exit_portal
+                );
+            }
+            Ok(()) => log::info!(
+                "End fight: exit portal active at {:?}",
+                self.fight.exit_portal
+            ),
+        }
         if let Some(g) = self.fight.gateways.pop() {
             let a = 2.0 * (-std::f64::consts::PI + std::f64::consts::PI / 20.0 * f64::from(g));
             let pos = [
@@ -5146,7 +5158,15 @@ impl Game<'_> {
     /// fight's, or a new one is made.
     fn find_or_create_dragon(&mut self) {
         match self.dragon.as_ref().map(|d| (d.id, d.alive())) {
-            None => self.create_new_dragon(),
+            None => {
+                if self.fight.dragon_uuid.is_some() {
+                    log::warn!(
+                        "End fight: replacing missing dragon after {} unseen ticks",
+                        self.fight.dragon_unseen
+                    );
+                }
+                self.create_new_dragon();
+            }
             Some((id, true)) => {
                 self.fight.dragon_uuid = Some(self.uuid_for(id));
                 self.fight.dirty = true;
