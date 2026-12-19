@@ -396,6 +396,49 @@ fn assert_blocks(section: &BlockSection<'_>, reference: &BlockSection<'_>, what:
     }
 }
 
+#[test]
+fn section_growth_matches_scalar_blocks_and_saved_bytes() {
+    let registry = benchmark_registry(2049);
+    let mut section = BlockSection::uniform(BlockStateId(0), &registry).unwrap();
+    let mut reference = BlockSection::uniform(BlockStateId(0), &registry).unwrap();
+    let encode = |section: &BlockSection<'_>| {
+        horizon_core::nbt::write_named(
+            &NamedTag {
+                name: key(""),
+                tag: section.to_nbt().unwrap(),
+            },
+            horizon_core::nbt::Limits::saved(),
+        )
+        .unwrap()
+    };
+
+    for (states, bits) in [
+        (1, 4),
+        (16, 5),
+        (32, 6),
+        (64, 7),
+        (128, 8),
+        (256, 9),
+        (512, 10),
+        (1024, 11),
+        (2048, 12),
+    ] {
+        // Populate every word, including its last slot and the partial tail.
+        // Each old state occurs at least twice, so the new one must grow the palette.
+        for index in 0..4096 {
+            let state = BlockStateId((index * 1031 % states) as u32);
+            section.set(index, state).unwrap();
+            baseline_set(&mut reference, index, state).unwrap();
+        }
+        let next = BlockStateId(states as u32);
+        section.set(4095, next).unwrap();
+        baseline_set(&mut reference, 4095, next).unwrap();
+        assert_eq!(section.bits(), bits);
+        assert_blocks(&section, &reference, &format!("growth to {bits} bits"));
+        assert_eq!(encode(&section), encode(&reference), "{bits} bits");
+    }
+}
+
 /// `set` and `fill_run` against `main`'s implementations, over every width
 /// the palette can pick: 1 state, 2..4, 5..16, 17..32, 33..64, 65..128,
 /// 129..256 and the global ids past that (4 bits to 12). Runs cover whole

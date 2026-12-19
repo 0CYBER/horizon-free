@@ -921,6 +921,15 @@ impl<'r> BlockSection<'r> {
     pub(crate) fn uniform_state(&self) -> Option<BlockStateId> {
         self.storage.is_none().then(|| self.palette[0])
     }
+    // Keep the 16 KiB scratch buffer off the common single-block write path.
+    #[inline(never)]
+    fn widen(storage: &PackedStorage, bits: u8) -> io::Result<PackedStorage> {
+        let mut ids = [0; 4096];
+        storage.unpack_into(&mut ids);
+        let words = PalettedContainer::pack_words(&ids, bits);
+        PackedStorage::from_words(bits, ids.len(), words).map_err(|e| invalid(e.to_string()))
+    }
+
     pub fn set(&mut self, index: usize, state: BlockStateId) -> io::Result<BlockStateId> {
         if index >= 4096 {
             return Err(invalid("section index out of bounds"));
@@ -977,11 +986,7 @@ impl<'r> BlockSection<'r> {
                     let id = self.palette.len() as u32;
                     let next_bits = bits_for_palette(self.palette.len() + 1, 4);
                     if next_bits != self.bits() {
-                        let mut storage = PackedStorage::new(next_bits, 4096)
-                            .map_err(|e| invalid(e.to_string()))?;
-                        for i in 0..4096 {
-                            storage.write(i, self.storage.as_ref().unwrap().read(i));
-                        }
+                        let storage = Self::widen(storage, next_bits)?;
                         slot = storage.slot_of(index);
                         self.storage = Some(Box::new(storage));
                     }
