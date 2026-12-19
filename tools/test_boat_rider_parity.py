@@ -115,11 +115,19 @@ def main():
         binary = lab.cargo_target() / 'fast' / ('horizon-client.exe' if os.name == 'nt' else 'horizon-client')
     with tempfile.TemporaryDirectory(prefix='hz-boat-rider-') as scratch:
         with (work / 'rust.log').open('w', encoding='utf-8') as log:
-            run_game([str(binary.resolve()), '--headless', '--resources', str(args.resources.resolve()),
-                      '--game-dir', scratch], cwd=scratch,
-                     env=lab.game_env(HORIZON_BOAT_RIDER_FIXTURE=str(work),
-                                      HORIZON_API_DISCOVERY='http://127.0.0.1:9'),
-                     stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+            try:
+                run_game([str(binary.resolve()), '--headless', '--resources', str(args.resources.resolve()),
+                          '--game-dir', scratch], cwd=scratch,
+                         env=lab.game_env(HORIZON_BOAT_RIDER_FIXTURE=str(work),
+                                          HORIZON_API_DISCOVERY='http://127.0.0.1:9'),
+                         stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+            except subprocess.CalledProcessError:
+                try:
+                    log.flush()
+                    print((work / "rust.log").read_text(encoding="utf-8", errors="replace")[-4000:])
+                except OSError:
+                    pass
+                raise
     native = json.loads((work / 'vanilla.json').read_text(encoding='utf-8'))
     rust = json.loads((work / 'rust.json').read_text(encoding='utf-8'))
     received = json.loads((work / 'rust-packets.json').read_text(encoding='utf-8'))

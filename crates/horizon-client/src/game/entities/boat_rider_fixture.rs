@@ -84,7 +84,11 @@ impl Game<'_> {
             serde_json::from_str(&std::fs::read_to_string(directory.join("inputs.json"))?)?;
         let (client, peer) = Pipe::pair();
         self.connect_local(client, "BoatSeatFixture")?;
-        self.remote.as_mut().unwrap().entity_id = 1;
+        let remote = self.remote.as_mut().unwrap();
+        remote.entity_id = 1;
+        // The level the fixture's Respawn re-enters, so it keeps the level and its mobs as a
+        // same-dimension Respawn does (`handleRespawn`); no Login was heard to say so.
+        remote.heard_level = Some("minecraft:overworld".into());
         self.player = Some(PlayerMotion::new(self.motion, Vec3::new(0.0, 100.0, 0.0))?);
         self.spawn_entity(2, 2, "minecraft:armor_stand", [0.0, 100.0, 0.0], [0.0; 3]);
         self.spawn_entity(3, 3, "minecraft:oak_boat", [0.0, 100.0, 0.0], [0.0; 3]);

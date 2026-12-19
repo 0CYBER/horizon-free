@@ -28,6 +28,8 @@ def cases(cmd, setup):
             cmd('/fill 0 100 0 31 104 31 air'),
             cmd('/setblock 6 100 4 crafting_table'),
             cmd('/gamemode survival @s'), cmd('/tp @s 4.5 100 4.5 0 0'),
+            # The owner accepts the teleport on a tick; a use on a block is refused while it waits.
+            {'op': 'tick', 'n': 1},
             cmd('/clear @s'), cmd('/scoreboard objectives add craft_map dummy')]
     ops += setup('/execute store result score start craft_map run time query gametime',
                  '/data modify storage craft_map:owner uuid set from entity @s UUID')
