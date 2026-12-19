@@ -737,6 +737,14 @@ impl ChunkTickets {
     pub fn levels_unpaused(&self) -> Levels {
         self.levels.clone()
     }
+    /// Whether the last propagation put `(x, z)` at an entity-ticking loading level. Unlike
+    /// [`Levels::loaded_entity_ticking`], a level that has propagated nothing yet holds nothing:
+    /// vanilla's `ChunkHolder` of a just-forced chunk reaches `ENTITY_TICKING` only when the
+    /// next tick runs the ticket update.
+    pub fn propagated_entity_ticking(&self, x: i32, z: i32) -> bool {
+        self.loading_level(x, z) <= ENTITY_TICKING
+    }
+
     /// The last propagated loading level, with the FULL ring even when no listener is
     /// recording level changes. The unrecorded map keeps every block-ticking chunk and
     /// every direct FULL source. Any omitted level 33 is one step from a level 32.

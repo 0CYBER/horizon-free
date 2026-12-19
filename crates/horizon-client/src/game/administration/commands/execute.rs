@@ -1515,7 +1515,7 @@ impl Game<'_> {
     /// Render light is no part of it: a far forceloaded column reads loaded
     /// before its light job, as vanilla's FULL chunk does.
     fn command_chunk_loaded(&self, x: i32, z: i32) -> bool {
-        self.tickets.levels().loaded_entity_ticking(x, z)
+        self.tickets.propagated_entity_ticking(x, z)
             && self.world.chunks.contains_key(&(x, z))
             // Streaming queues the saved tags before making the column resident;
             // spawn_loaded_entities applies them before this chunk's entities run.
@@ -1859,6 +1859,25 @@ mod loaded_condition_tests {
         game.spawn_loaded_entities();
         assert_eq!(loaded_score(&mut game, "5832 200 4104", "if"), 1);
         assert_eq!(loaded_score(&mut game, "5832 200 4104", "unless"), -99);
+    }
+
+    /// A column forced in another level reaches `ENTITY_TICKING` when that level's next tick
+    /// propagates its tickets, so `execute in <level> if loaded` right after the `forceload add`
+    /// fails, as vanilla's does.
+    #[test]
+    #[ignore = "daily"]
+    fn loaded_in_another_level_waits_for_the_ticket_propagation() {
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        assert!(game.run_command("scoreboard objectives add loadedtest dummy"));
+        assert!(game.run_command("execute in minecraft:the_nether run forceload add 0 0"));
+        assert!(game.run_command("scoreboard players set #s loadedtest -99"));
+        game.run_command(
+            "execute in minecraft:the_nether if loaded 8 100 8 run scoreboard players set #s loadedtest 1",
+        );
+        assert_eq!(game.score.board.score("#s", "loadedtest").unwrap().value, -99);
     }
 }
 
