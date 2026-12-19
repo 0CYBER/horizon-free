@@ -155,13 +155,10 @@ fn a_live_store_counted_and_timed() {
     let started = Instant::now();
     drop(inner.state.for_checkpoint());
     println!("snapshot copy after the sweep: {:?}", started.elapsed());
+    inner.ship_with(true);
     let Inner { state, writer, .. } = &mut *inner;
-    let started = Instant::now();
-    writer.checkpoint(state, false).unwrap();
-    println!(
-        "whole checkpoint (copy, encode, publish): {:?}",
-        started.elapsed()
-    );
+    let (queued, whole) = writer.checkpoint_shadow(state, false).unwrap();
+    println!("shadow checkpoint: enqueue {queued:?}, total (enqueue, encode, publish) {whole:?}");
     drop(inner);
     drop(ledger);
     let snapshot = scratch.join("horizon-antidupe/snapshot.bin");

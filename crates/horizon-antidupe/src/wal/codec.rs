@@ -4,6 +4,7 @@ use crate::ledger::{
     ActiveEntry, LocationKey, PendingCollision, PlaceKey, SealedState, State, VehicleCounts,
     WatchedCounts,
 };
+use crate::shards::Shards;
 use horizon_core::provenance::{Actor, Cause, Destroy, MintSource, Minted, StackId};
 use std::{
     collections::{HashMap, HashSet},
@@ -255,80 +256,6 @@ impl Encode {
         Ok(())
     }
 
-    /// The snapshot's watched section (version 2): the item names, the distinct totals as
-    /// (name, total) pairs, then each place with the index of its totals and of each vehicle's.
-    /// Nearly every place shares one map of zeros (`State::share`), found by its address.
-    fn watched_places<'a>(
-        &mut self,
-        places: &[(&'a PlaceKey, &'a Arc<WatchedCounts>, &'a VehicleCounts)],
-    ) -> io::Result<()> {
-        fn index<'m>(
-            counts: &'m WatchedCounts,
-            maps: &mut Vec<&'m WatchedCounts>,
-            by_value: &mut HashMap<&'m WatchedCounts, u32>,
-        ) -> io::Result<u32> {
-            if let Some(&at) = by_value.get(counts) {
-                return Ok(at);
-            }
-            let at = u32::try_from(maps.len())
-                .map_err(|_| invalid("anti-dupe storage collection is too large"))?;
-            maps.push(counts);
-            by_value.insert(counts, at);
-            Ok(at)
-        }
-        let mut maps = Vec::<&WatchedCounts>::new();
-        let mut by_value = HashMap::<&WatchedCounts, u32>::new();
-        let mut by_address = HashMap::<*const WatchedCounts, u32>::new();
-        let mut rows = Vec::with_capacity(places.len());
-        for &(_, counts, vehicles) in places {
-            let at = match by_address.get(&Arc::as_ptr(counts)) {
-                Some(&at) => at,
-                None => {
-                    let at = index(counts, &mut maps, &mut by_value)?;
-                    by_address.insert(Arc::as_ptr(counts), at);
-                    at
-                }
-            };
-            let vehicles = (vehicles.iter())
-                .map(|(&uuid, counts)| Ok((uuid, index(counts, &mut maps, &mut by_value)?)))
-                .collect::<io::Result<Vec<_>>>()?;
-            rows.push((at, vehicles));
-        }
-        let mut names = HashMap::<&str, u32>::new();
-        let mut name_list = Vec::<&str>::new();
-        for counts in &maps {
-            for item in counts.keys() {
-                if !names.contains_key(&**item) {
-                    names.insert(item, name_list.len() as u32);
-                    name_list.push(item);
-                }
-            }
-        }
-        self.len(name_list.len())?;
-        for name in name_list {
-            self.string(name)?;
-        }
-        self.len(maps.len())?;
-        for counts in maps {
-            self.len(counts.len())?;
-            for (item, &total) in counts {
-                self.u32(names[&**item]);
-                self.u64(total);
-            }
-        }
-        self.len(places.len())?;
-        for (&(place, _, _), (at, vehicles)) in places.iter().zip(rows) {
-            self.place(place)?;
-            self.u32(at);
-            self.len(vehicles.len())?;
-            for (uuid, at) in vehicles {
-                self.u128(uuid);
-                self.u32(at);
-            }
-        }
-        Ok(())
-    }
-
     /// The version 1 watched section: each place's totals with their item names.
     fn watched_places_v1(
         &mut self,
@@ -410,7 +337,7 @@ impl<'a> Decode<'a> {
         Ok(())
     }
 
-    /// A version 2 snapshot's watched section (see `Encode::watched_places`).
+    /// A version 2 snapshot's watched section (see `WatchedRows`).
     fn watched_places(&mut self, state: &mut State) -> io::Result<()> {
         let names = (0..self.count(4)?)
             .map(|_| self.string())
@@ -857,14 +784,99 @@ pub(super) fn read_batch(version: u8, bytes: &[u8]) -> io::Result<(Batch, Vec<Re
     Ok((batch, records))
 }
 
-pub(super) fn snapshot(state: &State) -> io::Result<Vec<u8>> {
-    snapshot_as(state, SNAPSHOT_VERSION)
+/// Version 2 puts the dictionaries before their rows. Encode each row while its place
+/// is hot, so the writer never walks millions of sealed places a second time.
+#[derive(Default)]
+struct WatchedRows<'a> {
+    rows: Encode,
+    len: usize,
+    maps: Vec<&'a WatchedCounts>,
+    by_value: HashMap<&'a WatchedCounts, u32>,
+    last: Option<(&'a Arc<WatchedCounts>, u32)>,
 }
 
-/// The payload of a snapshot in format `version` ([`SNAPSHOT_VERSION`], or 1 for tests that open
-/// a store as an earlier server wrote it).
-fn snapshot_as(state: &State, version: u8) -> io::Result<Vec<u8>> {
-    let mut out = Encode(Vec::with_capacity(state.active.len().saturating_mul(40)));
+impl<'a> WatchedRows<'a> {
+    fn index(&mut self, counts: &'a WatchedCounts) -> io::Result<u32> {
+        if let Some(&at) = self.by_value.get(counts) {
+            return Ok(at);
+        }
+        let at = u32::try_from(self.maps.len())
+            .map_err(|_| invalid("anti-dupe storage collection is too large"))?;
+        self.maps.push(counts);
+        self.by_value.insert(counts, at);
+        Ok(at)
+    }
+
+    fn push(
+        &mut self,
+        place_bytes: &[u8],
+        counts: &'a Arc<WatchedCounts>,
+        vehicles: &'a VehicleCounts,
+    ) -> io::Result<()> {
+        // Almost all consecutive places share the same all-zero map.
+        let at = match self.last {
+            Some((previous, at)) if Arc::ptr_eq(previous, counts) => at,
+            _ => {
+                let at = self.index(counts)?;
+                self.last = Some((counts, at));
+                at
+            }
+        };
+        self.len += 1;
+        self.rows.0.extend_from_slice(place_bytes);
+        self.rows.u32(at);
+        self.rows.len(vehicles.len())?;
+        for (&uuid, totals) in vehicles {
+            let at = self.index(totals)?;
+            self.rows.u128(uuid);
+            self.rows.u32(at);
+        }
+        Ok(())
+    }
+
+    fn write(self, out: &mut Encode) -> io::Result<()> {
+        let mut names = HashMap::<&str, u32>::new();
+        let mut name_list = Vec::<&str>::new();
+        for counts in &self.maps {
+            for item in counts.keys() {
+                if !names.contains_key(&**item) {
+                    names.insert(item, name_list.len() as u32);
+                    name_list.push(item);
+                }
+            }
+        }
+        out.len(name_list.len())?;
+        for name in name_list {
+            out.string(name)?;
+        }
+        out.len(self.maps.len())?;
+        for counts in self.maps {
+            out.len(counts.len())?;
+            for (item, &total) in counts {
+                out.u32(names[&**item]);
+                out.u64(total);
+            }
+        }
+        out.len(self.len)?;
+        out.0.extend_from_slice(&self.rows.0);
+        Ok(())
+    }
+}
+
+/// Encode directly into the framed file so the writer never holds a second
+/// snapshot-sized allocation to prepend the header.
+pub(super) fn snapshot(
+    state: &State,
+    sealed_places: &Shards<PlaceKey, SealedState>,
+    version: u8,
+    generation: u64,
+    capacity: usize,
+) -> io::Result<Vec<u8>> {
+    let mut out = Encode(Vec::with_capacity(
+        capacity.max(state.active.len().saturating_mul(40)),
+    ));
+    out.u8(version);
+    out.u64(generation);
     out.u16(state.instance);
     out.u64(state.high_water_seq);
     let mut items = HashMap::<&str, usize>::new();
@@ -885,9 +897,19 @@ fn snapshot_as(state: &State, version: u8) -> io::Result<Vec<u8>> {
         out.len(items[entry.item.as_ref()])?;
         out.entry(entry)?;
     }
-    out.len(state.sealed_places.len())?;
-    for (place, saved) in &state.sealed_places {
+    out.len(sealed_places.len())?;
+    let mut watched = WatchedRows::default();
+    let mut legacy = Vec::new();
+    for (place, saved) in sealed_places {
+        let start = out.0.len();
         out.place(place)?;
+        if let Some(counts) = &saved.watched {
+            if version == VERSION {
+                legacy.push((place, counts, &saved.vehicles));
+            } else {
+                watched.push(&out.0[start..], counts, &saved.vehicles)?;
+            }
+        }
         out.u8(saved.sealed.into());
         out.ids(&saved.ids)?;
     }
@@ -911,18 +933,13 @@ fn snapshot_as(state: &State, version: u8) -> io::Result<Vec<u8>> {
         out.u64(id);
         out.place(place)?;
     }
-    let watched = state
-        .sealed_places
-        .iter()
-        .filter_map(|(place, saved)| Some((place, saved.watched.as_ref()?, &saved.vehicles)))
-        .collect::<Vec<_>>();
     let provenance =
         !state.minted.is_empty() || !state.sources.is_empty() || !state.held.is_empty();
-    if !watched.is_empty() || provenance {
+    if watched.len != 0 || !legacy.is_empty() || provenance {
         if version == VERSION {
-            out.watched_places_v1(&watched)?;
+            out.watched_places_v1(&legacy)?;
         } else {
-            out.watched_places(&watched)?;
+            watched.write(&mut out)?;
         }
     }
     if provenance {
@@ -1043,10 +1060,11 @@ pub(super) fn read_snapshot(bytes: &[u8], instance: u16) -> io::Result<(State, u
 const CRASH_VERSION: u8 = 4;
 const CRASH_VERSION_ONE_BINDING: u8 = 3;
 
-pub(super) fn crash_doubt(
+pub(super) fn crash_doubt<'a>(
     bound: u64,
     bindings: &[super::Binding],
-    places: &HashSet<PlaceKey>,
+    count: usize,
+    places: impl Iterator<Item = &'a PlaceKey>,
 ) -> io::Result<Vec<u8>> {
     let mut out = Encode(vec![CRASH_VERSION]);
     out.u64(bound);
@@ -1065,7 +1083,7 @@ pub(super) fn crash_doubt(
             }
         }
     }
-    out.len(places.len())?;
+    out.len(count)?;
     for place in places {
         out.place(place)?;
     }
@@ -1163,9 +1181,7 @@ mod tests {
             );
         }
         for version in [VERSION, SNAPSHOT_VERSION] {
-            let mut bytes = vec![version];
-            bytes.extend_from_slice(&5u64.to_le_bytes());
-            bytes.extend(snapshot_as(&state, version).unwrap());
+            let bytes = snapshot(&state, &state.sealed_places, version, 5, 0).unwrap();
             let (read, generation) = read_snapshot(&bytes, 1).unwrap();
             assert_eq!(generation, 5);
             assert_eq!(read.sealed_places.len(), places.len());

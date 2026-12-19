@@ -1,10 +1,10 @@
 //! A map split into shards that share their storage until written: a copy only copies the shards'
 //! handles, and a write after a copy copies the one shard it touches.
 //!
-//! The checkpoint's snapshot is taken on the server thread at a save. Copying the sealed places
-//! one entry at a time cost 1.0 to 1.6 s on the live store of 2026-12-07 (951,501 places). That
-//! was the autosave stall. The writer drops its copy once the snapshot is on the disk, so the
-//! shards are unshared again long before the next save writes to them.
+//! Copying the sealed places one entry at a time on the server thread cost 1.0 to 1.6 s on the
+//! live store of 2026-12-07 (951,501 places). A checkpoint now writes the writer's own shadow
+//! state together with a shared copy of the ledger's sealed places and crash doubt (the places
+//! still to restore), which the writer can drop after encoding.
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -21,8 +21,15 @@ pub(crate) struct Shards<K, V> {
 
 impl<K, V> Default for Shards<K, V> {
     fn default() -> Self {
+        Self::with_shards(SHARDS)
+    }
+}
+
+impl<K, V> Shards<K, V> {
+    pub(crate) fn with_shards(count: usize) -> Self {
+        assert!(count > 0);
         Self {
-            shards: (0..SHARDS).map(|_| Arc::new(HashMap::new())).collect(),
+            shards: (0..count).map(|_| Arc::new(HashMap::new())).collect(),
         }
     }
 }
@@ -32,21 +39,23 @@ impl<K: Hash + Eq + Clone, V: Clone> Shards<K, V> {
         Self::default()
     }
 
-    fn shard(key: &K) -> usize {
+    fn shard(&self, key: &K) -> usize {
         // A fixed hasher: the shard of a key must not change between two maps.
-        (BuildHasherDefault::<DefaultHasher>::default().hash_one(key) % SHARDS as u64) as usize
+        (BuildHasherDefault::<DefaultHasher>::default().hash_one(key) % self.shards.len() as u64)
+            as usize
     }
 
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
-        self.shards[Self::shard(key)].get(key)
+        self.shards[self.shard(key)].get(key)
     }
 
     pub(crate) fn contains_key(&self, key: &K) -> bool {
-        self.shards[Self::shard(key)].contains_key(key)
+        self.shards[self.shard(key)].contains_key(key)
     }
 
     pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        let shard = &mut self.shards[Self::shard(key)];
+        let index = self.shard(key);
+        let shard = &mut self.shards[index];
         if !shard.contains_key(key) {
             return None;
         }
@@ -54,11 +63,13 @@ impl<K: Hash + Eq + Clone, V: Clone> Shards<K, V> {
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        Arc::make_mut(&mut self.shards[Self::shard(&key)]).insert(key, value)
+        let index = self.shard(&key);
+        Arc::make_mut(&mut self.shards[index]).insert(key, value)
     }
 
     pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
-        let shard = &mut self.shards[Self::shard(key)];
+        let index = self.shard(key);
+        let shard = &mut self.shards[index];
         if !shard.contains_key(key) {
             return None;
         }
@@ -69,6 +80,10 @@ impl<K: Hash + Eq + Clone, V: Clone> Shards<K, V> {
         for shard in self.shards.iter_mut() {
             Arc::make_mut(shard).retain(&mut keep);
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.shards.iter().all(|shard| shard.is_empty())
     }
 
     pub(crate) fn len(&self) -> usize {

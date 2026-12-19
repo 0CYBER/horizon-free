@@ -1,5 +1,6 @@
 use crate::{
     Config, ModCopies, Mode, Track,
+    shards::Shards,
     velocity::VelocityTracker,
     wal::{self, Allocator, Batch, RecordKind, Writer},
 };
@@ -14,6 +15,7 @@ use std::{
     ops::Range,
     path::Path,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 // StackId's value equality deliberately ignores identity. Every key below uses raw IDs.
@@ -112,8 +114,18 @@ pub(crate) const MOD_HELD: u64 = u64::MAX - 1;
 impl ActiveEntry {
     /// A census of its home has missed it (and no mod took it into an external store).
     fn missed(&self) -> bool {
+        self.missed_since().is_some()
+    }
+
+    /// The tick a census of its home first missed it.
+    fn missed_since(&self) -> Option<u64> {
         self.missing_since_tick
-            .is_some_and(|tick| tick != UNCONFIRMED && tick != MOD_HELD)
+            .filter(|&tick| tick != UNCONFIRMED && tick != MOD_HELD)
+    }
+
+    /// The tick a census of its home first missed it, if [`Inner::retire_lost`] retires it.
+    fn retirable_missed_since(&self) -> Option<u64> {
+        self.missed_since()
     }
 
     /// A mod removed it from its last home into an external store.
@@ -122,7 +134,7 @@ impl ActiveEntry {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalState {
     Retired,
     Consumed,
@@ -148,6 +160,7 @@ pub(crate) struct PendingCollision {
     pub(crate) live: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct State {
     pub(crate) instance: u16,
     pub(crate) high_water_seq: u64,
@@ -167,6 +180,15 @@ pub(crate) struct State {
     candidates: HashMap<PlaceKey, HashSet<u64>>,
     /// The all-zero watched totals in use, one map each: see [`State::share`].
     zero_counts: Vec<Arc<WatchedCounts>>,
+    /// The retirable entity-gear IDs a census of their home missed, by the tick it first did: what
+    /// [`Inner::retire_lost`] retires, found without a pass over every active ID.
+    lost: BTreeSet<(u64, u64)>,
+    /// Total active IDs a census of their home has missed (retirable or not).
+    missed: usize,
+    /// Whether `State::apply` maintains `sealed_places`. The writer's shadow leaves it `false`:
+    /// checkpoints borrow the ledger's copy-on-write `sealed_places` shards instead of keeping a
+    /// second copy in memory.
+    track_sealed: bool,
 }
 
 impl State {
@@ -183,10 +205,15 @@ impl State {
             homes: HashMap::new(),
             terminal: HashMap::new(),
             departed: HashMap::new(),
-            sealed_places: crate::shards::Shards::new(),
+            // Region saves keep updating the ledger during a checkpoint. Bound the
+            // copy on first write to about 128 entries at two million sealed places.
+            sealed_places: crate::shards::Shards::with_shards(16_384),
             pending_collisions: HashMap::new(),
             candidates: HashMap::new(),
             zero_counts: Vec::new(),
+            lost: BTreeSet::new(),
+            missed: 0,
+            track_sealed: true,
         }
     }
 
@@ -205,6 +232,48 @@ impl State {
         counts
     }
 
+    /// A copy for the writer's shadow: everything except `sealed_places`, which checkpoints borrow
+    /// copy-on-write from the ledger instead of keeping a second copy in memory.
+    pub(crate) fn for_shadow(&self) -> Self {
+        Self {
+            instance: self.instance,
+            high_water_seq: self.high_water_seq,
+            checkpoint_high_water: self.checkpoint_high_water,
+            held: self.held.clone(),
+            active: self.active.clone(),
+            minted: self.minted.clone(),
+            sources: self.sources.clone(),
+            children: self.children.clone(),
+            homes: self.homes.clone(),
+            terminal: self.terminal.clone(),
+            departed: self.departed.clone(),
+            sealed_places: crate::shards::Shards::new(),
+            pending_collisions: self.pending_collisions.clone(),
+            candidates: self.candidates.clone(),
+            zero_counts: Vec::new(),
+            lost: self.lost.clone(),
+            missed: self.missed,
+            track_sealed: false,
+        }
+    }
+
+    /// How many active IDs a census of their home has missed.
+    pub(crate) fn missed_count(&self) -> usize {
+        self.missed
+    }
+
+    /// A published checkpoint's compaction: the snapshot keeps none of this instance's ended
+    /// IDs (`ids`), and an unknown ID of this instance at or below its high-water mark (`mark`)
+    /// ended before it. The ledger and the writer's shadow apply it at the same point between
+    /// records.
+    pub(crate) fn compact(&mut self, ids: &[u64], mark: u64) {
+        for id in ids {
+            self.terminal.remove(id);
+        }
+        self.checkpoint_high_water = self.checkpoint_high_water.max(mark);
+    }
+
+    #[cfg(test)]
     pub(crate) fn for_checkpoint(&self) -> Self {
         Self {
             high_water_seq: self.high_water_seq,
@@ -220,6 +289,107 @@ impl State {
         }
     }
 
+    /// Whether `other` holds the same state, derived indexes included, and both indexes of missed
+    /// IDs match their entries: the first difference found.
+    #[cfg(test)]
+    pub(crate) fn same_as(&self, other: &Self) -> Result<(), String> {
+        use std::fmt::Debug;
+        fn sorted<T: Debug>(items: impl Iterator<Item = T>) -> Vec<String> {
+            let mut out: Vec<_> = items.map(|item| format!("{item:?}")).collect();
+            out.sort();
+            out
+        }
+        fn set(ids: &HashSet<u64>) -> BTreeSet<u64> {
+            ids.iter().copied().collect()
+        }
+        fn parts(state: &State, include_sealed: bool) -> Vec<(&'static str, Vec<String>)> {
+            let lost: BTreeSet<_> = (state.active.iter())
+                .filter_map(|(&id, entry)| Some((entry.retirable_missed_since()?, id)))
+                .collect();
+            let missed = state.active.values().filter(|entry| entry.missed()).count();
+            let mut out = vec![
+                (
+                    "marks",
+                    vec![format!(
+                        "instance={} high_water={} checkpoint_high_water={} missed={}",
+                        state.instance,
+                        state.high_water_seq,
+                        state.checkpoint_high_water,
+                        state.missed
+                    )],
+                ),
+                ("held", sorted(state.held.iter())),
+                ("active", sorted(state.active.iter())),
+                ("minted", sorted(state.minted.iter())),
+                ("sources", sorted(state.sources.iter())),
+                ("children", sorted(state.children.iter())),
+                (
+                    "homes",
+                    sorted(state.homes.iter().map(|(place, ids)| (place, set(ids)))),
+                ),
+                ("terminal", sorted(state.terminal.iter())),
+                ("departed", sorted(state.departed.iter())),
+                (
+                    "pending_collisions",
+                    sorted(state.pending_collisions.iter()),
+                ),
+                (
+                    "candidates",
+                    sorted(
+                        state
+                            .candidates
+                            .iter()
+                            .map(|(place, ids)| (place, set(ids))),
+                    ),
+                ),
+                ("lost", sorted(state.lost.iter())),
+                ("lost against active", sorted(lost.iter())),
+                ("missed", vec![state.missed.to_string()]),
+                ("missed against active", vec![missed.to_string()]),
+            ];
+            if include_sealed {
+                out.push((
+                    "sealed_places",
+                    sorted(state.sealed_places.iter().map(|(place, saved)| {
+                        (
+                            place,
+                            set(&saved.ids),
+                            saved.sealed,
+                            &saved.watched,
+                            &saved.vehicles,
+                        )
+                    })),
+                ));
+            }
+            out
+        }
+        if !other.track_sealed && !other.sealed_places.is_empty() {
+            return Err("shadow state unexpectedly holds sealed_places".into());
+        }
+        let include_sealed = self.track_sealed && other.track_sealed;
+        let (mine, theirs) = (parts(self, include_sealed), parts(other, include_sealed));
+        let check_index = |parts: &[(&str, Vec<String>)]| {
+            let find = |name: &str| &parts.iter().find(|(n, _)| *n == name).unwrap().1;
+            find("lost") == find("lost against active")
+                && find("missed") == find("missed against active")
+        };
+        if !check_index(&mine) || !check_index(&theirs) {
+            return Err("an index of missed IDs doesn't match the entries".into());
+        }
+        for ((name, a), (_, b)) in mine.iter().zip(&theirs) {
+            if a != b {
+                let only_a: Vec<_> = a.iter().filter(|x| !b.contains(x)).take(5).collect();
+                let only_b: Vec<_> = b.iter().filter(|x| !a.contains(x)).take(5).collect();
+                return Err(format!(
+                    "{name} differs ({} against {}): only here {only_a:?}, only there {only_b:?}",
+                    a.len(),
+                    b.len()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn observe_id(&mut self, id: u64) {
         let id = StackId::from_raw(id);
         if id.instance() == self.instance {
@@ -232,7 +402,24 @@ impl State {
         let place = entry.place.clone();
         let home = entry.home;
         let parent = entry.parent;
+        let is_missed = entry.missed();
+        let retirable = entry.retirable_missed_since();
         let old = self.active.insert(id, entry);
+        let was_missed = old.as_ref().is_some_and(ActiveEntry::missed);
+        if is_missed && !was_missed {
+            self.missed += 1;
+        } else if !is_missed && was_missed {
+            self.missed -= 1;
+        }
+        let was_retirable = old.as_ref().and_then(ActiveEntry::retirable_missed_since);
+        if was_retirable != retirable {
+            if let Some(tick) = was_retirable {
+                self.lost.remove(&(tick, id));
+            }
+            if let Some(tick) = retirable {
+                self.lost.insert((tick, id));
+            }
+        }
         let previous_parent = old.as_ref().map_or(0, |entry| entry.parent);
         if previous_parent != parent {
             self.remove_child(previous_parent, id);
@@ -282,6 +469,12 @@ impl State {
         if let Some(old) = self.active.remove(&id) {
             self.remove_child(old.parent, id);
             self.remove_home(id, &old.place);
+            if old.missed() {
+                self.missed -= 1;
+            }
+            if let Some(tick) = old.retirable_missed_since() {
+                self.lost.remove(&(tick, id));
+            }
         }
         self.observe_id(id);
         self.minted.remove(&id);
@@ -329,7 +522,9 @@ impl State {
                 unloaded,
             } => {
                 self.mark_missing(tick, place, ids);
-                if let Some(old) = self.sealed_places.get_mut(place) {
+                if self.track_sealed
+                    && let Some(old) = self.sealed_places.get_mut(place)
+                {
                     old.sealed = *unloaded;
                 }
             }
@@ -340,6 +535,9 @@ impl State {
                 vehicles,
             } => {
                 self.mark_missing(tick, place, ids);
+                if !self.track_sealed {
+                    return;
+                }
                 if ids.is_empty() && watched.is_none() {
                     self.sealed_places.remove(place);
                 } else {
@@ -409,6 +607,12 @@ impl State {
                 let entry = self.active.get_mut(id).unwrap();
                 if !entry.missed() && !entry.mod_held() {
                     entry.missing_since_tick = Some(tick);
+                    if entry.missed() {
+                        self.missed += 1;
+                    }
+                    if let Some(tick) = entry.retirable_missed_since() {
+                        self.lost.insert((tick, *id));
+                    }
                 }
             }
         }
@@ -418,6 +622,7 @@ impl State {
 pub(crate) struct Ledger {
     config: Config,
     watched: Arc<[Arc<str>]>,
+    empty_counts: Option<Arc<WatchedCounts>>,
     mint_items: Arc<[Arc<str>]>,
     history: wal::History,
     inner: Mutex<Inner>,
@@ -435,7 +640,7 @@ struct Inner {
     recovered: HashSet<u64>,
     /// After a crash: the places the log knows to hold or to have held IDs, until their first
     /// load in this process, which brings back what the crash left on the disk.
-    to_restore: HashSet<PlaceKey>,
+    to_restore: Shards<PlaceKey, ()>,
     /// After a crash: the places whose first load ran in this process, with the IDs that load
     /// showed, until a save seals them. What they held came from the crash's disk, and no save has
     /// confirmed it since.
@@ -486,6 +691,12 @@ struct Inner {
     /// retired since the start.
     last_tick: u64,
     retired_lost: u64,
+    /// Saves that held the server thread over [`SLOW_SAVE`], and the last of them (its time and
+    /// tick).
+    slow_saves: u64,
+    last_slow_save: Option<(std::time::Duration, u64)>,
+    /// How long the last save held the server thread.
+    last_save_held: std::time::Duration,
 }
 
 #[cfg(test)]
@@ -535,12 +746,50 @@ impl Ledger {
 
     /// Whether `place`'s first load after a crash is still to come.
     pub(crate) fn restores(&self, place: &PlaceKey) -> bool {
-        self.inner.lock().unwrap().to_restore.contains(place)
+        self.inner.lock().unwrap().to_restore.contains_key(place)
     }
 
     /// How many places' first load after a crash is still to come.
     pub(crate) fn places_to_restore(&self) -> usize {
         self.inner.lock().unwrap().to_restore.len()
+    }
+
+    /// Makes `state` the ledger's, and its writer's shadow, with a crash's ID bound and the places
+    /// it left to restore: a test that builds a large ledger without the records that would make
+    /// it.
+    pub(crate) fn seed(&self, state: State, crash: (u64, &[PlaceKey])) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.allocator.skip_through(state.high_water_seq).unwrap();
+        inner.writer.adopt(state.for_shadow());
+        inner.state = state;
+        inner.recovery_bound = Some(crash.0);
+        for place in crash.1 {
+            inner.to_restore.insert(place.clone(), ());
+        }
+    }
+
+    /// Returns once the writer has done everything sent to it so far.
+    pub(crate) fn wait_writer(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.ship_with(true);
+        inner.writer.ping();
+    }
+
+    /// The writer's last checkpoint: whether it copied the state, and how long it took to write.
+    pub(crate) fn last_checkpoint(&self) -> Option<(bool, std::time::Duration)> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .writer
+            .save_costs()
+            .1
+            .map(|cost| (cost.full, cost.write))
+    }
+
+    /// Saves, and returns how long that held the server thread and whether it copied the state.
+    pub(crate) fn save_held(&self) -> (std::time::Duration, Option<bool>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.save(false);
+        (inner.last_save_held, inner.writer.last_save_full())
     }
 
     /// The state as the disk gave it, before an unclean open marked unconfirmed homes missing.
@@ -593,7 +842,7 @@ impl Ledger {
                 (doubt, continued)
             })
         });
-        let (state, allocator, writer, post_crash) =
+        let (mut state, allocator, writer, post_crash) =
             wal::open_with_config(&dir, config.instance, &config)?;
         let carried = carried_doubt(post_crash, found, sidecar);
         // A clean start that carries an earlier crash's doubt keeps it to the places it names.
@@ -620,7 +869,7 @@ impl Ledger {
             }
             Some(OpenOptions::new().create(true).append(true).open(path)?)
         };
-        let watched = if config.track == Track::Valuables {
+        let watched: Arc<[Arc<str>]> = if config.track == Track::Valuables {
             config
                 .watched
                 .iter()
@@ -644,7 +893,13 @@ impl Ledger {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
+        // Empty chunk censuses share the same configured zero baseline as replayed seals.
+        let empty_counts = (!watched.is_empty()).then(|| {
+            let zeros = watched.iter().cloned().map(|item| (item, 0)).collect();
+            state.share(Arc::new(zeros))
+        });
         let mut ledger = Self {
+            empty_counts,
             watched,
             mint_items,
             history: writer.history().clone(),
@@ -661,7 +916,7 @@ impl Ledger {
                 recovery_bound,
                 carried_only,
                 recovered: HashSet::new(),
-                to_restore: HashSet::new(),
+                to_restore: Shards::new(),
                 restored_unsaved: HashMap::new(),
                 restored_ids: HashMap::new(),
                 restoring: false,
@@ -671,6 +926,9 @@ impl Ledger {
                 held_back_peak: 0,
                 last_tick: 0,
                 retired_lost: 0,
+                slow_saves: 0,
+                last_slow_save: None,
+                last_save_held: std::time::Duration::ZERO,
                 unsent_bytes: 0,
                 pending_peak: 0,
                 pending_cap: MAX_PENDING_BYTES,
@@ -693,19 +951,25 @@ impl Ledger {
         if post_crash {
             let inner = ledger.inner.get_mut().unwrap();
             let state = &inner.state;
-            inner.to_restore = (state.sealed_places.keys())
+            for place in (state.sealed_places.keys())
                 .chain(state.homes.keys())
                 .chain(state.departed.values())
-                .cloned()
-                .collect();
+            {
+                inner.to_restore.insert(place.clone(), ());
+            }
             inner.unsure = state.pending_collisions.keys().copied().collect();
             inner.mark_unconfirmed();
             if let Some(doubt) = carried {
-                inner.to_restore.extend(doubt.places);
+                for place in doubt.places {
+                    inner.to_restore.insert(place, ());
+                }
             }
         } else if let Some(doubt) = carried {
             // An earlier crash's places, as its own process left them at its shutdown.
-            ledger.inner.get_mut().unwrap().to_restore = doubt.places;
+            let inner = ledger.inner.get_mut().unwrap();
+            for place in doubt.places {
+                inner.to_restore.insert(place, ());
+            }
         }
         // The crash state on the disk is the writer's to write: bound to the store as this open
         // left it (a dirty open may have repaired the log), or removed with no doubt left.
@@ -772,12 +1036,30 @@ pub(crate) const MAX_PENDING_BYTES: usize = 64 << 20;
 /// autosave or two.
 pub(crate) const LOST_AFTER: u64 = 72_000;
 
+/// A save that holds the server thread longer is logged as a warning, which the daily audit reads.
+const SLOW_SAVE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The crash's doubt to hand the writer: the places not loaded since, with its ID bound.
+fn crash_doubt(bound: Option<u64>, to_restore: &Shards<PlaceKey, ()>) -> wal::Doubt {
+    bound
+        .filter(|_| !to_restore.is_empty())
+        .map(|bound| (bound, to_restore.clone()))
+}
+
 impl Inner {
     /// What a crash still leaves in doubt: the places not loaded since, with its ID bound.
     fn crash_doubt(&self) -> wal::Doubt {
-        (self.recovery_bound)
-            .filter(|_| !self.to_restore.is_empty())
-            .map(|bound| (bound, self.to_restore.clone()))
+        crash_doubt(self.recovery_bound, &self.to_restore)
+    }
+
+    /// Applies the last checkpoint's compaction once the writer has answered, and sends the
+    /// writer's shadow the same compaction after the records made so far.
+    fn collect_checkpoint(&mut self) {
+        if let Some(seq) = self.writer.collect_checkpoint(&mut self.state) {
+            let queued = wal::Queued::compaction(seq, self.last_tick);
+            self.unsent_bytes += queued.bytes();
+            self.unsent.push(queued);
+        }
     }
 
     fn record(&mut self, tick: u64, records: &mut Vec<RecordKind>, record: RecordKind) {
@@ -1270,7 +1552,7 @@ impl Inner {
                     let post_crash = ambiguous
                         || (mod_write
                             && self.before_crash(id)
-                            && self.to_restore.contains(&old.place));
+                            && self.to_restore.contains_key(&old.place));
                     self.hold_live(tick, records, id, ambiguous);
                     self.alert_with_recovery(
                         tick,
@@ -1497,16 +1779,23 @@ impl Inner {
         if self.stopped {
             return;
         }
+        let started = Instant::now();
         self.retire_lost();
+        self.collect_checkpoint();
         self.ship_with(true);
-        self.writer.collect_checkpoint(&mut self.state);
+        // Before the checkpoint: the check then waits for nothing the save's barrier doesn't.
+        #[cfg(test)]
+        self.assert_shadow();
         // A checkpoint makes the crash's doubt durable before it replaces the store, on the
         // writer's thread: see `wal::bind_checkpoint`.
-        let doubt = self.crash_doubt();
-        match self
-            .writer
-            .save_with(&mut self.state, shutdown, Some(doubt))
-        {
+        let (bound, to_restore) = (self.recovery_bound, &self.to_restore);
+        let saved = self.writer.save_with(&mut self.state, shutdown, || {
+            Some(crash_doubt(bound, to_restore))
+        });
+        if !shutdown {
+            self.note_save(started.elapsed());
+        }
+        match saved {
             // The shutdown's checkpoint wrote the crash's doubt before it answered: a shutdown
             // marked clean without it would forget it, while one left unclean (the checkpoint
             // failed) recomputes it on the next start.
@@ -1522,21 +1811,79 @@ impl Inner {
         self.stopped = shutdown;
     }
 
+    /// Records how long a save held the server thread, and warns of one over [`SLOW_SAVE`].
+    fn note_save(&mut self, held: std::time::Duration) {
+        self.last_save_held = held;
+        self.writer.note_save(held);
+        if held <= SLOW_SAVE {
+            return;
+        }
+        self.slow_saves += 1;
+        self.last_slow_save = Some((held, self.last_tick));
+        let state = &self.state;
+        let checkpoint = match self.writer.last_save_full() {
+            None => "none",
+            Some(false) => "shadow",
+            Some(true) => "full copy",
+        };
+        log::warn!(
+            "anti-dupe save held the server thread {} ms (over {} ms): active={} missing={} \
+             terminal={} minted={} sealed places={} pending collisions={} places to restore={} \
+             checkpoint={checkpoint}",
+            held.as_millis(),
+            SLOW_SAVE.as_millis(),
+            state.active.len(),
+            state.missed_count(),
+            state.terminal.len(),
+            state.minted.len(),
+            state.sealed_places.len(),
+            state.pending_collisions.len(),
+            self.to_restore.len(),
+        );
+    }
+
+    /// Checks that the writer's shadow is the ledger's state, at each save of every test: unless
+    /// the writer refused records (it is degraded until a checkpoint sends it the whole state) or
+    /// some wait to be sent. It sends nothing itself, so a test runs as it would without it.
+    #[cfg(test)]
+    fn assert_shadow(&mut self) {
+        if std::thread::panicking()
+            || self.stopped
+            || self.writer.held_by_test()
+            || self.state.active.len() + self.state.terminal.len() > 200_000
+        {
+            return;
+        }
+        if self.writer.is_degraded() || !self.unsent.is_empty() {
+            return;
+        }
+        let Some(shadow) = self.writer.peek() else {
+            return;
+        };
+        if let Err(diff) = self.state.same_as(&shadow) {
+            panic!("the writer's shadow is not the ledger's state: {diff}");
+        }
+    }
+
     /// Retires IDs whose last confirmed home stopped showing them [`LOST_AFTER`] ticks ago and
     /// that no place has shown since. An ID that comes back later is a Resurrection, as for any
     /// other ended ID.
     fn retire_lost(&mut self) {
         let now = self.last_tick;
-        let lost: Vec<u64> = (self.state.active.iter())
-            .filter(|(_, entry)| {
-                entry.missed()
-                    // Ticks count from 0 in each process: a miss ahead of the clock is an
-                    // earlier run's, missing at least since this one began.
-                    && entry.missing_since_tick.is_some_and(|since| {
-                        now.checked_sub(since).unwrap_or(now) >= LOST_AFTER
-                    })
-            })
-            .map(|(&id, _)| id)
+        let Some(cutoff) = now.checked_sub(LOST_AFTER) else {
+            return;
+        };
+        // Ticks count from 0 in each process: a miss ahead of the clock (`since > now`) is an
+        // earlier run's, missing at least since this one began.
+        let lost: Vec<u64> = self
+            .state
+            .lost
+            .range(..=(cutoff, u64::MAX))
+            .chain(self.state.lost.range((
+                std::ops::Bound::Excluded((now, u64::MAX)),
+                std::ops::Bound::Unbounded,
+            )))
+            .map(|&(_, id)| id)
             .collect();
         if lost.is_empty() {
             return;
@@ -1903,10 +2250,9 @@ impl Sink for Ledger {
 
     fn alerts(&self, out: &mut Vec<Alert>) {
         let mut inner = self.inner.lock().unwrap();
+        inner.collect_checkpoint();
         inner.ship();
         inner.storage_alerts();
-        let Inner { writer, state, .. } = &mut *inner;
-        writer.collect_checkpoint(state);
         out.append(&mut inner.alerts);
     }
 
@@ -2006,11 +2352,18 @@ impl Sink for Ledger {
                 }
                 let (save_peak, checkpoint) = inner.writer.save_costs();
                 lines.push(match checkpoint {
-                    Some(c) => format!(
-                        "saves held the server thread up to {} ms; last checkpoint: snapshot \
+                    Some(c) if c.full => format!(
+                        "saves held the server thread up to {} ms; last checkpoint: state \
                          copied in {} ms, written in {} ms ({} KiB)",
                         save_peak.as_millis(),
                         c.copy.as_millis(),
+                        c.write.as_millis(),
+                        c.bytes >> 10
+                    ),
+                    Some(c) => format!(
+                        "saves held the server thread up to {} ms; last checkpoint: the \
+                         writer's shadow, written in {} ms ({} KiB)",
+                        save_peak.as_millis(),
                         c.write.as_millis(),
                         c.bytes >> 10
                     ),
@@ -2018,6 +2371,15 @@ impl Sink for Ledger {
                         "saves held the server thread up to {} ms; no checkpoint yet",
                         save_peak.as_millis()
                     ),
+                });
+                lines.push(match inner.last_slow_save {
+                    Some((held, tick)) => format!(
+                        "saves over {} ms: {} (last {} ms at tick {tick})",
+                        SLOW_SAVE.as_millis(),
+                        inner.slow_saves,
+                        held.as_millis()
+                    ),
+                    None => format!("saves over {} ms: 0", SLOW_SAVE.as_millis()),
                 });
                 if unconfirmed > 0 {
                     lines.push(format!(
@@ -2296,9 +2658,9 @@ impl Ledger {
         let loading = matches!(c.pass, Pass::Load);
         // As with `live` below: a restored vehicle's census is not its chunk's own first load.
         let first = if restore.is_none() {
-            inner.to_restore.remove(&place)
+            inner.to_restore.remove(&place).is_some()
         } else {
-            inner.to_restore.contains(&place)
+            inner.to_restore.contains_key(&place)
         };
         // A place the log has no save or stack of brings back only what the records the crash
         // lost would have shown.
@@ -2308,8 +2670,8 @@ impl Ledger {
             && !inner.state.homes.contains_key(&place);
         let restored = loading && (first || unknown);
         inner.restoring = restored;
-        let (watched, vehicles) = if self.watched.is_empty() {
-            (None, VehicleCounts::new())
+        let (watched, vehicles) = if c.held.is_empty() || self.watched.is_empty() {
+            (self.empty_counts.clone(), VehicleCounts::new())
         } else {
             let (counts, vehicles) = self.watched_counts(
                 c.held,

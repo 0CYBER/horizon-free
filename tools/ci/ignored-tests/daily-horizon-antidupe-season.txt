@@ -1,0 +1,2 @@
+# The anti-dupe ledger's season-scale checkpoint: a million active IDs and five million tombstones.
+horizon-antidupe tests::a_season_scale_checkpoint_holds_the_server_thread_for_its_records_only lib daily slow

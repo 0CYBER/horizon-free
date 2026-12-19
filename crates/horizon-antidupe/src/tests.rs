@@ -4123,6 +4123,271 @@ fn a_large_aged_missing_set_leaves_no_active_entries_in_checkpoint() {
     assert_eq!(terminal, 500_000);
 }
 
+/// A checkpoint writes the writer's shadow: the server thread copies nothing. A writer that
+/// refused records (degraded) gets the ledger's whole state once, and its shadow starts again
+/// from it (each save checks the shadow against the ledger's state).
+#[test]
+fn a_checkpoint_writes_the_writers_shadow_and_copies_only_after_refused_records() {
+    let scratch = Scratch::new();
+    let config = crate::parse_section(&format!("{ENABLED}\ncheckpoint_mb = 0")).unwrap();
+    let ledger = Ledger::open(config, &scratch.world()).unwrap();
+    let ids = ledger.reserve(3);
+    let held: Vec<_> = (ids.start..ids.end)
+        .map(|id| totem(id, slot(1, (id - ids.start) as u16)))
+        .collect();
+    view(&ledger, 1, Pass::Load, 1, &held);
+    view(&ledger, 2, Pass::Save, 1, &held);
+    assert_eq!(ledger.save_held().1, Some(false));
+    ledger.wait_writer();
+    assert_eq!(ledger.last_checkpoint().map(|(full, _)| full), Some(false));
+    ledger.degrade_writer();
+    let moved = [at(&held[0], slot(1, 9)), held[1].clone()];
+    let _ = ledger.transaction(&transaction(3, &held[..2], &moved));
+    view(&ledger, 4, Pass::Save, 1, &moved);
+    assert_eq!(ledger.save_held().1, Some(true));
+    let _ = ledger.transaction(&transaction(5, &moved, &moved[1..]));
+    assert_eq!(ledger.save_held().1, Some(false));
+    ledger.flush(Flush::Shutdown);
+    let before = ledger.with_state(|state| state.active.keys().copied().collect::<HashSet<_>>());
+    drop(ledger);
+    let (state, _, _, _) = wal::open(&scratch.storage(), 0, Duration::from_secs(1)).unwrap();
+    let after: HashSet<_> = state.active.keys().copied().collect();
+    assert_eq!(before, after);
+    assert!(state.terminal.is_empty() && !after.contains(&held[0].id.raw()));
+}
+
+/// A save that holds the server thread over 100 ms is counted, and `/antidupe status` shows it.
+#[test]
+fn a_save_that_holds_the_server_thread_shows_in_status() {
+    let scratch = Scratch::new();
+    let config = crate::parse_section(ENABLED).unwrap();
+    let ledger = Ledger::open(config, &scratch.world()).unwrap();
+    use horizon_core::provenance::Query;
+    let status = |ledger: &Ledger| ledger.query(0, &Query::Status).lines.join("\n");
+    assert!(status(&ledger).contains("saves over 100 ms: 0"));
+    let id = ledger.reserve(1).start;
+    view(&ledger, 1, Pass::Save, 1, &[totem(id, slot(1, 0))]);
+    let store = scratch.storage();
+    let pause = store.join("test-pause-save-barrier");
+    fs::write(&pause, b"").unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| ledger.flush(Flush::Save));
+        let held = wait_for(&store.join("paused-save-barrier"), Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(150));
+        fs::remove_file(pause).unwrap();
+        assert!(held, "the save never reached its barrier");
+    });
+    let shown = status(&ledger);
+    assert!(shown.contains("saves over 100 ms: 1 (last "), "{shown}");
+}
+
+/// A season's ledger: a million live stacks, a tenth of them missed by their homes' saves, and
+/// five million tombstones. A save that checkpoints it holds the server thread for the records
+/// since the last save, not for the ledger: the writer encodes its own shadow, and only the IDs
+/// due to retire are looked at.
+#[test]
+#[ignore = "daily"]
+fn a_season_scale_checkpoint_holds_the_server_thread_for_its_records_only() {
+    use crate::ledger::State;
+    const PLAYERS: u64 = 10_000;
+    const SLOTS: u64 = 100;
+    const TERMINAL: u64 = 5_000_000;
+    // Missed stacks first missed over the past hour (all <= the round ticks so none look like
+    // an earlier process's), about 500 due at each save of the rounds.
+    const MISSED_FROM: u64 = 1_000_000;
+    const MISSED_SPAN: u64 = 60_000;
+    let scratch = Scratch::new();
+    let config = crate::parse_section(&format!("{ENABLED}\ncheckpoint_mb = 0")).unwrap();
+    let ledger = Ledger::open(config, &scratch.world()).unwrap();
+    let built = Instant::now();
+    let mut state = State::new(0);
+    let item: Arc<str> = "minecraft:bow".into();
+    for player in 0..PLAYERS {
+        let mut shown = HashSet::new();
+        for slot in 0..SLOTS {
+            let seq = 1 + player * SLOTS + slot;
+            let id = StackId::new(0, seq).raw();
+            let missed = seq.is_multiple_of(10);
+            let entry = if missed {
+                ActiveEntry {
+                    item: item.clone(),
+                    count: 1,
+                    home: LocationKey::Entity(u128::from(seq), 0),
+                    place: PlaceKey::EntityChunk(0, (player % 100) as i32, (player / 100) as i32),
+                    parent: 0,
+                    missing_since_tick: Some(MISSED_FROM + (seq * 7_919) % MISSED_SPAN),
+                }
+            } else {
+                ActiveEntry {
+                    item: item.clone(),
+                    count: 1,
+                    home: LocationKey::PlayerSlot(u128::from(player), slot as u16),
+                    place: PlaceKey::Player(u128::from(player)),
+                    parent: 0,
+                    missing_since_tick: None,
+                }
+            };
+            // Minted elsewhere, and some of them moved here since: a source each, and a former
+            // home for those.
+            let moved = seq % 10 == 5;
+            let minted = if moved {
+                ActiveEntry {
+                    home: LocationKey::PlayerSlot(u128::from(player + 1), slot as u16),
+                    place: PlaceKey::Player(u128::from(player + 1)),
+                    missing_since_tick: None,
+                    ..entry.clone()
+                }
+            } else {
+                entry.clone()
+            };
+            state.apply(
+                0,
+                &RecordKind::Mint {
+                    id,
+                    entry: minted,
+                    source: horizon_core::provenance::MintSource::Fishing,
+                    actor: None,
+                },
+            );
+            if moved {
+                state.apply(0, &RecordKind::Move { id, entry });
+            }
+            if !missed {
+                shown.insert(id);
+            }
+        }
+        state.apply(
+            0,
+            &RecordKind::Seal {
+                place: PlaceKey::Player(u128::from(player)),
+                ids: shown,
+                watched: None,
+                vehicles: Default::default(),
+            },
+        );
+    }
+    for seq in 1..=TERMINAL {
+        state.apply(
+            0,
+            &RecordKind::Retire {
+                id: StackId::new(1, seq).raw(),
+            },
+        );
+    }
+    assert_eq!(state.active.len() as u64, PLAYERS * SLOTS);
+    assert_eq!(state.terminal.len() as u64, TERMINAL);
+    assert_eq!(state.departed.len() as u64, PLAYERS * SLOTS / 10);
+    // What the base held the server thread for at each checkpoint: a copy of the ledger, and at
+    // each save a pass over every active ID for the ones to retire.
+    let started = Instant::now();
+    let copy = state.for_checkpoint();
+    let base_copy = started.elapsed();
+    drop(copy);
+    let started = Instant::now();
+    let due = (state.active.values())
+        .filter(|entry| {
+            entry
+                .missing_since_tick
+                .is_some_and(|tick| tick < MISSED_FROM)
+        })
+        .count();
+    let base_sweep = started.elapsed();
+    assert_eq!(due, 0);
+    // A crash earlier in the season left a million places to restore: the base copied them at
+    // each save.
+    let crashed: Vec<_> = (0..1_000_000)
+        .map(|i| PlaceKey::Chunk(0, i % 1_000, i / 1_000))
+        .collect();
+    let places: HashSet<_> = crashed.iter().cloned().collect();
+    let started = Instant::now();
+    let copy = places.clone();
+    let base_doubt = started.elapsed();
+    drop((copy, places));
+    let high_water = state.high_water_seq;
+    ledger.seed(state, (high_water, &crashed));
+    drop(crashed);
+    println!("built and seeded in {:?}", built.elapsed());
+    let mut worst = Duration::ZERO;
+    for round in 0..3u64 {
+        ledger.wait_writer();
+        let tick = MISSED_FROM + 72_000 + 300 * (round + 1);
+        // A player's save shows what it holds, and another player moves a few stacks.
+        let player = round;
+        let held: Vec<_> = (0..SLOTS)
+            .filter(|slot| !(1 + player * SLOTS + slot).is_multiple_of(10))
+            .map(|slot| {
+                totem(
+                    StackId::new(0, 1 + player * SLOTS + slot).raw(),
+                    slot_of(player, slot),
+                )
+            })
+            .map(|held| Held {
+                item: item.clone(),
+                ..held
+            })
+            .collect();
+        view(&ledger, tick, Pass::Save, u128::from(player), &held);
+        let mover = 100 + round;
+        let before: Vec<_> = (1..=20)
+            .map(|slot| Held {
+                item: item.clone(),
+                ..totem(
+                    StackId::new(0, 1 + mover * SLOTS + slot).raw(),
+                    slot_of(mover, slot),
+                )
+            })
+            .filter(|held| !held.id.seq().is_multiple_of(10))
+            .collect();
+        let after: Vec<_> = before
+            .iter()
+            .map(|held| at(held, slot_of(mover, 40 + (held.id.seq() - 1) % SLOTS)))
+            .collect();
+        let tx = Transaction::new(
+            tick,
+            Actor::Player {
+                uuid: u128::from(mover),
+                creative: false,
+                op: 0,
+            },
+            Cause::Click { menu: 2, mode: 0 },
+        )
+        .closed(true)
+        .before(&before)
+        .after(&after);
+        let _ = ledger.transaction(&tx);
+        let (held, full) = ledger.save_held();
+        ledger.wait_writer();
+        let written = ledger.last_checkpoint();
+        println!(
+            "round {round}: save held the server thread {held:?} (full copy: {full:?}); \
+             checkpoint written on the writer's thread: {written:?}"
+        );
+        assert_eq!(full, Some(false), "the checkpoint copied the ledger");
+        assert_eq!(written.map(|(full, _)| full), Some(false));
+        worst = worst.max(held);
+    }
+    println!(
+        "ANTIDUPE_SEASON active={} terminal={TERMINAL} places to restore=1000000 worst save \
+         hold {worst:?}; the base's snapshot copy {base_copy:?}, retire sweep {base_sweep:?} \
+         and crash doubt copy {base_doubt:?}",
+        PLAYERS * SLOTS
+    );
+    // Bound against the base's full-copy cost (with a 25 ms floor for busy-disk fsync jitter) so
+    // CI does not flake under load while still catching any return of the per-save full copy.
+    let ceiling = (base_copy / 3).max(Duration::from_millis(25));
+    assert!(
+        worst < ceiling,
+        "a season-scale save held the server thread {worst:?} (ceiling {ceiling:?}, base copy {base_copy:?})"
+    );
+}
+
+fn slot_of(player: u64, slot: u64) -> Location {
+    Location::PlayerSlot {
+        player: u128::from(player),
+        slot: slot as u16,
+    }
+}
+
 #[test]
 fn mod_held_items_survive_lost_after_and_detect_double_delivery() {
     let scratch = Scratch::new();

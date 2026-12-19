@@ -1,11 +1,20 @@
 //! Durable allocation, WAL frames and compact checkpoints. The game thread owns ID reservations;
 //! the writer thread owns WAL appends, syncs and checkpoint replacement.
+//!
+//! The writer keeps a shadow of the ledger's state: it applies every record it is sent with
+//! [`State::apply`], as a replay of the log does, so a checkpoint writes the shadow and the server
+//! thread copies nothing. Records the ledger made but never sent (a degraded writer refuses them)
+//! leave the shadow behind; the writer is then degraded until a checkpoint, and that checkpoint
+//! sends the ledger's whole state for the shadow to start again from.
 mod codec;
 mod history;
 
 pub(crate) use history::{History, TRACE_CHILDREN, TraceRequest, trace_summary};
 
-use crate::ledger::{ActiveEntry, PendingCollision, PlaceKey, State, VehicleCounts, WatchedCounts};
+use crate::ledger::{
+    ActiveEntry, PendingCollision, PlaceKey, SealedState, State, VehicleCounts, WatchedCounts,
+};
+use crate::shards::Shards;
 use horizon_core::provenance::{Actor, Cause, MintSource, Minted, StackId, Transaction};
 use std::{
     collections::HashSet,
@@ -316,7 +325,14 @@ fn open_inner(
         }
     }
     let file = OpenOptions::new().append(true).open(dir.join(WAL_FILE))?;
-    let writer = Writer::start(dir.to_owned(), file, generation, flush_period, limits)?;
+    let writer = Writer::start(
+        dir.to_owned(),
+        file,
+        generation,
+        flush_period,
+        limits,
+        state.for_shadow(),
+    )?;
     Ok((state, allocator, writer, post_crash))
 }
 
@@ -508,8 +524,9 @@ fn verify_crc(bytes: &[u8]) -> io::Result<&[u8]> {
 /// bound to the save it was written with ([`Binding`]).
 const CRASH_FILE: &str = "post_crash.bin";
 
-/// The crash's doubt the ledger hands the writer: its ID bound and places, or none.
-pub(crate) type Doubt = Option<(u64, HashSet<PlaceKey>)>;
+/// The crash's doubt the ledger hands the writer: its ID bound and places, or none. The places
+/// are a shared copy of the ledger's: handing them over costs no pass over them.
+pub(crate) type Doubt = Option<(u64, Shards<PlaceKey, ()>)>;
 
 pub(crate) struct CrashDoubt {
     pub(crate) bound: u64,
@@ -647,7 +664,7 @@ pub(crate) fn read_crash_doubt(dir: &Path) -> io::Result<Option<CrashDoubt>> {
 /// writer's thread calls it ([`Writer::bind`], a checkpoint).
 fn write_crash_doubt(
     dir: &Path,
-    doubt: Option<(u64, &HashSet<PlaceKey>)>,
+    doubt: Option<(u64, &Shards<PlaceKey, ()>)>,
     sealed: Option<u64>,
 ) -> io::Result<()> {
     match doubt {
@@ -688,9 +705,9 @@ fn write_crash_doubt_bound(
     dir: &Path,
     bound: u64,
     bindings: &[Binding],
-    places: &HashSet<PlaceKey>,
+    places: &Shards<PlaceKey, ()>,
 ) -> io::Result<()> {
-    let mut bytes = codec::crash_doubt(bound, bindings, places)?;
+    let mut bytes = codec::crash_doubt(bound, bindings, places.len(), places.keys())?;
     append_crc(&mut bytes);
     atomic_write(dir, CRASH_FILE, &bytes)
 }
@@ -722,6 +739,10 @@ pub(crate) struct Queued {
     pub(crate) batch: Batch,
     pub(crate) wall_ms: u64,
     pub(crate) records: Vec<RecordKind>,
+    /// A checkpoint's compaction ([`State::compact`]) the ledger applied here, between the
+    /// records before and after it, for the shadow to apply at the same point. It holds no
+    /// records and writes nothing to the log.
+    pub(crate) compact: Option<u64>,
 }
 
 impl Queued {
@@ -746,6 +767,15 @@ impl Queued {
             batch,
             wall_ms,
             records,
+            compact: None,
+        }
+    }
+
+    /// The point where the ledger applied checkpoint `seq`'s compaction.
+    pub(crate) fn compaction(seq: u64, tick: u64) -> Self {
+        Self {
+            compact: Some(seq),
+            ..Self::now(Batch::census(tick), Vec::new())
         }
     }
 }
@@ -785,7 +815,12 @@ enum Work {
     #[cfg(test)]
     Stall(Receiver<()>, mpsc::Sender<()>),
     Checkpoint {
-        state: Box<State>,
+        /// The ledger's whole shadow state, when a degraded writer's shadow may lack records it
+        /// refused: the shadow starts again from it. None writes the shadow.
+        full: Option<Box<State>>,
+        /// Shared copy-on-write handle to the ledger's `sealed_places` at the checkpoint boundary,
+        /// dropped once the snapshot is encoded so the shadow never duplicates sealed places.
+        sealed_places: Shards<PlaceKey, SealedState>,
         /// How long the server thread took to copy it.
         copied: Duration,
         shutdown: bool,
@@ -803,6 +838,15 @@ enum Work {
         doubt: Doubt,
         ack: mpsc::Sender<io::Result<()>>,
     },
+    /// A copy of the shadow, after everything queued before.
+    #[cfg(test)]
+    Peek(mpsc::Sender<State>),
+    /// An answer once everything queued before is done.
+    #[cfg(test)]
+    Ping(mpsc::Sender<()>),
+    /// The shadow becomes this state: a test that builds the ledger's state directly.
+    #[cfg(test)]
+    Adopt(Box<State>),
 }
 
 #[derive(Default)]
@@ -824,10 +868,11 @@ struct WriterHealth {
     last_checkpoint: Option<CheckpointCost>,
 }
 
-/// One checkpoint: its snapshot's copy on the server thread, and its encoding and publication on
-/// the writer's.
+/// One checkpoint: its snapshot's copy on the server thread (none unless `full`), and its encoding
+/// and publication on the writer's.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CheckpointCost {
+    pub(crate) full: bool,
     pub(crate) copy: Duration,
     pub(crate) write: Duration,
     pub(crate) bytes: u64,
@@ -856,16 +901,23 @@ pub(crate) struct Writer {
     join: Option<JoinHandle<()>>,
     health: Arc<Mutex<WriterHealth>>,
     history: History,
-    checkpoint: Option<Receiver<io::Result<(Vec<u64>, u64)>>>,
+    /// The checkpoint queued last, by its number, until its answer is collected.
+    checkpoint: Option<(u64, CheckpointReply)>,
+    /// Whether the last save queued a checkpoint, and whether it sent the whole state.
+    last_save_full: Option<bool>,
 }
 
+type CheckpointReply = Receiver<io::Result<(Vec<u64>, u64)>>;
+
 impl Writer {
+    /// `shadow` is the state the store opened with, which the writer keeps up to date.
     fn start(
         dir: PathBuf,
         file: File,
         generation: u64,
         period: Duration,
         limits: Limits,
+        shadow: State,
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel(QUEUE);
         let health = Arc::new(Mutex::new(WriterHealth {
@@ -888,6 +940,7 @@ impl Writer {
                     rx,
                     worker_health,
                     (limits, index_writer, trace_history),
+                    shadow,
                 )
             })?;
         Ok(Self {
@@ -897,6 +950,7 @@ impl Writer {
             health,
             history,
             checkpoint: None,
+            last_save_full: None,
         })
     }
 
@@ -1076,20 +1130,61 @@ impl Writer {
         self.health.lock().unwrap().wal_bytes
     }
 
-    pub(crate) fn collect_checkpoint(&mut self, state: &mut State) {
-        if let Some(reply) = &self.checkpoint {
-            match reply.try_recv() {
-                Ok(Ok((compacted, mark))) => {
-                    for id in compacted {
-                        state.terminal.remove(&id);
-                    }
-                    state.checkpoint_high_water = state.checkpoint_high_water.max(mark);
-                }
-                Err(mpsc::TryRecvError::Empty) => return,
-                _ => {}
+    /// Applies the last checkpoint's compaction to `state` once the writer has answered, and
+    /// returns its number: the caller sends the shadow the same compaction at the same point
+    /// between records ([`Queued::compaction`]).
+    #[must_use]
+    pub(crate) fn collect_checkpoint(&mut self, state: &mut State) -> Option<u64> {
+        let (seq, reply) = self.checkpoint.as_ref()?;
+        let seq = *seq;
+        let compacted = match reply.try_recv() {
+            Ok(Ok((compacted, mark))) => {
+                state.compact(&compacted, mark);
+                Some(seq)
             }
-            self.checkpoint = None;
-        }
+            Err(mpsc::TryRecvError::Empty) => return None,
+            _ => None,
+        };
+        self.checkpoint = None;
+        compacted
+    }
+
+    /// A copy of the shadow as it is after everything queued so far, or none from a stopped
+    /// writer.
+    #[cfg(test)]
+    pub(crate) fn peek(&self) -> Option<State> {
+        let (ack, reply) = mpsc::channel();
+        self.send(Work::Peek(ack)).ok()?;
+        reply.recv().ok()
+    }
+
+    /// Whether a test holds the writer at a step ([`test_pause`]): it answers nothing until then.
+    #[cfg(test)]
+    pub(crate) fn held_by_test(&self) -> bool {
+        fs::read_dir(&self.dir).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| (entry.file_name().to_string_lossy()).starts_with("test-pause-"))
+        })
+    }
+
+    /// Returns once the writer has done everything queued so far.
+    #[cfg(test)]
+    pub(crate) fn ping(&self) {
+        let (ack, reply) = mpsc::channel();
+        self.send(Work::Ping(ack)).unwrap();
+        reply.recv().unwrap();
+    }
+
+    /// Makes the shadow `state`, after everything queued so far.
+    #[cfg(test)]
+    pub(crate) fn adopt(&self, state: State) {
+        self.send(Work::Adopt(Box::new(state))).unwrap();
+    }
+
+    /// Whether the last save queued a checkpoint, and whether it copied the ledger's state.
+    pub(crate) fn last_save_full(&self) -> Option<bool> {
+        self.last_save_full
     }
 
     /// Binds the crash state on the disk to the store as it is now, or removes it with no doubt
@@ -1104,50 +1199,85 @@ impl Writer {
     }
 
     /// A save whose checkpoint leaves the crash state as it is: the tests' alone, since a
-    /// checkpoint that doesn't carry it would publish a store the crash state doesn't name.
+    /// checkpoint that doesn't carry it would publish a store the crash state doesn't name. Its
+    /// checkpoint writes `state`, which these tests build apart from the writer.
     #[cfg(test)]
     pub(crate) fn save(&mut self, state: &mut State, shutdown: bool) -> io::Result<()> {
-        self.save_with(state, shutdown, None)
+        self.save_inner(state, shutdown, || None, true)
     }
 
     /// [`Self::save`]; with `doubt`, a checkpoint it writes first makes the crash's doubt durable
     /// for every state its publication can leave on the disk ([`bind_checkpoint`]), and binds
-    /// it to the new one after. Without, the crash state is left as it is.
+    /// it to the new one after. Without, the crash state is left as it is. `doubt` is asked for
+    /// only when a checkpoint is queued. The checkpoint writes the shadow, which holds every
+    /// record sent so far: the caller sends all it has first.
     pub(crate) fn save_with(
         &mut self,
         state: &mut State,
         shutdown: bool,
-        doubt: Option<Doubt>,
+        doubt: impl FnOnce() -> Option<Doubt>,
+    ) -> io::Result<()> {
+        self.save_inner(state, shutdown, doubt, false)
+    }
+
+    fn save_inner(
+        &mut self,
+        state: &mut State,
+        shutdown: bool,
+        doubt: impl FnOnce() -> Option<Doubt>,
+        full: bool,
     ) -> io::Result<()> {
         let started = Instant::now();
+        self.last_save_full = None;
         if !shutdown {
             let (ack, reply) = mpsc::channel();
             self.send(Work::Barrier(ack))?;
             let checkpoint = reply.recv().map_err(|_| writer_stopped())?;
-            self.collect_checkpoint(state);
+            // The writer has taken everything sent so far, so the compaction comes after it.
+            if let Some(seq) = self.collect_checkpoint(state) {
+                let _ = self.offer_batches(vec![Queued::compaction(seq, 0)], true);
+            }
             if !checkpoint? {
                 self.note_save(started.elapsed());
                 return Ok(());
             }
         }
-        let reply = self.queue_checkpoint(state, shutdown, doubt)?;
+        let (seq, reply, full) = self.queue_checkpoint(state, shutdown, doubt(), full)?;
+        self.last_save_full = Some(full);
         self.note_save(started.elapsed());
         if shutdown {
             let result = reply.recv().map_err(|_| writer_stopped())?.map(|_| ());
             self.join();
             result
         } else {
-            self.checkpoint = Some(reply);
+            self.checkpoint = Some((seq, reply));
             Ok(())
         }
     }
 
+    /// A checkpoint of `state`, which the test built apart from the writer.
     #[cfg(test)]
     pub(crate) fn checkpoint(&mut self, state: &State, shutdown: bool) -> io::Result<()> {
-        self.queue_checkpoint(state, shutdown, None)?
+        self.queue_checkpoint(state, shutdown, None, true)?
+            .1
             .recv()
             .map_err(|_| writer_stopped())?
             .map(|_| ())
+    }
+
+    /// Time to enqueue a shadow checkpoint and total time through publication.
+    /// Both exclude the save barrier.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_shadow(
+        &mut self,
+        state: &State,
+        shutdown: bool,
+    ) -> io::Result<(Duration, Duration)> {
+        let started = Instant::now();
+        let (_, reply, _) = self.queue_checkpoint(state, shutdown, None, false)?;
+        let queued = started.elapsed();
+        reply.recv().map_err(|_| writer_stopped())??;
+        Ok((queued, started.elapsed()))
     }
 
     #[cfg(test)]
@@ -1155,29 +1285,36 @@ impl Writer {
         self.append_batch(Batch::census(tick), records)
     }
 
-    /// How long a save held the server thread: the barrier's wait and the snapshot's copy.
-    fn note_save(&self, took: Duration) {
+    /// How long a save held the server thread: the barrier's wait and the snapshot's copy, or
+    /// the ledger's whole save.
+    pub(crate) fn note_save(&self, took: Duration) {
         let mut health = self.health.lock().unwrap();
         health.save_peak = health.save_peak.max(took);
     }
 
+    /// Queues a checkpoint, with its number and whether it sent `state` whole: when the writer
+    /// is degraded (it refused records, so its shadow may lack them) or `full` asks for it.
     fn queue_checkpoint(
         &self,
         state: &State,
         shutdown: bool,
         doubt: Option<Doubt>,
-    ) -> io::Result<Receiver<io::Result<(Vec<u64>, u64)>>> {
+        full: bool,
+    ) -> io::Result<(u64, CheckpointReply, bool)> {
         let (ack, reply) = mpsc::channel();
         let (seq, needed) = {
             let mut health = self.health.lock().unwrap();
             health.checkpoints += 1;
             (health.checkpoints, health.degraded)
         };
+        let full = full || needed;
         let copying = Instant::now();
-        let snapshot = Box::new(state.for_checkpoint());
+        let sealed_places = state.sealed_places.clone();
+        let snapshot = full.then(|| Box::new(state.for_shadow()));
         let copied = copying.elapsed();
         self.send(Work::Checkpoint {
-            state: snapshot,
+            full: snapshot,
+            sealed_places,
             copied,
             shutdown,
             doubt,
@@ -1193,7 +1330,7 @@ impl Writer {
         if health.kept_degraded != seq {
             health.degraded = false;
         }
-        Ok(reply)
+        Ok((seq, reply, full))
     }
 
     pub(crate) fn is_degraded(&self) -> bool {
@@ -1257,11 +1394,16 @@ fn run_writer(
     rx: Receiver<Work>,
     health: Arc<Mutex<WriterHealth>>,
     (limits, index_writer, trace_history): (Limits, history::IndexWriter, History),
+    mut shadow: State,
 ) {
+    // The last published checkpoint's compaction, until the ledger says where it applied it.
+    let mut compaction: Option<(u64, Vec<u64>, u64)> = None;
     let mut synced_at = Instant::now();
     let mut dirty = false;
     let mut degraded = false;
     let mut wal_generation = generation;
+    let mut snapshot_size =
+        fs::metadata(dir.join(SNAPSHOT_FILE)).map_or(0, |meta| meta.len() as usize);
     let report = |action, err: &io::Error| health.lock().unwrap().fail(&dir, action, err);
     let mut maintained_at = Instant::now();
     loop {
@@ -1285,10 +1427,18 @@ fn run_writer(
                 durable,
                 bytes,
             }) => {
+                // The ledger applied these records when it made them, whether or not the log
+                // takes them: so does the shadow. An operator's durable write is applied by the
+                // ledger only once it is in the log.
+                if durable.is_none() {
+                    for queued in &batches {
+                        shadow_apply(&mut shadow, &mut compaction, queued);
+                    }
+                }
                 let result = if degraded || durable.is_some() && health.lock().unwrap().degraded {
                     Err(io::Error::other("anti-dupe WAL is degraded"))
                 } else {
-                    batches.into_iter().try_for_each(|queued| {
+                    batches.iter().filter(|queued| queued.compact.is_none()).try_for_each(|queued| {
                         codec::batch(queued.batch, queued.wall_ms, &queued.records).and_then(|payload| {
                             if durable.is_some() {
                                 // Flush preceding history first. On a failed admin write,
@@ -1322,6 +1472,10 @@ fn run_writer(
                 if let Err(err) = &result {
                     report("WAL append", err);
                     degraded = true;
+                } else if durable.is_some() {
+                    for queued in &batches {
+                        shadow_apply(&mut shadow, &mut compaction, queued);
+                    }
                 }
                 {
                     // Counted out once written: until then the batches are still in memory.
@@ -1340,6 +1494,8 @@ fn run_writer(
                 let _ = until.recv();
             }
             Ok(Work::Barrier(ack)) => {
+                #[cfg(test)]
+                test_pause(&dir, "save-barrier");
                 if dirty && !degraded {
                     if let Err(err) = sync_log(&dir, &mut wal) {
                         report("WAL save barrier", &err);
@@ -1375,7 +1531,8 @@ fn run_writer(
                 trace_history.submit(request, active);
             }
             Ok(Work::Checkpoint {
-                state,
+                full,
+                sealed_places,
                 copied,
                 shutdown,
                 doubt,
@@ -1383,6 +1540,13 @@ fn run_writer(
                 needed,
                 ack,
             }) => {
+                let copied_full = full.is_some();
+                if let Some(state) = full {
+                    // The old shadow is dropped here, on the writer's thread.
+                    shadow = *state;
+                    compaction = None;
+                }
+                let state = &shadow;
                 // The snapshot didn't land: the writer stays degraded, the queue's clear after
                 // sending it notwithstanding.
                 let keep_degraded = |err: &io::Error| {
@@ -1398,8 +1562,10 @@ fn run_writer(
                     degraded = true;
                 }
                 let writing = Instant::now();
-                let prepared =
-                    codec::snapshot(&state).and_then(|data| snapshot_file(generation, &data));
+                let prepared = snapshot_file(generation, state, sealed_places, snapshot_size);
+                if let Ok((_, bytes)) = &prepared {
+                    snapshot_size = bytes.len();
+                }
                 let size = prepared.as_ref().map_or(0, |(_, bytes)| bytes.len() as u64);
                 let result = prepared.and_then(|(next, bytes)| {
                     kill_point(&dir, "start");
@@ -1415,17 +1581,27 @@ fn run_writer(
                 match result {
                     Ok(Ok(file)) => {
                         let cost = CheckpointCost {
+                            full: copied_full,
                             copy: copied,
                             write: writing.elapsed(),
                             bytes: size,
                         };
-                        log::info!(
-                            "anti-dupe checkpoint: snapshot copied in {} ms on the server thread, \
-                             encoded and published in {} ms ({} KiB)",
-                            cost.copy.as_millis(),
-                            cost.write.as_millis(),
-                            cost.bytes >> 10
-                        );
+                        if cost.full {
+                            log::info!(
+                                "anti-dupe checkpoint: state copied in {} ms on the server thread, \
+                                 encoded and published in {} ms ({} KiB)",
+                                cost.copy.as_millis(),
+                                cost.write.as_millis(),
+                                cost.bytes >> 10
+                            );
+                        } else {
+                            log::info!(
+                                "anti-dupe checkpoint: the writer's shadow encoded and published in \
+                                 {} ms ({} KiB)",
+                                cost.write.as_millis(),
+                                cost.bytes >> 10
+                            );
+                        }
                         health.lock().unwrap().last_checkpoint = Some(cost);
                         let bytes = file.metadata().map_or(18, |meta| meta.len());
                         let _ = std::mem::replace(&mut wal, BufWriter::new(file)).into_parts();
@@ -1437,7 +1613,7 @@ fn run_writer(
                         health.lock().unwrap().wal_bytes = bytes;
                         dirty = false;
                         synced_at = Instant::now();
-                        let compacted = state
+                        let compacted: Vec<u64> = state
                             .terminal
                             .keys()
                             .copied()
@@ -1453,7 +1629,9 @@ fn run_writer(
                             }
                             kill_point(&dir, "rebound");
                         }
-                        let _ = ack.send(Ok((compacted, state.high_water_seq)));
+                        let mark = state.high_water_seq;
+                        compaction = Some((seq, compacted.clone(), mark));
+                        let _ = ack.send(Ok((compacted, mark)));
                     }
                     Ok(Err(err)) => {
                         // The old snapshot and log stay, with the crash state that names them;
@@ -1480,6 +1658,19 @@ fn run_writer(
                     let _ = wal.into_parts();
                     return;
                 }
+            }
+            #[cfg(test)]
+            Ok(Work::Peek(ack)) => {
+                let _ = ack.send(shadow.clone());
+            }
+            #[cfg(test)]
+            Ok(Work::Ping(ack)) => {
+                let _ = ack.send(());
+            }
+            #[cfg(test)]
+            Ok(Work::Adopt(state)) => {
+                shadow = *state;
+                compaction = None;
             }
             Ok(Work::Bind { doubt, ack }) => {
                 // The binding names the log as the file holds it: synced first, as a checkpoint
@@ -1513,15 +1704,48 @@ fn run_writer(
     }
 }
 
+/// Applies a batch the ledger sent to the writer's shadow: its records, or the compaction the
+/// ledger applied at that point. A compaction is the last published checkpoint's, which the
+/// ledger collected before it sent anything else.
+fn shadow_apply(
+    shadow: &mut State,
+    compaction: &mut Option<(u64, Vec<u64>, u64)>,
+    queued: &Queued,
+) {
+    if let Some(seq) = queued.compact {
+        match compaction.take() {
+            Some((published, ids, mark)) if published == seq => shadow.compact(&ids, mark),
+            other => {
+                debug_assert!(false, "compaction {seq} is not the last checkpoint's");
+                *compaction = other;
+            }
+        }
+    }
+    for record in &queued.records {
+        shadow.apply(queued.batch.tick, record);
+    }
+}
+
 /// The next generation's snapshot file, framed and checked, not yet published.
-fn snapshot_file(generation: u64, data: &[u8]) -> io::Result<(u64, Vec<u8>)> {
+fn snapshot_file(
+    generation: u64,
+    state: &State,
+    sealed_places: Shards<PlaceKey, SealedState>,
+    previous_size: usize,
+) -> io::Result<(u64, Vec<u8>)> {
     let next = generation
         .checked_add(1)
         .ok_or_else(|| invalid("snapshot generation exhausted"))?;
-    let mut bytes = Vec::with_capacity(data.len() + 13);
-    bytes.push(codec::SNAPSHOT_VERSION);
-    bytes.extend_from_slice(&next.to_le_bytes());
-    bytes.extend_from_slice(data);
+    // Allow normal growth without doubling a large buffer at the very end.
+    let capacity = previous_size.saturating_add(previous_size / 16);
+    let mut bytes = codec::snapshot(
+        state,
+        &sealed_places,
+        codec::SNAPSHOT_VERSION,
+        next,
+        capacity,
+    )?;
+    drop(sealed_places);
     append_crc(&mut bytes);
     Ok((next, bytes))
 }
@@ -1603,7 +1827,11 @@ pub(crate) fn test_pause(dir: &Path, step: &str) {
 /// A crash state as a test makes it, with the bindings it names.
 #[cfg(test)]
 pub(crate) fn craft_crash_doubt(dir: &Path, doubt: &CrashDoubt) -> io::Result<()> {
-    write_crash_doubt_bound(dir, doubt.bound, &doubt.bindings, &doubt.places)
+    let mut places = Shards::new();
+    for place in &doubt.places {
+        places.insert(place.clone(), ());
+    }
+    write_crash_doubt_bound(dir, doubt.bound, &doubt.bindings, &places)
 }
 
 /// In a test that asks for it (a `test-kill-points` file in the store), copies the store as a
@@ -1663,6 +1891,7 @@ mod tests {
                 generation,
                 period,
                 (&crate::Config::default()).into(),
+                State::new(0),
             )
             .unwrap();
             let id = allocator.reserve(2).unwrap().start;
@@ -1676,6 +1905,7 @@ mod tests {
                 .checkpoint
                 .take()
                 .expect("degraded save queues recovery below the threshold")
+                .1
                 .recv()
                 .unwrap()
                 .unwrap();
@@ -1723,6 +1953,7 @@ mod tests {
                 0,
                 period,
                 (&crate::Config::default()).into(),
+                State::new(0),
             )
             .unwrap();
             let id = allocator.reserve(2).unwrap().start;
@@ -1732,7 +1963,8 @@ mod tests {
             let checkpoint = writer
                 .checkpoint
                 .take()
-                .expect("degraded save queues recovery");
+                .expect("degraded save queues recovery")
+                .1;
             // The worker is still writing the snapshot.
             let _ = writer.append(2, vec![RecordKind::Retire { id: id + 1 }]);
             checkpoint.recv().unwrap().unwrap();
@@ -1772,6 +2004,7 @@ mod provenance_format_tests {
             health: Default::default(),
             history: History::start(dir.join("history")).unwrap(),
             checkpoint: None,
+            last_save_full: None,
         };
         writer
             .append_batch(Batch::census(1), vec![RecordKind::Taint(1)])
