@@ -34,12 +34,13 @@ impl Game<'_> {
         horizon_gameplay::commands::profiles::stop(&mut ListsTarget { game: self, lists })
     }
 
-    pub(super) fn cmd_restart(&mut self) -> R<i32> {
-        let lists = self.dedicated_lists()?;
-        let reply = super::super::dedicated::request_restart(
-            super::super::dedicated::supervised(),
-            &mut lists.lock().unwrap().stop,
-        );
+    pub(super) fn cmd_restart(&mut self, ctx: &Context) -> R<i32> {
+        self.dedicated_lists()?;
+        let reason = match ctx.get("reason") {
+            Some(Arg::Str(raw)) => raw.as_str(),
+            _ => "",
+        };
+        let reply = self.schedule_restart(reason);
         self.feedback(reply);
         Ok(1)
     }

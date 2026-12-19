@@ -575,8 +575,18 @@ A running server takes the difficulty, the default game mode, the whitelist, the
 player limit and the backup settings at once; the rest applies at its next start, and `config set` says which. `--json` prints that as `saved`, `applied`
 and `restart`.
 
-**`/restart`** saves and stops the game as `/stop` does, and the server starts it again: from in game, the console,
-RCON and `horizon-server cmd restart`, for owners (the permission `/stop` needs). The command exists only on a
+**`/restart [reason]`** starts a one-minute countdown. An optional reason appears in the first
+warning only, e.g. `/restart to fix mob targeting`. Players get chat and action bar warnings at 60, 30 and 10
+seconds, then a title and sound each second for the last five seconds. Repeating the command keeps the
+original deadline. The server saves and restarts the game when the countdown ends.
+
+Players online at the handoff who return within the first minute of the new session get 15 seconds of
+damage protection. Their first movement or action starts a final one-second grace period. Reconnecting
+shares the original timer. The server consumes the world’s `horizon-restart-players` file once on startup
+and ignores entries older than three minutes.
+
+Owners (the permission `/stop` needs) can use `/restart` in game, on the console, through RCON or via
+`horizon-server cmd restart`. The command exists only on a
 server `horizon-server` runs, so vanilla's command tree is unchanged elsewhere; a game started by hand answers on its
 console that nothing would start it again, and does nothing. The game program is looked up again at every start, so a
 new engine put in place beforehand (`engine.path`, or the release `current` points at) runs after the restart. Put it

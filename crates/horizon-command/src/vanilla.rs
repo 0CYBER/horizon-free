@@ -748,6 +748,8 @@ fn supervised_commands(d: &mut Dispatcher, root: usize) {
     let restart = d.literal(root, "restart");
     d.requires(restart, OWNERS);
     d.executes(restart, "restart");
+    let reason = d.argument(restart, "reason", ArgType::Greedy);
+    d.executes(reason, "restart");
 }
 /// Commands vanilla doesn't have, after its own: `/pregen`
 /// (docs/pregeneration.md).

@@ -531,6 +531,7 @@ pub struct Guest {
     /// (ServerGamePacketListenerImpl.clientLoadedTimeoutTimer): 60 at join and
     /// after a respawn, 0 once it comes.
     pub load_timeout: u8,
+    pub(super) restart_grace: Option<std::sync::Arc<super::restart::Grace>>,
     /// The hub tick until which `loading` excuses a hovering move from floating: set at a join and
     /// a respawn, and moved by nothing else.
     pub loading_exempt_until: u64,
@@ -1149,6 +1150,7 @@ impl Guest {
             loaded: false,
             loading: true,
             load_timeout: CLIENT_LOADED_TIMEOUT,
+            restart_grace: None,
             loading_exempt_until: 0,
             unsent_exempt_until: 0,
             center: None,

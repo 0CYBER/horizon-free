@@ -2585,6 +2585,13 @@ impl Hub {
         let entity_id = *ctx.next_entity as i32;
         let conn = j.conn;
         let mut guest = Guest::new(j, entity_id, ctx.spawn, self.config.view_distance);
+        guest.restart_grace = self
+            .lan
+            .shared
+            .restart
+            .lock()
+            .unwrap()
+            .grant(guest.uuid, std::time::Instant::now());
         self.bind_raw_player(&guest, entity_id);
         guest.last_action_tick = self.ticks;
         guest.game_mode = self.config.default_game_mode;
@@ -6145,6 +6152,9 @@ impl Hub {
                 g.known_moves = g.received_moves;
                 // ServerPlayer.tick: tickClientLoadTimeout.
                 g.load_timeout = g.load_timeout.saturating_sub(1);
+                if g.restart_grace.is_some() && !g.restart_protected() {
+                    g.restart_grace = None;
+                }
                 // The game has handled last tick's events: what it left (a use it dropped) is not this tick's.
                 g.use_on_waits.clear();
             });
@@ -6212,12 +6222,20 @@ impl Hub {
                 self.guests[i].vehicle_good,
                 |to| self.moved_far(i, to),
             );
-            if acted {
+            if acted || matches!(&packet, S::PickItemFromBlock(_) | S::PickItemFromEntity(_)) {
+                let guest = &self.guests[i];
+                if guest.restart_grace.is_some()
+                    && guest.client_loaded()
+                    && !matches!(&packet, S::PlayerInput(p) if p.flags == 0)
+                    && !matches!(&packet, S::SetCarriedItem(p) if p.slot as usize == guest.selected)
                 {
-                    let value = self.ticks;
-                    self.guests
-                        .update(i, |guest| guest.last_action_tick = value);
+                    guest.restart_action(std::time::Instant::now());
                 }
+            }
+            if acted {
+                let value = self.ticks;
+                self.guests
+                    .update(i, |guest| guest.last_action_tick = value);
             }
             match packet {
                 // hasClientLoaded: these handlers ignore the player's actions until

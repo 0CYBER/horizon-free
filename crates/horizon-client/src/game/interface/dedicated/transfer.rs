@@ -99,16 +99,38 @@ impl Game<'_> {
         if self.stopped_by_a_crash() {
             return true;
         }
-        let asked = std::mem::take(&mut state.lists.lock().unwrap().stop);
+        let mut asked = std::mem::take(&mut state.lists.lock().unwrap().stop);
+        let waiting = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.transfers.as_ref())
+            .is_some_and(|t| t.stop_wait.is_some());
+        if !asked
+            && !waiting
+            && horizon_threads::stop_requests() == 0
+            && let Some(host) = &self.lan
+        {
+            match host.hub.restart_due(Instant::now()) {
+                Ok(true) => {
+                    let reply = super::request_restart(super::supervised(), &mut asked);
+                    self.console_reply(reply);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    super::log("ERROR", &format!("Restart cancelled: {error}"));
+                    host.hub.system_message(horizon_protocol::text::literal(
+                        &horizon_client::lang::get("horizon.commands.restart.cancelled"),
+                    ));
+                }
+            }
+        }
         let stop = asked || horizon_threads::stop_requests() > 0;
         let Some(host) = self.lan.as_mut() else {
             return stop;
         };
-        let waiting = host
-            .hub
-            .transfers
-            .as_ref()
-            .is_some_and(|t| t.stop_wait.is_some());
+        if stop {
+            host.hub.cancel_restart();
+        }
         if !stop && !waiting {
             return false;
         }

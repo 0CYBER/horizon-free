@@ -1197,6 +1197,13 @@ fn restart_is_only_on_a_supervised_dedicated_server_and_asks_for_stop_permission
                 d.parse("restart", &reg()).executable().unwrap().1,
                 "restart"
             );
+            assert_eq!(
+                d.parse("restart to fix mob targeting", &reg())
+                    .executable()
+                    .unwrap()
+                    .1,
+                "restart"
+            );
         }
     }
 }

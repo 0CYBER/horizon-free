@@ -379,7 +379,7 @@ impl Game<'_> {
         // A player frozen for a hand-over must keep its saved record unchanged.
         motion.invulnerable = abilities.invulnerable || g.handover.is_some();
         // `ServerPlayer.isInvulnerableTo`'s connection term, as of now.
-        motion.client_loaded = g.client_loaded();
+        motion.client_loaded = g.client_loaded() && !g.restart_protected();
         // The mods' collision exclusions are the guest's (arismoko/horizon#3717).
         motion
             .collision_exclusions
