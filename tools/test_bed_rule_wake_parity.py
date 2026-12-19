@@ -54,7 +54,7 @@ def main():
     classes, dependencies, _ = harness.compile_oracle(
         build, ORACLE, jars, baking.client_libraries(), lock['minecraft']['java_major'])
     harness.java_run(build, classes, dependencies, ORACLE,
-                     [build / 'world-edge.json', build / 'java.json'], 'java')
+                     [build / 'world-edge.json', build / 'tick-counts.json', build / 'java.json'], 'java')
     env = lab.game_env(HORIZON_TEST_RESOURCES=args.resources.resolve(),
                        HORIZON_BED_RULE_WAKE_OUTPUT=run)
     harness.run_logged(['cargo', 'test', '--locked', '--profile', 'fast', '-p', 'horizon-client', '--lib',

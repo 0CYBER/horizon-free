@@ -343,7 +343,7 @@ public final class VanillaPlayerTickOracle {
         }
         out.append(']');
         Files.writeString(Path.of(args[0]), out + "\n");
-        if (args.length > 1) {
+        if (args.length > 2) {
             // The sleeper's tick (Player.tick's bed-rule branch, then
             // LivingEntity's bed-gone check): a standing bed whose rule
             // refuses stops the sleep at counter 100, a missing bed wakes
@@ -385,7 +385,7 @@ public final class VanillaPlayerTickOracle {
                     .append('}');
             }
             sleepOut.append(']');
-            Files.writeString(Path.of(args[1]), sleepOut + "\n");
+            Files.writeString(Path.of(args[2]), sleepOut + "\n");
         }
         System.exit(0);
     }
