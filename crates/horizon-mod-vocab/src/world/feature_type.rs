@@ -138,6 +138,30 @@ pub trait FeatureContext {
     ///
     /// Not yet backed: always `false`, with a warning logged the first time it is asked.
     fn block_entity(&mut self, pos: [i32; 3], nbt: Compound) -> bool;
+    /// `BlockState.isFaceSturdy(level, pos, face, support)` of the block at `pos`: whether its
+    /// `face` gives `support` (a full face, or the centre post a lantern or torch needs), from
+    /// its shape in this world, as a block's `canSurvive` asks about the neighbour it hangs on.
+    /// `None` where this world cannot answer: `SupportType::Rigid` (not backed during
+    /// worldgen) or a world with no shape data. Decide as if unsupported in that case. A
+    /// position outside the region the feature may read ends the feature, as a read of
+    /// `block` does: later writes return `false`.
+    fn is_face_sturdy(
+        &mut self,
+        _pos: [i32; 3],
+        _face: crate::BlockFace,
+        _support: crate::SupportType,
+    ) -> Option<bool> {
+        None
+    }
+    /// `MultifaceBlock.canAttachTo` for a vine, glow lichen or sculk vein block standing at
+    /// `pos` that wants to grow a side on `face`: whether the neighbour `pos + face` has a
+    /// supporting face towards it (a sturdy support face or a full collision face, so leaves
+    /// count where `is_face_sturdy` says no). It reads the neighbour only; `pos` itself may be
+    /// air. `None` where this world cannot answer (no attachment data). A neighbour outside
+    /// the region the feature may read ends the feature, as a read of `block` does.
+    fn can_attach_to(&mut self, _pos: [i32; 3], _face: crate::BlockFace) -> Option<bool> {
+        None
+    }
 }
 
 /// A registered feature type.

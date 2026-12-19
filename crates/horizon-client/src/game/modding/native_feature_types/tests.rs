@@ -68,6 +68,9 @@ struct World {
     writes: Vec<([i32; 3], BlockStateId)>,
     /// Each write's flags, in order.
     flags: Vec<i32>,
+    /// The face-support and vine-attachment questions the mod asked, in order.
+    sturdy_asks: Vec<([i32; 3], horizon_core::geometry::Direction, FaceSupport)>,
+    attach_asks: Vec<([i32; 3], horizon_core::geometry::Direction)>,
 }
 impl World {
     fn new(registry: &'static BlockRegistry) -> Self {
@@ -80,6 +83,8 @@ impl World {
             dimension: Some("minecraft:overworld"),
             writes: Vec::new(),
             flags: Vec::new(),
+            sturdy_asks: Vec::new(),
+            attach_asks: Vec::new(),
         }
     }
     fn with_biome(mut self, biome: &'static str) -> Self {
@@ -88,6 +93,27 @@ impl World {
     }
 }
 impl ModFeatureWorld for World {
+    fn face_sturdy(
+        &mut self,
+        position: [i32; 3],
+        direction: horizon_core::geometry::Direction,
+        support: FaceSupport,
+    ) -> Option<bool> {
+        use horizon_core::geometry::Direction;
+        self.sturdy_asks.push((position, direction, support));
+        Some(matches!(
+            (direction, support),
+            (Direction::North, FaceSupport::Full) | (Direction::Up, FaceSupport::Center)
+        ))
+    }
+    fn can_attach_to(
+        &mut self,
+        position: [i32; 3],
+        direction: horizon_core::geometry::Direction,
+    ) -> Option<bool> {
+        self.attach_asks.push((position, direction));
+        Some(direction == horizon_core::geometry::Direction::West)
+    }
     fn registry(&self) -> Option<&BlockRegistry> {
         Some(self.registry)
     }
@@ -407,6 +433,78 @@ fn a_features_block_writes_keep_their_flags() {
     let stone = world.stone;
     assert_eq!(world.writes, [([2, 70, 3], stone), ([2, 71, 3], stone)]);
     assert_eq!(world.flags, [2, 260]);
+}
+
+/// `{"type": "test:probe"}`: asks the context what the block at the origin supports and keeps
+/// the answers.
+struct Probe {
+    answers: Arc<std::sync::Mutex<Vec<Option<bool>>>>,
+}
+impl FeatureType for Probe {
+    fn place(&self, context: &mut dyn FeatureContext, pos: [i32; 3]) -> Result<bool, FeatureError> {
+        use mod_api::{BlockFace, SupportType};
+        let answers = vec![
+            context.is_face_sturdy(pos, BlockFace::North, SupportType::Full),
+            context.is_face_sturdy(pos, BlockFace::South, SupportType::Full),
+            context.is_face_sturdy(pos, BlockFace::Up, SupportType::Center),
+            context.is_face_sturdy(pos, BlockFace::Up, SupportType::Rigid),
+            context.can_attach_to(pos, BlockFace::West),
+            context.can_attach_to(pos, BlockFace::East),
+        ];
+        *self.answers.lock().unwrap() = answers;
+        Ok(true)
+    }
+}
+
+/// A mod feature's face-support and vine-attachment questions reach the engine's world with the
+/// right directions and support kinds, and its answers come back; the rigid support is not
+/// backed during worldgen, so it is never asked and answers `None`.
+#[test]
+fn a_features_face_sturdy_and_attach_questions_reach_the_world() {
+    use horizon_core::geometry::Direction;
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let registry = registry();
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let probe = TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:probe",
+        },
+        config: Arc::new([]),
+        feature_type: Arc::new(Probe {
+            answers: answers.clone(),
+        }),
+    };
+    let feature = probe.decode(r#"{"type":"test:probe"}"#).unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        feature.place(&mut world, &mut Fixed(0), [4, 70, 5]),
+        Ok(true)
+    );
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [
+            Some(true),
+            Some(false),
+            Some(true),
+            None,
+            Some(true),
+            Some(false)
+        ]
+    );
+    let at = [4, 70, 5];
+    assert_eq!(
+        world.sturdy_asks,
+        [
+            (at, Direction::North, FaceSupport::Full),
+            (at, Direction::South, FaceSupport::Full),
+            (at, Direction::Up, FaceSupport::Center),
+        ]
+    );
+    assert_eq!(
+        world.attach_asks,
+        [(at, Direction::West), (at, Direction::East)]
+    );
 }
 
 /// Each type a mod may not register is refused at startup, naming the mod.

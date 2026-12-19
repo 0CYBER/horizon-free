@@ -66,6 +66,35 @@ pub trait ModFeatureWorld {
     fn dimension(&mut self) -> Option<&str>;
     fn min_y(&mut self) -> Option<i32>;
     fn max_y(&mut self) -> Option<i32>;
+    /// `BlockState.isFaceSturdy(level, pos, direction, support)` of the block at `position`;
+    /// `None` where the world cannot answer (as `block_in_tag`), without ending the feature.
+    fn face_sturdy(
+        &mut self,
+        _position: [i32; 3],
+        _direction: horizon_core::geometry::Direction,
+        _support: FaceSupport,
+    ) -> Option<bool> {
+        None
+    }
+    /// `MultifaceBlock.canAttachTo` for a block at `position` with a side on `direction`
+    /// (the neighbour in that direction is read); `None` where the world cannot answer.
+    fn can_attach_to(
+        &mut self,
+        _position: [i32; 3],
+        _direction: horizon_core::geometry::Direction,
+    ) -> Option<bool> {
+        None
+    }
+}
+
+/// The support a [`ModFeatureWorld::face_sturdy`] asks for (`SupportType`; the rigid kind is
+/// not backed while a feature places).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaceSupport {
+    /// The whole face (`SupportType.FULL`).
+    Full,
+    /// The centre post (`SupportType.CENTER`).
+    Center,
 }
 
 /// The placed feature's random, in vanilla's draws.
@@ -286,6 +315,32 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
             return None;
         }
         let result = PlacementContext::max_y(self.world);
+        self.optional(result)
+    }
+    fn face_sturdy(
+        &mut self,
+        position: [i32; 3],
+        direction: horizon_core::geometry::Direction,
+        support: FaceSupport,
+    ) -> Option<bool> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let result = match support {
+            FaceSupport::Full => self.world.face_sturdy(position, direction),
+            FaceSupport::Center => self.world.center_sturdy(position, direction),
+        };
+        self.optional(result)
+    }
+    fn can_attach_to(
+        &mut self,
+        position: [i32; 3],
+        direction: horizon_core::geometry::Direction,
+    ) -> Option<bool> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let result = self.world.attachment_at(position, direction);
         self.optional(result)
     }
 }
@@ -825,5 +880,131 @@ mod tests {
             *reads.0.lock().unwrap(),
             [(Some(42), Some(-64), Some(319)), (None, None, None)]
         );
+    }
+
+    /// A feature that asks the world what the neighbours support and writes a stone at a column
+    /// per answer: x + 0 for yes, x + 1 for no, x + 2 for no answer.
+    struct Asks;
+    impl ModFeature for Asks {
+        fn place(
+            &self,
+            world: &mut dyn ModFeatureWorld,
+            _: &mut dyn ModFeatureRandom,
+            [x, y, z]: [i32; 3],
+        ) -> Result<bool, String> {
+            use horizon_core::geometry::Direction::{East, North, Up, West};
+            let stone = world
+                .registry()
+                .and_then(|r| r.default_state("minecraft:stone"));
+            let stone = stone.ok_or("no stone")?;
+            let answers = [
+                world.face_sturdy([x, y, z], North, FaceSupport::Full),
+                world.face_sturdy([x, y, z], North, FaceSupport::Center),
+                world.face_sturdy([x, y, z], Up, FaceSupport::Center),
+                world.can_attach_to([x, y, z], West),
+                world.can_attach_to([x, y, z], East),
+            ];
+            for (i, answer) in answers.into_iter().enumerate() {
+                let dx = match answer {
+                    Some(true) => 0,
+                    Some(false) => 1,
+                    None => 2,
+                };
+                world.set_block([x + dx, y + i as i32, z], stone, 3);
+            }
+            Ok(true)
+        }
+    }
+
+    /// A world whose neighbour at the origin has a full north face, no centre post on its north
+    /// face but one on top, and attaches a vine on its west side only.
+    struct Supporting(World);
+    impl FeatureWorld for Supporting {
+        type Error = String;
+        fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, String> {
+            self.0.block(position)
+        }
+        fn set_block(&mut self, p: [i32; 3], s: BlockStateId, f: i32) -> Result<bool, String> {
+            self.0.set_block(p, s, f)
+        }
+    }
+    impl PlacementContext for Supporting {
+        fn generation(&self) -> WorldGenerationContext {
+            self.0.generation()
+        }
+        fn block_registry(&self) -> Option<&BlockRegistry> {
+            self.0.block_registry()
+        }
+        fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(-64)
+        }
+        fn max_y(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(319)
+        }
+        fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
+            Ok(42)
+        }
+        fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
+            Ok(64)
+        }
+        fn face_sturdy(
+            &mut self,
+            _: [i32; 3],
+            direction: horizon_core::geometry::Direction,
+        ) -> Result<bool, PlacementQueryError> {
+            Ok(direction == horizon_core::geometry::Direction::North)
+        }
+        fn center_sturdy(
+            &mut self,
+            _: [i32; 3],
+            direction: horizon_core::geometry::Direction,
+        ) -> Result<bool, PlacementQueryError> {
+            Ok(direction == horizon_core::geometry::Direction::Up)
+        }
+        fn attachment_at(
+            &mut self,
+            _: [i32; 3],
+            direction: horizon_core::geometry::Direction,
+        ) -> Result<bool, PlacementQueryError> {
+            Ok(direction == horizon_core::geometry::Direction::West)
+        }
+    }
+
+    /// A mod feature reads whether a neighbour's face is sturdy (full or centre support) and
+    /// whether a vine can attach to it, through the same placement queries vanilla's own
+    /// features use; a world that cannot answer gives no answer, and the feature goes on.
+    #[test]
+    fn a_mod_feature_asks_face_support_and_vine_attachment_of_the_world() {
+        let feature = ModFeatureDefinition {
+            id: "testmod:asks".into(),
+            feature: Arc::new(Asks),
+        };
+        let stone = BlockStateId(3);
+        let fresh = || World {
+            registry: registry(),
+            writes: Vec::new(),
+            fails_at_y: i32::MAX,
+        };
+        let mut world = Supporting(fresh());
+        let placed = feature.place(&mut world, &mut LegacyRandom::new(5), [10, 70, 0]);
+        assert!(placed.unwrap());
+        assert_eq!(
+            world.0.writes,
+            [
+                ([10, 70, 0], stone, 3), // full north: yes
+                ([11, 71, 0], stone, 3), // centre north: no
+                ([10, 72, 0], stone, 3), // centre up: yes
+                ([10, 73, 0], stone, 3), // attach west: yes
+                ([11, 74, 0], stone, 3), // attach east: no
+            ]
+        );
+
+        // The plain test world answers none of these (`Unavailable`): no answer, and the
+        // feature is not ended, so every write still happens.
+        let mut world = fresh();
+        let placed = feature.place(&mut world, &mut LegacyRandom::new(5), [10, 70, 0]);
+        assert!(placed.unwrap());
+        let xs: Vec<i32> = world.writes.iter().map(|w| w.0[0]).collect();
+        assert_eq!(xs, [12; 5]);
     }
 }

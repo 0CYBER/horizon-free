@@ -103,6 +103,7 @@ it as it does a vanilla feature that fails.
 | `block`, `block_in_tag`, `height` | Read a block, test it against a block tag, or read a heightmap |
 | `sea_level` | Read the placing world's sea level in blocks |
 | `noise_biome_is` | Compare a stored noise biome with a namespaced biome id before biome zoom |
+| `is_face_sturdy`, `can_attach_to` | Whether the block at a position has a sturdy `Full` or `Center` face (`BlockState.isFaceSturdy`), and whether a vine-like block at a position can grow a side on a face because the neighbour there holds it (`MultifaceBlock.canAttachTo`: a sturdy face, or a full collision face such as leaves). `None` where the world can't answer, and always for `SupportType::Rigid` |
 | `ensure_can_write` | Whether decoration may write at a position |
 | `set_block` | Write a `BlockState` with the `BlockUpdateFlags` you pass; a position decoration may not write is skipped and answers `false` |
 | `state`, `state_with`, `is_air`, `metadata` | Build a `BlockState` from a `BlockKey` (with properties), test it, borrow the block metadata |

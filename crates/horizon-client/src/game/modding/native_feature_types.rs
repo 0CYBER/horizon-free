@@ -2,16 +2,18 @@
 //! feature's config against the type's schema, running no mod code; the mod's code runs only to
 //! place, and the worker block snapshot it needs is looked up then, from the placing world's
 //! registry, so a feature decoded before that snapshot is bound still places once it is.
+use super::native_entity_refs::block_face_direction;
 use super::native_structure_types::engine_heightmap;
 use super::native_worldgen::WorkerResources;
 use horizon_client::crash::{ModCall, ModGuard, enter_native_mod};
 use horizon_world::worldgen::mod_features::{
-    ModFeature, ModFeatureRandom, ModFeatureType, ModFeatureTypes, ModFeatureWorld,
+    FaceSupport, ModFeature, ModFeatureRandom, ModFeatureType, ModFeatureTypes, ModFeatureWorld,
     install_mod_feature_types,
 };
 use mod_api::{
-    BiomeKey, BlockKey, BlockMetadata, BlockState, BlockUpdateFlags, Compound, DatapackEntry,
-    DatapackField, FeatureContext, FeatureType, HeightmapType, TagKey, feature::RandomSource,
+    BiomeKey, BlockFace, BlockKey, BlockMetadata, BlockState, BlockUpdateFlags, Compound,
+    DatapackEntry, DatapackField, FeatureContext, FeatureType, HeightmapType, SupportType, TagKey,
+    feature::RandomSource,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -199,6 +201,24 @@ impl FeatureContext for Placing<'_> {
     fn block_entity(&mut self, _: [i32; 3], _: Compound) -> bool {
         unbacked(&BLOCK_ENTITY_WARNED, self.owner, "loading a block entity");
         false
+    }
+    fn is_face_sturdy(
+        &mut self,
+        pos: [i32; 3],
+        face: BlockFace,
+        support: SupportType,
+    ) -> Option<bool> {
+        let support = match support {
+            SupportType::Full => FaceSupport::Full,
+            SupportType::Center => FaceSupport::Center,
+            // The rigid support is not backed while a feature places: no answer.
+            _ => return None,
+        };
+        self.world
+            .face_sturdy(pos, block_face_direction(face), support)
+    }
+    fn can_attach_to(&mut self, pos: [i32; 3], face: BlockFace) -> Option<bool> {
+        self.world.can_attach_to(pos, block_face_direction(face))
     }
 }
 
