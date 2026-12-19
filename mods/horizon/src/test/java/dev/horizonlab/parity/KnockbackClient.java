@@ -89,7 +89,8 @@ import net.minecraft.world.phys.Vec3;
  * records the ClientboundSetEntityMotionPacket it receives, the push each
  * ClientboundExplodePacket carries for it, its own sprint flag as the server
  * sets it, teleports, and the system chat (command feedback). {@code sneak NAME on|off}
- * sends ServerboundPlayerInputPacket with the shift key held or not.
+ * sends ServerboundPlayerInputPacket with the shift key held or not; {@code fly NAME on|off} sends
+ * ServerboundPlayerAbilitiesPacket.
  */
 public final class KnockbackClient {
     private static volatile String step = "start";
@@ -131,6 +132,12 @@ public final class KnockbackClient {
                     case "sprint" -> players.get(w[1]).sprint(w[2].equals("on"));
                     case "sneak" -> players.get(w[1]).send(new ServerboundPlayerInputPacket(
                         new Input(false, false, false, false, false, w[2].equals("on"), false)));
+                    case "fly" -> {
+                        // ServerboundPlayerAbilitiesPacket: the server takes it only from a player who may fly.
+                        net.minecraft.world.entity.player.Abilities abilities = new net.minecraft.world.entity.player.Abilities();
+                        abilities.flying = w[2].equals("on");
+                        players.get(w[1]).send(new net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket(abilities));
+                    }
                     case "attack" -> players.get(w[1]).attack(w[2]);
                     case "use" -> players.get(w[1]).send(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 0, 0));
                     case "useblock" -> {
