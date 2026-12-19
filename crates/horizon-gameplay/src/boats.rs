@@ -574,6 +574,7 @@ mod entity_size_tests {
             in_water: false,
             owner: None,
             guest: None,
+            primer: None,
             no_gravity: false,
             power: 4.0,
             used_portal: false,

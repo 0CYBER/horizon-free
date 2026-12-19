@@ -48,10 +48,9 @@ impl Game<'_> {
         // The blast's source and cause, as `native_explode` sets them, and the enclosing
         // blast's put back after.
         let outer = self.take_blast_state();
-        if let Some((id, target)) = source {
-            self.attribute_native_blast(id, target);
-        }
-        let destroyed = self.destroy_listed_blocks(positions, center, radius, fire, interaction);
+        let tnt_owner = source.and_then(|(id, target)| self.attribute_native_blast(id, target));
+        let destroyed =
+            self.destroy_listed_blocks(positions, center, radius, fire, interaction, tnt_owner);
         self.restore_blast_state(outer);
         Ok(destroyed)
     }
@@ -65,6 +64,7 @@ impl Game<'_> {
         radius: f32,
         fire: bool,
         interaction: super::explosion::BlockInteraction,
+        tnt_owner: Option<u128>,
     ) -> u32 {
         let damage_type =
             super::creatures::damage_type(DamageKind::Explosion, self.blast_attacker().is_some());
@@ -83,7 +83,13 @@ impl Game<'_> {
             // A listener only spares: what it takes out stays, what it adds is ignored.
             let mut told = targets.clone();
             // This block-only phase has no entity victims.
-            self.native_explosion_detonate(self.dim.id(), center, &mut told, &mut Vec::new());
+            self.native_explosion_detonate(
+                self.dim.id(),
+                center,
+                tnt_owner,
+                &mut told,
+                &mut Vec::new(),
+            );
             let kept: HashSet<[i32; 3]> = told.into_iter().collect();
             targets.retain(|p| kept.contains(p));
         }

@@ -202,6 +202,7 @@ impl BlockInteraction {
 #[derive(Clone, Copy, Default)]
 pub(super) struct ExplosionSource {
     silent: bool,
+    tnt_owner: Option<u128>,
     pub(super) portal_proof: bool,
     /// The entity that exploded and its kind (`Explosion.getDirectSourceEntity`), when known.
     entity: Option<(u32, &'static str)>,
@@ -209,6 +210,11 @@ pub(super) struct ExplosionSource {
     event: crate::game::sculk::BlastEventSource,
 }
 impl ExplosionSource {
+    /// Keep attribution on this blast so nested explosions cannot inherit it.
+    pub(super) fn with_tnt_owner(mut self, owner: Option<u128>) -> Self {
+        self.tnt_owner = owner;
+        self
+    }
     pub(super) fn with_silence(mut self, silent: bool) -> Self {
         self.silent = silent;
         self
@@ -2156,7 +2162,7 @@ impl Game<'_> {
         // (its own detonate, a nested `level_explode`) keeps its own list.
         let outer = std::mem::take(&mut self.combat.blast_hit_list);
         let outer_ids = std::mem::take(&mut self.combat.blast_hit_ids);
-        self.explosion_detonate(center, radius, &mut targets);
+        self.explosion_detonate(center, radius, source.tnt_owner, &mut targets);
         let pushed = self.explosion_hurt_entities(
             center,
             radius,

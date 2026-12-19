@@ -415,6 +415,7 @@ impl Game<'_> {
                 in_water: false,
                 owner: None,
                 guest: None,
+                primer: None,
                 // PrimedTnt.readAdditionalSaveData: 4 by default,
                 // kept to 0..128.
                 power: entity_nbt::tnt_power(&tag),

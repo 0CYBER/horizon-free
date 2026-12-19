@@ -6275,12 +6275,13 @@ impl Game<'_> {
                 pos,
                 reaction,
                 owner,
-                ..
+                guest,
             } => match reaction {
                 BlockReaction::PrimeTnt => {
                     // `TntBlock.onProjectileHit`: the arrow's owner lights it.
                     if self.tnt_prime_allowed(pos) {
-                        self.spawn_primed_tnt(pos, false, owner, None);
+                        let owner = guest.map(|_| Who::Player).or(owner);
+                        self.spawn_primed_tnt(pos, false, owner, guest);
                         self.with_level(|b, level, ticks| b.remove_block(level, ticks, pos, false));
                         let _ = self.process_level_events();
                     }

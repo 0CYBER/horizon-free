@@ -35,6 +35,8 @@ pub struct PrimedTnt {
     pub in_water: bool,
     pub owner: Option<Who>,
     pub guest: Option<u32>,
+    /// Player UUID captured before the priming guest can disconnect.
+    pub primer: Option<u128>,
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,
     /// `PrimedTnt.explosionPower`: 4 by default, saved as `explosion_power`

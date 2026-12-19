@@ -2,6 +2,7 @@ use super::*;
 
 /// The hook points. Each does nothing in Horizon.
 impl Game<'_> {
+    /// `tnt_owner` identifies the player who primed the TNT, if known. Other blasts pass None.
     /// An explosion at `center` in `dimension` (`minecraft:overworld`) is
     /// about to break `blocks` and reach `entities`: `ServerExplosion.explode`
     /// with its `toBlow`, before any block or entity is hit. Take out the
@@ -19,9 +20,10 @@ impl Game<'_> {
         &mut self,
         dimension: &str,
         center: [f64; 3],
+        tnt_owner: Option<u128>,
         blocks: &mut Vec<[i32; 3]>,
         entities: &mut Vec<EntityRef>,
     ) {
-        self.fire_explosion_detonate(dimension, center, blocks, entities);
+        self.fire_explosion_detonate(dimension, center, tnt_owner, blocks, entities);
     }
 }

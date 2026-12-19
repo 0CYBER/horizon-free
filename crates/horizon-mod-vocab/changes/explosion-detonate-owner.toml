@@ -1,0 +1,3 @@
+ids = ["hook:explosion_detonate", "method:Hooks::explosion_detonate", "type:ExplosionDetonateEvent.tnt_owner"]
+why = "Protection mods need the priming player's UUID when filtering the blocks and entities affected by TNT."
+migrate = "Rebuild listeners against explosion_detonate version 3. Read event.tnt_owner as Option<u128>. It is None for non-TNT blasts and TNT without a known player owner."

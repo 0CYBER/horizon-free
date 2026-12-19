@@ -25,7 +25,9 @@ A hook with no receiver gets no `Host`.
 
 ## Explosion membership
 
-`explosion_detonate` version 2 exposes mutable `blocks` and `entities` lists
+`explosion_detonate` version 3 gives listeners the priming player's UUID in
+`tnt_owner` for TNT with a known player owner. All other blasts pass `None`.
+The event exposes mutable `blocks` and `entities` lists
 before an explosion applies its effects. The initial entity query excludes the
 exploding source. Remove entries to spare them, or add live handles to make them
 eligible; additions still obey normal distance, exposure and immunity checks.

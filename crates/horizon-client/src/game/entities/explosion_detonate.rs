@@ -21,6 +21,7 @@ impl Game<'_> {
         &mut self,
         center: [f64; 3],
         radius: f32,
+        tnt_owner: Option<u128>,
         blocks: &mut Vec<[i32; 3]>,
     ) {
         // `ServerExplosion.hurtEntities` fires it only for a radius of at least 0.00001.
@@ -41,7 +42,7 @@ impl Game<'_> {
         entities.retain(|entity| Some(entity.id()) != source);
         self.append_blast_specials(&mut entities, source, min, max);
         let dimension = self.dim.id();
-        self.native_explosion_detonate(dimension, center, blocks, &mut entities);
+        self.native_explosion_detonate(dimension, center, tnt_owner, blocks, &mut entities);
         // The walks follow the list: one a listener added is walked as any
         // other, so a handle that names nothing real is refused here, and a
         // repeated id is taken once (`getEntities` lists an entity once).
@@ -202,6 +203,80 @@ mod tests {
 
     fn health_of(game: &crate::game::Game<'_>, id: u32) -> f32 {
         game.mobs.iter().find(|m| m.id == id).unwrap().health
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn only_player_primed_tnt_reports_a_player_uuid() {
+        use horizon_client::arrows::{ArrowEvent, BlockReaction};
+        use horizon_client::mobs::Who;
+        use horizon_core::position::BlockPos;
+
+        struct Owners(Arc<Mutex<Vec<Option<u128>>>>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Owners {
+            fn explosion_detonate(
+                &self,
+                _: &mut dyn ServerHost,
+                event: &mut ExplosionDetonateEvent<'_>,
+            ) {
+                self.0.lock().unwrap().push(event.tnt_owner);
+            }
+        }
+
+        let owners = Arc::new(Mutex::new(Vec::new()));
+        let mods = vec![mod_api::ModEntry::new(
+            "owners",
+            Box::new(Owners(owners.clone())),
+        )];
+        mod_platform::testing::with_mods(mods.into(), || {
+            with_game(|game| {
+                game.level.player_uuid = Some([1, 2, 3, -1]);
+                game.lan_acting = Some(7);
+                game.lan_acting_uuid = Some(123);
+                game.arrow_event(
+                    Vec3::ZERO,
+                    ArrowEvent::Block {
+                        pos: BlockPos::new(0, 1, 0),
+                        reaction: BlockReaction::PrimeTnt,
+                        owner: Some(Who::Mob(900)),
+                        guest: Some(7),
+                    },
+                );
+                game.lan_acting = None;
+                game.lan_acting_uuid = None;
+                game.options.dedicated = Some(Vec::new());
+                let source = game.entity(game.tnts[0].id).unwrap();
+                let level = game.level("minecraft:overworld").unwrap();
+                game.level_explosion_destroy_blocks(
+                    level,
+                    &[],
+                    Some(source),
+                    [0.0, 1.0, 0.0],
+                    1.0,
+                    false,
+                    mod_api::ExplosionInteraction::Block,
+                )
+                .unwrap();
+                game.explode_primed_tnt(0).unwrap();
+                for owner in [Some(Who::Player), None, Some(Who::Mob(900))] {
+                    game.add_primed_tnt(BlockPos::new(0, 1, 0), 0.0, 1, owner, None);
+                    game.explode_primed_tnt(0).unwrap();
+                }
+                explode(game);
+            });
+        });
+        assert_eq!(
+            *owners.lock().unwrap(),
+            [
+                Some(123),
+                Some(123),
+                Some(0x00000001_00000002_00000003_ffffffff),
+                None,
+                None,
+                None
+            ]
+        );
     }
 
     #[test]
@@ -427,7 +502,7 @@ mod tests {
                 zombie(game, SPARED, -2.0);
                 // The outer blast lists its entities and spares the zombie.
                 let mut blocks = Vec::new();
-                game.explosion_detonate([0.0, 1.0, 0.0], 3.0, &mut blocks);
+                game.explosion_detonate([0.0, 1.0, 0.0], 3.0, None, &mut blocks);
                 assert!(
                     game.combat.blast_hit_list.is_some(),
                     "the outer list is set"
@@ -559,7 +634,7 @@ mod tests {
                         rotation: [0.0, 0.0],
                     });
                 }
-                game.explosion_detonate([0.0, 1.0, 0.0], 3.0, &mut Vec::new());
+                game.explosion_detonate([0.0, 1.0, 0.0], 3.0, None, &mut Vec::new());
                 let listed = game.combat.blast_hit_list.as_ref().unwrap();
                 assert!(!listed.contains(&940));
                 assert!(listed.contains(&941));

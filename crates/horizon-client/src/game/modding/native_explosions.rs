@@ -100,8 +100,9 @@ impl Game<'_> {
         let outer = self.take_blast_state();
         let mod_calculator = settings.calculator.is_some();
         self.combat.blast_settings = settings;
+        let mut tnt_owner = None;
         if let Some((id, target)) = source {
-            self.attribute_native_blast(id, target);
+            tnt_owner = self.attribute_native_blast(id, target);
             // `damageCalculator == null ? makeDamageCalculator(source)`: a
             // calculator the mod passes replaces the source's.
             if !mod_calculator {
@@ -113,6 +114,7 @@ impl Game<'_> {
             self.native_blast_event(id, target)
         });
         let blast = ExplosionSource::default()
+            .with_tnt_owner(tnt_owner)
             .with_silence(id.is_some_and(|id| self.entity_silent(id)))
             .with_event(event);
         let done = self.server_explode_from(center, radius, interaction, fire, blast);
@@ -271,7 +273,7 @@ impl Game<'_> {
     /// living (one in the projectile list, a thrown trident, a firework
     /// rocket, a fishing bobber); anything else causes none. The damage
     /// source and kill credit follow the cause.
-    pub(super) fn attribute_native_blast(&mut self, id: u32, target: Target) {
+    pub(super) fn attribute_native_blast(&mut self, id: u32, target: Target) -> Option<u128> {
         self.combat.explosion_source = Some(id);
         // `getEntities(this.source, ...)`: the source is no victim of its own blast.
         self.combat.explosion_source_named = true;
@@ -285,7 +287,7 @@ impl Game<'_> {
                     _ => "minecraft:armor_stand",
                 };
                 self.combat.blast_owner = Some((id, self.explosion_entity_name(id, kind)));
-                return;
+                return None;
             }
             Target::Projectile(_) => self
                 .creatures
@@ -314,6 +316,7 @@ impl Game<'_> {
             Some((Who::Mob(mob), _)) => self.combat.explosion_owner = Some(mob),
             None => {}
         }
+        None
     }
 
     /// The damage calculator the source `id` brings to its blast when the mod

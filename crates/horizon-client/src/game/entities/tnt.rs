@@ -2,7 +2,7 @@
 //! power 4, `TntRenderer` swell and white flash, and `TntBlock.useItemOn`
 //! (flint and steel / fire charge).
 use super::{Game, ray_box};
-use horizon_client::lan::playerdata::uuid_ints;
+use horizon_client::lan::playerdata::{ints_uuid, uuid_ints};
 use horizon_client::{Result, items::ItemStack, mobs::Who, text::Text};
 use horizon_core::{
     geometry::{Aabb, Vec3},
@@ -139,6 +139,7 @@ impl Game<'_> {
         let uuid =
             horizon_client::save::insecure_uuid(&mut horizon_client::random_source::entity());
         self.persist.uuids.insert(self.next_entity, uuid);
+        let primer = self.tnt_player_uuid(owner, guest);
         self.tnts.push(PrimedTnt {
             ticks: 0,
             attachment_lifetime: Default::default(),
@@ -157,6 +158,7 @@ impl Game<'_> {
             in_water: false,
             owner,
             guest,
+            primer,
             // PrimedTnt's constructor: 4 when nothing sets it.
             power: 4.0,
             used_portal: false,
@@ -270,6 +272,7 @@ impl Game<'_> {
         let used_portal = t.used_portal;
         let silent = self.entity_silent(id);
         let (owner, guest) = self.tnt_owner(id, owner, guest);
+        let tnt_owner = t.primer.or_else(|| self.tnt_player_uuid(owner, guest));
         let in_water = self.bounds_in_water(bounds);
         self.tnts.remove(i);
         // PrimedTnt.tick: with `tnt_explodes` off it goes away without exploding.
@@ -295,7 +298,8 @@ impl Game<'_> {
                 super::explosion::ExplosionSource::default()
                     .with_silence(silent)
                     .with_portal_proof(used_portal)
-                    .with_entity(id, "minecraft:tnt"),
+                    .with_entity(id, "minecraft:tnt")
+                    .with_tnt_owner(tnt_owner),
             )
         });
         self.combat.blast_owner = None;
@@ -311,7 +315,10 @@ impl Game<'_> {
     pub(super) fn tnt_nbt(&mut self, i: usize) -> horizon_core::nbt::Tag {
         let id = self.tnts[i].id;
         let uuid = self.uuid_for(id);
-        let owner = self.tnt_owner_uuid(self.tnts[i].owner, self.tnts[i].guest);
+        let owner = self.tnts[i]
+            .primer
+            .map(uuid_ints)
+            .or_else(|| self.tnt_owner_uuid(self.tnts[i].owner, self.tnts[i].guest));
         let t = &self.tnts[i];
         let mut tag = horizon_client::entity_nbt::tnt_to_nbt(
             t.position,
@@ -330,18 +337,17 @@ impl Game<'_> {
         self.save_portal_cooldown(id, &mut tag);
         tag
     }
+    fn tnt_player_uuid(&self, owner: Option<Who>, guest: Option<u32>) -> Option<u128> {
+        match owner {
+            Some(Who::Player) => self.player_uuid_of(guest).map(ints_uuid),
+            _ => None,
+        }
+    }
+
     /// `EntityReference.of(owner)`: the UUID of the player or mob that lit it.
     fn tnt_owner_uuid(&mut self, owner: Option<Who>, guest: Option<u32>) -> Option<[i32; 4]> {
         match owner? {
-            Who::Player => match guest {
-                Some(conn) => self
-                    .lan
-                    .as_ref()?
-                    .hub
-                    .guest(conn)
-                    .map(|g| uuid_ints(g.uuid)),
-                None => self.level.player_uuid,
-            },
+            Who::Player => self.player_uuid_of(guest),
             Who::Mob(id) if self.mobs.iter().any(|m| m.id == id) => Some(self.uuid_for(id)),
             Who::Mob(id) => self.persist.uuids.get(&id).copied(),
         }
@@ -363,14 +369,15 @@ impl Game<'_> {
     }
     /// `Explosion.getIndirectSourceEntity` of the primed TNT `id` that a
     /// blast names as its source: its owner, as `set_blast_owner` sets it.
-    pub(super) fn set_tnt_blast_owner(&mut self, id: u32) {
-        let (owner, guest) = self
+    pub(super) fn set_tnt_blast_owner(&mut self, id: u32) -> Option<u128> {
+        let (owner, guest, primer) = self
             .tnts
             .iter()
             .find(|t| t.id == id)
-            .map_or((None, None), |t| (t.owner, t.guest));
+            .map_or((None, None, None), |t| (t.owner, t.guest, t.primer));
         let (owner, guest) = self.tnt_owner(id, owner, guest);
         self.set_blast_owner(owner, guest);
+        primer.or_else(|| self.tnt_player_uuid(owner, guest))
     }
     /// `Explosion.getIndirectSourceEntity`: a blast whose cause is `owner`
     /// (a TNT's igniter, a player's projectile, a player) names it, which
@@ -575,6 +582,7 @@ mod tests {
             in_water: false,
             owner: None,
             guest: None,
+            primer: None,
             no_gravity: true,
             power: 4.0,
             used_portal: false,
@@ -649,6 +657,7 @@ mod tests {
             in_water: false,
             owner: None,
             guest: None,
+            primer: None,
             power: 4.0,
             used_portal: false,
             block_state: None,
@@ -704,6 +713,7 @@ mod tests {
                 in_water: false,
                 owner: None,
                 guest: None,
+                primer: None,
                 power: 4.0,
                 used_portal: false,
                 block_state: None,
@@ -788,6 +798,7 @@ mod tests {
                 in_water: false,
                 owner: None,
                 guest: None,
+                primer: None,
                 power: 4.0,
                 used_portal: false,
                 block_state: None,
@@ -868,6 +879,7 @@ mod tests {
             in_water: false,
             owner: None,
             guest: None,
+            primer: None,
             power: 4.0,
             used_portal: false,
             block_state: None,
@@ -1035,6 +1047,7 @@ mod tests {
             in_water: false,
             owner: None,
             guest: None,
+            primer: None,
             power: 4.0,
             used_portal: false,
             block_state: None,
@@ -1145,6 +1158,7 @@ mod tests {
                 in_water: false,
                 owner: None,
                 guest: None,
+                primer: None,
                 power: 4.0,
                 block_state: None,
                 size_answer: None,
@@ -1224,6 +1238,7 @@ mod tests {
             in_water: false,
             owner: None,
             guest: None,
+            primer: None,
             power: 4.0,
             used_portal: false,
             block_state: None,

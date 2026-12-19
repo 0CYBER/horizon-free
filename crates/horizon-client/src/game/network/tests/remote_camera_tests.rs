@@ -55,6 +55,7 @@ fn tnt(id: u32) -> PrimedTnt {
         in_water: false,
         owner: None,
         guest: None,
+        primer: None,
         no_gravity: false,
         power: 4.0,
         block_state: None,
