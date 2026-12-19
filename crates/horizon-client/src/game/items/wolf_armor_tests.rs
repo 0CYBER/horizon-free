@@ -68,7 +68,7 @@ fn thorns_wear_a_wolfs_body_piece_and_a_break_sends_its_event() {
     assert_eq!(wolf.extra.body_id(), None, "the piece broke");
     assert_eq!(wolf.extra.body_damage(), 0);
     assert!(
-        game.lan_entity_events
+        game.queued_entity_packets()
             .iter()
             .any(|&(id, event)| id == WOLF as i32 && event == 65),
         "the body slot's break event: {:?}",

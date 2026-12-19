@@ -632,7 +632,8 @@ impl Game<'_> {
                         "pos": [p.position.x, p.position.y, p.position.z]})
                     ));
                 }
-                for (_, event) in self.lan_entity_events.drain(..) {
+                for queued in self.lan_entity_events.drain(..) {
+                    let (_, event) = queued.packet;
                     lines.push(format!("entity_event {event}"));
                 }
             }

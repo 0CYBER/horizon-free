@@ -60,7 +60,7 @@ fn a_silent_tnt_cart_primes_without_its_sound() {
     game.activate_cart(&mut silent, true);
     assert_eq!(silent.fuse, 80, "a silent cart still primes");
     assert!(
-        game.lan_entity_events
+        game.queued_entity_packets()
             .iter()
             .any(|(id, event)| *id == 42 && *event == 70),
         "a silent cart still broadcasts EntityEvent.TNT_PRIME: {:?}",

@@ -1714,6 +1714,10 @@ impl Entities {
         self.states.contains_key(&id)
     }
 
+    pub(super) fn tracked_uuid(&self, id: i32) -> Option<u128> {
+        self.states.get(&id).map(|state| state.tracked.uuid)
+    }
+
     /// ChunkMap.addEntity tracks an entity as it joins the level, so its
     /// clients are paired with it as it was then. An entity the game added
     /// after the last tick's states were taken is first seen a tick later:

@@ -5367,6 +5367,36 @@ impl Hub {
             .is_some_and(|l| l.tracks(id))
     }
 
+    /// A hide takes effect at broadcast, even though the next sweep removes the pair.
+    /// Keep the usual allocation-free send for tracked entities nobody has hidden.
+    pub fn entity_event_viewers(
+        &self,
+        id: i32,
+        fresh_uuid: impl FnOnce() -> Option<u128>,
+    ) -> Option<crate::fast_hash::FxHashSet<u32>> {
+        let dimension = &self.config.dimension;
+        let tracked = self
+            .entities
+            .get(dimension)
+            .and_then(|level| level.tracked_uuid(id));
+        if let Some(uuid) = tracked
+            && !self.guests.iter().any(|g| g.tracker.entity_hidden(uuid))
+        {
+            return None;
+        }
+        let uuid = tracked
+            .or_else(|| self.guests.find_entity(id, |_| true).map(|g| g.uuid))
+            .or_else(fresh_uuid);
+        Some(
+            self.guests
+                .iter()
+                .filter(|g| self.here(g) || g.views_level(dimension))
+                .filter(|g| !uuid.is_some_and(|uuid| g.tracker.entity_hidden(uuid)))
+                .map(|g| g.conn)
+                .collect(),
+        )
+    }
+
     /// All entities as one client sees them: the world's and the other players.
     /// The level's entity states for the region trackers, by the chunk each was last seen in.
     pub fn lend_trackers(

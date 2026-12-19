@@ -730,7 +730,7 @@ mod birth_tests {
             "Villager.getBreedOffspring marks the child finalized"
         );
         assert_eq!(bed_owners(game), vec![baby.id]);
-        assert_eq!(game.lan_entity_events, vec![(baby.id as i32, 12)]);
+        assert_eq!(game.queued_entity_packets(), vec![(baby.id as i32, 12)]);
     }
 
     #[test]

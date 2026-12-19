@@ -230,21 +230,23 @@ impl Hub {
         {
             g.sender.send(body.clone());
         }
-        self.send_view_trackers(id, packet);
+        self.send_view_trackers(id, packet, |_| true);
     }
 
     /// `ServerChunkCache.sendToTrackingPlayersAndSelf`: send to every placed
     /// guest that tracks the entity `id`, and to the guest whose entity it is.
     pub fn send_to_tracking_and_self(&self, id: i32, packet: &C) {
+        self.send_to_tracking_and_self_if(id, packet, |_| true);
+    }
+
+    fn send_to_tracking_and_self_if(&self, id: i32, packet: &C, eligible: impl Fn(u32) -> bool) {
         let body = packet.encode();
-        for g in self
-            .guests
-            .iter()
-            .filter(|g| self.here(g) && (g.entity_id == id || g.tracker.is_tracking(id)))
-        {
+        for g in self.guests.iter().filter(|g| {
+            self.here(g) && (g.entity_id == id || g.tracker.is_tracking(id)) && eligible(g.conn)
+        }) {
             g.sender.send(body.clone());
         }
-        self.send_view_trackers(id, packet);
+        self.send_view_trackers(id, packet, eligible);
     }
 
     /// Send to every placed guest within `range` blocks of `at`
@@ -416,6 +418,24 @@ impl Hub {
     /// entity and the entity itself (`sendToTrackingPlayersAndSelf`).
     pub fn entity_event(&self, id: i32, event: i8) {
         self.send_to_tracking_and_self(id, &C::EntityEvent(play::EntityEvent { id, event }));
+    }
+
+    /// A guest joining after the broadcast can receive the entity's first
+    /// pairing without also receiving its past events.
+    pub fn queued_entity_event(
+        &self,
+        id: i32,
+        event: i8,
+        viewers: Option<&crate::fast_hash::FxHashSet<u32>>,
+    ) {
+        let Some(viewers) = viewers else {
+            return self.entity_event(id, event);
+        };
+        self.send_to_tracking_and_self_if(
+            id,
+            &C::EntityEvent(play::EntityEvent { id, event }),
+            |conn| viewers.contains(&conn),
+        );
     }
 
     /// `ServerPlayer.crit` (`magicCrit` when `magic`): send the victim's

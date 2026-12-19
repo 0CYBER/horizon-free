@@ -361,7 +361,7 @@ fn a_player_attack_from_damage_wobbles_then_breaks_the_stand() {
     assert_eq!(game.armor_stands[0].last_hit, game.world.game_time);
     // `broadcastEntityEvent(this, 32)`: the clients wobble the stand and play
     // its hit sound; the server plays none itself (#20907).
-    assert_eq!(game.lan_entity_events, [(id, 32)]);
+    assert_eq!(game.queued_entity_packets(), [(id, 32)]);
     let sounds = game.audio.capture.take().unwrap();
     assert!(
         !sounds

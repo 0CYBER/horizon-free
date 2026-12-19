@@ -838,7 +838,7 @@ mod tests {
                 game.lan_global_events,
                 [("minecraft:overworld", 1023, [1, 64, 2], 0)]
             );
-            assert_eq!(game.lan_entity_events, [(10, 3)]);
+            assert_eq!(game.queued_entity_packets(), [(10, 3)]);
 
             let sent = packets(&rx);
             assert_eq!(sent.len(), 2);

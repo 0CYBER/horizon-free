@@ -1368,6 +1368,34 @@ fn entity_events_reach_tracking_players_and_self() {
     assert_eq!(sent_entity_events(&rx), vec![(37, 2), (own, 35)]);
 }
 
+#[test]
+fn queued_entity_events_respect_each_viewers_visibility_at_broadcast() {
+    let mut sync = SyncData::empty();
+    sync.builtin.registries.insert(
+        "minecraft:entity_type".into(),
+        horizon_protocol::registry::Ids::from_names(vec!["minecraft:cow".into()]),
+    );
+    let (mut hub, bob) = hub_with_sync(sync);
+    let alice = add_alice(&mut hub);
+    for i in 0..2 {
+        hub.guests.update(i, |g| g.sent_chunks.insert((0, 0)));
+    }
+    hub.note_joined(&[EntityState {
+        id: 37,
+        uuid: 123,
+        kind: "minecraft:cow".into(),
+        position: [0.5, 64.0, 0.5],
+        ..EntityState::default()
+    }]);
+    let before = hub.entity_event_viewers(37, || None);
+    assert_eq!(hub.set_entity_hidden_from(1, 123, true), Some(true));
+    let after = hub.entity_event_viewers(37, || None);
+    hub.queued_entity_event(37, 18, before.as_ref());
+    hub.queued_entity_event(37, 2, after.as_ref());
+    assert_eq!(sent_entity_events(&bob), [(37, 18)]);
+    assert_eq!(sent_entity_events(&alice), [(37, 18), (37, 2)]);
+}
+
 /// `ServerPlayer.stopSleepInBed`: the wake-up animation reaches the guests
 /// tracking the sleeper and the sleeper itself, not every guest within a
 /// flat radius: a tracker over 128 blocks away still gets it, and a guest

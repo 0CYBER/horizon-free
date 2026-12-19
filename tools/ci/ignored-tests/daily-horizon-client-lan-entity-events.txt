@@ -1,0 +1,4 @@
+horizon-client game::lan::entity_event_tests::a_fresh_cows_event_follows_its_spawn lib daily resources
+horizon-client game::lan::entity_event_tests::a_joining_guest_misses_earlier_events_and_sees_the_last_one_before_removal lib daily resources
+horizon-client game::lan::entity_event_tests::a_late_pair_gets_the_event_before_unpairing_in_the_same_pass lib daily resources
+horizon-client game::lan::entity_event_tests::only_the_committed_transaction_reaches_the_viewer lib daily resources
