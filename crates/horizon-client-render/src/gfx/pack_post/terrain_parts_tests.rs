@@ -172,7 +172,8 @@ fn strips_with_origin(
         &depth,
         &frame,
         &mut |rp, list, _, _, _| {
-            if list == TerrainList::Solid {
+            // Every solid quad to each part's program, which leaves out the other part's.
+            if list.solid() {
                 rp.set_vertex_buffer(0, buffer.slice(..));
                 rp.draw(0..18, 0..1);
             }

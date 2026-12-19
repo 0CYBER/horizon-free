@@ -1322,7 +1322,15 @@ fn attach(
 /// camera's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TerrainList {
+    /// All of the camera's solid draws, for a pack that draws solid terrain in one pass.
     Solid,
+    /// The camera's solid draws that hold quads over opaque texels (`mesher::Part::Opaque`),
+    /// for a pack that draws solid and cutout terrain with programs of their own
+    /// (`PackPost::split_terrain`); quads of the other part among them are left out by the
+    /// program (`pack_atlas::game_terrain`).
+    SolidOpaque,
+    /// The camera's solid draws that hold cutout quads (`mesher::Part::Cutout`), for the same.
+    SolidCutout,
     Translucent,
     ShadowSolid,
     ShadowTranslucent,
@@ -1331,6 +1339,12 @@ pub(super) enum TerrainList {
 impl TerrainList {
     fn translucent(self) -> bool {
         matches!(self, Self::Translucent | Self::ShadowTranslucent)
+    }
+
+    /// Whether the list draws the camera's solid terrain, whole or one of its parts.
+    #[cfg(test)]
+    pub(super) fn solid(self) -> bool {
+        matches!(self, Self::Solid | Self::SolidOpaque | Self::SolidCutout)
     }
 }
 
@@ -4338,7 +4352,7 @@ impl PackPost {
 
     /// Terrain (or, `translucent`, translucent terrain) with the pack's program; `draw` issues
     /// the game's draws. Solid terrain in two parts (a pack's `gbuffers_terrain_solid` and
-    /// `_cutout`) has its cutout part drawn second, from the same draws.
+    /// `_cutout`) draws each part's own draws with its program, the opaque part first.
     fn draw_terrain(
         &mut self,
         device: &wgpu::Device,
@@ -4348,24 +4362,34 @@ impl PackPost {
         list: TerrainList,
         draw: &mut TerrainDraw<'_>,
     ) {
-        self.draw_terrain_part(device, queue, encoder, size, list, false, draw);
-        if list == TerrainList::Solid {
-            self.draw_terrain_part(device, queue, encoder, size, list, true, draw);
+        if list == TerrainList::Solid && self.split_terrain() {
+            for part in [TerrainList::SolidOpaque, TerrainList::SolidCutout] {
+                self.draw_terrain_part(device, queue, encoder, size, part, draw);
+            }
+        } else {
+            self.draw_terrain_part(device, queue, encoder, size, list, draw);
         }
     }
 
-    /// The pass that draws `list`, or the cutout part of the solid list.
-    fn terrain_slot(&mut self, list: TerrainList, cutout: bool) -> &mut Option<Pass> {
+    /// Whether solid terrain draws in two parts, each with a program of its own that leaves out
+    /// the other part's quads: the game then gives each part's program only that part's draws
+    /// (`TerrainList::SolidOpaque`, `TerrainList::SolidCutout`), instead of every solid draw to
+    /// both.
+    pub fn split_terrain(&self) -> bool {
+        self.terrain_cutout.is_some()
+    }
+
+    /// The pass that draws `list`.
+    fn terrain_slot(&mut self, list: TerrainList) -> &mut Option<Pass> {
         match list {
-            TerrainList::Solid if cutout => &mut self.terrain_cutout,
-            TerrainList::Solid => &mut self.terrain,
+            TerrainList::Solid | TerrainList::SolidOpaque => &mut self.terrain,
+            TerrainList::SolidCutout => &mut self.terrain_cutout,
             TerrainList::Translucent => &mut self.water,
             TerrainList::ShadowSolid => &mut self.shadow_terrain,
             TerrainList::ShadowTranslucent => &mut self.shadow_water,
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_terrain_part(
         &mut self,
         device: &wgpu::Device,
@@ -4373,10 +4397,9 @@ impl PackPost {
         encoder: &mut wgpu::CommandEncoder,
         size: [u32; 2],
         list: TerrainList,
-        cutout: bool,
         draw: &mut TerrainDraw<'_>,
     ) {
-        let Some(mut pass) = self.terrain_slot(list, cutout).take() else {
+        let Some(mut pass) = self.terrain_slot(list).take() else {
             return;
         };
         let translucent = list.translucent();
@@ -4414,7 +4437,7 @@ impl PackPost {
         if !pass.group.shadow() {
             self.mips_valid &= !pass.written;
         }
-        *self.terrain_slot(list, cutout) = Some(pass);
+        *self.terrain_slot(list) = Some(pass);
     }
 
     fn entity_in_phase(program: usize, late: bool, phase: EntityPhase) -> bool {
