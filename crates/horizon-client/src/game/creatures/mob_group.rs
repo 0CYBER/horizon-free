@@ -15,7 +15,7 @@ pub(super) struct Shared<'a> {
     pub uuid: Option<[i32; 4]>,
     pub level_id: &'static str,
     /// The blocks whose collision changed since the last tick: mobs re-path around them.
-    pub path_changes: &'a [[i32; 3]],
+    pub path_changes: &'a [([i32; 3], i64)],
     /// The guests' entity ids by connection, for the shulker bullets fired at the guest a mob
     /// sees.
     pub guest_ids: &'a [(u32, u32)],
@@ -323,7 +323,6 @@ impl<M: MobSlot> Group<M> {
     ) {
         let m = self.mobs[i].mob_mut();
         horizon_client::mobs::apply_mob_pushes(m, &mut self.pushes);
-        horizon_client::mobs::blocks_changed(m, shared.path_changes);
         let from = self.events.len();
         // The guest's view is lent to the mob for its tick, not copied:
         // the tick only reads it (`&MobWorld`), and it goes back to the
@@ -353,6 +352,7 @@ impl<M: MobSlot> Group<M> {
             ..*base
         };
         w.controlling_player_movement = controlling_player_movement;
+        horizon_client::mobs::blocks_changed(m, &w, shared.path_changes);
         self.ticked.insert(self.mobs[i].mob().id);
         let mob = self.mobs[i].mob();
         let sampled = super::super::tick_profile::start_mob(&mob.kind, mob.position);

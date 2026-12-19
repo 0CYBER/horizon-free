@@ -653,6 +653,21 @@ def scenarios():
     add('warden_hurt_far', 15, ['player 14.5 -60 3.5', 'mob minecraft:warden 0.5 -60 0.5 90 63 digcooldown',
                                 'hurt 3 0', 'hurt 4 0'])
 
+    # SwellGoal stops the chase on tick 46. A nearby block change before
+    # that tick can re-path immediately, or wait behind a previous update.
+    for name, earlier in [
+        ('immediate', []),
+        ('cooldown', ['at 40 block 4 -60 -1 minecraft:stone']),
+        ('boundary', ['at 26 block 4 -60 -1 minecraft:stone']),
+        ('same_tick', ['at 46 block 4 -60 -1 minecraft:stone']),
+    ]:
+        add(f'creeper_repath_{name}', 65, [
+            'player 6.5 -60 0.5',
+            'mob minecraft:creeper 0.5 -60 0.5 0 3 persistent',
+            *earlier,
+            'at 46 block 5 -60 1 minecraft:stone',
+        ])
+
     return s
 
 

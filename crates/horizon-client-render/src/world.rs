@@ -214,10 +214,10 @@ pub struct World {
     /// projections of the players whose view of the terrain differs (`lan::terrain_view`); kept
     /// only while that hub asks for it.
     pub block_previous: Option<FxHashMap<(i32, i32, i32), u32>>,
-    /// Every write since the mobs last ticked (position, old and new state),
+    /// Every write since the mobs last ticked (position, old and new state, game time),
     /// for `ServerLevel.sendBlockUpdated`'s path recomputing; kept only while
     /// the mobs of this world tick (`game/mobs/creatures/mod.rs`).
-    pub path_writes: Option<Vec<((i32, i32, i32), u32, u32)>>,
+    pub path_writes: Option<Vec<((i32, i32, i32), u32, u32, i64)>>,
     /// Every write since the anticheat's recorder last took them (position, old and new state,
     /// [`recorder_order`]), at most [`RECORDER_WRITES_KEPT`]; kept only while it runs
     /// (`lan::recorder`).
@@ -1021,7 +1021,7 @@ impl World {
                 log.push((x, y, z));
             }
             if let Some(writes) = &mut self.path_writes {
-                writes.push(((x, y, z), previous, state.0));
+                writes.push(((x, y, z), previous, state.0, self.game_time));
             }
             if let Some(writes) = &mut self.recorder_writes
                 && writes.len() < RECORDER_WRITES_KEPT

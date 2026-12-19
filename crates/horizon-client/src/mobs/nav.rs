@@ -43,8 +43,6 @@ pub struct Navigation {
     timeout_limit: f64,
     pub max_distance_to_waypoint: f32,
     delayed_recompute: bool,
-    /// `ServerLevel.sendBlockUpdated` asked for a recompute: made at the next tick.
-    pending_recompute: bool,
     time_last_recompute: i64,
     pub target_pos: Option<[i32; 3]>,
     reach_range: i32,
@@ -92,7 +90,6 @@ impl Default for Navigation {
             timeout_limit: 0.0,
             max_distance_to_waypoint: 0.5,
             delayed_recompute: false,
-            pending_recompute: false,
             time_last_recompute: 0,
             target_pos: None,
             reach_range: 0,
@@ -556,14 +553,20 @@ impl Mob {
     pub fn nav_stop(&mut self) {
         self.ai.nav.path = None;
     }
-    fn recompute_path(&mut self, w: &MobWorld) {
-        if w.game_time - self.ai.nav.time_last_recompute <= 20 || !self.can_update_path() {
+    /// `PathNavigation.recomputePath`: only the cooldown or inability to
+    /// update the path defers the search to a navigation tick.
+    pub fn recompute_path(&mut self, w: &MobWorld) {
+        self.recompute_path_at(w, w.game_time);
+    }
+    // A write can precede the clock advance that starts this creature pass.
+    pub(super) fn recompute_path_at(&mut self, w: &MobWorld, time: i64) {
+        if time - self.ai.nav.time_last_recompute <= 20 || !self.can_update_path() {
             self.ai.nav.delayed_recompute = true;
         } else if let Some(t) = self.ai.nav.target_pos {
             self.ai.nav.path = None;
             let reach = self.ai.nav.reach_range;
             self.ai.nav.path = self.create_path_to(w, t, reach);
-            self.ai.nav.time_last_recompute = w.game_time;
+            self.ai.nav.time_last_recompute = time;
             self.ai.nav.delayed_recompute = false;
         }
     }
@@ -630,11 +633,6 @@ impl Mob {
         );
         super::doors::closer_to_center(pos, middle, (path.nodes.len() - path.next) as f64)
     }
-    /// `ServerLevel.sendBlockUpdated` for a mob that should re-path: the
-    /// recompute happens at the start of its next navigation tick.
-    pub fn queue_path_recompute(&mut self) {
-        self.ai.nav.pending_recompute = true;
-    }
     /// Tick the private field while goal access is redirected to the vehicle.
     pub fn nav_tick(&mut self, w: &MobWorld) {
         let mut redirect = self.ai.navigation_redirect.take();
@@ -650,9 +648,6 @@ impl Mob {
     /// PathNavigation.tick.
     fn tick_own_navigation(&mut self, w: &MobWorld) {
         self.ai.nav.tick += 1;
-        if std::mem::take(&mut self.ai.nav.pending_recompute) {
-            self.recompute_path(w);
-        }
         if self.ai.nav.delayed_recompute {
             self.recompute_path(w);
         }
@@ -1346,7 +1341,7 @@ mod supplied_path_tests {
                 "no search has run on this navigation"
             );
             // A block on the path changed: the tick asks for a recompute.
-            m.queue_path_recompute();
+            m.recompute_path(w);
             m.nav_tick(w);
             let path =
                 m.ai.nav
@@ -1362,7 +1357,7 @@ mod supplied_path_tests {
             // vanilla sets delayed_recompute and only clears it inside the
             // target_pos != None branch, so landing leaves it set.
             m.on_ground = false;
-            m.queue_path_recompute();
+            m.recompute_path(w);
             m.nav_tick(w);
             assert!(m.ai.nav.delayed_recompute);
             m.on_ground = true;
@@ -1409,7 +1404,7 @@ mod supplied_path_tests {
                 assert_eq!(m.ai.nav.path.as_ref().unwrap().target, [5, 64, 2]);
                 // A block change triggers recompute_path, which re-searches to
                 // the last searched target.
-                m.queue_path_recompute();
+                m.recompute_path(w);
                 m.nav_tick(w);
                 let path =
                     m.ai.nav

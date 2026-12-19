@@ -3551,14 +3551,14 @@ mod pending_push_tests {
 /// `ServerLevel.sendBlockUpdated`: for each write that changed a block's collision
 /// shape, a mob whose path runs near it re-paths (`PathNavigation.shouldRecomputePath`).
 /// The writes whose shape changed are found once per tick ([`collision_changes`]).
-pub fn blocks_changed(m: &mut Mob, changed: &[[i32; 3]]) {
+/// Apply them before goals run: a goal can stop the new path on this tick.
+pub fn blocks_changed(m: &mut Mob, w: &MobWorld, changed: &[([i32; 3], i64)]) {
     if m.ai.nav.is_done() {
         return;
     }
-    for &at in changed {
+    for &(at, time) in changed {
         if m.should_recompute_path(at) {
-            m.queue_path_recompute();
-            return;
+            m.recompute_path_at(w, time);
         }
     }
 }
@@ -3568,10 +3568,13 @@ pub fn blocks_changed(m: &mut Mob, changed: &[[i32; 3]]) {
 /// difference, so a shape change whose bounds stay the same (a stair turning
 /// round) still asks for a recompute. A shape that cannot be resolved (or a
 /// join that overflows) falls back to the bounds compare.
-pub fn collision_changes(w: &MobWorld, writes: &[((i32, i32, i32), u32, u32)]) -> Vec<[i32; 3]> {
+pub fn collision_changes(
+    w: &MobWorld,
+    writes: &[((i32, i32, i32), u32, u32, i64)],
+) -> Vec<([i32; 3], i64)> {
     writes
         .iter()
-        .filter_map(|&((x, y, z), old, new)| {
+        .filter_map(|&((x, y, z), old, new, time)| {
             let at = [x, y, z];
             let old_state = horizon_world::registry::BlockStateId(old);
             let new_state = horizon_world::registry::BlockStateId(new);
@@ -3584,7 +3587,7 @@ pub fn collision_changes(w: &MobWorld, writes: &[((i32, i32, i32), u32, u32)]) -
                     .unwrap_or_else(|_| old_shape.bounds() != new_shape.bounds()),
                 _ => w.collision_bounds_of(old_state, at) != w.collision_bounds_of(new_state, at),
             };
-            changed.then_some(at)
+            changed.then_some((at, time))
         })
         .collect()
 }
@@ -3632,12 +3635,15 @@ mod collision_shape_tests {
                     "opposite stairs share bounds",
                 );
                 let writes = [
-                    ((0, 0, 0), north, south),
-                    ((1, 0, 0), north, north),
-                    ((2, 0, 0), north, stone_north),
-                    ((3, 0, 0), stone, air),
+                    ((0, 0, 0), north, south, 20),
+                    ((1, 0, 0), north, north, 21),
+                    ((2, 0, 0), north, stone_north, 22),
+                    ((3, 0, 0), stone, air, 23),
                 ];
-                assert_eq!(collision_changes(world, &writes), [[0, 0, 0], [3, 0, 0]]);
+                assert_eq!(
+                    collision_changes(world, &writes),
+                    [([0, 0, 0], 20), ([3, 0, 0], 23)]
+                );
             },
         ));
     }
