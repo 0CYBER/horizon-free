@@ -6777,3 +6777,48 @@ fn write_dat_fenced_aborts_before_rename_and_cleans_staged_file() {
         "rejected fenced commit must remove its staged temporary file"
     );
 }
+
+#[test]
+fn saved_chunk_positions_reads_anvil_region_headers_across_positive_and_negative_regions() {
+    use horizon_core::nbt::Limits;
+    use horizon_world::{
+        compression::Compression,
+        region::{ChunkRecord, RegionFile},
+    };
+    use std::collections::BTreeSet;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let region_dir = tmp.path().join("region");
+    std::fs::create_dir_all(&region_dir).unwrap();
+
+    let expected = [
+        ChunkPos::new(0, 0),
+        ChunkPos::new(31, 31),
+        ChunkPos::new(-1, -1),
+        ChunkPos::new(-32, -17),
+        ChunkPos::new(33, -64),
+    ];
+    let tag = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([("marker", Tag::Int(1))]),
+    };
+    let record = ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::saved()).unwrap();
+    for &pos in &expected {
+        let rx = pos.x.div_euclid(32);
+        let rz = pos.z.div_euclid(32);
+        let mut file =
+            RegionFile::open_writable(region_dir.join(format!("r.{rx}.{rz}.mca")), true).unwrap();
+        file.write(pos, &record).unwrap();
+        file.sync().unwrap();
+    }
+
+    let save = SaveDir::new(tmp.path().to_path_buf(), LevelShape::OVERWORLD);
+    let got: BTreeSet<(i32, i32)> = save
+        .saved_chunk_positions()
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.x, p.z))
+        .collect();
+    let want: BTreeSet<(i32, i32)> = expected.into_iter().map(|p| (p.x, p.z)).collect();
+    assert_eq!(got, want);
+}

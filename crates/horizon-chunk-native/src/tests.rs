@@ -582,6 +582,9 @@ fn region_listing_uses_one_index_and_only_lists_base_records() {
     assert_eq!(backend.region_chunks(0, 0).unwrap(), [(0, 0)]);
     assert!(backend.region_chunks(7, 7).unwrap().is_empty());
     assert_eq!(probe.lists.load(Ordering::Relaxed), lists);
+    let mut saved = backend.saved_chunk_positions().unwrap();
+    saved.sort_unstable();
+    assert_eq!(saved, [TARGET, (0, 0)]);
 }
 
 #[test]
@@ -734,6 +737,7 @@ fn write_and_sync_faults_latch_and_reopen_on_the_durable_base() {
         assert!(backend.load_chunk(TARGET.0, TARGET.1, &context()).is_err());
         assert!(backend.read_tag("region", TARGET.0, TARGET.1).is_err());
         assert!(backend.region_chunks(-1, 0).is_err());
+        assert!(backend.saved_chunk_positions().is_err());
         let mut tracker = backend.tracker.lock().unwrap();
         let record = tracker.encode(&target, None, &context()).unwrap().record;
         assert!(
@@ -1743,4 +1747,46 @@ fn seeded_power_cuts_preserve_acknowledged_records_and_never_mix_versions() {
     eprintln!(
         "{SEEDS} cut seeds, {acknowledged:?} acknowledged and {interrupted:?} interrupted by operation"
     );
+}
+
+#[test]
+fn structure_frontiers_are_frozen_per_dimension_and_reject_incomplete_scans() {
+    use horizon_client_lib::save::dimension_dir;
+    install_once();
+    let tmp = tempfile::tempdir().unwrap();
+    let open = |id| SaveDir::new(dimension_dir(tmp.path(), id), LevelShape::OVERWORLD);
+    let first = open("a_b:c");
+    let second = open("a:b_c");
+    let origin = horizon_core::position::ChunkPos::new(0, 0);
+    assert!(
+        first
+            .structure_seed_selector(tmp.path(), "a_b:c", 1)
+            .unwrap()
+            .applies(origin)
+    );
+    for save in [&first, &second] {
+        let region = save.root.join("region");
+        std::fs::create_dir_all(&region).unwrap();
+        std::fs::write(region.join("r.0.0.mca"), [0; 128]).unwrap();
+    }
+    // A restart uses the original empty snapshot even after the store changes.
+    assert!(
+        open("a_b:c")
+            .structure_seed_selector(tmp.path(), "a_b:c", 1)
+            .unwrap()
+            .applies(origin)
+    );
+    assert!(
+        second
+            .structure_seed_selector(tmp.path(), "a:b_c", 1)
+            .is_err()
+    );
+    let mut header = [0; 4096];
+    header[..4].copy_from_slice(&[0, 0, 2, 1]);
+    std::fs::write(second.root.join("region/r.0.0.mca"), header).unwrap();
+    let frontier = second
+        .structure_seed_selector(tmp.path(), "a:b_c", 1)
+        .unwrap();
+    assert!(!frontier.applies(horizon_core::position::ChunkPos::new(10, -10)));
+    assert!(frontier.applies(horizon_core::position::ChunkPos::new(11, -10)));
 }

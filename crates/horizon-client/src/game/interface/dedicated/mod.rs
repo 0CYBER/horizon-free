@@ -1691,6 +1691,7 @@ const OVERLOAD_WARNING_INTERVAL: Duration = Duration::from_secs(15);
 const ADMIN_FEEDBACK_PROPERTY: &str = "horizon-admin-feedback-to-ops";
 /// Optional 64-bit salt mixed into placed-feature decoration seeding (`0` / unset = vanilla).
 const FEATURE_SEED_SALT_PROPERTY: &str = "horizon-feature-seed-salt";
+const STRUCTURE_SEED_SALT_PROPERTY: &str = "horizon-structure-seed-salt";
 
 fn parse_feature_seed_salt(raw: Option<&str>) -> std::result::Result<i64, &'static str> {
     let Some(text) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -2675,6 +2676,21 @@ impl Game<'_> {
                 "Feature decoration seed salting enabled (horizon-feature-seed-salt)",
             );
         }
+        let structure_seed_salt =
+            parse_feature_seed_salt(props.raw.get(STRUCTURE_SEED_SALT_PROPERTY)).map_err(
+                |why| {
+                    format!(
+                        "{STRUCTURE_SEED_SALT_PROPERTY}: {why}; use a decimal or 0x-prefixed hexadecimal 64-bit integer, or remove the line"
+                    )
+                },
+            )?;
+        self.levels.set_structure_seed_salt(structure_seed_salt);
+        if structure_seed_salt != 0 {
+            log(
+                "INFO",
+                "Structure placement seed salting enabled (horizon-structure-seed-salt)",
+            );
+        }
         // The registries the server sends are read on a helper thread while the world prepares, as
         // single player's server thread does (`integrated::serve`): they need only the item data.
         // `adopt` keeps them only for a world without data packs of its own.
@@ -2688,7 +2704,8 @@ impl Game<'_> {
             None,
             Arc::new(crate::game::api_values::game_rule_registry()),
         )?
-        .with_feature_seed_salt(feature_seed_salt);
+        .with_feature_seed_salt(feature_seed_salt)
+        .with_structure_seed_salt(structure_seed_salt);
         request.initial_packs = initial_packs;
         let prepared = self.prepare_world_and_rules(request)?;
         *startup_began = true;

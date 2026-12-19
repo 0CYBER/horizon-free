@@ -2260,6 +2260,8 @@ trait SeededPipeline: Send + Sync {
     fn set_saved_starts(&self, source: Arc<SavedStructureStarts>);
     /// Trims the structure starts built from now on to the pieces `shaper` keeps.
     fn set_piece_filter(&self, shaper: Arc<dyn horizon_core::chunk_shape::ChunkShaper>);
+    /// Install optional random-spread seed selection before workers run.
+    fn set_spread_seed(&self, selector: std::sync::Arc<dyn super::structure::start::SpreadSeed>);
     fn generate(
         &self,
         worker: &mut WorkerState,
@@ -2496,22 +2498,23 @@ where
         let salt = self
             .feature_seed_salt
             .load(std::sync::atomic::Ordering::Relaxed);
-        Some(match (built, &recipe.dimension) {
-            (Ok(generator), Some(dimension)) => {
-                let generator = generator.with_chunk_shaper(dimension, seed);
-                if salt != 0 {
-                    generator.set_feature_seed_salt(salt);
-                }
-                Ok(generator)
+        Some(built.map(|generator| {
+            let generator = match &recipe.dimension {
+                Some(dimension) => generator.with_chunk_shaper(dimension, seed),
+                None => generator,
+            };
+            if salt != 0 {
+                generator.set_feature_seed_salt(salt);
             }
-            (Ok(generator), None) => {
-                if salt != 0 {
-                    generator.set_feature_seed_salt(salt);
-                }
-                Ok(generator)
+            if let Some(selector) = self
+                .structures
+                .as_ref()
+                .and_then(|s| s.registry.spread_seed.get())
+            {
+                generator.set_spread_seed(selector.clone());
             }
-            (built, _) => built,
-        })
+            generator
+        }))
     }
     fn mod_mobs_at(&self, pos: ChunkPos) -> Option<bool> {
         self.mod_terrain
@@ -2604,6 +2607,11 @@ where
     fn set_piece_filter(&self, shaper: Arc<dyn horizon_core::chunk_shape::ChunkShaper>) {
         if let Some(structures) = &self.structures {
             structures.set_piece_filter(shaper);
+        }
+    }
+    fn set_spread_seed(&self, selector: std::sync::Arc<dyn super::structure::start::SpreadSeed>) {
+        if let Some(structures) = &self.structures {
+            let _ = structures.registry.spread_seed.set(selector);
         }
     }
     fn forget_structure_starts(&self) {
@@ -3399,6 +3407,13 @@ impl OverworldGenerator {
     /// Install before workers run, so every cache miss can consult the save before generation.
     pub fn set_saved_starts(&self, source: Arc<SavedStructureStarts>) {
         self.pipeline.set_saved_starts(source);
+    }
+    /// Install optional random-spread seed selection before workers run.
+    pub fn set_spread_seed(
+        &self,
+        selector: std::sync::Arc<dyn super::structure::start::SpreadSeed>,
+    ) {
+        self.pipeline.set_spread_seed(selector);
     }
     /// What the shared caches hold, for `horizon-ctl memory`.
     pub fn cache_census(&self) -> CacheCensus {

@@ -3,6 +3,7 @@
 pub mod convert;
 mod factory;
 mod gate;
+mod structure_frontier;
 
 use horizon_chunk_codec::{
     ChunkCodec, Codec, DeltaCodec, DurableLoad, PreparedSave, SavePlan, SaveRecord, encode_tag,
@@ -416,6 +417,22 @@ impl Backend for NativeBackend {
                 let keys = self.store.keys_in_region(KIND_CHUNK, rx, rz)?;
                 self.check_failure()?;
                 Ok(keys.into_iter().map(|key| (key.x, key.z)).collect())
+            },
+        )
+    }
+
+    fn saved_chunk_positions(&self) -> Result<Vec<Position>> {
+        self.read(
+            || "list all saved chunks".into(),
+            || {
+                let mut out = Vec::new();
+                for (rx, rz) in self.store.region_keys()? {
+                    for key in self.store.keys_in_region(KIND_CHUNK, rx, rz)? {
+                        out.push((key.x, key.z));
+                    }
+                }
+                self.check_failure()?;
+                Ok(out)
             },
         )
     }
