@@ -1930,6 +1930,26 @@ pub trait LevelWriteHost: LevelTicksHost + LevelRandomHost {
     fn level_event(&mut self, _id: i32, _pos: [i32; 3], _data: i32) -> bool {
         unimplemented!("LevelWriteHost::level_event")
     }
+    /// Sets off a blast as `LevelRef::explode` does, for a hook that holds only this host
+    /// (a block behaviour inside a level write): the blast cannot run inside the write, so
+    /// it is queued like a level event and goes off as `Level.explode(source, ...)` when the
+    /// write is done and its queued level events play, in the order queued. `source` is the
+    /// exploding entity, or none; the causing entity comes from it, as for
+    /// `LevelRef::explode`. True means queued, not exploded: a blast whose source or
+    /// settings are refused when it runs explodes nothing and tells no hook. False, with
+    /// nothing queued, off an authoritative server, for a centre or radius that is not
+    /// finite or is over 64, or a centre in a chunk that is not loaded.
+    fn explode(
+        &mut self,
+        _source: Option<EntityRef>,
+        _center: [f64; 3],
+        _radius: f32,
+        _fire: bool,
+        _interaction: ExplosionInteraction,
+        _settings: ExplosionSettings,
+    ) -> bool {
+        unimplemented!("LevelWriteHost::explode")
+    }
     /// Tell the neighbours of `pos` that a block changed there, as `LevelRef::update_neighbors`
     /// does from a server hook: `Neighbours` (`Level.updateNeighborsAt`),
     /// `NeighboursExcept(direction)` (`updateNeighborsAtExceptFromFacing`: a diode's front) or

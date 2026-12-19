@@ -28,7 +28,7 @@ const MAX_BLAST_RADIUS: f32 = 64.0;
 /// within `MAX_BLAST_RADIUS` (one of 0 or below finds no blocks). A blast's
 /// 1352 rays are fixed; its cost is in the blocks they find (their steps grow
 /// with the radius, the distinct positions roughly with its cube).
-fn blast_ok(center: [f64; 3], radius: f32) -> bool {
+pub(super) fn blast_ok(center: [f64; 3], radius: f32) -> bool {
     center
         .into_iter()
         .all(|v| v.is_finite() && v.abs() <= 30_000_000.0)

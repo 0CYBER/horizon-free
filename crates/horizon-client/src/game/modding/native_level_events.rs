@@ -45,6 +45,51 @@ impl GameLevel<'_> {
         });
         true
     }
+    /// Queues a blast for a hook that holds the level's write host
+    /// (`LevelWriteHost::explode`): the blast joins the write's queued side effects and
+    /// goes off as `LevelRef::explode` sets it off when the write is done
+    /// (`process_level_events`), with the source resolved then. The checks that need
+    /// only the level run now, as `native_explode` runs them: off an authoritative
+    /// server, a centre or radius that is not finite or is over the cap, a centre in a
+    /// chunk that is not loaded, and a level with no handle all refuse. True means
+    /// queued, not exploded.
+    pub(super) fn native_queued_explosion(
+        &mut self,
+        source: Option<EntityRef>,
+        center: [f64; 3],
+        radius: f32,
+        fire: bool,
+        interaction: ExplosionInteraction,
+        settings: ExplosionSettings,
+    ) -> bool {
+        if !self.native_authoritative || self.client_side {
+            return false;
+        }
+        if !super::native_explosions::blast_ok(center, radius) {
+            return false;
+        }
+        let chunk = (
+            (center[0].floor() as i32) >> 4,
+            (center[2].floor() as i32) >> 4,
+        );
+        if !self.world.chunks.contains_key(&chunk) {
+            return false;
+        }
+        let Some(level) = self.api_level else {
+            return false;
+        };
+        self.queued_explosions
+            .push_back(crate::game::QueuedExplosion {
+                level,
+                source,
+                center,
+                radius,
+                fire,
+                interaction,
+                settings,
+            });
+        true
+    }
 }
 
 impl Game<'_> {
@@ -255,6 +300,63 @@ mod tests {
         }
     }
 
+    /// A stone part whose random tick queues a blast through the write host, and
+    /// asks for three blasts the write refuses at once.
+    struct Blast;
+    #[mod_api::horizon_part]
+    impl BlockPart for Blast {
+        fn random_tick(
+            &self,
+            level: &mut dyn mod_api::LevelWriteHost,
+            event: &mut RandomTickEvent,
+        ) -> Flow {
+            use mod_api::{ExplosionInteraction, ExplosionSettings};
+            let settings = ExplosionSettings::default();
+            assert!(level.explode(
+                None,
+                [0.5, 64.5, 0.5],
+                4.0,
+                false,
+                ExplosionInteraction::Block,
+                settings.clone()
+            ));
+            assert!(!level.explode(
+                None,
+                [f64::NAN, 64.5, 0.5],
+                4.0,
+                false,
+                ExplosionInteraction::Block,
+                settings.clone()
+            ));
+            assert!(!level.explode(
+                None,
+                [0.5, 64.5, 0.5],
+                65.0,
+                false,
+                ExplosionInteraction::Block,
+                settings.clone()
+            ));
+            assert!(!level.explode(
+                None,
+                [8000.5, 64.5, 0.5],
+                4.0,
+                false,
+                ExplosionInteraction::Block,
+                settings
+            ));
+            let _ = event;
+            Flow::Continue
+        }
+    }
+    struct BlastMod;
+    #[mod_api::__subscriptions]
+    impl Hooks for BlastMod {
+        fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+            let block_key = r.block_key("minecraft:stone");
+            r.block_part(block_key, Blast);
+        }
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_queued_block_event_runs_the_blocks_trigger_once() {
@@ -393,6 +495,66 @@ mod tests {
                 assert_eq!(
                     game.level_events,
                     [before, at(1500, 1, 1, 0), at(2005, 2, 2, 7)]
+                );
+            });
+        });
+    }
+
+    /// A blast queued in a write goes off when the write's events play, not inside
+    /// the write: the stone platform is whole after the tick and broken at the
+    /// centre after `process_level_events`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_blast_queued_in_a_write_goes_off_when_the_writes_events_play() {
+        use horizon_core::position::BlockPos;
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("blast-queue", Box::new(BlastMod))].into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_entity_refs::tests::with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                game.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+                );
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                for x in 0..3 {
+                    for z in 0..3 {
+                        game.world.set(x, 64, z, stone).unwrap();
+                    }
+                }
+                let state = game.world.block(0, 64, 0);
+                let mut handled = false;
+                game.with_level(|_, level, ticks| {
+                    level.native_random_tick(
+                        ticks,
+                        LevelDimension::Overworld,
+                        BlockPos::new(0, 64, 0),
+                        state,
+                        &mut handled,
+                    );
+                });
+                assert_eq!(
+                    game.world.block(0, 64, 0),
+                    state,
+                    "the queued blast has not gone off inside the write"
+                );
+                game.process_level_events().unwrap();
+                let air = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap();
+                assert_eq!(
+                    game.world.block(0, 64, 0),
+                    air,
+                    "the queued blast breaks the centre when the write's events play"
                 );
             });
         });

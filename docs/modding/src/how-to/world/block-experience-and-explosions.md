@@ -183,6 +183,15 @@ total, past 2,147,483,647 is refused.
 | `InvalidParticle` | A particle that isn't a particle type taking no options, a block particle with a weight of 0 or a scaling or speed that isn't finite, or a weight or total of weights past 2,147,483,647 |
 | `UnknownSound` | A sound that isn't a sound event id, or a `minecraft:` one the server doesn't have |
 
+A hook that holds only the level write host (a `BlockPart` tick, say) has the same
+call without the level: `level.explode(source, center, radius, fire, interaction,
+settings)` returns a `bool`. A blast cannot run inside the write, so a true answer
+means queued, not exploded. Queued blasts go off as `level.explode` sets them off
+when the write's level events play, in the order queued, and one whose source or
+settings are refused then explodes nothing. A false answer queues nothing, for the
+refusals the write can check at once: off an authoritative server, a centre or
+radius that is not finite or is over 64, or a centre in a chunk that is not loaded.
+
 ## Reading explosion resistance
 
 Three reads tell a mod what a blast would meet without setting one off, as a
