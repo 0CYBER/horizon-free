@@ -456,20 +456,20 @@ mod reference {
             };
         }
         let mut index = 0;
-        for z in 0..size_z {
-            let shifted_z =
-                wrap(f64::from(volume.coordinate(2, z)) * xz_scale) + table.offsets()[2];
-            let cell_z = floor_i32(shifted_z);
-            let dz = (shifted_z - f64::from(cell_z)) as f32;
-            let fade_z = smoothstep(dz);
-            for x in 0..size_x {
-                let shifted_x =
-                    wrap(f64::from(volume.coordinate(0, x)) * xz_scale) + table.offsets()[0];
-                let cell_x = floor_i32(shifted_x);
-                let dx = (shifted_x - f64::from(cell_x)) as f32;
-                let fade_x = smoothstep(dx);
-                let p = ref_permute(table, cell_x);
-                let q = ref_permute(table, cell_x.wrapping_add(1));
+        for x in 0..size_x {
+            let shifted_x =
+                wrap(f64::from(volume.coordinate(0, x)) * xz_scale) + table.offsets()[0];
+            let cell_x = floor_i32(shifted_x);
+            let dx = (shifted_x - f64::from(cell_x)) as f32;
+            let fade_x = smoothstep(dx);
+            let p = ref_permute(table, cell_x);
+            let q = ref_permute(table, cell_x.wrapping_add(1));
+            for z in 0..size_z {
+                let shifted_z =
+                    wrap(f64::from(volume.coordinate(2, z)) * xz_scale) + table.offsets()[2];
+                let cell_z = floor_i32(shifted_z);
+                let dz = (shifted_z - f64::from(cell_z)) as f32;
+                let fade_z = smoothstep(dz);
                 let mut previous_y = i32::MIN;
                 let mut xz_dots = [0.0_f32; 8];
                 let mut y_gradients = [0.0_f32; 8];
@@ -510,10 +510,10 @@ mod reference {
         }
         let [sx, sy, sz] = volume.sizes();
         let mut index = 0;
-        for z in 0..sz {
-            let z = f64::from(volume.coordinate(2, z)) * xz_scale;
-            for x in 0..sx {
-                let x = f64::from(volume.coordinate(0, x)) * xz_scale;
+        for x in 0..sx {
+            let x = f64::from(volume.coordinate(0, x)) * xz_scale;
+            for z in 0..sz {
+                let z = f64::from(volume.coordinate(2, z)) * xz_scale;
                 for y in 0..sy {
                     let y = f64::from(volume.coordinate(1, y)) * y_scale;
                     buffer[index] += amplitude * ref_simplex_get3(table, x, y, z);

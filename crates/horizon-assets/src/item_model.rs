@@ -36,7 +36,7 @@ type Result<T> = std::result::Result<T, DecodeError>;
 
 /// `BuiltInRegistries.DATA_COMPONENT_TYPE`, which `has_component` and the
 /// `component` select validate against (checked by the harness).
-pub const DATA_COMPONENT_TYPES: [&str; 122] = [
+pub const DATA_COMPONENT_TYPES: [&str; 123] = [
     "minecraft:additional_trade_cost",
     "minecraft:attack_animation",
     "minecraft:attack_range",
@@ -78,6 +78,7 @@ pub const DATA_COMPONENT_TYPES: [&str; 122] = [
     "minecraft:damage_type",
     "minecraft:death_protection",
     "minecraft:debug_stick_state",
+    "minecraft:dispense_behavior",
     "minecraft:dye",
     "minecraft:dyed_color",
     "minecraft:enchantable",

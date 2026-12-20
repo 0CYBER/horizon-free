@@ -46,7 +46,9 @@ def item_contents(provider_empty_control=False):
     charged=source('charged_projectiles',2)
     state()
     operations=[
-        ('/item modify block 0 100 0 '+container+' {type:"minecraft:set_count",count:7}',2),
+        # 26.4: modify visits every content slot incl. empty placeholders
+        # (TrackingSlotSelector accepts all; CountingModifier counts each set).
+        ('/item modify block 0 100 0 '+container+' {type:"minecraft:set_count",count:7}',6),
         ('/item replace block 0 100 0 '+container+' with minecraft:diamond',1),
         ('/item fill block 0 100 0 '+bundle+' with minecraft:gold_ingot',64),
         ('/item override block 0 100 0 '+charged+' with minecraft:spectral_arrow 2',1),
@@ -54,7 +56,7 @@ def item_contents(provider_empty_control=False):
         ('/item replace block 2 100 0 container.0 from block 0 100 0 '+container,1),
         ('/item modify block 0 100 0 '+source('damage',0)+' {type:"minecraft:set_count",count:7}',None),
         # Independently measured composition and repeated access controls.
-        ('/item modify block 0 100 0 ['+container+','+container+'] {type:"minecraft:set_count",count:9}',4),
+        ('/item modify block 0 100 0 ['+container+','+container+'] {type:"minecraft:set_count",count:9}',12),
         ('/item fill block 0 100 0 {type:"limit_slots",limit:1,slot_source:'+container+'} with minecraft:gold_ingot',1),
         ('/item replace block 2 100 0 container.* from block 0 100 0 '+container,6),
         # Leading-colon source types and component names use the default namespace.

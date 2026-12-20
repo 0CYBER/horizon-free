@@ -1,5 +1,5 @@
 //! `SavedDataStorage`'s files under `data/minecraft/`, moved out of `save.rs` unchanged.
-use super::{DATA_VERSION, Tag, read_saved_dat, write_dat};
+use super::{Tag, WORLD_DATA_VERSION, read_saved_dat, write_dat};
 use horizon_core::nbt::JavaString;
 use std::path::{Component, Path, PathBuf};
 
@@ -70,7 +70,10 @@ pub(super) fn write_saved_data(world: &Path, name: &str, data: Tag) {
 pub(super) fn write_saved_data_checked(world: &Path, name: &str, data: Tag) -> crate::Result<()> {
     write_dat(
         &saved_data_path(world, name),
-        Tag::compound([("data", data), ("DataVersion", Tag::Int(DATA_VERSION))]),
+        Tag::compound([
+            ("data", data),
+            ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
+        ]),
     )
 }
 

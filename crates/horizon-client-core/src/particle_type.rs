@@ -109,6 +109,7 @@ particle_types! {
     Infested = "infested",
     Cloud = "cloud",
     Sneeze = "sneeze",
+    Freezing = "freezing",
     Snowflake = "snowflake",
     Soul = "soul",
     SculkSoul = "sculk_soul",

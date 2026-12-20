@@ -357,7 +357,7 @@ impl Stats {
         }
         serde_json::json!({
             "stats": stats,
-            "DataVersion": horizon_world::DATA_VERSION,
+            "DataVersion": horizon_world::WORLD_DATA_VERSION,
         })
     }
     /// `ServerStatsCounter.save`: written whole (`save::write_durable`), so a crash or a full disk

@@ -615,7 +615,7 @@ impl Game<'_> {
             let (fall_distance, fire_ticks, facts) = (t.fall_distance, t.fire_ticks, scene.facts);
             // HoneyBlock.entityInside, at the end of the move; `doSlideMovement`
             // resets the fall.
-            let (ticks, extinguished) =
+            let (ticks, extinguished, _) =
                 scene.apply_block_effects(from, to, fall_distance, fire_ticks, |state, p, _| {
                     if &*facts.get(state).name == "minecraft:honey_block"
                         && let Some(v) = horizon_client::projectiles::honey_slide(

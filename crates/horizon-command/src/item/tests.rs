@@ -208,6 +208,22 @@ fn tooltip_display_decodes_complete_persistent_nbt_codec() {
             ])
         );
     }
+    // 26.4's `split_lines` (default true) stays out unless it is false.
+    assert_eq!(
+        decode(&Tag::compound([("split_lines", Tag::Byte(1))])).unwrap(),
+        Tag::compound([
+            ("hide_tooltip", Tag::Byte(0)),
+            ("hidden_components", Tag::List(vec![]))
+        ])
+    );
+    assert_eq!(
+        decode(&Tag::compound([("split_lines", Tag::Byte(0))])).unwrap(),
+        Tag::compound([
+            ("split_lines", Tag::Byte(0)),
+            ("hide_tooltip", Tag::Byte(0)),
+            ("hidden_components", Tag::List(vec![]))
+        ])
+    );
     let expected = Tag::compound([
         ("hide_tooltip", Tag::Byte(0)),
         (
@@ -256,6 +272,7 @@ fn tooltip_display_decodes_complete_persistent_nbt_codec() {
         Tag::Byte(0),
         Tag::compound([("hide_tooltip", Tag::String("true".into()))]),
         Tag::compound([("hide_tooltip", Tag::Compound(Default::default()))]),
+        Tag::compound([("split_lines", Tag::String("true".into()))]),
         Tag::compound([("hidden_components", Tag::String("damage".into()))]),
         Tag::compound([("hidden_components", Tag::List(vec![Tag::Int(1)]))]),
         Tag::compound([("hidden_components", Tag::ByteArray(vec![1]))]),
@@ -454,7 +471,7 @@ fn fox_variant_codec_accepts_only_exact_persistent_names() {
                 &Tag::String(name.into()),
                 &registry
             ),
-            Err(format!("Unknown element name:{name}"))
+            Err(format!("Unknown element name: {name}"))
         );
     }
     for units in [vec![0xd800], vec![114, 101, 100, 0xdc00]] {

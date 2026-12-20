@@ -24,11 +24,12 @@ fn station(kind: Kind, station: StationKind) -> GuestStation {
     }
 }
 
-/// Pinned item ids: oak planks the older clients have, poplar planks (26.3) they are shown as birch.
+/// Pinned (26.4) item ids: oak planks the older clients have, poplar planks (new in 26.3) they are
+/// shown as birch.
 fn id(item: &std::sync::Arc<str>) -> i32 {
     match &**item {
-        "minecraft:oak_planks" => 63,
-        "minecraft:poplar_planks" => 72,
+        "minecraft:oak_planks" => 75,
+        "minecraft:poplar_planks" => 84,
         other => panic!("{other}"),
     }
 }
@@ -44,7 +45,7 @@ fn a_stonecutter_button_is_judged_by_the_input_swapped_in_before_it() {
     s.menu
         .load_slot(0, Some(ItemStack::new("minecraft:poplar_planks", 1)));
     assert!(s.stonecutter_input_is_stand_in(older, id));
-    // A 26.3 client is shown poplar planks as themselves.
+    // A 26.4 client is shown poplar planks as themselves.
     assert!(!s.stonecutter_input_is_stand_in(None, id));
     s.menu.load_slot(0, None);
     assert!(!s.stonecutter_input_is_stand_in(older, id));

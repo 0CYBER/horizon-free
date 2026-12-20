@@ -373,6 +373,7 @@ mod tests {
             path: PositionPath::Linear([1.0, 2.0, 3.0]),
             yaw: 90.0,
             pitch: 45.0,
+            head_yaw: 90.0,
             on_ground: false,
         }));
         // Relative to where it stood: x and z, with an absolute y; the yaw turns by 90 more.

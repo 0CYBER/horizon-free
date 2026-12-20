@@ -299,7 +299,7 @@ mod tests {
         // vanilla's disconnect.loginFailedInfo texts and the inner key).
         let failed = |why: &str| format!("Failed to log in: {why}");
         assert!(!allowed(
-            &failed("Invalid session (Try restarting your game and the launcher)"),
+            &failed("Invalid session (try restarting your game and the launcher)"),
             Some("disconnect.loginFailedInfo.invalidSession"),
             false
         ));

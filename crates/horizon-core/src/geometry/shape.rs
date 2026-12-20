@@ -1,5 +1,6 @@
 use super::{
     Aabb, Axis, BlockHit, COLLISION_EPSILON, Direction, Vec3, clamp, floor_i32, java_max, java_min,
+    math_clamp,
 };
 use crate::position::BlockPos;
 use std::cell::Cell;
@@ -1063,10 +1064,11 @@ impl VoxelShape {
     pub fn closest_point(&self, point: Vec3) -> Option<Vec3> {
         let mut best = None;
         for aabb in self.boxes() {
+            // `VoxelShape.closestPointTo` clamps with `java.lang.Math.clamp`.
             let candidate = Vec3::new(
-                clamp(point.x, aabb.min(Axis::X), aabb.max(Axis::X)),
-                clamp(point.y, aabb.min(Axis::Y), aabb.max(Axis::Y)),
-                clamp(point.z, aabb.min(Axis::Z), aabb.max(Axis::Z)),
+                math_clamp(point.x, aabb.min(Axis::X), aabb.max(Axis::X)),
+                math_clamp(point.y, aabb.min(Axis::Y), aabb.max(Axis::Y)),
+                math_clamp(point.z, aabb.min(Axis::Z), aabb.max(Axis::Z)),
             );
             if best
                 .is_none_or(|old| point.distance_squared(candidate) < point.distance_squared(old))

@@ -966,7 +966,7 @@ fn load_combat() -> bool {
         Err(e) => {
             log(
                 "ERROR",
-                &format!("server.toml: {e}; fights keep 26.3's rules"),
+                &format!("server.toml: {e}; fights keep vanilla rules"),
             );
             false
         }
@@ -6129,7 +6129,7 @@ mod force_upgrade_tests {
                 "Data",
                 Tag::compound([
                     ("version", Tag::Int(19133)),
-                    ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                    ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
                 ]),
             )]),
         )
@@ -6166,7 +6166,7 @@ mod force_upgrade_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             saved.get("DataVersion"),
-            Some(&Tag::Int(horizon_world::DATA_VERSION))
+            Some(&Tag::Int(horizon_world::WORLD_DATA_VERSION))
         );
         assert_eq!(
             lines.first().map(String::as_str),

@@ -229,7 +229,7 @@ fn drink_consumable(
         .unwrap_or_else(|| horizon_world::consumable::Consumable {
             seconds: 1.6,
             animation: horizon_core::use_animation::UseAnimation::Drink,
-            sound: "minecraft:entity.generic.drink".into(),
+            sound: Some("minecraft:entity.generic.drink".into()),
             particles: false,
             effects: Vec::new(),
         })

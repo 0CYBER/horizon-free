@@ -107,11 +107,11 @@ impl MobWorld<'_> {
                             match fluid {
                                 Fluid::Water => {
                                     out.water = out.water.max(depth);
-                                    out.in_water = true;
+                                    out.in_water |= depth > 0.0;
                                 }
                                 Fluid::Lava => {
                                     out.lava = out.lava.max(depth);
-                                    out.in_lava = true;
+                                    out.in_lava |= depth > 0.0;
                                 }
                                 // A mod's fluid is in neither tag: no entity swims in it.
                                 Fluid::None | Fluid::Modded => {}

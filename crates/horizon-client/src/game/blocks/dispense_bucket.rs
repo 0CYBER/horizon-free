@@ -51,7 +51,8 @@ impl Game<'_> {
             Ok(None) => self.empty_bucket_contents(target, &stack)?,
         };
         if !emptied {
-            return Ok((self.dispense_default_in_level(pos, facing, stack), CLICK));
+            // The chain's next behaviour is drop_item.
+            return Ok((self.default_execute(pos, facing, stack), CLICK));
         }
         let bucket = ItemStack::new("minecraft:bucket", 1);
         Ok((

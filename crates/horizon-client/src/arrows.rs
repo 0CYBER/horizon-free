@@ -9,7 +9,7 @@ use crate::{
     blocks::BlockFacts,
     collisions::SceneCollisions,
     mobs::Who,
-    motion::{FluidResources, LAVA, WATER},
+    motion::{FluidResources, WATER},
     projectiles::{Hit, Projectile, ProjectileKind},
     world::World,
 };
@@ -307,7 +307,7 @@ impl ArrowState {
             fire_ticks: 0,
             synced_fire: false,
             fall_distance: 0.0,
-            fluids: EntityFluidInteraction::new([WATER, LAVA]),
+            fluids: EntityFluidInteraction::default(),
             was_touching_water: false,
             was_eye_in_water: false,
             first_tick: true,
@@ -1008,9 +1008,11 @@ impl Ticker<'_, '_, '_, '_> {
             }
             self.st.has_been_shot = true;
         }
-        self.st.was_eye_in_water = self.st.fluids.is_eye_in_fluid(&Tags, WATER);
         let mut fluids = std::mem::take(&mut self.st.fluids);
-        let _ = entity_fluid_tick::update(&mut fluids, self, WATER, LAVA, 1_000_000);
+        let _ = entity_fluid_tick::update(&mut fluids, self, 1_000_000);
+        self.st.was_touching_water = fluids.is_in_fluid(&Tags, WATER);
+        // `Entity.isUnderWater` reads the trackers this update just filled.
+        self.st.was_eye_in_water = fluids.is_eye_in_fluid(&Tags, WATER);
         self.st.fluids = fluids;
         if self.client {
             self.st.clear_fire();
@@ -1021,9 +1023,6 @@ impl Ticker<'_, '_, '_, '_> {
                 self.st.fire_ticks -= 1;
             }
             self.st.synced_fire = self.st.fire_ticks > 0 || self.p.has_visual_fire;
-        }
-        if !self.st.first_tick && self.st.fluids.is_in_fluid(&Tags, LAVA) {
-            self.st.fall_distance *= 0.5;
         }
         if self.position().y < self.scene.world.below_world_y() {
             self.st.removed = true;
@@ -1334,7 +1333,7 @@ impl Ticker<'_, '_, '_, '_> {
             return;
         }
         let scene = self.scene;
-        let (fire_ticks, extinguished) = scene.apply_block_effects(
+        let (fire_ticks, extinguished, visited_fluids) = scene.apply_block_effects(
             from,
             to,
             self.st.fall_distance,
@@ -1351,6 +1350,26 @@ impl Ticker<'_, '_, '_, '_> {
             },
         );
         self.st.fire_ticks = fire_ticks;
+        // `Entity.applyEffectsFromBlocks`' fall part (26.4): the swept
+        // fluids are visited, the movement's dy is added to `fallDistance`
+        // when downward, scaled by the fluids multiplier, and
+        // `checkFallDamage` runs. Only a locally authoritative instance
+        // accumulates; an arrow's `onGround` is not its stuck state, and
+        // its `fallOn` does nothing, so that check only resets.
+        for kind in visited_fluids {
+            self.st.fluids.visited_fluid_during_movement(kind);
+        }
+        if !self.client {
+            let dy = to.y - from.y;
+            if dy < 0.0 {
+                self.st.fall_distance -= dy;
+            }
+            self.st.fall_distance *= f64::from(self.st.fluids.fall_distance_multiplier());
+            if self.p.on_ground {
+                self.st.fall_distance = 0.0;
+            }
+            self.p.fall_distance = self.st.fall_distance;
+        }
         if extinguished {
             // Entity.playEntityOnFireExtinguishedSound: keep the entity RNG order.
             let pitch = 1.6
@@ -1433,7 +1452,9 @@ impl ArrowScene<'_, '_> {
     /// `Entity.applyEffectsFromBlocks` for arrows and player-thrown tridents.
     /// The caller handles `isAffectedByBlocks`, initial water/rain clearing and
     /// `baseTick`. `visit` preserves arrow contact hooks and bubble pushes.
-    /// Returns the fire timer and whether to play the extinguishing sound.
+    /// Returns the fire timer, whether to play the extinguishing sound, and
+    /// the fluids collided with during the sweep (`visitedFluidDuringMovement`,
+    /// for the caller's fall-distance update).
     pub fn apply_block_effects(
         &self,
         from: Vec3,
@@ -1441,15 +1462,17 @@ impl ArrowScene<'_, '_> {
         fall_distance: f64,
         mut fire_ticks: i32,
         mut visit: impl FnMut(BlockStateId, BlockPos, bool),
-    ) -> (i32, bool) {
+    ) -> (i32, bool, Vec<FluidKind>) {
         let previous_fire = fire_ticks;
         let mut visited = HashSet::new();
+        let mut visited_fluids = Vec::new();
         let mut effects = Collector::default();
         let used = self.check_inside_blocks(
             from,
             to,
             fall_distance,
             &mut visited,
+            &mut visited_fluids,
             &mut effects,
             16,
             &mut visit,
@@ -1460,6 +1483,7 @@ impl ArrowScene<'_, '_> {
                 to,
                 fall_distance,
                 &mut visited,
+                &mut visited_fluids,
                 &mut effects,
                 1,
                 &mut visit,
@@ -1490,7 +1514,7 @@ impl ArrowScene<'_, '_> {
             // -getFireImmuneTicks(): zero for AbstractArrow.
             fire_ticks = 0;
         }
-        (fire_ticks, extinguished)
+        (fire_ticks, extinguished, visited_fluids)
     }
     /// `Entity.checkInsideBlocks(from, to, ...)`: returns the iterations used.
     fn check_inside_blocks(
@@ -1499,6 +1523,7 @@ impl ArrowScene<'_, '_> {
         to: Vec3,
         fall_distance: f64,
         visited: &mut HashSet<BlockPos>,
+        visited_fluids: &mut Vec<FluidKind>,
         effects: &mut Collector,
         max_iterations: i32,
         visit: &mut impl FnMut(BlockStateId, BlockPos, bool),
@@ -1563,6 +1588,7 @@ impl ArrowScene<'_, '_> {
                 effects.apply(Effect::FireIgnite);
             }
             if inside_fluid {
+                visited_fluids.push(fluid.kind());
                 effects.advance(step);
                 match fluid.kind() {
                     // WaterFluid.entityInside.
@@ -1739,31 +1765,25 @@ impl FluidInteractionWorld for Ticker<'_, '_, '_, '_> {
     fn flow(&mut self, f: FluidState, p: BlockPos) -> Result<Vec3, Error> {
         crate::motion::pushing_flow(self.scene.loop_context, self, f, p)
     }
+    fn flow_scale(&mut self, fluid: FluidKind) -> Result<f64, Error> {
+        Ok(match fluid {
+            FluidKind::Water | FluidKind::FlowingWater => 0.014,
+            FluidKind::Lava | FluidKind::FlowingLava => 0.0023333333333333335,
+            _ => 0.0,
+        })
+    }
 }
 impl EntityFluidTickWorld for Ticker<'_, '_, '_, '_> {
     /// `AbstractArrow.isPushedByFluid`: not when stuck.
     fn is_pushed_by_fluid(&mut self) -> Result<bool, Error> {
         Ok(!self.st.in_ground)
     }
-    fn reset_fall_distance(&mut self) -> Result<(), Error> {
-        self.st.fall_distance = 0.0;
-        Ok(())
-    }
-    fn was_touching_water(&self) -> bool {
-        self.st.was_touching_water
-    }
     fn first_tick(&self) -> bool {
         self.st.first_tick
     }
-    fn water_splash(&mut self) -> Result<(), Error> {
-        water_splash::water_splash(self, 1_000_000).map_err(|e| e.to_string())?;
+    fn water_splash(&mut self, fluid_pos: Option<BlockPos>) -> Result<(), Error> {
+        water_splash::water_splash(self, 1_000_000, fluid_pos).map_err(|e| e.to_string())?;
         Ok(())
-    }
-    fn set_was_touching_water(&mut self, value: bool) {
-        self.st.was_touching_water = value;
-    }
-    fn fast_lava(&mut self) -> Result<bool, Error> {
-        Ok(false)
     }
 }
 impl FluidHeightWorld for Ticker<'_, '_, '_, '_> {
@@ -1859,6 +1879,14 @@ impl WaterSplashWorld for Ticker<'_, '_, '_, '_> {
             self.st.events.push(ArrowEvent::SplashEvent);
         }
         Ok(())
+    }
+    /// `Entity.doWaterSplashEffect` (26.4): the fluid height at the water
+    /// tracker's position, or at the arrow's block position without one.
+    fn splash_y(&mut self, fluid_pos: Option<BlockPos>) -> Result<f32, Error> {
+        let pos = fluid_pos.unwrap_or_else(|| self.block_position());
+        let state = self.scene.fluids.fluid(self.scene.block(pos));
+        let height = state.height_at(self, [pos.x, pos.y, pos.z])?;
+        Ok(((pos.y as f32) as f64).floor() as i32 as f32 + height)
     }
 }
 

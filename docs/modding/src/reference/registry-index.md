@@ -6,6 +6,18 @@ Submit your project page and version file in a pull request on horizon-mods ([Pu
 Versions are pinned by SHA-256. The launcher and website read schema 1 of `index.json`.
 The format is defined by `horizon_mod_package::index` and `horizon_mod_package::modpack`.
 
+## Using 26.3 packages on 26.4
+
+Keep the original `game`, file and hash together. The 26.4 launcher can offer a 26.3 release under these rules.
+
+- Content and WebAssembly mods need API 0.2. The launcher checks the downloaded manifest for game internals before installation.
+- Native source needs a uses table for its pin and matching API fingerprints in the selected SDK. Mods that touch game code, including mixins, loops and internals, need a new pin. Native binaries still require the exact build and target.
+- Horizon shaders need a shader API line served by the installed game. Shaders-folder packs have no API line.
+- Resource and data packs display an older-version warning. The game checks the pack's declared format range when enabling it.
+- Modpacks keep their exact game requirement.
+
+The launcher still checks revocations, capabilities, hashes and signatures. This exception applies only from 26.3 to 26.4.
+
 ## Repository page fields
 
 Place `horizon-registry.toml` at your repository root in the newest release tag
@@ -26,7 +38,7 @@ entry leaves out.
     "categories": ["utility"], "tags": ["hud"], "screenshots": ["https://...png"],
     "versions": [{
       "version": "0.1.0", "published": "2026-10-24", "changelog": "",
-      "api": "0.2", "side": "client", "capabilities": ["registries"], "game": "26.3",
+      "api": "0.2", "side": "client", "capabilities": ["registries"], "game": "26.4",
       "file": { "name": "coords_hud-0.1.0.hmod", "url": "https://github.com/horizon-rust/horizon-mods/releases/download/...",
                 "size": 438, "sha256": "e113...", "signature": "untrusted comment: ...\n...\ntrusted comment: ...\n...\n" }
     }]
@@ -106,7 +118,7 @@ name = "Cozy"
 version = "1.0.0"
 description = "Coordinates and a calm render distance."
 authors = ["Horizon"]
-game = "26.3"
+game = "26.4"
 
 [[mods]]
 id = "coords_hud"

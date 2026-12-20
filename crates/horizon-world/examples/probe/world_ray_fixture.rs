@@ -3,7 +3,7 @@ use horizon_core::{
     geometry::{Aabb, ShapeOp, Vec3, VoxelShape},
     position::BlockPos,
 };
-use horizon_world::{entity_obstruction::EntityIdentity, world_ray::*};
+use horizon_world::world_ray::*;
 use serde_json::Value;
 use std::{
     fs,
@@ -39,9 +39,6 @@ struct World<'a> {
     shapes: Vec<[VoxelShape; 5]>,
 }
 impl World<'_> {
-    fn flag(&self, n: &str) -> bool {
-        self.f[n].as_bool().unwrap()
-    }
     fn query(&mut self, s: String) -> io::Result<()> {
         writeln!(self.out, "{s}")?;
         let call = self.calls;
@@ -60,31 +57,74 @@ impl World<'_> {
         Ok(self.f["states"][s][key].as_bool().unwrap())
     }
 }
-impl FallResetWorld for World<'_> {
+impl FallResetHackWorld for World<'_> {
     type Error = io::Error;
     type Block = usize;
+    type Fluid = usize;
+    fn block_state(&mut self, p: BlockPos) -> io::Result<usize> {
+        self.query(format!("block {}", pos(p)))?;
+        Ok(self.index(p))
+    }
+    fn is_end_portal(&mut self, s: usize) -> io::Result<bool> {
+        self.predicate("end", "end", s)
+    }
+    fn is_end_gateway(&mut self, s: usize) -> io::Result<bool> {
+        self.predicate("gateway", "gateway", s)
+    }
+    fn is_nether_portal(&mut self, s: usize) -> io::Result<bool> {
+        self.predicate("nether", "nether", s)
+    }
+    fn nether_portal_delay_is_zero(&mut self) -> io::Result<bool> {
+        self.query("rules".into())?;
+        self.query("portal-delay".into())?;
+        Ok(self.f["delay"].as_i64().unwrap() == 0)
+    }
     fn fall_reset_tag(&mut self, s: usize) -> io::Result<bool> {
         self.predicate("reset-tag", "reset", s)
     }
-    fn entity_is_player(&mut self, _: EntityIdentity) -> io::Result<bool> {
-        self.query("player".into())?;
-        Ok(self.flag("player"))
+    fn entity_inside_shape(
+        &mut self,
+        s: usize,
+        p: BlockPos,
+    ) -> io::Result<horizon_core::geometry::VoxelShape> {
+        self.query(format!("entity-inside {s} {}", pos(p)))?;
+        Ok(self.shapes[s][0].clone())
     }
-    fn is_portal(&mut self, s: usize, p: ResetPortal) -> io::Result<bool> {
-        let n = match p {
-            ResetPortal::EndGateway => "gateway",
-            ResetPortal::EndPortal => "end",
-            ResetPortal::NetherPortal => "nether",
-        };
-        self.predicate(n, n, s)
+    fn fluid_of(&mut self, s: usize) -> io::Result<usize> {
+        Ok(s)
     }
-    fn is_server_level(&self) -> bool {
-        self.flag("server")
+    fn fluid_bounding_box(
+        &mut self,
+        s: usize,
+        p: BlockPos,
+    ) -> io::Result<Option<horizon_core::geometry::Aabb>> {
+        // 26.4 `Fluid.getAABB`: empty fluids have no box; otherwise the box is
+        // the cell column up to the fluid height. `hasSameAbove` reads the
+        // fluid above, then resolves this fluid's holder (`water` query); for
+        // the oracle's fake fluids the holder's value is never the fake fluid
+        // instance above, so the height is always `amount / 9` (float math).
+        if self.predicate("empty", "empty", s)? {
+            return Ok(None);
+        }
+        let above = BlockPos::new(p.x, p.y + 1, p.z);
+        <Self as RayWorld>::fluid_state(self, above)?;
+        self.predicate("water", "water", s)?;
+        let height: f32 = self.f["states"][s]["amount"].as_i64().unwrap() as f32 / 9.0;
+        Ok(Some(Aabb::new(
+            Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z)),
+            Vec3::new(
+                f64::from(p.x) + 1.0,
+                f64::from(p.y as f32 + height),
+                f64::from(p.z) + 1.0,
+            ),
+        )))
     }
-    fn players_nether_portal_delay(&mut self) -> io::Result<i32> {
-        self.query("rules".into())?;
-        self.query("portal-delay".into())?;
-        Ok(self.f["delay"].as_i64().unwrap() as i32)
+    fn visited_fluid_during_movement(&mut self, s: usize) -> io::Result<()> {
+        self.predicate("water", "water", s)?;
+        Ok(())
+    }
+    fn reset_fall_distance(&mut self) -> io::Result<()> {
+        self.query("reset".into())
     }
 }
 impl RayWorld for World<'_> {
@@ -100,15 +140,10 @@ impl RayWorld for World<'_> {
         Ok(self.index(p))
     }
     fn block_shape(&mut self, s: usize, p: BlockPos, m: RayBlockMode) -> io::Result<VoxelShape> {
-        if m == RayBlockMode::FallDamageResetting {
-            let entity = self.flag("entity").then_some(EntityIdentity(0));
-            return fall_reset_shape(self, s, entity);
-        }
         let (n, i) = match m {
             RayBlockMode::Collider => ("collider", 0),
             RayBlockMode::Outline => ("outline", 1),
             RayBlockMode::Visual => ("visual", 2),
-            RayBlockMode::FallDamageResetting => unreachable!(),
         };
         self.query(format!("{n} {s} {}", pos(p)))?;
         Ok(self.shapes[s][i].clone())
@@ -153,11 +188,18 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             calls: 0,
             shapes,
         };
+        if f["block_mode"].as_u64().unwrap() == 3 {
+            match fall_reset_hack(&mut w, vector(&f["from"]), vector(&f["to"]), 10000) {
+                Ok(resets) => writeln!(w.out, "fall {resets}")?,
+                Err(_) => writeln!(w.out, "error")?,
+            }
+            writeln!(w.out, "queries {}", w.calls)?;
+            continue;
+        }
         let block_mode = [
             RayBlockMode::Collider,
             RayBlockMode::Outline,
             RayBlockMode::Visual,
-            RayBlockMode::FallDamageResetting,
         ][f["block_mode"].as_u64().unwrap() as usize];
         let fluid_mode = [
             RayFluidMode::None,

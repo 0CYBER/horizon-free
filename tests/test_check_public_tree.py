@@ -1,7 +1,9 @@
 """The public-tree check scans HEAD's history, not every branch's."""
 import importlib.util
 import io
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -188,6 +190,79 @@ class MergeScopeTests(unittest.TestCase):
             result = check(directory, "--range", "main..feature")
             self.assertEqual(result.returncode, 1)
             self.assertIn("side.json", result.stderr)
+
+
+class BlobLessCloneTests(unittest.TestCase):
+    """CI's pull request clone has no blobs: the check fetches the ones it reads in batches, and never skips one."""
+
+    def clones(self, directory):
+        source, clone = Path(directory) / "source", Path(directory) / "clone"
+        source.mkdir()
+        git(source, "init", "-q", "-b", "main")
+        git(source, "config", "uploadpack.allowFilter", "true")
+        git(source, "config", "uploadpack.allowAnySHA1InWant", "true")
+        (source / "readme.md").write_text("public\n")
+        git(source, "add", "-A")
+        git(source, "commit", "-qm", "main")
+        git(source, "checkout", "-qb", "feature")
+        (source / "hidden.json").write_text(TABLE)
+        (source / "other.md").write_text("other\n")
+        git(source, "add", "-A")
+        git(source, "commit", "-qm", "feature")
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", source.as_uri(), str(clone)],
+                       check=True, capture_output=True)
+        return clone
+
+    def test_a_table_in_a_blob_less_clone_fails_the_range(self):
+        with TemporaryDirectory() as directory:
+            clone = self.clones(directory)
+            result = check(clone, "--range", "origin/main..origin/feature")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("hidden.json", result.stderr)
+
+    def test_prefetch_brings_every_candidate_blob_in(self):
+        module = load_check_public_tree()
+        with TemporaryDirectory() as directory:
+            clone = self.clones(directory)
+            blobs = subprocess.run(["git", "-C", str(clone), "rev-parse", "origin/feature:hidden.json",
+                                    "origin/feature:other.md"], check=True, capture_output=True, text=True).stdout.split()
+            cwd = os.getcwd()
+            os.chdir(clone)
+            try:
+                self.assertEqual(sorted(module.missing_objects(blobs)), sorted(blobs))
+                module.prefetch_blobs(blobs)
+                self.assertEqual(module.missing_objects(blobs), [])
+            finally:
+                os.chdir(cwd)
+
+    def test_nothing_to_read_is_not_an_error(self):
+        module = load_check_public_tree()
+        with TemporaryDirectory() as directory:
+            clone = self.clones(directory)
+            cwd = os.getcwd()
+            os.chdir(clone)
+            try:
+                with mock.patch.object(module.time, "sleep"):
+                    module.prefetch_blobs([])  # An empty list once read as one blank object, and fetched a ref "missing".
+            finally:
+                os.chdir(cwd)
+
+    def test_blobs_that_cannot_be_fetched_are_an_error_not_a_pass(self):
+        module = load_check_public_tree()
+        with TemporaryDirectory() as directory:
+            clone = self.clones(directory)
+            blob = subprocess.run(["git", "-C", str(clone), "rev-parse", "origin/feature:hidden.json"],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+            shutil.rmtree(Path(directory) / "source")
+            cwd = os.getcwd()
+            os.chdir(clone)
+            try:
+                with mock.patch.object(module.time, "sleep") as sleep:
+                    with self.assertRaisesRegex(RuntimeError, "git fetch of 1 blobs failed"):
+                        module.prefetch_blobs([blob])
+                self.assertEqual(sleep.call_count, module.PREFETCH_ATTEMPTS - 1)
+            finally:
+                os.chdir(cwd)
 
 
 class CleanBlobRecordTests(unittest.TestCase):

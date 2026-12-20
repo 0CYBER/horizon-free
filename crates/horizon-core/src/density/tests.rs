@@ -2,6 +2,28 @@ use super::*;
 use crate::{noise::PerlinNoise, random::LegacyRandom};
 
 #[test]
+fn clamp_rejects_invalid_bounds_after_sampling_its_input() {
+    let mut context = SamplerContext::default();
+    let volume = DensityVolume::new([1; 3], [0; 3], [1; 3]).unwrap();
+    for (min, max) in [(0.0, -0.0), (-1.0, f32::NEG_INFINITY), (f32::NAN, 1.0)] {
+        let sampler = UnarySampler {
+            input: Arc::new(ConstantSampler(2.0)),
+            operation: UnaryOp::Clamp { min, max },
+        };
+        assert_eq!(
+            sampler.sample_value(&mut context, [0; 3]),
+            Err(SampleError::InvalidClampBounds)
+        );
+        let mut buffer = [0.0; 2];
+        assert_eq!(
+            sampler.sample_volume(&mut context, &mut buffer, volume),
+            Err(SampleError::InvalidClampBounds)
+        );
+        assert_eq!(buffer, [2.0; 2]);
+    }
+}
+
+#[test]
 fn tail_writes_follow_the_selected_bulk_sampler() {
     let mut context = SamplerContext::default();
     let volume = DensityVolume::new([2, 3, 2], [-3, -4, -5], [1, 2, 1]).unwrap();
@@ -24,6 +46,71 @@ fn tail_writes_follow_the_selected_bulk_sampler() {
         .sample_volume(&mut context, &mut buffer, volume)
         .unwrap();
     assert!(buffer[volume.size()..].iter().all(|v| v.to_bits() == 0));
+}
+
+#[test]
+fn shifted_noise_bulk_keeps_x_major_coordinates_across_batches() {
+    let volume = DensityVolume::new([4, 7, 3], [-17, -64, 32], [4, 1, 2]).unwrap();
+    let mut context = SamplerContext::default();
+    for shift_y in [
+        None,
+        Some(Arc::new(GradientSampler::new(
+            Axis::Z,
+            TilingMode::ClampToEdge,
+            32,
+            36,
+            -0.25,
+            0.25,
+        )) as Arc<dyn DensitySampler>),
+    ] {
+        let sampler = ShiftedNoiseSampler {
+            source: NoiseSampler {
+                noise: Arc::new(PerlinNoise::new(&mut LegacyRandom::new(123))),
+                xz_scale: 0.125,
+                y_scale: 0.25,
+            },
+            shift_x: Arc::new(GradientSampler::new(
+                Axis::Z,
+                TilingMode::ClampToEdge,
+                32,
+                36,
+                -0.5,
+                0.5,
+            )),
+            shift_y,
+            shift_z: Arc::new(GradientSampler::new(
+                Axis::X,
+                TilingMode::ClampToEdge,
+                -17,
+                -5,
+                -0.75,
+                0.75,
+            )),
+        };
+        let mut bulk = vec![17.0; volume.size() + 1];
+        sampler
+            .sample_volume(&mut context, &mut bulk, volume)
+            .unwrap();
+        for x in 0..4 {
+            for z in 0..3 {
+                for y in 0..7 {
+                    let index = volume.index([x, y, z]).unwrap();
+                    let position = [
+                        volume.coordinate(0, x),
+                        volume.coordinate(1, y),
+                        volume.coordinate(2, z),
+                    ];
+                    let expected = sampler.sample_value(&mut context, position).unwrap();
+                    assert_eq!(
+                        bulk[index].to_bits(),
+                        expected.to_bits(),
+                        "cell {position:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(bulk[volume.size()], 17.0);
+    }
 }
 
 #[test]
@@ -105,7 +192,7 @@ fn scalar_shortcuts_and_bulk_arithmetic_keep_distinct_results() {
 }
 
 #[test]
-fn bulk_choice_evaluates_in_range_before_a_failing_selector() {
+fn bulk_choice_leaves_the_output_untouched_when_the_selector_fails() {
     let mut context = SamplerContext::default();
     let volume = DensityVolume::new([1; 3], [0; 3], [1; 3]).unwrap();
     let choice = RangeChoiceSampler {
@@ -127,7 +214,7 @@ fn bulk_choice_evaluates_in_range_before_a_failing_selector() {
         choice.sample_volume(&mut context, &mut buffer, volume),
         Err(SampleError::ZeroGradientPeriod)
     );
-    assert_eq!(buffer, [3.0]);
+    assert_eq!(buffer, [19.0]);
     assert_eq!(context.scratch.len(), 1);
     let mut too_long = [19.0; 2];
     assert_eq!(
@@ -205,9 +292,12 @@ fn bulk_choice_takes_each_value_from_its_branch_bit_for_bit() {
 }
 
 #[test]
-fn interval_branch_errors_keep_selector_output_and_return_scratch() {
+fn interval_unselected_branch_is_never_sampled_in_bulk() {
+    // Vanilla writes the first cell's branch straight into the output and
+    // samples another branch only at a cell that selects it, so a failing
+    // unselected branch cannot fail the volume.
     let mut context = SamplerContext::default();
-    let volume = DensityVolume::new([1; 3], [0; 3], [1; 3]).unwrap();
+    let volume = DensityVolume::new([2, 1, 1], [0; 3], [1; 3]).unwrap();
     let selector = IntervalSelectSampler::new(
         Arc::new(ConstantSampler(-3.0)),
         vec![0.0],
@@ -225,14 +315,12 @@ fn interval_branch_errors_keep_selector_output_and_return_scratch() {
     )
     .unwrap();
     assert_eq!(selector.sample_value(&mut context, [0; 3]), Ok(7.0));
-    let mut buffer = [19.0];
+    let mut buffer = [19.0, 19.0];
     assert_eq!(
         selector.sample_volume(&mut context, &mut buffer, volume),
-        Err(SampleError::ZeroGradientPeriod)
+        Ok(())
     );
-    assert_eq!(buffer, [-3.0]);
-    assert_eq!(context.scratch.len(), 1);
-    assert_eq!(context.scratch[0].len(), 2);
+    assert_eq!(buffer, [7.0, 7.0]);
     assert!(IntervalSelectSampler::new(Arc::new(ConstantSampler(0.0)), vec![], vec![]).is_err());
 }
 
@@ -340,8 +428,9 @@ fn volume_lookup_requires_exact_lattice_and_preserves_java_overflow() {
 fn cache_returns_filled_failure_buffer_on_the_next_volume_request() {
     let mut context = SamplerContext::cached();
     let volume = DensityVolume::new([1; 3], [0; 3], [1; 3]).unwrap();
-    let input = RangeChoiceSampler {
-        input: Arc::new(GradientSampler::new(
+    let input = BinarySampler {
+        left: Arc::new(ConstantSampler(7.0)),
+        right: Arc::new(GradientSampler::new(
             Axis::X,
             TilingMode::Repeat,
             0,
@@ -349,10 +438,7 @@ fn cache_returns_filled_failure_buffer_on_the_next_volume_request() {
             0.0,
             1.0,
         )),
-        min_inclusive: 0.0,
-        max_exclusive: 1.0,
-        when_in_range: Arc::new(ConstantSampler(7.0)),
-        when_out_of_range: Arc::new(ConstantSampler(9.0)),
+        operation: BinaryOp::Add,
     };
     let cached = CachingDensitySampler::new(0, Arc::new(input)).unwrap();
     let mut buffer = [19.0];
@@ -409,8 +495,9 @@ fn slices_delegate_matching_volumes_and_isolate_reduced_child_failures() {
     }
     let failing = SliceSampler {
         axes: SliceAxes::Y(3),
-        input: Arc::new(RangeChoiceSampler {
-            input: Arc::new(GradientSampler::new(
+        input: Arc::new(BinarySampler {
+            left: Arc::new(ConstantSampler(7.0)),
+            right: Arc::new(GradientSampler::new(
                 Axis::X,
                 TilingMode::Repeat,
                 0,
@@ -418,10 +505,7 @@ fn slices_delegate_matching_volumes_and_isolate_reduced_child_failures() {
                 0.0,
                 1.0,
             )),
-            min_inclusive: 0.0,
-            max_exclusive: 1.0,
-            when_in_range: Arc::new(ConstantSampler(7.0)),
-            when_out_of_range: Arc::new(ConstantSampler(9.0)),
+            operation: BinaryOp::Add,
         }),
     };
     for (y, expected) in [(2, 19.0), (3, 7.0)] {
@@ -461,7 +545,7 @@ fn slices_preserve_reduced_volume_steps_in_cached_children() {
     for z in 0..2 {
         for x in 0..3 {
             assert_eq!(
-                &output[(x + z * 3) * 2..(x + z * 3) * 2 + 2],
+                &output[(z + x * 2) * 2..(z + x * 2) * 2 + 2],
                 &[103.0 + z as f32 * 16.0, 95.0 + z as f32 * 16.0]
             );
         }
@@ -483,7 +567,7 @@ fn slices_preserve_reduced_volume_steps_in_cached_children() {
 }
 
 #[test]
-fn grid_interpolation_keeps_incremental_bulk_rounding() {
+fn grid_interpolation_keeps_per_y_bulk_rounding() {
     let input = Arc::new(GradientSampler::new(
         Axis::Y,
         TilingMode::ClampToEdge,
@@ -499,7 +583,7 @@ fn grid_interpolation_keeps_incremental_bulk_rounding() {
     sampler
         .sample_volume(&mut context, &mut output, volume)
         .unwrap();
-    assert_eq!(output[7].to_bits(), 0x3f333334);
+    assert_eq!(output[7].to_bits(), 0x3f333333);
     assert_eq!(
         sampler
             .sample_value(&mut context, [0, 7, 0])
@@ -707,7 +791,7 @@ fn surface_bulk_preserves_upper_bound_writes_and_sliced_error_isolation() {
 }
 
 #[test]
-fn spline_coordinate_cache_retries_nan_scalars_but_reuses_nan_volumes() {
+fn spline_nan_coordinates_short_circuit_scalar_and_volume() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[derive(Debug)]
     struct Counted {
@@ -756,7 +840,7 @@ fn spline_coordinate_cache_retries_nan_scalars_but_reuses_nan_volumes() {
         ],
     )
     .unwrap();
-    for (value, scalar_calls) in [(0.0, 1), (f32::NAN, 2)] {
+    for value in [0.0_f32, f32::NAN] {
         let input = Arc::new(Counted {
             value,
             scalar: AtomicUsize::new(0),
@@ -766,16 +850,25 @@ fn spline_coordinate_cache_retries_nan_scalars_but_reuses_nan_volumes() {
             SplineSampler::new(&root, &[Arc::new(ConstantSampler(99.0)), input.clone()]).unwrap();
         assert_eq!(sampler.coordinate_count(), 1);
         let mut context = SamplerContext::default();
-        assert_eq!(sampler.sample_value(&mut context, [0; 3]), Ok(7.0));
-        assert_eq!(input.scalar.load(Ordering::Relaxed), scalar_calls);
+        let sample = sampler.sample_value(&mut context, [0; 3]).unwrap();
+        assert!(if value.is_nan() {
+            sample.is_nan()
+        } else {
+            sample == 7.0
+        });
+        assert_eq!(input.scalar.load(Ordering::Relaxed), 1);
         let volume = DensityVolume::new([2, 3, 2], [0; 3], [1; 3]).unwrap();
         let mut output = [19.0; 12];
         sampler
             .sample_volume(&mut context, &mut output, volume)
             .unwrap();
-        assert_eq!(output, [7.0; 12]);
+        assert!(if value.is_nan() {
+            output.iter().all(|v| v.is_nan())
+        } else {
+            output == [7.0; 12]
+        });
         assert_eq!(input.bulk.load(Ordering::Relaxed), 1);
-        assert_eq!(input.scalar.load(Ordering::Relaxed), scalar_calls);
+        assert_eq!(input.scalar.load(Ordering::Relaxed), 1);
     }
     assert!(matches!(
         SplineSampler::new(&root, &[]),
@@ -840,8 +933,11 @@ fn spline_lazy_branch_failure_preserves_completed_output_and_returns_scratch() {
         sampler.sample_volume(&mut context, &mut output, volume),
         Err(SampleError::ZeroGradientPeriod)
     );
-    assert_eq!(output, [7.0, 19.0]);
-    assert_eq!(context.scratch.len(), 2);
+    // Vanilla samples the first coordinate into the output buffer, so the
+    // unwritten cell retains that coordinate's value (0.0 at x=1), and only
+    // the failed coordinate's buffer returns to scratch.
+    assert_eq!(output, [7.0, 0.0]);
+    assert_eq!(context.scratch.len(), 1);
     assert_eq!(sampler.sample_value(&mut context, [0; 3]), Ok(7.0));
 }
 
@@ -1273,12 +1369,24 @@ fn choices_read_their_branches_only_where_they_ask_for_them() {
             expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
             "{sizes:?} {minimum:?}"
         );
-        // The selector and the in-range branch are read everywhere; every other noise was
-        // spared part of the volume, without changing a value above.
+        // The first cell's branch is sampled first. Only the other branch can
+        // skip the cells selected by the first one.
         let spoiled = leaves.each_ref().map(|leaf| leaf.1.load(Ordering::Relaxed));
-        assert_eq!(spoiled[..2], [0, 0], "{sizes:?}");
-        for (leaf, &count) in spoiled.iter().enumerate().skip(2) {
-            assert_eq!(count > 0, masks, "noise {leaf} of {sizes:?}: {count}");
+        let inside = all[0][0] >= range[0] && all[0][0] < range[1];
+        assert_eq!(spoiled[0], 0);
+        assert_eq!(spoiled[1] > 0, masks && !inside);
+        assert_eq!(spoiled[2] > 0, masks && inside);
+        // Vanilla's interval bulk samples its first branch full-volume (no
+        // needed mask, so no spoiling); only as the choice's other branch
+        // does it receive the mask and spoil cells outside each branch.
+        // Leaves 7 and 8 sit under the lerp, whose own endpoint masks spoil
+        // independently of the path taken here.
+        for (leaf, &count) in spoiled.iter().enumerate().skip(3).take(4) {
+            assert_eq!(
+                count > 0,
+                masks && inside,
+                "noise {leaf} of {sizes:?}: {count}"
+            );
         }
     }
 }
@@ -1395,6 +1503,35 @@ fn reset_recycles_cache_and_plane_buffers_until_clear_scratch() {
     assert!(context.cache_buffers.is_empty());
 }
 
+/// `UpscaleFunction.Axis.planUpsample` keeps the last cell of a nearest-neighbour axis whose
+/// volume ends on a cell vertex: every block takes the input at its cell's corner.
+#[test]
+fn nearest_neighbour_upscale_keeps_the_last_cell_of_an_aligned_volume() {
+    let input = Arc::new(GradientSampler::new(
+        Axis::X,
+        TilingMode::ClampToEdge,
+        0,
+        16,
+        0.0,
+        16.0,
+    ));
+    let nearest = graph::UpscaleAxis {
+        mode: graph::UpscaleMode::NearestNeighbor,
+        cell_size: 4,
+    };
+    let sampler = UpscaleSampler::new(input.clone(), [nearest; 3]).unwrap();
+    let mut context = SamplerContext::default();
+    let volume = DensityVolume::new([9, 1, 1], [0; 3], [1; 3]).unwrap();
+    let mut output = [f32::NAN; 9];
+    sampler
+        .sample_volume(&mut context, &mut output, volume)
+        .unwrap();
+    for (x, value) in output.iter().enumerate() {
+        let corner = x as i32 / 4 * 4;
+        let expected = input.sample_value(&mut context, [corner, 0, 0]).unwrap();
+        assert_eq!(value.to_bits(), expected.to_bits(), "block {x}");
+    }
+}
 #[test]
 fn terrain_signs_keep_pressure_samples_and_ambiguous_cells_exact() {
     // Two air runs separated by solid and mixed cells. The first air run

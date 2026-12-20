@@ -21,10 +21,10 @@ pub trait Noise: Any + std::fmt::Debug + Send + Sync {
         }
         let [sx, sy, sz] = volume.sizes();
         let mut index = 0;
-        for z in 0..sz {
-            let z = f64::from(volume.coordinate(2, z)) * xz_scale;
-            for x in 0..sx {
-                let x = f64::from(volume.coordinate(0, x)) * xz_scale;
+        for x in 0..sx {
+            let x = f64::from(volume.coordinate(0, x)) * xz_scale;
+            for z in 0..sz {
+                let z = f64::from(volume.coordinate(2, z)) * xz_scale;
                 for y in 0..sy {
                     let y = f64::from(volume.coordinate(1, y)) * y_scale;
                     buffer[index] += amplitude * self.get3(x, y, z);

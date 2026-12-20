@@ -244,7 +244,31 @@ pub struct NativeBinary {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeBinaryAbsent;
 
+/// One migration only. Never infer compatibility from numeric ordering.
+pub const PREVIOUS_GAME: &str = "26.3";
+
+pub fn previous_game(source: &str, target: &str) -> bool {
+    source == PREVIOUS_GAME && target == "26.4"
+}
+
 impl Version {
+    /// Candidate before revocation, capability and shader-line checks. Native source
+    /// still needs the target SDK's fit verdict. The index lacks wasm internals,
+    /// so the installer checks those in the verified manifest.
+    pub fn targets(&self, kind: &Kind, game: &str) -> bool {
+        self.game == game
+            || previous_game(&self.game, game)
+                && match kind {
+                    Kind::Mod => self.api == crate::manifest::API,
+                    Kind::NativeMod
+                    | Kind::Shader
+                    | Kind::ShaderPack
+                    | Kind::ResourcePack
+                    | Kind::DataPack => true,
+                    Kind::Modpack | Kind::Other(_) => false,
+                }
+    }
+
     /// Exact lookup only. Absence lets the caller prepare from source.
     pub fn native_binary(
         &self,
@@ -599,7 +623,7 @@ impl Index {
         served: &[impl AsRef<str>],
     ) -> Option<&'a Version> {
         project.versions.iter().find(|v| {
-            v.game == game
+            v.targets(&project.kind, game)
                 && v.capabilities.unknown().is_empty()
                 && !needs_other_shader_api(project, v, served)
                 && self.revoked(&project.id, &v.file.sha256).is_none()

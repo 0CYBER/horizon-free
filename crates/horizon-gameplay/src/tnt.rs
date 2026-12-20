@@ -125,13 +125,17 @@ impl PrimedTnt {
             false,
         )
     }
-    /// Entity.checkFallDamage after a move that stepped `moved_y`: out of
-    /// water, each step down is narrowed to a float before it adds to the
-    /// fall; landing forgets it. Returns the fall it landed with, when the
-    /// caller runs the block's fallOn and posts HIT_GROUND.
+    /// `Entity.updateFallDistanceAndCheckFallDamage` after a move that
+    /// stepped `moved_y`: a step down adds to the fall in double, the whole
+    /// fall then scales by the fluids multiplier (water zeroes it); landing
+    /// forgets it. Returns the fall it landed with, when the caller runs the
+    /// block's fallOn and posts HIT_GROUND.
     pub fn check_fall_damage(&mut self, moved_y: f64) -> Option<f64> {
-        if !self.in_water && moved_y < 0.0 {
-            self.fall_distance -= f64::from(moved_y as f32);
+        if moved_y < 0.0 {
+            self.fall_distance -= moved_y;
+        }
+        if self.in_water {
+            self.fall_distance *= 0.0;
         }
         let landed = (self.on_ground && self.fall_distance > 0.0).then_some(self.fall_distance);
         if self.on_ground {

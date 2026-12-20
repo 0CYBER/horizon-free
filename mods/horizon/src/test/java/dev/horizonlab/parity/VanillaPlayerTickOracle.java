@@ -73,7 +73,7 @@ public final class VanillaPlayerTickOracle {
 
         /** The fixture allocates past this, since the level's own set-up would start a server. */
         Scene() {
-            super(null, null, null, null, null, null, false, 0L, List.of(), false);
+            super(null, null, null, null, null, null, List.of(), false);
         }
 
         @Override
@@ -314,7 +314,9 @@ public final class VanillaPlayerTickOracle {
         var factory = new net.minecraft.world.level.chunk.PalettedContainerFactory(
             net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY),
             Blocks.AIR.defaultBlockState(), null,
-            net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), biome, null);
+            biome,
+            net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), null,
+            net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), null);
         scene.chunk = new net.minecraft.world.level.chunk.ProtoChunk(
             new net.minecraft.world.level.ChunkPos(0, 0),
             net.minecraft.world.level.chunk.UpgradeData.EMPTY,

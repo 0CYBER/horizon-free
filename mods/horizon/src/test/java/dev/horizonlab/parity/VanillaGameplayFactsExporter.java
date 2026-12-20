@@ -1,11 +1,15 @@
 package dev.horizonlab.parity;
 
 import com.google.gson.*;
-import com.mojang.serialization.JsonOps;
+import java.util.Optional;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.level.block.sounds.BlockSoundSet;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.sounds.SoundEvent;
@@ -20,15 +24,16 @@ import net.minecraft.world.phys.shapes.Shapes;
  * vanilla data generator's component reports.
  */
 public final class VanillaGameplayFactsExporter {
-    private static JsonObject sound(SoundEvent event) {
+    private static JsonObject sound(Optional<Holder<SoundEvent>> event) {
         var result = new JsonObject();
-        result.addProperty("id", event.location().toString());
+        event.ifPresent(holder -> result.addProperty("id", holder.value().location().toString()));
         return result;
     }
 
     /** Writes each state as it is read: the whole file (56 MB) never sits in memory. */
     private static void states(Gson gson, com.google.gson.stream.JsonWriter out) throws java.io.IOException {
         var level = EmptyBlockGetter.INSTANCE;
+        var soundSets = VanillaRegistries.createWorldLookup().lookupOrThrow(Registries.BLOCK_SOUND_SET);
         for (var state : Block.BLOCK_STATE_REGISTRY) {
             var o = new JsonObject();
             var block = state.getBlock();
@@ -79,15 +84,15 @@ public final class VanillaGameplayFactsExporter {
             o.addProperty("jump_factor", block.getJumpFactor());
             o.addProperty("explosion_resistance", block.getExplosionResistance());
             o.addProperty("item", BuiltInRegistries.ITEM.getKey(block.asItem()).toString());
-            var sound = state.getSoundType();
+            var set = state.getSounds().map(key -> soundSets.getOrThrow(key).value()).orElse(BlockSoundSet.EMPTY);
             var sounds = new JsonObject();
-            sounds.addProperty("volume", sound.getVolume());
-            sounds.addProperty("pitch", sound.getPitch());
-            sounds.add("break", sound(sound.getBreakSound()));
-            sounds.add("step", sound(sound.getStepSound()));
-            sounds.add("place", sound(sound.getPlaceSound()));
-            sounds.add("hit", sound(sound.getHitSound()));
-            sounds.add("fall", sound(sound.getFallSound()));
+            sounds.addProperty("volume", set.volume());
+            sounds.addProperty("pitch", set.pitch());
+            sounds.add("break", sound(set.breakSound()));
+            sounds.add("step", sound(set.stepSound()));
+            sounds.add("place", sound(set.placeSound()));
+            sounds.add("hit", sound(set.hitSound()));
+            sounds.add("fall", sound(set.fallSound()));
             o.add("sound", sounds);
             gson.toJson(o, out);
         }

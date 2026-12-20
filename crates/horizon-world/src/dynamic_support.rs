@@ -40,7 +40,10 @@ pub struct DynamicSupport {
 #[derive(Clone, Debug)]
 enum Kind {
     Bamboo,
-    Speleothem(usize),
+    /// Shape index, plus whether the block registers an offset function.
+    /// Icicle (new in 26.4) does not, so its `BlockState.getOffset` is zero
+    /// and its shape is unmoved; pointed dripstone and sulfur spike do.
+    Speleothem(usize, bool),
     Scaffolding,
     PowderSnow,
     Shulker(Direction),
@@ -59,7 +62,7 @@ impl DynamicSupport {
         };
         let kind = match state.name.as_str() {
             "minecraft:bamboo" => Kind::Bamboo,
-            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" => {
+            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" | "minecraft:icicle" => {
                 let down = match property("vertical_direction")? {
                     "down" => true,
                     "up" => false,
@@ -79,7 +82,7 @@ impl DynamicSupport {
                     "base" => 5,
                     _ => return Err(invalid("invalid speleothem thickness")),
                 };
-                Kind::Speleothem(shape)
+                Kind::Speleothem(shape, state.name != "minecraft:icicle")
             }
             "minecraft:scaffolding" => Kind::Scaffolding,
             "minecraft:powder_snow" => Kind::PowderSnow,
@@ -100,7 +103,7 @@ impl DynamicSupport {
     pub fn offset(&self, position: [i32; 3]) -> Vec3 {
         let maximum = match self.kind {
             Kind::Bamboo => 0.25f32,
-            Kind::Speleothem(_) => 0.125f32,
+            Kind::Speleothem(_, true) => 0.125f32,
             _ => return Vec3::ZERO,
         };
         let seed = position_seed(BlockPos::new(position[0], 0, position[2]));
@@ -122,7 +125,7 @@ impl DynamicSupport {
                     .get_or_init(|| column(3.0, 0.0, 16.0))
                     .moved(self.offset(position))
             }
-            Kind::Speleothem(index) => {
+            Kind::Speleothem(index, _) => {
                 static SHAPES: OnceLock<[VoxelShape; 6]> = OnceLock::new();
                 SHAPES.get_or_init(|| {
                     [

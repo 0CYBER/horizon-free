@@ -322,6 +322,7 @@ pub(super) fn code(kind: i32, bytes: &[u8], names: &dyn Names) -> Option<HashCod
         // intangible_projectile, map_decorations, debug_stick_state, recipes,
         // lock (an `ItemPredicate`) and container_loot.
         component::INTANGIBLE_PROJECTILE
+        | component::DISPENSE_BEHAVIOR
         | component::MAP_DECORATIONS
         | component::DEBUG_STICK_STATE
         | component::RECIPES

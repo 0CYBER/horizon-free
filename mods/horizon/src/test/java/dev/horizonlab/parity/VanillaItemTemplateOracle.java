@@ -7,13 +7,14 @@ public final class VanillaItemTemplateOracle {
  static Item[] items;static Field components,count,patchMap;static Object removed;
  static Field field(Class<?> c,String n)throws Exception{var f=c.getDeclaredField(n);f.setAccessible(true);return f;}
  static String opt(Object o){return o==null||o==removed?"none":o.toString();}
+ static String validated(ItemStack s){try{return ""+ItemStack.validateStrict(s).isSuccess();}catch(IllegalArgumentException e){return "throw";}}
  static int kind(Item i){for(int k=0;k<items.length;k++)if(items[k]==i)return k;throw new AssertionError();}
  static int key(Object k){for(int i=0;i<keys.length;i++)if(keys[i]==k)return i;throw new AssertionError();}
  static DataComponentMap prototype(JsonArray a){var b=DataComponentMap.builder();for(var e:a){var p=e.getAsJsonArray();b.set(keys[p.get(0).getAsInt()],p.get(1).getAsInt());}return b.build();}
  static DataComponentPatch patch(JsonArray a){var b=DataComponentPatch.builder();for(var e:a){var p=e.getAsJsonArray();if(p.get(1).isJsonNull())b.remove(keys[p.get(0).getAsInt()]);else b.set(keys[p.get(0).getAsInt()],p.get(1).getAsInt());}return b.build();}
  static String patchText(DataComponentPatch p)throws Exception{var j=new StringJoiner(",");for(var e:((Map<?,?>)patchMap.get(p)).entrySet())j.add(key(e.getKey())+"="+opt(e.getValue()));return j.toString();}
  static void all(PrintWriter out,ItemStack[] stacks,ItemStackTemplate[] templates)throws Exception{
-  for(int i=0;i<3;i++){var s=stacks[i];var v=new StringJoiner(",");for(var k:keys)v.add(opt(s.get(k)));out.println("stack "+i+" "+(s==ItemStack.EMPTY)+" "+kind(s.getItem())+" "+count.getInt(s)+" "+s.getCount()+" "+s.getPopTime()+" "+s.isEmpty()+" "+ItemStack.validateStrict(s).isSuccess()+" | "+v+" | "+patchText(((PatchedDataComponentMap)components.get(s)).asPatch()));}
+  for(int i=0;i<3;i++){var s=stacks[i];var v=new StringJoiner(",");for(var k:keys)v.add(opt(s.get(k)));out.println("stack "+i+" "+(s==ItemStack.EMPTY)+" "+kind(s.getItem())+" "+count.getInt(s)+" "+s.getCount()+" "+s.getPopTime()+" "+s.isEmpty()+" "+validated(s)+" | "+v+" | "+patchText(((PatchedDataComponentMap)components.get(s)).asPatch()));}
   for(int i=0;i<3;i++){var t=templates[i];if(t==null){out.println("template "+i+" none");continue;}var v=new StringJoiner(",");for(var k:keys)v.add(opt(t.get(k)));out.println("template "+i+" "+kind(t.item().value())+" "+t.count()+" | "+v+" | "+patchText(t.components()));}
   for(int a=0;a<3;a++)for(int b=a+1;b<3;b++)out.println("same "+a+" "+b+" "+(stacks[a]==stacks[b])+" "+(templates[a]==templates[b]));
  }
@@ -32,7 +33,7 @@ public final class VanillaItemTemplateOracle {
     case "validate-patch":stacks[a].applyComponentsAndValidate(patch(op.getAsJsonArray("patch")));break;
     case "count":stacks[a].setCount(n);break;
     case "prototype":items[op.get("item").getAsInt()].builtInRegistryHolder().bindComponents(prototype(op.getAsJsonArray("prototype")));break;
-    default:throw new AssertionError();}out.println("result ok");}catch(IllegalStateException|NullPointerException e){out.println("result error");}all(out,stacks,templates);
+    default:throw new AssertionError();}out.println("result ok");}catch(IllegalStateException|NullPointerException|IllegalArgumentException e){out.println("result error");}all(out,stacks,templates);
    }
   }}
  }

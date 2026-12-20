@@ -151,11 +151,11 @@ impl<A: TestAttributes> FoodWorld for World<'_, A> {
     fn natural_regeneration(&mut self, _: (), _: &mut FoodData) -> Result<bool, Self::Error> {
         Ok(self.regen)
     }
-    fn is_hurt(&mut self, _: &mut FoodData) -> Result<bool, Self::Error> {
-        self.binding().is_hurt()
+    fn can_heal_naturally(&mut self, _: &mut FoodData) -> Result<bool, Self::Error> {
+        self.binding().can_heal_naturally()
     }
-    fn heal(&mut self, _: &mut FoodData, v: f32) -> Result<(), Self::Error> {
-        self.binding().heal(v)
+    fn heal_naturally(&mut self, _: &mut FoodData, v: f32) -> Result<(), Self::Error> {
+        self.binding().heal_naturally(v)
     }
     fn health(&mut self, _: &mut FoodData) -> Result<f32, Self::Error> {
         Ok(self.health.value())
@@ -235,7 +235,7 @@ fn run<A: TestAttributes>(dir: &Path, output: &str) -> Result<(), Box<dyn std::e
                 "set" => w.binding().set_health(v),
                 "heal" => w.binding().heal(v),
                 "absorption" => w.binding().set_absorption(v),
-                "hurt" => w.binding().is_hurt().and_then(|v| {
+                "hurt" => w.binding().can_heal_naturally().and_then(|v| {
                     writeln!(w.observer.out, "bool {v}").map_err(HealthError::Observer)
                 }),
                 "dead" => w.binding().is_dead_or_dying().and_then(|v| {

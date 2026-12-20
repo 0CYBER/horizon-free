@@ -35,12 +35,13 @@ pub fn travel<W: PlayerTravelWorld>(world: &mut W, input: Vec3) -> Result<(), W:
             ))?
         };
         if apply {
+            // Player.travel steers with addDeltaMovement(0, (lookY - y) * scale, 0):
+            // the set is skipped unless that delta is finite.
             let v = world.velocity();
-            world.set_velocity(Vec3::new(
-                v.x + 0.0,
-                v.y + (look_y - v.y) * scale,
-                v.z + 0.0,
-            ))?;
+            let delta = Vec3::new(0.0, (look_y - v.y) * scale, 0.0);
+            if delta.is_finite() {
+                world.set_velocity(Vec3::new(v.x + delta.x, v.y + delta.y, v.z + delta.z))?;
+            }
         }
     }
     if world.query_flying_ability()? {

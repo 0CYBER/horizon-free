@@ -404,13 +404,14 @@ pub(super) fn mark_fresh(tag: &mut Tag) {
 const SAME_LEVEL_MOVE: &str = "horizon:same_level_move";
 
 /// `PrimedTnt.readAdditionalSaveData`: `getShortOr("fuse", 80)` accepts any
-/// numeric tag; floating values floor to int before the short narrowing.
+/// numeric tag; floating values floor and saturate into the short range
+/// (26.4 `NumericTag.shortValue`), integral tags wrap.
 pub(super) fn tnt_fuse(tag: &Tag) -> i32 {
-    i32::from(match tag.get("fuse") {
-        Some(Tag::Float(v)) => f32::from_bits(*v).floor() as i32 as i16,
-        Some(Tag::Double(v)) => f64::from_bits(*v).floor() as i32 as i16,
-        other => horizon_client::save::number(other).unwrap_or(80) as i16,
-    })
+    i32::from(
+        tag.get("fuse")
+            .and_then(horizon_client::nbt_path::short_value)
+            .unwrap_or(80),
+    )
 }
 
 /// Whether `tag` was queued as a move within its level; the mark comes off.

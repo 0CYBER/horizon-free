@@ -4,7 +4,7 @@
 //! change to generation or meshing shows as time per column and per section.
 //!
 //!     cargo run --release -p horizon-client-lib --example chunk_load_bench -- \
-//!         .local/horizon-client/26.3 [--seed 1234] [--center CX CZ] [--radius 8]
+//!         .local/horizon-client/26.4 [--seed 1234] [--center CX CZ] [--radius 8]
 //!         [--threads N] [--rounds 3] [--mesh-threads N]
 //!         [--leaf-culling off|hidden|solid|solid-aggressive|hollow] [--json out.json]
 //!

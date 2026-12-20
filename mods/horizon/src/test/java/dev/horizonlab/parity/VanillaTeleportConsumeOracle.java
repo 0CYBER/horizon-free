@@ -21,6 +21,7 @@ public final class VanillaTeleportConsumeOracle {
  static final class Actor extends net.minecraft.world.entity.decoration.ArmorStand {Data d;Actor(){super(null,null);}
 
   @Override public RandomSource getRandom(){d.event("random");return d.random[n(d.config(),"random")];}
+  @Override public boolean isSilent(){return false;}
   @Override public boolean isPassenger(){d.event("passenger");return d.riding;}
   @Override public void stopRiding(){d.event("dismount");d.riding=false;}
   @Override public Vec3 position(){d.event("position");return d.position();}
@@ -32,6 +33,7 @@ public final class VanillaTeleportConsumeOracle {
  static final class FoxActor extends net.minecraft.world.entity.animal.fox.Fox {Data d;FoxActor(){super(null,null);}
 
   @Override public RandomSource getRandom(){d.event("random");return d.random[n(d.config(),"random")];}
+  @Override public boolean isSilent(){return false;}
   @Override public boolean isPassenger(){d.event("passenger");return d.riding;}
   @Override public void stopRiding(){d.event("dismount");d.riding=false;}
   @Override public Vec3 position(){d.event("position");return d.position();}
@@ -40,7 +42,7 @@ public final class VanillaTeleportConsumeOracle {
   @Override public void resetFallDistance(){d.event("fall");super.resetFallDistance();}
   @Override public void resetCurrentImpulseContext(){d.event("impulse");super.resetCurrentImpulseContext();}
 }
- static final class TeleportLevel extends ServerLevel {Data d;int id;TeleportLevel(){super(null,null,null,null,null,null,false,0L,List.of(),false);}
+ static final class TeleportLevel extends ServerLevel {Data d;int id;TeleportLevel(){super(null,null,null,null,null,null,List.of(),false);}
   @Override public int getMinY(){d.event("min "+id);return n(d.config(),"min");}
   @Override public int getLogicalHeight(){d.event("height "+id);return n(d.config(),"height");}
   @Override public void gameEvent(Holder<GameEvent> event,Vec3 p,GameEvent.Context context){if(event!=GameEvent.TELEPORT||context.sourceEntity()!=d.actor)throw new AssertionError();d.event("game-event "+id+" "+bits(p.x)+" "+bits(p.y)+" "+bits(p.z));}
@@ -48,6 +50,6 @@ public final class VanillaTeleportConsumeOracle {
   @Override public void levelEvent(int event,BlockPos p,int data){if(event!=2017)throw new AssertionError();d.event("level-event "+id+" "+p.getX()+" "+p.getY()+" "+p.getZ()+" "+data);}
  }
  public static void main(String[] args)throws Exception{net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();var u=Class.forName("sun.misc.Unsafe");unsafe=field(u,"theUnsafe").get(null);allocate=u.getMethod("allocateInstance",Class.class);position=field(Entity.class,"position");grace=field(LivingEntity.class,"currentImpulseContextResetGraceTime");impact=field(LivingEntity.class,"currentImpulseImpactPos");Path dir=Path.of(args[1]);
- try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var lines=Files.lines(dir.resolve("inputs.txt"))){for(var line:(Iterable<String>)lines::iterator){var d=new Data();d.f=JsonParser.parseString(line).getAsJsonObject();d.out=out;d.random=new RandomSource[2];for(int i=0;i<2;i++){long seed=d.f.getAsJsonArray("seeds").get(i).getAsLong();d.random[i]=d.f.get("xor").getAsBoolean()?new XoroshiroRandomSource(seed):RandomSource.create(seed);}if(d.f.get("fox").getAsBoolean()){var a=make(FoxActor.class);a.d=d;d.actor=a;}else{var a=make(Actor.class);a.d=d;d.actor=a;}var level=make(TeleportLevel.class);level.d=d;level.id=n(d.f,"level");d.reset();d.all();var effect=new TeleportRandomlyConsumeEffect(fl(d.f,"diameter"),d.f.get("directional").getAsBoolean());try{out.println("result "+effect.apply(level,ItemStack.EMPTY,d.actor));}catch(Stop e){out.println("result callback");}d.all();for(int i=0;i<2;i++)out.println("random "+i+" "+d.random[i].nextLong()+" "+d.random[i].nextLong());}
+ try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var lines=Files.lines(dir.resolve("inputs.txt"))){for(var line:(Iterable<String>)lines::iterator){var d=new Data();d.f=JsonParser.parseString(line).getAsJsonObject();d.out=out;d.random=new RandomSource[2];for(int i=0;i<2;i++){long seed=d.f.getAsJsonArray("seeds").get(i).getAsLong();d.random[i]=d.f.get("xor").getAsBoolean()?new XoroshiroRandomSource(seed):RandomSource.create(seed);}if(d.f.get("fox").getAsBoolean()){var a=make(FoxActor.class);a.d=d;d.actor=a;}else{var a=make(Actor.class);a.d=d;d.actor=a;}var level=make(TeleportLevel.class);level.d=d;level.id=n(d.f,"level");d.reset();d.all();var effect=new TeleportRandomlyConsumeEffect(fl(d.f,"diameter"),d.f.get("directional").getAsBoolean());try{out.println("result "+effect.apply(level,ItemStack.EMPTY,d.actor));}catch(Stop e){out.println("result callback");}catch(IllegalArgumentException e){out.println("result clamp");}d.all();for(int i=0;i<2;i++)out.println("random "+i+" "+d.random[i].nextLong()+" "+d.random[i].nextLong());}
  }}
 }

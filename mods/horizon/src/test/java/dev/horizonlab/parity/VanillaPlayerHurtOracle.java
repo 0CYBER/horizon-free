@@ -19,7 +19,7 @@ public final class VanillaPlayerHurtOracle {
         @Override public boolean scalesWithDifficulty(){d.event("scales");return d.flag("scales");}}
     static final class PlainPlayer extends Player {PlainPlayer(){super(null,null);}@Override public net.minecraft.world.level.GameType gameMode(){return net.minecraft.world.level.GameType.SURVIVAL;}}
     static final class Arrow extends net.minecraft.world.entity.projectile.arrow.Arrow {Data d;Arrow(){super(null,null);}@Override public Entity getOwner(){d.event("owner");return switch(d.op.get("owner").getAsInt()){case 0->null;case 1->d.attacker;case 2->d.other;default->throw new AssertionError();};}}
-    static final class Server extends ServerLevel {Data d;Server(){super(null,null,null,null,null,null,false,0L,List.of(),false);}@Override public void broadcastDamageEvent(Entity a,DamageSource s){d.event("broadcast");}@Override public net.minecraft.world.Difficulty getDifficulty(){d.event("difficulty");return net.minecraft.world.Difficulty.values()[d.op.getAsJsonArray("difficulties").get(d.difficultyCalls++).getAsInt()];}@Override public long getGameTime(){d.event("game-time");return d.op.get("game_time").getAsLong();}}
+    static final class Server extends ServerLevel {Data d;Server(){super(null,null,null,null,null,null,List.of(),false);}@Override public void broadcastDamageEvent(Entity a,DamageSource s){d.event("broadcast");}@Override public net.minecraft.world.Difficulty getDifficulty(){d.event("difficulty");return net.minecraft.world.Difficulty.values()[d.op.getAsJsonArray("difficulties").get(d.difficultyCalls++).getAsInt()];}@Override public long getGameTime(){d.event("game-time");return d.op.get("game_time").getAsLong();}}
     static final class Effect extends MobEffectInstance {Data d;int id;Effect(){super(MobEffects.RESISTANCE);}@Override public void onMobHurt(ServerLevel l,LivingEntity a,DamageSource s,float v){d.event("effect "+id+" "+bits(v));}}
     static final class Actor extends net.minecraft.world.entity.decoration.ArmorStand {Actor(){super(null,null);}
 
@@ -30,7 +30,7 @@ public final class VanillaPlayerHurtOracle {
         @Override public boolean isSleeping(){d.event("sleeping");return d.flag("sleeping");}
         @Override public void stopSleeping(){d.event("wake");}
         @Override public ItemStack getUseItem(){d.event("use-item");return d.flag("component")?shield:ItemStack.EMPTY;}
-        @Override public float applyItemBlocking(ServerLevel l,DamageSource s,float v){d.event("blocking "+bits(v));return single(d.op.get("blocked"));}
+        @Override public Optional<Float> applyItemBlocking(ServerLevel l,DamageSource s,float v){d.event("blocking "+bits(v));var b=d.op.get("blocked");return b.isJsonNull()?Optional.empty():Optional.of(single(b));}
         @Override public boolean is(TagKey<EntityType<?>> tag){if(tag!=EntityTypeTags.FREEZE_HURTS_EXTRA_TYPES)throw new AssertionError();d.event("freeze-extra");return d.flag("freeze_extra");}
         @Override public ItemStack getItemBySlot(EquipmentSlot slot){if(slot!=EquipmentSlot.HEAD)throw new AssertionError();d.event("helmet");return d.flag("helmet")?plain:ItemStack.EMPTY;}
         @Override protected void hurtHelmet(DamageSource s,float v){d.event("hurt-helmet "+bits(v));}
@@ -41,6 +41,7 @@ public final class VanillaPlayerHurtOracle {
         @Override public void dealDefaultKnockback(DamageSource s,float v,boolean b){d.event("knockback "+bits(v)+" "+b);}
         @Override public ItemStack getItemInHand(InteractionHand h){d.event("hand "+h.ordinal());return ItemStack.EMPTY;}
         @Override protected SoundEvent getDeathSound(){d.event("death-sound");return null;}
+        @Override public boolean isSilent(){return false;}
         @Override public void makeSound(SoundEvent e){d.event("make-sound");}
         @Override public void die(DamageSource s){d.event("die");}
         @Override protected void playHurtSound(DamageSource s){d.event("hurt-sound");}
@@ -56,7 +57,7 @@ public final class VanillaPlayerHurtOracle {
         @Override public boolean isSleeping(){d.event("sleeping");return d.flag("sleeping");}
         @Override public void stopSleeping(){d.event("wake");}
         @Override public ItemStack getUseItem(){d.event("use-item");return d.flag("component")?shield:ItemStack.EMPTY;}
-        @Override public float applyItemBlocking(ServerLevel l,DamageSource s,float v){d.event("blocking "+bits(v));return single(d.op.get("blocked"));}
+        @Override public Optional<Float> applyItemBlocking(ServerLevel l,DamageSource s,float v){d.event("blocking "+bits(v));var b=d.op.get("blocked");return b.isJsonNull()?Optional.empty():Optional.of(single(b));}
         @Override public boolean is(TagKey<EntityType<?>> tag){if(tag!=EntityTypeTags.FREEZE_HURTS_EXTRA_TYPES)throw new AssertionError();d.event("freeze-extra");return d.flag("freeze_extra");}
         @Override public ItemStack getItemBySlot(EquipmentSlot slot){if(slot!=EquipmentSlot.HEAD)throw new AssertionError();d.event("helmet");return d.flag("helmet")?plain:ItemStack.EMPTY;}
         @Override protected void hurtHelmet(DamageSource s,float v){d.event("hurt-helmet "+bits(v));}
@@ -67,6 +68,7 @@ public final class VanillaPlayerHurtOracle {
         @Override public void dealDefaultKnockback(DamageSource s,float v,boolean b){d.event("knockback "+bits(v)+" "+b);}
         @Override public ItemStack getItemInHand(InteractionHand h){d.event("hand "+h.ordinal());return ItemStack.EMPTY;}
         @Override protected SoundEvent getDeathSound(){d.event("death-sound");return null;}
+        @Override public boolean isSilent(){return false;}
         @Override public void makeSound(SoundEvent e){d.event("make-sound");}
         @Override public void die(DamageSource s){d.event("die");}
         @Override protected void playHurtSound(DamageSource s){d.event("hurt-sound");}

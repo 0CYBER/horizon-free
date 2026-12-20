@@ -40,6 +40,19 @@ fn typed_rule(rule: &gamerules::Rule, value: GameRuleValue) -> Value {
     json!({ "key": rule.name.clone(), "type": kind, "value": value })
 }
 
+/// An integer rule's bounds as Guava's `Range.toString` prints them, which is what 26.4's
+/// `ExtraCodecs.inRange` puts in its error ("Value must be within range [0..+∞): -1"): the
+/// at-least rules, whose Horizon `max` is `i32::MAX`, read `[min..+∞)`, a bounded rule
+/// `[min..max]`.
+fn guava_range(min: i32, max: i32) -> String {
+    match (min == i32::MIN, max == i32::MAX) {
+        (true, true) => "(-∞..+∞)".to_owned(),
+        (true, false) => format!("(-∞..{max}]"),
+        (false, true) => format!("[{min}..+∞)"),
+        (false, false) => format!("[{min}..{max}]"),
+    }
+}
+
 /// `NameAndId`'s record `toString`, as vanilla's log lines show it.
 fn shown(user: &NameAndId) -> String {
     format!(
@@ -98,8 +111,8 @@ impl Game<'_> {
                             Ok(GameRuleValue::Int(n as i32))
                         }
                         Some(n) => Err(format!(
-                            "Value {n} outside of range [{}:{}]",
-                            rule.min, rule.max
+                            "Value must be within range {}: {n}",
+                            guava_range(rule.min, rule.max)
                         )),
                         None => Err(format!("Not a number: {other}")),
                     },
@@ -1030,6 +1043,16 @@ mod tests {
             typed_rule(&tick, GameRuleValue::Int(3)),
             json!({ "key": "minecraft:random_tick_speed", "type": "integer", "value": 3 })
         );
+    }
+
+    /// 26.4's integer game-rule codec is `ExtraCodecs.inRange` over the rule's Guava range, so
+    /// an out-of-range update answers with that range as Guava prints it.
+    #[test]
+    fn an_integer_game_rule_range_is_written_as_vanillas_range() {
+        assert_eq!(guava_range(0, i32::MAX), "[0..+∞)");
+        assert_eq!(guava_range(-1, i32::MAX), "[-1..+∞)");
+        assert_eq!(guava_range(0, 8), "[0..8]");
+        assert_eq!(guava_range(1, 1000), "[1..1000]");
     }
 
     /// `Message.asComponent` as the disconnect reason tag: a literal (empty

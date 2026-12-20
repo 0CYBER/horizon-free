@@ -154,6 +154,9 @@ impl HealthWorld for World<'_> {
     fn dispatch_set_health(&mut self, v: f32) -> io::Result<()> {
         DamageWorld::set_health(self, v)
     }
+    fn invalid_health_clamp(&mut self) -> io::Error {
+        io::Error::other("invalid health clamp range")
+    }
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = crate::args().nth(1).unwrap();

@@ -338,7 +338,10 @@ fn an_arrow_owned_by_an_armor_stand_needs_mob_griefing_to_prime_tnt() {
 /// `isSlidingDown`'s 0.4375 + half-width 0.25, inside the cell), slides at
 /// `getNewDeltaY(-0.05)` with its fall reset, then takes its own drag (0.99F)
 /// and gravity (0.05), as the trident does. One 0.65 away is inside the
-/// overlap and keeps falling.
+/// overlap and keeps falling. 26.4's `Entity.applyEffectsFromBlocks` adds the
+/// move's drop to `fallDistance` after the block effects
+/// (`updateFallDistanceAndCheckFallDamage`), so the reset fall ends the tick
+/// at this tick's 0.5.
 #[test]
 fn an_arrow_beside_honey_slides_down_it_before_its_drag_and_gravity() {
     let honey: Vec<_> = (15..=18).map(|y| ([0, y, 0], HONEY)).collect();
@@ -358,7 +361,7 @@ fn an_arrow_beside_honey_slides_down_it_before_its_drag_and_gravity() {
     let air = f64::from(0.99_f32);
     let (velocity, fall_distance) = fall(1.22);
     assert_eq!(velocity, Vec3::new(0.0, -0.1761260036697388, 0.0));
-    assert_eq!(fall_distance, 0.0);
+    assert_eq!(fall_distance, 0.5);
     assert_eq!(fall(1.15).0, Vec3::new(0.0, -0.5 * air - 0.05, 0.0));
 }
 

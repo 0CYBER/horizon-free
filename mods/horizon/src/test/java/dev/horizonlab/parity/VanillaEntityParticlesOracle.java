@@ -37,7 +37,7 @@ public final class VanillaEntityParticlesOracle {
     }
     static final class Level0 extends ClientLevel {
         List<String> events;
-        Level0() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        Level0() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public void addParticle(ParticleOptions o, double x, double y, double z, double xd, double yd, double zd) {
             events.add("+ " + BuiltInRegistries.PARTICLE_TYPE.getKey(o.getType()).getPath() + " " + d(x) + " " + d(y) + " " + d(z)
                 + " " + d(xd) + " " + d(yd) + " " + d(zd));

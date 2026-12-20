@@ -61,7 +61,7 @@ fn shape(name: &str) -> Option<Shape> {
         | "jukebox_playable"
         | "painting/variant" => Shape::of(&TEXT_BOOLS),
         "use_effects" => Shape::of(&["can_sprint", "interact_vibrations"]),
-        "tooltip_display" => Shape::of(&["hide_tooltip"]),
+        "tooltip_display" => Shape::of(&["hide_tooltip", "split_lines"]),
         "food" => Shape::of(&["can_always_eat"]),
         "consumable" => {
             Shape::of(&["has_consume_particles", "directional_particles"]).with(&EFFECT)

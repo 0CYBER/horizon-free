@@ -1361,9 +1361,9 @@ mod tests {
         // (#10092 put it between them) is not in the file.
         let out = Settings::default().serialize();
         assert!(!out.contains("emote"), "{out}");
-        assert!(out.contains(
-            "\nkey_key.friends:key.keyboard.o\nkey_key.socialInteractions:key.keyboard.p\n"
-        ));
+        assert!(
+            out.contains("\nkey_key.friends:key.keyboard.o\nkey_key.otherPlayers:key.keyboard.p\n")
+        );
         let mut s = Settings::default();
         s.keys.set("key.emote", "key.keyboard.g");
         assert!(!s.serialize().contains("emote"));

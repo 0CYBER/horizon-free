@@ -81,7 +81,7 @@ fn prepare_download_explains_the_sign_in_requirement() {
     assert!(out.stdout.is_empty(), "{}", text(&out));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
-        "error: Sign in with a Microsoft account that owns Minecraft: Java Edition to download 26.3 from Mojang."
+        "error: Sign in with a Microsoft account that owns Minecraft: Java Edition to download 26.4 from Mojang."
     );
     assert!(!root.join("launcher/minecraft").exists());
     let _ = std::fs::remove_dir_all(&root);

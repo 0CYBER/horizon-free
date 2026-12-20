@@ -84,7 +84,7 @@ fn chunk_root(state: Tag, entities: &[([i32; 3], Vec<u8>)]) -> NamedTag {
 fn chunk_root_at(state: Tag, entities: &[([i32; 3], Vec<u8>)], x: i32, z: i32) -> NamedTag {
     let palette = PalettedContainer::uniform(state, 4096, 4).unwrap().to_nbt();
     let root = Tag::compound([
-        ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+        ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
         ("xPos", Tag::Int(x)),
         ("zPos", Tag::Int(z)),
         (

@@ -476,6 +476,7 @@ fn start_local_player_gliding_from_the_tick_pre_hook_reports_the_start() {
                             properties: vec![],
                         },
                         session: 1,
+                        options: 0,
                     })
                     .encode(),
                 )

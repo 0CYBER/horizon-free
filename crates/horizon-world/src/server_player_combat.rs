@@ -233,6 +233,14 @@ impl<A: HealthAttributes, E: CombatEnvironment<A>> HurtWorld for ServerPlayerCom
         HurtWorld::apply_blocking(self.environment, state, damage)
             .map_err(ServerDamageError::Environment)
     }
+    fn apply_blocking_optional(
+        &mut self,
+        state: &mut HurtState<Self::Source>,
+        damage: f32,
+    ) -> Result<Option<f32>, Self::Error> {
+        HurtWorld::apply_blocking_optional(self.environment, state, damage)
+            .map_err(ServerDamageError::Environment)
+    }
     fn freeze_hurts_extra(
         &mut self,
         state: &mut HurtState<Self::Source>,
@@ -395,6 +403,13 @@ impl<A: HealthAttributes, E: CombatEnvironment<A>> PlayerHurtWorld
         state: &mut HurtState<Self::Source>,
     ) -> Result<Difficulty, Self::Error> {
         PlayerHurtWorld::difficulty(self.environment, state).map_err(ServerDamageError::Environment)
+    }
+    fn weapon_knocks_back_on_zero_hit(
+        &mut self,
+        state: &mut HurtState<Self::Source>,
+    ) -> Result<bool, Self::Error> {
+        PlayerHurtWorld::weapon_knocks_back_on_zero_hit(self.environment, state)
+            .map_err(ServerDamageError::Environment)
     }
 }
 impl<A: HealthAttributes, E: CombatEnvironment<A>> ServerPlayerHurtWorld

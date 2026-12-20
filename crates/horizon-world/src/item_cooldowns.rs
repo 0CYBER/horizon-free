@@ -42,7 +42,14 @@ impl<K: JavaKey + Clone> ItemCooldowns<K> {
         };
         let duration = instance.end.wrapping_sub(instance.start) as f32;
         let remaining = instance.end as f32 - (self.tick_count as f32 + partial_tick);
-        (remaining / duration).clamp(0.0, 1.0)
+        // Vanilla 26.4 clamps with java.lang.Math.clamp (max(min, min(max, v))),
+        // whose signed-zero handling maps a -0.0 quotient to +0.0.
+        let value = remaining / duration;
+        if value == 0.0 {
+            0.0
+        } else {
+            value.clamp(0.0, 1.0)
+        }
     }
     pub fn is_on_cooldown(&self, group: &K) -> bool {
         self.percent(group, 0.0) > 0.0

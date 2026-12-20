@@ -9,6 +9,8 @@ use {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BelowZeroRetrogen {
     target: ChunkStatus,
+    rerun: Vec<ChunkStatus>,
+    below_zero: bool,
     missing_bedrock: Vec<u64>,
 }
 impl BelowZeroRetrogen {
@@ -21,10 +23,28 @@ impl BelowZeroRetrogen {
         }
         Ok(Self {
             target,
+            rerun: ChunkStatus::ALL[1..=target.index()].to_vec(),
+            below_zero: true,
             missing_bedrock,
         })
     }
     pub fn target_status(&self) -> ChunkStatus {
+        self.target
+    }
+    /// `RetroGen.getNextStatus`: walk forward from `current` while the next
+    /// status is not one to rerun, stopping at the first rerun status or at
+    /// the target.
+    pub fn next_status(&self, current: ChunkStatus) -> ChunkStatus {
+        let mut current = current;
+        while current < self.target {
+            let Some(&next) = ChunkStatus::ALL.get(current.index() + 1) else {
+                return current;
+            };
+            if self.rerun.contains(&next) {
+                return current;
+            }
+            current = next;
+        }
         self.target
     }
     pub fn has_bedrock_holes(&self) -> bool {
@@ -49,10 +69,29 @@ impl BelowZeroRetrogen {
             .get("missing_bedrock")
             .and_then(long_stream)
             .unwrap_or_default();
-        Self::new(target, words)
+        let Some(Tag::List(stages)) = tag.get("statuses_to_rerun") else {
+            return Err(invalid("missing retrogen statuses_to_rerun"));
+        };
+        let mut data = Self::new(target, words)?;
+        data.rerun = stages
+            .iter()
+            .map(ChunkStatus::from_nbt)
+            .collect::<io::Result<_>>()?;
+        data.below_zero =
+            matches!(tag.get("has_below_zero_retrogen"), Some(Tag::Byte(v)) if *v != 0);
+        Ok(data)
     }
     pub fn to_nbt(&self) -> Tag {
-        let mut fields = vec![("target_status", self.target.to_nbt())];
+        let mut fields = vec![
+            ("target_status", self.target.to_nbt()),
+            (
+                "statuses_to_rerun",
+                Tag::List(self.rerun.iter().map(|s| s.to_nbt()).collect()),
+            ),
+        ];
+        if self.below_zero {
+            fields.push(("has_below_zero_retrogen", Tag::Byte(1)));
+        }
         if self.has_bedrock_holes() {
             fields.push((
                 "missing_bedrock",
@@ -169,7 +208,13 @@ impl<F> RetrogenBiomeResolver<F> {
         if !self.upgrading
             || matches!(
                 biome_key(&candidate),
-                Some("minecraft:lush_caves" | "minecraft:dripstone_caves" | "minecraft:deep_dark")
+                Some(
+                    "minecraft:lush_caves"
+                        | "minecraft:dripstone_caves"
+                        | "minecraft:deep_dark"
+                        | "minecraft:sulfur_caves"
+                        | "minecraft:ice_caves"
+                )
             )
         {
             Ok(candidate)

@@ -50,7 +50,7 @@ import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.handshake.ClientIntent;
 import net.minecraft.network.protocol.handshake.ClientIntentionPacket;
 import net.minecraft.network.protocol.handshake.HandshakeProtocols;
-import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
+import net.minecraft.network.protocol.login.ClientboundSetupCompressionPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 import net.minecraft.network.protocol.login.LoginProtocols;
@@ -193,12 +193,14 @@ public final class ServerPackClient {
             outbound = LoginProtocols.SERVERBOUND;
             inbound = LoginProtocols.CLIENTBOUND;
             send(new ServerboundHelloPacket(name, UUIDUtil.createOfflinePlayerUUID(name)));
+            int pendingCompression = -1;
             while (true) {
                 Packet<?> p = read();
-                if (p instanceof ClientboundLoginCompressionPacket c) {
-                    threshold = c.getCompressionThreshold();
-                } else if (p instanceof ClientboundLoginFinishedPacket) {
+                if (p instanceof ClientboundSetupCompressionPacket c) {
+                    pendingCompression = c.compressionThreshold();
+                } else if (p instanceof ClientboundLoginFinishedPacket finished) {
                     send(ServerboundLoginAcknowledgedPacket.INSTANCE);
+                    if ((finished.options() & 2) != 0) threshold = pendingCompression;
                     break;
                 } else if (p instanceof ClientboundLoginDisconnectPacket d) {
                     record("login refused " + d.reason().getString());

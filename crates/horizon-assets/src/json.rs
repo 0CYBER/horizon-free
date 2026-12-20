@@ -21,27 +21,11 @@ pub(crate) fn error(message: &str) -> DecodeError {
     DecodeError(message.to_owned())
 }
 /// Whether a syntactically valid JSON number is classified as numeric by the
-/// native reader. Its wrapping i64 scanner can hit zero after overflow, causing
-/// the next integer digit to be rejected as if it followed a leading zero.
+/// native reader. GSON 2.15's scanner no longer misclassifies a number whose
+/// wrapping i64 accumulator overflowed to zero as a leading-zero number, but
+/// it still rejects number tokens of 1024 bytes or more.
 pub(crate) fn native_number_token(token: &str) -> bool {
-    if token.len() >= 1024 {
-        return false;
-    }
-    let mut accumulator = 0i64;
-    for (index, digit) in token
-        .trim_start_matches('-')
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .enumerate()
-    {
-        if index > 0 && accumulator == 0 {
-            return false;
-        }
-        accumulator = accumulator
-            .wrapping_mul(10)
-            .wrapping_sub(i64::from(digit - b'0'));
-    }
-    true
+    token.len() < 1024
 }
 /// Strict stream parsing rejects numeric scanner failures everywhere, including
 /// ignored fields. Quoted copies of those tokens remain ordinary strings.

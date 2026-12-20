@@ -1,7 +1,10 @@
 //! Login state: offline/online hello, encryption request, compression,
-//! login plugin queries and the finished game profile.
+//! login plugin queries and the finished game profile. The packet set is
+//! `LoginPacketTypes`; its unit packets are `ServerboundLoginAcknowledgedPacket`
+//! and `ServerboundOptionsAppliedPacket` (the `LoginAcknowledged` and
+//! `OptionsApplied` variants below).
 use crate::{
-    buf::{Bool, Bytes, Ident, Opt, RestN, Str, StrN, Uuid, VarInt},
+    buf::{Bool, BytesN, Ident, Long, Opt, RestN, Str, StrN, UByte, Uuid, VarInt},
     packet, packet_enum,
     packets::Empty,
 };
@@ -24,14 +27,30 @@ packet!(
     }
 );
 packet!(Disconnect { reason_json: String => StrN<262144> });
-packet!(Hello {
-    server_id: String => StrN<20>,
-    public_key: Vec<u8> => Bytes,
-    challenge: Vec<u8> => Bytes,
-    should_authenticate: bool => Bool,
-});
-packet!(LoginFinished { profile: GameProfile => GameProfile, session: u128 => Uuid });
-packet!(Compression { threshold: i32 => VarInt });
+packet!(
+    /// ClientboundKeyPacket: the server's salt, name and X25519 public key (X.509
+    /// SubjectPublicKeyInfo), and whether the client should ask the session service to join.
+    Key {
+        salt: i64 => Long,
+        server_id: String => StrN<20>,
+        public_key: Vec<u8> => BytesN<384>,
+        should_authenticate: bool => Bool,
+    }
+);
+packet!(
+    /// ClientboundLoginFinishedPacket: the profile, the session id and the ConnectionOptionsPacket
+    /// flags applied once the client acknowledges the login.
+    LoginFinished {
+        profile: GameProfile => GameProfile,
+        session: u128 => Uuid,
+        options: u8 => UByte,
+    }
+);
+packet!(SetupCompression { threshold: i32 => VarInt });
+packet!(
+    /// ConnectionOptionsPacket: the options both ends switch on after the acknowledgement.
+    ApplyOptions { options: u8 => UByte }
+);
 /// `ClientboundCustomQueryPacket.MAX_PAYLOAD_SIZE` and `ServerboundCustomQueryAnswerPacket.MAX_PAYLOAD_SIZE`.
 pub const MAX_QUERY_PAYLOAD: usize = 1_048_576;
 packet!(CustomQuery {
@@ -43,15 +62,36 @@ packet!(CookieRequest { key: String => Ident });
 
 packet_enum!(Clientbound, crate::ids::login::clientbound {
     Disconnect(Disconnect) = LOGIN_DISCONNECT,
-    Hello(Hello) = HELLO,
+    Key(Key) = KEY,
     LoginFinished(LoginFinished) = LOGIN_FINISHED,
-    Compression(Compression) = LOGIN_COMPRESSION,
+    SetupCompression(SetupCompression) = SETUP_COMPRESSION,
     CustomQuery(CustomQuery) = CUSTOM_QUERY,
     CookieRequest(CookieRequest) = COOKIE_REQUEST,
+    ApplyOptions(ApplyOptions) = APPLY_OPTIONS,
 });
 
 packet!(ServerHello { name: String => StrN<16>, uuid: u128 => Uuid });
-packet!(Key { key: Vec<u8> => Bytes, challenge: Vec<u8> => Bytes });
+packet!(
+    /// ServerboundKeyPacket: the client's X25519 public key and the 32-byte integrity digest,
+    /// with no length prefix (ByteBufCodecs.fixedSizeByteArray(32)).
+    ClientKey {
+        client_key: Vec<u8> => BytesN<384>,
+        signature: [u8; 32] => FixedSignature,
+    }
+);
+/// `ByteBufCodecs.fixedSizeByteArray(32)`.
+pub struct FixedSignature;
+impl crate::buf::Codec<[u8; 32]> for FixedSignature {
+    fn read(r: &mut crate::buf::Reader) -> crate::Result<[u8; 32]> {
+        let bytes = r.bytes(32)?;
+        let mut signature = [0u8; 32];
+        signature.copy_from_slice(bytes);
+        Ok(signature)
+    }
+    fn write(v: &[u8; 32], w: &mut crate::buf::Writer) {
+        w.bytes(v);
+    }
+}
 packet!(CustomQueryAnswer {
     transaction: i32 => VarInt,
     payload: Option<Vec<u8>> => Opt<RestN<MAX_QUERY_PAYLOAD>>,
@@ -60,10 +100,11 @@ packet!(CookieResponse { key: String => Ident, payload: Option<Vec<u8>> => Opt<c
 
 packet_enum!(Serverbound, crate::ids::login::serverbound {
     Hello(ServerHello) = HELLO,
-    Key(Key) = KEY,
+    Key(ClientKey) = KEY,
     CustomQueryAnswer(CustomQueryAnswer) = CUSTOM_QUERY_ANSWER,
     LoginAcknowledged(Empty) = LOGIN_ACKNOWLEDGED,
     CookieResponse(CookieResponse) = COOKIE_RESPONSE,
+    OptionsApplied(Empty) = OPTIONS_APPLIED,
 });
 
 // Generated retained-allocation traversals; regenerate with protocol-retained-gen.
@@ -128,17 +169,21 @@ mod tests {
             Clientbound::Disconnect(Disconnect {
                 reason_json: "{\"text\":\"bye\"}".into(),
             }),
-            Clientbound::Hello(Hello {
-                server_id: String::new(),
-                public_key: vec![1, 2],
-                challenge: vec![3; 4],
+            Clientbound::Key(Key {
+                salt: -7,
+                server_id: "server".into(),
+                public_key: vec![1, 2, 3, 4],
                 should_authenticate: true,
             }),
             Clientbound::LoginFinished(LoginFinished {
                 profile,
                 session: 7,
+                options: crate::crypto::OPTION_COMPRESSION,
             }),
-            Clientbound::Compression(Compression { threshold: 256 }),
+            Clientbound::SetupCompression(SetupCompression { threshold: 256 }),
+            Clientbound::ApplyOptions(ApplyOptions {
+                options: crate::crypto::OPTION_ENCRYPTION,
+            }),
             Clientbound::CustomQuery(CustomQuery {
                 transaction: 3,
                 channel: "velocity:player_info".into(),
@@ -153,9 +198,9 @@ mod tests {
                 name: "Horizon".into(),
                 uuid: 1,
             }),
-            Serverbound::Key(Key {
-                key: vec![9; 128],
-                challenge: vec![8; 128],
+            Serverbound::Key(ClientKey {
+                client_key: vec![9; 44],
+                signature: [8; 32],
             }),
             Serverbound::CustomQueryAnswer(CustomQueryAnswer {
                 transaction: 3,

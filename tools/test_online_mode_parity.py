@@ -301,7 +301,7 @@ def run_side(label, command, binary, build, services, discovery):
         mark = len(server.lines)
         got = login('rejected', BAD)
         check('rejected token: client message', got['error'],
-              'disconnected: Failed to log in: Invalid session (Try restarting your game and the launcher)')
+              'disconnected: Failed to log in: Invalid session (try restarting your game and the launcher)')
         check('rejected token: no verification', [e[0] for e in services.take_log()], ['join'])
 
         # 3. The session service forgets the join: the server refuses the player.

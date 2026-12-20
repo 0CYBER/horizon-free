@@ -495,7 +495,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     && self.is_empty_block(up)
                     && self.is_inside_build_height(up.y)
             }
-            Kind::TallFlower | Kind::FlowerBed | Kind::SmallDripleaf | Kind::ShortDryGrass => true,
+            Kind::TallFlower | Kind::FlowerBed | Kind::ShortDryGrass => true,
+            // `SmallDripleafBlock.isValidBonemealTarget` is `hasOtherHalf`.
+            Kind::SmallDripleaf => self.dripleaf_has_other_half(pos, state),
             Kind::SpreadingBush => self.spreadable_neighbour(pos, state, false).is_some(),
             Kind::TallDryGrass => {
                 let Some(short) = self.block_named("minecraft:short_dry_grass") else {
@@ -758,19 +760,22 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 }
             }
             Kind::SmallDripleaf => {
-                if b.table.text(state, p.half) == "lower" {
-                    let empty = b.legacy_block(self.fluid_at(up));
-                    self.set_block(up, empty, 18);
-                    let facing = b.facing(state);
-                    self.dripleaf_place_random_height(pos, facing);
-                } else {
-                    let below_pos = below(pos);
-                    let below_state = self.state(below_pos);
-                    if b.bonemeal_kind(below_state) == Some(Kind::SmallDripleaf) {
-                        self.perform_bonemeal(Kind::SmallDripleaf, below_pos, below_state);
+                // `performBonemeal` returns at once without the other half.
+                if self.dripleaf_has_other_half(pos, state) {
+                    if b.table.text(state, p.half) == "lower" {
+                        let empty = b.legacy_block(self.fluid_at(up));
+                        self.set_block(up, empty, 18);
+                        let facing = b.facing(state);
+                        self.dripleaf_place_random_height(pos, facing);
                     } else {
-                        // performBonemeal on a non-dripleaf below: vanilla reads
-                        // FACING/HALF of that state and would throw; do nothing.
+                        let below_pos = below(pos);
+                        let below_state = self.state(below_pos);
+                        if b.bonemeal_kind(below_state) == Some(Kind::SmallDripleaf) {
+                            self.perform_bonemeal(Kind::SmallDripleaf, below_pos, below_state);
+                        } else {
+                            // performBonemeal on a non-dripleaf below: vanilla reads
+                            // FACING/HALF of that state and would throw; do nothing.
+                        }
                     }
                 }
             }
@@ -1089,6 +1094,18 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     fn dripleaf_stem_place(&mut self, pos: BlockPos, fluid: FluidState, facing: Direction) {
         self.dripleaf_set("minecraft:big_dripleaf_stem", pos, fluid, facing);
+    }
+    /// `SmallDripleafBlock.hasOtherHalf`: the neighbouring half is the same
+    /// block in the opposite half.
+    fn dripleaf_has_other_half(&self, pos: BlockPos, state: BlockStateId) -> bool {
+        let b = self.b;
+        let (other_pos, want) = if b.table.text(state, b.props.half) == "lower" {
+            (above(pos), "upper")
+        } else {
+            (below(pos), "lower")
+        };
+        let other = self.state(other_pos);
+        b.block(other) == b.block(state) && b.table.text(other, b.props.half) == want
     }
     /// `BigDripleafBlock.placeWithRandomHeight`.
     fn dripleaf_place_random_height(&mut self, bottom: BlockPos, facing: Direction) {

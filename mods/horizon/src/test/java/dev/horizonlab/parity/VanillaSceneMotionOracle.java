@@ -105,7 +105,7 @@ public final class VanillaSceneMotionOracle {
         @Override public net.minecraft.world.TickRateManager tickRateManager(){return TICK_RATE;}
         @Override public long getGameTime(){return time;}
         @Override public void broadcastDamageEvent(Entity actor,DamageSource source){this.actor.events.add("broadcast-damage");}
-        Level(){super(null,null,null,null,null,null,false,0L,List.of(),false);}
+        Level(){super(null,null,null,null,null,null,List.of(),false);}
         // LevelReader.containsAnyLiquid over the scene chunks (its section scan
         // needs level chunks): any fluid from the box's minimum block to its
         // maximum block, both included.
@@ -288,12 +288,12 @@ public final class VanillaSceneMotionOracle {
             }
         }
         void clock()throws Exception{sceneLevel.time++;tickCount++;if(cooldown.getInt(this)>0)cooldown.setInt(this,cooldown.getInt(this)-1);if(hurtTime>0)hurtTime--;}
-        // Entity.baseTick's fluid phase: wasEyeInWater, the real
-        // updateFluidInteraction, lava's fall halving and the first tick's end.
         // Player.tick's updateIsUnderwater, then Entity.baseTick's fluid phase:
-        // wasEyeInWater, the real updateFluidInteraction and updateSwimming,
-        // lava's fall halving and the first tick's end.
-        void fluidTick(){updateIsUnderwater();wasEyeInWater=isEyeInFluid(net.minecraft.tags.FluidTags.WATER);updateFluidInteraction();updateSwimming();if(isInLava())fallDistance*=0.5;firstTick=false;}
+        // the real updateFluidInteraction and updateSwimming, then the first
+        // tick's end. (26.4: no wasEyeInWater sample and no lava fall halving
+        // here; the halving is the fluid's fall-distance multiplier, applied
+        // by updateFallDistanceAndCheckFallDamage.)
+        void fluidTick(){updateIsUnderwater();updateFluidInteraction();updateSwimming();firstTick=false;}
         // LivingEntity.baseTick's air supply (server): the real decrease /
         // increase / drowning methods in its order.
         void airTick(){
@@ -306,7 +306,9 @@ public final class VanillaSceneMotionOracle {
                 }else if(getAirSupply()<getMaxAirSupply()&&MobEffectUtil.shouldEffectsRefillAirsupply(this))setAirSupply(increaseAirSupply(getAirSupply()));
             }else if(getAirSupply()<getMaxAirSupply())setAirSupply(increaseAirSupply(getAirSupply()));
         }
-        String fluidState(){return wasTouchingWater+" "+wasEyeInWater+" "+isEyeInFluid(net.minecraft.tags.FluidTags.WATER)+" "+firstTick+String.format(" %016x %016x",Double.doubleToLongBits(getFluidHeight(net.minecraft.tags.FluidTags.WATER)),Double.doubleToLongBits(getFluidHeight(net.minecraft.tags.FluidTags.LAVA)));}
+        // 26.4: isInWater() reads the water tracker's height and wasUnderwater
+        // is the pre-update eye sample updateIsUnderwater just took.
+        String fluidState(){return isInWater()+" "+wasUnderwater+" "+isEyeInFluid(net.minecraft.tags.FluidTags.WATER)+" "+firstTick+String.format(" %016x %016x",Double.doubleToLongBits(getFluidHeight(net.minecraft.tags.FluidTags.WATER)),Double.doubleToLongBits(getFluidHeight(net.minecraft.tags.FluidTags.LAVA)));}
         void playerMovementTick(Vec3 input,boolean jumping){
             fluidTick();
             aiStepWith(input,jumping);
@@ -319,7 +321,7 @@ public final class VanillaSceneMotionOracle {
             xxa=(float)input.x;yya=(float)input.y;zza=(float)input.z;
             try{aiStep.invoke((LivingEntity)this);}catch(Throwable t){if(t instanceof Exception e)throw e;throw new AssertionError(t);}
         }
-        void land(double dy,boolean ground,BlockPos pos){checkFallDamage(dy,ground,level().getBlockState(pos),pos);}
+        void land(double dy,boolean ground,BlockPos pos){updateFallDistanceAndCheckFallDamage(dy,ground,level().getBlockState(pos),pos);}
     }
     static String pos(Object v){var o=(Optional<?>)v;return o.isEmpty()?"none":((BlockPos)o.get()).getX()+","+((BlockPos)o.get()).getY()+","+((BlockPos)o.get()).getZ();}
     @SuppressWarnings("unchecked")
@@ -355,8 +357,8 @@ public final class VanillaSceneMotionOracle {
         VanillaHeightmapOracle.bindTags(JsonParser.parseString(Files.readString(Path.of(args[2]).resolve("block-tags.json"))).getAsJsonObject());
         // The vanilla data pack's #water and #lava fluid tags.
         net.minecraft.core.registries.BuiltInRegistries.FLUID.prepareTagReload(new net.minecraft.tags.TagLoader.LoadResult<>(net.minecraft.core.registries.Registries.FLUID,Map.of(
-            net.minecraft.tags.FluidTags.WATER,List.<Holder<net.minecraft.world.level.material.Fluid>>of(net.minecraft.world.level.material.Fluids.FLOWING_WATER.builtInRegistryHolder(),net.minecraft.world.level.material.Fluids.WATER.builtInRegistryHolder()),
-            net.minecraft.tags.FluidTags.LAVA,List.<Holder<net.minecraft.world.level.material.Fluid>>of(net.minecraft.world.level.material.Fluids.FLOWING_LAVA.builtInRegistryHolder(),net.minecraft.world.level.material.Fluids.LAVA.builtInRegistryHolder())))).apply();
+            net.minecraft.tags.FluidTags.WATER,List.<Holder<net.minecraft.world.level.material.Fluid>>of(net.minecraft.world.level.material.Fluids.WATER.builtInRegistryHolder()),
+            net.minecraft.tags.FluidTags.LAVA,List.<Holder<net.minecraft.world.level.material.Fluid>>of(net.minecraft.world.level.material.Fluids.LAVA.builtInRegistryHolder())))).apply();
         var u=Class.forName("sun.misc.Unsafe");var f=u.getDeclaredField("theUnsafe");f.setAccessible(true);var unsafe=f.get(null);var allocate=u.getMethod("allocateInstance",Class.class);
         position=field(Entity.class,"position");blockPositionField=field(Entity.class,"blockPosition");history=field(Entity.class,"movementThisTick");support=field(Entity.class,"mainSupportingBlockPos");noBlocks=field(Entity.class,"onGroundNoBlocks");last=field(LivingEntity.class,"lastClimbablePos");stuck=field(Entity.class,"stuckSpeedMultiplier");
         var abilities=field(Player.class,"abilities");
@@ -394,7 +396,7 @@ public final class VanillaSceneMotionOracle {
                 p.attrs=new TrackedAttributes(VanillaEntityAttributeOracle.supplier(EntityTypes.PLAYER));write(field(LivingEntity.class,"attributes"),p,p.attrs);
                 write(field(Entity.class,"finalMovementsThisTick"),p,new ArrayList<>());write(field(Entity.class,"visitedBlocks"),p,new it.unimi.dsi.fastutil.longs.LongOpenHashSet());
                 write(field(Entity.class,"insideEffectCollector"),p,new net.minecraft.world.entity.InsideBlockEffectApplier.StepBasedCollector());
-                write(field(Entity.class,"fluidInteraction"),p,new net.minecraft.world.entity.EntityFluidInteraction(Set.of(net.minecraft.tags.FluidTags.WATER,net.minecraft.tags.FluidTags.LAVA)));
+                write(field(Entity.class,"fluidInteraction"),p,new net.minecraft.world.entity.EntityFluidInteraction());
                 // Keep Entity.random independent: splash and swim pitches must not spend level draws.
                 var entityRandom=net.minecraft.util.RandomSource.create(~0L);
                 write(field(Entity.class,"random"),p,entityRandom);field(Entity.class,"firstTick").setBoolean(p,true);

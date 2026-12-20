@@ -1,9 +1,9 @@
 //! Speaking to servers of an older release: the first layer of the native protocol adapter (roadmap
-//! `older-servers`). Horizon's packets are 26.3's; a server on another protocol numbers them differently.
+//! `older-servers`). Horizon's packets are 26.4's; a server on another protocol numbers them differently.
 //! This maps packet ids per connection state, both ways; a [`Session`] follows one connection's states
 //! and renumbers what goes through it. [`ids`] renumbers the registry ids inside packets as the shared
 //! readers decode them, and `translate` rewrites the packets whose layout changed. An older version is
-//! translated a release at a time (26.1 to 26.2, then 26.2 to 26.3), with its ids mapped straight to the
+//! translated a release at a time (26.2 to 26.3, then 26.3 to 26.4), with its ids mapped straight to the
 //! pinned ones. A Horizon server runs the ids the other way for a client of an older release
 //! ([`ClientSession`], roadmap `older-clients`), when its owner lets such clients join.
 pub mod client_session;
@@ -42,6 +42,8 @@ pub mod v26_1_2;
 mod v26_1_2_ids;
 pub mod v26_2;
 mod v26_2_ids;
+pub mod v26_3;
+mod v26_3_ids;
 
 pub use client_session::ClientSession;
 pub use session::Session;
@@ -57,6 +59,7 @@ pub enum ServerVersion {
     /// The pinned version ([`crate::PROTOCOL_VERSION`]): nothing to translate.
     #[default]
     Current,
+    V26_3,
     V26_2,
     /// 26.1, 26.1.1 and 26.1.2: one protocol.
     V26_1,
@@ -87,8 +90,9 @@ impl ServerVersion {
     }
 
     /// Newest first.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Current,
+        Self::V26_3,
         Self::V26_2,
         Self::V26_1,
         Self::V1_21_11,
@@ -114,6 +118,7 @@ impl ServerVersion {
     pub fn protocol(self) -> i32 {
         match self {
             Self::Current => crate::PROTOCOL_VERSION,
+            Self::V26_3 => v26_3::PROTOCOL,
             Self::V26_2 => v26_2::PROTOCOL,
             Self::V26_1 => v26_1_2::PROTOCOL,
             Self::V1_21_11 => v1_21_11::PROTOCOL,
@@ -134,6 +139,7 @@ impl ServerVersion {
     pub fn name(self) -> &'static str {
         match self {
             Self::Current => crate::GAME_VERSION,
+            Self::V26_3 => v26_3::NAME,
             Self::V26_2 => v26_2::NAME,
             Self::V26_1 => "26.1",
             Self::V1_21_11 => v1_21_11::NAME,
@@ -187,10 +193,13 @@ impl ServerVersion {
             count_first_templates: true,
             ..BEFORE_26_3
         };
+        static V26_3: ids::Ids = ids::Ids {
+            quirks: ids::Quirks::NONE,
+            ..v26_3_ids::IDS
+        };
         static V26_2: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
                 trim_copper_darker: true,
-                block_components_renumbered: true,
                 ..BEFORE_26_3
             },
             ..v26_2_ids::IDS
@@ -199,7 +208,6 @@ impl ServerVersion {
             quirks: ids::Quirks {
                 attribute_ids_renumbered: true,
                 trim_copper_darker: true,
-                block_components_renumbered: true,
                 ..BEFORE_26_3
             },
             ..v26_1_2_ids::IDS
@@ -207,7 +215,6 @@ impl ServerVersion {
         static V1_21_11: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
                 trim_copper_darker: true,
-                block_components_renumbered: true,
                 blocks_attacks_bypass_is_tag: true,
                 ..BEFORE_26_1
             },
@@ -233,7 +240,6 @@ impl ServerVersion {
         static V1_21_10: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
                 trim_copper_darker: true,
-                block_components_renumbered: true,
                 blocks_attacks_bypass_is_tag: true,
                 ..BEFORE_26_1
             },
@@ -262,7 +268,6 @@ impl ServerVersion {
                 count_first_templates: true,
                 optional_profile_fields: true,
                 simple_spell_particles: true,
-                block_components_renumbered: true,
                 blocks_attacks_bypass_is_tag: true,
                 ..BEFORE_26_1
             },
@@ -311,9 +316,6 @@ impl ServerVersion {
                 components_before_1_21_5: true,
                 // 1.21.4's direct trim material still has its own fields (assetName, ingredient, ...).
                 trim_material_asset_group: false,
-                // Stops the flag of 1.21.5 and newer (this spreads from V1_21_5) reaching 1.21.4 and older,
-                // whose block ids and component layouts are not covered by it.
-                block_components_renumbered: false,
                 ..V1_21_5.quirks
             },
             // Vanilla EntityDataSerializers' registration order (not their declaration order).
@@ -402,6 +404,7 @@ impl ServerVersion {
         };
         match self {
             Self::Current => None,
+            Self::V26_3 => Some(&V26_3),
             Self::V26_2 => Some(&V26_2),
             Self::V26_1 => Some(&V26_1),
             Self::V1_21_11 => Some(&V1_21_11),
@@ -470,6 +473,8 @@ impl ServerVersion {
     fn table(self, state: State, direction: Direction) -> &'static [Option<u8>] {
         match (self, direction) {
             (Self::Current, _) => &[],
+            (Self::V26_3, Direction::Clientbound) => v26_3::clientbound(state),
+            (Self::V26_3, Direction::Serverbound) => v26_3::serverbound(state),
             (Self::V26_2, Direction::Clientbound) => v26_2::clientbound(state),
             (Self::V26_2, Direction::Serverbound) => v26_2::serverbound(state),
             (Self::V26_1, Direction::Clientbound) => v26_1_2::clientbound(state),

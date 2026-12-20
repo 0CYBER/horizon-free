@@ -23,9 +23,11 @@ import net.minecraft.util.profiling.InactiveProfiler;
  * Builds vanilla's sound event registry with the real SoundManager.prepare
  * (sounds.json read through a resource manager over the client asset root,
  * files validated against the listed .ogg resources) and Preparations.apply,
- * then resolves SimpleSoundInstances: getOrResolve with a seeded random,
- * getVolume/getPitch, and the instance random's next draw (to fix the number
- * of draws). Lines: "event seed volume pitch".
+ * then resolves SimpleSoundInstances: resolveAndSelectSound with a seeded
+ * random, getVolume/getPitch, and the instance random's next draw (to fix the
+ * number of draws). An instance that does not resolve (no such event, or an
+ * event with nothing to play) prints "sound=none" instead of the sound fields.
+ * Lines: "event seed volume pitch".
  */
 public final class VanillaSoundEventOracle {
     static Field field(Class<?> type, String name) throws Exception {
@@ -36,12 +38,6 @@ public final class VanillaSoundEventOracle {
 
     static String bits(float v) {
         return String.format("%08x", Float.floatToRawIntBits(v));
-    }
-
-    static String sentinel(Sound sound) {
-        if (sound == SoundManager.EMPTY_SOUND) return "empty";
-        if (sound == SoundManager.INTENTIONALLY_EMPTY_SOUND) return "intentionally_empty";
-        return "-";
     }
 
     /** The real registry, prepared from an asset root. */
@@ -80,9 +76,9 @@ public final class VanillaSoundEventOracle {
                 RandomSource random = RandomSource.create(seed);
                 var instance = new SimpleSoundInstance(Identifier.parse(f[0]), SoundSource.MASTER, volume, pitch, random, false, 0,
                     SoundInstance.Attenuation.LINEAR, 0.0, 0.0, 0.0, false);
-                WeighedSoundEvents event = instance.getOrResolve(manager);
-                Sound sound = instance.getSound();
+                boolean resolved = instance.resolveAndSelectSound(manager);
                 StringBuilder sb = new StringBuilder(line);
+                WeighedSoundEvents event = manager.getSoundEvent(instance.getIdentifier());
                 if (event == null) {
                     sb.append(" event=none");
                 } else {
@@ -90,10 +86,15 @@ public final class VanillaSoundEventOracle {
                     if (event.getSubtitle() != null && event.getSubtitle().getContents() instanceof TranslatableContents t) subtitle = t.getKey();
                     sb.append(" event weight=").append(event.getWeight()).append(" subtitle=").append(subtitle);
                 }
+                if (!resolved) {
+                    sb.append(" sound=none next=").append(random.nextLong());
+                    out.println(sb);
+                    continue;
+                }
+                Sound sound = instance.getSound();
                 float v = instance.getVolume();
                 float p = instance.getPitch();
                 sb.append(" sound=").append(sound.getLocation()).append(" path=").append(sound.getPath())
-                    .append(" sentinel=").append(sentinel(sound))
                     .append(" weight=").append(sound.getWeight())
                     .append(" type=").append(sound.getType().name())
                     .append(" stream=").append(sound.shouldStream())

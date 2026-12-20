@@ -372,7 +372,7 @@ pub trait PlacementContext {
     /// World minimum, which can differ from the generator's minimum.
     fn min_y(&mut self) -> Result<i32, PlacementQueryError>;
     fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Result<i32, PlacementQueryError>;
-    /// Whether any column of the square `x..=x + size`, `z..=z + size` has
+    /// Whether any column of the square `x..x + size`, `z..z + size` has
     /// `height(kind)` at least `y`, read faster than column by column; `None`
     /// when the world can't (callers then ask `height` for each column).
     fn any_height_at_least(

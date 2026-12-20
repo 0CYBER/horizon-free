@@ -41,7 +41,7 @@ public final class VanillaBoatRiderOracle {
     static class Lvl extends ServerLevel {
         int next, paddles;
         @Override public void gameEvent(Holder<GameEvent> event, Vec3 pos, GameEvent.Context context) {}
-        Lvl(){super(null,null,null,null,null,null,false,0L,List.of(),false);}
+        Lvl(){super(null,null,null,null,null,null,List.of(),false);}
         @Override public boolean isClientSide(){return true;}
         @Override public int getNextEntityId(){return next++;}
         @Override public void sendPacketToServer(Packet<?> p){if(p instanceof ServerboundPaddleBoatPacket) paddles++;}
@@ -55,6 +55,10 @@ public final class VanillaBoatRiderOracle {
         @Override public void baseTick(){}
         @Override public void move(MoverType t,Vec3 m){}
         @Override protected void applyEffectsFromBlocks(){}
+        // 26.4's AbstractBoat.tick also calls this overload; reaching checkInsideBlocks
+        // NPEs on the stand-in level's null server (debug subscribers), so isolate it
+        // with the no-arg overload above, as the empty stand-in level intends.
+        @Override protected void applyEffectsFromBlocks(java.util.List<net.minecraft.world.entity.Entity.Movement> movements,boolean fallDamage){}
         @Override protected void positionRider(Entity e, Entity.MoveFunction f){}
         @Override public float getGroundFriction(){return 0;}
         @Override public net.minecraft.world.scores.PlayerTeam getTeam(){return null;}
@@ -75,7 +79,7 @@ public final class VanillaBoatRiderOracle {
     }
     static class PacketLevel extends ClientLevel {
         Map<Integer,Entity> byId;
-        PacketLevel(){super(null,null,null,null,0,0,null,false,0L,0);}
+        PacketLevel(){super(null,null,null,null,0,0,null,0);}
         @Override public boolean isClientSide(){return true;}
         @Override public Entity getEntity(int id){return byId.get(id);}
     }
@@ -130,8 +134,8 @@ public final class VanillaBoatRiderOracle {
         field(Entity.class,"vehicle").set(player,ghast);
         field(Entity.class,"vehicle").set(first,ghast);
         boat.startRiding(player,true,false);
-        var spawn = new CommonPlayerSpawnInfo(null,Level.OVERWORLD,1L,GameType.SURVIVAL,
-                Optional.empty(),false,false,Optional.empty(),0,63);
+        var spawn = new CommonPlayerSpawnInfo(null,Level.OVERWORLD,GameType.SURVIVAL,
+                Optional.empty(),false,Optional.empty(),0,63);
         var respawn = new ClientboundRespawnPacket(spawn,(byte)0);
         if (respawn.shouldKeep(ClientboundRespawnPacket.KEEP_ENTITY_DATA)) throw new AssertionError();
         player.setRemoved(Entity.RemovalReason.DISCARDED);

@@ -176,6 +176,7 @@ public final class VanillaServerFilesOracle {
         out.println("server-ip=" + p.serverIp);
         out.println("allow-flight=" + p.allowFlight.get());
         out.println("motd=" + p.motd.get());
+        out.println("status-contact-details=" + p.statusContactDetails);
         out.println("enable-code-of-conduct=" + p.codeOfConduct);
         out.println("bug-report-link=" + p.bugReportLink);
         out.println("force-gamemode=" + p.forceGameMode.get());
@@ -219,6 +220,7 @@ public final class VanillaServerFilesOracle {
         out.println("region-file-compression=" + p.regionFileComression);
         out.println("enable-jmx-monitoring=" + p.enableJmxMonitoring);
         out.println("enable-status=" + p.enableStatus.get());
+        out.println("enable-legacy-status=" + p.enableLegacyStatus);
         out.println("hide-online-players=" + p.hideOnlinePlayers.get());
         out.println("entity-broadcast-range-percentage=" + p.entityBroadcastRangePercentage.get());
         out.println("text-filtering-config=" + p.textFilteringConfig);
@@ -229,6 +231,8 @@ public final class VanillaServerFilesOracle {
         out.println("enforce-secure-profile=" + p.enforceSecureProfile);
         out.println("log-ips=" + p.logIPs);
         out.println("pause-when-empty-seconds=" + p.pauseWhenEmptySeconds.get());
+        out.println("allowed-connection-ids=" + p.allowedConnectionIds);
+        out.println("key-rotation-period-seconds=" + p.keyRotationPeriodSeconds);
         out.println("accepts-transfers=" + p.acceptsTransfers.get());
         String levelSeed;
         try {

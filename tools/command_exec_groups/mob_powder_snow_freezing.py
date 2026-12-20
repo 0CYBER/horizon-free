@@ -7,7 +7,7 @@ TAG_FREEZE = 15992  # UUIDs of mob_powder_snow_freezing's mobs
 def cases(cmd, setup):
     """`LivingEntity.aiStep` melts `TicksFrozen` by 2 outside powder snow, and powder snow's `FREEZE` effect
     (`InsideBlockEffectType`, run from `applyEffectsFromBlocks`) adds 1 a tick inside it: a mob in powder snow
-    freezes one tick a tick, once. A stray is in `#freeze_immune_entity_types` and stays at 0."""
+    freezes one tick a tick, once. A stray is in `#immune_to_freezing` and stays at 0."""
     x0, y0, z0 = 20, 236, 24
     kinds = ['pig', 'villager', 'zombie', 'stray']
     ops = []

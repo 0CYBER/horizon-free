@@ -138,6 +138,7 @@ pub const EFFECTS: &[EffectDef] = &[
     fx(37, "oozing", 10092451, H),
     fx(38, "infested", 9214860, H),
     fx(39, "breath_of_the_nautilus", 65518, B),
+    fx(40, "freezing", 10415854, H),
 ];
 /// The effects content mods declare, registered after vanilla's.
 static MOD_EFFECTS: OnceLock<Vec<EffectDef>> = OnceLock::new();
@@ -420,6 +421,8 @@ pub const POTIONS: &[PotionDef] = &[
     p("weaving", "weaving", &[("weaving", 3600, 0)]),
     p("oozing", "oozing", &[("oozing", 3600, 0)]),
     p("infested", "infested", &[("infested", 3600, 0)]),
+    p("freezing", "freezing", &[("freezing", 900, 0)]),
+    p("long_freezing", "freezing", &[("freezing", 1800, 0)]),
 ];
 pub fn potion(id: &str) -> Option<&'static PotionDef> {
     let id = id.trim_start_matches("minecraft:");
@@ -476,6 +479,29 @@ mod tests {
         assert_eq!(sprite("speed"), "mob_effect/speed");
         assert_eq!(sprite("minecraft:speed"), "mob_effect/speed");
         assert_eq!(sprite("ruby:curse/dark"), "ruby:mob_effect/curse/dark");
+    }
+
+    /// `MobEffects.FREEZING` and `Potions.FREEZING` / `LONG_FREEZING`: the
+    /// harmful 10415854 effect, 45 s and 90 s, under the shared `freezing`
+    /// name (so a long potion still reads "Potion of Freezing").
+    #[test]
+    fn freezing_effect_and_potions_match_vanilla() {
+        let effect = effect("minecraft:freezing").expect("freezing effect");
+        assert_eq!(effect.color, 10415854);
+        assert_eq!(effect.category, Category::Harmful);
+        assert!(!effect.instant);
+        assert_eq!(effect.index, 40);
+        assert_eq!(
+            potion("freezing").expect("freezing potion").effects,
+            &[("freezing", 900, 0)]
+        );
+        assert_eq!(
+            potion("long_freezing")
+                .expect("long freezing potion")
+                .effects,
+            &[("freezing", 1800, 0)]
+        );
+        assert_eq!(potion_color(Some("freezing")), 10415854);
     }
 
     /// `PotionContents.getColorOptional`: each visible effect's colour weighted by its

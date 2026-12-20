@@ -171,6 +171,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "valid false Item stack with stack size of {count} was larger than maximum: {maximum}"
                             )?;
                         }
+                        // This bundle probe uses the default broken-state rule. The item-template
+                        // fixture separately supplies durability values and covers both errors.
+                        Err(ValidationError::Broken | ValidationError::NegativeMaxDamage) => {
+                            return Err(
+                                "unexpected durability failure in bundle-weight probe".into()
+                            );
+                        }
                     }
                 }
                 _ => panic!(),

@@ -75,7 +75,7 @@ public final class VanillaBlockPlacementOracle {
         RandomSource random;
         boolean obstructed;
         World() {
-            super(null, null, null, null, null, null, false, 0L, List.of(), false);
+            super(null, null, null, null, null, null, List.of(), false);
         }
         @Override public BlockState getBlockState(BlockPos p) { return cells.getOrDefault(p, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()); }
         @Override public FluidState getFluidState(BlockPos p) { return getBlockState(p).getFluidState(); }
@@ -132,7 +132,7 @@ public final class VanillaBlockPlacementOracle {
                 var pos = new BlockPos(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt());
                 var face = Direction.from3DDataValue(f.get("face").getAsInt());
                 String result;
-                FakePlayer player = null;
+                FakePlayer player = null; // Only a player placement can send the build-limit message.
                 try {
                     var held = new ItemStack(item);
                     BlockPlaceContext context;

@@ -243,6 +243,9 @@ impl PlacementModifier {
             "minecraft:fixed_placement" => {
                 let values: Vec<Box<RawValue>> =
                     serde_json::from_str(required(&object, "positions")?.get())?;
+                if values.is_empty() {
+                    return Err(DecodeError::Field("fixed positions"));
+                }
                 if values.len() > 8192 {
                     return Err(DecodeError::Field("fixed positions"));
                 }
@@ -432,16 +435,18 @@ impl PlacementModifier {
                 if nx < 0 || ny < 0 || nz < 0 {
                     return Ok(());
                 }
-                for dx in 0..=nx {
-                    for dy in 0..=ny {
-                        for dz in 0..=nz {
+                // `CuboidPlacement.modify`: sizes are extents, not inclusive
+                // bounds, and a one-cell axis is a face at index zero.
+                for dx in 0..nx {
+                    for dy in 0..ny {
+                        for dz in 0..nz {
                             if *remaining == 0 {
                                 return Err(PlacementError::WorkLimit);
                             }
                             *remaining -= 1;
-                            let bx = dx == 0 || dx == nx;
-                            let by = dy == 0 || dy == ny;
-                            let bz = dz == 0 || dz == nz;
+                            let bx = dx == 0 || dx == nx - 1;
+                            let by = dy == 0 || dy == ny - 1;
+                            let bz = dz == 0 || dz == nz - 1;
                             if !include_edges && (u8::from(bx) + u8::from(by) + u8::from(bz)) >= 2 {
                                 continue;
                             }

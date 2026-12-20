@@ -129,7 +129,7 @@ horizon-world level::tests::pistons_push_and_sticky_pistons_pull lib daily resou
 horizon-world level::tests::placement_merges_slabs_and_stacks lib daily resources
 horizon-world level::tests::placement_orients_blocks lib daily resources
 horizon-world level::tests::placing_and_breaking_report_the_affected_state lib daily resources
-horizon-world level::tests::player_breaks_fire_with_extinguish_not_generic_break_event lib daily resources
+horizon-world level::tests::player_breaks_fire_with_generic_break_event_like_any_block lib daily resources
 horizon-world level::tests::portals::a_portal_frame_holds_2_to_21_by_3_to_21_blocks lib daily resources
 horizon-world level::tests::random_tick_hook_can_change_the_block_and_skip_its_own_tick lib daily resources
 horizon-world level::tests::redstone::a_client_neither_bends_nor_drops_a_rail_on_its_own lib daily resources

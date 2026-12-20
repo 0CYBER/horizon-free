@@ -44,6 +44,9 @@ def cases(count, seed):
         'shift 0.125 0.0 0.25 12 4', 'tick',
         'shift 0.0 0.0 0.0 18 2', 'tick', 'tick', 'tick',
     ]
+    # 26.4: an interpolated step interval of 1 (the `I` kind) after a straight move.
+    lines += ['case 3 0 64 0 0 0', 'move L 3 64 0 R 30 0', 'tick',
+              'move I 1 5 64 0 2 R 45 0', 'tick', 'tick', 'tick']
     for interval in (1, 2, 3):
         # The knockback: a packet for the hit tick's move, then every interval (each phase).
         for phase in range(interval):

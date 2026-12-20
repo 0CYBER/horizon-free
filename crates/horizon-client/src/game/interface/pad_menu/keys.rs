@@ -43,7 +43,6 @@ impl Game<'_> {
         self.pad_keyboard_captures()
             || playing_screen(Screen::Chat)
             || (playing_screen(Screen::Creative) && self.creative_screen.tab().search)
-            || self.recipe_search_focused()
             || self.mod_browser_typing()
             || self.station_typing()
             || self.screen == Screen::CommandBlock
@@ -84,6 +83,17 @@ impl Game<'_> {
         let nav = key_focus::nav_of(key, self.has_shift_down());
         if nav.is_none() && key != KeyCode::Escape {
             return false;
+        }
+        // Tab closes the recipe book's alternatives overlay, as Escape does
+        // (26.4); the focus starts again on the book's widgets next frame.
+        // A dialog takes Tab: the overlay behind it is closed when it is
+        // reached again, not by the key the dialog needs.
+        if matches!(nav, Some(key_focus::Nav::Tab { .. }))
+            && self.recipe_overlay_open()
+            && !self.dialog_open()
+        {
+            self.close_recipe_overlay();
+            return true;
         }
         if !self.key_focus_screen() || self.key_focus_blocked() {
             return false;
@@ -198,10 +208,17 @@ impl Game<'_> {
                 }
             }
             (Act::Press, Some(focus)) => {
-                let focus = game.pad_reveal(focus);
-                game.pad.menu.focus = Some(focus);
-                // AbstractButton.keyPressed: onPress, with its click sound.
-                game.pad_click_at(event_loop, focus.center(), false);
+                // Ctrl+Enter on a focused recipe opens its alternatives
+                // overlay instead of placing it (26.4); Ctrl+Space stays the
+                // normal placement.
+                let ctrl_enter = matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
+                    && game.recipe_book_ctrl_enter(focus);
+                if !ctrl_enter {
+                    let focus = game.pad_reveal(focus);
+                    game.pad.menu.focus = Some(focus);
+                    // AbstractButton.keyPressed: onPress, with its click sound.
+                    game.pad_click_at(event_loop, focus.center(), false);
+                }
             }
             (Act::ClearFocus, _) => game.pad.menu.clear_keyboard_focus(),
             (Act::ToggleSlider, _) => game.pad.menu.slider_edit = !slider_edit,
@@ -304,6 +321,9 @@ impl Game<'_> {
             && let Some(title) = self.title.as_mut()
         {
             title.blur_field();
+        }
+        if left.is_some_and(|l| l.kind == Kind::Field) && target.kind != Kind::Field {
+            self.recipe_search_blur();
         }
         match target.kind {
             Kind::Field => self.key_focus_sends(|game| {

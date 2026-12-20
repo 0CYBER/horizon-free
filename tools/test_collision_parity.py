@@ -22,7 +22,7 @@ def counts(output):
     if len(found) != 1:
         raise AssertionError(f"Missing collision counts: {found}")
     result = found[0]
-    if result["registry_states"] != 35723 or result["cached_states"] + result["uncached_states"] != result["registry_states"] or result["queries"] != result["cached_states"] * 6 or result["unique_shapes"] <= 0:
+    if result["registry_states"] != 37840 or result["cached_states"] + result["uncached_states"] != result["registry_states"] or result["queries"] != result["cached_states"] * 6 or result["unique_shapes"] <= 0:
         raise AssertionError(f"Incomplete collision coverage: {result}")
     return result
 

@@ -42,7 +42,8 @@ pub enum Change {
     /// ClientboundSetEntityMotionPacket for the player itself: its new velocity, as the client
     /// decodes it.
     Velocity([f64; 3]),
-    /// ClientboundExplodePacket's player knockback, added to the velocity.
+    /// ClientboundAddEntityMotionPacket's impulse for the player itself (an
+    /// explosion's push), added to the velocity.
     Knockback([f64; 3]),
     /// ClientboundUpdateAttributesPacket for the player itself: the server's attributes as the
     /// packet left them ([`Worn`]), but for the movement speed's sprint modifier, which the

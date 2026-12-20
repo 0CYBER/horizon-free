@@ -35,7 +35,7 @@ fn host_data_version_matches_a_freshly_saved_chunk() {
         let Some(Tag::Int(version)) = saved.tag.get("DataVersion") else {
             panic!("saved chunk must have an integer DataVersion");
         };
-        assert_eq!(*version, horizon_core::version::DATA_VERSION);
+        assert_eq!(*version, horizon_world::WORLD_DATA_VERSION);
 
         let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Setup);
         for role in [

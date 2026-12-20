@@ -102,7 +102,7 @@ impl Game<'_> {
             }
             // ServerboundPlayerActionPacket.Action.STAB.
             self.send(S::PlayerAction(play::PlayerAction {
-                action: 8,
+                action: 9,
                 pos: [0; 3],
                 direction: 0,
                 sequence: 0,

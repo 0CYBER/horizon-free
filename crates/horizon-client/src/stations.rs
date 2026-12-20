@@ -2048,7 +2048,7 @@ mod tests {
         assert_eq!(e.full_name("minecraft:sharpness", 5).0, "Sharpness V");
         assert_eq!(e.enchantable("minecraft:golden_sword"), 22);
         // Brewing: water + nether wart = awkward.
-        assert_eq!(data.brewing.recipes.len(), 279);
+        assert_eq!(data.brewing.recipes.len(), 292);
         let water = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
         let r = data
             .brewing

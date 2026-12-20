@@ -1,0 +1,2 @@
+# A guest off-hand snowball throws on the UseItem packet (26.4 server networking), using prepared vanilla resources.
+horizon-client game::remote::interaction_event_tests::item_fallthrough_tests::guest_offhand_snowball_throws_on_the_use_item_packet lib daily resources

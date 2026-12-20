@@ -1,7 +1,7 @@
 //! Resolves sound instances through Horizon's sound event registry for
 //! `tools/test_sound_event_parity.py`: `sound_event_fixture ROOT INPUT OUTPUT [NAMES]`.
 use horizon_client::sound_engine::{Attenuation, MASTER, SoundEngine, SoundInstance};
-use horizon_client::sound_events::{Sentinel, SoundRegistry};
+use horizon_client::sound_events::SoundRegistry;
 use horizon_core::random::{LegacyRandom, RandomSource};
 use std::io::Write;
 
@@ -42,28 +42,30 @@ pub fn main() {
             false,
         );
         let id = engine.add(instance, true);
-        engine.resolve(id);
-        let weight = engine.registry.weight(&event);
-        let i = engine.instance_mut(id).expect("instance");
+        let resolved = engine.resolve(id);
         let mut s = line.to_owned();
-        match &i.event {
+        match engine.registry.get(&event) {
             None => s.push_str(" event=none"),
-            Some(subtitle) => s.push_str(&format!(
-                " event weight={weight} subtitle={}",
-                subtitle.as_deref().unwrap_or("-")
+            Some(e) => s.push_str(&format!(
+                " event weight={} subtitle={}",
+                engine.registry.weight(&event),
+                e.subtitle.as_deref().unwrap_or("-")
             )),
         }
+        if !resolved {
+            let i = engine.instance_mut(id).expect("instance");
+            s.push_str(&format!(" sound=none next={}", i.random.next_long()));
+            writeln!(out, "{s}").expect("write");
+            engine.release(id);
+            continue;
+        }
+        let i = engine.instance_mut(id).expect("instance");
         let v = i.get_volume();
         let p = i.get_pitch();
         let sound = i.sound.clone().expect("resolved");
         let (namespace, path) = sound.path();
-        let sentinel = match sound.sentinel {
-            Sentinel::None => "-",
-            Sentinel::Empty => "empty",
-            Sentinel::IntentionallyEmpty => "intentionally_empty",
-        };
         s.push_str(&format!(
-            " sound={} path={namespace}:{path} sentinel={sentinel} weight={} type={} stream={} preload={} attenuation={} volume={} pitch={} range={} next={}",
+            " sound={} path={namespace}:{path} weight={} type={} stream={} preload={} attenuation={} volume={} pitch={} range={} next={}",
             sound.location,
             sound.weight,
             if sound.event { "SOUND_EVENT" } else { "FILE" },

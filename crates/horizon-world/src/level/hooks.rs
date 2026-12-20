@@ -94,6 +94,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     }
                 }
                 Class::Hopper => self.hopper_check_powered(pos, state),
+                Class::Jukebox => self.jukebox_neighbor_changed(pos, state),
                 Class::Liquid => self.liquid_block_changed(pos, state),
                 Class::Note => self.note_neighbor_changed(pos, state),
                 Class::PistonBase => self.piston_check_if_extend(pos, state),
@@ -557,12 +558,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if !creative && data.is(Class::Tnt) && b.table.bool(state, p.unstable) {
             self.prime_tnt(pos);
         }
-        // BaseFireBlock emits extinguish and suppresses generic destroy particles/sound.
-        if data.is(Class::BaseFire) {
-            self.level_event(1009, pos, 0);
-        } else {
-            self.level_event_from(source, 2001, pos, state.0 as i32);
-        }
+        // `Block.playerWillDestroy` spawns the generic destroy particles.
+        // 26.4 dropped `BaseFireBlock`'s extinguish override, so fire breaks
+        // like any other block here.
+        self.level_event_from(source, 2001, pos, state.0 as i32);
         self.game_event(pos, "minecraft:block_destroy");
         let removed = self.remove_block(pos, false);
         // MovingPistonBlock.destroy: a moving piston the player broke takes
@@ -846,6 +845,19 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         });
         self.schedule_tick(pos, b.block(state), 100);
         true
+    }
+    /// `JukeboxBlock.neighborChanged`: `withUpdatedPlaylistMode`, written
+    /// back with flag 2 only when the mode actually changed.
+    pub(crate) fn jukebox_neighbor_changed(&mut self, pos: BlockPos, state: BlockStateId) {
+        let b = self.b;
+        let next = b.table.set_bool(
+            state,
+            b.props.playlist_mode,
+            self.jukebox_is_in_playlist_mode(pos),
+        );
+        if next != state {
+            self.set_block(pos, next, 2);
+        }
     }
     /// `BigDripleafBlock.resetTilt`.
     pub(crate) fn big_dripleaf_reset_tilt(&mut self, pos: BlockPos, state: BlockStateId) {

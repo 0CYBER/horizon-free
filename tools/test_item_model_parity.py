@@ -360,7 +360,8 @@ def definition_cases(rows):
 import struct
 def float_bits(value):
     return struct.unpack('<I', struct.pack('<f', value))[0]
-THIN = (float_bits(7.5 / 16), float_bits(8.5 / 16))
+# 26.4 extruded layers: sides span 7.5-0.001*layer .. 8.5+0.001*layer (layer <= 4).
+THIN = (float_bits(7.49 / 16), float_bits(8.51 / 16))
 
 
 def canonical_quads(quads):

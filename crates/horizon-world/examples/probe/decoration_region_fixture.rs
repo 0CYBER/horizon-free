@@ -89,9 +89,13 @@ impl<W: Write> FeatureWorld for World<'_, W> {
 }
 impl<W: Write> PlacementContext for World<'_, W> {
     fn biome_identity(&mut self, p: [i32; 3]) -> Result<DecorationBiome, PlacementQueryError> {
+        // Vanilla 26.4's LevelReader.getBiome falls back to the uncached
+        // (resident noise) biome when the chunk is below BIOMES, which is
+        // what the oracle's zoom reads; mirror that here instead of
+        // TerrainRegion::biome_at's generation-status check.
         let id = *self
-            .region
-            .biome_at(&self.biomes, BlockPos::new(p[0], p[1], p[2]))
+            .biomes
+            .noise_biome(self.biomes.quart_at_block(BlockPos::new(p[0], p[1], p[2])))
             .map_err(|e| PlacementQueryError::Failed(e.to_string()))?;
         writeln!(self.out, "biome {} {} {} {}", p[0], p[1], p[2], id.0)
             .map_err(|e| PlacementQueryError::Failed(e.to_string()))?;

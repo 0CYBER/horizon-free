@@ -16,6 +16,7 @@ import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -50,7 +51,10 @@ public final class VanillaWorldSpawnOracle {
         try (var out = new PrintWriter(Files.newBufferedWriter(Path.of(args[0]), StandardCharsets.UTF_8))) {
             for (int i = 1; i < args.length; i++) {
                 long seed = Long.parseLong(args[i]);
-                var randomState = RandomState.create(world.lookupOrThrow(Registries.NOISE), seed, settings.value());
+                var noiseSettings = settings.value().noiseSettings();
+                var randomState = RandomState.createForGenerator(
+                    world.lookupOrThrow(Registries.NOISE), seed, generator,
+                    LevelHeightAccessor.create(noiseSettings.minY(), noiseSettings.height()));
                 BlockPos spawn = NoiseSpawnFinder.findSpawnPosition(
                     settings.value().spawnTarget(), randomState.samplersWithContext(SamplerContext.builder().enableCaches().build()));
                 ChunkPos origin = generator.getOrigin(randomState);

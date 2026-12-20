@@ -714,6 +714,7 @@ pub fn transient(m: &Mob, a: Attr) -> Option<(f64, Op)> {
         Species::Zombie
         | Species::Husk
         | Species::Drowned
+        | Species::Frostbite
         | Species::ZombieVillager
         | Species::ZombifiedPiglin => Some((0.5, Op::AddMultipliedBase)),
         Species::Piglin => Some((f64::from(0.2f32), Op::AddMultipliedBase)),
@@ -1224,6 +1225,7 @@ fn zombie(s: Species) -> bool {
         Species::Zombie
             | Species::Husk
             | Species::Drowned
+            | Species::Frostbite
             | Species::ZombieVillager
             | Species::ZombifiedPiglin
     )
@@ -1764,6 +1766,13 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
                         _ => "minecraft:iron_shovel",
                     };
                     set_item(m, MAINHAND, weapon);
+                }
+            }
+            S::Frostbite => {
+                // `Frostbite.populateDefaultEquipmentSlots`: no armour or melee
+                // weapon, one in four with the ice ball it throws.
+                if self.float() > 0.75 {
+                    set_item(m, MAINHAND, "minecraft:ice_ball");
                 }
             }
             S::Drowned => {
@@ -2624,6 +2633,9 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
             }
             S::Husk => self.husk(m, g, reason),
             S::Drowned => self.drowned(m, g, reason),
+            // RangedZombie inherits Zombie.finalizeSpawn; its own
+            // populateDefaultEquipmentSlots gives the ice ball.
+            S::Frostbite => self.zombie(m, g, reason),
             s if skeleton(s) => self.skeleton(m, g),
             S::Spider => self.spider(m, g, reason),
             // CaveSpider.finalizeSpawn returns at once.

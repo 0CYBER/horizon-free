@@ -1655,7 +1655,7 @@ impl Game<'_> {
         data.extend(respawn_crystals_to_nbt(&f.respawn_crystals));
         let tag = Tag::compound([
             ("data", Tag::compound(data)),
-            ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+            ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
         ]);
         let path = self.fight_path();
         let ok = if self.shares_level_data() {

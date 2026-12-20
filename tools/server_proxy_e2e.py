@@ -5,7 +5,7 @@
 
 `horizon-server run` supervises Horizon's dedicated server with `[proxy] enabled = true`: the supervisor listens
 on the public port, the game on 127.0.0.1 behind it with Velocity forwarding. The player is a small client
-written here (the protocol of 26.3: handshake, login, configuration, play), because the check is on one TCP
+written here (the protocol of 26.4: handshake, login, configuration, play), because the check is on one TCP
 connection: a horizon-bots player cannot say whether its connection was the same one.
 
 Steps, each checked:
@@ -47,13 +47,13 @@ import lab  # noqa: E402
 from server_bench import DONE, Server  # noqa: E402
 
 EXE = '.exe' if os.name == 'nt' else ''
-PROTOCOL = 777
+PROTOCOL = 778
 NAME = 'Prox'
 
-# Packet ids of protocol 777 (crates/horizon-protocol/src/ids.rs).
+# Packet ids of protocol 778 (crates/horizon-protocol/src/ids.rs).
 HANDSHAKE, LOGIN_START, LOGIN_ACK = 0, 0, 3
 CFG_FINISH, CFG_KEEP_ALIVE, CFG_PING, CFG_KNOWN_PACKS, CFG_DISCONNECT = 3, 4, 5, 15, 2
-PLAY_KEEP_ALIVE_IN, PLAY_KEEP_ALIVE_OUT, PLAY_LOGIN, PLAY_DISCONNECT, PLAY_START_CONFIG = 45, 28, 50, 32, 120
+PLAY_KEEP_ALIVE_IN, PLAY_KEEP_ALIVE_OUT, PLAY_LOGIN, PLAY_DISCONNECT, PLAY_START_CONFIG = 46, 28, 51, 33, 121
 PLAY_CHAT_COMMAND, PLAY_CONFIG_ACK = 7, 16
 
 

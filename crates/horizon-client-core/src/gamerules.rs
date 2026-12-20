@@ -12,7 +12,7 @@ use {
         nbt,
         nbt::{Limits, NamedTag, Tag},
     },
-    horizon_world::{DATA_VERSION, compression::Compression},
+    horizon_world::compression::Compression,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -592,7 +592,7 @@ impl GameRules {
             name: "".into(),
             tag: Tag::compound([
                 ("data", Tag::Compound(data)),
-                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
             ]),
         }
     }

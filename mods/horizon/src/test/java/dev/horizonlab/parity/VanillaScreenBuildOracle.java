@@ -29,7 +29,7 @@ import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ClientRecipeContainer;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
+import net.minecraft.client.multiplayer.ClientSuggestionContext;
 import net.minecraft.client.multiplayer.chat.ChatAbilities;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
@@ -71,7 +71,7 @@ public final class VanillaScreenBuildOracle {
         Field f = owner.getDeclaredField(name);
         long offset = (long) unsafe.getClass().getMethod("objectFieldOffset", Field.class).invoke(unsafe, f);
         Class<?> t = f.getType();
-        String setter = t == int.class ? "putInt" : t == boolean.class ? "putBoolean" : "putObject";
+        String setter = t == int.class ? "putInt" : t == boolean.class ? "putBoolean" : t == double.class ? "putDouble" : "putObject";
         Class<?> param = t.isPrimitive() ? t : Object.class;
         unsafe.getClass().getMethod(setter, Object.class, long.class, param).invoke(unsafe, target, offset, value);
     }
@@ -96,6 +96,9 @@ public final class VanillaScreenBuildOracle {
         var font = alloc(Font.class);
         put(font, Font.class, "splitter", new StringSplitter((codePoint, style) -> 6f));
         put(mc, Minecraft.class, "font", font);
+        // 26.4 ChatScreen.init asks allowChatOnlyWithFriend, which joins this future.
+        put(mc, Minecraft.class, "userPropertiesFuture", java.util.concurrent.CompletableFuture.completedFuture(
+            new com.mojang.authlib.minecraft.UserApiService.UserProperties(Set.of(), Map.of())));
         var instance = Minecraft.class.getDeclaredField("instance");
         instance.setAccessible(true);
         instance.set(null, mc);
@@ -170,8 +173,9 @@ public final class VanillaScreenBuildOracle {
         put(mc, Minecraft.class, "textInputManager", alloc(NoTextInput.class));
         put(mc.player, LocalPlayer.class, "chatAbilities", ChatAbilities.NO_RESTRICTIONS);
         var connection = alloc(ClientPacketListener.class);
-        put(connection, ClientPacketListener.class, "commands", new com.mojang.brigadier.CommandDispatcher<ClientSuggestionProvider>());
-        put(connection, ClientPacketListener.class, "suggestionsProvider", alloc(ClientSuggestionProvider.class));
+        // 26.4: the command dispatcher lives in the SuggestionBox on the common listener.
+        put(connection, net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl.class, "commandSuggestions", net.minecraft.commands.SuggestionBox.EMPTY);
+        put(connection, ClientPacketListener.class, "suggestionsProvider", alloc(ClientSuggestionContext.class));
         put(mc.player, LocalPlayer.class, "connection", connection);
         Screen screen = switch (kind) {
             case "chat" -> new InBedChatScreen("", false);
@@ -230,7 +234,7 @@ public final class VanillaScreenBuildOracle {
         field.setAccessible(true);
         unsafe = field.get(null);
         allocate = unsafe.getClass().getMethod("allocateInstance", Class.class);
-        hovered = AbstractContainerScreen.class.getDeclaredMethod("getHoveredSlot", double.class, double.class);
+        hovered = AbstractContainerScreen.class.getDeclaredMethod("getHoveredSlot");
         hovered.setAccessible(true);
         minecraft();
         var player = player();
@@ -283,7 +287,17 @@ public final class VanillaScreenBuildOracle {
                     var icons = new JsonArray();
                     for (var child : pause.children()) {
                         if (!(child instanceof AbstractButton button)) continue;
-                        if (button instanceof SpriteIconButton) {
+                        // 26.4: the disconnect row is a DraftIconButton (a
+                        // SpriteIconButton with a label and full width), not an
+                        // icon: report it with the labelled buttons.
+                        if (button instanceof net.minecraft.client.gui.screens.reporting.DraftIconButton) {
+                            var rect = new JsonArray();
+                            rect.add(button.getX());
+                            rect.add(button.getY());
+                            rect.add(button.getWidth());
+                            rect.add(button.getMessage().getString());
+                            buttons.add(rect);
+                        } else if (button instanceof SpriteIconButton) {
                             icons.add(pair(button.getX(), button.getY()));
                         } else {
                             var rect = new JsonArray();
@@ -305,12 +319,10 @@ public final class VanillaScreenBuildOracle {
                 put(screen, Screen.class, "minecraft", mc);
                 screen.init(width, height);
                 if (c.has("book") && c.get("book").getAsBoolean() && screen instanceof AbstractRecipeBookScreen book) {
-                    // The book's visibility moves the menu beside it (updateScreenPosition).
+                    // The book's visibility moves the menu beside it (updateScreenPositions).
                     var component = (RecipeBookComponent) field(book, AbstractRecipeBookScreen.class, "recipeBookComponent");
-                    put(component, RecipeBookComponent.class, "visible", true);
-                    int imageWidth = (int) field(screen, AbstractContainerScreen.class, "imageWidth");
-                    int moved = component.updateScreenPosition(width, imageWidth);
-                    put(screen, AbstractContainerScreen.class, "leftPos", moved);
+                    put(component, AbstractWidget.class, "visible", true);
+                    book.updateScreenPositions();
                 }
                 int left = (int) field(screen, AbstractContainerScreen.class, "leftPos");
                 int top = (int) field(screen, AbstractContainerScreen.class, "topPos");
@@ -326,15 +338,31 @@ public final class VanillaScreenBuildOracle {
                     slots.add(pair(left + slot.x, top + slot.y));
                 }
                 result.add("slots", slots);
+                // 26.4: getHoveredSlot reads the scaled mouse position from the mouse
+                // handler; with the window's screen size set to its GUI size the scaled
+                // position is the handler's exactly.
+                put(window, Window.class, "width", width);
+                put(window, Window.class, "height", height);
+                put(mc, Minecraft.class, "window", window);
+                var mouse = alloc(net.minecraft.client.MouseHandler.class);
+                put(mc, Minecraft.class, "mouseHandler", mouse);
+                // SlotWidget.isMouseOver only counts while the last input was the mouse.
+                put(mc, Minecraft.class, "lastInputType", InputType.MOUSE);
                 var hits = new JsonArray();
                 for (var point : c.getAsJsonArray("points")) {
                     double x = point.getAsJsonArray().get(0).getAsDouble();
                     double y = point.getAsJsonArray().get(1).getAsDouble();
-                    var hover = (Slot) hovered.invoke(screen, x, y);
-                    if (hover == null) hits.add(JsonNull.INSTANCE);
-                    else hits.add(pair(left + hover.x, top + hover.y));
+                    put(mouse, net.minecraft.client.MouseHandler.class, "xpos", x);
+                    put(mouse, net.minecraft.client.MouseHandler.class, "ypos", y);
+                    var widget = (net.minecraft.client.gui.components.inventory.SlotWidget) hovered.invoke(screen);
+                    if (widget == null) hits.add(JsonNull.INSTANCE);
+                    else {
+                        var hover = widget.slot();
+                        hits.add(pair(left + hover.x, top + hover.y));
+                    }
                 }
                 result.add("hits", hits);
+                put(mc, Minecraft.class, "lastInputType", InputType.KEYBOARD_TAB);
             } catch (Throwable e) {
                 Throwable t = e instanceof InvocationTargetException ite ? ite.getCause() : e;
                 result.addProperty("error", t.toString());

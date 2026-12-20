@@ -34,7 +34,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 /**
- * Item stacks as a server sends them (ItemStack.OPTIONAL_STREAM_CODEC), for
+ * Item stacks as a 26.4 server sends them (ItemStack.OPTIONAL_STREAM_CODEC), for
  * every data component: each default component value of every vanilla item
  * set on a stick (so it is in the patch), the SNBT fixtures given in a file
  * (one `label<TAB>stack SNBT` per line), and a few patches built directly.

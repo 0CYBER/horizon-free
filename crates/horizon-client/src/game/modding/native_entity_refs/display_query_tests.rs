@@ -122,6 +122,7 @@ fn a_client_queries_tracked_display_entities_without_picking_them() {
             path: PositionPath::Linear([10.5, 152.0, 4.0]),
             yaw: 0.0,
             pitch: 0.0,
+            head_yaw: 0.0,
             on_ground: false,
         }))
         .unwrap();

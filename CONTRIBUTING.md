@@ -1,6 +1,6 @@
 # Contributing to Horizon
 
-Thanks for helping. Horizon is Minecraft: Java Edition 26.3 rewritten in Rust, and the one rule that shapes
+Thanks for helping. Horizon is Minecraft: Java Edition 26.4 rewritten in Rust, and the one rule that shapes
 everything is that **it plays like vanilla**: first exactly like it, then better where players gain from it
 ([vanilla first, then better](#vanilla-first-then-better)). This page is the short version of how we work; questions are
 welcome on [Discord](https://discord.gg/playhorizon).
@@ -29,7 +29,7 @@ the registry, and their docs ([mods](docs/mods.md), [native mods](docs/native-mo
 
 - **Prerequisites:** Rust (stable), Python 3.11+, JDK 25, git 2.38 or newer, and on Linux the ALSA and udev headers
   (`libasound2-dev libudev-dev`; Void Linux: `base-devel pkg-config alsa-lib-devel eudev-libudev-devel`).
-- **Resources:** Horizon never downloads the game; it prepares its resources from your own copy of Minecraft 26.3, as
+- **Resources:** Horizon never downloads the game; it prepares its resources from your own copy of Minecraft 26.4, as
   described in [Build from source](docs/native-client.md#run-from-a-checkout).
 - **Commands:**
 
@@ -46,7 +46,7 @@ Horizon gets there in two stages. First it plays exactly like vanilla; that is w
 improves on vanilla where players gain from it, mostly speed: FPS, TPS, loading, memory.
 
 Wherever vanilla has a feature, vanilla is the specification, down to the order of random calls. "Parity" here means
-Horizon gives the same results as the pinned 26.3 client and server for the same inputs, checked by a **harness**: a
+Horizon gives the same results as the pinned 26.4 client and server for the same inputs, checked by a **harness**: a
 `tools/test_*_parity.py` script that runs a small Java oracle against the real game and a Rust probe against Horizon,
 and compares their outputs.
 
@@ -82,7 +82,7 @@ Parity is about what players and the vanilla game see, not about copying vanilla
 multithreaded server tick, rendering, chunk loading, memory) doesn't have to keep vanilla's internal order or its
 exact random calls. It has to work together with normal Minecraft:
 
-- **Vanilla clients and servers still work with it.** A vanilla 26.3 client plays on a Horizon server, Horizon joins
+- **Vanilla clients and servers still work with it.** A vanilla 26.4 client plays on a Horizon server, Horizon joins
   vanilla servers, and saves and worlds open in both, as before.
 - **The game still plays the same.** Farms, redstone, mobs and drops work the way players know from vanilla. A
   difference may only show where no player can rely on it, such as which of two mobs ticks first or exactly which

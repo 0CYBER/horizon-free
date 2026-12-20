@@ -25,6 +25,12 @@ def run_logged(command, build, name, timeout=900, **kwargs):
             runner([str(c) for c in command], cwd=lab.ROOT, check=True, timeout=timeout,
                    stdout=log, stderr=subprocess.STDOUT, **kwargs)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if Path(str(command[0])).name == 'javac':
+                try:
+                    log.flush()
+                    base.print_javac_error_locations(path)
+                except Exception:  # best effort, as below
+                    pass
             if compile_only(command):
                 try:
                     log.flush()
@@ -98,10 +104,10 @@ def compile_oracle(build, oracle_name, jars, libraries, java_major):
     return classes, dependencies, oracle
 
 
-def build_probe(build, example):
+def build_probe(build, example, timeout=3600):
     """Build the horizon-client probe binary; returns the command that runs probe `example`."""
     run_logged(['cargo', 'build', '--locked', '-p', 'horizon-client-lib', '--example', 'client_probe'],
-               build, 'compile-rust-' + example, env=dict(os.environ, CARGO_BUILD_JOBS='3'))
+               build, 'compile-rust-' + example, timeout=timeout, env=dict(os.environ, CARGO_BUILD_JOBS='3'))
     import json
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1'], cwd=lab.ROOT))

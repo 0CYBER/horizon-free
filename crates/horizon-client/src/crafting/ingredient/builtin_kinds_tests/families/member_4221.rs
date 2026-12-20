@@ -228,13 +228,13 @@ fn tropical_fish_pattern_invalid_codec_payloads_omit_whole_recipes() {
         (serde_json::json!(false), "Not a string"),
         (serde_json::json!({}), "Not a string"),
         (serde_json::json!([]), "Not a string"),
-        (serde_json::json!("KOB"), "Unknown element name:KOB"),
-        (serde_json::json!("arctic"), "Unknown element name:arctic"),
+        (serde_json::json!("KOB"), "Unknown element name: KOB"),
+        (serde_json::json!("arctic"), "Unknown element name: arctic"),
         (
             serde_json::json!("minecraft:kob"),
-            "Unknown element name:minecraft:kob",
+            "Unknown element name: minecraft:kob",
         ),
-        (serde_json::json!(""), "Unknown element name:"),
+        (serde_json::json!(""), "Unknown element name: "),
     ] {
         let patch = serde_json::json!({"minecraft:tropical_fish/pattern": payload});
         let rule = IngredientRule::Components {

@@ -43,13 +43,12 @@ public final class VanillaEntityMoveOracle {
         Data d;@Override public boolean isInsideCloseToBorder(Entity e,AABB b){d.query(box("border-test",b));return false;}
     }
     static final class Level extends net.minecraft.server.level.ServerLevel {
-        Data d;Border border;Level(){super(null,null,null,null,null,null,false,0L,List.of(),false);}
+        Data d;Border border;Level(){super(null,null,null,null,null,null,List.of(),false);}
         @Override public boolean isClientSide(){d.query("client");return d.flag("client");}
         @Override public BlockState getBlockState(BlockPos p){d.query("block "+pos(p));return d.state;}
         @Override public WorldBorder getWorldBorder(){d.query("border");return border;}
         @Override public List<VoxelShape> getEntityCollisions(Entity e,AABB b){d.query(box("entities",b));return List.of();}
         @Override public Iterable<VoxelShape> getBlockCollisions(Entity e,AABB b){d.query(box("blocks",b));return d.shapes;}
-        @Override public BlockHitResult clip(ClipContext c){d.query(vec("clip-from",c.getFrom()));d.query(vec("clip-to",c.getTo()));return d.flag("clip_hit")?new BlockHitResult(c.getTo(),Direction.UP,BlockPos.ZERO,false):BlockHitResult.miss(c.getTo(),Direction.UP,BlockPos.ZERO);}
     }
     static final class Actor extends Marker {
         Data d;Actor(){super(null,null);}void configure(Level level){setLevel(level);}
@@ -64,12 +63,9 @@ public final class VanillaEntityMoveOracle {
         @Override protected boolean isLocalClientAuthoritative(){d.query("local-client-authority");return d.flag("local_client");}
         @Override public boolean isClientAuthoritative(){d.query("client-authority");return d.flag("client_authority");}
         @Override public MoveSimulationType getMoveSimulationType(){d.query("simulation");return MoveSimulationType.SERVER_AND_CLIENT;}
-        @Override public boolean onGround(){d.query("ground");return d.grounded;}
         @Override public void setOnGroundWithMovement(boolean below,boolean horizontal,Vec3 v){d.query(vec("ground-set "+below+" "+horizontal,v));d.grounded=below;horizontalCollision=horizontal;}
         @Override protected boolean isHorizontalCollisionMinor(Vec3 v){d.query(vec("minor",v));return d.flag("minor_result");}
         @Override public BlockPos getOnPosLegacy(){d.query("legacy");return new BlockPos(17,-64,-33);}
-        @Override protected void checkFallDamage(double dy,boolean ground,BlockState s,BlockPos p){d.query(String.format("fall %016x %s %s",Double.doubleToLongBits(dy),ground,pos(p)));if(d.flag("fall_mutates")){fallDistance=3;d.velocity=new Vec3(17,18,19);horizontalCollision=d.flag("mutated_horizontal");verticalCollision=d.flag("mutated_vertical");verticalCollisionBelow=d.flag("mutated_below");}if(d.flag("fall_removes"))write(removal,this,Entity.RemovalReason.DISCARDED);}
-        @Override public void resetFallDistance(){d.query("reset-fall");fallDistance=0;}
         @Override public boolean isSuppressingBounce(){d.query("suppress");return false;}
         @Override protected double getEntityBounciness(){d.query("entity-bounce");return 0;}
         @Override protected double getEffectiveGravity(){d.query("gravity");return .08;}

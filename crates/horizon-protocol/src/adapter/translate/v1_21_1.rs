@@ -270,18 +270,17 @@ pub(super) fn explosion(session: &Session, payload: &[u8]) -> Result<Vec<u8>> {
             center,
             radius,
             block_count: count as i32,
-            knockback: Some(knockback),
-            particle: if radius >= 2.0 && interaction != 0 {
+            particle: Some(if radius >= 2.0 && interaction != 0 {
                 large
             } else {
                 small
-            },
-            sound,
+            }),
+            sound: Some(sound),
             block_particles: Vec::new(),
-            play_sound: true,
         },
         &mut w,
     );
+    super::queue_explosion_push(session, knockback);
     if matches!(interaction, 1 | 2) {
         // The old client applied the listed destructive block changes immediately. Trigger-block
         // explosions have different block-specific behavior and must not erase their blocks.
@@ -563,6 +562,7 @@ mod tests {
             ),
         ] {
             let session = Session::new(ServerVersion::V1_21_1);
+            *session.local_player.lock().unwrap() = Some((42, false));
             let body = explosion(&session, &bytes(old)).unwrap();
             let p = play::Explode::read(&mut Reader::new(&body)).unwrap();
             assert_eq!(p.center, [1.25, 64.0, -2.75]);
@@ -577,11 +577,22 @@ mod tests {
                 }
             );
             assert_eq!(p.block_count, 2);
-            assert_eq!(p.knockback, Some([0.25, 0.5, -0.75]));
             assert_eq!(
-                (p.particle.id, p.sound.0, p.play_sound),
-                (particle, 703, true)
+                (p.particle.as_ref().unwrap().id, p.sound.as_ref().unwrap().0),
+                (particle, 501)
             );
+            // The push 26.4 no longer carries in the packet, sent to the local player.
+            let (id, body) = session.next_incoming().unwrap();
+            let play::Clientbound::AddEntityMotion(m) =
+                play::Clientbound::decode(id, &body).unwrap()
+            else {
+                panic!("explosion push");
+            };
+            // The impulse as the packet's LpVec3 carries it (quantized, as a client decodes it).
+            assert_eq!(m.id, 42);
+            for (got, want) in m.impulse.iter().zip([0.25, 0.5, -0.75]) {
+                assert!((*got - want).abs() < 0.001, "{got} vs {want}");
+            }
             if destroy {
                 for pos in [[2, 64, -4], [0, 65, -2]] {
                     let (id, body) = session.next_incoming().unwrap();

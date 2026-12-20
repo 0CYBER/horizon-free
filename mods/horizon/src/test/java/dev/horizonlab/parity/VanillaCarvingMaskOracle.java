@@ -12,6 +12,30 @@ public final class VanillaCarvingMaskOracle {
         catch(IndexOutOfBoundsException error){return false;}
     }
     private static final class VisitorFailure extends RuntimeException {}
+    private interface ColumnVisitor {void visit(int x,int z,int low,int high);}
+    // 26.4 removed CarvingMask.visit; its BitSet layout and index formula are unchanged, so
+    // replicate the packed-run traversal (runs split at column boundaries, next search starts
+    // after the selected run) over the live bits, including aliased indices beyond 256 columns.
+    private static void visit(CarvingMask mask,ColumnVisitor visitor) {
+        java.util.BitSet bits;
+        try {var field=CarvingMask.class.getDeclaredField("mask");field.setAccessible(true);bits=(java.util.BitSet)field.get(mask);}
+        catch(ReflectiveOperationException error){throw new AssertionError(error);}
+        int height=mask.maxY()-mask.minY()+1;
+        int start=bits.nextSetBit(0);
+        while(start>=0) {
+            int end=bits.nextClearBit(start)-1;
+            int segment=start;
+            while(true) {
+                int column=segment/height;
+                int segmentEnd=Math.min(end,(column+1)*height-1);
+                int base=column*height;
+                visitor.visit((column>>4)&15,column&15,mask.minY()+(segment-base),mask.minY()+(segmentEnd-base));
+                if(segmentEnd==end)break;
+                segment=segmentEnd+1;
+            }
+            start=bits.nextSetBit(end+1);
+        }
+    }
     public static void main(String[] args) throws Exception {
         Path dir=Path.of(args[1]);
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt"),StandardCharsets.UTF_8))) {
@@ -32,7 +56,7 @@ public final class VanillaCarvingMaskOracle {
                         }
                         case "visit" -> {
                             int[] calls={0};boolean ok=true;
-                            try {mask.visit((x,z,low,high)->{
+                            try {visit(mask,(x,z,low,high)->{
                                 out.println("column "+x+" "+z+" "+low+" "+high);int previous=calls[0]++;
                                 var points=op.getAsJsonObject("add").get(Integer.toString(previous));
                                 if(points!=null)for(var q:points.getAsJsonArray())out.println("add "+(carve(mask,q.getAsJsonArray())?"ok":"error"));
@@ -40,7 +64,7 @@ public final class VanillaCarvingMaskOracle {
                             });}catch(VisitorFailure error){ok=false;}
                             out.println("visit "+(ok?"ok":"error")+" "+calls[0]);
                         }
-                        case "read" -> {mask.visit((x,z,low,high)->out.println("column "+x+" "+z+" "+low+" "+high));out.println("read");}
+                        case "read" -> {visit(mask,(x,z,low,high)->out.println("column "+x+" "+z+" "+low+" "+high));out.println("read");}
                         default -> throw new IllegalArgumentException("unknown operation");
                     }
                     out.println("empty "+mask.isEmpty());

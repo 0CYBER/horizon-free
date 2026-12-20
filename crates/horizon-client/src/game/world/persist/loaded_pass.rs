@@ -191,6 +191,7 @@ impl Game<'_> {
                 | "minecraft:breeze_wind_charge"
                 | "minecraft:wither_skull"
                 | "minecraft:snowball"
+                | "minecraft:ice_ball"
                 | "minecraft:egg"
                 | "minecraft:ender_pearl"
                 | "minecraft:splash_potion"

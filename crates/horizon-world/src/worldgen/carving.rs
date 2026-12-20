@@ -53,6 +53,14 @@ impl CarvingBlocks {
             .collect();
         Ok(Self { flags })
     }
+    /// `BlockState.is(BlockTags.UNCARVABLE)` for the fused terrain walk.
+    pub fn is_uncarvable(&self, state: BlockStateId) -> Result<bool, TerrainError> {
+        Ok(self.flags(state)? & 1 != 0)
+    }
+    /// `BlockState.is(Blocks.DIRT)` for the fused terrain walk.
+    pub fn is_dirt(&self, state: BlockStateId) -> Result<bool, TerrainError> {
+        Ok(self.flags(state)? & 4 != 0)
+    }
     fn flags(&self, state: BlockStateId) -> Result<u8, TerrainError> {
         self.flags
             .get(state.0 as usize)
@@ -751,6 +759,7 @@ mod tests {
                 richness: Arc::clone(&interp),
                 filler_gap: Arc::clone(&interp),
                 positive_y: [0, 31],
+                two_d: [false, false, false],
             },
             MaterialRule::Condition {
                 if_true: MaterialCondition::AbovePreliminarySurface,
@@ -950,6 +959,7 @@ mod tests {
                 richness: Arc::clone(&interp),
                 filler_gap: Arc::clone(&interp),
                 positive_y: [0, 31],
+                two_d: [false, false, false],
             },
             MaterialRule::Condition {
                 if_true: MaterialCondition::NoiseThreshold {
@@ -1141,6 +1151,7 @@ mod tests {
                     },
                     filler_gap: Arc::clone(&zero),
                     positive_y: [0, 31],
+                    two_d: [false, false, false],
                 },
                 MaterialRule::Block(grass),
             ]);

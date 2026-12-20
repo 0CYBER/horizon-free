@@ -100,7 +100,7 @@ public final class VanillaBlockEntityAnimOracle {
 
     /** The stand-in client level. */
     static final class World extends Level {
-        World() { super(null, null, null, null, false, false, 0L, 0); }
+        World() { super(null, null, null, null, false, 0); }
         long time;
         boolean server;
         int minY, height;
@@ -156,7 +156,6 @@ public final class VanillaBlockEntityAnimOracle {
 @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){throw new UnsupportedOperationException();}
 @Override public void explode(net.minecraft.world.entity.Entity p0,net.minecraft.world.damagesource.DamageSource p1,net.minecraft.world.level.ExplosionDamageCalculator p2,double p3,double p4,double p5,float p6,boolean p7,net.minecraft.world.level.Level.ExplosionInteraction p8,net.minecraft.core.particles.ParticleOptions p9,net.minecraft.core.particles.ParticleOptions p10,net.minecraft.util.random.WeightedList p11,net.minecraft.core.Holder p12){throw new UnsupportedOperationException();}
 @Override public void gameEvent(net.minecraft.core.Holder p0,net.minecraft.world.phys.Vec3 p1,net.minecraft.world.level.gameevent.GameEvent.Context p2){throw new UnsupportedOperationException();}
-@Override public java.lang.String gatherChunkSourceStats(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.ticks.LevelTickAccess getBlockTicks(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.chunk.ChunkSource getChunkSource(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.entity.LevelEntityGetter getEntities(){throw new UnsupportedOperationException();}
@@ -166,7 +165,7 @@ public final class VanillaBlockEntityAnimOracle {
 @Override public net.minecraft.world.level.storage.LevelData.RespawnData getRespawnData(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.scores.Scoreboard getScoreboard(){throw new UnsupportedOperationException();}
 @Override public int getSeaLevel(){throw new UnsupportedOperationException();}
-@Override public net.minecraft.core.Holder getUncachedNoiseBiome(int p0,int p1,int p2){throw new UnsupportedOperationException();}
+@Override public net.minecraft.core.Holder getUncachedBiome(int p0,int p1,int p2){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.border.WorldBorder getWorldBorder(){throw new UnsupportedOperationException();}
 @Override public void levelEvent(net.minecraft.world.entity.Entity p0,int p1,net.minecraft.core.BlockPos p2,int p3){throw new UnsupportedOperationException();}
 @Override public void playSeededSound(net.minecraft.world.entity.Entity p0,net.minecraft.world.entity.Entity p1,net.minecraft.core.Holder p2,net.minecraft.sounds.SoundSource p3,float p4,float p5,long p6){throw new UnsupportedOperationException();}
@@ -323,7 +322,7 @@ public final class VanillaBlockEntityAnimOracle {
                 // EnchantTableRenderer.submit's book state.
                 float ff1 = Mth.frac(r.flip + 0.25F) * 1.6F - 0.3F;
                 float ff2 = Mth.frac(r.flip + 0.75F) * 1.6F - 0.3F;
-                var book = BookModel.State.forAnimation(r.time, Mth.clamp(ff1, 0.0F, 1.0F), Mth.clamp(ff2, 0.0F, 1.0F), r.open);
+                var book = BookModel.State.forAnimation(r.time, Math.clamp(ff1, 0.0F, 1.0F), Math.clamp(ff2, 0.0F, 1.0F), r.open);
                 fields = t.time + " " + f(t.flip) + " " + f(t.oFlip) + " " + f(t.flipT) + " " + f(t.flipA)
                     + " " + f(t.open) + " " + f(t.oOpen) + " " + f(t.rot) + " " + f(t.oRot) + " " + f(t.tRot)
                     + " render " + f(r.flip) + " " + f(r.open) + " " + f(r.time) + " " + f(r.yRot)

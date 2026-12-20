@@ -139,6 +139,8 @@ fn proto(chunk: Chunk) -> NamedTag {
             decorated: true,
             block_entities: Vec::new(),
             entities: Vec::new(),
+            noise_biomes: None,
+            retrogen: None,
         },
         context.registry,
         context.biomes,
@@ -1049,7 +1051,7 @@ fn an_unknown_terrain_status_latches_on_full_and_proto_reads() {
         let Tag::Compound(root) = &mut tag.tag else {
             unreachable!()
         };
-        root.insert("Status".into(), Tag::String("minecraft:unknown".into()));
+        root.insert("status".into(), Tag::String("minecraft:unknown".into()));
         write(&tag).unwrap();
         if load_proto {
             assert!(
@@ -1083,7 +1085,7 @@ fn undecodable_native_full_and_proto_records_latch() {
         let Tag::Compound(root) = &mut tag.tag else {
             unreachable!()
         };
-        root.insert("Status".into(), Tag::String(":full".into()));
+        root.insert("status".into(), Tag::String(":full".into()));
         backend
             .write("region", &[(TARGET, BackendRecord::Tag(&tag))])
             .unwrap();
@@ -1109,7 +1111,7 @@ fn undecodable_native_full_and_proto_records_latch() {
         let Tag::Compound(early_root) = &mut early.tag else {
             unreachable!()
         };
-        early_root.insert("Status".into(), Tag::String("minecraft:biomes".into()));
+        early_root.insert("status".into(), Tag::String("minecraft:biomes".into()));
         backend
             .write("region", &[(ANCHOR, BackendRecord::Tag(&early))])
             .unwrap();

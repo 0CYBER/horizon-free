@@ -22,7 +22,10 @@ pub trait ItemBlockingWorld {
         component: Self::Component,
         damage: f32,
         angle: f64,
-    ) -> Result<f32, Self::Error>;
+    ) -> Result<Option<f32>, Self::Error>;
+    /// `DamageSource.getWeaponItem` is present and in
+    /// `#minecraft:knocks_back_players_even_with_zero_damage`.
+    fn weapon_knocks_back_even_with_zero_damage(&mut self) -> Result<bool, Self::Error>;
     fn level(&mut self) -> Result<Self::Level, Self::Error>;
     fn used_hand(&mut self) -> Result<Self::Hand, Self::Error>;
     fn hurt_blocking_item(
@@ -43,24 +46,27 @@ pub trait ItemBlockingWorld {
         fully_blocked: bool,
     ) -> Result<(), Self::Error>;
 }
-pub fn apply<W: ItemBlockingWorld>(world: &mut W, damage: f32) -> Result<f32, W::Error> {
-    if damage <= 0.0 {
-        return Ok(0.0);
-    }
+/// `LivingEntity.applyItemBlocking` (26.4): `Some(blocked)` when the item
+/// stops something, `None` when it does not reach the hit at all. A hit of
+/// 0 or less still reaches the weapon check: a weapon in
+/// `#minecraft:knocks_back_players_even_with_zero_damage` (the snowball)
+/// resolves against 1 damage and reports `Some(0)`, with no item wear and
+/// no `blockUsingItem`.
+pub fn apply<W: ItemBlockingWorld>(world: &mut W, damage: f32) -> Result<Option<f32>, W::Error> {
     let Some(item) = world.blocking_item()? else {
-        return Ok(0.0);
+        return Ok(None);
     };
     let Some(component) = world.component(item) else {
-        return Ok(0.0);
+        return Ok(None);
     };
     if world.bypasses_component(component)? {
-        return Ok(0.0);
+        return Ok(None);
     }
     if let Some(entity) = world.direct_entity()?
         && world.is_arrow(entity)
         && world.pierce_level(entity)? > 0
     {
-        return Ok(0.0);
+        return Ok(None);
     }
     let angle = if let Some(source) = world.source_position()? {
         let yaw = world.head_yaw()?;
@@ -69,16 +75,22 @@ pub fn apply<W: ItemBlockingWorld>(world: &mut W, damage: f32) -> Result<f32, W:
     } else {
         view_direction::BLOCKING_FALLBACK_ANGLE
     };
+    if damage <= 0.0 {
+        if world.weapon_knocks_back_even_with_zero_damage()? {
+            return Ok(world.resolve(component, 1.0, angle)?.map(|_| 0.0));
+        }
+        return Ok(None);
+    }
     let blocked = world.resolve(component, damage, angle)?;
     let level = world.level()?;
     let hand = world.used_hand()?;
-    world.hurt_blocking_item(component, level, item, hand, blocked)?;
-    if blocked > 0.0
+    world.hurt_blocking_item(component, level, item, hand, blocked.unwrap_or(0.0))?;
+    if blocked.is_some()
         && !world.source_is_projectile()?
         && let Some(entity) = world.direct_entity()?
         && world.is_living(entity)
     {
-        world.block_using_item(entity, damage, blocked >= damage)?;
+        world.block_using_item(entity, damage, blocked.unwrap_or(0.0) >= damage)?;
     }
     Ok(blocked)
 }

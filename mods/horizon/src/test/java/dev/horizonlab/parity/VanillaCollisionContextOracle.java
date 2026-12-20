@@ -19,7 +19,7 @@ import net.minecraft.world.phys.shapes.*;
 public final class VanillaCollisionContextOracle {
     static { net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap(); }
     private static final Item[] ITEMS={Items.AIR,Items.STONE,Items.SCAFFOLDING,Items.POWDER_SNOW_BUCKET,Items.LEATHER_BOOTS};
-    private static final Fluid[] FLUIDS={Fluids.EMPTY,Fluids.FLOWING_WATER,Fluids.WATER,Fluids.FLOWING_LAVA,Fluids.LAVA};
+    private static final FluidState[] FLUID_STATES={Fluids.EMPTY.defaultFluidState(),Fluids.WATER.getFlowing(1),Fluids.WATER.getSource(),Fluids.LAVA.getFlowing(1),Fluids.LAVA.getSource()};
     private static final class Stop extends RuntimeException {}
     private static final class Trace {
         PrintWriter out;int calls,fail;
@@ -40,8 +40,8 @@ public final class VanillaCollisionContextOracle {
         @Override public boolean isDescending(){return descending;}
         @Override public ItemStack getMainHandItem(){return held;}
         @Override public boolean canStandOnFluid(FluidState state){
-            if(trace!=null)trace.query("stand 1 "+fluidIndex(state)+" "+state.getAmount()+" "+state.getValueOrElse(FlowingFluid.FALLING,false));
-            calls++;lastFluid=-1;for(int i=0;i<FLUIDS.length;i++)if(state.getType()==FLUIDS[i])lastFluid=i;
+            if(trace!=null)trace.query("stand 1 "+fluidIndex(state)+" "+state.getAmount()+" "+state.isFalling());
+            calls++;lastFluid=fluidIndex(state);
             if(fail)throw new Stop();return stand;
         }
     }
@@ -56,7 +56,7 @@ public final class VanillaCollisionContextOracle {
         public FallingSnapshot(){super(null,null);}
         @Override public boolean isDescending(){return descending;}
     }
-    private static int fluidIndex(FluidState state){for(int i=0;i<FLUIDS.length;i++)if(FLUIDS[i]==state.getType())return i;throw new AssertionError();}
+    private static int fluidIndex(FluidState state){if(state.isEmpty())return 0;if(state.getType()==Fluids.WATER)return state.isSource()?2:1;if(state.getType()==Fluids.LAVA)return state.isSource()?4:3;throw new AssertionError();}
     private static FluidState liquidAbove(int index){return index<0?Fluids.EMPTY.defaultFluidState():(index<16?Blocks.WATER:Blocks.LAVA).defaultBlockState().setValue(LiquidBlock.LEVEL,index%16).getFluidState();}
     private static VoxelShape liquidShape(int index){return switch(index){case 0->Shapes.empty();case 1->Shapes.block();case 2->Shapes.box(0,0,0,1,0.5,1);case 3->Shapes.box(0.25,-0.5,0.25,0.75,1.5,0.75);default->throw new AssertionError();};}
     private static double number(JsonElement value){return Double.longBitsToDouble(Long.parseUnsignedLong(value.getAsString(),16));}
@@ -163,9 +163,9 @@ public final class VanillaCollisionContextOracle {
                     for(boolean fallback:new boolean[]{false,true})above.append(context.isAbove(shape,new BlockPos(0,blockY,0),fallback)?'1':'0');
                 }
                 out.println("above "+above);
-                for(int a=0;a<FLUIDS.length;a++)for(int b=0;b<FLUIDS.length;b++){
+                for(int a=0;a<FLUID_STATES.length;a++)for(int b=0;b<FLUID_STATES.length;b++){
                     player.calls=0;player.lastFluid=-1;String result;
-                    try{result=Boolean.toString(context.canStandOnFluid(FLUIDS[a].defaultFluidState(),FLUIDS[b].defaultFluidState()));}catch(Stop error){result="error";}
+                    try{result=Boolean.toString(context.canStandOnFluid(FLUID_STATES[a],FLUID_STATES[b]));}catch(Stop error){result="error";}
                     out.printf("fluid %s %d %d%n",result,player.calls,player.lastFluid);
                 }
             }

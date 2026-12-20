@@ -197,7 +197,7 @@ fn compare(
         Some(_) => return Err("chunk coordinates do not match region slot".into()),
         None => {
             let tag = source.nbt(Limits::saved())?;
-            if matches!(tag.tag.get("Status"), Some(Tag::String(status)) if matches!(status.to_string_lossy().as_str(), "minecraft:full" | "full"))
+            if matches!(tag.tag.get("status").or_else(|| tag.tag.get("Status")), Some(Tag::String(status)) if matches!(status.to_string_lossy().as_str(), "minecraft:full" | "full"))
             {
                 return Err("Anvil could not load a full chunk".into());
             }
@@ -220,7 +220,7 @@ fn compare(
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use horizon_world::{DATA_VERSION, compression::Compression, registry::BlockRegistry};
+    use horizon_world::{WORLD_DATA_VERSION, compression::Compression, registry::BlockRegistry};
 
     #[cfg(unix)]
     #[test]
@@ -285,7 +285,7 @@ mod tests {
         let tag = nbt::NamedTag {
             name: "".into(),
             tag: Tag::compound([
-                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
                 ("xPos", Tag::Int(1)),
                 ("zPos", Tag::Int(2)),
                 ("Status", Tag::String("minecraft:full".into())),

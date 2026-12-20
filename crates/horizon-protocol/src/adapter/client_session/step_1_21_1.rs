@@ -38,12 +38,12 @@ use crate::{
     packets::{login::Property, play},
 };
 
-/// The pinned (26.3) entity type ids of the two woods 1.21.1's `Boat.Type` lacks, which `pinned_ids::entity_type`
+/// The pinned (26.4) entity type ids of the two woods 1.21.1's `Boat.Type` lacks, which `pinned_ids::entity_type`
 /// (generated for the older registries) does not name.
-const PALE_OAK_BOAT: i32 = 95;
-const PALE_OAK_CHEST_BOAT: i32 = 96;
-const POPLAR_BOAT: i32 = 106;
-const POPLAR_CHEST_BOAT: i32 = 107;
+const PALE_OAK_BOAT: i32 = 97;
+const PALE_OAK_CHEST_BOAT: i32 = 98;
+const POPLAR_BOAT: i32 = 108;
+const POPLAR_CHEST_BOAT: i32 = 109;
 
 /// A pinned boat or raft of any wood as 1.21.1 shows it: the plain `boat` (oak) or `chest_boat` type in the
 /// pinned ids, and the wood as `Boat.Type`'s ordinal, which 1.21.1 keeps in entity data (index 11) until 1.21.2
@@ -957,6 +957,7 @@ mod tests {
             path: play::PositionPath::Linear([1.5, 70.0, -3.0]),
             yaw: 45.0,
             pitch: 10.0,
+            head_yaw: 45.0,
             on_ground: true,
         })
         .encode();

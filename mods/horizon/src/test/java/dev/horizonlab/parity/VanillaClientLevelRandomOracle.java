@@ -22,6 +22,9 @@ import net.minecraft.world.phys.Vec3;
 
 /** Resolve the real ClientLevel's sound against a two-entry pool, stopping before device playback. */
 public final class VanillaClientLevelRandomOracle {
+    /** 26.4 builds block sounds from data (block_sound_set), so the event has no static field. */
+    static final net.minecraft.sounds.SoundEvent STONE_STEP =
+        net.minecraft.sounds.SoundEvent.createVariableRangeEvent(Identifier.parse("minecraft:block.stone.step"));
     static final class Capture extends SoundManager {
         WeighedSoundEvents pool;
         SoundInstance last;
@@ -29,12 +32,12 @@ public final class VanillaClientLevelRandomOracle {
         Capture() { super(null); }
 
         @Override public WeighedSoundEvents getSoundEvent(Identifier id) {
-            if (!id.equals(SoundEvents.STONE_STEP.location())) throw new AssertionError(id);
+            if (!id.equals(STONE_STEP.location())) throw new AssertionError(id);
             return pool;
         }
 
         @Override public SoundEngine.PlayResult play(SoundInstance sound) {
-            sound.getOrResolve(this);
+            sound.resolveAndSelectSound(this);
             last = sound;
             return SoundEngine.PlayResult.NOT_STARTED;
         }
@@ -44,7 +47,7 @@ public final class VanillaClientLevelRandomOracle {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
         var capture = VanillaSoundRig.make(Capture.class);
-        capture.pool = new WeighedSoundEvents(SoundEvents.STONE_STEP.location(), null);
+        capture.pool = new WeighedSoundEvents(null);
         capture.pool.addSound(new Sound(Identifier.parse("minecraft:step/stone1"), r -> 1, r -> .75f,
             1, Sound.Type.FILE, false, false, 16));
         capture.pool.addSound(new Sound(Identifier.parse("minecraft:step/stone2"), r -> 1, r -> 1.25f,
@@ -63,8 +66,8 @@ public final class VanillaClientLevelRandomOracle {
             for (int i = 0; i < 8; i++) {
                 int hook = level.getRandom().nextInt();
                 float block = level.getRandom().nextFloat();
-                level.playSeededSound(null, 1, 64, 1, SoundEvents.STONE_STEP, SoundSource.BLOCKS, 1, 1, -17);
-                level.playLocalSound(1, 64, 1, SoundEvents.STONE_STEP, SoundSource.BLOCKS, 1, 1, false);
+                level.playSeededSound(null, 1, 64, 1, net.minecraft.core.Holder.direct(STONE_STEP), SoundSource.BLOCKS, 1, 1, -17);
+                level.playLocalSound(1, 64, 1, STONE_STEP, SoundSource.BLOCKS, 1, 1, false);
                 var instance = capture.last;
                 var random = (RandomSource) VanillaSoundRig.get(instance, AbstractSoundInstance.class, "random");
                 out.printf("%d %08x %s %08x %d %d%n", hook, Float.floatToRawIntBits(block),

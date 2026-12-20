@@ -34,7 +34,7 @@ public final class VanillaEnvironmentTimelineOracle {
      * registry ops; plain JsonOps expects inline holders. The builtin sound registry
      * is the only lookup a track's values can name. */
     private static final RegistryOps<com.google.gson.JsonElement> OPS = RegistryOps.create(JsonOps.INSTANCE,
-        new RegistryOps.RegistryInfoLookup() {
+        new net.minecraft.core.HolderGetter.Provider() {
             @SuppressWarnings("unchecked")
             public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key) {
                 return key.equals(Registries.SOUND_EVENT)

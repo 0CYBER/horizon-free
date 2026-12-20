@@ -30,7 +30,7 @@ public final class VanillaAttributeUpdatesOracle {
   @Override public void onEffectStarted(LivingEntity actor,int amp){if(actor!=active.actor)throw new AssertionError();active.event("effect-started "+id+" "+amp);}
  }
  static final class Actor extends net.minecraft.world.entity.decoration.ArmorStand {Data d;Actor(){super(null,null);}
-  @Override public boolean is(TagKey<EntityType<?>> tag){int i=tag==EntityTypeTags.IMMUNE_TO_INFESTED?0:tag==EntityTypeTags.IMMUNE_TO_OOZING?1:tag==EntityTypeTags.IGNORES_POISON_AND_REGEN?2:-1;if(i<0)throw new AssertionError();d.event("tag "+i);return d.config().getAsJsonArray("tags").get(i).getAsBoolean();}
+  @Override public boolean is(TagKey<EntityType<?>> tag){int i=tag==EntityTypeTags.IMMUNE_TO_INFESTED?0:tag==EntityTypeTags.IMMUNE_TO_OOZING?1:tag==EntityTypeTags.IMMUNE_TO_REGENERATION?2:tag==EntityTypeTags.IMMUNE_TO_POISON?3:-1;if(i<0)throw new AssertionError();d.event("tag "+i);return d.config().getAsJsonArray("tags").get(i).getAsBoolean();}
   @Override public AttributeMap getAttributes(){d.event("attributes");return d.attributes[n(d.config(),"attributes")];}
   void attributeUpdate(int id){super.onAttributeUpdated(attributeHolders.get(id));}
   @Override public double getAttributeValue(Holder<Attribute> h){int i=h==Attributes.MAX_HEALTH?0:h==Attributes.MAX_ABSORPTION?1:-1;if(i<0)throw new AssertionError();d.event(i==0?"max-health":"max-absorption");return Double.longBitsToDouble(d.config().getAsJsonArray("maximums").get(i).getAsLong());}
@@ -45,11 +45,11 @@ public final class VanillaAttributeUpdatesOracle {
   @Override public Level level(){d.event("level");return d.levels[n(d.config(),"level")];}
   @Override public MobEffectInstance getEffect(Holder<MobEffect> e){d.event("get "+d.key(e));return super.getEffect(e);}
  }
- static final class EffectLevel extends ServerLevel{Data d;int id;EffectLevel(){super(null,null,null,null,null,null,false,0L,List.of(),false);}@Override public ServerWaypointManager getWaypointManager(){d.event("manager "+id);return d.managers[d.config().getAsJsonArray("managers").get(id).getAsInt()];}@Override public boolean isClientSide(){d.event("client "+id);return d.config().get("client").getAsBoolean();}}
+ static final class EffectLevel extends ServerLevel{Data d;int id;EffectLevel(){super(null,null,null,null,null,null,List.of(),false);}@Override public ServerWaypointManager getWaypointManager(){d.event("manager "+id);return d.managers[d.config().getAsJsonArray("managers").get(id).getAsInt()];}@Override public boolean isClientSide(){d.event("client "+id);return d.config().get("client").getAsBoolean();}}
  static final class Attr extends AttributeInstance {Data d;int id,hash;Attr(){super(null,null);}@Override public int hashCode(){return hash;}@Override public Holder<Attribute> getAttribute(){d.event("attribute "+id);return attributeHolders.get(d.config().getAsJsonArray("holders").get(id).getAsInt());}}
  static final class Attrs extends AttributeMap {Data d;int id;Attrs(){super(null);}@Override public double getValue(Holder<Attribute> h){int a=attributeHolders.indexOf(h);d.event("value-in "+id+" "+a);return Double.longBitsToDouble(d.config().getAsJsonArray("values").get(id).getAsJsonArray().get(a).getAsLong());}@Override public Set<AttributeInstance> getAttributesToUpdate(){d.event("pending "+id);return d.updates.get(d.config().getAsJsonArray("routes").get(id).getAsInt());}}
  static final class Connection extends ServerGamePacketListenerImpl {Data d;int id;Connection(){super(null,null,null,null);}@Override public void send(Packet<?> packet){String body;if(packet instanceof ClientboundUpdateMobEffectPacket p){int flags=(p.isEffectAmbient()?1:0)|(p.isEffectVisible()?2:0)|(p.effectShowsIcon()?4:0)|(p.shouldBlend()?8:0);body="update "+p.getEntityId()+" "+d.key(p.getEffect())+" "+p.getEffectAmplifier()+" "+p.getEffectDurationTicks()+" "+flags;}else if(packet instanceof ClientboundRemoveMobEffectPacket p){body="remove "+p.entityId()+" "+d.key(p.effect());}else throw new AssertionError();d.event("packet "+id+" "+body);}}
- static final class ClientEffectLevel extends Level {Data d;int id;ClientEffectLevel(){super(null,null,null,null,false,false,0L,0);}@Override public boolean isClientSide(){d.event("client "+id);return d.config().get("client").getAsBoolean();}
+ static final class ClientEffectLevel extends Level {Data d;int id;ClientEffectLevel(){super(null,null,null,null,false,0);}@Override public boolean isClientSide(){d.event("client "+id);return d.config().get("client").getAsBoolean();}
 @Override public net.minecraft.world.clock.ClockManager clockManager(){throw new UnsupportedOperationException();}
 @Override public void destroyBlockProgress(int p0,net.minecraft.core.BlockPos p1,int p2){throw new UnsupportedOperationException();}
 @Override public java.util.Collection dragonParts(){throw new UnsupportedOperationException();}
@@ -57,7 +57,6 @@ public final class VanillaAttributeUpdatesOracle {
 @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes(){throw new UnsupportedOperationException();}
 @Override public void explode(net.minecraft.world.entity.Entity p0,net.minecraft.world.damagesource.DamageSource p1,net.minecraft.world.level.ExplosionDamageCalculator p2,double p3,double p4,double p5,float p6,boolean p7,net.minecraft.world.level.Level.ExplosionInteraction p8,net.minecraft.core.particles.ParticleOptions p9,net.minecraft.core.particles.ParticleOptions p10,net.minecraft.util.random.WeightedList p11,net.minecraft.core.Holder p12){throw new UnsupportedOperationException();}
 @Override public void gameEvent(net.minecraft.core.Holder p0,net.minecraft.world.phys.Vec3 p1,net.minecraft.world.level.gameevent.GameEvent.Context p2){throw new UnsupportedOperationException();}
-@Override public java.lang.String gatherChunkSourceStats(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.ticks.LevelTickAccess getBlockTicks(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.chunk.ChunkSource getChunkSource(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.entity.LevelEntityGetter getEntities(){throw new UnsupportedOperationException();}
@@ -67,7 +66,7 @@ public final class VanillaAttributeUpdatesOracle {
 @Override public net.minecraft.world.level.storage.LevelData.RespawnData getRespawnData(){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.scores.Scoreboard getScoreboard(){throw new UnsupportedOperationException();}
 @Override public int getSeaLevel(){throw new UnsupportedOperationException();}
-@Override public net.minecraft.core.Holder getUncachedNoiseBiome(int p0,int p1,int p2){throw new UnsupportedOperationException();}
+@Override public net.minecraft.core.Holder getUncachedBiome(int p0,int p1,int p2){throw new UnsupportedOperationException();}
 @Override public net.minecraft.world.level.border.WorldBorder getWorldBorder(){throw new UnsupportedOperationException();}
 @Override public void levelEvent(net.minecraft.world.entity.Entity p0,int p1,net.minecraft.core.BlockPos p2,int p3){throw new UnsupportedOperationException();}
 @Override public void playSeededSound(net.minecraft.world.entity.Entity p0,net.minecraft.world.entity.Entity p1,net.minecraft.core.Holder p2,net.minecraft.sounds.SoundSource p3,float p4,float p5,long p6){throw new UnsupportedOperationException();}
@@ -88,7 +87,7 @@ public final class VanillaAttributeUpdatesOracle {
   case "send"->d.actor.sendEffectToPassengers(d.pool[a]);case "refresh"->{try{refresh.invoke(d.actor);}catch(InvocationTargetException ex){if(ex.getCause() instanceof RuntimeException e)throw e;throw new AssertionError(ex.getCause());}}
   case "pending-add","pending-remove","pending-clear"->d.raw(op);
   case "add"->result=Boolean.toString(d.actor.addEffect(d.pool[a],src));case "force"->d.actor.forceAddEffect(d.pool[a],src);case "remove"->result=Boolean.toString(d.actor.removeEffect(d.keys.get(a)));case "remove-raw"->{var e=d.actor.removeEffectNoUpdate(d.keys.get(a));result=e==null?"none":Integer.toString(d.id(e));}case "all"->result=Boolean.toString(d.actor.removeAllEffects());case "has"->result=Boolean.toString(d.actor.hasEffect(d.keys.get(a)));case "get"->{var e=d.actor.getEffect(d.keys.get(a));result=e==null?"none":Integer.toString(d.id(e));}case "blend"->result=Long.toString(bits(d.actor.getEffectBlendFactor(d.keys.get(a),fl(op,"partial"))));case "put","drop","clear","copy","alias"->d.raw(op);default->throw new AssertionError();
- }}catch(Stop e){result="callback";}catch(NullPointerException e){result="null";}catch(IndexOutOfBoundsException e){result="bounds";}catch(NoSuchElementException e){result="empty";}out.println("result "+result);d.all();}
+ }}catch(Stop e){result="callback";}catch(NullPointerException e){result="null";}catch(IndexOutOfBoundsException e){result="bounds";}catch(NoSuchElementException e){result="empty";}catch(IllegalArgumentException e){result="invalid health clamp range";}out.println("result "+result);d.all();}
  }}
  }
 }

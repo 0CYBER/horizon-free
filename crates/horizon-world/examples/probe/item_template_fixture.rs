@@ -27,6 +27,26 @@ impl ValidationRules<u8, usize, i32> for Rules {
     ) -> Result<(), Self::ContentsError> {
         Ok(())
     }
+    fn broken_state(&self, s: &ItemStackData<u8, usize, i32>) -> item_template::BrokenState {
+        use item_template::BrokenState;
+        if s.is_empty() {
+            return BrokenState::NotBroken;
+        }
+        let Some(max) = s.component(&1).copied() else {
+            return BrokenState::NotBroken;
+        };
+        let Some(damage) = s.component(&2).copied() else {
+            return BrokenState::NotBroken;
+        };
+        if max < 0 {
+            return BrokenState::NegativeMaxDamage;
+        }
+        if damage.clamp(0, max) >= max {
+            BrokenState::Broken
+        } else {
+            BrokenState::NotBroken
+        }
+    }
 }
 fn opt(v: Option<i32>) -> String {
     v.map_or("none".into(), |v| v.to_string())
@@ -67,6 +87,11 @@ fn all(
             .map(|k| opt(data.component(&k).copied()))
             .collect::<Vec<_>>()
             .join(",");
+        let validated = match item_template::validate_strict(&data, &Rules) {
+            Ok(()) => "true",
+            Err(item_template::ValidationError::NegativeMaxDamage) => "throw",
+            Err(_) => "false",
+        };
         writeln!(
             out,
             "stack {i} {} {} {} {} {} {} {} | {} | {}",
@@ -76,7 +101,7 @@ fn all(
             data.count(),
             data.pop_time,
             data.is_empty(),
-            item_template::validate_strict(&data, &Rules).is_ok(),
+            validated,
             values,
             patch_text(&data.components.as_patch())
         )?;
@@ -193,29 +218,44 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "create" => {
                         let t = templates[a].as_ref().ok_or(())?;
-                        stacks[b] = t
-                            .create(&store, prototypes[t.item() as usize].clone(), &Rules)
-                            .0;
+                        let (stack, error) =
+                            t.create(&store, prototypes[t.item() as usize].clone(), &Rules);
+                        if matches!(
+                            error,
+                            Some(item_template::ValidationError::NegativeMaxDamage)
+                        ) {
+                            return Err(());
+                        }
+                        stacks[b] = stack;
                     }
                     "apply" | "apply-count" => {
                         let t = templates[a].as_ref().ok_or(())?;
                         let count = if op["kind"] == "apply" { t.count() } else { n };
-                        stacks[b] = t
-                            .apply(
-                                &store,
-                                prototypes[t.item() as usize].clone(),
-                                count,
-                                &patch(&op["patch"]),
-                                &Rules,
-                            )
-                            .0;
-                    }
-                    "validate-patch" => {
-                        let _ = item_template::apply_validated(
-                            &mut stacks[a].write(),
+                        let (stack, error) = t.apply(
+                            &store,
+                            prototypes[t.item() as usize].clone(),
+                            count,
                             &patch(&op["patch"]),
                             &Rules,
                         );
+                        if matches!(
+                            error,
+                            Some(item_template::ValidationError::NegativeMaxDamage)
+                        ) {
+                            return Err(());
+                        }
+                        stacks[b] = stack;
+                    }
+                    "validate-patch" => {
+                        if let Err(item_template::ValidationError::NegativeMaxDamage) =
+                            item_template::apply_validated(
+                                &mut stacks[a].write(),
+                                &patch(&op["patch"]),
+                                &Rules,
+                            )
+                        {
+                            return Err(());
+                        }
                     }
                     "count" => stacks[a].write().count = n,
                     "prototype" => {

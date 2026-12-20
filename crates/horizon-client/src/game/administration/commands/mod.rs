@@ -543,7 +543,7 @@ impl Game<'_> {
     /// LocalCoordinates use the anchored position; world coordinates the position.
     pub(super) fn resolve_coords(&self, c: &Coordinates) -> [f64; 3] {
         let origin = match (c, &self.command_source) {
-            (Coordinates::Local(_), Some(s)) => self.anchor_position(s),
+            (Coordinates::Local(_) | Coordinates::LocalXZ(_), Some(s)) => self.anchor_position(s),
             _ => self.source_position(),
         };
         c.position(origin, self.source_rotation())
@@ -2366,7 +2366,7 @@ impl Game<'_> {
         }
         let relative = match ctx.get("location") {
             Some(Arg::Coords(Coordinates::World(coords))) => coords.each_ref().map(|c| c.relative),
-            Some(Arg::Coords(Coordinates::Local(_))) => [true; 3],
+            Some(Arg::Coords(Coordinates::Local(_) | Coordinates::LocalXZ(_))) => [true; 3],
             _ => [false; 3],
         };
         let rotation = match ctx.get("rotation") {

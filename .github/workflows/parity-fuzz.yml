@@ -80,7 +80,7 @@ jobs:
       - name: Access to the vanilla data
         id: access
         env:
-          SET: ${{ secrets.VANILLA_DATA_DEPLOY_KEY != '' && secrets.VANILLA_DATA_PASSPHRASE != '' }}
+          SET: ${{ secrets.VANILLA_DATA_DEPLOY_KEY != '' && secrets.VANILLA_DATA_PASSPHRASE_26_4 != '' }}
         run: echo "data=$SET" >> "$GITHUB_OUTPUT"
       # Not a green run that tested nothing: without the secrets (a fork's dispatch, a repository without them) the
       # plan fails here and no other job starts.
@@ -250,7 +250,7 @@ jobs:
     env:
       # No compiler cache, should a tool of the runner offer one (tools/ci/runner-env.sh): this job compiles nothing.
       HORIZON_NO_SCCACHE: "1"
-      DATASET: 26.3-linux-x64
+      DATASET: 26.4-linux-x64
     steps:
       - name: Folders for the data, outside the checkout
         run: |
@@ -285,7 +285,7 @@ jobs:
         shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
         env:
           VANILLA_DATA_DEPLOY_KEY: ${{ secrets.VANILLA_DATA_DEPLOY_KEY }}
-          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE }}
+          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4 }}
           GH_TOKEN: ${{ github.token }}
           TRUSTED_SHA: ${{ needs.plan.outputs.trusted }}
           BASH_ENV: ''

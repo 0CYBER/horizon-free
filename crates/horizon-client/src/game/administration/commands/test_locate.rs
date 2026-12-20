@@ -68,6 +68,16 @@ impl Game<'_> {
             .collect(),
             _ => Vec::new(),
         };
+        // `Result.selectFromRegistry` (26.4): a selector matching no test
+        // instance fails the command before anything is searched or sent.
+        if selected.is_empty()
+            && let Some(Arg::Str(pattern)) = ctx.get("tests")
+        {
+            return Err(err(
+                "argument.resource_selector.not_found",
+                &[pattern, &"minecraft:test_instance"],
+            ));
+        }
         // CommandSourceStack.sendSystemMessage: no feedback rule.
         if !self.command_source.is_some_and(|s| s.silent) {
             self.system_message(Text::translate("commands.test.locate.started", &[]));

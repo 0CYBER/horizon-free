@@ -98,7 +98,14 @@ impl Cooldowns {
         };
         let duration = end.wrapping_sub(*start) as f32;
         let remaining = *end as f32 - (self.tick_count as f32 + partial_tick);
-        (remaining / duration).clamp(0.0, 1.0)
+        // Vanilla 26.4 clamps with java.lang.Math.clamp (max(min, min(max, v))),
+        // whose signed-zero handling maps a -0.0 quotient to +0.0.
+        let value = remaining / duration;
+        if value == 0.0 {
+            0.0
+        } else {
+            value.clamp(0.0, 1.0)
+        }
     }
     /// `isOnCooldown`: whether the group still has time to run.
     pub fn is_on_cooldown(&self, group: &str) -> bool {

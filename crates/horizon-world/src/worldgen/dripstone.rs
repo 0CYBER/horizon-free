@@ -1,5 +1,5 @@
-//! `minecraft:speleothem_cluster` and `minecraft:large_dripstone`
-//! (SpeleothemClusterFeature, LargeDripstoneFeature and SpeleothemUtils).
+//! `minecraft:speleothem_cluster` and `minecraft:large_speleothem`
+//! (SpeleothemClusterFeature, LargeSpeleothemFeature and SpeleothemUtils).
 use super::{
     DecodeError, Object,
     block_feature::FeatureBlockBindings,
@@ -8,13 +8,17 @@ use super::{
     int_range, number_text, optional,
     placement::{PlacementContext, PlacementQueryError},
     required,
-    tree::{TreeDecoder, TreeResult, kind, read, scan_column, unit_float, write},
+    tree::{TreeDecoder, TreeResult, kind, read, unit_float, write},
     tree_blocks::{self as tb, TreeBlocks},
     value_provider::{FloatProvider, IntProvider},
 };
 use crate::{heightmap::HeightmapType, registry::BlockStateId};
 use horizon_core::{geometry::trig, random::RandomSource};
 use std::{collections::BTreeSet, sync::Arc};
+
+/// `SharedConstants.DEBUG_LARGE_SPELEOTHEM`: a debug-worldgen switch, off in
+/// release builds. On, a large speleothem is drawn as glass.
+const DEBUG_LARGE_SPELEOTHEM: bool = false;
 
 fn query<E>(error: PlacementQueryError) -> FeatureExecutionError<E> {
     FeatureExecutionError::Query(error)
@@ -69,6 +73,14 @@ impl Speleothem {
     fn empty_or_water(&self, s: BlockStateId) -> bool {
         self.blocks.is_air(s) || self.blocks.has(s, tb::WATER_BLOCK)
     }
+    /// `SpeleothemClusterFeature.canPlaceAt`.
+    fn can_place_at(&self, s: BlockStateId, allow_water: bool) -> bool {
+        if allow_water {
+            self.empty_or_water(s)
+        } else {
+            self.blocks.is_air(s)
+        }
+    }
     fn empty_water_or_lava(&self, s: BlockStateId) -> bool {
         self.empty_or_water(s) || self.blocks.same_block(s, self.lava)
     }
@@ -80,31 +92,25 @@ impl Speleothem {
         world: &mut W,
         pos: [i32; 3],
         range: i32,
+        allow_water: bool,
         edge: impl Fn(&Self, BlockStateId) -> bool,
     ) -> TreeResult<Option<Column>, W::Error> {
-        if !self.empty_or_water(read(world, pos)?) {
+        if !self.can_place_at(read(world, pos)?, allow_water) {
             return Ok(None);
         }
-        // Column.scan: up to range - 1 empty blocks from pos, then the edge.
-        // pos is known empty, and the block that ended the walk was read
-        // by it: neither is read again.
+        // Column.scanDirection checks the origin again for each direction,
+        // then reads the stopping block once more as the potential edge.
         let mut scan = |step: i32| -> TreeResult<Option<i32>, W::Error> {
-            let (start, limit) = match range - 1 {
-                ..=0 => (pos, 0),
-                n => ([pos[0], pos[1].wrapping_add(step), pos[2]], n - 1),
-            };
-            let mut stop = None;
-            let y = scan_column(world, start, step, limit, |s| {
-                let keep = self.empty_or_water(s);
-                if !keep {
-                    stop = Some(s);
+            let mut y = pos[1];
+            let mut index = 1;
+            while index < range {
+                if !self.can_place_at(read(world, [pos[0], y, pos[2]])?, allow_water) {
+                    break;
                 }
-                keep
-            })?;
-            let state = match stop {
-                Some(state) => state,
-                None => read(world, [pos[0], y, pos[2]])?,
-            };
+                y = y.wrapping_add(step);
+                index += 1;
+            }
+            let state = read(world, [pos[0], y, pos[2]])?;
             Ok(edge(self, state).then_some(y))
         };
         let ceiling = scan(1)?;
@@ -128,6 +134,7 @@ impl Speleothem {
         up: bool,
         height: i32,
         merged: bool,
+        set_attached: bool,
     ) -> TreeResult<(), W::Error> {
         let step = if up { 1 } else { -1 };
         if !self.is_base(read(world, tb::offset(start, 0, -step, 0))?) {
@@ -145,10 +152,15 @@ impl Speleothem {
             sequence.push(if merged { "tip_merge" } else { "tip" });
         }
         let mut p = start;
-        for thickness in sequence {
+        for (index, thickness) in sequence.iter().enumerate() {
             let mut state = self
                 .pointed_state(up, thickness)
                 .ok_or(FeatureExecutionError::InvalidState)?;
+            // BaseBlockTransformer.SET_ATTACHED: trySetValue(ATTACHED, true)
+            // on the first (base) element only.
+            if set_attached && index == 0 {
+                state = self.blocks.with(state, "attached", "true").unwrap_or(state);
+            }
             let water = self.blocks.has(read(world, p)?, tb::WATER_FLUID);
             state = self.blocks.waterlogged(state, water);
             write(world, p, state, 2)?;
@@ -166,6 +178,26 @@ impl Speleothem {
             return Ok(true);
         }
         Ok(false)
+    }
+    /// `SpeleothemClusterFeature.getAvailableSpeleothemHeight`.
+    fn available_height<W: FeatureWorld>(
+        &self,
+        world: &mut W,
+        start: [i32; 3],
+        step: i32,
+        max: i32,
+        allow_water: bool,
+    ) -> TreeResult<i32, W::Error> {
+        let mut p = start;
+        let mut count = 0;
+        while count < max {
+            if !self.can_place_at(read(world, p)?, allow_water) {
+                break;
+            }
+            count += 1;
+            p[1] = p[1].wrapping_add(step);
+        }
+        Ok(count)
     }
 }
 
@@ -223,6 +255,14 @@ fn clamped_lerp_f32(factor: f32, min: f32, max: f32) -> f32 {
     }
 }
 
+/// `SpeleothemClusterFeature$PlacementMode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlacementMode {
+    FloorAndCeiling,
+    FloorOnly,
+    CeilingOnly,
+}
+
 #[derive(Clone, Debug)]
 pub struct SpeleothemClusterFeature {
     speleothem: Speleothem,
@@ -237,6 +277,9 @@ pub struct SpeleothemClusterFeature {
     chance_at_max_distance: f32,
     max_distance_from_edge: i32,
     max_distance_from_center: i32,
+    placement_mode: PlacementMode,
+    set_attached: bool,
+    allow_water_placement: bool,
 }
 impl SpeleothemClusterFeature {
     pub(crate) fn decode(
@@ -257,6 +300,33 @@ impl SpeleothemClusterFeature {
         let int = |name: &'static str, low: i32, high: i32| {
             int_range(required(&object, name)?, name, low, high)
         };
+        // SpeleothemClusterFeature$PlacementOptions, optional with DEFAULT
+        // (FLOOR_AND_CEILING, NONE, true); its own fields are required.
+        let (placement_mode, set_attached, allow_water_placement) =
+            match optional(&object, "placement_options") {
+                Some(raw) => {
+                    let options: Object = serde_json::from_str(raw.get())?;
+                    let mode: String =
+                        serde_json::from_str(required(&options, "placement_mode")?.get())?;
+                    let placement_mode = match mode.as_str() {
+                        "floor_and_ceiling" => PlacementMode::FloorAndCeiling,
+                        "floor_only" => PlacementMode::FloorOnly,
+                        "ceiling_only" => PlacementMode::CeilingOnly,
+                        _ => return Err(DecodeError::Field("speleothem placement mode")),
+                    };
+                    let transformer: String =
+                        serde_json::from_str(required(&options, "base_block_transformer")?.get())?;
+                    let set_attached = match transformer.as_str() {
+                        "none" => false,
+                        "set_attached" => true,
+                        _ => return Err(DecodeError::Field("speleothem base block transformer")),
+                    };
+                    let allow_water_placement: bool =
+                        serde_json::from_str(required(&options, "allow_water_placement")?.get())?;
+                    (placement_mode, set_attached, allow_water_placement)
+                }
+                None => (PlacementMode::FloorAndCeiling, false, true),
+            };
         Ok(Self {
             speleothem: Speleothem::new(
                 bindings,
@@ -286,6 +356,9 @@ impl SpeleothemClusterFeature {
                 64,
             )?,
             max_distance_from_center: int("max_distance_from_center_affecting_height_bias", 1, 64)?,
+            placement_mode,
+            set_attached,
+            allow_water_placement,
         })
     }
     pub(crate) fn place<W: FeatureWorld + PlacementContext, R: RandomSource>(
@@ -330,18 +403,32 @@ impl SpeleothemClusterFeature {
         density: f32,
     ) -> TreeResult<(), W::Error> {
         let s = &self.speleothem;
-        let Some(base_column) =
-            s.scan(world, pos, self.search_range, |s, st| !s.empty_or_water(st))?
+        let Some(base_column) = s.scan(
+            world,
+            pos,
+            self.search_range,
+            self.allow_water_placement,
+            |s, st| !s.empty_or_water(st),
+        )?
         else {
             return Ok(());
         };
-        let ceiling = base_column.ceiling;
-        let base_floor = base_column.floor;
-        if ceiling.is_none() && base_floor.is_none() {
+        // filterPlacementColumn: CEILING_ONLY drops the floor, FLOOR_ONLY
+        // drops the ceiling. The dropped side is gone before any random
+        // draw, so a ceiling-only column with no ceiling draws nothing.
+        let ceiling = match self.placement_mode {
+            PlacementMode::FloorOnly => None,
+            _ => base_column.ceiling,
+        };
+        let filtered_floor = match self.placement_mode {
+            PlacementMode::CeilingOnly => None,
+            _ => base_column.floor,
+        };
+        if ceiling.is_none() && filtered_floor.is_none() {
             return Ok(());
         }
         let want_pool = random.next_float() < chance_of_water;
-        let column = match base_floor {
+        let column = match filtered_floor {
             Some(floor_y)
                 if want_pool && self.can_place_pool(world, [pos[0], floor_y, pos[2]])? =>
             {
@@ -355,7 +442,10 @@ impl SpeleothemClusterFeature {
                     ceiling,
                 }
             }
-            _ => base_column,
+            _ => Column {
+                floor: filtered_floor,
+                ceiling,
+            },
         };
         let floor = column.floor;
         let want_stalactite = random.next_double() < chance;
@@ -368,10 +458,12 @@ impl SpeleothemClusterFeature {
             {
                 let thickness = self.layer_thickness.sample(random)?;
                 self.replace_with_base(world, [pos[0], c, pos[2]], thickness, 1)?;
-                let max = match floor {
-                    Some(f) => cluster_height.min(c - f),
-                    None => cluster_height,
-                };
+                let mut max = self.max_height_for_column(&base_column, cluster_height);
+                if self.placement_mode == PlacementMode::FloorAndCeiling
+                    && let Some(f) = floor
+                {
+                    max = cluster_height.min(c - f);
+                }
                 self.speleothem_height(random, dx, dz, density, max)?
             }
             _ => 0,
@@ -390,7 +482,8 @@ impl SpeleothemClusterFeature {
                     let diff = self.max_height_diff;
                     0.max(stalactite_height + random.next_int_bound(diff * 2 + 1)? - diff)
                 } else {
-                    self.speleothem_height(random, dx, dz, density, cluster_height)?
+                    let max = self.max_height_for_column(&base_column, cluster_height);
+                    self.speleothem_height(random, dx, dz, density, max)?
                 }
             }
             _ => 0,
@@ -405,6 +498,27 @@ impl SpeleothemClusterFeature {
             }
             _ => (stalactite_height, stalagmite_height),
         };
+        // Clamp each wanted height to the space actually free at its side.
+        let mut actual_stalactite = actual_stalactite;
+        if let Some(c) = ceiling {
+            actual_stalactite = s.available_height(
+                world,
+                [pos[0], c - 1, pos[2]],
+                -1,
+                actual_stalactite,
+                self.allow_water_placement,
+            )?;
+        }
+        let mut actual_stalagmite = actual_stalagmite;
+        if let Some(f) = floor {
+            actual_stalagmite = s.available_height(
+                world,
+                [pos[0], f + 1, pos[2]],
+                1,
+                actual_stalagmite,
+                self.allow_water_placement,
+            )?;
+        }
         let merge = random.next_boolean()
             && actual_stalactite > 0
             && actual_stalagmite > 0
@@ -418,6 +532,7 @@ impl SpeleothemClusterFeature {
                 false,
                 actual_stalactite,
                 merge,
+                self.set_attached,
             )?;
         }
         if let Some(f) = floor {
@@ -427,9 +542,20 @@ impl SpeleothemClusterFeature {
                 true,
                 actual_stalagmite,
                 merge,
+                self.set_attached,
             )?;
         }
         Ok(())
+    }
+    /// `SpeleothemClusterFeature.getMaxHeightForThisColumn` (on the
+    /// unfiltered scanned column).
+    fn max_height_for_column(&self, column: &Column, cluster_height: i32) -> i32 {
+        if self.placement_mode != PlacementMode::FloorAndCeiling
+            && let Some(height) = column.height()
+        {
+            return cluster_height.min(height);
+        }
+        cluster_height
     }
     fn speleothem_height<E>(
         &self,
@@ -509,7 +635,7 @@ impl SpeleothemClusterFeature {
 }
 
 #[derive(Clone, Debug)]
-pub struct LargeDripstoneFeature {
+pub struct LargeSpeleothemFeature {
     speleothem: Speleothem,
     search_range: i32,
     column_radius: IntProvider,
@@ -521,7 +647,7 @@ pub struct LargeDripstoneFeature {
     min_radius_for_wind: i32,
     min_bluntness_for_wind: f32,
 }
-struct LargeDripstone {
+struct LargeSpeleothem {
     root: [i32; 3],
     up: bool,
     radius: i32,
@@ -564,7 +690,7 @@ fn speleothem_height(distance: f64, radius: f64, scale: f64, bluntness: f64) -> 
     let height = (scale * (part1 - part2 - part3)).max(0.0);
     height / 0.384 * radius
 }
-impl LargeDripstone {
+impl LargeSpeleothem {
     fn height_at(&self, radius: f32) -> i32 {
         speleothem_height(
             f64::from(radius),
@@ -574,7 +700,7 @@ impl LargeDripstone {
         ) as i32
     }
 }
-impl LargeDripstoneFeature {
+impl LargeSpeleothemFeature {
     pub(crate) fn decode(
         json: &str,
         bindings: &FeatureBlockBindings<'_>,
@@ -582,13 +708,11 @@ impl LargeDripstoneFeature {
         remaining: &mut usize,
     ) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
-        if kind(&object)? != "minecraft:large_dripstone" {
-            return Err(DecodeError::Field("large dripstone type"));
+        if kind(&object)? != "minecraft:large_speleothem" {
+            return Err(DecodeError::Field("large speleothem type"));
         }
         let registry = bindings.registry();
-        let dripstone = registry
-            .default_state("minecraft:dripstone_block")
-            .ok_or(DecodeError::Field("dripstone block"))?;
+        let base = block_state(bindings, required(&object, "base_block")?)?;
         let pointed = registry
             .default_state("minecraft:pointed_dripstone")
             .ok_or(DecodeError::Field("pointed dripstone"))?;
@@ -600,7 +724,7 @@ impl LargeDripstoneFeature {
         Ok(Self {
             speleothem: Speleothem::new(
                 bindings,
-                dripstone,
+                base,
                 pointed,
                 decoder.block_set(required(&object, "replaceable_blocks")?)?,
             )?,
@@ -641,6 +765,7 @@ impl LargeDripstoneFeature {
             )?,
         })
     }
+    /// `LargeSpeleothemFeature.place`.
     pub(crate) fn place<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         world: &mut W,
@@ -651,7 +776,7 @@ impl LargeDripstoneFeature {
         if !s.empty_or_water(read(world, origin)?) {
             return Ok(false);
         }
-        let Some(column) = s.scan(world, origin, self.search_range, |s, st| {
+        let Some(column) = s.scan(world, origin, self.search_range, true, |s, st| {
             s.is_base(st) || s.blocks.same_block(st, s.lava)
         })?
         else {
@@ -672,21 +797,21 @@ impl LargeDripstoneFeature {
             by_height.min(max_r)
         };
         let radius = random.next_int_bound(max_radius - min_r + 1)? + min_r;
-        let mut stalactite = LargeDripstone {
+        let mut stalactite = LargeSpeleothem {
             root: [origin[0], ceiling - 1, origin[2]],
             up: false,
             radius,
             bluntness: f64::from(self.stalactite_bluntness.sample(random)),
             scale: f64::from(self.height_scale.sample(random)),
         };
-        let mut stalagmite = LargeDripstone {
+        let mut stalagmite = LargeSpeleothem {
             root: [origin[0], floor + 1, origin[2]],
             up: true,
             radius,
             bluntness: f64::from(self.stalagmite_bluntness.sample(random)),
             scale: f64::from(self.height_scale.sample(random)),
         };
-        let suitable = |d: &LargeDripstone| {
+        let suitable = |d: &LargeSpeleothem| {
             d.radius >= self.min_radius_for_wind
                 && d.bluntness >= f64::from(self.min_bluntness_for_wind)
         };
@@ -719,10 +844,11 @@ impl LargeDripstoneFeature {
         }
         Ok(true)
     }
+    /// `LargeSpeleothemFeature.LargeSpeleothem.moveBackUntilBaseIsInsideStoneAndShrinkRadiusIfNecessary`.
     fn move_back<W: FeatureWorld>(
         &self,
         world: &mut W,
-        d: &mut LargeDripstone,
+        d: &mut LargeSpeleothem,
         wind: Wind,
     ) -> TreeResult<bool, W::Error> {
         let s = &self.speleothem;
@@ -743,6 +869,7 @@ impl LargeDripstoneFeature {
         }
         Ok(false)
     }
+    /// `SpeleothemUtils.isCircleMostlyEmbeddedInStone`.
     fn circle_embedded<W: FeatureWorld>(
         &self,
         world: &mut W,
@@ -765,11 +892,12 @@ impl LargeDripstoneFeature {
         }
         Ok(true)
     }
+    /// `LargeSpeleothemFeature.LargeSpeleothem.placeBlocks`.
     fn place_blocks<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         world: &mut W,
         random: &mut R,
-        d: &LargeDripstone,
+        d: &LargeSpeleothem,
         wind: Wind,
     ) -> TreeResult<(), W::Error> {
         let s = &self.speleothem;
@@ -802,8 +930,20 @@ impl LargeDripstoneFeature {
                     let state = read(world, adjusted)?;
                     if s.empty_water_or_lava(state) {
                         out_of_stone = true;
-                        write(world, adjusted, s.base, 2)?;
-                    } else if out_of_stone && s.blocks.has(state, tb::BASE_STONE_OVERWORLD) {
+                        // `Block block = DEBUG_LARGE_SPELEOTHEM ? Blocks.GLASS :
+                        // this.baseBlock.getBlock();` then `block.defaultBlockState()`
+                        // (the base is already the block's default state).
+                        let block = if DEBUG_LARGE_SPELEOTHEM {
+                            let glass = s.blocks.default_state("minecraft:glass");
+                            glass.unwrap_or(s.base)
+                        } else {
+                            s.base
+                        };
+                        write(world, adjusted, block, 2)?;
+                    } else if out_of_stone
+                        && s.blocks
+                            .has(read(world, adjusted)?, tb::BASE_STONE_OVERWORLD)
+                    {
                         break;
                     }
                     pos[1] = pos[1].wrapping_add(if d.up { 1 } else { -1 });

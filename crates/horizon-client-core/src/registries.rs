@@ -152,6 +152,15 @@ pub struct RegistryIds {
     pub tags: Vec<String>,
 }
 const EMPTY: &[String] = &[];
+/// Registries data packs reload: their ids come from the loaded packs, not
+/// from vanilla's export, whose lists would shadow the live ones.
+const RELOADED: [&str; 5] = [
+    "minecraft:advancement",
+    "minecraft:recipe",
+    "minecraft:loot_table",
+    "minecraft:predicate",
+    "minecraft:item_modifier",
+];
 /// ClientboundCustomChatCompletionsPacket.Action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CustomCompletionAction {
@@ -238,13 +247,6 @@ impl Registries {
             self.entity_types.sort();
             self.entity_types.dedup();
         }
-        const RELOADED: [&str; 5] = [
-            "minecraft:advancement",
-            "minecraft:recipe",
-            "minecraft:loot_table",
-            "minecraft:predicate",
-            "minecraft:item_modifier",
-        ];
         for (name, entry) in r["by_registry"].as_object().into_iter().flatten() {
             if RELOADED.contains(&name.as_str()) || self.by_registry.contains_key(name) {
                 continue;
@@ -312,9 +314,10 @@ impl Registries {
             self.entity_types.dedup();
         }
         for (name, ids) in &e.by_registry {
-            if !self.by_registry.contains_key(name) {
-                self.by_registry.insert(name.clone(), ids.clone());
+            if RELOADED.contains(&name.as_str()) || self.by_registry.contains_key(name) {
+                continue;
             }
+            self.by_registry.insert(name.clone(), ids.clone());
         }
         if self.block_entities.is_empty() {
             self.block_entities.clone_from(&e.block_entities);
@@ -361,9 +364,13 @@ impl Registries {
             .or_default()
             .ids = ids;
     }
-    /// The element ids of a registry (sorted).
+    /// The element ids of a registry (sorted). An entry the export or a
+    /// sync left empty never shadows the field the game filled: a reloaded
+    /// registry's live ids are the field's (`recipes`, `advancements`).
     pub fn ids(&self, registry: &str) -> &[String] {
-        if let Some(r) = self.by_registry.get(registry) {
+        if let Some(r) = self.by_registry.get(registry)
+            && !r.ids.is_empty()
+        {
             return &r.ids;
         }
         match registry {
@@ -401,7 +408,51 @@ impl Registries {
 
 #[cfg(test)]
 mod tests {
-    use super::Registries;
+    use super::{Registries, RegistryIds};
+
+    /// A reloaded registry's ids are the game's live field's: an exported
+    /// `by_registry` entry for recipes or advancements (vanilla-only lists)
+    /// never shadows them, and neither does an entry left empty.
+    #[test]
+    fn reloaded_registries_keep_the_games_live_ids() {
+        let mut export = Registries::default();
+        export.by_registry.insert(
+            "minecraft:recipe".into(),
+            RegistryIds {
+                ids: vec!["minecraft:stick".into()],
+                tags: Vec::new(),
+            },
+        );
+        export.by_registry.insert(
+            "minecraft:advancement".into(),
+            RegistryIds {
+                ids: vec!["minecraft:story/root".into()],
+                tags: Vec::new(),
+            },
+        );
+        let mut reg = Registries {
+            recipes: vec!["minecraft:stick".into(), "testpack:hot_iron".into()],
+            advancements: vec!["minecraft:story/root".into(), "testpack:custom".into()],
+            ..Registries::default()
+        };
+        reg.fill_from_exported(&export);
+        assert_eq!(
+            reg.ids("minecraft:recipe"),
+            ["minecraft:stick", "testpack:hot_iron"],
+            "the export's recipe entry must not hide the packs' recipes"
+        );
+        assert_eq!(
+            reg.ids("minecraft:advancement"),
+            ["minecraft:story/root", "testpack:custom"]
+        );
+        reg.by_registry
+            .insert("minecraft:recipe".into(), RegistryIds::default());
+        assert_eq!(
+            reg.ids("minecraft:recipe"),
+            ["minecraft:stick", "testpack:hot_iron"],
+            "an empty entry must not shadow the live field"
+        );
+    }
 
     /// A content mod's damage type joins vanilla's in the commands' ids, the
     /// export's tags stay, and a second world open lists each type once.

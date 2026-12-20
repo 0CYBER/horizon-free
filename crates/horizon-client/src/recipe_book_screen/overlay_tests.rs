@@ -141,7 +141,7 @@ fn explicit_origin_moves_widgets_but_not_absolute_overlay_or_ghosts() {
     assert!(
         calls
             .iter()
-            .any(|c| matches!(&c.call, Call::Item { x: 8, y: 9, .. })
-                && c.pose == [1.0, 0.0, 0.0, 1.0, 400.0, 100.0])
+            .any(|c| matches!(&c.call, Call::Item { x: 408, y: 109, .. })
+                && c.pose == [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
     );
 }

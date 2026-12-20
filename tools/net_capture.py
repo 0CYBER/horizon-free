@@ -178,6 +178,12 @@ class Session:
                 s["serverbound"] = s["clientbound"] = nxt
             elif s["serverbound"] == "login" and name == "login_acknowledged":
                 s["serverbound"] = s["clientbound"] = "configuration"
+                # 26.4 enables compression framing only when the login is
+                # acknowledged (ServerLoginPacketListenerImpl.
+                # applyConnectionOptions), not when setup_compression is
+                # sent; the ack itself is still unframed.
+                if getattr(self, "requested_threshold", None) is not None:
+                    self.pending_threshold = self.requested_threshold
             elif s["serverbound"] == "configuration" and name == "finish_configuration":
                 s["serverbound"] = s["clientbound"] = "play"
             elif s["serverbound"] == "play" and name == "configuration_acknowledged":
@@ -187,8 +193,8 @@ class Session:
             # acknowledgment is still a play packet. Switch its direction only
             # after recording configuration_acknowledged above.
             s["clientbound"] = "configuration"
-        elif s["clientbound"] == "login" and name == "login_compression":
-            self.pending_threshold = read_varint(payload, 0)[0]
+        elif s["clientbound"] == "login" and name in ("login_compression", "setup_compression"):
+            self.requested_threshold = read_varint(payload, 0)[0]
 
 
 class Pipe(threading.Thread):

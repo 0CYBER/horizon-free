@@ -8,7 +8,7 @@ use crate::{
     arrows::Pickup,
     entities::{ArmorStand, Cushion, ExperienceOrb, ItemEntity, ItemFrame, Painting},
     mobs::{Mob, MobType, Who},
-    nbt_path::int_value,
+    nbt_path::{byte_value, int_value, short_value},
     projectiles::{Projectile, ProjectileKind},
     save::{
         doubles, float, floats, item_from_nbt, item_to_nbt, number, put, read_doubles, text,
@@ -260,10 +260,11 @@ pub fn flag(tag: &Tag, key: &str) -> bool {
 }
 /// `getBooleanOr(key, default)`: any numeric tag's nonzero test, else `default`.
 pub fn flag_or(tag: &Tag, key: &str, default: bool) -> bool {
-    // NBT floats floor before int narrowing; the final byte keeps the low bits.
+    // NumericTag.byteValue (26.4): floats floor and saturate into the byte
+    // range; integral tags keep their low byte.
     tag.get(key)
-        .and_then(int_value)
-        .map_or(default, |value| value as i8 != 0)
+        .and_then(byte_value)
+        .map_or(default, |value| value != 0)
 }
 
 /// `Entity.saveWithoutId`: write the movement flags and the flags retained
@@ -762,6 +763,37 @@ fn conversion_time(m: &Mob) -> i32 {
         -1
     }
 }
+/// The freezing tracker's conversion time, same shape as [`conversion_time`].
+/// `ConversionTracker.addAdditionalSaveData`: the affliction time only while
+/// afflicted (`isInPowderSnow`, which a mob loaded and not yet ticked is not),
+/// else -1. Freeze-immune wear already holds the live counter at -1.
+fn freezing_time(m: &Mob) -> i32 {
+    if m.in_powder_snow {
+        m.extra.frostbite_time
+    } else {
+        -1
+    }
+}
+
+fn freezing_conversion_time(m: &Mob) -> i32 {
+    if m.extra.frostbite_conversion > 0 {
+        m.extra.frostbite_conversion - 1
+    } else {
+        -1
+    }
+}
+/// Both `ConversionTracker` tag pairs, for the zombie species that convert
+/// neither in water nor when freezing and so save neither tracker.
+fn remove_zombie_tracker_tags(map: &mut Compound) {
+    for key in [
+        "DrownedConversionTime",
+        "InWaterTime",
+        "FrostbiteConversionTime",
+        "FreezingTime",
+    ] {
+        map.remove(&key.into());
+    }
+}
 /// `BlockState.CODEC`: the block's name when the state is that block's
 /// default, `{id, properties}` for any other state.
 pub fn state_to_nbt(registry: &BlockRegistry, state: BlockStateId) -> Tag {
@@ -1245,6 +1277,20 @@ pub fn mob_to_nbt(
             map.insert("Sitting".into(), Tag::Byte(i8::from(m.extra.sitting)));
             map.insert("CollarColor".into(), Tag::Byte(m.extra.color as i8));
         }
+        // `ItemBasedSteering.save` (26.4): the steerable's boost state, always
+        // written. `boosting` is the field vanilla keeps beside the synced
+        // total; Horizon's boost state is the pair (`counter`, `counter2`),
+        // boosting exactly while the total is positive.
+        "minecraft:pig" | "minecraft:strider" => {
+            map.insert(
+                "item_based_steering".into(),
+                Tag::compound([
+                    ("boosting", Tag::Byte(i8::from(m.extra.counter2 > 0))),
+                    ("boost_time", Tag::Int(m.extra.counter)),
+                    ("boost_time_total", Tag::Int(m.extra.counter2)),
+                ]),
+            );
+        }
         "minecraft:panda" => {
             use crate::mobs::panda::GENES;
             for (key, gene) in [
@@ -1381,6 +1427,9 @@ pub fn mob_to_nbt(
             map.insert("Xp".into(), Tag::Int(xp));
             put_offers(map, m);
             crate::mobs::zombie_villager::write_nbt(m, map);
+            // Converts neither in water nor when freezing: neither tracker
+            // is saved (see the drowned arm below).
+            remove_zombie_tracker_tags(map);
         }
         "minecraft:villager" => {
             map.insert("VillagerData".into(), villager_data(m));
@@ -1644,9 +1693,23 @@ pub fn mob_to_nbt(
             for (key, value) in [
                 ("DrownedConversionTime", conversion_time(m)),
                 ("InWaterTime", m.extra.counter),
+                ("FrostbiteConversionTime", freezing_conversion_time(m)),
+                ("FreezingTime", freezing_time(m)),
             ] {
                 map.insert(key.into(), Tag::Int(value));
             }
+        }
+        // Frostbite.convertsInWater is true (to a zombie), but it does not
+        // convert when freezing, so only its water tracker is saved.
+        "minecraft:frostbite" => {
+            for (key, value) in [
+                ("DrownedConversionTime", conversion_time(m)),
+                ("InWaterTime", m.extra.counter),
+            ] {
+                map.insert(key.into(), Tag::Int(value));
+            }
+            map.remove(&"FrostbiteConversionTime".into());
+            map.remove(&"FreezingTime".into());
         }
         "minecraft:skeleton" => {
             for (key, value) in [
@@ -1656,15 +1719,24 @@ pub fn mob_to_nbt(
                 map.insert(key.into(), Tag::Int(value));
             }
         }
-        // Drowned.convertsInWater is false, so its tracker never ticks: vanilla
-        // saves -1 for both.
+        // Drowned.convertsInWater is false: 26.4's
+        // Zombie.addAdditionalSaveData saves the drowning tracker only when
+        // the species converts in water, so a drowned saves no water tags at
+        // all (a loaded InWaterTime does not come back). Its freezing
+        // tracker is saved.
         "minecraft:drowned" => {
-            for (key, value) in [
-                ("DrownedConversionTime", Tag::Int(-1)),
-                ("InWaterTime", Tag::Int(-1)),
-            ] {
-                map.entry(key.into()).or_insert(value);
-            }
+            map.insert(
+                "FrostbiteConversionTime".into(),
+                Tag::Int(freezing_conversion_time(m)),
+            );
+            map.insert("FreezingTime".into(), Tag::Int(freezing_time(m)));
+            map.remove(&"DrownedConversionTime".into());
+            map.remove(&"InWaterTime".into());
+        }
+        // ZombifiedPiglin converts neither in water nor when freezing, so
+        // neither tracker is saved for it.
+        "minecraft:zombified_piglin" => {
+            remove_zombie_tracker_tags(map);
         }
         // Sheep.addAdditionalSaveData: its wool as it is now.
         "minecraft:sheep" => {
@@ -1700,14 +1772,9 @@ pub fn mob_to_nbt(
         );
         // ConversionTracker.addAdditionalSaveData reads isAfflicted at save
         // time. Zombie supplies its cached isEyeInFluid(WATER), even with NoAI.
-        if !m.fluids.eye_in_water {
+        // Only the species whose water tracker is saved (convertsInWater).
+        if !m.fluids.eye_in_water && matches!(m.species(), S::Zombie | S::Husk | S::Frostbite) {
             map.insert("InWaterTime".into(), Tag::Int(-1));
-        }
-        // ZombieVillager and ZombifiedPiglin save Zombie's tracker too; Horizon
-        // never starts their water conversion, so its time is -1.
-        if matches!(m.species(), S::ZombieVillager | S::ZombifiedPiglin) {
-            map.entry("DrownedConversionTime".into())
-                .or_insert(Tag::Int(-1));
         }
     }
     // Skeleton supplies its cached isInPowderSnow to the same isAfflicted check.
@@ -1718,6 +1785,7 @@ pub fn mob_to_nbt(
         id,
         "minecraft:zombie"
             | "minecraft:husk"
+            | "minecraft:frostbite"
             | "minecraft:drowned"
             | "minecraft:zombie_villager"
             | "minecraft:zombified_piglin"
@@ -2469,8 +2537,8 @@ fn mob_from_nbt_at(
     );
     m.extra.pick_up_loot = tag
         .get("CanPickUpLoot")
-        .and_then(int_value)
-        .map_or(piglin, |value| value as i8 != 0);
+        .and_then(byte_value)
+        .map_or(piglin, |value| value != 0);
     m.custom_name = custom_name(tag);
     m.custom_name_text = tag.get("CustomName").map(name_text);
     m.extra.left_handed = flag(tag, "LeftHanded");
@@ -2611,6 +2679,16 @@ fn mob_from_nbt_at(
         // The old `Saddle` flag, when `equipment` held none.
         if flag(tag, "Saddle") && m.saddle_item().is_none() {
             m.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
+        }
+        // `ItemBasedSteering.load` (26.4): the total only stands while
+        // boosting, so a resting steerable's saved total reads back as none.
+        if let Some(steering) = tag.get("item_based_steering") {
+            m.extra.counter = number(steering.get("boost_time")).unwrap_or(0) as i32;
+            m.extra.counter2 = if flag(steering, "boosting") {
+                number(steering.get("boost_time_total")).unwrap_or(0) as i32
+            } else {
+                0
+            };
         }
     }
     if crate::mobs::equine::is_equine(m.species()) {
@@ -2978,8 +3056,8 @@ fn mob_from_nbt_at(
     if m.species() == crate::mobs::Species::SnowGolem {
         m.extra.sheared = !tag
             .get("Pumpkin")
-            .and_then(int_value)
-            .is_none_or(|value| value as i8 != 0);
+            .and_then(byte_value)
+            .is_none_or(|value| value != 0);
     }
     // Pufferfish.readAdditionalSaveData: `getIntOr("PuffState", 0)`, at most 2.
     if m.species() == crate::mobs::Species::Pufferfish {
@@ -3040,9 +3118,9 @@ fn mob_from_nbt_at(
     // affliction time (0 when absent) and starts a conversion from a saved time
     // other than -1, -1 stopping one (`setConverting(false)`).
     let tracker = match m.species() {
-        crate::mobs::Species::Zombie | crate::mobs::Species::Husk => {
-            Some(("InWaterTime", "DrownedConversionTime"))
-        }
+        crate::mobs::Species::Zombie
+        | crate::mobs::Species::Husk
+        | crate::mobs::Species::Frostbite => Some(("InWaterTime", "DrownedConversionTime")),
         crate::mobs::Species::Skeleton => Some(("FreezingTime", "StrayConversionTime")),
         _ => None,
     };
@@ -3052,6 +3130,16 @@ fn mob_from_nbt_at(
         // Any other time starts a conversion (`startConversion`), a negative
         // one spent on the next tick.
         m.extra.counter2 = if time == -1 { 0 } else { time.max(0) + 1 };
+    }
+    // The same tracker's freezing side for the zombies that convert in powder
+    // snow (not the Frostbite, which has convertsWhenFreezing false).
+    if matches!(
+        m.species(),
+        crate::mobs::Species::Zombie | crate::mobs::Species::Husk | crate::mobs::Species::Drowned
+    ) {
+        m.extra.frostbite_time = number(tag.get("FreezingTime")).unwrap_or(0) as i32;
+        let time = number(tag.get("FrostbiteConversionTime")).unwrap_or(-1) as i32;
+        m.extra.frostbite_conversion = if time == -1 { 0 } else { time.max(0) + 1 };
     }
     // SpellcasterIllager.readAdditionalSaveData: this is the same timer used
     // by casting goals and the existing customServerAiStep countdown.
@@ -3269,16 +3357,13 @@ pub fn entity_base_tag(
     .tag(raw)
 }
 
-/// `ItemEntity.readAdditionalSaveData`: `getShortOr` (floored, then narrowed) for three;
+/// `ItemEntity.readAdditionalSaveData`: `getShortOr` (NumericTag.shortValue:
+/// floats floor and saturate, integral tags wrap) for three;
 /// Owner and Thrower use the numeric UUID codec.
 pub fn item_entity_from_nbt(tag: &Tag, id: u32, bob_offset: f32) -> Option<ItemEntity> {
     let stack = item_from_nbt(tag.get("Item")?)?;
     let position = position(tag)?;
-    let short = |key, default| match tag.get(key) {
-        Some(Tag::Float(v)) => f32::from_bits(*v).floor() as i32 as i16,
-        Some(Tag::Double(v)) => f64::from_bits(*v).floor() as i32 as i16,
-        other => number(other).unwrap_or(default) as i16,
-    };
+    let short = |key, default| tag.get(key).and_then(short_value).unwrap_or(default);
     Some(ItemEntity {
         attachment_lifetime: Default::default(),
         rotation: rotation(tag),
@@ -3648,8 +3733,9 @@ fn put_projectile(tag: &mut Tag, p: &Projectile, owner: Option<[i32; 4]>) {
 
 /// The thrown item projectiles Horizon saves: each entity type's id is also
 /// the item it saves when none was loaded (`getDefaultItem`).
-const THROWABLE_ITEMS: [&str; 6] = [
+const THROWABLE_ITEMS: [&str; 7] = [
     "minecraft:snowball",
+    "minecraft:ice_ball",
     "minecraft:egg",
     "minecraft:ender_pearl",
     "minecraft:splash_potion",
@@ -3675,6 +3761,7 @@ pub fn throwable_kind(id: &str) -> Option<ProjectileKind> {
     }
     match id {
         "minecraft:snowball" => Some(ProjectileKind::Snowball),
+        "minecraft:ice_ball" => Some(ProjectileKind::IceBall),
         "minecraft:egg" => Some(ProjectileKind::Egg),
         "minecraft:ender_pearl" => Some(ProjectileKind::EnderPearl),
         // The entity type is the id; the `Item` read later may be another potion.
@@ -3700,6 +3787,7 @@ pub fn saved_with_chunk(p: &Projectile) -> bool {
         | ProjectileKind::BreezeWindCharge
         | ProjectileKind::WitherSkull { .. }
         | ProjectileKind::Snowball
+        | ProjectileKind::IceBall
         | ProjectileKind::Egg
         | ProjectileKind::EnderPearl
         | ProjectileKind::Potion(..)
@@ -5411,6 +5499,37 @@ mod mob_hidden_speed_tests {
             Some(&Tag::Int(200)),
             "real decoder must retain weaker duration without raw input"
         );
+    }
+    /// `ItemBasedSteering.save`/`load` (26.4): the steerable's boost state is
+    /// always saved, and the total only stands while boosting.
+    #[test]
+    fn pig_steering_boost_state_saves_and_loads() {
+        let boosting = horizon_core::nbt::parse_snbt(r#"{id:"minecraft:pig",UUID:[I;202,0,0,1],Pos:[2.5d,200d,4.5d],item_based_steering:{boosting:1b,boost_time:37,boost_time_total:500}}"#).unwrap().0;
+        let m = mob_from_nbt(&boosting, &types(), 7, None).unwrap();
+        assert_eq!((m.extra.counter, m.extra.counter2), (37, 500));
+        let steering = saved(&m).get("item_based_steering").unwrap().clone();
+        assert_eq!(steering.get("boosting"), Some(&Tag::Byte(1)));
+        assert_eq!(steering.get("boost_time"), Some(&Tag::Int(37)));
+        assert_eq!(steering.get("boost_time_total"), Some(&Tag::Int(500)));
+        // Not boosting: the saved total is dropped on load, as vanilla's.
+        let resting = horizon_core::nbt::parse_snbt(r#"{id:"minecraft:pig",UUID:[I;202,0,0,1],Pos:[2.5d,200d,4.5d],item_based_steering:{boosting:0b,boost_time:9,boost_time_total:500}}"#).unwrap().0;
+        let m = mob_from_nbt(&resting, &types(), 7, None).unwrap();
+        assert_eq!((m.extra.counter, m.extra.counter2), (9, 0));
+        let steering = saved(&m).get("item_based_steering").unwrap().clone();
+        assert_eq!(steering.get("boosting"), Some(&Tag::Byte(0)));
+        assert_eq!(steering.get("boost_time"), Some(&Tag::Int(9)));
+        assert_eq!(steering.get("boost_time_total"), Some(&Tag::Int(0)));
+        // Absent on load: saved with the resting defaults.
+        let plain = horizon_core::nbt::parse_snbt(
+            r#"{id:"minecraft:pig",UUID:[I;202,0,0,1],Pos:[2.5d,200d,4.5d]}"#,
+        )
+        .unwrap()
+        .0;
+        let m = mob_from_nbt(&plain, &types(), 7, None).unwrap();
+        let steering = saved(&m).get("item_based_steering").unwrap().clone();
+        assert_eq!(steering.get("boosting"), Some(&Tag::Byte(0)));
+        assert_eq!(steering.get("boost_time"), Some(&Tag::Int(0)));
+        assert_eq!(steering.get("boost_time_total"), Some(&Tag::Int(0)));
     }
     #[test]
     fn base_fields_save_with_their_vanilla_tag_types() {

@@ -44,7 +44,7 @@ public final class VanillaLevelRainingOracle {
 
     /** A level with a scripted dimension type and key; everything else throws or is empty. */
     static final class WeatherLevel extends Level {
-        WeatherLevel() { super(null, null, null, null, false, false, 0L, 0); }
+        WeatherLevel() { super(null, null, null, null, false, 0); }
         DimensionType type;
         ResourceKey<Level> dimensionKey;
 
@@ -76,7 +76,6 @@ public final class VanillaLevelRainingOracle {
         @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() { throw new UnsupportedOperationException(); }
         @Override public void explode(net.minecraft.world.entity.Entity p0, net.minecraft.world.damagesource.DamageSource p1, net.minecraft.world.level.ExplosionDamageCalculator p2, double p3, double p4, double p5, float p6, boolean p7, net.minecraft.world.level.Level.ExplosionInteraction p8, net.minecraft.core.particles.ParticleOptions p9, net.minecraft.core.particles.ParticleOptions p10, net.minecraft.util.random.WeightedList p11, net.minecraft.core.Holder p12) { throw new UnsupportedOperationException(); }
         @Override public void gameEvent(net.minecraft.core.Holder p0, net.minecraft.world.phys.Vec3 p1, net.minecraft.world.level.gameevent.GameEvent.Context p2) { throw new UnsupportedOperationException(); }
-        @Override public java.lang.String gatherChunkSourceStats() { throw new UnsupportedOperationException(); }
         @Override public net.minecraft.world.ticks.LevelTickAccess getBlockTicks() { throw new UnsupportedOperationException(); }
         @Override public net.minecraft.world.level.chunk.ChunkSource getChunkSource() { throw new UnsupportedOperationException(); }
         @Override public net.minecraft.world.level.entity.LevelEntityGetter getEntities() { throw new UnsupportedOperationException(); }
@@ -86,7 +85,7 @@ public final class VanillaLevelRainingOracle {
         @Override public net.minecraft.world.level.storage.LevelData.RespawnData getRespawnData() { throw new UnsupportedOperationException(); }
         @Override public net.minecraft.world.scores.Scoreboard getScoreboard() { throw new UnsupportedOperationException(); }
         @Override public int getSeaLevel() { throw new UnsupportedOperationException(); }
-        @Override public net.minecraft.core.Holder getUncachedNoiseBiome(int p0, int p1, int p2) { throw new UnsupportedOperationException(); }
+        @Override public net.minecraft.core.Holder getUncachedBiome(int p0, int p1, int p2) { throw new UnsupportedOperationException(); }
         @Override public net.minecraft.world.level.border.WorldBorder getWorldBorder() { throw new UnsupportedOperationException(); }
         @Override public void levelEvent(net.minecraft.world.entity.Entity p0, int p1, net.minecraft.core.BlockPos p2, int p3) { throw new UnsupportedOperationException(); }
         @Override public void playSeededSound(net.minecraft.world.entity.Entity p0, net.minecraft.world.entity.Entity p1, net.minecraft.core.Holder p2, net.minecraft.sounds.SoundSource p3, float p4, float p5, long p6) { throw new UnsupportedOperationException(); }

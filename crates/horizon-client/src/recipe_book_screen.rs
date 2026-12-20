@@ -236,8 +236,10 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
         },
         IDENTITY,
     );
-    search_box(s, xo + 25, yo + 13, &mut put);
-    // updateTabs.
+    // RecipeBookComponent extracts its children (tab bar, search box, filter
+    // button, page) without the mouse while the overlay is open.
+    let mouse_active = s.overlay.is_none();
+    // updateTabs: the tab bar is the first child.
     let tab_x = xo - 30;
     let tab_y = yo + 3;
     for (n, tab) in s.tabs.iter().enumerate() {
@@ -245,7 +247,7 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
         let mut pose = IDENTITY;
         if tab.anim > 0.0 {
             let squeeze = squeeze(tab.anim);
-            let (cx, cy) = ((x + 8) as f32, (y + 12) as f32);
+            let (cx, cy) = (x as f32 + 35.0 / 2.0, y as f32 + 27.0 / 2.0);
             pose = translate(scale(translate(pose, cx, cy), 1.0, squeeze), -cx, -cy);
         }
         let sprite = if tab.selected {
@@ -269,9 +271,16 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
             None => put(fake(&tab.icons.0, x + 9 + left), pose),
         }
     }
+    search_box(
+        s,
+        xo + 25,
+        yo + 13,
+        mouse_active && s.hovered(xo + 25, yo + 13, 81, 14),
+        &mut put,
+    );
     // The craftable filter.
     let (fx, fy) = (xo + 110, yo + 12);
-    let hover = s.hovered(fx, fy, 26, 16);
+    let hover = mouse_active && s.hovered(fx, fy, 26, 16);
     let prefix = if s.book == BookType::Crafting {
         "recipe_book/"
     } else {
@@ -342,6 +351,13 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
             pose = translate(scale(translate(pose, cx, cy), squeeze, squeeze), -cx, -cy);
         }
         put(sprite_call(sprite, x, y, 25, 25), pose);
+        let highlighted = mouse_active && s.hovered(x, y, 25, 25);
+        if highlighted {
+            put(
+                sprite_call("recipe_book/slot_highlight_back", x, y, 25, 25),
+                pose,
+            );
+        }
         let stack = display_stack(&b.entries, s.index);
         let mut offset = 4;
         if many && same_result_display(&b.entries) {
@@ -365,29 +381,34 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
             },
             pose,
         );
-        if s.hovered(x, y, 25, 25) {
+        if highlighted {
+            put(
+                sprite_call("recipe_book/slot_highlight_front", x, y, 25, 25),
+                pose,
+            );
             hovered = Some((stack, many));
         }
     }
+    // The page's children draw the back button before the forward one.
     let arrows = [
-        (
-            s.pages > 1 && s.page + 1 < s.pages,
-            xo + 93,
-            "recipe_book/page_forward",
-            "gui.recipebook.next_page",
-        ),
         (
             s.pages > 1 && s.page > 0,
             xo + 38,
             "recipe_book/page_backward",
             "gui.recipebook.previous_page",
         ),
+        (
+            s.pages > 1 && s.page + 1 < s.pages,
+            xo + 93,
+            "recipe_book/page_forward",
+            "gui.recipebook.next_page",
+        ),
     ];
     for (visible, x, sprite, key) in arrows {
         if !visible {
             continue;
         }
-        let hover = s.hovered(x, yo + 137, 12, 17);
+        let hover = mouse_active && s.hovered(x, yo + 137, 12, 17);
         let id = if hover {
             format!("{sprite}_highlighted")
         } else {
@@ -417,13 +438,13 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
     out
 }
 
-/// `GhostSlots.extractRenderState` for a container whose corner is `(left, top)`.
+/// `GhostSlots.extractRenderState` for a container whose corner is `(left, top)`:
+/// the offset is added to the slot coordinates, with no pose translation.
 pub fn ghost(index: usize, left: i32, top: i32, big: bool, ghosts: &[GhostView]) -> Vec<Drawn> {
     let mut out = Vec::new();
     let mut put = |call: Call, pose: [f32; 6]| out.push(Drawn { call, pose });
-    let pose = translate(IDENTITY, left as f32, top as f32);
     for g in ghosts.iter().filter(|g| !g.items.is_empty()) {
-        let (x, y) = (g.x, g.y);
+        let (x, y) = (g.x.saturating_add(left), g.y.saturating_add(top));
         if g.result && big {
             put(
                 fill(
@@ -433,7 +454,7 @@ pub fn ghost(index: usize, left: i32, top: i32, big: bool, ghosts: &[GhostView])
                     y.saturating_add(20),
                     822_018_048,
                 ),
-                pose,
+                IDENTITY,
             );
         } else {
             put(
@@ -444,7 +465,7 @@ pub fn ghost(index: usize, left: i32, top: i32, big: bool, ghosts: &[GhostView])
                     y.saturating_add(16),
                     822_018_048,
                 ),
-                pose,
+                IDENTITY,
             );
         }
         let stack = g.items[index % g.items.len()].clone();
@@ -455,7 +476,7 @@ pub fn ghost(index: usize, left: i32, top: i32, big: bool, ghosts: &[GhostView])
                 x,
                 y,
             },
-            pose,
+            IDENTITY,
         );
         put(
             fill(
@@ -465,7 +486,7 @@ pub fn ghost(index: usize, left: i32, top: i32, big: bool, ghosts: &[GhostView])
                 y.saturating_add(16),
                 822_083_583,
             ),
-            pose,
+            IDENTITY,
         );
         if g.result {
             put(
@@ -475,7 +496,7 @@ pub fn ghost(index: usize, left: i32, top: i32, big: bool, ghosts: &[GhostView])
                     x,
                     y,
                 },
-                pose,
+                IDENTITY,
             );
         }
     }
@@ -525,10 +546,10 @@ fn same_result_display(entries: &[Vec<ItemStack>]) -> bool {
 }
 
 /// `EditBox.extractWidgetRenderState` for the recipe book's search box.
-fn search_box(s: &Screen, x: i32, y: i32, put: &mut impl FnMut(Call, [f32; 6])) {
+fn search_box(s: &Screen, x: i32, y: i32, hovered: bool, put: &mut impl FnMut(Call, [f32; 6])) {
     let b = s.search;
     let (w, h) = (81, 9 + 5);
-    let sprite = if b.focused {
+    let sprite = if b.focused || hovered {
         "widget/text_field_highlighted"
     } else {
         "widget/text_field"

@@ -61,7 +61,7 @@ impl DensitySampler for ShiftBSampler {
                 .add_to_volume(plane, transposed, 0.25, 0.25, 4.0)?;
             for z in 0..sz {
                 for x in 0..sx {
-                    let start = (x + z * sx) * sy;
+                    let start = (z + x * sz) * sy;
                     buffer[start..start + sy].fill(plane[x + z * sx]);
                 }
             }

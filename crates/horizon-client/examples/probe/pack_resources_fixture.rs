@@ -55,6 +55,29 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (kind, arg) = line.split_once(' ').unwrap_or((line, ""));
         write!(out, "{line} =>")?;
         match kind {
+            "compat" | "data_compat" => {
+                use horizon_client::pack_screen::Compat;
+                let compat = if kind == "compat" {
+                    all.iter()
+                        .find(|pack| pack.id == arg)
+                        .ok_or("missing pack")?
+                        .compatibility
+                } else {
+                    let meta = PathBuf::from(&root[2])
+                        .join(arg.strip_prefix("file/").ok_or("bad pack id")?)
+                        .join("pack.mcmeta");
+                    packs::compatibility_for(
+                        &serde_json::from_slice(&fs::read(meta)?)?,
+                        horizon_core::version::DATA_PACK_FORMAT,
+                    )
+                };
+                out.push_str(match compat {
+                    Compat::TooOld => " TOO_OLD",
+                    Compat::TooNew => " TOO_NEW",
+                    Compat::Compatible => " COMPATIBLE",
+                    Compat::Unknown => " UNKNOWN",
+                });
+            }
             "file" => match resources.read(&asset(arg, "", "")) {
                 Ok(bytes) => write!(out, " {:x}", fnv(&bytes))?,
                 Err(_) => out.push_str(" missing"),

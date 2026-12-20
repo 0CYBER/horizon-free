@@ -248,6 +248,8 @@ fn populate_dimension(
             decorated: true,
             block_entities: Vec::new(),
             entities: Vec::new(),
+            noise_biomes: None,
+            retrogen: None,
         },
         registry,
         biomes,

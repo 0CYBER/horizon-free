@@ -29,6 +29,7 @@ pub struct ServerProperties {
     pub server_ip: String,
     pub allow_flight: bool,
     pub motd: String,
+    pub status_contact_details: String,
     pub code_of_conduct: bool,
     pub bug_report_link: String,
     pub force_game_mode: bool,
@@ -78,6 +79,7 @@ pub struct ServerProperties {
     pub region_file_compression: String,
     pub enable_jmx_monitoring: bool,
     pub enable_status: bool,
+    pub enable_legacy_status: bool,
     pub hide_online_players: bool,
     pub entity_broadcast_range_percentage: i32,
     pub text_filtering_config: String,
@@ -88,6 +90,8 @@ pub struct ServerProperties {
     pub enforce_secure_profile: bool,
     pub log_ips: bool,
     pub pause_when_empty_seconds: i32,
+    pub allowed_connection_ids: String,
+    pub key_rotation_period_seconds: i32,
     pub accepts_transfers: bool,
     pub level_seed: String,
     pub seed: i64,
@@ -279,6 +283,7 @@ impl ServerProperties {
         let server_ip = r.string("server-ip", "");
         let allow_flight = r.boolean("allow-flight", false);
         let motd = r.string("motd", "A Minecraft Server");
+        let status_contact_details = r.string("status-contact-details", "");
         let code_of_conduct = r.boolean("enable-code-of-conduct", false);
         let bug_report_link = r.string("bug-report-link", "");
         let force_game_mode = r.boolean("force-gamemode", false);
@@ -328,7 +333,7 @@ impl ServerProperties {
         let op_permission_level = r.permission("op-permission-level", 4);
         let function_permission_level = r.permission("function-permission-level", 2);
         // Horizon's own key: read, and kept in the file only when it is there (vanilla writes
-        // 71 lines, and an unset handler adds none).
+        // 75 lines, and an unset handler adds none).
         let permission_handler = r.raw("permission-handler").unwrap_or_default();
         let max_tick_time = r.long("max-tick-time", 60_000);
         let max_chained_neighbor_updates = r.int("max-chained-neighbor-updates", 1_000_000);
@@ -351,6 +356,7 @@ impl ServerProperties {
         let region_file_compression = r.string("region-file-compression", "deflate");
         let enable_jmx_monitoring = r.boolean("enable-jmx-monitoring", false);
         let enable_status = r.boolean("enable-status", true);
+        let enable_legacy_status = r.boolean("enable-legacy-status", true);
         let hide_online_players = r.boolean("hide-online-players", false);
         // Its deserializer is not wrapped: a non-number throws out of the constructor.
         let entity_broadcast_range_percentage = match r.raw("entity-broadcast-range-percentage") {
@@ -373,6 +379,8 @@ impl ServerProperties {
         let enforce_secure_profile = r.boolean("enforce-secure-profile", true);
         let log_ips = r.boolean("log-ips", true);
         let pause_when_empty_seconds = r.int("pause-when-empty-seconds", 60);
+        let allowed_connection_ids = r.string("allowed-connection-ids", "");
+        let key_rotation_period_seconds = r.int("key-rotation-period-seconds", 60);
         let accepts_transfers = r.boolean("accepts-transfers", false);
         // The constructor body.
         let level_seed = r.string("level-seed", "");
@@ -427,6 +435,7 @@ impl ServerProperties {
             server_ip,
             allow_flight,
             motd,
+            status_contact_details,
             code_of_conduct,
             bug_report_link,
             force_game_mode,
@@ -471,6 +480,7 @@ impl ServerProperties {
             region_file_compression,
             enable_jmx_monitoring,
             enable_status,
+            enable_legacy_status,
             hide_online_players,
             entity_broadcast_range_percentage,
             text_filtering_config,
@@ -481,6 +491,8 @@ impl ServerProperties {
             enforce_secure_profile,
             log_ips,
             pause_when_empty_seconds,
+            allowed_connection_ids,
+            key_rotation_period_seconds,
             accepts_transfers,
             level_seed,
             seed,
@@ -782,9 +794,9 @@ mod tests {
         assert!(secret.bytes().all(|b| b.is_ascii_alphanumeric()));
         assert!(stored.contains(&format!("\nmanagement-server-secret={secret}\n")));
         assert!(stored.ends_with("\nview-distance=10\nwhite-list=true\n"));
-        // Vanilla's 71 lines: Horizon's `permission-handler` is written only when it is set.
+        // Vanilla's 75 lines: Horizon's `permission-handler` is written only when it is set.
         assert!(!stored.contains("permission-handler"));
-        assert_eq!(stored.lines().count(), 71);
+        assert_eq!(stored.lines().count(), 75);
         assert!(p.random_seed);
         assert_eq!(p.seed, 7);
     }
@@ -797,7 +809,7 @@ mod tests {
         assert_eq!(p.permission_handler, "garden.policy");
         let stored = p.stored(0).replace(line_separator(), "\n");
         assert!(stored.contains("\npermission-handler=garden.policy\n"));
-        assert_eq!(stored.lines().count(), 72);
+        assert_eq!(stored.lines().count(), 76);
     }
     #[test]
     fn parses_like_vanilla() {

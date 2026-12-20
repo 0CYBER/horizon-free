@@ -219,6 +219,14 @@ impl Game<'_> {
             let Some(player) = game.player.as_mut() else {
                 return (Vec::new(), None);
             };
+            // A hurt another entity landed before this tick marked the
+            // velocity (Entity.markHurt) with the knockback it gave: in
+            // 26.4 every entity ticks (`EntityTickList.forEach`) before
+            // `ChunkMap.sendEntityChanges`, and the guest precedes the mob
+            // that hit it, so the packet carries that velocity as it stood,
+            // not decayed by this tick's travel below. Snapshot it here;
+            // a hurt this tick itself deals still goes out after travel.
+            let marked_before = player.health.sync_velocity.then_some(player.velocity);
             player.fluids.boat = boat;
             player.respiration = respiration;
             let mut w = MotionWorld {
@@ -485,10 +493,14 @@ impl Game<'_> {
             };
             // Landing damage from this travel reaches the tracker too.
             events.append(&mut player.events);
-            // A hurt since the last tick marked the velocity (Entity.markHurt):
-            // ServerEntity.sendChanges sends it as it is after this travel.
+            // ServerEntity.sendChanges sends a marked velocity: the snapshot
+            // from before this travel when the hurt predates the tick
+            // (`marked_before`), else the velocity as this travel left it.
             let marked = std::mem::take(&mut player.health.sync_velocity);
-            let velocity = marked.then_some(player.velocity);
+            let velocity = match marked_before {
+                Some(before) if marked => Some(before),
+                _ => marked.then_some(player.velocity),
+            };
             // Player.causeFallDamage: a fall of 2 blocks or more counts.
             for event in &events {
                 if let MotionEvent::Fall(horizon_client::landing::FallEvent::Statistic(cm)) = event

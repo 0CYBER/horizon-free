@@ -21,6 +21,20 @@ fn stack(v: &Value, air: bool) -> DurabilityStack {
 fn optional(v: Option<i32>) -> String {
     v.map_or("none".into(), |v| v.to_string())
 }
+fn damage_text(s: &DurabilityStack) -> String {
+    if s.damage_clamp_invalid() {
+        "throw".into()
+    } else {
+        s.damage().to_string()
+    }
+}
+fn flag_text(s: &DurabilityStack, value: bool) -> String {
+    if s.is_damageable() && s.damage_clamp_invalid() {
+        "throw".into()
+    } else {
+        value.to_string()
+    }
+}
 fn snapshot(s: &DurabilityStack) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {}",
@@ -30,12 +44,12 @@ fn snapshot(s: &DurabilityStack) -> String {
         optional(s.damage),
         s.unbreakable,
         s.max_damage(),
-        s.damage(),
+        damage_text(s),
         s.is_empty(),
         s.is_damageable(),
-        s.is_damaged(),
-        s.is_broken(),
-        s.next_damage_will_break()
+        flag_text(s, s.is_damaged()),
+        flag_text(s, s.is_broken()),
+        flag_text(s, s.next_damage_will_break())
     )
 }
 struct World<'a> {
@@ -84,6 +98,9 @@ impl DurabilityWorld for World<'_> {
     fn broken(&mut self, s: &mut DurabilityStack, copy: DurabilityStack) -> io::Result<()> {
         writeln!(self.out, "copy {}", snapshot(&copy))?;
         self.event(s, &format!("break {}", self.f["hand"].as_u64().unwrap()))
+    }
+    fn invalid_damage_clamp(&mut self) -> Self::Error {
+        io::Error::other("invalid damage clamp range")
     }
 }
 fn single(v: &Value) -> f32 {

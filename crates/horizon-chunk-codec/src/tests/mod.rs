@@ -4,7 +4,10 @@ use horizon_client_lib::{
     assets::{Assets, Properties},
     biome::Biomes,
     block_entities::BlockEntities,
-    chunk::{BIOME_STRATEGY, Chunk, ChunkExtras, LevelShape, Light, NibbleRows, SavedProto},
+    chunk::{
+        BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, Chunk, ChunkExtras, LevelShape, Light, NibbleRows,
+        SavedProto,
+    },
     containers::BlockEntity,
     items::ItemStack,
     save::{self, BackendChunk, BackendContext, SaveTables},
@@ -154,9 +157,10 @@ fn native_round_trip_keeps_vanilla_export() {
             let section = Arc::make_mut(&mut chunk.sections[4]);
             section.blocks =
                 horizon_core::paletted::PalettedContainer::new(section.blocks.strategy(), 1);
-            section
-                .biomes
-                .set(63, u32::from(context().biomes.id("minecraft:plains")));
+            let plains = u32::from(context().biomes.id("minecraft:plains"));
+            let desert = u32::from(context().biomes.id("minecraft:desert"));
+            section.biomes = PalettedContainer::new(BLOCK_BIOME_STRATEGY, plains);
+            section.biomes.set(4095, desert);
             Arc::make_mut(&mut chunk.sections[0]).light = Light::Uniform(0x4a);
             Arc::make_mut(&mut chunk.sections[1]).light =
                 Light::Sky(NibbleRows::from_layer(&[0x39; 2048]), 6);
@@ -172,6 +176,8 @@ fn native_round_trip_keeps_vanilla_export() {
                 assert!(rest.tag.get(field).is_none(), "unexpected {field}");
             }
             let decoded = full(&reader, &encoded);
+            assert_eq!(decoded.sections[4].biomes.get(4094), plains);
+            assert_eq!(decoded.sections[4].biomes.get(4095), desert);
             assert_eq!(decoded.light_loaded, lit);
             if lit {
                 for (before, after) in chunk.sections.iter().zip(&decoded.sections) {
@@ -245,6 +251,8 @@ fn proto_nbt_round_trips() {
             decorated: true,
             block_entities: Vec::new(),
             entities: Vec::new(),
+            noise_biomes: None,
+            retrogen: None,
         },
         ctx.registry,
         ctx.biomes,
@@ -615,7 +623,7 @@ fn ticks_outside_the_chunk_are_dropped() {
 }
 
 fn record_with_rest_status(codec: &ChunkCodec, status: Tag) -> Vec<u8> {
-    record_with_rest_field(codec, "Status", status)
+    record_with_rest_field(codec, "status", status)
 }
 
 fn record_with_rest_field(codec: &ChunkCodec, name: &str, value: Tag) -> Vec<u8> {

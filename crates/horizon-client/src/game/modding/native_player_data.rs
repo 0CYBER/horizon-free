@@ -13,8 +13,10 @@ impl Game<'_> {
             PlayerRead::Acting { .. } => &self.adv.progress,
             PlayerRead::Guest(g) => &g.advancements,
         };
-        serde_json::to_string_pretty(&progress.to_json(&self.adv.tree, horizon_world::DATA_VERSION))
-            .ok()
+        serde_json::to_string_pretty(
+            &progress.to_json(&self.adv.tree, horizon_world::WORLD_DATA_VERSION),
+        )
+        .ok()
     }
     /// `PlayerAdvancements.getOrStartProgress` for one loaded advancement, sharing the
     /// snapshot builder used by `player_advancement_progress` events.

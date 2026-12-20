@@ -16,6 +16,10 @@ pub trait MaterialColumn {
     fn set_block(&mut self, y: i32, state: BlockStateId) -> Result<(), Self::Error>;
     fn is_air(&self, state: BlockStateId) -> bool;
     fn same_block(&self, left: BlockStateId, right: BlockStateId) -> bool;
+    /// Vanilla 26.4 `NoiseColumn.topBlockY`: the highest non-air cell in
+    /// `[min_y, max_y]`, or `min_y - 1` when the column is all air. This is
+    /// a field read in vanilla, not a traced block read.
+    fn top_block_y(&mut self, min_y: i32, max_y: i32) -> Result<i32, Self::Error>;
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ExtensionBlocks {
@@ -51,6 +55,15 @@ impl<E> From<E> for ExtensionError<E> {
     fn from(error: E) -> Self {
         Self::Column(error)
     }
+}
+
+/// One prepared noise cell, as a vanilla `NoiseColumn` stores it: the SOLID
+/// sentinel, air, or an aquifer fluid state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoiseCellView {
+    Air,
+    Solid,
+    Fluid(BlockStateId),
 }
 
 /// Random is the world's root positional factory. Noises and biome temperatures
@@ -97,8 +110,8 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
         column: &mut C,
         x: i32,
         z: i32,
-        surface_y: i32,
         min_y: i32,
+        max_y: i32,
     ) -> Result<(), ExtensionError<C::Error>> {
         let [x, z] = self.noise_column(x, z);
         let amplitude = java_min(
@@ -109,9 +122,10 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
             return Ok(());
         }
         let roof = (f64::from(self.noises.badlands_roof.get3(x * 0.75, 0.0, z * 0.75)) * 1.5).abs();
-        let top = (64.0 + java_min(amplitude * amplitude * 2.5, (roof * 50.0).ceil() + 24.0))
-            .floor() as i32;
-        if surface_y > top {
+        let top = ((64.0 + java_min(amplitude * amplitude * 2.5, (roof * 50.0).ceil() + 24.0))
+            .floor() as i32)
+            .min(max_y);
+        if column.top_block_y(min_y, max_y)?.wrapping_add(1) > top {
             return Ok(());
         }
         let mut budget = 1 << 20;
@@ -138,6 +152,60 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
             y = y.wrapping_sub(1);
         }
         Ok(())
+    }
+    /// `SurfaceExtensions.extendErodedBadlands(NoiseColumn, x, z)` (26.4):
+    /// fills the column's air cells down from the pillar roof with SOLID,
+    /// unless a SOLID cell stops the scan or a water cell aborts it.
+    /// `cells` is indexed from `min_y`; `top_index` is the column's current
+    /// top index. Returns the (possibly raised) top index. `is_water` tests
+    /// a fluid cell's block identity against the water block.
+    pub fn eroded_badlands_column(
+        &self,
+        cells: &mut [NoiseCellView],
+        min_y: i32,
+        top_index: i32,
+        x: i32,
+        z: i32,
+        is_water: &dyn Fn(BlockStateId) -> bool,
+    ) -> i32 {
+        let x = f64::from(x);
+        let z = f64::from(z);
+        let amplitude = java_min(
+            (f64::from(self.noises.badlands_surface.get3(x, 0.0, z)) * 8.25).abs(),
+            f64::from(self.noises.badlands_pillar.get3(x * 0.2, 0.0, z * 0.2) * 15.0),
+        );
+        if amplitude <= 0.0 {
+            return top_index;
+        }
+        let roof = (f64::from(self.noises.badlands_roof.get3(x * 0.75, 0.0, z * 0.75)) * 1.5).abs();
+        let max_y = min_y.wrapping_add(cells.len() as i32).wrapping_sub(1);
+        let top = (64.0 + java_min(amplitude * amplitude * 2.5, (roof * 50.0).ceil() + 24.0))
+            .floor() as i32;
+        let top = top.min(max_y);
+        if min_y.wrapping_add(top_index).wrapping_add(1) > top {
+            return top_index;
+        }
+        let mut y = top;
+        while y >= min_y {
+            match cells[(y - min_y) as usize] {
+                NoiseCellView::Solid => break,
+                NoiseCellView::Fluid(state) if is_water(state) => return top_index,
+                _ => {}
+            }
+            y = y.wrapping_sub(1);
+        }
+        let mut raised = top_index;
+        let mut y = top;
+        while y >= min_y {
+            let index = (y - min_y) as usize;
+            if cells[index] != NoiseCellView::Air {
+                break;
+            }
+            cells[index] = NoiseCellView::Solid;
+            raised = raised.max(index as i32);
+            y = y.wrapping_sub(1);
+        }
+        raised
     }
     pub fn frozen_ocean<C: MaterialColumn>(
         &self,
@@ -200,9 +268,6 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
             let fill = if air {
                 true
             } else {
-                // The second getBlock is observable even when the first read
-                // found air but failed its height or random test.
-                let state = column.block(y)?;
                 column.same_block(state, self.blocks.water)
                     && y > (bottom as i32)
                     && y < self.sea_level

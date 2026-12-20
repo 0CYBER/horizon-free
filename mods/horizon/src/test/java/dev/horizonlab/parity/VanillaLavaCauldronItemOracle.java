@@ -27,7 +27,7 @@ public final class VanillaLavaCauldronItemOracle {
         DamageSources damage;
         net.minecraft.world.level.gamerules.GameRules rules;
         net.minecraft.world.level.block.state.BlockState primary, secondary;
-        Lvl() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Lvl() { super(null, null, null, null, null, null, List.of(), false); }
         @Override public int getNextEntityId() { return next++; }
         @Override public RegistryAccess registryAccess() { return ParityData.access; }
         @Override public DamageSources damageSources() { return damage; }

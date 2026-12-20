@@ -1,4 +1,4 @@
-//! `DyeItem.interactLivingEntity`: the client hears it, the server changes wool.
+//! `Sheep.mobInteract` dyeing (26.4 moved it off `DyeItem`): the client hears it, the server changes wool.
 use super::{Mob, Species, render::DYE_NAMES};
 use crate::items::ItemStack;
 use horizon_core::nbt::Tag;

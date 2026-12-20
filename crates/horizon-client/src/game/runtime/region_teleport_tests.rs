@@ -104,7 +104,7 @@ impl Bot {
         loop {
             let (id, payload) = c.recv().map_err(e)?;
             match login::Clientbound::decode(id, &payload).map_err(e)? {
-                login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                login::Clientbound::SetupCompression(p) => c.set_compression(p.threshold),
                 login::Clientbound::LoginFinished(_) => {
                     c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
                         .map_err(e)?;

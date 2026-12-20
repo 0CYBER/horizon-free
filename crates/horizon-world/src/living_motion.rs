@@ -98,8 +98,7 @@ pub fn effective_gravity<W: LivingMotionWorld>(world: &mut W) -> Result<f64, W::
 pub fn apply_gravity<W: LivingMotionWorld>(world: &mut W) -> Result<(), W::Error> {
     let gravity = gravity(world)?;
     if gravity != 0.0 {
-        let old = world.velocity();
-        world.set_velocity(Vec3::new(old.x + 0.0, old.y - gravity, old.z + 0.0))?;
+        add_delta_movement(world, Vec3::new(0.0, -gravity, 0.0))?;
     }
     Ok(())
 }

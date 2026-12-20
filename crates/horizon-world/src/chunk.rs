@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::io;
 use {
     crate::{
-        DATA_VERSION,
+        WORLD_DATA_VERSION,
         compression::invalid,
         registry::{BlockRegistry, BlockStateId},
         tick_data,
@@ -507,9 +507,9 @@ impl ChunkData {
         let Some(Tag::Int(version)) = root.tag.get("DataVersion") else {
             return Err(invalid("chunk is missing DataVersion"));
         };
-        if *version != DATA_VERSION {
+        if *version != WORLD_DATA_VERSION {
             return Err(invalid(format!(
-                "expected DataVersion {DATA_VERSION}, got {version}; data fixing is not implemented"
+                "expected DataVersion {WORLD_DATA_VERSION}, got {version}; data fixing is not implemented"
             )));
         }
         // `SerializableChunkData.parse` reads `getListOrEmpty("sections")`, so a

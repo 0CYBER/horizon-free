@@ -3760,12 +3760,12 @@ impl BlockEntityRenderer {
                 {
                     if positive {
                         let delta = progress * (PI * 2.0);
-                        let tilt_x = -1.5 * (delta.mcos() + 0.5) * (delta / 2.0).msin();
+                        let tilt_x = 1.5 * (delta.mcos() + 0.5) * (delta / 2.0).msin();
                         m *= around(Mat4::from_rotation_x(tilt_x * 0.015_625), pivot);
                         let tilt_z = delta.msin();
                         m *= around(Mat4::from_rotation_z(tilt_z * 0.015_625), pivot);
                     } else {
-                        let turn = (-progress * 3.0 * PI).msin() * 0.125;
+                        let turn = (progress * 3.0 * PI).msin() * 0.125;
                         let decay = 1.0 - progress;
                         m *= around(Mat4::from_rotation_y(turn * decay), pivot);
                     }

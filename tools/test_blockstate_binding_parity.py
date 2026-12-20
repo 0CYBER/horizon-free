@@ -67,7 +67,7 @@ def main():
             rows.append({'name':name,'block':block,'json':archive.read(name).decode()})
     resources=len(rows)
     assert not unbound, 'Bundled blockstate lacks native state definition'
-    assert len(facts)==1288 and sum(len(v['states']) for v in facts.values())==35727, 'Incomplete state definitions'
+    assert len(facts)==1313 and sum(len(v['states']) for v in facts.values())==37844, 'Incomplete state definitions'
     for i,row in enumerate(corpus(facts)):rows.append(dict(name=f'synthetic/{i}',**row))
     inputs=build/'inputs.jsonl';inputs.write_text(''.join(json.dumps(row)+'\n' for row in rows));fixtures=base.source_hashes([inputs,facts_path])
     run(['cargo','build','--locked','-p','horizon-assets','--example','blockstate_binding_fixture'],'compile-rust')

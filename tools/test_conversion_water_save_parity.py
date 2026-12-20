@@ -114,6 +114,7 @@ def run_side(command, out, label):
 def validate_reference(records):
     for row in records:
         field, tick, scene, lines = (row[k] for k in ('field', 'tick', 'scene', 'messages'))
+        kind = row.get('kind')
         if field == 'summon':
             valid = any('Summoned new' in line for line in lines)
         elif field == 'exists':
@@ -125,6 +126,11 @@ def validate_reference(records):
             positions = [list(map(lambda n: float(n.strip().rstrip('d')), m.group(1).split(',')))
                          for line in lines if (m := re.search(r'data: \[([^]]+)\]$', line))]
             valid = positions == [[10.5, 200.0, 10.5]]
+        elif field == 'InWaterTime' and kind in ('drowned', 'zombie_villager', 'zombified_piglin'):
+            # 26.4: Zombie.addAdditionalSaveData saves the drowning tracker
+            # only when the species converts in water; these do not, so the
+            # entity's saved tag has no InWaterTime to report.
+            valid = any('Found no elements matching InWaterTime' in line for line in lines)
         else:
             values = [int(m.group(1)) for line in lines if (m := re.search(r'data: (-?\d+)$', line))]
             expected = 12 if field == 'DrownedConversionTime' else (

@@ -446,6 +446,7 @@ tags! {
     rails = "rails",
     beds = "beds",
     wall_post_override = "wall_post_override",
+    wall_side_shape_override = "wall_side_shape_override",
     replaceable = "replaceable",
     dirt = "dirt",
     sand = "sand",
@@ -508,6 +509,7 @@ tags! {
     copper = "copper",
     copper_chests = "copper_chests",
     copper_golem_statues = "copper_golem_statues",
+    jukebox_containers = "jukebox_containers",
 }
 
 /// Property keys interned at load.
@@ -595,6 +597,7 @@ props! {
     cracked = "cracked",
     has_book = "has_book",
     has_record = "has_record",
+    playlist_mode = "playlist_mode",
     signal_fire = "signal_fire",
     orientation = "orientation",
     crafting = "crafting",
@@ -628,7 +631,13 @@ fn interned(cache: &mut FxHashMap<String, Arc<str>>, text: &str) -> Arc<str> {
 fn set_type(value: &Value, cache: &mut FxHashMap<String, Arc<str>>) -> Option<SetType> {
     let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("");
     Some(SetType {
-        name: value.get("name")?.as_str()?.into(),
+        // 26.4's BlockSetType record has no name component (a blockSoundSet
+        // key instead); nothing reads the name.
+        name: value
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .into(),
         can_open_by_hand: value.get("canOpenByHand")?.as_bool()?,
         can_open_by_wind_charge: value.get("canOpenByWindCharge")?.as_bool()?,
         arrows: value.get("canButtonBeActivatedByArrows")?.as_bool()?,
@@ -660,6 +669,14 @@ pub fn load_registry_with_flags(root: &Path) -> io::Result<(BlockRegistry, Vec<(
     let loaded = BlockRegistry::from_facts_json_bytes(&fs::read(root.join("facts.json"))?)?;
     cache::store_registry(root, &loaded.0, &loaded.1);
     Ok(loaded)
+}
+
+/// A state's fluid as the behaviour exporter writes it: `FLUID.getId` in 26.4's registry, where
+/// water and lava are one entry for all their levels, the amount and `FlowingFluid.isFalling`. A
+/// source is full and not falling (`isFalling`: not a source, amount 8).
+fn exported_fluid(id: i64, amount: u8, falling: bool) -> Option<FluidState> {
+    let kind = FluidKind::from_registry_id(u8::try_from(id).ok()?, amount == 8 && !falling)?;
+    Some(FluidState::new(kind, amount, falling))
 }
 
 pub(super) fn load(registry: &BlockRegistry, root: &Path) -> io::Result<Behaviours> {
@@ -814,7 +831,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
     if fluids
         .iter()
         .copied()
-        .ne(FluidKind::ALL.iter().map(|k| k.name()))
+        .ne(FluidKind::REGISTRY.iter().map(|k| k.name()))
     {
         return Err(fail("fluid registry order differs from Horizon's"));
     }
@@ -978,15 +995,12 @@ fn build_with_gameplay<G: GameplayStateSource>(
             .ok_or_else(|| fail("invalid behaviour state row"))?;
         let int = |i: usize| row.get(i).and_then(Value::as_i64).unwrap_or(0);
         let flags = (int(1) as u32 & 0x7f) | game.gameplay_flags();
-        let fluid_kind = FluidKind::ALL
-            .get(int(2) as usize)
-            .copied()
-            .ok_or_else(|| fail("invalid exported fluid"))?;
-        let fluid = FluidState::new(
-            fluid_kind,
+        let fluid = exported_fluid(
+            int(2),
             int(3) as u8,
             row.get(4).and_then(Value::as_bool).unwrap_or(false),
-        );
+        )
+        .ok_or_else(|| fail("invalid exported fluid"))?;
         let fluid = registry
             .state(BlockStateId(id as u32))
             .map(crate::fluid::mod_fluid_of_block)
@@ -1383,6 +1397,29 @@ impl GameplayStateSource for Value {
             .and_then(|s| s.get("id"))
             .and_then(Value::as_str)
             .unwrap_or("")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 26.4's water (fluid id 1) and lava (2) at their levels: `water[level=0]` is a full source,
+    /// `level=3` flows with amount 5, `level=8` falls with amount 8 (`LiquidBlock.getFluidState`,
+    /// `FlowingFluid.isFalling`).
+    #[test]
+    fn exported_fluids_split_sources_from_flowing_levels() {
+        let kind = |id, amount, falling| {
+            let state = exported_fluid(id, amount, falling).unwrap();
+            (state.kind(), state.amount(), state.falling())
+        };
+        assert_eq!(kind(0, 0, false), (FluidKind::Empty, 0, false));
+        assert_eq!(kind(1, 8, false), (FluidKind::Water, 8, false));
+        assert_eq!(kind(1, 5, false), (FluidKind::FlowingWater, 5, false));
+        assert_eq!(kind(1, 8, true), (FluidKind::FlowingWater, 8, true));
+        assert_eq!(kind(2, 8, false), (FluidKind::Lava, 8, false));
+        assert_eq!(kind(2, 2, false), (FluidKind::FlowingLava, 2, false));
+        assert_eq!(exported_fluid(3, 8, false), None);
     }
 }
 

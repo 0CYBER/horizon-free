@@ -71,7 +71,7 @@ def main():
              'dev.horizonlab.parity.VanillaRegistryCollisionScanOracle', mode, build], side+'-'+mode)
     java('server', 'export')
     facts = json.loads((build/'facts.json').read_text())
-    if len(facts['states']) != 35723:raise AssertionError('Incomplete pinned registry')
+    if len(facts['states']) != 37840:raise AssertionError('Incomplete pinned registry')
     definitions = json.loads((build/'definitions.json').read_text())
     count = 0
     with (build/'inputs.txt').open('w') as output:

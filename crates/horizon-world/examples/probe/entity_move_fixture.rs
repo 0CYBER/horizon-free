@@ -131,19 +131,6 @@ impl EntityMoveWorld for World<'_> {
             &self.shapes.iter().collect::<Vec<_>>(),
         ))
     }
-    fn fall_distance(&self) -> f64 {
-        self.fall
-    }
-    fn fall_reset_clip(&mut self, from: Vec3, to: Vec3) -> io::Result<bool> {
-        self.query(vec("clip-from", from))?;
-        self.query(vec("clip-to", to))?;
-        Ok(self.flag("clip_hit"))
-    }
-    fn reset_fall_distance(&mut self) -> io::Result<()> {
-        self.query("reset-fall".into())?;
-        self.fall = 0.0;
-        Ok(())
-    }
     fn movement_history(&mut self) -> &mut MovementHistory {
         &mut self.history
     }
@@ -185,33 +172,6 @@ impl EntityMoveWorld for World<'_> {
     fn block_state(&mut self, p: BlockPos) -> io::Result<BlockStateId> {
         self.query(format!("block {}", pos(p)))?;
         Ok(BlockStateId(0))
-    }
-    fn on_ground(&mut self) -> io::Result<bool> {
-        self.query("ground".into())?;
-        Ok(self.grounded)
-    }
-    fn check_fall_damage(
-        &mut self,
-        dy: f64,
-        ground: bool,
-        _: BlockStateId,
-        p: BlockPos,
-    ) -> io::Result<()> {
-        self.query(format!("fall {:016x} {ground} {}", f64_bits(dy), pos(p)))?;
-        if self.flag("fall_mutates") {
-            self.fall = 3.0;
-            self.velocity = Vec3::new(17.0, 18.0, 19.0);
-            self.flags.horizontal = self.flag("mutated_horizontal");
-            self.flags.vertical = self.flag("mutated_vertical");
-            self.flags.below = self.flag("mutated_below");
-        }
-        if self.flag("fall_removes") {
-            self.removed = true;
-        }
-        Ok(())
-    }
-    fn removed(&mut self) -> io::Result<bool> {
-        Ok(self.removed)
     }
     fn can_simulate(&mut self) -> io::Result<bool> {
         self.query("simulation".into())?;

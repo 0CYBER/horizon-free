@@ -508,10 +508,8 @@ mod tests {
         SpawnInfo {
             dimension_type: 3,
             dimension: "minecraft:the_nether".into(),
-            seed: -0x1234_5678_9abc_def0,
             game_type: 1,
             previous_game_type: None,
-            debug: false,
             flat: false,
             last_death: Some(GlobalPos {
                 dimension: "minecraft:overworld".into(),
@@ -603,7 +601,7 @@ mod tests {
         .encode();
         // Run kind, level 1, one entry, written by hand as a server that skips the check would.
         let wrap = |packet: &[u8]| [&[1, 1, packet.len() as u8][..], packet].concat();
-        for (packet, packet_id) in [(health, 106), (change_game_mode, 39), (global, 47)] {
+        for (packet, packet_id) in [(health, 107), (change_game_mode, 40), (global, 48)] {
             assert_eq!(
                 legacy(&wrap(&packet)),
                 Err(ViewedLevelsError::NotLevelScoped(packet_id))
@@ -618,31 +616,31 @@ mod tests {
     #[test]
     fn a_wrapped_packet_cut_short_or_with_bytes_left_over_is_refused() {
         // Run kind, level 0, then one entry: its length, the packet id, the packet's bytes.
-        // A block update (8) with no position or state.
+        // A block update (9) with no position or state.
         assert_eq!(
-            legacy(&[1, 0, 1, 8]),
-            Err(ViewedLevelsError::MalformedPacket(8))
+            legacy(&[1, 0, 1, 9]),
+            Err(ViewedLevelsError::MalformedPacket(9))
         );
-        // A rain level change (game event 39, event 7) with no float parameter.
+        // A rain level change (game event 40, event 7) with no float parameter.
         assert_eq!(
-            legacy(&[1, 0, 2, 39, 7]),
-            Err(ViewedLevelsError::MalformedPacket(39))
+            legacy(&[1, 0, 2, 40, 7]),
+            Err(ViewedLevelsError::MalformedPacket(40))
         );
         // A whole block update at (0, 0, 0) with state 1, then one byte left over.
         assert_eq!(
-            legacy(&[1, 0, 11, 8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
-            Err(ViewedLevelsError::MalformedPacket(8))
+            legacy(&[1, 0, 11, 9, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
+            Err(ViewedLevelsError::MalformedPacket(9))
         );
         // A whole rain level change of 0.5, then one byte left over.
         assert_eq!(
-            legacy(&[1, 0, 7, 39, 7, 0x3f, 0, 0, 0, 9]),
-            Err(ViewedLevelsError::MalformedPacket(39))
+            legacy(&[1, 0, 7, 40, 7, 0x3f, 0, 0, 0, 9]),
+            Err(ViewedLevelsError::MalformedPacket(40))
         );
         for packet in [
-            &[8][..],
-            &[39, 7],
-            &[8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
-            &[39, 7, 0x3f, 0, 0, 0, 9],
+            &[9][..],
+            &[40, 7],
+            &[9, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+            &[40, 7, 0x3f, 0, 0, 0, 9],
         ] {
             assert_eq!(
                 Run::new(Level::Index(0), packet).err(),
@@ -654,28 +652,26 @@ mod tests {
     #[test]
     fn the_wire_bytes_of_open_run_and_close() {
         let channel = b"horizon:levels";
-        let head = |kind: u8, level: u8| [&[24, 14][..], channel, &[kind, level]].concat();
+        let head = |kind: u8, level: u8| [&[25, 14][..], channel, &[kind, level]].concat();
         let the_end = SpawnInfo {
             dimension_type: 0,
             dimension: "minecraft:the_end".into(),
-            seed: 0,
             game_type: 0,
             previous_game_type: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,
             sea_level: 0,
         };
-        // SpawnInfo: type 0, the dimension's name, a zero seed, then game type, no previous
-        // game type, not debug, not flat, no last death, cooldown 0 and sea level 0.
-        let spawn = [&[0, 17][..], b"minecraft:the_end", &[0; 8], &[0; 7]].concat();
+        // SpawnInfo: type 0, the dimension's name, then game type, no previous game type,
+        // not flat, no last death, cooldown 0 and sea level 0.
+        let spawn = [&[0, 17][..], b"minecraft:the_end", &[0; 6]].concat();
         assert_eq!(
             open(Level::Index(1), 2048, &the_end),
             [head(0, 1), spawn].concat()
         );
-        let block_update = [8, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-        let rain = [39, 7, 0x3f, 0, 0, 0];
+        let block_update = [9, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let rain = [40, 7, 0x3f, 0, 0, 0];
         let mut run = Run::new(Level::Index(2), &block_update).unwrap();
         run.push(&rain).unwrap();
         let wire = [
@@ -768,17 +764,17 @@ mod tests {
         };
         assert_eq!(level, Level::Index(1));
         assert_eq!(packets.len(), 1);
-        assert_eq!(packets[0].0, 119);
-        assert_eq!(Clientbound::decode(119, packets[0].1).unwrap(), sound);
-        // A sound bound to an entity: id 118, holder 6 (registry id 5), source 4, entity 9,
+        assert_eq!(packets[0].0, 120);
+        assert_eq!(Clientbound::decode(120, packets[0].1).unwrap(), sound);
+        // A sound bound to an entity: id 119, holder 6 (registry id 5), source 4, entity 9,
         // volume 1.0, pitch 1.0, seed 0.
         let bound = [
-            118, 6, 4, 9, 0x3f, 0x80, 0, 0, 0x3f, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            119, 6, 4, 9, 0x3f, 0x80, 0, 0, 0x3f, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         ];
         assert!(Run::new(Level::Index(1), &bound).is_ok());
         // Below revision 3 either one is a protocol error, heard or not.
         let bound = Run::new(Level::Index(1), &bound).unwrap().finish();
-        for (data, id) in [(&run.data, 119), (&received(&bound).data, 118)] {
+        for (data, id) in [(&run.data, 120), (&received(&bound).data, 119)] {
             assert!(Message::decode_in(data, 3).is_ok());
             for revision in [1, 2] {
                 for sounds in [true, false] {
@@ -790,13 +786,13 @@ mod tests {
             }
         }
         // Not heard: skipped unread, even cut short; the block update beside it is kept.
-        let block = [8, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-        let wire = [&[1, 1, 2, 119, 0][..], &[10], &block].concat();
+        let block = [9, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let wire = [&[1, 1, 2, 120, 0][..], &[10], &block].concat();
         assert_eq!(
             Message::decode_with(&wire, 3, false),
             Ok(Message::Run {
                 level: Level::Index(1),
-                packets: vec![(8, &block[1..])]
+                packets: vec![(9, &block[1..])]
             })
         );
         assert!(
@@ -817,20 +813,18 @@ mod tests {
     #[test]
     fn the_wire_bytes_of_bound_open_run_and_close() {
         let channel = b"horizon:levels";
-        let head = |kind: u8, binding: &[u8]| [&[24, 14][..], channel, &[kind], binding].concat();
+        let head = |kind: u8, binding: &[u8]| [&[25, 14][..], channel, &[kind], binding].concat();
         let the_end = SpawnInfo {
             dimension_type: 0,
             dimension: "minecraft:the_end".into(),
-            seed: 0,
             game_type: 0,
             previous_game_type: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,
             sea_level: 0,
         };
-        let spawn = [&[0, 17][..], b"minecraft:the_end", &[0; 8], &[0; 7]].concat();
+        let spawn = [&[0, 17][..], b"minecraft:the_end", &[0; 6]].concat();
         let bound = |slot, epoch| Level::Bound { slot, epoch };
         // Slot 1, epoch 300 (VarInt 0xac 0x02), a cap of 4489 columns (VarInt 0x89 0x23).
         let opened = open(bound(1, 300), 4489, &the_end);
@@ -846,7 +840,7 @@ mod tests {
                 spawn: the_end.clone()
             }
         );
-        let block_update = [8, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        let block_update = [9, 0, 0, 0, 0, 0, 0, 0, 0, 1];
         let run = Run::new(bound(0, 7), &block_update).unwrap().finish();
         assert_eq!(
             run,

@@ -208,7 +208,7 @@ impl<W: Write> PlacementContext for World<'_, W> {
             .wrapping_sub(1))
     }
     fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
-        Err(PlacementQueryError::Unavailable)
+        self.query("height", self.bounds[1])
     }
 }
 fn fixture(
@@ -290,6 +290,10 @@ fn fixture(
     }
     writeln!(out, "tail {}", random.next_long())?;
     Ok(())
+}
+/// The fluid's 26.4 registry entry, which vanilla prints: a flowing kind is a level of its fluid.
+fn registry_name(kind: FluidKind) -> &'static str {
+    FluidKind::REGISTRY[kind.registry_id().expect("a vanilla fluid") as usize].name()
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = crate::args().nth(1).expect("private fixture directory");
@@ -479,7 +483,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(
             out,
             "fluid {i} {} {} {} {} {}",
-            fluid.kind().name(),
+            registry_name(fluid.kind()),
             fluid.amount(),
             fluid.falling(),
             fluid.is_source(),

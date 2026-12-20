@@ -432,6 +432,16 @@ impl Game<'_> {
         zoomed: bool,
     ) -> Option<u16> {
         let world = self.native_level_read_world(level)?;
+        // A 26.4 server's columns hold a biome per block, zoomed already: the block's, or for the noise
+        // biome its quart cell's centre block (`chunk::noise_biomes_of`).
+        if let Some(chunk) = world.chunks.get(&(pos[0] >> 4, pos[2] >> 4))
+            && chunk.block_biomes()
+        {
+            let y = pos[1].clamp(world.shape.min_y, world.shape.max_y() - 1);
+            let at = [pos[0], y, pos[2]];
+            let at = if zoomed { at } else { at.map(|v| v & !3 | 2) };
+            return Some(chunk.biome(at[0], at[1], at[2]));
+        }
         let [qx, qy, qz] = if zoomed {
             let streaming = if level.dimension() == self.native_level_key() {
                 &self.streaming

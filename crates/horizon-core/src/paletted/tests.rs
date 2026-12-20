@@ -763,7 +763,7 @@ fn index_check_matches_an_entry_by_entry_scan() {
     for strategy in [BLOCKS, BIOMES] {
         let entries = strategy.entries();
         let max_len = match strategy.kind {
-            Kind::Blocks => 256,
+            Kind::Blocks | Kind::BlockBiomes => 256,
             Kind::Biomes => 8,
         };
         for len in 2..=max_len {
@@ -1475,6 +1475,21 @@ fn benchmark_pack_and_unpack_widths() {
             median(&times[0]) / median(&times[1])
         );
     }
+}
+
+#[test]
+fn from_values_uniform_slice_produces_single_value_container() {
+    let uniform = [42u32; 4096];
+    let container = PalettedContainer::from_values(Strategy::block_biomes(6), &uniform);
+    assert!(matches!(container.palette, Palette::Single(42)));
+    assert_eq!(container.get(0), 42);
+    assert_eq!(container.get(4095), 42);
+
+    let mut mixed = [42u32; 4096];
+    mixed[4095] = 7;
+    let mixed_container = PalettedContainer::from_values(Strategy::block_biomes(6), &mixed);
+    assert_eq!(mixed_container.get(0), 42);
+    assert_eq!(mixed_container.get(4095), 7);
 }
 
 /// Containers of every kind a section holds: list palettes of 4 to 8 bits with runs and noise,

@@ -34,7 +34,7 @@ public final class VanillaClientRedstonePreviewOracle {
         int particles;
         RandomSource random;
 
-        World() { super(null, null, null, null, 0, 0, null, false, 0, 0); }
+        World() { super(null, null, null, null, 0, 0, null, 0); }
         int waterTicks;
         @Override public void scheduleTick(BlockPos pos, Block block, int delay) {
             throw new AssertionError("client scheduled " + block);

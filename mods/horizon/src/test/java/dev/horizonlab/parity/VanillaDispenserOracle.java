@@ -18,6 +18,7 @@ import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CrafterBlock;
@@ -41,7 +42,7 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
  */
 public final class VanillaDispenserOracle {
     /** The sound LevelEventHandler plays for a level event a dispenser can cause, or null. */
-    static String eventSound(int id, int data) {
+    static String eventSound(int id, int data, LevelReader level) {
         return switch (id) {
             case 1000 -> "minecraft:block.dispenser.dispense";
             case 1001 -> "minecraft:block.dispenser.fail";
@@ -57,7 +58,8 @@ public final class VanillaDispenserOracle {
             case 1009 -> data == 0 ? "minecraft:block.fire.extinguish" : data == 1 ? "minecraft:block.generic.extinguish_fire" : null;
             case 2001 -> {
                 BlockState state = Block.stateById(data);
-                yield state.isAir() ? null : state.getSoundType().getBreakSound().location().toString();
+                yield state.isAir() ? null : state.getSounds(level).breakSound()
+                    .map(h -> h.value().location().toString()).orElse(null);
             }
             default -> null;
         };
@@ -203,6 +205,8 @@ public final class VanillaDispenserOracle {
         abilities.invulnerable = abilities.instabuild = abilities.mayfly = player.creative;
         VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "abilities", abilities);
         VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "foodData", new net.minecraft.world.food.FoodData());
+        VanillaBlockUpdateOracle.set(Entity.class, player, "fluidInteraction", new net.minecraft.world.entity.EntityFluidInteraction());
+        VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "cooldowns", new net.minecraft.world.item.ItemCooldowns());
         var advancements = (net.minecraft.server.PlayerAdvancements) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, net.minecraft.server.PlayerAdvancements.class);
         VanillaBlockUpdateOracle.set(net.minecraft.server.PlayerAdvancements.class, advancements, "activeTriggers", new HashMap<>());
         VanillaBlockUpdateOracle.set(net.minecraft.server.level.ServerPlayer.class, player, "advancements", advancements);
@@ -344,6 +348,8 @@ public final class VanillaDispenserOracle {
         var player = (BlockingWearer) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, BlockingWearer.class);
         player.world = world;
         player.creative = op.has("creative") && op.get("creative").getAsBoolean();
+        VanillaBlockUpdateOracle.set(Entity.class, player, "fluidInteraction", new net.minecraft.world.entity.EntityFluidInteraction());
+        VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "cooldowns", new net.minecraft.world.item.ItemCooldowns());
         var advancements = (net.minecraft.server.PlayerAdvancements) VanillaBlockUpdateOracle.allocate.invoke(
             VanillaBlockUpdateOracle.unsafe, net.minecraft.server.PlayerAdvancements.class);
         VanillaBlockUpdateOracle.set(net.minecraft.server.PlayerAdvancements.class, advancements, "activeTriggers", new HashMap<>());
@@ -555,7 +561,7 @@ public final class VanillaDispenserOracle {
             result.add(s);
             if (s.startsWith("L ")) {
                 String[] p = s.split(" ");
-                String sound = eventSound(Integer.parseInt(p[1]), Integer.parseInt(p[3]));
+                String sound = eventSound(Integer.parseInt(p[1]), Integer.parseInt(p[3]), w);
                 if (sound != null) result.add("S " + p[2] + " " + sound);
             }
         }
@@ -603,6 +609,8 @@ public final class VanillaDispenserOracle {
         player.creative = use.has("creative") && use.get("creative").getAsBoolean();
         player.hand = stack(use.get("item").getAsString());
         player.stats = new ArrayList<>();
+        VanillaBlockUpdateOracle.set(Entity.class, player, "fluidInteraction", new net.minecraft.world.entity.EntityFluidInteraction());
+        VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "cooldowns", new net.minecraft.world.item.ItemCooldowns());
         var hit = new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(pos).add(0, 0.5, 0),
             net.minecraft.core.Direction.UP, pos, false);
         BlockState state = w.getBlockState(pos);
@@ -742,6 +750,7 @@ public final class VanillaDispenserOracle {
         food.setFoodLevel(use.get("food").getAsInt());
         VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "foodData", food);
         VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "cooldowns", new net.minecraft.world.item.ItemCooldowns());
+        VanillaBlockUpdateOracle.set(Entity.class, player, "fluidInteraction", new net.minecraft.world.entity.EntityFluidInteraction());
         var advancements = (net.minecraft.server.PlayerAdvancements) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, net.minecraft.server.PlayerAdvancements.class);
         VanillaBlockUpdateOracle.set(net.minecraft.server.PlayerAdvancements.class, advancements, "activeTriggers", new HashMap<>());
         VanillaBlockUpdateOracle.set(net.minecraft.server.level.ServerPlayer.class, player, "advancements", advancements);
@@ -1161,6 +1170,11 @@ public final class VanillaDispenserOracle {
         VanillaBlockUpdateOracle.set(net.minecraft.server.PlayerAdvancements.class, advancements, "activeTriggers", new HashMap<>());
         VanillaBlockUpdateOracle.set(net.minecraft.server.level.ServerPlayer.class, player, "advancements", advancements);
         player.connection = (Silent) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, Silent.class);
+        // Entity's constructor gives every entity an (empty) fluid interaction;
+        // 26.4's isInWater/isInLava and the fall multiplier read it directly.
+        VanillaBlockUpdateOracle.set(Entity.class, player, "fluidInteraction", new net.minecraft.world.entity.EntityFluidInteraction());
+        // And a player its item cooldowns, which Player.interactOn reads.
+        VanillaBlockUpdateOracle.set(net.minecraft.world.entity.player.Player.class, player, "cooldowns", new net.minecraft.world.item.ItemCooldowns());
         defineData(player);
         player.setId(w.getNextEntityId());
         VanillaBlockUpdateOracle.set(LivingEntity.class, player, "attributes",

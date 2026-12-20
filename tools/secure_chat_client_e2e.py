@@ -17,7 +17,7 @@ Horizon's headless client (`HORIZON_NET_REPORT`, the net harness) joins, sends t
   chats unsigned as before ("[Not Secure]" in the log).
 
     python3 tools/secure_chat_client_e2e.py --binary target/fast/horizon-client \\
-        --resources .local/horizon-client/26.3 --server-jar .local/minecraft/26.3/jars/server.jar \\
+        --resources .local/horizon-client/26.4 --server-jar .local/minecraft/26.4/jars/server.jar \\
         --java /path/to/java25
 
 Needs `openssl` on PATH (the mock's RSA). Logs and reports go to --out.
@@ -68,6 +68,7 @@ PROMPTS = {
 LINES = [*CHATS[:2], '.delay 60', HELD, '.delay 0', AFTER, f'/msg {PLAYER} a whisper with a signed argument', '/list',
          *CLICKS]
 PROPERTIES = {
+    'difficulty': 'peaceful',  # Keep slimes from interrupting the command prompt.
     'white-list': 'false',
     'level-type': 'minecraft\\:flat',
     'generate-structures': 'false',
@@ -211,6 +212,7 @@ def join(args, port, out, label, discovery):
     session = home / 'session.json'
     session.write_text(json.dumps({'name': PLAYER, 'uuid': str(PLAYER_ID), 'access_token': 'mock-token',
                                    'user_type': 'msa'}))
+    session.chmod(0o600)
     env = dict(os.environ, HORIZON_NET_REPORT=str(report), HORIZON_NET_CHAT=';'.join(LINES),
                HORIZON_API_DISCOVERY=discovery, RUST_LOG='info')
     with (out / f'{label}-client.log').open('w') as log:

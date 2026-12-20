@@ -446,7 +446,7 @@ impl Pilot {
 enum Event {
     /// ClientboundSetEntityMotionPacket: a hit's knockback.
     Push([f64; 3]),
-    /// ClientboundExplodePacket's knockback: a wind charge, an explosion.
+    /// ClientboundAddEntityMotionPacket's impulse: a wind charge, an explosion.
     Blast([f64; 3]),
     /// The server stops the sprint (a hit landed): the flag and the modifier.
     SprintStopped,

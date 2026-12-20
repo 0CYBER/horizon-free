@@ -73,6 +73,34 @@ pub fn int_value(t: &Tag) -> Option<i32> {
         _ => return None,
     })
 }
+/// `NumericTag.byteValue` (26.4): integral tags keep their low byte, while
+/// float/double tags floor to a long and saturate into the byte range
+/// (`SignedBytes.saturatedCast`).
+pub fn byte_value(t: &Tag) -> Option<i8> {
+    Some(match t {
+        Tag::Byte(v) => *v,
+        Tag::Short(v) => *v as i8,
+        Tag::Int(v) => *v as i8,
+        Tag::Long(v) => *v as i8,
+        Tag::Float(v) => (f64::from(f32::from_bits(*v)).floor() as i64).clamp(-128, 127) as i8,
+        Tag::Double(v) => (f64::from_bits(*v).floor() as i64).clamp(-128, 127) as i8,
+        _ => return None,
+    })
+}
+/// `NumericTag.shortValue` (26.4): integral tags keep their low bits, while
+/// float/double tags floor to a long and saturate into the short range
+/// (`Shorts.saturatedCast`).
+pub fn short_value(t: &Tag) -> Option<i16> {
+    Some(match t {
+        Tag::Byte(v) => i16::from(*v),
+        Tag::Short(v) => *v,
+        Tag::Int(v) => *v as i16,
+        Tag::Long(v) => *v as i16,
+        Tag::Float(v) => (f64::from(f32::from_bits(*v)).floor() as i64).clamp(-32768, 32767) as i16,
+        Tag::Double(v) => (f64::from_bits(*v).floor() as i64).clamp(-32768, 32767) as i16,
+        _ => return None,
+    })
+}
 /// `FloatTag.longValue` truncates; `DoubleTag.longValue` floors before narrowing.
 fn long_value(t: &Tag) -> Option<i64> {
     Some(match t {

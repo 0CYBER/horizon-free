@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn matches_the_tree_built_registry() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client/26.3/facts.json");
+            .join("../../.local/horizon-client/26.4/facts.json");
         let Ok(bytes) = std::fs::read(&path) else {
             eprintln!("skipped: no prepared facts.json");
             return;

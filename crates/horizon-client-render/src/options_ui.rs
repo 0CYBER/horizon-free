@@ -6841,7 +6841,9 @@ mod tests {
             ui.key(&mut s, &atlas, winit::keyboard::KeyCode::KeyR, Some("r")),
             vec![Event::Changed]
         );
-        assert_eq!(key_label(&mut ui, &s).unwrap().0, "R");
+        // 26.4 binds R by default (key.repeatRecipeOrTrade), so the binding
+        // conflicts and Controls shows it bracketed, as vanilla does.
+        assert_eq!(key_label(&mut ui, &s).unwrap().0, "[ R ]");
         let saved = crate::mod_list::ModList::parse(&s.mods.serialize());
         assert_eq!(saved.keys_of("zoom"), vec![("zoom", "key.keyboard.r")]);
     }

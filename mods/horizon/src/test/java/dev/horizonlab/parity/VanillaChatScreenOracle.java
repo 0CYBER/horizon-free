@@ -29,14 +29,17 @@ import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
+import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
 import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.ClientSuggestionProvider;
+import net.minecraft.client.multiplayer.ClientSuggestionContext;
 import net.minecraft.client.multiplayer.chat.ChatAbilities;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.SuggestionBox;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
@@ -59,14 +62,17 @@ import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.server.permissions.PermissionSetSupplier;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.ArrayListDeque;
 import net.minecraft.util.Util;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.ChatVisiblity;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3x2fStack;
 
 /**
@@ -85,8 +91,8 @@ import org.joml.Matrix3x2fStack;
 public final class VanillaChatScreenOracle {
     static Object unsafe;
     static Method allocate;
-    static CommandDispatcher<CommandSourceStack> server;
-    static CommandSourceStack source;
+    static SuggestionBox serverBox;
+    static VanillaCommandParseOracle.Sugg serverContext;
     static RegistryAccess access;
     static HolderLookup.Provider lookup;
 
@@ -111,38 +117,43 @@ public final class VanillaChatScreenOracle {
         return o;
     }
 
-    /** The client's suggestion provider; what it asks the server is answered at once. */
-    public static final class Provider extends ClientSuggestionProvider {
-        private Provider() { super(null, null, null); }
-        @Override public Collection<String> getOnlinePlayerNames() { return new ArrayList<>(List.of(VanillaCommandParseOracle.PLAYERS)); }
-        @Override public Collection<String> getCustomTabSuggestions() { return getOnlinePlayerNames(); }
-        @Override public Collection<String> getSelectedEntities() { return new ArrayList<>(List.of(VanillaCommandParseOracle.SELECTED)); }
-        @Override public Collection<String> getAllTeams() { return new ArrayList<>(List.of(VanillaCommandParseOracle.TEAMS)); }
-        @Override public java.util.stream.Stream<Identifier> getAvailableSounds() { return BuiltInRegistries.SOUND_EVENT.keySet().stream(); }
-        @Override public java.util.stream.Stream<Identifier> getAvailablePostEffects() { return source.getAvailablePostEffects(); }
-        /** ClientPacketListener's: the player's (an operator's) and ALLOW_RESTRICTED_COMMANDS. */
-        @Override public PermissionSet permissions() {
-            try {
-                Field allow = ClientPacketListener.class.getDeclaredField("ALLOW_RESTRICTED_COMMANDS");
-                allow.setAccessible(true);
-                return LevelBasedPermissionSet.forLevel(PermissionLevel.byId(4)).union((PermissionSet) allow.get(null));
-            } catch (ReflectiveOperationException e) {
-                throw new IllegalStateException(e);
-            }
+    /**
+     * The client's suggestion provider (26.4's ClientSuggestionContext, built
+     * by ClientPacketListener with the player's permissions unioned with
+     * SuggestionBox.ALLOW_RESTRICTED_COMMANDS); what it asks the server is
+     * answered at once by the server's suggestion box, as
+     * ServerCommandSuggestionsProvider answers ServerboundCommandSuggestionPacket.
+     * Coordinates fall through to SuggestionContext's defaults (no block is
+     * targeted): ClientSuggestionContext's relevant/absolute coordinates read
+     * the client's hit result, absent here.
+     */
+    public static final class Provider extends ClientSuggestionContext {
+        private Provider(ClientPacketListener connection, Minecraft minecraft, PermissionSet permissions) {
+            super(connection, minecraft, permissions);
         }
-        @Override public Collection<SharedSuggestionProvider.TextCoordinates> getRelevantCoordinates() { return source.getRelevantCoordinates(); }
-        @Override public Collection<SharedSuggestionProvider.TextCoordinates> getAbsoluteCoordinates() { return source.getAbsoluteCoordinates(); }
-        @Override public Set<ResourceKey<Level>> levels() { return source.levels(); }
-        @Override public RegistryAccess registryAccess() { return access; }
+        @Override public Collection<String> onlinePlayerNames() { return new ArrayList<>(List.of(VanillaCommandParseOracle.PLAYERS)); }
+        @Override public Collection<String> customTabSuggestions() { return onlinePlayerNames(); }
+        @Override public Collection<String> selectedEntities() { return new ArrayList<>(List.of(VanillaCommandParseOracle.SELECTED)); }
+        @Override public Collection<String> allTeams() { return new ArrayList<>(List.of(VanillaCommandParseOracle.TEAMS)); }
+        @Override public java.util.stream.Stream<Identifier> availableSounds() {
+            return BuiltInRegistries.SOUND_EVENT.stream().map(net.minecraft.sounds.SoundEvent::location);
+        }
+        @Override public java.util.stream.Stream<Identifier> availablePostEffects() { return serverContext.availablePostEffects(); }
+        @Override public Set<ResourceKey<Level>> levels() { return Set.of(Level.OVERWORLD, Level.NETHER, Level.END); }
+        @Override public Entity entity() { return null; }
+        @Override public Vec3 position() { return Vec3.ZERO; }
+        @Override public HolderLookup.Provider holderLookups() { return access; }
+        @Override public HolderGetter.Provider holderGetters() { return lookup; }
         @Override public FeatureFlagSet enabledFeatures() { return FeatureFlags.VANILLA_SET; }
-        @Override public <E> CompletableFuture<Suggestions> suggestRegistryElements(ResourceKey<? extends Registry<E>> key,
-            SharedSuggestionProvider.ElementSuggestionType elements, SuggestionsBuilder builder, CommandContext<?> context, java.util.function.Predicate<E> filter) {
-            return source.suggestRegistryElements(key, elements, builder, context, filter);
+        @Override public <E> CompletableFuture<Suggestions> suggestRegistryElements(CommandContext<?> context,
+            ResourceKey<? extends Registry<? extends E>> key, SuggestionContext.ElementSuggestionType elements,
+            SuggestionsBuilder builder, java.util.function.Predicate<E> filter) {
+            return serverContext.suggestRegistryElements(context, key, elements, builder, filter);
         }
         @Override public CompletableFuture<Suggestions> customSuggestion(CommandContext<?> context) {
             StringReader reader = new StringReader(context.getInput());
             if (reader.canRead() && reader.peek() == '/') reader.skip();
-            return CompletableFuture.completedFuture(server.getCompletionSuggestions(server.parse(reader, source)).join());
+            return CompletableFuture.completedFuture(serverBox.parse(reader, serverContext).computeSuggestions().join());
         }
     }
 
@@ -162,7 +173,7 @@ public final class VanillaChatScreenOracle {
         @Override public void saySystemNow(String message) { }
     }
 
-    /** VanillaCommandParseOracle's server state: the dispatcher and an operator's source. */
+    /** VanillaCommandParseOracle's server state: the suggestion box and an operator's suggestion context. */
     static void server() throws Exception {
         var repo = ServerPacksSource.createVanillaTrustedRepository();
         repo.reload();
@@ -183,8 +194,9 @@ public final class VanillaChatScreenOracle {
         staticTags.forEach(Registry.PendingTags::apply);
         components.forEach(net.minecraft.core.component.DataComponentInitializers.PendingComponents::apply);
         access = loaded.layers().compositeAccess();
-        Commands commands = new Commands(Commands.CommandSelection.INTEGRATED, CommandBuildContext.simple(lookup, FeatureFlags.VANILLA_SET));
-        server = commands.getDispatcher();
+        var fullTree = new CommandDispatcher<CommandSourceStack>();
+        Commands.registerVanillaCommands(fullTree, Commands.CommandSelection.INTEGRATED, CommandBuildContext.simple(FeatureFlags.VANILLA_SET));
+        serverBox = SuggestionBox.fromFullTree(fullTree);
         MinecraftServer mcs = alloc(DedicatedServer.class);
         put(mcs, MinecraftServer.class, "registries", loaded.layers());
         Class<?> reloadable = Class.forName("net.minecraft.server.MinecraftServer$ReloadableResources");
@@ -222,25 +234,29 @@ public final class VanillaChatScreenOracle {
                 net.minecraft.world.scores.criteria.ObjectiveCriteria.RenderType.INTEGER, true, null);
         for (String tracked : VanillaCommandParseOracle.TRACKED)
             scoreboard.getOrCreatePlayerScore(net.minecraft.world.scores.ScoreHolder.forNameOnly(tracked), scoreboard.getObjective("kills"));
-        source = new VanillaCommandParseOracle.Src(mcs, level, LevelBasedPermissionSet.forLevel(PermissionLevel.byId(4)), access, lookup);
+        serverContext = new VanillaCommandParseOracle.Sugg(mcs, level, LevelBasedPermissionSet.forLevel(PermissionLevel.byId(4)), access, lookup);
     }
 
-    /** Commands.sendCommands for an operator, then ClientPacketListener.handleCommands. */
+    /**
+     * SuggestionBox.toPacket for an operator (the server's suggestion tree,
+     * filled with the nodes the operator may use), then handleCommands:
+     * SuggestionBox.fromPacket of what the packet carries.
+     */
     @SuppressWarnings("unchecked")
-    static CommandDispatcher<ClientSuggestionProvider> clientTree() throws Exception {
-        RootCommandNode<CommandSourceStack> root = new RootCommandNode<>();
-        Map<com.mojang.brigadier.tree.CommandNode<CommandSourceStack>, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> converted = new HashMap<>();
-        converted.put(server.getRoot(), root);
-        Method fill = Commands.class.getDeclaredMethod("fillUsableCommands", com.mojang.brigadier.tree.CommandNode.class, com.mojang.brigadier.tree.CommandNode.class, Object.class, Map.class);
+    static SuggestionBox clientTree() throws Exception {
+        Field dispatcher = net.minecraft.commands.CommandBox.class.getDeclaredField("dispatcher");
+        dispatcher.setAccessible(true);
+        var suggestionRoot = ((CommandDispatcher<SuggestionContext>) dispatcher.get(serverBox)).getRoot();
+        RootCommandNode<SuggestionContext> root = new RootCommandNode<>();
+        Map<com.mojang.brigadier.tree.CommandNode<SuggestionContext>, com.mojang.brigadier.tree.CommandNode<SuggestionContext>> converted = new HashMap<>();
+        converted.put(suggestionRoot, root);
+        Method fill = SuggestionBox.class.getDeclaredMethod("fillUsableCommands", com.mojang.brigadier.tree.CommandNode.class, com.mojang.brigadier.tree.CommandNode.class, Object.class, Map.class);
         fill.setAccessible(true);
-        fill.invoke(null, server.getRoot(), root, source, converted);
-        Field inspector = Commands.class.getDeclaredField("COMMAND_NODE_INSPECTOR");
+        fill.invoke(null, suggestionRoot, root, serverContext, converted);
+        Field inspector = SuggestionBox.class.getDeclaredField("COMMAND_NODE_INSPECTOR");
         inspector.setAccessible(true);
-        var packet = new ClientboundCommandsPacket(root, (ClientboundCommandsPacket.NodeInspector<CommandSourceStack>) inspector.get(null));
-        Field builder = ClientPacketListener.class.getDeclaredField("COMMAND_NODE_BUILDER");
-        builder.setAccessible(true);
-        return new CommandDispatcher<>(packet.getRoot(CommandBuildContext.simple(access, FeatureFlags.VANILLA_SET),
-            (ClientboundCommandsPacket.NodeBuilder<ClientSuggestionProvider>) builder.get(null)));
+        var packet = new ClientboundCommandsPacket(root, (ClientboundCommandsPacket.NodeInspector<PermissionSetSupplier>) inspector.get(null));
+        return SuggestionBox.fromPacket(packet);
     }
 
     /** A key by name: [SDL scancode, keycode], with "shift+" and "ctrl+" modifiers. */
@@ -265,7 +281,7 @@ public final class VanillaChatScreenOracle {
             case "a" -> new int[] {4, 97};
             default -> throw new IllegalArgumentException(name);
         };
-        return new KeyEvent(k[0], k[1], mods);
+        return new KeyEvent(k[0], k[1], mods, false);
     }
 
     static JsonObject run(JsonObject c, Minecraft mc, VanillaPackScreenOracle.StubGui gui) throws Exception {
@@ -358,12 +374,14 @@ public final class VanillaChatScreenOracle {
         g.width = width;
         g.height = height;
         int mx = c.getAsJsonArray("mouse").get(0).getAsInt(), my = c.getAsJsonArray("mouse").get(1).getAsInt();
+        g.mouseX = mx;
+        g.mouseY = my;
         // ChatScreen.extractRenderState without ChatComponent's lines.
         g.fill(2, height - 14, width - 2, height - 2, options.getBackgroundColor(Integer.MIN_VALUE));
         @SuppressWarnings("unchecked")
         var renderables = (List<Renderable>) get(screen, Screen.class, "renderables");
-        for (var r : renderables) r.extractRenderState(g, mx, my, 1.0F);
-        ((CommandSuggestions) get(screen, ChatScreen.class, "commandSuggestions")).extractRenderState(g, mx, my);
+        for (var r : renderables) r.extractRenderState(g);
+        ((CommandSuggestions) get(screen, ChatScreen.class, "commandSuggestions")).extractRenderState(g);
         result.addProperty("sendMessages", abilities.canSendMessages());
         result.addProperty("sendCommands", abilities.canSendCommands());
         result.addProperty("receivePlayerMessages", abilities.canReceivePlayerMessages());
@@ -395,13 +413,18 @@ public final class VanillaChatScreenOracle {
         put(mc, Minecraft.class, "soundManager", alloc(VanillaPackScreenOracle.NoSound.class));
         put(mc, Minecraft.class, "keyboardHandler", alloc(VanillaPackScreenOracle.NoKeyboard.class));
         put(mc, Minecraft.class, "narrator", alloc(NoNarrator.class));
+        // ChatScreen.init asks allowChatOnlyWithFriend: offline properties have no CHAT_FRIENDS_ONLY flag.
+        put(mc, Minecraft.class, "userPropertiesFuture",
+            CompletableFuture.completedFuture(com.mojang.authlib.minecraft.UserApiService.OFFLINE_PROPERTIES));
         var gui = alloc(VanillaPackScreenOracle.StubGui.class);
         put(mc, Minecraft.class, "gui", gui);
         var connection = alloc(ClientPacketListener.class);
-        put(connection, ClientPacketListener.class, "commands", clientTree());
-        var provider = alloc(Provider.class);
-        put(provider, ClientSuggestionProvider.class, "minecraft", mc);
-        put(connection, ClientPacketListener.class, "suggestionsProvider", provider);
+        put(connection, ClientPacketListener.class, "registryAccess", (RegistryAccess.Frozen) access);
+        put(connection, ClientPacketListener.class, "enabledFeatures", FeatureFlags.VANILLA_SET);
+        put(connection, ClientCommonPacketListenerImpl.class, "commandSuggestions", clientTree());
+        var permissions = LevelBasedPermissionSet.forLevel(PermissionLevel.byId(4)).union(SuggestionBox.ALLOW_RESTRICTED_COMMANDS);
+        put(connection, ClientPacketListener.class, "suggestionsProvider", new Provider(connection, mc, permissions));
+        put(connection, ClientPacketListener.class, "restrictedSuggestionsProvider", new ClientSuggestionContext(connection, mc, PermissionSet.NO_PERMISSIONS));
         var player = alloc(LocalPlayer.class);
         put(player, LocalPlayer.class, "connection", connection);
         put(player, LocalPlayer.class, "chatAbilities", ChatAbilities.NO_RESTRICTIONS);

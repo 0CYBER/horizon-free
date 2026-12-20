@@ -169,8 +169,10 @@ impl Game<'_> {
         horizon_client::bundle::Contents::from_items(self.res.items(), rest)
             .is_some_and(|contents| contents.room_for(self.res.items(), item) >= item.count)
     }
-    /// ComponentSlotCollection.modifySlots: visit occupied slots only, then
-    /// commit the component through the same live parent slot.
+    /// ComponentSlotCollection.modifySlots: SimpleMutableContainer visits
+    /// every slot in the list (empty placeholders included) and the 26.4
+    /// TrackingSlotSelector accepts them all, so an empty slot the modifier
+    /// leaves empty still counts as set; commit through the live parent slot.
     pub(super) fn modify_contents(
         &mut self,
         parent: &Slot,
@@ -186,12 +188,12 @@ impl Game<'_> {
         let mut changed = 0;
         let mut mints = Vec::new();
         for i in 0..slots.len() {
-            if !self.select_contents_item(candidate, selected, slots[i].as_ref(), true) {
+            if !self.select_contents_item(candidate, selected, slots[i].as_ref(), false) {
                 continue;
             }
-            let Some(current) = slots[i].clone() else {
-                continue;
-            };
+            let current = slots[i]
+                .clone()
+                .unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
             let original = self.provenance_on().then(|| current.clone());
             let mut next =
                 modifier(self, current).filter(|s| s.count > 0 && &*s.item != "minecraft:air");

@@ -59,6 +59,6 @@ public final class VanillaContextualCollisionAudit {
                 out.println("audit "+Block.getId(state)+" "+label+" "+state.hasLargeCollisionShape()+" "+state.is(Blocks.MOVING_PISTON));
             }
         }
-        if(independent!=35492||contextual!=32||uncached!=199)throw new AssertionError("registry classification changed");
+        if(independent!=37569||contextual!=32||uncached!=239)throw new AssertionError("registry classification changed");
     }
 }

@@ -27,8 +27,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = BlockRegistry::from_nbt(&read("block-registry.nbt")?)?;
     let tag = read("cached-support.nbt")?;
     let support = CachedBlockSupportRegistry::from_nbt(&tag, &registry)?;
-    assert_eq!(registry.len(), 35723);
-    assert_eq!(support.cached_state_count(), 35524);
+    assert_eq!(registry.len(), 37840);
+    assert_eq!(support.cached_state_count(), 37601);
     let mut out = io::BufWriter::new(fs::File::create(dir.join("rust.txt"))?);
     for id in 0..registry.len() {
         let state = BlockStateId(id as u32);

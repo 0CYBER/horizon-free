@@ -354,7 +354,7 @@ impl Game<'_> {
             size,
             blocks,
             &entities,
-            horizon_core::version::DATA_VERSION,
+            horizon_world::WORLD_DATA_VERSION,
         )
     }
 
@@ -448,7 +448,7 @@ impl Game<'_> {
                         [0; 3],
                         Vec::new(),
                         &[],
-                        horizon_core::version::DATA_VERSION,
+                        horizon_world::WORLD_DATA_VERSION,
                     )
                 },
                 |e| e.tag,

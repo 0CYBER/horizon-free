@@ -12,7 +12,7 @@ use horizon_world::{
 use horizon_world::{
     consumable::{ConsumeResult, ConsumptionWorld},
     food::FoodData,
-    food_properties::{ConsumptionSound, FoodConsumptionWorld, FoodProperties, SoundCategory},
+    food_properties::{FoodConsumptionWorld, FoodProperties},
 };
 use serde_json::Value;
 use std::{
@@ -212,13 +212,14 @@ impl<R: RandomSource> EmissionWorld for World<'_, R> {
             ParticleError::Template(_) => "template",
         })
     }
-    fn overrides_consume_sound(&self) -> bool {
-        self.f["override"].as_bool().unwrap()
-    }
-    fn consume_sound(&mut self, s: Stack) -> Result<u8, Self::Error> {
+    fn consume_sound_override(&mut self, s: Stack) -> Result<Option<u8>, Self::Error> {
         assert!(s.same_reference(&self.stack));
-        self.event("override".into())?;
-        Ok(n(self.config(), "sound") as u8)
+        if self.f["override"].as_bool().unwrap() {
+            self.event("override".into())?;
+            Ok(Some(n(self.config(), "sound") as u8))
+        } else {
+            Ok(None)
+        }
     }
     fn play_sound(&mut self, s: u8, volume: f32, pitch: f32) -> Result<(), Self::Error> {
         self.event(format!(
@@ -241,9 +242,6 @@ impl<R: RandomSource> FoodConsumptionWorld for World<'_, R> {
     fn random_source(&mut self, r: usize) -> &mut R {
         &mut self.random[r]
     }
-    fn position(&self) -> Vec3 {
-        self.position
-    }
     fn is_player(&self) -> bool {
         n(&self.f, "actor") != 0
     }
@@ -251,21 +249,8 @@ impl<R: RandomSource> FoodConsumptionWorld for World<'_, R> {
         self.event("food-data".into())?;
         Ok(&mut self.food)
     }
-    fn play_sound(&mut self, s: ConsumptionSound<i32, u8>) -> Result<(), Self::Error> {
-        let category = match s.category {
-            SoundCategory::Neutral => 6,
-            SoundCategory::Players => 7,
-        };
-        self.event(format!(
-            "food-sound {} {} {category} {} {} {} {} {}",
-            s.level,
-            s.sound,
-            f64_bits(s.position.x),
-            f64_bits(s.position.y),
-            f64_bits(s.position.z),
-            fbits(s.volume),
-            fbits(s.pitch)
-        ))
+    fn play_sound(&mut self, s: u8, volume: f32, pitch: f32) -> Result<(), Self::Error> {
+        self.event(format!("sound {s} {} {}", fbits(volume), fbits(pitch)))
     }
 }
 impl<R: RandomSource> ConsumptionWorld<u8, u8, Component, u8> for World<'_, R> {
@@ -364,7 +349,10 @@ fn run<R: RandomSource>(f: Value, out: &mut dyn Write, make: fn(i64) -> R) {
     let component = Consumable::<u8, u8> {
         seconds: fl(&w.f, "seconds"),
         animation,
-        sound: n(&w.f, "sound") as u8,
+        sound: match n(&w.f, "sound") {
+            2 => None,
+            s => Some(s as u8),
+        },
         particles: w.f["has_particles"].as_bool().unwrap(),
         effects: (0..n(&w.f, "effects") as u8).collect(),
     };

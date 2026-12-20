@@ -502,7 +502,7 @@ fn synchronous_forceload_generates_after_a_native_read_error() {
     let terrain = |(x, z)| NamedTag {
         name: "".into(),
         tag: Tag::compound([
-            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
             ("Status", string("minecraft:features")),
             ("xPos", Tag::Int(x)),
             ("zPos", Tag::Int(z)),
@@ -574,7 +574,7 @@ fn save_dir_routes_chunks_entities_and_poi_through_the_backend() {
     let old_poi = NamedTag {
         name: "".into(),
         tag: Tag::compound([
-            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
             (
                 "Sections",
                 Tag::compound([(
@@ -665,7 +665,7 @@ fn an_installed_claim_snapshot_overrides_the_saved_poi_counts() {
     let old_poi = NamedTag {
         name: "".into(),
         tag: Tag::compound([
-            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
             (
                 "Sections",
                 Tag::compound([(
@@ -958,7 +958,7 @@ fn chunk_erase_backup_refuses_storage_it_cannot_copy() {
         (0, 0),
         NamedTag {
             name: "".into(),
-            tag: Tag::compound([("DataVersion", Tag::Int(DATA_VERSION))]),
+            tag: Tag::compound([("DataVersion", Tag::Int(WORLD_DATA_VERSION))]),
         },
     );
     let save = SaveDir::with_backend(root.path().to_path_buf(), LevelShape::OVERWORLD, backend);
@@ -1144,6 +1144,93 @@ fn delayed_batch_cannot_overwrite_a_completed_write() {
         );
         assert_eq!(save.pending_writes(), 0);
     }
+}
+
+#[test]
+fn upgrading_a_full_5023_chunk_bakes_the_saved_biomes_without_regenerating_blocks() {
+    let world = tempfile::tempdir().unwrap();
+    write_world_seed(world.path(), 42).unwrap();
+    let save = SaveDir::new(
+        dimension_dir(world.path(), "minecraft:overworld"),
+        LevelShape::OVERWORLD,
+    );
+    let biomes = section_nbt::tests::test_biomes(&["plains", "forest"]);
+    let section = Tag::compound([
+        ("Y", Tag::Byte(0)),
+        (
+            "block_states",
+            Tag::compound([(
+                "palette",
+                Tag::List(vec![Tag::compound([("id", string("minecraft:bell"))])]),
+            )]),
+        ),
+        (
+            "biomes",
+            Tag::compound([
+                (
+                    "palette",
+                    Tag::List(vec![string("minecraft:forest"), string("example:lost")]),
+                ),
+                ("data", Tag::LongArray(vec![1 << 21])),
+            ]),
+        ),
+    ]);
+    let old = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([
+            ("DataVersion", Tag::Int(5023)),
+            ("xPos", Tag::Int(0)),
+            ("zPos", Tag::Int(0)),
+            ("yPos", Tag::Int(-4)),
+            ("Status", string("minecraft:full")),
+            ("sections", Tag::List(vec![section])),
+            ("example:extra", Tag::Int(37)),
+        ]),
+    };
+    save.write_records("region", vec![((0, 0), Some(old))], true)
+        .unwrap();
+    let chunk = save.load(0, 0, registry(), &biomes).unwrap();
+    assert!(chunk.block_biomes());
+    assert_eq!(chunk.get(6, 6, 6), 1);
+    assert_eq!(biomes.saved_name(chunk.biome(6, 6, 6)), "example:lost");
+    assert_eq!(biomes.saved_name(chunk.biome(10, 6, 6)), "minecraft:forest");
+    let saved = encode(&chunk, registry(), &biomes);
+    assert_eq!(
+        text(saved.tag.get("status")).as_deref(),
+        Some("minecraft:full")
+    );
+    assert!(saved.tag.get("Status").is_none() && saved.tag.get("retrogen").is_none());
+    assert_eq!(number(saved.tag.get("example:extra")), Some(37));
+    let again = decode(&saved, registry(), &biomes).unwrap();
+    assert_eq!(again.get(6, 6, 6), 1);
+    assert_eq!(biomes.saved_name(again.biome(6, 6, 6)), "example:lost");
+}
+
+#[test]
+fn a_26_4_proto_is_never_loaded_as_a_completed_chunk() {
+    let mut root = encode(&Chunk::empty(0, 0), registry(), biomes());
+    put(&mut root.tag, "status", string("minecraft:terrain"));
+    assert!(decode(&root, registry(), biomes()).is_none());
+    let proto = decode_proto(&root, registry(), biomes(), None, ColumnLayout::VANILLA).unwrap();
+    assert!(!proto.decorated);
+    let saved = encode_proto(&proto, registry(), biomes(), None, LevelShape::OVERWORLD);
+    assert_eq!(
+        text(saved.tag.get("status")).as_deref(),
+        Some("minecraft:terrain")
+    );
+    assert!(saved.tag.get("Status").is_none());
+}
+
+#[test]
+fn mixed_quart_sections_are_saved_as_4096_block_biomes() {
+    let biomes = section_nbt::tests::test_biomes(&["plains", "forest"]);
+    let mut chunk = Chunk::empty(0, 0);
+    chunk.set_biome_cell(3, 3, 3, 1);
+    let saved = encode(&chunk, registry(), &biomes);
+    let again = decode(&saved, registry(), &biomes).unwrap();
+    assert!(again.block_biomes());
+    assert_eq!(again.biome(15, -49, 15), 1);
+    assert_eq!(again.biome(11, -49, 15), 0);
 }
 
 #[test]

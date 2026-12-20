@@ -550,6 +550,12 @@ fn overworld_timelines(root: &Path) -> (Vec<(String, Option<i64>)>, Vec<(String,
     (timelines, markers)
 }
 
+/// The built-in recipes under a resources root (vanilla's and the content
+/// mods'), for the pack sync in `functions.rs`: what `build_registries`
+/// lists, without the packs' own recipes, which the store adds.
+pub(in crate::game) fn resource_recipe_ids(root: &Path) -> Vec<String> {
+    resource_ids(root).recipes.clone()
+}
 fn resource_ids(root: &Path) -> Arc<ResourceIds> {
     let mut cache = RESOURCE_IDS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, ids)) = cache.iter().find(|(cached, _)| cached == root) {
@@ -850,7 +856,13 @@ impl Game<'_> {
         let reg = &mut self.ui.registries;
         reg.permission = permission;
         let ids = resource_ids(&self.options.resources);
-        self.ui.registries.recipes = ids.recipes.clone();
+        // Not the built-in list alone: a rebuild after the packs loaded (the
+        // world open's second build, in `load_world_state`) must keep their
+        // recipes, so recompute them as the pack sync does.
+        self.sync_recipe_registries();
+        // The tree in place (a rebuild after it loaded keeps its ids for
+        // `/advancement`); the pack sync replaces them on a pack load.
+        self.sync_advancement_registries();
         self.sync_loot_table_ids();
         // ResourceOrIdArgument decodes an inline feature while the command is
         // parsed, with the codec and blocks placement uses (the world's live features,
@@ -1081,6 +1093,12 @@ impl Game<'_> {
                 uuid: remote.profile,
                 name: remote.profile_name.clone(),
             });
+        // A guest's `/recipe` parses against the server's recipes, which
+        // arrive as syncs, not pack loads: refresh them from the synced
+        // tables (`recipes()` reads those on a guest).
+        if self.remote.is_some() {
+            self.sync_recipe_registries();
+        }
     }
     /// ServerCommandSuggestionsProvider: the completions of a guest's command.
     /// `TagCommand`'s `tag remove` completes from `getTags`, the tags of the
@@ -2573,7 +2591,7 @@ impl Game<'_> {
         }
         let root = Tag::compound([
             ("data", data),
-            ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+            ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
         ]);
         if let Err(e) = horizon_client::save::write_dat(&path, root) {
             log::warn!("the world clocks were not written: {e}");
@@ -3721,7 +3739,7 @@ mod tests {
             .find(|t| t.rect == [x as f32, y as f32, w as f32, h as f32])
             .expect("Leave Bed is a focus target");
         assert_eq!(bed.kind, Kind::Button);
-        assert!(key_focus::keyboard_targets(targets.clone(), false).contains(&bed));
+        assert!(key_focus::keyboard_targets(targets.clone(), false, true).contains(&bed));
         let field = targets
             .iter()
             .copied()
@@ -4067,6 +4085,113 @@ mod damage_type_registry_tests {
                 .contains(&"minecraft:is_fire".to_owned()),
             "vanilla's damage type tags stay"
         );
+    }
+}
+
+#[cfg(test)]
+mod pack_recipe_registry_tests {
+    use crate::game::{Audio, Game, Options, Settings, load_resources};
+    use std::sync::Arc;
+
+    /// A world pack's recipe parses in `/recipe` after the registries are
+    /// rebuilt at world open (`load_world_state`'s build, with the
+    /// advancement tree reset for its prefetch), as 26.4 resolves ids at
+    /// parse; an unknown id does not.
+    #[test]
+    #[ignore = "daily"]
+    fn a_world_packs_recipe_parses_after_a_registry_rebuild() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let settings = Settings::default();
+        let loaded = load_resources(
+            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+            Vec::new(),
+            None,
+            &root,
+            &settings,
+            std::time::Instant::now(),
+            false,
+            crate::game::execution_role::ExecutionRole::IntegratedServer,
+            &crate::game::Progress::new(),
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.clone();
+        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+        let mut game = Game::new(
+            &loaded.resources,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                root.clone(),
+            )),
+            None,
+        )
+        .unwrap();
+
+        let dir = std::path::PathBuf::from(std::env::var_os("HORIZON_HOME").unwrap())
+            .join("pack-recipe-ids");
+        let _ = std::fs::remove_dir_all(&dir);
+        let pack = dir.join("datapacks/model");
+        let recipes = pack.join("data/example/recipe");
+        let advancements = pack.join("data/example/advancement");
+        std::fs::create_dir_all(&recipes).unwrap();
+        std::fs::create_dir_all(&advancements).unwrap();
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack":{"description":"test","pack_format":121}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            recipes.join("hot_iron.json"),
+            r#"{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:coal"], "result":{"id":"minecraft:emerald","count":1}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            advancements.join("custom.json"),
+            r#"{"criteria":{"worn":{"trigger":"minecraft:item_durability_changed"}},"requirements":[["worn"]]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("datapacks.json"),
+            r#"{"enabled":["file/model"],"disabled":[]}"#,
+        )
+        .unwrap();
+        game.world_root = dir;
+        let stack = game.reload_datapacks(false, &[]).unwrap();
+        (game.world_tables, game.health_resources, _) =
+            game.stage_world_tables(&stack, false, &root).unwrap();
+        game.advancement_tree();
+        game.sync_advancement_registries();
+        game.level.allow_commands = Some(true);
+        game.build_registries();
+        // World open resets the tree for its prefetch before the second
+        // build (`load_world_state`): neither id set may be lost.
+        game.adv.tree = Arc::new(horizon_client::advancements::Tree::default());
+        game.build_registries();
+
+        let reg = &game.ui.registries;
+        assert!(
+            reg.recipes.contains(&"example:hot_iron".to_owned()),
+            "the pack's recipe survives the rebuild"
+        );
+        assert!(
+            reg.advancements.contains(&"example:custom".to_owned()),
+            "the pack's advancement survives the rebuild"
+        );
+        let parse = |input: &str| {
+            horizon_client::command::vanilla::dispatcher()
+                .parse(input, reg)
+                .executable()
+                .map(|_| ())
+                .map_err(|e| format!("{e:?}"))
+        };
+        assert_eq!(parse("recipe give @s example:hot_iron"), Ok(()));
+        assert!(parse("recipe give @s example:missing").is_err());
+        assert_eq!(parse("advancement grant @s only example:custom"), Ok(()));
+        assert!(parse("advancement grant @s only example:missing").is_err());
     }
 }
 

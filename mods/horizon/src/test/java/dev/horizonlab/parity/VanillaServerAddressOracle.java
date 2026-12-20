@@ -12,6 +12,7 @@ import java.util.Optional;
 import net.minecraft.client.multiplayer.resolver.AddressCheck;
 import net.minecraft.client.multiplayer.resolver.ResolvedServerAddress;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.network.QueryProperties;
 import net.minecraft.client.multiplayer.resolver.ServerAddressResolver;
 import net.minecraft.client.multiplayer.resolver.ServerNameResolver;
 import net.minecraft.client.multiplayer.resolver.ServerRedirectHandler;
@@ -65,10 +66,10 @@ public final class VanillaServerAddressOracle {
             int port = scenario.equals("explicit") ? 25566 : 25565;
             ServerRedirectHandler redirect = address ->
                 scenario.equals("redirect") && address.getPort() == 25565
-                    ? Optional.of(new ServerAddress("backend.example.org.", 25570))
+                    ? Optional.of(new ServerAddress("backend.example.org.", 25570, QueryProperties.EMPTY))
                     : Optional.empty();
             var resolved = constructor.newInstance(addresses, redirect, allow)
-                .resolveAddress(new ServerAddress("play.example.org", port))
+                .resolveAddress(new ServerAddress("play.example.org", port, QueryProperties.EMPTY))
                 .orElseThrow().asInetSocketAddress();
             System.out.println("server_address=" + scenario + ":" + resolved.getHostName()
                 + ":" + resolved.getPort());

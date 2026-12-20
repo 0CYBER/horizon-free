@@ -184,6 +184,11 @@ impl MaterialRuleLibrary {
                     .graph()
                     .positive_y_bounds(self.roots[roots[0]])?
                     .unwrap_or([i32::MIN, i32::MAX]),
+                two_d: [
+                    self.compiler.graph().domain_axes(self.roots[roots[0]])? & 2 == 0,
+                    self.compiler.graph().domain_axes(self.roots[roots[1]])? & 2 == 0,
+                    self.compiler.graph().domain_axes(self.roots[roots[2]])? & 2 == 0,
+                ],
             },
         });
         self.compiled.insert(key, value.clone());

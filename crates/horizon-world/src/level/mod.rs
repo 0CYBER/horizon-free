@@ -1156,6 +1156,12 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn container_open(&self, _pos: BlockPos) -> bool {
         false
     }
+    /// `Level.getBlockEntity(pos) instanceof Container`
+    /// (`JukeboxBlockEntity.isInPlaylistMode`): whether a container block
+    /// entity lives at `pos`. The default has none.
+    fn block_entity_is_container(&self, _pos: BlockPos) -> bool {
+        false
+    }
     /// `ContainerOpenersCounter.recheckOpenCount` for the chest or ender chest
     /// block entity at `pos`: recounts its openers and returns the previous
     /// and new counts (the caller plays open/close effects when they change),

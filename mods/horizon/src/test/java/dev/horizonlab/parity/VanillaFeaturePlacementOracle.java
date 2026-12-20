@@ -39,7 +39,7 @@ public final class VanillaFeaturePlacementOracle {
                             boolean result=mode==1||(mode==2&&(value&1)==0);out.println("result "+result);return result;
                         }
                     };
-                    var placed=new PlacedFeature(Holder.direct(feature),modifiers);var placer=new FeaturePlacer(context.getLevel(),context.generator());
+                    var placed=new PlacedFeature(Holder.direct(feature),modifiers);var placer=new FeaturePlacer(context.level(),context.generator());
                     for(var value:f.getAsJsonArray("positions")) {
                         var p=value.getAsJsonArray();var position=new BlockPos(p.get(0).getAsInt(),p.get(1).getAsInt(),p.get(2).getAsInt());count[0]=0;
                         try {out.println("place "+placer.place(placed,random,position));}catch(Stop|IllegalArgumentException error){out.println("place error");}

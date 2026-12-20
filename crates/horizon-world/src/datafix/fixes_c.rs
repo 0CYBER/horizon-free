@@ -1,4 +1,4 @@
-//! Fixes of 1.21.6 to 26.3 (keys 4424 to 5016).
+//! Fixes of 1.21.6 to 26.4 (keys 4424 to 5125).
 use super::dynamic::{
     as_bool, as_double, as_float, as_int, as_long, as_str, as_string, boolean, empty_map, int_list,
     namespaced, remove, rename, rename_and_fix, set, stream, string, update,
@@ -141,6 +141,8 @@ pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
             set(be, "sherds", unpack_pot_decorations(sherds));
         });
     }));
+    // 26.4 moved this fix to 5122; keep it for upgrades targeting 5023, and 5122 drops
+    // its output first, so updating past 5122 gives vanilla's result.
     out.push((key(4997, 0), |cx| cx.each_out(Ty::Chunk, blending_data)));
     out.push((key(5002, 0), |cx| {
         cx.block_entity("minecraft:sign", |be| {
@@ -234,6 +236,20 @@ pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
                 }
             },
         );
+    }));
+    out.push((key(5116, 0), |cx| cx.each(Ty::Chunk, move_noise_biomes)));
+    // 5117 and the options part of 5121 migrate options.txt, which Horizon's
+    // server data fixer does not read.
+    out.push((key(5122, 0), |cx| {
+        cx.each_out(Ty::Chunk, blending_data_5122)
+    }));
+    // V5123 adds FLUID_NAME to the chunk schema, then removes the obsolete
+    // flowing fluid ids from fluid tick lists.
+    out.push((key(5123, 0), |cx| {
+        cx.each_out(Ty::Chunk, rename_fluid_ticks)
+    }));
+    out.push((key(5125, 0), |cx| {
+        cx.each_out(Ty::DataComponents, default_component_sounds)
     }));
 }
 
@@ -911,6 +927,192 @@ fn blending_data(c: &mut Tag) {
         if !SKIP.contains(&target.as_str()) {
             set(c, "blending_data", blending(256, 0));
         }
+    }
+}
+
+// ------------------------------------------------------------------ 5116, 5122, 5123, 5125
+
+fn move_noise_biomes(c: &mut Tag) {
+    if let Some(Tag::List(sections)) = c.get_mut("sections") {
+        for section in sections {
+            if let Some(biomes) = remove(section, "biomes") {
+                set(section, "noise_biomes", biomes);
+            }
+        }
+    }
+
+    // 26.3's `biomes` stage is 26.4's `noise_biomes` (`renameBiomesToNoiseBiomes`).
+    rename_and_fix(c, "Status", "status", |v| {
+        Some(match as_str(Some(&v)) {
+            Some(id) if namespaced(&id) == "minecraft:biomes" => string("minecraft:noise_biomes"),
+            _ => v,
+        })
+    });
+    rename(c, "below_zero_retrogen", "retrogen");
+
+    let status = namespaced(&as_string(c.get("status"), "minecraft:empty"));
+    const WITHOUT_BIOMES: [&str; 4] = [
+        "minecraft:empty",
+        "minecraft:structure_starts",
+        "minecraft:structure_references",
+        "minecraft:noise_biomes",
+    ];
+    const STATUSES: [&str; 11] = [
+        "minecraft:empty",
+        "minecraft:structure_starts",
+        "minecraft:structure_references",
+        "minecraft:noise_biomes",
+        "minecraft:biomes",
+        "minecraft:terrain",
+        "minecraft:features",
+        "minecraft:initialize_light",
+        "minecraft:light",
+        "minecraft:spawn",
+        "minecraft:full",
+    ];
+    let needs_biomes = !WITHOUT_BIOMES.contains(&status.as_str());
+
+    let collect = |status: &str, target: &str, always_include_biomes: bool| {
+        let mut result = Vec::new();
+        let mut collecting = false;
+        for rerun in STATUSES {
+            if collecting || (always_include_biomes && rerun == "minecraft:biomes") {
+                result.push(string(rerun));
+            }
+            if rerun == target {
+                break;
+            }
+            if rerun == status {
+                collecting = true;
+            }
+        }
+        Tag::List(result)
+    };
+
+    if let Some(retrogen) = c.get_mut("retrogen") {
+        let target = namespaced(&as_string(retrogen.get("target_status"), "minecraft:empty"));
+        let rerun = collect(&status, &target, needs_biomes);
+        set(retrogen, "statuses_to_rerun", rerun);
+        set(retrogen, "has_below_zero_retrogen", boolean(true));
+        if needs_biomes {
+            set(c, "status", string("minecraft:noise_biomes"));
+        }
+    } else if needs_biomes {
+        set(c, "status", string("minecraft:noise_biomes"));
+        set(
+            c,
+            "retrogen",
+            Tag::compound([
+                (
+                    "statuses_to_rerun",
+                    Tag::List(vec![string("minecraft:biomes")]),
+                ),
+                ("target_status", string(&status)),
+            ]),
+        );
+    }
+}
+
+fn blending_data_5122(c: &mut Tag) {
+    remove(c, "blending_data");
+    let overworld = c
+        .get("__context")
+        .and_then(|ctx| as_str(ctx.get("dimension")))
+        .is_some_and(|d| d == "minecraft:overworld");
+    let Some(status) = c.get("status") else {
+        return;
+    };
+    if !overworld {
+        return;
+    }
+    const SKIP: [&str; 5] = [
+        "minecraft:empty",
+        "minecraft:structure_starts",
+        "minecraft:structure_references",
+        "minecraft:noise_biomes",
+        "minecraft:biomes",
+    ];
+    let status = namespaced(&as_string(Some(status), "empty"));
+    let blending = |height: i32, min_y: i32| {
+        Tag::compound([
+            ("min_section", Tag::Int(min_y >> 4)),
+            ("max_section", Tag::Int((min_y + height) >> 4)),
+        ])
+    };
+    if !SKIP.contains(&status.as_str()) {
+        set(c, "blending_data", blending(384, -64));
+    } else if let Some(retrogen) = c.get("retrogen") {
+        let target = namespaced(&as_string(retrogen.get("target_status"), "empty"));
+        if !SKIP.contains(&target.as_str()) {
+            let height = if as_bool(retrogen.get("has_below_zero_retrogen"), false) {
+                256
+            } else {
+                384
+            };
+            let min_y = if height == 256 { 0 } else { -64 };
+            set(c, "blending_data", blending(height, min_y));
+        }
+    }
+}
+
+fn rename_fluid_ticks(c: &mut Tag) {
+    // V5123 types these ids as namespaced strings, so the WriteAndReadFix before the
+    // rename also prefixes bare ids (`NamespacedSchema.ensureNamespaced`).
+    let rename_fluid = |v: &mut Tag| {
+        if let Some(id) = as_str(Some(v)) {
+            let id = match id.find(':') {
+                _ if id == "DUMMY" => id,
+                Some(0) => format!("minecraft{id}"),
+                Some(_) => id,
+                None => format!("minecraft:{id}"),
+            };
+            *v = string(match id.as_str() {
+                "minecraft:flowing_water" => "minecraft:water",
+                "minecraft:flowing_lava" => "minecraft:lava",
+                _ => &id,
+            });
+        }
+    };
+    let rename_list = |list: &mut Tag| {
+        if let Tag::List(items) = list {
+            for item in items {
+                if let Some(fluid) = item.get_mut("i") {
+                    rename_fluid(fluid);
+                }
+            }
+        }
+    };
+    if let Some(fluid_ticks) = c.get_mut("fluid_ticks") {
+        rename_list(fluid_ticks);
+    }
+    if let Some(upgrade) = c.get_mut("UpgradeData")
+        && let Some(fluid_ticks) = upgrade.get_mut("neighbor_fluid_ticks")
+    {
+        rename_list(fluid_ticks);
+    }
+}
+
+fn default_component_sounds(c: &mut Tag) {
+    if let Some(equippable) = c.get_mut("minecraft:equippable") {
+        if equippable.get("equip_sound").is_none() {
+            set(
+                equippable,
+                "equip_sound",
+                string("minecraft:item.armor.equip_generic"),
+            );
+        }
+        if equippable.get("shearing_sound").is_none() {
+            set(
+                equippable,
+                "shearing_sound",
+                string("minecraft:item.shears.snip"),
+            );
+        }
+    }
+    if let Some(consumable) = c.get_mut("minecraft:consumable")
+        && consumable.get("sound").is_none()
+    {
+        set(consumable, "sound", string("minecraft:entity.generic.eat"));
     }
 }
 

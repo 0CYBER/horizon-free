@@ -192,18 +192,26 @@ fn create_asks_init_and_config_set() {
 fn programs_are_laid_out_as_install_sh_does() {
     let root = scratch("runtime");
     let version = root.join("versions/v1");
-    fs::create_dir_all(version.join(".local/horizon-client/26.3")).unwrap();
+    fs::create_dir_all(
+        version
+            .join(".local/horizon-client")
+            .join(crate::browser::GAME),
+    )
+    .unwrap();
     fs::write(version.join(PROGRAM), "server").unwrap();
     fs::write(version.join("horizon-client"), "game").unwrap();
     fs::write(version.join(".installed"), "").unwrap();
     crate::game_app::ensure(&version).unwrap();
     fs::write(
-        version.join(".local/horizon-client/26.3/horizon-resources.json"),
+        version
+            .join(".local/horizon-client")
+            .join(crate::browser::GAME)
+            .join("horizon-resources.json"),
         "{}",
     )
     .unwrap();
     let rt = root.join("runtime");
-    set_up_in(&rt, &version, "v1", "26.3").unwrap();
+    set_up_in(&rt, &version, "v1", crate::browser::GAME).unwrap();
     assert_eq!(
         fs::read_to_string(rt.join("current").join(PROGRAM)).unwrap(),
         "server"
@@ -216,20 +224,26 @@ fn programs_are_laid_out_as_install_sh_does() {
     assert!(!rt.join("releases/v1/Horizon.app").exists());
     // The release finds the game files where horizon-server looks: .local beside it.
     assert!(rt
-        .join("current/.local/horizon-client/26.3/horizon-resources.json")
+        .join("current/.local/horizon-client")
+        .join(crate::browser::GAME)
+        .join("horizon-resources.json")
         .is_file());
     // Again with newer game files: only they change, swapped in whole.
     fs::write(
-        version.join(".local/horizon-client/26.3/horizon-resources.json"),
+        version
+            .join(".local/horizon-client")
+            .join(crate::browser::GAME)
+            .join("horizon-resources.json"),
         "{\"new\":1}",
     )
     .unwrap();
-    set_up_in(&rt, &version, "v1", "26.3").unwrap();
+    set_up_in(&rt, &version, "v1", crate::browser::GAME).unwrap();
     assert_eq!(
-        fs::read_to_string(game_files(&rt, "26.3").join("horizon-resources.json")).unwrap(),
+        fs::read_to_string(game_files(&rt, crate::browser::GAME).join("horizon-resources.json"))
+            .unwrap(),
         "{\"new\":1}"
     );
-    assert!(!staging(&game_files(&rt, "26.3"), "old").exists());
+    assert!(!staging(&game_files(&rt, crate::browser::GAME), "old").exists());
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -237,28 +251,36 @@ fn programs_are_laid_out_as_install_sh_does() {
 fn a_release_carries_the_completion_marker_the_game_opens() {
     let root = scratch("runtime-marker");
     let version = root.join("versions/v1");
-    fs::create_dir_all(version.join(".local/horizon-client/26.3")).unwrap();
+    fs::create_dir_all(
+        version
+            .join(".local/horizon-client")
+            .join(crate::browser::GAME),
+    )
+    .unwrap();
     fs::write(version.join(PROGRAM), "server").unwrap();
     fs::write(version.join(crate::backend::CLIENT), "game").unwrap();
     fs::write(version.join(".installed"), "").unwrap();
     fs::write(
-        version.join(".local/horizon-client/26.3/horizon-resources.json"),
+        version
+            .join(".local/horizon-client")
+            .join(crate::browser::GAME)
+            .join("horizon-resources.json"),
         "{}",
     )
     .unwrap();
     let rt = root.join("runtime");
-    set_up_in(&rt, &version, "v1", "26.3").unwrap();
+    set_up_in(&rt, &version, "v1", crate::browser::GAME).unwrap();
     let marker = rt.join("releases/v1/.installed");
     assert!(marker.is_file());
     assert_eq!(fs::metadata(&marker).unwrap().len(), 0);
     // A release an older launcher laid down has no marker: setting up again restores it.
     fs::remove_file(&marker).unwrap();
-    set_up_in(&rt, &version, "v1", "26.3").unwrap();
+    set_up_in(&rt, &version, "v1", crate::browser::GAME).unwrap();
     assert!(marker.is_file());
     assert_eq!(fs::metadata(&marker).unwrap().len(), 0);
     // The engine opens an empty regular file: a marker that is not one is replaced, not trusted.
     fs::write(&marker, "installed").unwrap();
-    set_up_in(&rt, &version, "v1", "26.3").unwrap();
+    set_up_in(&rt, &version, "v1", crate::browser::GAME).unwrap();
     assert_eq!(fs::metadata(&marker).unwrap().len(), 0);
     fs::remove_dir_all(&root).unwrap();
 }
@@ -297,14 +319,16 @@ fn the_engine_finds_every_unit_it_leases_registered() {
     // A prepared version, the runtime `set_up` lays down from it, and a server folder.
     let data = backend::data_dir();
     let version = data.join("versions/v1");
-    let prepared = version.join(".local/horizon-client/26.3");
+    let prepared = version
+        .join(".local/horizon-client")
+        .join(crate::browser::GAME);
     fs::create_dir_all(&prepared).unwrap();
     fs::write(version.join(PROGRAM), "server").unwrap();
     fs::write(version.join(crate::backend::CLIENT), "game").unwrap();
     fs::write(version.join(".installed"), "").unwrap();
     fs::write(prepared.join("horizon-resources.json"), "{}").unwrap();
     let rt = runtime_root();
-    set_up_in(&rt, &version, "v1", "26.3").unwrap();
+    set_up_in(&rt, &version, "v1", crate::browser::GAME).unwrap();
     let server = data.join("servers/survival");
     fs::create_dir_all(&server).unwrap();
     // A release an older launcher laid down has no marker, and run_managed supplies it.
@@ -314,7 +338,7 @@ fn the_engine_finds_every_unit_it_leases_registered() {
     let mut engine = Command::new(rt.join("current").join(crate::backend::CLIENT));
     engine
         .arg("--resources")
-        .arg(game_files(&rt, "26.3"))
+        .arg(game_files(&rt, crate::browser::GAME))
         .current_dir(&server);
     let leases = lease_engine(&engine, &data).unwrap();
 
@@ -391,14 +415,22 @@ fn a_server_whose_listing_fails_leaves_no_folder_behind() {
     // program that accepts every command.
     let data = backend::data_dir();
     let version = data.join("versions/v1");
-    let prepared = version.join(".local/horizon-client/26.3");
+    let prepared = version
+        .join(".local/horizon-client")
+        .join(horizon_platform::version::VERSION_ID);
     fs::create_dir_all(&prepared).unwrap();
     fs::write(version.join(PROGRAM), "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(version.join(PROGRAM), fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(version.join(crate::backend::CLIENT), "game").unwrap();
     fs::write(version.join(".installed"), "").unwrap();
     fs::write(prepared.join("horizon-resources.json"), "{}").unwrap();
-    set_up_in(&runtime_root(), &version, "v1", "26.3").unwrap();
+    set_up_in(
+        &runtime_root(),
+        &version,
+        "v1",
+        horizon_platform::version::VERSION_ID,
+    )
+    .unwrap();
     assert!(program().is_some() && game_files_ready());
     // A directory at `servers.json` fails `add()` (while `ports_taken()` tolerates an unreadable
     // list), so `create()` still creates the folder, runs `init` and `settings`, then fails when

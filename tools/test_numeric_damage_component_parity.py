@@ -12,12 +12,20 @@ import sys
 import harness_args
 import test_command_exec_parity as driver
 
-# Number.intValue: float/double truncate, long narrows; validation stays upstream.
+# Number.intValue: float/double truncate (saturating), long narrows. The
+# damage codec (ExtraCodecs.NON_NEGATIVE_INT) rejects a negative result at
+# argument-parse time, so those writes never execute and report no callback.
+# The saturating maxima decode to Integer.MAX_VALUE and parse fine; in 26.4
+# they fail at execution, when ItemInput.createItemStack calls
+# ItemStack.validateStrict on the broken stack (clamped damage reaching
+# max_damage) and rethrows as arguments.item.malformed. A runtime failure
+# inside `execute store ... run` still reports (false, 0) to the callback.
+RUNTIME_FAILURES = {'float_max', 'double_max'}
 CASES = [
     ('plain', None, 0), ('integer', '1', 1), ('float', '1.5f', 1),
     ('double', '2.75d', 2), ('negative_half', '-0.5f', 0),
-    ('long_wrap', '4294967297L', 1), ('float_max', '2147483648.0f', 2147483647),
-    ('double_max', '1.0e20d', 2147483647),
+    ('long_wrap', '4294967297L', 1), ('float_max', '2147483648.0f', None),
+    ('double_max', '1.0e20d', None),
     ('negative_float', '-1.5f', None), ('negative_double', '-1.5d', None),
     ('long_negative', '2147483648L', None), ('negative_overflow', '-1.0e20d', None),
 ]
@@ -117,7 +125,8 @@ def main():
     rows = {op['label']: row for op, row in zip(recorded, java)}
     for case, _, expected in CASES:
         if expected is None:
-            assert rows[case + '-write']['results'] == [], rows[case + '-write']
+            want = [[False, 0]] if case in RUNTIME_FAILURES else []
+            assert rows[case + '-write']['results'] == want, rows[case + '-write']
         else:
             callbacks = [[True, expected]] if expected else [[False, 0]]
             assert rows[case + '-damage-read']['results'] == callbacks, rows[case + '-damage-read']

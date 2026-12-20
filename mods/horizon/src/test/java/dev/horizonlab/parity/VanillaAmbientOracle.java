@@ -66,7 +66,7 @@ public final class VanillaAmbientOracle {
         final Map<BlockPos, Boolean> columns = new HashMap<>();
 
         Lvl() {
-            super(null, null, null, null, 0, 0, null, false, 0L, 0);
+            super(null, null, null, null, 0, 0, null, 0);
         }
 
         @Override

@@ -240,6 +240,20 @@ pub fn namespaced(id: &str) -> String {
     }
 }
 
+/// `NamespacedSchema.ensureNamespaced` of 26.4, which no longer validates the
+/// characters: `mobSpell` becomes `minecraft:mobSpell` where [`namespaced`]
+/// keeps it. For ids of data newer than 1.13; legacy ids go through [`namespaced`].
+pub fn ensure_namespaced(id: &str) -> String {
+    if id == "DUMMY" {
+        return id.to_owned();
+    }
+    match id.find(':') {
+        Some(0) => format!("minecraft{id}"),
+        Some(_) => id.to_owned(),
+        None => format!("minecraft:{id}"),
+    }
+}
+
 /// Whether `ensureNamespaced(id) == target`, without allocating (`id_is` and
 /// the renamer tables check this for every entity of every fix).
 pub fn namespaced_eq(id: &str, target: &str) -> bool {

@@ -1635,7 +1635,7 @@ mod tests {
 
     fn overworld() -> Option<Environment> {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client/26.3");
+            .join("../../.local/horizon-client/26.4");
         root.join("data/minecraft/timeline/day.json")
             .exists()
             .then(|| Environment::load(&ResourceSource::directory(root)).unwrap())

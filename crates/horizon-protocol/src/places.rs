@@ -62,13 +62,15 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
         }
         Clientbound::EntityPositionSync(p) => match &mut p.path {
             PositionPath::Linear(position) => visit(Place::Exact(position)),
-            PositionPath::Stepped(steps) => {
+            PositionPath::Stepped(steps, _) => {
                 visit(Place::Path(steps.iter_mut().map(|(p, _)| p).collect()))
             }
         },
         Clientbound::Explode(p) => {
             visit(Place::Exact(&mut p.center));
-            particle_places(&mut p.particle, &mut visit);
+            if let Some(particle) = &mut p.particle {
+                particle_places(particle, &mut visit);
+            }
             for block in &mut p.block_particles {
                 particle_places(&mut block.particle, &mut visit);
             }
@@ -255,10 +257,8 @@ mod tests {
             spawn: SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 0,
                 previous_game_type: None,
-                debug: false,
                 flat: false,
                 last_death: Some(global([5, 70, 5])),
                 portal_cooldown: 0,
@@ -372,15 +372,13 @@ mod tests {
         assert!(matches!(&biomes, Clientbound::ChunksBiomes(b)
             if b.chunks[0].pos == [1, 0] && b.chunks[1].pos == [0, 3]));
 
-        // An explosion's centre and its block particles' trail target; its knockback is a
-        // velocity, not a place.
+        // An explosion's centre and its block particles' trail target.
         let mut explode = Clientbound::Explode(crate::packets::play::Explode {
             center: [1.0, 64.0, 1.0],
             radius: 4.0,
             block_count: 0,
-            knockback: Some([0.5, 0.0, 0.0]),
-            particle: Particle { id: 1, data: None },
-            sound: (1, None),
+            particle: Some(Particle { id: 1, data: None }),
+            sound: Some((1, None)),
             block_particles: vec![crate::packets::play::ExplosionParticle {
                 particle: Particle {
                     id: 2,
@@ -390,11 +388,10 @@ mod tests {
                 speed: 1.0,
                 weight: 1,
             }],
-            play_sound: true,
         });
         assert_eq!(shift(&mut explode), 2);
         assert!(matches!(&explode, Clientbound::Explode(e)
-            if e.center == [17.0, 64.0, 1.0] && e.knockback == Some([0.5, 0.0, 0.0])
+            if e.center == [17.0, 64.0, 1.0]
                 && e.block_particles[0].particle.data == Some(ParticleData::Trail([18.0, 64.0, 2.0], 0, 20))));
     }
 

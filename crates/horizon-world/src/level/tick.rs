@@ -345,7 +345,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let state = self.state(tick.pos);
         horizon_threads::work::set_chunk(tick.pos.x >> 4, tick.pos.z >> 4);
         horizon_threads::work::set_block(self.b.block(state).0);
-        if TickTypeId(self.b.fluid(state).kind().tick_id()) == tick.kind {
+        if TickTypeId(self.b.fluid(state).kind().tick_type_id()) == tick.kind {
             let deferred = super::change_cause::scope(
                 || super::change_cause::ChangeCause::Fluid,
                 || self.fluid_tick(tick.pos),
@@ -951,6 +951,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let age = b.table.int(state, b.props.age);
         if age < 3 {
             self.set_block(pos, b.table.set_int(state, b.props.age, age + 1), 2);
+            // `CrackingIceBlock.slightlyMelt` (26.4): the frosted block's
+            // cracking sound and particle are null/no-op, but the block
+            // change is heard.
+            self.game_event_state(pos, "minecraft:block_change", state);
             false
         } else {
             self.ice_melt(pos, state);
@@ -1227,14 +1231,33 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         let mut offset = self.mushroom_offset(pos);
         for _ in 0..4 {
-            if self.is_empty_block(offset) && self.can_survive(state, offset) {
+            if self.mushroom_can_spread_to(offset) {
                 pos = offset;
             }
             offset = self.mushroom_offset(pos);
         }
-        if self.is_empty_block(offset) && self.can_survive(state, offset) {
+        if self.mushroom_can_spread_to(offset) {
             self.set_block(offset, state, 2);
         }
+    }
+    /// `MushroomBlock.canSpreadTo` (26.4): empty, and either a light-overriding
+    /// ground or light below 13 on a center-supporting ground. Survival itself
+    /// (`canSurvive`) no longer asks about light.
+    fn mushroom_can_spread_to(&self, pos: BlockPos) -> bool {
+        if !self.is_empty_block(pos) {
+            return false;
+        }
+        let below = below(pos);
+        if self.b.in_set(
+            self.state(below),
+            &self.b.tags.overrides_mushroom_light_requirement,
+        ) {
+            return true;
+        }
+        if self.raw_brightness(pos, 0) >= 13 {
+            return false;
+        }
+        self.signals().can_support_center(below, Direction::Up)
     }
     fn mushroom_offset(&mut self, pos: BlockPos) -> BlockPos {
         let x = self.rand_int(3) - 1;

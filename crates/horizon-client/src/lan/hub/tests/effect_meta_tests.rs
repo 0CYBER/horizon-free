@@ -84,13 +84,14 @@ fn a_pack_colour_change_shows_although_the_particle_type_id_is_cached() {
     assert_eq!(colour(shown(&mut ids)), vanilla);
 }
 
-/// `MobEffects` registers Wind Charged, Weaving, Oozing and Infested with a
-/// particle of their own (`WindChargedMobEffect` passes `SMALL_GUST`, Weaving
-/// `ITEM_COBWEB`, Oozing `ITEM_SLIME`, Infested `INFESTED`), so the synced
-/// list carries those types without data; every other effect keeps an entity
-/// effect in its colour, faint (alpha 38 of 255) when ambient.
+/// `MobEffects` registers Wind Charged, Weaving, Oozing, Infested and
+/// Freezing with a particle of their own (`WindChargedMobEffect` passes
+/// `SMALL_GUST`, Weaving `ITEM_COBWEB`, Oozing `ITEM_SLIME`, Infested
+/// `INFESTED`, Freezing `FREEZING`), so the synced list carries those types
+/// without data; every other effect keeps an entity effect in its colour,
+/// faint (alpha 38 of 255) when ambient.
 #[test]
-fn the_four_party_effects_sync_their_own_particle_types() {
+fn the_party_effects_sync_their_own_particle_types() {
     use horizon_protocol::entity_data::Value;
     let mut sync = crate::lan::data::SyncData::empty();
     sync.builtin.registries.insert(
@@ -102,6 +103,7 @@ fn the_four_party_effects_sync_their_own_particle_types() {
                 "minecraft:item_cobweb",
                 "minecraft:item_slime",
                 "minecraft:infested",
+                "minecraft:freezing",
             ]
             .map(str::to_owned)
             .to_vec(),
@@ -112,6 +114,7 @@ fn the_four_party_effects_sync_their_own_particle_types() {
         ("minecraft:weaving", false),
         ("wind_charged", false),
         ("infested", false),
+        ("freezing", false),
         // Speed is 0x33EBFF, slowness 0x8BAFE0 in `MobEffects`.
         ("speed", false),
         ("slowness", true),
@@ -134,6 +137,7 @@ fn the_four_party_effects_sync_their_own_particle_types() {
             simple(2),
             simple(1),
             simple(4),
+            simple(5),
             colored(0xFF33_EBFF),
             colored(0x268B_AFE0),
         ]

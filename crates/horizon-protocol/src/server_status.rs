@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 /// The port a server address without one means.
 pub const DEFAULT_PORT: u16 = 25565;
 
-/// The protocol version the handshake names (26.3). A server answers the
+/// The protocol version the handshake names (26.4). A server answers the
 /// status of any version.
-const PROTOCOL: i32 = 777;
+const PROTOCOL: i32 = crate::PROTOCOL_VERSION;
 
 /// The longest status answer read: room for a 64x64 icon in base64 and a long description.
 const MAX_ANSWER: usize = 256 * 1024;

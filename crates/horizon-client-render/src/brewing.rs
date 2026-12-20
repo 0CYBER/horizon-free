@@ -1175,7 +1175,7 @@ mod tests {
         let poison = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:strong_poison");
         let t = tooltip(&poison, 1.0, 20.0, &|_| None);
         assert_eq!(t[0].0, "poison II (00:21)");
-        assert_eq!(POTIONS.len(), 46);
+        assert_eq!(POTIONS.len(), 48);
     }
 
     #[test]

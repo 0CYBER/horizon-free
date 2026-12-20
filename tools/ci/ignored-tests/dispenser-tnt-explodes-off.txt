@@ -1,0 +1,2 @@
+# 26.4 dispenser: tnt_explodes gates priming, not the sulfur cube swallow.
+horizon-client game::dispenser::tests::tnt_explodes_off_gates_priming_but_not_swallowing lib daily resources

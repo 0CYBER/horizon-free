@@ -288,13 +288,21 @@ fn refused_client(brand: &str) -> (String, bool) {
         .encode(),
     )
     .unwrap();
+    let mut threshold = None;
     loop {
         let (id, payload) = c.recv().unwrap();
         match login::Clientbound::decode(id, &payload).unwrap() {
-            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
-            login::Clientbound::LoginFinished(_) => {
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-                    .unwrap();
+            login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
+            login::Clientbound::LoginFinished(p) => {
+                // LoginFinished's options turn compression on around the acknowledgement.
+                horizon_protocol::login_client::apply_connection_options(
+                    &mut c,
+                    p.options,
+                    threshold,
+                    None,
+                    &login::Serverbound::LoginAcknowledged(Empty).encode(),
+                )
+                .unwrap();
                 break;
             }
             other => panic!("unexpected login packet {other:?}"),

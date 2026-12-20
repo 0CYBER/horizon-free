@@ -2,9 +2,7 @@
 //! the side that ran it knows the connection's encryption key (the same exchange as the game's
 //! lan/conn.rs, without a connection to the account service's other endpoints).
 
-use super::wire::{
-    Connection, RsaPrivateKey, login, offline_uuid, random_bytes, server_hash, translated_json,
-};
+use super::wire::{Connection, KeyExchange, login, offline_uuid, translated_json};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -29,16 +27,16 @@ pub struct Profile {
 
 /// Online mode's key pair, made once.
 pub struct Keys {
-    key: RsaPrivateKey,
+    key: KeyExchange,
     public_der: Vec<u8>,
 }
 
 impl Keys {
     pub fn generate() -> Result<Self, String> {
-        let key = RsaPrivateKey::generate(1024)
-            .map_err(|e| format!("Failed to generate key pair: {e}"))?;
+        let key =
+            KeyExchange::generate().map_err(|e| format!("Failed to generate key pair: {e}"))?;
         Ok(Self {
-            public_der: key.public_der(),
+            public_der: key.public_key_der().to_vec(),
             key,
         })
     }
@@ -64,45 +62,28 @@ pub fn profile(
             properties: Vec::new(),
         }));
     };
-    let mut challenge = [0u8; 4];
-    random_bytes(&mut challenge).map_err(e)?;
-    c.send(
-        &login::Clientbound::Hello(login::Hello {
-            server_id: String::new(),
-            public_key: keys.public_der.clone(),
-            challenge: challenge.to_vec(),
-            should_authenticate: true,
-        })
-        .encode(),
-    )
-    .map_err(e)?;
-    let (id, payload) = c.recv().map_err(e)?;
-    let key = match login::Serverbound::decode(id, &payload).map_err(e)? {
-        login::Serverbound::Key(k) => k,
-        _ => return Err("Unexpected packet during login".into()),
+    let session = super::wire::login_server::key_exchange(c, &keys.key, &keys.public_der, name)
+        .map_err(|_| "Protocol error")?;
+    let digest = session.authentication_digest();
+    // Vanilla verifies the signature and runs `hasJoinedServer` before sending
+    // `ApplyOptions`: a refused login goes out unencrypted.
+    let profile = match has_joined(name, &digest) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return Ok(Err(translated_json(
+                "multiplayer.disconnect.unverified_username",
+                "Failed to verify username!",
+            )));
+        }
+        Err(_) => {
+            return Ok(Err(translated_json(
+                "multiplayer.disconnect.authservers_down",
+                "Authentication servers are down. Please try again later, sorry!",
+            )));
+        }
     };
-    if keys.key.decrypt(&key.challenge).ok().as_deref() != Some(&challenge[..]) {
-        return Err("Protocol error".into());
-    }
-    let secret: [u8; 16] = keys
-        .key
-        .decrypt(&key.key)
-        .ok()
-        .and_then(|s| s.try_into().ok())
-        .ok_or("Protocol error")?;
-    let digest = server_hash("", &secret, &keys.public_der);
-    c.enable_encryption(&secret);
-    Ok(match has_joined(name, &digest) {
-        Ok(Some(p)) => Ok(p),
-        Ok(None) => Err(translated_json(
-            "multiplayer.disconnect.unverified_username",
-            "Failed to verify username!",
-        )),
-        Err(_) => Err(translated_json(
-            "multiplayer.disconnect.authservers_down",
-            "Authentication servers are down. Please try again later, sorry!",
-        )),
-    })
+    super::wire::login_server::apply_encryption(c, &session).map_err(e)?;
+    Ok(Ok(profile))
 }
 
 fn agent() -> ureq::Agent {

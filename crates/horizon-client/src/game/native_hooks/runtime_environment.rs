@@ -9,7 +9,7 @@ impl Game<'_> {
         crate::entry::runtime_environment::get().game_version()
     }
     pub(in crate::game) fn server_data_version(&self) -> i32 {
-        horizon_core::version::DATA_VERSION
+        horizon_world::WORLD_DATA_VERSION
     }
     pub(in crate::game) fn game_protocol_version(&self) -> i32 {
         horizon_core::version::PROTOCOL_VERSION

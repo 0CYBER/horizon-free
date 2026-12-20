@@ -39,7 +39,7 @@ public final class VanillaCushionPlacementOracle {
     static BlockState state;
     static final class World extends ClientLevel {
         Map<BlockPos, Cell> cells;
-        World() { super(null, null, null, null, 0, 0, null, false, 0, 0); }
+        World() { super(null, null, null, null, 0, 0, null, 0); }
         Cell cell(BlockPos p) { return cells.getOrDefault(p, AIR); }
         @Override public BlockState getBlockState(BlockPos p) { return state; }
         @Override public Iterable<VoxelShape> getBlockCollisions(Entity e, AABB b) {

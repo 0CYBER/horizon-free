@@ -18,7 +18,7 @@ public final class VanillaEntityLookupOracle {
     static final class World extends ServerLevel {
         EntityLookup<Entity> lookup;
         LevelEntityGetter<Entity> getter;
-        World() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        World() { super(null, null, null, null, null, null, List.of(), false); }
         @Override public int getNextEntityId() { return 317; }
         @Override protected LevelEntityGetter<Entity> getEntities() { return getter; }
     }

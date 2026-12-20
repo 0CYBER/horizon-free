@@ -736,7 +736,12 @@ pub enum What {
         hovered_row: Option<usize>,
     },
     /// `RecipeButton`: "Recipe for <item>".
-    Recipe { item: String, more: bool },
+    Recipe {
+        item: String,
+        more: bool,
+        /// Its column and row (1-based) in the grid, when narrated.
+        grid: Option<(usize, usize)>,
+    },
     /// `RecipeBookComponent`: one narratable, HOVERED whenever `visible`
     /// (whatever the mouse and the focus), that narrates the widget
     /// `findNarratableWidget` picks among its own one level in, with no
@@ -893,9 +898,17 @@ impl Narratable {
             What::Recipe {
                 item: item.into(),
                 more,
+                grid: None,
             },
             rect,
         )
+    }
+    /// The recipe's column and row (1-based) in its grid, for its narration.
+    pub fn recipe_grid(mut self, column: usize, row: usize) -> Self {
+        if let What::Recipe { grid, .. } = &mut self.what {
+            *grid = Some((column, row));
+        }
+        self
     }
     pub fn key(mut self, key: u64) -> Self {
         self.key = key;

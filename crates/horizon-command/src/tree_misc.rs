@@ -39,7 +39,14 @@ pub fn register(d: &mut Dispatcher, root: usize) {
     let f = d.literal(schedule, "function");
     let name = d.argument(f, "function", ArgType::Function);
     d.suggests(name, super::Suggests::Functions);
-    let time = d.argument(name, "time", ArgType::Time { min: 0 });
+    let time = d.argument(
+        name,
+        "time",
+        ArgType::Time {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
     d.executes(time, "schedule.function");
     for mode in ["append", "replace"] {
         let m = d.literal(time, mode);
@@ -99,13 +106,27 @@ pub fn register(d: &mut Dispatcher, root: usize) {
     d.executes(step, "tick.step");
     let stop = d.literal(step, "stop");
     d.executes(stop, "tick.step.stop");
-    let t = d.argument(step, "time", ArgType::Time { min: 1 });
+    let t = d.argument(
+        step,
+        "time",
+        ArgType::Time {
+            min: 1,
+            max: i32::MAX,
+        },
+    );
     d.suggests(t, super::Suggests::Fixed(&["1t", "1s"]));
     d.executes(t, "tick.step");
     let sprint = d.literal(tick, "sprint");
     let stop = d.literal(sprint, "stop");
     d.executes(stop, "tick.sprint.stop");
-    let t = d.argument(sprint, "time", ArgType::Time { min: 1 });
+    let t = d.argument(
+        sprint,
+        "time",
+        ArgType::Time {
+            min: 1,
+            max: i32::MAX,
+        },
+    );
     d.suggests(t, super::Suggests::Fixed(&["60s", "1d", "3d"]));
     d.executes(t, "tick.sprint");
     let unfreeze = d.literal(tick, "unfreeze");

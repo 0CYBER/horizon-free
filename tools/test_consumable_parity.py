@@ -38,6 +38,9 @@ def corpus():
     for actor in range(3):
         for animation in [1,2]:
             for mutate in [-1,0,1,5,90,112,114,116,119,122,125]:yield row(actor=actor,animation=animation,mutate=mutate,has_particles=True)
+    for sound in range(3):
+        for actor in range(3):
+            for op in range(3):yield row(sound=sound,actor=actor,op=op)
     rng=random.Random(0x434f4e53554d4544)
     def random_config():return config(position=[rng.choice([-0.0,0.0,1.25,-15.5,29999999.5]) for _ in range(3)],pitch=rng.choice(floats),yaw=rng.choice(floats),eye=rng.choice(floats),count=rng.choice([-1,0,1,16,2147483647]),damage=rng.choice([None,-1,0,99,2147483647]),random=rng.randrange(2),virtual_random=rng.randrange(2),level=rng.randrange(2),reseed=bool(rng.randrange(2)),seeds=[rng.randrange(-2**63,2**63) for _ in range(2)],food_component=rng.choice([None,food(nutrition=rng.choice([-2147483648,-1,0,1,20,2147483647]),saturation=rng.choice(floats),always=bool(rng.randrange(2)))]),food=rng.choice([-1,0,1,19,20,2147483647]),saturation=rng.choice(floats),can_eat=bool(rng.randrange(2)),client=bool(rng.randrange(2)),infinite=bool(rng.randrange(2)),effect_result=bool(rng.randrange(2)))
     for _ in range(2400):yield row(initial=random_config(),after=random_config(),seeds=[rng.randrange(-2**63,2**63) for _ in range(2)],item=rng.randrange(3),xor=bool(rng.randrange(2)),fail=rng.choice([-1,-1,rng.randrange(128)]),mutate=rng.choice([-1,-1,rng.randrange(128)]),animation=rng.randrange(12),seconds=rng.choice(floats),sound=rng.randrange(2),has_particles=bool(rng.randrange(2)),actor=rng.randrange(3),effects=rng.randrange(4),op=rng.randrange(3),hand=rng.randrange(2),passed_level=rng.randrange(2))

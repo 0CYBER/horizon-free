@@ -68,6 +68,7 @@ fn double(args: &mut std::str::SplitWhitespace<'_>) -> Result<f64, Box<dyn std::
         16,
     )?))
 }
+
 fn bits(v: f32) -> u32 {
     if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() }
 }
@@ -161,12 +162,12 @@ fn fbm_probe(
             }
             let volume = DensityVolume::new([2, 5, 2], [-17, -64, 32], [4, 1, 4])?;
             let mut buffer = vec![0.0; volume.size() + 2];
-            for (i, v) in buffer.iter_mut().enumerate() {
-                *v = (i as f32 - 10.0) * 0.125;
+            for i in 0..buffer.len() {
+                buffer[i] = (i as f32 - 10.0) * 0.125;
             }
             stack.add_to_volume(&mut buffer, volume, 0.125, 0.25, -0.5)?;
-            for value in buffer {
-                writeln!(out, "fbm-cell {}", bits(value))?;
+            for i in 0..buffer.len() {
+                writeln!(out, "fbm-cell {}", bits(buffer[i]))?;
             }
         }
         Err(_) => writeln!(out, "fbm error")?,
@@ -204,7 +205,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let to = read(&mut args)?;
                 let low = float(&mut args)?;
                 let high = float(&mut args)?;
-                samplers.push(Arc::new(GradientSampler::new(
+                samplers.push(Arc::new(GradientSampler::compile(
                     axis, tiling, from, to, low, high,
                 )));
                 writeln!(out, "create {}", samplers.len() - 1)?;
@@ -393,7 +394,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 writeln!(out, "create {}", samplers.len() - 1)?;
             }
             "interval" => {
-                let _specialization = read::<u8>(&mut args)?;
+                let specialization = read::<u8>(&mut args)?;
                 let input = samplers[read::<usize>(&mut args)?].clone();
                 let count = read::<usize>(&mut args)?;
                 let thresholds = (0..count)
@@ -402,9 +403,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let branches = (0..=count)
                     .map(|_| read::<usize>(&mut args).map(|id| samplers[id].clone()))
                     .collect::<Result<Vec<_>, _>>()?;
-                samplers.push(Arc::new(IntervalSelectSampler::new(
-                    input, thresholds, branches,
-                )?));
+                samplers.push(Arc::new(
+                    if specialization == 1 && thresholds.len() == 1 && branches.len() == 2 {
+                        let mut branches = branches.into_iter();
+                        IntervalSelectSampler::new_single_threshold(
+                            input,
+                            thresholds[0],
+                            branches.next().expect("two branches"),
+                            branches.next().expect("two branches"),
+                        )
+                    } else {
+                        IntervalSelectSampler::new(input, thresholds, branches)?
+                    },
+                ));
                 writeln!(out, "create {}", samplers.len() - 1)?;
             }
             "bounds" => {
@@ -1077,9 +1088,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let repeats = read::<usize>(&mut args)?;
                 let volume = DensityVolume::new(sizes, minimum, steps)?;
                 let mut random = LegacyRandom::new(seed);
-                let mut buffer: Vec<_> = (0..volume.size() + tail)
-                    .map(|_| f32::from_bits(random.next_int() as u32))
-                    .collect();
+                let mut buffer = vec![0.0; volume.size() + tail];
+                for i in 0..buffer.len() {
+                    buffer[i] = f32::from_bits(random.next_int() as u32);
+                }
                 for pass in 0..repeats {
                     let result = sampler.sample_volume(&mut context, &mut buffer, volume);
                     writeln!(
@@ -1087,8 +1099,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "volume {pass} {}",
                         if result.is_ok() { "ok" } else { "error" }
                     )?;
-                    for (i, value) in buffer.iter().enumerate() {
-                        writeln!(out, "cell {i} {}", bits(*value))?;
+                    for i in 0..buffer.len() {
+                        writeln!(out, "cell {i} {}", bits(buffer[i]))?;
                     }
                 }
             }

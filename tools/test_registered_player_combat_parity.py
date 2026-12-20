@@ -25,7 +25,7 @@ def corpus(catalog,damage):
     for f in combat.corpus(catalog):
         for o in f['ops']:o.update(source_type=rng.choice(names),direct=rng.randrange(4))
         yield f
-    template=next(combat.corpus(catalog));base=copy.deepcopy(template['ops'][0]);base.update(damage='41000000',blocked='00000000',fail=-1,removed=False,permanent=False,temporary=False,ability_invulnerable=False,client=False,fire_immune=False,fall_immune=False,rule_drowning=True,rule_fall=True,rule_fire=True,rule_freeze=True,loaded=True,changing=False,creative=False,sleeping=False,can_harm=True,weapon=True,owner=1,difficulties=[2,2,2],reset_cooldown=True)
+    template=next(combat.corpus(catalog));base=copy.deepcopy(template['ops'][0]);base.update(damage='41000000',blocked=None,fail=-1,removed=False,permanent=False,temporary=False,ability_invulnerable=False,client=False,fire_immune=False,fall_immune=False,rule_drowning=True,rule_fall=True,rule_fire=True,rule_freeze=True,loaded=True,changing=False,creative=False,sleeping=False,can_harm=True,weapon=True,owner=1,difficulties=[2,2,2],reset_cooldown=True)
     for name in names:
         for direct in range(4):
             for attacker in range(4):

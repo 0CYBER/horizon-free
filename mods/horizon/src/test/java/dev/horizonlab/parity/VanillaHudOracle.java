@@ -1,7 +1,7 @@
 package dev.horizonlab.parity;
 
 import com.google.gson.*;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import net.minecraft.client.gui.GuiPipeline;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -191,7 +191,9 @@ public final class VanillaHudOracle {
     public static final class Capture extends GuiGraphicsExtractor {
         JsonArray draws;
         Matrix3x2fStack stack;
+        DeltaTracker delta;
         private Capture() { super(null, null, 0, 0); }
+        @Override public DeltaTracker deltaTracker() { return delta; }
         @Override public int guiWidth() { return i("width", 0); }
         @Override public int guiHeight() { return i("height", 0); }
         @Override public Matrix3x2fStack pose() { return stack; }
@@ -206,7 +208,7 @@ public final class VanillaHudOracle {
             draws.add(o);
             return o;
         }
-        void sprite(RenderPipeline p, Identifier id, int x, int y, int w, int h, int[] region, int color) {
+        void sprite(GuiPipeline p, Identifier id, int x, int y, int w, int h, int[] region, int color) {
             var o = new JsonObject();
             o.addProperty("type", "sprite");
             o.addProperty("sprite", id.getPath());
@@ -217,14 +219,14 @@ public final class VanillaHudOracle {
                 o.add("region", r);
             }
             o.addProperty("color", color);
-            o.addProperty("pipeline", p.getLocation().getPath());
+            o.addProperty("pipeline", p.pipeline().getLocation().getPath());
             posed(o, stack);
         }
-        @Override public void blitSprite(RenderPipeline p, Identifier id, int x, int y, int w, int h, int color) { sprite(p, id, x, y, w, h, null, color); }
-        @Override public void blitSprite(RenderPipeline p, Identifier id, int sw, int sh, int u, int v, int x, int y, int w, int h, int color) {
+        @Override public void blitSprite(GuiPipeline p, Identifier id, int x, int y, int w, int h, int color) { sprite(p, id, x, y, w, h, null, color); }
+        @Override public void blitSprite(GuiPipeline p, Identifier id, int sw, int sh, int u, int v, int x, int y, int w, int h, int color) {
             sprite(p, id, x, y, w, h, new int[] {sw, sh, u, v}, color);
         }
-        @Override public void blitSprite(RenderPipeline p, net.minecraft.client.renderer.texture.TextureAtlasSprite s, int x, int y, int w, int h, int color) {
+        @Override public void blitSprite(GuiPipeline p, net.minecraft.client.renderer.texture.TextureAtlasSprite s, int x, int y, int w, int h, int color) {
             var o = new JsonObject();
             o.addProperty("type", "atlas");
             o.addProperty("sprite", s.contents().name().getPath());
@@ -232,11 +234,11 @@ public final class VanillaHudOracle {
             o.addProperty("color", color);
             posed(o, stack);
         }
-        @Override public void blit(RenderPipeline p, Identifier texture, int x, int y, float u, float v, int w, int h, int srcW, int srcH, int texW, int texH, int color) {
+        @Override public void blit(GuiPipeline p, Identifier texture, int x, int y, float u, float v, int w, int h, int srcW, int srcH, int texW, int texH, int color) {
             var o = new JsonObject();
             o.addProperty("type", "blit");
             o.addProperty("texture", texture.getPath());
-            o.addProperty("pipeline", p.getLocation().getPath());
+            o.addProperty("pipeline", p.pipeline().getLocation().getPath());
             o.addProperty("x", x); o.addProperty("y", y); o.addProperty("w", w); o.addProperty("h", h);
             var uv = new JsonArray(); uv.add(u); uv.add(v); o.add("uv", uv);
             var src = new JsonArray(); src.add(srcW); src.add(srcH); o.add("src", src);
@@ -244,7 +246,7 @@ public final class VanillaHudOracle {
             o.addProperty("color", color);
             posed(o, stack);
         }
-        @Override public void fill(RenderPipeline p, int x0, int y0, int x1, int y1, int color) {
+        @Override public void fill(GuiPipeline p, int x0, int y0, int x1, int y1, int color) {
             var o = new JsonObject();
             o.addProperty("type", "fill");
             o.addProperty("x0", Math.min(x0, x1)); o.addProperty("y0", Math.min(y0, y1));
@@ -324,19 +326,21 @@ public final class VanillaHudOracle {
         unsafe = unsafeField.get(null);
         allocate = unsafe.getClass().getMethod("allocateInstance", Class.class);
         Font font = FONT = ParityFont.create(ParityFont.resources());
-        Method hotbar = Hud.class.getDeclaredMethod("extractItemHotbar", GuiGraphicsExtractor.class, DeltaTracker.class);
+        Method hotbar = Hud.class.getDeclaredMethod("extractItemHotbar", GuiGraphicsExtractor.class);
         Method health = Hud.class.getDeclaredMethod("extractPlayerHealth", GuiGraphicsExtractor.class);
         Method vehicle = Hud.class.getDeclaredMethod("extractVehicleHealth", GuiGraphicsExtractor.class);
-        Method crosshair = Hud.class.getDeclaredMethod("extractCrosshair", GuiGraphicsExtractor.class, DeltaTracker.class);
+        Method crosshair = Hud.class.getDeclaredMethod("extractCrosshair", GuiGraphicsExtractor.class);
         crosshair.setAccessible(true);
         for (Method m : new Method[] {hotbar, health, vehicle}) m.setAccessible(true);
-        Method effects = hudMethod("extractEffects", GuiGraphicsExtractor.class, DeltaTracker.class);
-        Method title = hudMethod("extractTitle", GuiGraphicsExtractor.class, DeltaTracker.class);
-        Method overlayMessage = hudMethod("extractOverlayMessage", GuiGraphicsExtractor.class, DeltaTracker.class);
+        Method effects = hudMethod("extractEffects", GuiGraphicsExtractor.class);
+        Method title = hudMethod("extractTitle", GuiGraphicsExtractor.class);
+        Method overlayMessage = hudMethod("extractOverlayMessage", GuiGraphicsExtractor.class);
         Method selectedName = hudMethod("extractSelectedItemName", GuiGraphicsExtractor.class);
         Method tick = hudMethod("tick");
-        Method cameraOverlays = hudMethod("extractCameraOverlays", GuiGraphicsExtractor.class, DeltaTracker.class);
-        Method sleep = hudMethod("extractSleepOverlay", GuiGraphicsExtractor.class, DeltaTracker.class);
+        // 26.4 eases Hud.scopeScale in update, not in extractCameraOverlays.
+        Method update = hudMethod("update", DeltaTracker.class);
+        Method cameraOverlays = hudMethod("extractCameraOverlays", GuiGraphicsExtractor.class);
+        Method sleep = hudMethod("extractSleepOverlay", GuiGraphicsExtractor.class);
         Method sidebar = hudMethod("displayScoreboardSidebar", GuiGraphicsExtractor.class, net.minecraft.world.scores.Objective.class);
         Method level = Class.forName("net.minecraft.client.gui.contextualbar.ContextualBar")
             .getDeclaredMethod("extractExperienceLevel", GuiGraphicsExtractor.class, Font.class, int.class);
@@ -409,7 +413,7 @@ public final class VanillaHudOracle {
                 put(mc, Minecraft.class, "demo", b("demo"));
                 var hud = alloc(Hud.class);
                 put(hud, Hud.class, "minecraft", mc);
-                put(hud, Hud.class, "random", net.minecraft.util.RandomSource.create());
+                put(hud, Hud.class, "healthExtractionRandom", net.minecraft.util.RandomSource.create());
                 put(hud, Hud.class, "tickCount", i("tick", 0));
                 put(hud, Hud.class, "lastHealth", i("lastHealth", 0));
                 put(hud, Hud.class, "displayHealth", i("displayHealth", 0));
@@ -428,6 +432,9 @@ public final class VanillaHudOracle {
                 float partial = f("partial", 0);
                 DeltaTracker delta = (DeltaTracker) Proxy.newProxyInstance(DeltaTracker.class.getClassLoader(), new Class<?>[] {DeltaTracker.class},
                     (proxy, method, a) -> method.getReturnType() == float.class ? partial : null);
+                // 26.4 Hud methods take the partial tick from GuiGraphicsExtractor.deltaTracker().
+                capture.delta = delta;
+                put(mc, Minecraft.class, "deltaTracker", delta);
                 var mode = GameType.byName(c.has("gameMode") ? c.get("gameMode").getAsString() : "survival");
                 // Hud.tick's vignette brightness reads the camera entity's level: tick without one.
                 if (Set.of("title", "selected").contains(c.get("kind").getAsString()))
@@ -441,12 +448,12 @@ public final class VanillaHudOracle {
                             put(mc, Minecraft.class, "debugEntries", debug);
                             boolean target = c.has("target") && !c.get("target").isJsonNull();
                             put(mc, Minecraft.class, "crosshairPickEntity", target ? alloc(Target.class) : null);
-                            crosshair.invoke(hud, capture, delta);
+                            crosshair.invoke(hud, capture);
                         }
-                        if (mode != GameType.SPECTATOR) hotbar.invoke(hud, capture, delta);
+                        if (mode != GameType.SPECTATOR) hotbar.invoke(hud, capture);
                         if (mode.isSurvival()) health.invoke(hud, capture);
                         vehicle.invoke(hud, capture);
-                        if (c.has("experienceBar") && c.get("experienceBar").getAsBoolean()) new ExperienceBar(mc).extractBackground(capture, delta);
+                        if (c.has("experienceBar") && c.get("experienceBar").getAsBoolean()) new ExperienceBar(mc).extractBackground(capture);
                         if (mode.isSurvival() && actor.experienceLevel > 0) level.invoke(null, capture, font, actor.experienceLevel);
                     }
                     case "effects" -> {
@@ -456,7 +463,7 @@ public final class VanillaHudOracle {
                             actor.active.add(new net.minecraft.world.effect.MobEffectInstance(effect, o.get("duration").getAsInt(), 0,
                                 o.get("ambient").getAsBoolean(), true, o.get("icon").getAsBoolean()));
                         }
-                        effects.invoke(hud, capture, delta);
+                        effects.invoke(hud, capture);
                     }
                     case "title" -> {
                         for (var e : c.getAsJsonArray("ops")) {
@@ -472,8 +479,8 @@ public final class VanillaHudOracle {
                                 default -> throw new IllegalArgumentException(op.toString());
                             }
                         }
-                        overlayMessage.invoke(hud, capture, delta);
-                        title.invoke(hud, capture, delta);
+                        overlayMessage.invoke(hud, capture);
+                        title.invoke(hud, capture);
                     }
                     case "selected" -> {
                         int slot = i("selected", 0);
@@ -502,7 +509,7 @@ public final class VanillaHudOracle {
                         }
                         overlay.extractRenderState(capture);
                     }
-                    case "jump" -> new net.minecraft.client.gui.contextualbar.JumpableVehicleBar(mc).extractBackground(capture, delta);
+                    case "jump" -> new net.minecraft.client.gui.contextualbar.JumpableVehicleBar(mc).extractBackground(capture);
                     case "sidebar" -> {
                         var board = new net.minecraft.world.scores.Scoreboard();
                         var o = c.getAsJsonObject("objective");
@@ -540,6 +547,7 @@ public final class VanillaHudOracle {
                         }
                         var timer = alloc(DeltaTracker.Timer.class);
                         put(timer, DeltaTracker.Timer.class, "deltaTickResidual", partial);
+                        capture.delta = timer;
                         put(mc, Minecraft.class, "deltaTracker", timer);
                         capture.realDecorations = true;
                         capture.itemDecorations(font, stack, i("x", 0), i("y", 0), c.has("countText") ? c.get("countText").getAsString() : null);
@@ -578,8 +586,9 @@ public final class VanillaHudOracle {
                         put(models, net.minecraft.client.resources.model.ModelManager.class, "blockStateModelSet",
                             new net.minecraft.client.renderer.block.BlockStateModelSet(Map.of(), model));
                         put(mc, Minecraft.class, "modelManager", models);
-                        cameraOverlays.invoke(hud, capture, delta);
-                        sleep.invoke(hud, capture, delta);
+                        update.invoke(hud, delta);
+                        cameraOverlays.invoke(hud, capture);
+                        sleep.invoke(hud, capture);
                         result.addProperty("scopeScale", (float) field(Hud.class, "scopeScale").get(hud));
                     }
                     case "chat" -> {
@@ -611,7 +620,8 @@ public final class VanillaHudOracle {
                         boolean focused = c.has("focused") && b("focused");
                         if (focused) put(gui, net.minecraft.client.gui.Gui.class, "screen", alloc(net.minecraft.client.gui.screens.ChatScreen.class));
                         if (c.has("scroll")) chat.scrollChat(i("scroll", 0));
-                        chat.extractRenderState(capture, font, i("now", 0), 0, 0, focused
+                        // 26.4 takes the mouse position from the graphics (0 here), not as arguments.
+                        chat.extractRenderState(capture, font, i("now", 0), focused
                             ? net.minecraft.client.gui.components.ChatComponent.DisplayMode.FOREGROUND
                             : net.minecraft.client.gui.components.ChatComponent.DisplayMode.BACKGROUND, false);
                         put(gui, net.minecraft.client.gui.Gui.class, "screen", null);

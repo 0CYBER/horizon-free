@@ -232,22 +232,40 @@ impl ChunkGenerator for ModTerrain {
             Biomes::Fixed(biome) => {
                 for s in &mut chunk.sections {
                     Arc::make_mut(s).biomes = horizon_core::paletted::PalettedContainer::new(
-                        crate::chunk::BIOME_STRATEGY,
+                        crate::chunk::BLOCK_BIOME_STRATEGY,
                         u32::from(*biome),
                     );
                 }
             }
             // ChunkAccess.fillBiomesFromNoise: every quart cell of every section.
             Biomes::Registered(source) => {
-                let bottom = self.shape.min_y >> 2;
-                for qy in 0..chunk.sections.len() as i32 * 4 {
-                    for qz in 0..4 {
-                        for qx in 0..4 {
-                            let biome =
-                                *source.noise_biome([cx * 4 + qx, bottom + qy, cz * 4 + qz]);
-                            chunk.set_biome_cell(qx, qy, qz, biome);
-                        }
+                let baked = horizon_world::worldgen::biome_chunk::bake_block_biomes(
+                    ChunkPos::new(cx, cz),
+                    self.shape.min_y,
+                    self.shape.height,
+                    horizon_core::biome::obfuscate_seed(self.seed),
+                    |quart| *source.noise_biome(quart),
+                )
+                .expect("valid mod dimension bounds");
+                for (si, section) in chunk.sections.iter_mut().enumerate() {
+                    if let Some(id) = baked.uniform_section(si) {
+                        Arc::make_mut(section).biomes =
+                            horizon_core::paletted::PalettedContainer::new(
+                                crate::chunk::BLOCK_BIOME_STRATEGY,
+                                u32::from(*id),
+                            );
+                        continue;
                     }
+                    let baked_section = baked.section(si).expect("valid mod dimension section");
+                    let mut values = [0u32; 4096];
+                    for (value, id) in values.iter_mut().zip(baked_section) {
+                        *value = u32::from(*id);
+                    }
+                    Arc::make_mut(section).biomes =
+                        horizon_core::paletted::PalettedContainer::from_values(
+                            crate::chunk::BLOCK_BIOME_STRATEGY,
+                            &values,
+                        );
                 }
             }
         }
@@ -497,25 +515,28 @@ mod tests {
         assert_eq!(chunk.block(0, 319, 0), BEDROCK);
     }
 
-    /// The oasis cell of chunk 3 -2 at seed 2 is blocks 52..56, 28..32 and
-    /// -28..-24: chunk columns 4..8, and plains around it.
+    /// The registered source selects the oasis at quart [13, 7, -7]. Compare
+    /// the baked boundary with the independent point lookup used by older clients.
     #[test]
-    fn a_registered_sources_biome_is_what_the_chunk_gets_at_its_quart_cell() {
+    fn a_registered_sources_biome_is_baked_at_block_resolution() {
+        use horizon_core::{
+            biome::{BiomeZoom, obfuscate_seed},
+            position::BlockPos,
+        };
+
         let terrain = terrain(&oasis_stem(), LevelShape::OVERWORLD, 2).unwrap();
         let chunk = chunk(&terrain, 3, -2);
-        for [x, y, z] in [[4, 28, 4], [7, 31, 7], [5, 30, 6]] {
-            assert_eq!(chunk.biome(x, y, z), 3, "{x} {y} {z}");
+        let zoom = BiomeZoom::new(obfuscate_seed(2));
+        for y in 24..36 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let quart = zoom.quart_at_block(BlockPos::new(48 + x, y, -32 + z));
+                    let expected = if quart == [13, 7, -7] { 3 } else { 0 };
+                    assert_eq!(chunk.biome(x, y, z), expected, "{x} {y} {z}");
+                }
+            }
         }
-        for [x, y, z] in [
-            [3, 28, 4],
-            [8, 28, 4],
-            [4, 27, 4],
-            [4, 32, 4],
-            [4, 28, 8],
-            [0, -64, 0],
-        ] {
-            assert_eq!(chunk.biome(x, y, z), 0, "{x} {y} {z}");
-        }
+        assert_eq!(chunk.biome(0, -64, 0), 0);
     }
 
     /// A source naming a biome the world lacks, and a source nobody registered

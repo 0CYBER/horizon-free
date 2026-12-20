@@ -28,7 +28,7 @@
           "capabilities": [
             "registries"
           ],
-          "game": "26.3",
+          "game": "26.4",
           "file": {
             "name": "coords_hud-0.1.0.hmod",
             "url": "https://github.com/horizon-rust/horizon-mods/releases/download/coords_hud-0.1.0/coords_hud-0.1.0.hmod",
@@ -59,7 +59,7 @@
           "version": "1.0.0",
           "published": "2026-10-24",
           "api": "1",
-          "game": "26.3",
+          "game": "26.4",
           "requires": [
             {
               "id": "coords_hud",
@@ -71,7 +71,7 @@
             "name": "cozy-1.0.0.hpack",
             "url": "https://github.com/horizon-rust/horizon-mods/releases/download/cozy-1.0.0/cozy-1.0.0.hpack",
             "size": 471,
-            "sha256": "4ad64fdf094fe3d4a52d7b0d22ee8ea5889d0b76cc3f12c588db501a0ad0c4bd"
+            "sha256": "cc3990f378920afa8ddfe0e7e53f065528c82845efe754515642f1427ede5431"
           }
         }
       ],
@@ -97,7 +97,7 @@
           "version": "1.0.0",
           "published": "2026-10-26",
           "api": "0.2",
-          "game": "26.3",
+          "game": "26.4",
           "file": {
             "name": "glow-1.0.0.hshader",
             "url": "https://github.com/horizon-rust/horizon-mods/releases/download/glow-1.0.0/glow-1.0.0.hshader",
@@ -120,7 +120,7 @@
         {
           "version": "1",
           "api": "1",
-          "game": "26.3",
+          "game": "26.4",
           "file": {
             "name": "skyblock.hworld",
             "url": "https://example.org/skyblock.hworld",

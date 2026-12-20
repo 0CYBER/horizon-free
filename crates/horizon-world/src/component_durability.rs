@@ -4,6 +4,26 @@ use crate::{
     component_patch::{ComponentMap, MissingPrototype, Patch, Prototype},
     item_durability::DurabilityStorage,
 };
+use std::fmt;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DurabilityStorageError {
+    MissingPrototype,
+    InvalidClamp,
+}
+impl fmt::Display for DurabilityStorageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingPrototype => write!(f, "missing durability prototype"),
+            Self::InvalidClamp => write!(f, "invalid damage clamp range"),
+        }
+    }
+}
+impl std::error::Error for DurabilityStorageError {}
+impl From<MissingPrototype> for DurabilityStorageError {
+    fn from(_: MissingPrototype) -> Self {
+        Self::MissingPrototype
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     MaxDamage,
@@ -136,9 +156,18 @@ impl ComponentDurability {
         };
         value.max(0).min(self.max_damage())
     }
-    pub fn set_damage(&mut self, value: i32) -> Result<(), MissingPrototype> {
+    pub fn set_damage(&mut self, value: i32) -> Result<(), DurabilityStorageError> {
+        if self.damage_clamp_invalid() {
+            return Err(DurabilityStorageError::InvalidClamp);
+        }
         self.set(Change::Damage(Some(value.max(0).min(self.max_damage()))))
             .map(|_| ())
+            .map_err(DurabilityStorageError::from)
+    }
+    /// Vanilla 26.4 `getDamageValue`/`setDamageValue` use `Math.clamp`,
+    /// which throws when the maximum damage is negative.
+    pub fn damage_clamp_invalid(&self) -> bool {
+        self.max_damage() < 0
     }
     pub fn is_damageable(&self) -> bool {
         !self.is_empty()
@@ -163,7 +192,7 @@ impl ComponentDurability {
     }
 }
 impl DurabilityStorage for ComponentDurability {
-    type Error = MissingPrototype;
+    type Error = DurabilityStorageError;
     fn is_damageable(&self) -> bool {
         self.is_damageable()
     }
@@ -181,5 +210,8 @@ impl DurabilityStorage for ComponentDurability {
     }
     fn shrink(&mut self, amount: i32) {
         self.shrink(amount);
+    }
+    fn damage_clamp_invalid(&self) -> bool {
+        self.damage_clamp_invalid()
     }
 }

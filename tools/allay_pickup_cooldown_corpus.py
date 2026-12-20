@@ -96,6 +96,8 @@ DELIVERY_ORACLE = {
         },
     },
 }
+# 26.4 delivers the same way, and these rows name items rather than numbering them.
+DELIVERY_ORACLE['26.4'] = DELIVERY_ORACLE['26.3']
 
 
 def allay_pickup_cooldown(full=False):

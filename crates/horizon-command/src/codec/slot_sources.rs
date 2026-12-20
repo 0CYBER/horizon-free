@@ -157,7 +157,7 @@ fn typed(t: &Tag, reg: &Registries) -> Result<(), String> {
                 let name = as_string(get(map, "slots").unwrap())
                     .ok_or_else(|| "Not a string".to_owned())?;
                 if !slot_ranges().iter().any(|(known, _)| known == &name) {
-                    return Err(format!("Unknown element name:{name}"));
+                    return Err(format!("Unknown element name: {name}"));
                 }
                 if let Some(source) = get(map, "source") {
                     let name = as_string(source).ok_or_else(|| "Not a string".to_owned())?;
@@ -275,6 +275,11 @@ mod tests {
             (
                 r#"{type:"limit_slots",limit:0.5d,slot_source:"complete:one"}"#,
                 "Value must be positive: 0",
+            ),
+            // 26.4's `KeyDispatch` error carries a space after the colon.
+            (
+                r#"{type:"slot_range",slots:"container.99"}"#,
+                "Unknown element name: container.99",
             ),
         ] {
             // The top level wraps them in element_or_list's either error; only

@@ -199,13 +199,16 @@ def main():
              'interpolated eye with eye-height easing, first person, third person back and mirrored front, scale and '
              'camera_distance attributes including a living mount, getMaxZoom over the actual Level.clip with '
              'ClipContext.Block.VISUAL against controlled visual shapes, sleeping bed orientation), calculateFov and '
-             'calculateHudFov (option, eased modifier, death, water/lava with the effect scale, panoramic), the world projection '
-             '(Camera.setupPerspective) and the hand projection GameRenderer.render3dHud sets up at hudFov, as JOML setPerspective '
+             'calculateHudFov (option, eased modifier, death with the effect scale in its divisor, water/lava with the effect '
+             'scale, panoramic), the world projection '
+             '(Camera.setupPerspective, stored with calculateFov before alignWithEntity as Camera.update does, so getMaxZoom '
+             'clips from the near-plane corners at the window size) and the hand projection GameRenderer.render3dHud sets up at hudFov, as JOML setPerspective '
              'matrices, at FOV options 30, 70 and 110 among others, '
              'AbstractClientPlayer.getFieldOfViewModifier with real Abilities, attribute maps and item stacks, '
              'ClientAvatarState walk/bob history with AbstractClientPlayer.updateBob, and GameRenderer.bobHurt/bobView '
              'as the full JOML pose matrix with its property flags. The camera entity is a shell with controlled '
-             'queries; getFluidInCamera is supplied (the fog harnesses cover fluid detection) and the new-minecart '
+             'queries; getFogType is supplied per frame (26.4 calculates the fog type in tick and stores it; '
+             'the fog harnesses cover fluid detection) and the new-minecart '
              'interpolation branch is not exercised.')
     harness.differential(
         'rust-camera-parity', 'VanillaCameraOracle', 'camera_probe', make_cases, scope,

@@ -841,6 +841,10 @@ impl ItemStack {
     pub fn data(&self) -> Option<&StackData> {
         self.extra.as_deref()
     }
+    /// `ItemStack.is`: the stack holds `item`, whatever its count and components.
+    pub fn is(&self, item: &str) -> bool {
+        &*self.item == item
+    }
     /// `ItemStack.get(DataComponents.TOOLTIP_STYLE)`: the `Identifier` naming
     /// the tooltip background and frame sprites (`tooltip/<path>_background`
     /// and `_frame`), from the stack's own patch first and then its item

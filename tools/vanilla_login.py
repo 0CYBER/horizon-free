@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Join an offline-mode vanilla 26.3 server as a bare protocol client, stay
+"""Join an offline-mode vanilla 26.4 server as a bare protocol client, stay
 connected for a while (answering keep-alives) and leave.
 
   vanilla_login.py [--host H] [--port P] [--seconds S] NAME
@@ -31,7 +31,8 @@ def string(s):
 class Connection:
     def __init__(self, host, port):
         self.sock = socket.create_connection((host, port), timeout=30)
-        self.threshold = -1
+        self.threshold = -1   # inbound; 26.4 switches the two directions on one after the other
+        self.out_threshold = -1
         self.buffer = b''
 
     def read_exact(self, n):
@@ -54,8 +55,8 @@ class Connection:
 
     def send(self, packet_id, payload=b''):
         body = lab.varint(packet_id) + payload
-        if self.threshold >= 0:
-            if len(body) >= self.threshold:
+        if self.out_threshold >= 0:
+            if len(body) >= self.out_threshold:
                 body = lab.varint(len(body)) + zlib.compress(body)
             else:
                 body = lab.varint(0) + body
@@ -73,18 +74,34 @@ class Connection:
 
 def join(host, port, name, seconds):
     c = Connection(host, port)
-    c.send(0, lab.varint(lab.version_info()['protocol_version']) + string(host) + struct.pack('>H', port) + lab.varint(2))
+    protocol = lab.version_info()['protocol_version']
+    c.send(0, lab.varint(protocol) + string(host) + struct.pack('>H', port) + lab.varint(2))
     c.send(0, string(name) + lab.offline_uuid(name).bytes)
-    # Login: compression, then login finished.
+    # Login. 26.4 names the connection options the server switches on: a compression threshold arrives first,
+    # then ApplyOptions or LoginFinished (its last byte) says when it applies. `ClientHandshakePacketListenerImpl`
+    # applies an option inbound, sends the answer, then applies it outbound.
+    pending = None
     while True:
         pid, data = c.receive()
         if pid == 3:
-            c.threshold = lab.parse_varint(data, 0)[1]
-        elif pid == 2:
+            pending = lab.parse_varint(data, 0)[1]
+        elif pid in (2, 6):
+            options = data[-1] if pid == 2 else data[0]
+            if pid == 6:
+                if options & 2 and pending is not None:
+                    c.threshold = pending
+                c.send(5)  # options applied
+                if options & 2 and pending is not None:
+                    c.out_threshold = pending
+                continue
+            if options & 2 and pending is not None:
+                c.threshold = pending
+            c.send(3)  # login acknowledged -> configuration
+            if options & 2 and pending is not None:
+                c.out_threshold = pending
             break
         elif pid == 0:
             raise RuntimeError(f'login refused: {data!r}')
-    c.send(3)  # login acknowledged -> configuration
     # Configuration packet ids below are from crates/horizon-protocol/src/ids.rs.
     while True:
         pid, data = c.receive()
@@ -128,7 +145,7 @@ def join(host, port, name, seconds):
             continue
         except EOFError:
             break  # the server stopped
-        if pid == 45:  # play keep alive: echo the payload so we are not kicked
+        if pid == (46 if protocol >= 778 else 45):  # play keep alive: echo the payload so we are not kicked
             c.send(28, data)
         # Every other play packet is irrelevant to this bare client.
     c.sock.close()

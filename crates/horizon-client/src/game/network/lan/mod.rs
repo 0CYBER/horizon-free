@@ -128,6 +128,9 @@ pub(super) struct LanHost {
     /// The entity id counter when this tick's states were taken for guests
     /// (`lan_note_joined`), None when no guest tracked them.
     pub(super) states_next_entity: Option<u32>,
+    /// The counter before that (`lan_note_joined`'s first-update states of
+    /// the entities that joined this tick).
+    pub(super) states_prev_next_entity: Option<u32>,
     /// Last tick's states of the idle mobs and items (game/network/lan_idle.rs).
     pub(super) idle_states: super::lan_idle::IdleStates,
     /// Pearls from the players' files waiting for their chunks
@@ -162,6 +165,7 @@ impl LanHost {
             sleep_ignored: Default::default(),
             states: Default::default(),
             states_next_entity: None,
+            states_prev_next_entity: None,
             idle_states: Default::default(),
             ender_pearls: Vec::new(),
         }
@@ -1673,6 +1677,7 @@ impl Game<'_> {
             sleep_ignored: Default::default(),
             states: Default::default(),
             states_next_entity: None,
+            states_prev_next_entity: None,
             idle_states: Default::default(),
             ender_pearls: Vec::new(),
         });
@@ -3210,9 +3215,24 @@ impl Game<'_> {
         if self.lan.is_none() {
             return;
         }
+        // Falling blocks and primed TNT joined this tick tick after this
+        // tick's tracking pass (the late ordered pass, already run by
+        // now): stash their after-first-tick states for the next pass's
+        // first update, as vanilla's sendEntityChanges runs after them.
+        // Taken here, with the host still in the game, unlike
+        // `lan_pair_joined`'s lifted build.
+        if let Some(prev) = self.lan.as_ref().and_then(|h| h.states_prev_next_entity) {
+            let mut first = States::default();
+            self.lan_entities(&mut first, false, prev, None);
+            self.lan_hook_states(&mut first);
+            self.lan_entity_uuids(&mut first);
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.note_first_states(first.as_slice());
+            }
+        }
         self.lan_flush_tracking();
         if let Some(host) = self.lan.as_mut() {
-            host.states_next_entity = None;
+            host.states_prev_next_entity = host.states_next_entity.take();
         }
         self.flush_attachment_sync();
     }
@@ -3243,6 +3263,7 @@ impl Game<'_> {
                 self.lan_entity_uuids(&mut states);
                 host.hub.note_joined(states.as_slice());
             }
+
             host.states_next_entity = Some(self.next_entity);
         }
     }
@@ -3372,12 +3393,14 @@ impl Game<'_> {
                     return;
                 };
                 host.idle_states = idle_states;
-                host.states_next_entity = Some(self.next_entity);
+                if let Some(old) = host.states_next_entity.replace(self.next_entity) {
+                    host.states_prev_next_entity = Some(old);
+                }
             } else {
                 let Some(host) = self.lan.as_mut() else {
                     return;
                 };
-                host.states_next_entity = None;
+                host.states_prev_next_entity = host.states_next_entity.take();
                 states.clear();
                 // Nobody can receive past movement. A returning viewer pairs
                 // from the cart's current position/rotation, as AddEntity does.
@@ -4843,6 +4866,7 @@ mod tests {
             sleep_ignored: Default::default(),
             states: Default::default(),
             states_next_entity: None,
+            states_prev_next_entity: None,
             idle_states: Default::default(),
             ender_pearls: Vec::new(),
         });
@@ -7954,6 +7978,7 @@ mod merchant_packet_tests {
                 sleep_ignored: Default::default(),
                 states: Default::default(),
                 states_next_entity: None,
+                states_prev_next_entity: None,
                 idle_states: Default::default(),
                 ender_pearls: Vec::new(),
             });

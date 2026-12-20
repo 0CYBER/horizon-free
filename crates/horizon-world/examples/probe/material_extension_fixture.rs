@@ -105,6 +105,18 @@ impl MaterialColumn for Column {
         };
         kind(a) == kind(b)
     }
+    fn top_block_y(&mut self, min_y: i32, max_y: i32) -> io::Result<i32> {
+        // Vanilla's topBlockY is a field maintained from solid/fluid marks;
+        // it does not emit a traced read.
+        for y in (min_y..=max_y).rev() {
+            if let Some(i) = self.index(y)
+                && !self.is_air(self.values[i])
+            {
+                return Ok(y);
+            }
+        }
+        Ok(min_y.wrapping_sub(1))
+    }
 }
 fn fixture<R: RandomSource>(
     f: &Value,
@@ -168,8 +180,11 @@ where
         let z = op[2].as_i64().unwrap() as i32;
         let surface = op[3].as_i64().unwrap() as i32;
         let minimum = op[4].as_i64().unwrap() as i32;
+        let max_y = minimum
+            .wrapping_add(column.values.len() as i32)
+            .wrapping_sub(1);
         let result = match op[0].as_str().unwrap() {
-            "badlands" => system.eroded_badlands(&mut column, x, z, surface, minimum),
+            "badlands" => system.eroded_badlands(&mut column, x, z, minimum, max_y),
             "frozen" => system.frozen_ocean(&mut column, &mut biome, [x, z], surface, minimum),
             _ => panic!("unknown extension"),
         };

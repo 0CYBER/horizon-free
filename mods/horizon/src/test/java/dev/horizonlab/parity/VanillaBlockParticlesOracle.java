@@ -35,7 +35,7 @@ public final class VanillaBlockParticlesOracle {
     private static <T> T make(Class<T> type) throws Exception { return type.cast(allocate.invoke(unsafe,type)); }
     private static final class Level0 extends ClientLevel {
         BlockPos pos;BlockState state;
-        Level0() { super(null,null,null,null,0,0,null,false,0L,0); }
+        Level0() { super(null,null,null,null,0,0,null,0); }
         @Override public BlockState getBlockState(BlockPos p) { return p.equals(pos)?state:Blocks.AIR.defaultBlockState(); }
     }
     private static final class Sprite extends TextureAtlasSprite {

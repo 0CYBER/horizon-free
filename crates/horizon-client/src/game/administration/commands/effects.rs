@@ -1,5 +1,5 @@
 //! `/effect` (EffectCommands) and `/enchant` (EnchantCommand).
-use super::{Arg, Context, Game, R, Target, err, texts};
+use super::{Arg, CommandError, Context, Game, R, Target, err, texts};
 use horizon_client::{
     brewing::{self, namespaced},
     effects::EffectInstance,
@@ -8,22 +8,32 @@ use horizon_client::{
     text::{self, Style, Text},
 };
 
-/// `CommandResponseTracker` over targets: elements with a non-zero result.
+/// `CommandResponseTracker` over targets (26.4): every selected target is
+/// tracked with the count of effects applied to (or removed from) it; the
+/// total is the command's result, and the success messages and the failure
+/// dispatch (`ElementType.NON_ZERO` for feedback, `ANY` for the give/clear
+/// errors) read the tracked and the non-zero counts from it.
 #[derive(Default)]
 struct Tracker {
     total: i32,
-    changed: Vec<Target>,
+    tracked: Vec<(Target, i32)>,
 }
 impl Tracker {
-    fn track(&mut self, t: Target, changed: bool) {
-        if changed {
-            self.total += 1;
-            self.changed.push(t);
+    fn track(&mut self, t: Target, value: i32) {
+        self.total += value;
+        self.tracked.push((t, value));
+    }
+    fn nonzero_count(&self) -> usize {
+        self.tracked.iter().filter(|(_, v)| *v != 0).count()
+    }
+    /// The only target with a non-zero value, when exactly one has one.
+    fn only_nonzero(&self) -> Option<(Target, i32)> {
+        let mut changed = self.tracked.iter().filter(|(_, v)| *v != 0);
+        match (changed.next(), changed.next()) {
+            (Some(&(t, v)), None) => Some((t, v)),
+            _ => None,
         }
     }
-}
-fn effect_name(id: &str) -> Text {
-    Text::translate(&brewing::description_id(id), &[])
 }
 /// What `EnchantCommand.enchant` did to one living entity's main hand item.
 enum HandEnchant {
@@ -78,7 +88,7 @@ impl Game<'_> {
         tracker: &mut Tracker,
     ) -> R<()> {
         match outcome {
-            HandEnchant::Applied => tracker.track(t, true),
+            HandEnchant::Applied => tracker.track(t, 1),
             HandEnchant::Itemless if single => {
                 return Err(err(
                     "commands.enchant.failed.itemless",
@@ -92,16 +102,33 @@ impl Game<'_> {
         }
         Ok(())
     }
-    fn effect_arg(ctx: &Context) -> R<&'static brewing::EffectDef> {
-        let Some(Arg::Resource(id)) = ctx.get("effect") else {
+    /// `ResourceOrTagArgument.getResourceOrTag`'s iterable (26.4): one
+    /// effect, or a `minecraft:mob_effect` tag's effects (unknown entries
+    /// drop out, as an unbound holder set's would). An empty tag gives an
+    /// empty list, which the commands refuse with
+    /// `commands.effect.no_effects`.
+    fn effect_args(&mut self, ctx: &Context) -> R<Vec<&'static brewing::EffectDef>> {
+        let Some(Arg::Resource(id)) = ctx.get("effect").cloned() else {
             return Err(err("argument.resource.invalid_type", &[]));
         };
-        brewing::effect(id).ok_or_else(|| {
-            err(
-                "argument.resource.not_found",
-                &[id, &"minecraft:mob_effect"],
-            )
-        })
+        if let Some(tag) = id.strip_prefix('#') {
+            let mut out: Vec<&'static brewing::EffectDef> = Vec::new();
+            for entry in self.tag_entries("mob_effect", tag) {
+                if let Some(def) = brewing::effect(&entry)
+                    && !out.iter().any(|have| have.id == def.id)
+                {
+                    out.push(def);
+                }
+            }
+            Ok(out)
+        } else {
+            brewing::effect(&id).map(|def| vec![def]).ok_or_else(|| {
+                err(
+                    "argument.resource.not_found",
+                    &[&id, &"minecraft:mob_effect"],
+                )
+            })
+        }
     }
     /// The executing entity for argument-less forms (`getEntityOrException`).
     fn living_targets(&mut self, ctx: &Context) -> R<Vec<Target>> {
@@ -111,9 +138,14 @@ impl Game<'_> {
             Ok(vec![self.implied(false)?])
         }
     }
-    /// `EffectCommands.giveEffect`.
+    /// `EffectCommands.giveEffect` (26.4): every effect of the
+    /// resource-or-tag is tried on every target, each success counting
+    /// toward that target's tracked value.
     pub(super) fn cmd_effect_give(&mut self, ctx: &Context) -> R<i32> {
-        let effect = Self::effect_arg(ctx)?;
+        let effects = self.effect_args(ctx)?;
+        if effects.is_empty() {
+            return Err(err("commands.effect.no_effects", &[]));
+        }
         let seconds = if ctx.has("infinite") {
             Some(-1)
         } else {
@@ -121,92 +153,109 @@ impl Game<'_> {
         };
         let amplifier = Self::int(ctx, "amplifier").unwrap_or(0);
         let particles = !matches!(ctx.get("hideParticles"), Some(Arg::Bool(true)));
-        // computeDurationInTicks
-        let duration = match seconds {
-            Some(s) if effect.instant => s,
-            Some(-1) => -1,
-            Some(s) => s * 20,
-            None if effect.instant => 1,
-            None => 600,
-        };
         let mut tracker = Tracker::default();
         for t in self.living_targets(ctx)? {
-            let changed = match t {
-                Target::Player | Target::Guest(_) => {
-                    // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
-                    let instance = EffectInstance::new(effect.id, duration, amplifier)
-                        .with_flags(false, particles);
-                    self.for_player(t, |g| g.add_player_effect_by(instance, "command"))
-                        .unwrap_or(false)
-                }
-                Target::Mob(id) => {
-                    let Some(kind) = self
-                        .mobs
-                        .iter()
-                        .find(|m| m.id == id && !m.removed)
-                        .map(|m| m.kind.id.clone())
-                    else {
-                        tracker.track(t, false);
-                        continue;
-                    };
-                    let name = namespaced(effect.id);
-                    // `LivingEntity.addEffect` refuses what the mob cannot
-                    // be affected by.
-                    if !self.can_be_affected(Some(id as i32), &kind, name) {
-                        false
-                    } else {
-                        match self.mobs.iter_mut().find(|m| m.id == id) {
-                            Some(m) => {
-                                let new = !m.has_effect(name);
-                                // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
-                                let changed =
-                                    m.add_effect_with(name, duration, amplifier, false, particles);
-                                if new
-                                    && changed
-                                    && let Some(sound) = super::super::potions::sound_on_added(name)
-                                {
-                                    let at = [m.position.x, m.position.y, m.position.z];
-                                    self.audio.play(sound, Some(at), 1.0, 1.0);
+            let mut applied = 0;
+            for effect in &effects {
+                // computeDurationInTicks
+                let duration = match seconds {
+                    Some(s) if effect.instant => s,
+                    Some(-1) => -1,
+                    Some(s) => s * 20,
+                    None if effect.instant => 1,
+                    None => 600,
+                };
+                let changed = match t {
+                    Target::Player | Target::Guest(_) => {
+                        // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
+                        let instance = EffectInstance::new(effect.id, duration, amplifier)
+                            .with_flags(false, particles);
+                        self.for_player(t, |g| g.add_player_effect_by(instance, "command"))
+                            .unwrap_or(false)
+                    }
+                    Target::Mob(id) => {
+                        let kind = self
+                            .mobs
+                            .iter()
+                            .find(|m| m.id == id && !m.removed)
+                            .map(|m| m.kind.id.clone());
+                        let name = namespaced(effect.id);
+                        // `LivingEntity.addEffect` refuses what the mob cannot
+                        // be affected by.
+                        if kind.is_none()
+                            || !self.can_be_affected(
+                                Some(id as i32),
+                                kind.as_deref().unwrap_or_default(),
+                                name,
+                            )
+                        {
+                            false
+                        } else {
+                            match self.mobs.iter_mut().find(|m| m.id == id) {
+                                Some(m) => {
+                                    let new = !m.has_effect(name);
+                                    // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
+                                    let changed = m.add_effect_with(
+                                        name, duration, amplifier, false, particles,
+                                    );
+                                    if new
+                                        && changed
+                                        && let Some(sound) =
+                                            super::super::potions::sound_on_added(name)
+                                    {
+                                        let at = [m.position.x, m.position.y, m.position.z];
+                                        self.audio.play(sound, Some(at), 1.0, 1.0);
+                                    }
+                                    self.mod_effect_added(name, Some(id as i32), amplifier, new);
+                                    self.effect_added_detail(
+                                        name,
+                                        Some(id as i32),
+                                        amplifier,
+                                        duration,
+                                        new,
+                                        "command",
+                                    );
+                                    changed
                                 }
-                                self.mod_effect_added(name, Some(id as i32), amplifier, new);
-                                self.effect_added_detail(
-                                    name,
-                                    Some(id as i32),
-                                    amplifier,
-                                    duration,
-                                    new,
-                                    "command",
-                                );
-                                changed
+                                None => false,
                             }
-                            None => false,
                         }
                     }
-                }
-                Target::Stand(id) => {
-                    // An armor stand is a `LivingEntity`: `giveEffect` asks
-                    // its `addEffect`, whose `canBeAffected` is the tag check.
-                    let name = namespaced(effect.id);
-                    if !self.can_be_affected(Some(id as i32), "minecraft:armor_stand", name) {
-                        tracker.track(t, false);
-                        continue;
-                    }
-                    match self.armor_stands.iter_mut().find(|a| a.id == id) {
-                        Some(a) => {
-                            let new = !a.has_effect(name);
-                            let changed =
-                                a.add_effect_with(name, duration, amplifier, false, particles);
+                    Target::Stand(stand_id) => {
+                        let name = namespaced(effect.id);
+                        let Some(index) = self.armor_stands.iter().position(|a| a.id == stand_id)
+                        else {
+                            continue;
+                        };
+                        if !self.can_be_affected(
+                            Some(stand_id as i32),
+                            "minecraft:armor_stand",
+                            name,
+                        ) {
+                            false
+                        } else {
+                            let incoming = EffectInstance::new(name, duration, amplifier)
+                                .with_flags(false, particles);
+                            let (changed, new, at) = {
+                                let stand = &mut self.armor_stands[index];
+                                let new = !stand.effects.iter().any(|e| e.id == name);
+                                let changed = stand.add_effect(name, incoming);
+                                (
+                                    changed,
+                                    new,
+                                    [stand.position.x, stand.position.y, stand.position.z],
+                                )
+                            };
                             if new
                                 && changed
                                 && let Some(sound) = super::super::potions::sound_on_added(name)
                             {
-                                let at = [a.position.x, a.position.y, a.position.z];
                                 self.audio.play(sound, Some(at), 1.0, 1.0);
                             }
-                            self.mod_effect_added(name, Some(id as i32), amplifier, new);
+                            self.mod_effect_added(name, Some(stand_id as i32), amplifier, new);
                             self.effect_added_detail(
                                 name,
-                                Some(id as i32),
+                                Some(stand_id as i32),
                                 amplifier,
                                 duration,
                                 new,
@@ -214,93 +263,174 @@ impl Game<'_> {
                             );
                             changed
                         }
-                        None => false,
                     }
+                    _ => false,
+                };
+                if changed {
+                    applied += 1;
                 }
-                _ => continue,
-            };
-            tracker.track(t, changed);
+            }
+            tracker.track(t, applied);
         }
-        let message = match tracker.changed.as_slice() {
-            [] => return Err(err("commands.effect.give.failed", &[])),
-            [one] => Text::translate(
+        if tracker.total == 0 {
+            // `ERROR_DISPATCH_GIVE` over every tracked target, with the
+            // requested effect count as its argument.
+            let requested = effects.len();
+            return Err(CommandError::new(if tracker.tracked.len() == 1 {
+                Text::translate(
+                    "commands.effect.give.failed.single",
+                    &[
+                        Text::literal(requested.to_string()),
+                        self.target_name(tracker.tracked[0].0),
+                    ],
+                )
+            } else {
+                Text::translate(
+                    "commands.effect.give.failed.multiple",
+                    &texts(&[
+                        Text::literal(requested.to_string()),
+                        Text::literal(tracker.tracked.len().to_string()),
+                    ]),
+                )
+            }));
+        }
+        // The success messages report effect counts now (26.4): the total
+        // applied, and the one (single) or number of (multiple) targets
+        // that received any.
+        let message = match tracker.only_nonzero() {
+            Some((one, value)) if tracker.nonzero_count() == 1 => Text::translate(
                 "commands.effect.give.success.single",
-                &[
-                    effect_name(effect.id),
-                    self.target_name(*one),
-                    Text::literal((duration / 20).to_string()),
-                ],
+                &[Text::literal(value.to_string()), self.target_name(one)],
             ),
-            many => Text::translate(
+            _ => Text::translate(
                 "commands.effect.give.success.multiple",
                 &texts(&[
-                    effect_name(effect.id),
-                    Text::literal(many.len().to_string()),
-                    Text::literal((duration / 20).to_string()),
+                    Text::literal(tracker.total.to_string()),
+                    Text::literal(tracker.nonzero_count().to_string()),
                 ]),
             ),
         };
         self.feedback(message);
         Ok(tracker.total)
     }
-    /// `EffectCommands.clearEffects` / `clearEffect`.
+    /// `EffectCommands.clearEffects` / `clearEffect` (26.4): the specific
+    /// form removes every effect of the resource-or-tag from every target,
+    /// counting each removal, like `giveEffect` counts each application.
     pub(super) fn cmd_effect_clear(&mut self, ctx: &Context) -> R<i32> {
-        let effect = if ctx.get("effect").is_some() {
-            Some(Self::effect_arg(ctx)?)
+        let effects = if ctx.get("effect").is_some() {
+            Some(self.effect_args(ctx)?)
         } else {
             None
         };
+        if let Some(effects) = &effects
+            && effects.is_empty()
+        {
+            return Err(err("commands.effect.no_effects", &[]));
+        }
         let mut tracker = Tracker::default();
         for t in self.living_targets(ctx)? {
-            let changed = match (t, effect) {
-                (Target::Player | Target::Guest(_), None) => self
-                    .for_player(t, |g| g.remove_player_effects(None))
-                    .unwrap_or(false),
-                (Target::Player | Target::Guest(_), Some(e)) => self
-                    .for_player(t, |g| g.remove_player_effects(Some(e.index)))
-                    .unwrap_or(false),
-                (Target::Mob(id), e) => match self.mobs.iter_mut().find(|m| m.id == id) {
-                    Some(m) => m.retain_effects(|x| e.is_some_and(|e| x.id != namespaced(e.id))),
-                    None => false,
-                },
-                (Target::Stand(id), e) => {
-                    match self.armor_stands.iter_mut().find(|a| a.id == id) {
-                        Some(a) => {
-                            a.retain_effects(|x| e.is_some_and(|e| x.id != namespaced(e.id)))
-                        }
-                        None => false,
+            let removed = match (&effects, t) {
+                (None, Target::Player | Target::Guest(_)) => {
+                    if self
+                        .for_player(t, |g| g.remove_player_effects(None))
+                        .unwrap_or(false)
+                    {
+                        1
+                    } else {
+                        0
                     }
                 }
-                _ => continue,
+                (Some(effects), Target::Player | Target::Guest(_)) => effects
+                    .iter()
+                    .filter(|e| {
+                        self.for_player(t, |g| g.remove_player_effects(Some(e.index)))
+                            .unwrap_or(false)
+                    })
+                    .count()
+                    as i32,
+                (None, Target::Mob(id)) => match self.mobs.iter_mut().find(|m| m.id == id) {
+                    Some(m) => {
+                        if m.retain_effects(|_| false) {
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                    None => 0,
+                },
+                (Some(effects), Target::Mob(id)) => {
+                    let mut removed = 0;
+                    for e in effects {
+                        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id)
+                            && m.retain_effects(|x| x.id != namespaced(e.id))
+                        {
+                            removed += 1;
+                        }
+                    }
+                    removed
+                }
+                (None, Target::Stand(id)) => {
+                    match self.armor_stands.iter_mut().find(|a| a.id == id) {
+                        Some(a) => i32::from(a.retain_effects(|_| false)),
+                        None => 0,
+                    }
+                }
+                (Some(effects), Target::Stand(id)) => {
+                    let mut removed = 0;
+                    for e in effects {
+                        let name = namespaced(e.id);
+                        if let Some(a) = self.armor_stands.iter_mut().find(|a| a.id == id)
+                            && a.retain_effects(|x| x.id != name)
+                        {
+                            removed += 1;
+                        }
+                    }
+                    removed
+                }
+                _ => 0,
             };
-            tracker.track(t, changed);
+            tracker.track(t, removed);
         }
-        let message = match (tracker.changed.as_slice(), effect) {
-            ([], None) => return Err(err("commands.effect.clear.everything.failed", &[])),
-            ([], Some(_)) => return Err(err("commands.effect.clear.specific.failed", &[])),
-            ([one], None) => Text::translate(
+        if tracker.total == 0 {
+            return Err(match &effects {
+                None => err("commands.effect.clear.everything.failed", &[]),
+                Some(_) if tracker.tracked.len() == 1 => CommandError::new(Text::translate(
+                    "commands.effect.clear.specific.failed.single",
+                    &[self.target_name(tracker.tracked[0].0)],
+                )),
+                Some(_) => CommandError::new(Text::translate(
+                    "commands.effect.clear.specific.failed.multiple",
+                    &[Text::literal(tracker.tracked.len().to_string())],
+                )),
+            });
+        }
+        let message = match (&effects, tracker.only_nonzero()) {
+            (None, Some((one, _))) if tracker.nonzero_count() == 1 => Text::translate(
                 "commands.effect.clear.everything.success.single",
-                &[self.target_name(*one)],
+                &[self.target_name(one)],
             ),
-            (many, None) => Text::translate(
+            (None, _) => Text::translate(
                 "commands.effect.clear.everything.success.multiple",
-                &[Text::literal(many.len().to_string())],
+                &[Text::literal(tracker.nonzero_count().to_string())],
             ),
-            ([one], Some(e)) => Text::translate(
+            (Some(_), Some((one, value))) if tracker.nonzero_count() == 1 => Text::translate(
                 "commands.effect.clear.specific.success.single",
-                &[effect_name(e.id), self.target_name(*one)],
+                &[Text::literal(value.to_string()), self.target_name(one)],
             ),
-            (many, Some(e)) => Text::translate(
+            (Some(_), _) => Text::translate(
                 "commands.effect.clear.specific.success.multiple",
-                &texts(&[effect_name(e.id), Text::literal(many.len().to_string())]),
+                &texts(&[
+                    Text::literal(tracker.total.to_string()),
+                    Text::literal(tracker.nonzero_count().to_string()),
+                ]),
             ),
         };
         self.feedback(message);
         Ok(tracker.total)
     }
-    /// `EnchantCommand.enchant`: every living entity the selector returns
-    /// (the player in place, another server player via `for_player`, a mob via
-    /// `finalize::item_stack` / `set_item_stack`, or an armor stand).
+    /// `EnchantCommand.enchant`: the main hand item of any living entity
+    /// (a mob's main hand, or the player's selected slot), every player the
+    /// selector returns in place or another server player (`for_player`).
     pub(super) fn cmd_enchant(&mut self, ctx: &Context) -> R<i32> {
         let Some(Arg::Resource(id)) = ctx.get("enchantment").cloned() else {
             return Ok(0);
@@ -391,15 +521,17 @@ impl Game<'_> {
             ..Style::default()
         };
         let full = Text::styled(name, style);
-        let message = match tracker.changed.as_slice() {
-            [] => return Err(err("commands.enchant.failed", &[])),
-            [one] => Text::translate(
+        if tracker.total == 0 {
+            return Err(err("commands.enchant.failed", &[]));
+        }
+        let message = match tracker.only_nonzero() {
+            Some((one, _)) if tracker.nonzero_count() == 1 => Text::translate(
                 "commands.enchant.success.single",
-                &[full, self.target_name(*one)],
+                &[full, self.target_name(one)],
             ),
-            many => Text::translate(
+            _ => Text::translate(
                 "commands.enchant.success.multiple",
-                &texts(&[full, Text::literal(many.len().to_string())]),
+                &texts(&[full, Text::literal(tracker.nonzero_count().to_string())]),
             ),
         };
         self.feedback(message);

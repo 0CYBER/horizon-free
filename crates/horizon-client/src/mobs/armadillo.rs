@@ -120,6 +120,27 @@ pub fn delay_sensors(m: &mut Mob) {
     m.extra.armadillo.sensor = m.random.next_int_bound(5).unwrap_or(0);
 }
 
+/// The brain's active activities and memories, as the mob AI oracle prints
+/// them: CORE always, PANIC while `ArmadilloBallUp`'s danger memory stands,
+/// IDLE otherwise (`ArmadilloAi.updateActivity`).
+pub fn describe(m: &Mob) -> Option<(String, String)> {
+    if m.species() != Species::Armadillo {
+        return None;
+    }
+    let a = &m.extra.armadillo;
+    let acts = if a.panic_activity {
+        "core|panic"
+    } else {
+        "core|idle"
+    };
+    let mem = if a.danger > 0 {
+        format!("danger_detected_recently=u@{}", a.danger)
+    } else {
+        String::new()
+    };
+    Some((acts.to_owned(), mem))
+}
+
 /// `AdultSensor` and `BabyFollowAdult.create(5..16, 1.25)`: a baby with no walk
 /// target walks towards the nearest adult of its kind in sight that is 5 to 17
 /// blocks away, until it is within 4.

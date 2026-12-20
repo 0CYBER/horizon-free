@@ -1,4 +1,4 @@
-//! Block-to-quart biome lookup for Java Edition 26.3.
+//! Block-to-quart biome lookup for Java Edition 26.4.
 //! Selection is independent of the provider that stores or generates quart biomes.
 mod seed_hash;
 use crate::position::BlockPos;

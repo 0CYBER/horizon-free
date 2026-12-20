@@ -420,7 +420,7 @@ impl<B: TerrainBlockStates> PlacementContext for TerrainRegion<'_, B> {
         self.request_tick(
             TickKind::Fluid,
             position,
-            TickTypeId(fluid.tick_id()),
+            TickTypeId(fluid.tick_type_id()),
             delay,
         )
         .map_err(Into::into)

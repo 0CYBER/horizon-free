@@ -45,7 +45,13 @@ public final class VanillaFeatureRegionOracle {
     private static void center(NativeDestruction world,ProtoChunk chunk)throws ReflectiveOperationException {
         var field=net.minecraft.server.level.WorldGenRegion.class.getDeclaredField("center");field.setAccessible(true);field.set(world,chunk);
     }
-    private static BelowZeroRetrogen retrogen(){return BelowZeroRetrogen.CODEC.parse(JsonOps.INSTANCE,JsonParser.parseString("{\"target_status\":\"minecraft:features\"}")).getOrThrow();}
+    private static RetroGen retrogen(ChunkStatus target){
+        var data=new JsonObject();data.addProperty("target_status",target.getName());
+        var rerun=new JsonArray();
+        for(var status:ChunkStatus.getStatusList())if(status.getIndex()>=1&&status.getIndex()<=target.getIndex())rerun.add(status.getName());
+        data.add("statuses_to_rerun",rerun);data.addProperty("has_below_zero_retrogen",true);
+        return RetroGen.CODEC.parse(JsonOps.INSTANCE,data).getOrThrow();
+    }
     private static ProtoChunk chunk(Map<ChunkPos,ProtoChunk> chunks,int x,int z) {
         var chunk=chunks.get(new ChunkPos(x>>4,z>>4));if(chunk==null)throw new IllegalArgumentException("missing region chunk");return chunk;
     }
@@ -66,7 +72,7 @@ public final class VanillaFeatureRegionOracle {
     }
     private static void queryState(WorldGenLevel world, BlockPos p, List<String> tags, PrintWriter out) {
         out.println("query "+p.getX()+" "+p.getY()+" "+p.getZ());
-        try { var fluid=world.getFluidState(p); boolean falling=fluid.hasProperty(FlowingFluid.FALLING)&&fluid.getValue(FlowingFluid.FALLING); out.println("fluid "+BuiltInRegistries.FLUID.getKey(fluid.getType())+" "+fluid.getAmount()+" "+falling+" "+fluid.isFull()+" "+fluid.isSource()); }
+        try { var fluid=world.getFluidState(p); out.println("fluid "+BuiltInRegistries.FLUID.getKey(fluid.getType())+" "+fluid.getAmount()+" "+fluid.isFalling()+" "+fluid.isFull()+" "+fluid.isSource()); }
         catch(RuntimeException error){out.println("fluid error");}
         try {out.println("water "+world.isWaterAt(p));}catch(RuntimeException error){out.println("water error");}
         var bits=new StringBuilder();
@@ -74,20 +80,20 @@ public final class VanillaFeatureRegionOracle {
         out.println("tags "+bits);
     }
     private static void upgradeLifecycle(PalettedContainerFactory factory, PrintWriter out)throws ReflectiveOperationException {
-        var stages=new ChunkStatus[]{ChunkStatus.EMPTY,ChunkStatus.STRUCTURE_STARTS,ChunkStatus.STRUCTURE_REFERENCES,ChunkStatus.BIOMES,ChunkStatus.TERRAIN,ChunkStatus.FEATURES};
-        var targets=new ChunkStatus[]{ChunkStatus.STRUCTURE_STARTS,ChunkStatus.STRUCTURE_REFERENCES,ChunkStatus.BIOMES,ChunkStatus.TERRAIN,ChunkStatus.FEATURES,ChunkStatus.INITIALIZE_LIGHT,ChunkStatus.LIGHT,ChunkStatus.SPAWN,ChunkStatus.FULL};
+        var stages=new ChunkStatus[]{ChunkStatus.EMPTY,ChunkStatus.STRUCTURE_STARTS,ChunkStatus.STRUCTURE_REFERENCES,ChunkStatus.NOISE_BIOMES,ChunkStatus.BIOMES,ChunkStatus.TERRAIN,ChunkStatus.FEATURES};
+        var targets=new ChunkStatus[]{ChunkStatus.STRUCTURE_STARTS,ChunkStatus.STRUCTURE_REFERENCES,ChunkStatus.NOISE_BIOMES,ChunkStatus.BIOMES,ChunkStatus.TERRAIN,ChunkStatus.FEATURES,ChunkStatus.INITIALIZE_LIGHT,ChunkStatus.LIGHT,ChunkStatus.SPAWN,ChunkStatus.FULL};
         for(var stage:stages)for(var target:targets) {
             out.println("lifecycle "+stage.getName()+" "+target.getName());
-            var data=BelowZeroRetrogen.CODEC.parse(JsonOps.INSTANCE,JsonParser.parseString("{\"target_status\":\""+target.getName()+"\"}")).getOrThrow();
+            var data=retrogen(target);
             var chunks=new ProtoChunk[2];
             for(int x=0;x<2;x++) {
                 var chunk=new ProtoChunk(new ChunkPos(x,0),UpgradeData.EMPTY,LevelHeightAccessor.create(-64,128),factory,null);
-                chunk.setPersistedStatus(stage);chunk.setBelowZeroRetrogen(data);chunks[x]=chunk;
+                chunk.setPersistedStatus(stage);chunk.setRetroGen(data);chunks[x]=chunk;
             }
             var world=destruction(null);center(world,chunks[0]);setWriteZone(world,0,0,1);
             for(int pass=0;pass<2;pass++) {
                 for(int x=0;x<2;x++) {
-                    boolean readable;try{chunks[x].getNoiseBiome(x*4,Integer.MAX_VALUE,0);readable=true;}catch(IllegalStateException error){readable=false;}
+                    boolean readable;try{chunks[x].getBiome(x*4,Integer.MAX_VALUE,0);readable=true;}catch(IllegalStateException error){readable=false;}
                     out.println("lifecycle_status "+pass+" "+x+" "+chunks[x].getHighestGeneratedStatus().getName()+" "+readable);
                 }
                 if(pass!=0)break;
@@ -95,8 +101,8 @@ public final class VanillaFeatureRegionOracle {
                     boolean accepted=world.ensureCanWrite(new BlockPos(step[0],step[1],0));
                     if(accepted)switch(step[2]) {
                         case 1->chunks[0].setPersistedStatus(ChunkStatus.FEATURES);
-                        case 2->chunks[0].setBelowZeroRetrogen(data);
-                        case 3->chunks[0].setBelowZeroRetrogen(null);
+                        case 2->chunks[0].setRetroGen(data);
+                        case 3->chunks[0].setRetroGen(null);
                         case 4->chunks[0].setPersistedStatus(stage);
                     }
                     out.println("lifecycle_write "+step[0]+" "+step[1]+" "+step[2]+" "+accepted);
@@ -111,19 +117,19 @@ public final class VanillaFeatureRegionOracle {
         Path dir=Path.of(args[1]);
         Holder<Biome> biome=Holder.Reference.createStandAlone(new HolderOwner<Biome>(){},Biomes.PLAINS);
         var ids=new IdMapper<Holder<Biome>>();ids.add(biome);
-        var factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,Strategy.createForBiomes(ids),biome,null);
+        var factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,biome,Strategy.createForNoiseBiomes(ids),null,Strategy.createForBiomes(ids),null);
         VanillaHeightmapOracle.bindTags(JsonParser.parseString(Files.readString(dir.resolve("tags.json"))).getAsJsonObject());
         bindFluidTags(JsonParser.parseString(Files.readString(dir.resolve("fluid-tags.json"))).getAsJsonObject());
         var queryTags=new ArrayList<>(new TreeSet<>(JsonParser.parseString(Files.readString(dir.resolve("tags.json"))).getAsJsonObject().keySet()));queryTags.add("horizon:absent");
         var contextMethod=VanillaPlacementOracle.class.getDeclaredMethod("context",JsonObject.class);contextMethod.setAccessible(true);
         var bounds=new JsonObject();bounds.add("context",JsonParser.parseString("[-64,64,0]"));
         var generator=((PlacementContext)contextMethod.invoke(null,bounds)).generator();
-        var ops=RegistryOps.create(JsonOps.INSTANCE,new RegistryOps.RegistryInfoLookup(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
+        var ops=RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.core.HolderGetter.Provider(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
             if(key.equals(Registries.BLOCK))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(BuiltInRegistries.BLOCK);
             if(key.equals(Registries.FLUID))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(BuiltInRegistries.FLUID);
             return Optional.empty();
         }});
-        var fluids=new Fluid[]{Fluids.EMPTY,Fluids.FLOWING_WATER,Fluids.WATER,Fluids.FLOWING_LAVA,Fluids.LAVA};
+        var fluids=new Fluid[]{Fluids.EMPTY,Fluids.WATER,Fluids.LAVA};
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt"),StandardCharsets.UTF_8))) {
             var zoneWorld=destruction(null);
             var chunkZone=net.minecraft.server.level.WorldGenRegion.class.getDeclaredMethod("isWithinWriteZone",int.class,int.class);chunkZone.setAccessible(true);
@@ -133,12 +139,12 @@ public final class VanillaFeatureRegionOracle {
             }
             var heightChunk=new ProtoChunk(new ChunkPos(0,0),UpgradeData.EMPTY,LevelHeightAccessor.create(-64,384),factory,null);
             center(zoneWorld,heightChunk);setWriteZone(zoneWorld,0,0,0);
-            var upgrade=retrogen();
+            var upgrade=retrogen(ChunkStatus.FEATURES);
             for(var value:JsonParser.parseString(Files.readString(dir.resolve("heights.json"))).getAsJsonArray()) {
                 var row=value.getAsJsonArray();int y=row.get(2).getAsInt();var p=new BlockPos(0,y,0);
                 boolean interval=LevelHeightAccessor.create(row.get(0).getAsInt(),row.get(1).getAsInt()).isInsideBuildHeight(y);
-                heightChunk.setBelowZeroRetrogen(null);boolean normal=zoneWorld.ensureCanWrite(p);
-                heightChunk.setBelowZeroRetrogen(upgrade);boolean upgrading=zoneWorld.ensureCanWrite(p);
+                heightChunk.setRetroGen(null);boolean normal=zoneWorld.ensureCanWrite(p);
+                heightChunk.setRetroGen(upgrade);boolean upgrading=zoneWorld.ensureCanWrite(p);
                 out.println("heightgate "+interval+" "+normal+" "+upgrading);
             }
             upgradeLifecycle(factory,out);
@@ -196,7 +202,7 @@ public final class VanillaFeatureRegionOracle {
                 });
                 destroyer[0]=destruction(world);
                 var centerChunk=chunks.get(new ChunkPos(0,0));
-                if(f.get("upgrading").getAsBoolean())centerChunk.setBelowZeroRetrogen(upgrade);
+                if(f.get("upgrading").getAsBoolean())centerChunk.setRetroGen(upgrade);
                 center(destroyer[0],centerChunk);setWriteZone(destroyer[0],0,0,Integer.MAX_VALUE);
                 if(!f.get("write_zone").isJsonNull()){var zone=f.getAsJsonArray("write_zone");setWriteZone(destroyer[0],zone.get(0).getAsInt(),zone.get(1).getAsInt(),zone.get(2).getAsInt());}
                 var modifiers=new ArrayList<PlacementModifier>();for(var value:f.getAsJsonArray("placement"))modifiers.add(PlacementModifier.CODEC.parse(JsonOps.INSTANCE,value).getOrThrow());

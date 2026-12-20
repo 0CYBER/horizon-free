@@ -40,7 +40,7 @@ public final class VanillaPortalOracle {
     static final class Poi extends PoiManager {
         Map<Long, PoiSection> sections;
         Poi() {
-            super(null, null, null, false, null, null, null);
+            super(null, null, null, false, null, null);
         }
         @Override protected Optional<PoiSection> getOrLoad(long key) { return Optional.ofNullable(sections.get(key)); }
         @Override public void ensureLoadedAndValid(net.minecraft.world.level.LevelReader reader, BlockPos center, int radius) { }
@@ -153,7 +153,7 @@ public final class VanillaPortalOracle {
         var poi = (Poi) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, Poi.class);
         poi.sections = new HashMap<>();
         VanillaBlockUpdateOracle.set(net.minecraft.world.level.chunk.storage.SectionStorage.class, poi, "levelHeightAccessor", target);
-        var portalType = BuiltInRegistries.POINT_OF_INTEREST_TYPE.getOrThrow(PoiTypes.NETHER_PORTAL);
+        var portalType = PoiTypes.NETHER_PORTAL;
         for (var p : f.getAsJsonArray("pois")) {
             BlockPos at = VanillaBlockUpdateOracle.readPos(p.getAsJsonArray());
             poi.sections.computeIfAbsent(SectionPos.asLong(at), k -> new PoiSection(() -> { })).add(at, portalType);

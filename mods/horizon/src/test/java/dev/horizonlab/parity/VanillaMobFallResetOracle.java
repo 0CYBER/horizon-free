@@ -42,6 +42,9 @@ public final class VanillaMobFallResetOracle {
         @Override protected boolean updateFluidInteraction() { return false; }
 
         @Override protected void applyEffectsFromBlocks() {
+            // 26.4 accumulates fall distance here (from the movements travel
+            // recorded), so the real effects run before the fixture stops.
+            super.applyEffectsFromBlocks();
             reachedTravelEnd = true;
             throw new Finished();
         }
@@ -63,6 +66,9 @@ public final class VanillaMobFallResetOracle {
                     for (double vy : new double[]{0.0, 0.2, -0.2}) {
                         var world = VanillaBlockUpdateOracle.build(
                             JsonParser.parseString("{\"cells\":[],\"seed\":0}").getAsJsonObject());
+                        // checkInsideBlocks asks the server's debug subscribers.
+                        VanillaBlockUpdateOracle.set(net.minecraft.server.MinecraftServer.class, world.server,
+                            "debugSubscribers", new net.minecraft.util.debug.ServerDebugSubscribers(world.server));
                         world.entities = new ArrayList<>();
                         world.registries = ParityData.access;
                         var actor = new Actor(world);

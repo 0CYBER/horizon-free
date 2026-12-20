@@ -30,7 +30,7 @@ class BiomeChunkCorpusTests(unittest.TestCase):
             expected = {(False, False), (False, True), (True, False), (True, True)}
             self.assertEqual({tuple(op[5:7]) for op in f['ops'] if len(op) > 5}, expected)
             self.assertEqual({tuple(q[4:6]) for q in f['resolver_queries']}, expected)
-            self.assertEqual({q[0] for q in f['resolver_queries']}, {-1, 0, 1, 2, 3, 4, 511})
+            self.assertEqual({q[0] for q in f['resolver_queries']}, {-1, 0, 1, 2, 3, 4, 5, 6, 511})
 
 
 if __name__ == '__main__':

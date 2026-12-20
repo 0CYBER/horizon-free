@@ -25,6 +25,14 @@ RENAMES = [
     "block:minecraft:chain=minecraft:iron_chain",
     "item:minecraft:chain=minecraft:iron_chain",
     "command_argument_type:minecraft:color=minecraft:team_color",
+    "command_argument_type:brigadier:bool=minecraft:bool",
+    "command_argument_type:brigadier:double=minecraft:double",
+    "command_argument_type:brigadier:float=minecraft:float",
+    "command_argument_type:brigadier:integer=minecraft:integer",
+    "command_argument_type:brigadier:long=minecraft:long",
+    "command_argument_type:brigadier:string=minecraft:word",
+    "command_argument_type:minecraft:resource_key=minecraft:resource",
+    "command_argument_type:minecraft:resource_or_tag_key=minecraft:resource_or_tag",
     "entity_type:minecraft:potion=minecraft:splash_potion",
 ]
 ATTRIBUTES = {
@@ -66,6 +74,7 @@ RELEASES = {
     "1.21.11": (None, True, False, [], "", False),
     "26.1.2": (None, True, False, [], "", False),
     "26.2": (None, True, False, [], "", False),
+    "26.3": (None, True, False, [], "", False),
 }
 
 

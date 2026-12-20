@@ -1714,15 +1714,21 @@ impl Game<'_> {
         }
         Ok((true, count))
     }
-    /// The stored biome id `LevelReader.getBiome(BlockPos)` reads at `p`: the
-    /// quart cell `BiomeManager.getBiome`'s zoom picks among the eight around
-    /// the block, which near a border can be a neighbouring cell. The zoom is
-    /// seeded with `BiomeManager.obfuscateSeed(seed)`. None where the picked
-    /// cell's chunk isn't loaded.
+    /// The stored biome id `LevelReader.getBiome(BlockPos)` reads at `p`.
+    /// A column holding a biome per block (26.4's `ChunkAccess.getBiome`)
+    /// is read at the block itself: the zoom was already applied when the
+    /// sections were baked. A quart column still applies
+    /// `BiomeManager.getBiome`'s zoom to pick among the eight quart cells
+    /// around the block. None where the needed chunk isn't loaded.
     pub(in crate::game) fn zoomed_biome_id(&self, p: [i32; 3]) -> Option<u16> {
-        let at = horizon_core::position::BlockPos::new(p[0], p[1], p[2]);
-        let [x, y, z] = self.streaming.biome_zoom.quart_at_block(at).map(|q| q << 2);
-        Some(self.world.chunks.get(&(x >> 4, z >> 4))?.biome(x, y, z))
+        let [x, y, z] = p;
+        let chunk = self.world.chunks.get(&(x >> 4, z >> 4))?;
+        if chunk.block_biomes() {
+            return Some(chunk.biome(x, y, z));
+        }
+        let at = horizon_core::position::BlockPos::new(x, y, z);
+        let [qx, qy, qz] = self.streaming.biome_zoom.quart_at_block(at).map(|q| q << 2);
+        Some(self.world.chunks.get(&(qx >> 4, qz >> 4))?.biome(qx, qy, qz))
     }
     /// The biome name at a block position, as `LevelReader.getBiome` zooms it.
     pub(in crate::game) fn biome_name_at_block(&self, p: [i32; 3]) -> Option<String> {

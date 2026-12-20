@@ -50,12 +50,15 @@ fn scalar_and_prepared_queries_share_ties_and_reject_outside_volume() {
         resolver.sample_prepared(&volume, [0, 0, 0]).unwrap(),
         "minecraft:right"
     );
+    // 26.4's `Parameter.distance` is one unit larger above the interval's
+    // maximum than below its minimum, so the exact midpoint tie at 0 now
+    // resolves to the upper point ("right") instead of keeping the first.
     assert_eq!(
         source
             .resolver(&climate)
             .sample_prepared(&volume, [0, 0, 0])
             .unwrap(),
-        "minecraft:left"
+        "minecraft:right"
     );
     assert!(matches!(
         resolver.sample_prepared(&volume, [-2, 1, 1]),
@@ -71,7 +74,7 @@ fn scalar_and_prepared_queries_share_ties_and_reject_outside_volume() {
     );
     assert_eq!(
         resolver.sample(&mut context, [0, 0, 0]).unwrap(),
-        "minecraft:left"
+        "minecraft:right"
     );
 }
 

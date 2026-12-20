@@ -257,7 +257,7 @@ fn scalar_enum_unknown_names_have_component_named_diagnostics() {
         };
         let error = components::validate(&rule, &items).unwrap_err();
         assert!(error.contains(id), "{error}");
-        assert!(error.contains("Unknown element name:unknown"), "{error}");
+        assert!(error.contains("Unknown element name: unknown"), "{error}");
     }
 }
 

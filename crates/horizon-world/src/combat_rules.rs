@@ -24,6 +24,9 @@ pub trait ArmorWorld {
         weapon: Self::Weapon,
         effectiveness: f32,
     ) -> Result<f32, Self::Error>;
+    /// Vanilla 26.4 `Math.clamp` throws when the armor-derived minimum is
+    /// NaN or exceeds the maximum of 20; implementations surface that failure.
+    fn invalid_armor_clamp(&mut self) -> Self::Error;
 }
 pub fn after_armor<W: ArmorWorld>(
     world: &mut W,
@@ -32,7 +35,11 @@ pub fn after_armor<W: ArmorWorld>(
     toughness: f32,
 ) -> Result<f32, W::Error> {
     let divisor = 2.0 + toughness / 4.0;
-    let protection = clamp(armor - damage / divisor, armor * 0.2, 20.0);
+    let minimum = armor * 0.2;
+    if minimum.is_nan() || minimum > 20.0 {
+        return Err(world.invalid_armor_clamp());
+    }
+    let protection = clamp(armor - damage / divisor, minimum, 20.0);
     let mut effectiveness = protection / 25.0;
     if let Some(weapon) = world.weapon()?
         && let Some(level) = world.server_level()?

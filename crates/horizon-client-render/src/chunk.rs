@@ -2,7 +2,7 @@
 //! threads can mesh and light immutable snapshots while the game thread edits
 //! (copy-on-write through `Arc::make_mut`).
 use horizon_core::nbt::{Compound, Tag};
-use horizon_core::paletted::{PalettedContainer, Strategy};
+use horizon_core::paletted::{Kind, PalettedContainer, Strategy};
 use horizon_world::registry::BlockStateId;
 use std::sync::atomic::{AtomicI16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -263,8 +263,11 @@ impl Default for ColumnLayout {
     }
 }
 
-/// Biomes are 4x4x4 containers with 16-bit IDs, including saved placeholders.
+/// Biomes are 4x4x4 containers with 16-bit IDs, including saved placeholders: a biome per
+/// quart cell, which `BiomeManager.getBiome`'s zoom reads (single player, servers through 26.3).
 pub const BIOME_STRATEGY: Strategy = Strategy::biomes(16);
+/// A 26.4 server's biomes: a biome per block, zoomed by the server, read as they are.
+pub const BLOCK_BIOME_STRATEGY: Strategy = Strategy::block_biomes(16);
 
 /// Bits of the block states' global palette: 16 for vanilla's 35,723 states
 /// (what vanilla servers and clients send), more when content mods add states
@@ -433,10 +436,11 @@ pub fn prune_shared_uniform() {
 }
 
 /// One allocation per kind of uniform section (a single block, a single
-/// biome, one light value and the block palette's global bit width), shared
+/// biome, one light value, the block palette's global bit width and whether
+/// biomes are per block, as 26.4 servers send them), shared
 /// by every column that has it. A tall column is mostly such sections: air
 /// with full sky light above the terrain. Edits copy them (`Arc::make_mut`).
-type UniformKey = (u32, u32, u8, u8);
+type UniformKey = (u32, u32, u8, u8, bool);
 type SharedSections = crate::fast_hash::FxHashMap<UniformKey, Arc<Section>>;
 static SHARED: std::sync::RwLock<Option<SharedSections>> = std::sync::RwLock::new(None);
 
@@ -453,13 +457,14 @@ fn uniform_key(s: &Section) -> Option<UniformKey> {
         s.biomes.uniform()?,
         light,
         s.blocks.strategy().global_bits,
+        s.biomes.strategy().kind == Kind::BlockBiomes,
     ))
 }
 
 /// The shared all-air, biome-0, full-sky-light section.
 fn shared_empty_section() -> Arc<Section> {
     if let Ok(shared) = SHARED.read() {
-        let key = (0, 0, 0xF0, block_state_bits());
+        let key = (0, 0, 0xF0, block_state_bits(), false);
         if let Some(one) = shared.as_ref().and_then(|map| map.get(&key)) {
             return Arc::clone(one);
         }
@@ -467,7 +472,7 @@ fn shared_empty_section() -> Arc<Section> {
     let Ok(mut shared) = SHARED.write() else {
         return Arc::new(Section::default());
     };
-    let key = (0, 0, 0xF0, block_state_bits());
+    let key = (0, 0, 0xF0, block_state_bits(), false);
     let map = shared.get_or_insert_with(Default::default);
     Arc::clone(
         map.entry(key)
@@ -867,6 +872,35 @@ impl Default for Section {
     }
 }
 impl Section {
+    /// Index in the resident biome palette for a section-local block index.
+    pub fn biome_at_block(&self, index: usize) -> u32 {
+        let index = if self.biomes.strategy().entries() == 64 {
+            (index >> 6 & 48) | (index >> 4 & 12) | (index >> 2 & 3)
+        } else {
+            index
+        };
+        self.biomes.get(index)
+    }
+
+    /// A biome per quart cell (y, then z, then x): the stored cells, or for a section holding a biome
+    /// per block, the biome of each cell's block `4 * q + 2` on every axis, where 26.4's zoom
+    /// keeps the cell's own biome.
+    pub fn quart_biomes(&self, out: &mut [u32; 64]) {
+        if self.biomes.strategy().entries() == 64 {
+            self.biomes.unpack(out);
+            return;
+        }
+        if let Some(v) = self.biomes.uniform() {
+            out.fill(v);
+            return;
+        }
+        for (q, cell) in out.iter_mut().enumerate() {
+            let (x, z, y) = (q & 3, q >> 2 & 3, q >> 4);
+            *cell = self
+                .biomes
+                .get((4 * y + 2) << 8 | (4 * z + 2) << 4 | (4 * x + 2));
+        }
+    }
     #[inline(always)]
     pub fn get(&self, i: usize) -> u32 {
         self.blocks.get(i)
@@ -1539,15 +1573,33 @@ impl Chunk {
             }
         }
     }
-    /// Biome table index at a block position (`ChunkAccess.getNoiseBiome` with
-    /// the quart y clamped to the column).
+    /// Biome table index at a block position, y clamped to the column: the block's own biome where
+    /// the column holds one per block (26.4's `ChunkAccess.getBiome`, a 26.4 server's), else its quart
+    /// cell's (`ChunkAccess.getNoiseBiome` through 26.3, which `BiomeManager`'s zoom reads).
     #[inline(always)]
     pub fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         biome_in_sections(self.min_y, &self.sections, x, y, z)
     }
+    /// Whether the column holds a biome per block (from a 26.4 server) rather than per quart cell:
+    /// its biomes are read as they are, with no zoom.
+    pub fn block_biomes(&self) -> bool {
+        self.sections
+            .first()
+            .is_some_and(|s| s.biomes.strategy().kind == horizon_core::paletted::Kind::BlockBiomes)
+    }
     /// Sets the biome of one quart cell (`qy` counts from the column's bottom).
+    /// A column holding a biome per block takes it in each of the cell's 64 blocks.
     pub fn set_biome_cell(&mut self, qx: i32, qy: i32, qz: i32, biome: u16) {
         let section = Arc::make_mut(&mut self.sections[(qy >> 2) as usize]);
+        if section.biomes.strategy().kind == horizon_core::paletted::Kind::BlockBiomes {
+            let [x, y, z] = [qx & 3, qy & 3, qz & 3].map(|q| q * 4);
+            for i in 0..64 {
+                let (dx, dy, dz) = (i & 3, i >> 4, i >> 2 & 3);
+                let at = (y + dy) << 8 | (z + dz) << 4 | (x + dx);
+                section.biomes.set(at as usize, u32::from(biome));
+            }
+            return;
+        }
         section.biomes.set(
             ((qy & 3) << 4 | (qz & 3) << 2 | (qx & 3)) as usize,
             u32::from(biome),
@@ -1564,10 +1616,14 @@ pub(crate) fn biome_in_sections(
     y: i32,
     z: i32,
 ) -> u16 {
-    let qy = ((y - min_y) >> 2).clamp(0, sections.len() as i32 * 4 - 1);
-    sections[(qy >> 2) as usize]
-        .biomes
-        .get(((qy & 3) << 4 | ((z & 15) >> 2) << 2 | (x & 15) >> 2) as usize) as u16
+    let y = (y - min_y).clamp(0, sections.len() as i32 * 16 - 1);
+    let biomes = &sections[(y >> 4) as usize].biomes;
+    let index = if biomes.strategy().kind == horizon_core::paletted::Kind::BlockBiomes {
+        (y & 15) << 8 | (z & 15) << 4 | (x & 15)
+    } else {
+        ((y & 15) >> 2) << 4 | ((z & 15) >> 2) << 2 | (x & 15) >> 2
+    };
+    biomes.get(index as usize) as u16
 }
 
 /// A proto chunk saved before it became final. Decoration writes into a
@@ -1584,6 +1640,10 @@ pub struct SavedProto {
     pub block_entities: Vec<Tag>,
     /// Entities placed by structures, with absolute `Pos`.
     pub entities: Vec<Tag>,
+    /// Quart noise biomes retained while a proto chunk is below `features`.
+    pub noise_biomes: Option<Vec<PalettedContainer>>,
+    /// Below-zero retrogen metadata retained while the saved chunk resumes.
+    pub retrogen: Option<horizon_world::retrogen::BelowZeroRetrogen>,
 }
 
 /// Original metadata for a container whose loot has not been accessed.
@@ -2221,11 +2281,11 @@ mod tests {
         };
         assert_eq!(
             uniform_key(&stale_section),
-            Some((stale_block, 3, 0xF0, stale_bits))
+            Some((stale_block, 3, 0xF0, stale_bits, false))
         );
         assert_eq!(
             uniform_key(&current_section),
-            Some((stale_block, 3, 0xF0, current_bits))
+            Some((stale_block, 3, 0xF0, current_bits, false))
         );
 
         // Stale palette width must never enter SHARED via share_uniform or from_sections.
@@ -2241,7 +2301,7 @@ mod tests {
         if let Ok(shared) = SHARED.read()
             && let Some(map) = shared.as_ref()
         {
-            assert!(!map.contains_key(&(stale_block, 3, 0xF0, stale_bits)));
+            assert!(!map.contains_key(&(stale_block, 3, 0xF0, stale_bits, false)));
         }
 
         // Current-width sections share with each other and never adopt the stale-width section.
@@ -2273,7 +2333,7 @@ mod tests {
         if let Ok(shared) = SHARED.read()
             && let Some(map) = shared.as_ref()
         {
-            assert!(!map.contains_key(&(gen_block, 5, 0xA0, current_bits)));
+            assert!(!map.contains_key(&(gen_block, 5, 0xA0, current_bits, false)));
         }
         let mut fresh_a = vec![gen_section.clone(); layout.sections()];
         let fresh_chunk_a =
@@ -2298,7 +2358,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         clear_shared_uniform();
         let current_bits = block_state_bits();
-        let live_key = (0x7FFF_3001, 2, 0xF0, current_bits);
+        let live_key = (0x7FFF_3001, 2, 0xF0, current_bits, false);
         let live_section = Section {
             blocks: PalettedContainer::new(block_strategy(), live_key.0),
             biomes: PalettedContainer::new(BIOME_STRATEGY, live_key.1),
@@ -2336,7 +2396,7 @@ mod tests {
             assert!(Arc::ptr_eq(&map[&live_key], &live_holder[0]));
             for offset in 0..200u32 {
                 assert!(
-                    !map.contains_key(&(0x7FFF_4000 + offset, 1, 0xF0, current_bits)),
+                    !map.contains_key(&(0x7FFF_4000 + offset, 1, 0xF0, current_bits, false)),
                     "dead uniform section {offset} should have been pruned"
                 );
             }

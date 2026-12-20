@@ -33,7 +33,7 @@ import net.minecraft.world.phys.Vec3;
 public final class VanillaBoatAuthorityOracle {
     static final class Lvl extends ServerLevel {
         int next;
-        Lvl() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Lvl() { super(null, null, null, null, null, null, List.of(), false); }
         @Override public boolean isClientSide() { return true; }
         @Override public int getNextEntityId() { return next++; }
         @Override public void gameEvent(net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> event, Vec3 position, net.minecraft.world.level.gameevent.GameEvent.Context context) {}
@@ -55,6 +55,10 @@ public final class VanillaBoatAuthorityOracle {
         @Override public void baseTick() {}
         @Override public void move(MoverType type, Vec3 movement) {}
         @Override protected void applyEffectsFromBlocks() {}
+        // 26.4's AbstractBoat.tick also calls this overload (the 26.3 tick's second
+        // applyEffectsFromBlocks was the no-arg one above); isolating block effects
+        // means both are empty here, as the empty stand-in level intends.
+        @Override protected void applyEffectsFromBlocks(List<net.minecraft.world.entity.Entity.Movement> movements, boolean fallDamage) {}
         @Override public float getGroundFriction() { return 0.0f; }
         @Override public net.minecraft.world.scores.PlayerTeam getTeam() { return null; }
     }

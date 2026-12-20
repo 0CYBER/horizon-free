@@ -190,11 +190,9 @@ pub struct BlockSurvivalRegistry<'r> {
     collision: Arc<BlockCollisionRegistry<'r>>,
     solid: BoundBlockProperty,
     liquid: BoundBlockProperty,
-    solid_render: BoundBlockProperty,
     flammable: BTreeSet<BlockStateId>,
     fence_gates: BTreeSet<BlockStateId>,
     cactus_support: BTreeSet<BlockStateId>,
-    mushroom_light_override: BTreeSet<BlockStateId>,
     rules: Vec<Option<Rule>>,
     /// The states whose own template asks its ground
     /// (`Behaviours::states_asking_their_ground`): the only ones whose rules may consult
@@ -513,7 +511,6 @@ impl<'r> BlockSurvivalRegistry<'r> {
             collision,
             solid: properties.bind(BlockProperty::Solid),
             liquid: properties.bind(BlockProperty::Liquid),
-            solid_render: properties.bind(BlockProperty::SolidRender),
             flammable: (0..registry.len())
                 .map(|i| BlockStateId(i as u32))
                 .filter(|id| {
@@ -537,7 +534,6 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 })
                 .collect(),
             cactus_support: tag_states("minecraft:supports_cactus")?,
-            mushroom_light_override: tag_states("minecraft:overrides_mushroom_light_requirement")?,
             rules,
             asks_their_ground,
             unstable_bottom_center: tag_states("minecraft:unstable_bottom_center")?,
@@ -779,25 +775,12 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 let above = self.read(world, relative(position, Direction::Up))?;
                 Ok(!self.solid.contains(above) || self.fence_gates.contains(&above))
             }
+            // 26.4 `MushroomBlock.canSurvive`: `canSupportCenter(level, below, UP)`.
+            // The light requirement and its override tag now gate only spreading
+            // (`canSpreadTo`), not survival.
             Rule::Mushroom => {
                 let below = relative(position, Direction::Down);
-                let neighbor = self.read(world, below)?;
-                if self.mushroom_light_override.contains(&neighbor) {
-                    return Ok(true);
-                }
-                if world
-                    .raw_brightness(position, 0)
-                    .map_err(SurvivalError::World)?
-                    >= 13
-                {
-                    return Ok(false);
-                }
-                // `MushroomBlock.canSurvive` below 13 asks `mayPlaceOn`, which a mod may
-                // replace: the soil's parts first, the plant's second (#17943).
-                if let Some(may) = Self::plant_place_on(state, neighbor, below) {
-                    return Ok(may);
-                }
-                Ok(self.solid_render.contains(neighbor))
+                self.support(world, below, Direction::Up, SupportType::Center, true)
             }
             Rule::Multiface(faces) => {
                 for direction in Direction::ALL {
@@ -1118,17 +1101,23 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 let fluid_below = world.fluid_state(below).map_err(SurvivalError::World)?;
                 let fluid_here = world.fluid_state(position).map_err(SurvivalError::World)?;
                 Ok(
-                    (self.fluid_matches(1, fluid_below) || self.lily_pad.contains(&neighbor))
+                    ((fluid_below.is_source() && self.fluid_matches(1, fluid_below))
+                        || self.lily_pad.contains(&neighbor))
                         && fluid_here.kind() == FluidKind::Empty,
                 )
             }
             Rule::Frogspawn => {
                 let below = relative(position, Direction::Down);
-                let fluid_below = world.fluid_state(below).map_err(SurvivalError::World)?;
+                // `FrogspawnBlock.mayPlaceOn` reads the plant's fluid first, then
+                // asks whether the ground's fluid is a supported source or its
+                // block is in the support tag (`supportsFrogSpawn`).
                 let fluid_here = world.fluid_state(position).map_err(SurvivalError::World)?;
-                Ok((self.fluid_matches(2, fluid_below)
-                    || self.frogspawn.contains(&self.read(world, below)?))
-                    && fluid_here.kind() == FluidKind::Empty)
+                let fluid_below = world.fluid_state(below).map_err(SurvivalError::World)?;
+                Ok(
+                    ((fluid_below.is_source() && self.fluid_matches(2, fluid_below))
+                        || self.frogspawn.contains(&self.read(world, below)?))
+                        && fluid_here.kind() == FluidKind::Empty,
+                )
             }
             Rule::SporeBlossom => Ok(self.support(
                 world,
@@ -2190,90 +2179,39 @@ mod part_hook_tests {
         }));
     }
 
-    /// A mushroom keeps its two shortcuts and asks the ground question only between them: a
-    /// ground in the light-override tag holds it without a question, light of 13 and more
-    /// refuses it without one, and below 13 the parts' answer replaces the solid-ground rule.
+    /// 26.4 `MushroomBlock.canSurvive` is `canSupportCenter(level, below, UP)`: the light
+    /// requirement (and its override tag) gates spreading only, survival asks the ground
+    /// question of no part, and in this table every shape is empty so no ground holds one
+    /// at any light.
     #[test]
-    fn a_mushroom_keeps_its_light_and_tag_shortcuts() {
+    fn a_mushroom_stands_on_center_support_at_any_light() {
         let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         install_hooks();
         let tags = tags();
         let survival = survival(&tags);
 
-        // A ground in `overrides_mushroom_light_requirement` holds it in full light, and the
-        // parts are not asked about a plant that would refuse.
-        let refuse = Asked {
-            state: MUSHROOM,
-            ground: Some(MYCELIUM),
-            at: GROUND,
-            answer: Some(false),
-        };
-        let before = ASKS.load(Ordering::SeqCst);
-        let mut world = TestWorld::new(MUSHROOM, MYCELIUM);
-        assert!(answers_both(None, Some(refuse), || survives(
-            &survival, &mut world, MUSHROOM
-        )));
-        assert_eq!(
-            ASKS.load(Ordering::SeqCst),
-            before,
-            "a light-overriding ground asks no part"
-        );
-
-        // Light of 13 and more refuses it, and the parts are not asked about a plant that
-        // would allow.
         let allow = Asked {
             state: MUSHROOM,
-            ground: Some(SAND),
+            ground: Some(MYCELIUM),
             at: GROUND,
             answer: Some(true),
         };
         let before = ASKS.load(Ordering::SeqCst);
+        let mut world = TestWorld::new(MUSHROOM, MYCELIUM);
         assert!(!answers_both(None, Some(allow), || survives(
-            &survival,
-            &mut TestWorld::new(MUSHROOM, SAND),
-            MUSHROOM
+            &survival, &mut world, MUSHROOM
         )));
-        assert_eq!(
-            ASKS.load(Ordering::SeqCst),
-            before,
-            "full light asks no part"
-        );
-
-        // Below 13 the parts answer the ground question instead of the solid-ground rule, on a
-        // ground that is not solid at all in this table.
-        let before = ASKS.load(Ordering::SeqCst);
+        assert_eq!(world.reads, [GROUND], "only the ground below is read");
         assert!(!survives(
             &survival,
-            &mut TestWorld::new(MUSHROOM, SAND).with_light(12),
+            &mut TestWorld::new(MUSHROOM, SAND).with_light(0),
             MUSHROOM
         ));
         assert_eq!(
             ASKS.load(Ordering::SeqCst),
             before,
-            "no part answers, and the table's own rule decides"
+            "a mushroom asks no part about its ground"
         );
-        let allow = Asked {
-            state: MUSHROOM,
-            ground: Some(SAND),
-            at: GROUND,
-            answer: Some(true),
-        };
-        assert!(answers_both(None, Some(allow), || survives(
-            &survival,
-            &mut TestWorld::new(MUSHROOM, SAND).with_light(12),
-            MUSHROOM
-        )));
-        let refuse = Asked {
-            state: MUSHROOM,
-            ground: Some(SAND),
-            at: GROUND,
-            answer: Some(false),
-        };
-        assert!(!answers_both(None, Some(refuse), || survives(
-            &survival,
-            &mut TestWorld::new(MUSHROOM, SAND).with_light(12),
-            MUSHROOM
-        )));
     }
 
     /// A sea pickle asks the parts about its ground before its own support rule: a plant that

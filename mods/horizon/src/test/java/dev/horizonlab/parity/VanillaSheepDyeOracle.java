@@ -13,7 +13,7 @@ import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.Level;
 
-/** Actual DyeItem interaction; sheep properties and sound delivery are fixture boundaries. */
+/** Actual Sheep.mobInteract dyeing (26.4 moved it off DyeItem); sheep properties and sound delivery are fixture boundaries. */
 public final class VanillaSheepDyeOracle {
     static Object unsafe;
     static java.lang.reflect.Method allocate;
@@ -25,21 +25,27 @@ public final class VanillaSheepDyeOracle {
         var f = c.getDeclaredField(name); f.setAccessible(true); f.set(o, value);
     }
     static class World extends ClientLevel {
-        World() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        World() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public void playSeededSound(Entity except, Entity entity, Holder<SoundEvent> sound,
                 SoundSource source, float volume, float pitch, long seed) {
             heard.add(sound.value().location()+":"+source.ordinal()+":"+volume+":"+pitch+":"+(except instanceof Actor && entity instanceof Subject));
         }
     }
     static class Actor extends LocalPlayer {
+        ItemStack held;
         Actor() { super(null, null, null, null, null, null, false, null, null); }
         @Override public Level level() { return world; }
+        @Override public ItemStack getItemInHand(InteractionHand hand) { return held; }
     }
     static class Subject extends Sheep {
         DyeColor color; boolean alive, sheared;
         Subject() { super(null, null); }
         @Override public Level level() { return world; }
         @Override public boolean isAlive() { return alive; }
+        // 26.4 Sheep.mobInteract falls through to AgeableMob.mobInteract, whose
+        // client path calls final isBaby() -> getAge() -> entityData.get(...);
+        // the allocated fixture sheep has no entityData, and it is an adult.
+        @Override public int getAge() { return 0; }
         @Override public boolean isSheared() { return sheared; }
         @Override public DyeColor getColor() { return color; }
         @Override public void setColor(DyeColor color) { this.color = color; }
@@ -53,6 +59,12 @@ public final class VanillaSheepDyeOracle {
         for (int i = 0; i < items.length; i++) {
             items[i].builtInRegistryHolder().bindComponents(DataComponentMap.builder().set(DataComponents.DYE, defaults[i]).build());
         }
+        // 26.4 Sheep.mobInteract gates dyeing on ItemTags.SHEEP_WOOL_DYES, which
+        // bare Bootstrap never binds (datapack tags are not loaded), so bind it
+        // for the fixture dye items the way the Allay oracle binds its tag.
+        var bindTags = net.minecraft.core.Holder.Reference.class.getDeclaredMethod("bindTags", java.util.Collection.class);
+        bindTags.setAccessible(true);
+        for (var item : items) bindTags.invoke(item.builtInRegistryHolder(), List.of(net.minecraft.tags.ItemTags.SHEEP_WOOL_DYES));
         world = make(World.class); var actor = make(Actor.class);
         try (var out = new java.io.PrintWriter(java.nio.file.Files.newBufferedWriter(java.nio.file.Path.of(args[0])))) {
             for (var initial : new DyeColor[]{DyeColor.WHITE, DyeColor.GRAY, DyeColor.RED, DyeColor.BLACK})
@@ -62,12 +74,12 @@ public final class VanillaSheepDyeOracle {
                 set(world, Level.class, "isClientSide", client);
                 set(world, Level.class, "soundSeedGenerator", RandomSource.create(42));
                 var sheep = make(Subject.class); sheep.color = initial; sheep.sheared = sheared; sheep.alive = alive;
-                var stack = new ItemStack(item, 2);
+                var stack = new ItemStack(item, 2); actor.held = stack;
                 if (patch == 1) stack.set(DataComponents.DYE, DyeColor.BLUE);
                 if (patch == 2) stack.remove(DataComponents.DYE);
                 for (int step = 0; step < 2; step++) {
                     heard.clear();
-                    boolean result = ((DyeItem)item).interactLivingEntity(stack, actor, sheep, hand) == InteractionResult.SUCCESS;
+                    boolean result = sheep.mobInteract(actor, hand) == InteractionResult.SUCCESS;
                     out.println(initial.getId()+" "+hand+" "+item+" "+patch+" "+sheared+" "+alive+" "+client+" "+step+
                         " => result="+result+" color="+sheep.color.getId()+" count="+stack.getCount()+" sounds="+heard);
                 }

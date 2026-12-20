@@ -872,7 +872,7 @@ def corpus():
             yield f"ginfo {node}"
         for mode, roots in [(0,list(range(20,38))),(1,list(range(20,47)))]:
             for root in roots:
-                if root == 44 and power_values[scenario % len(power_values)] in ["7fc00000","7fa00001"]:
+                if root in (42, 43, 44, 45) and power_values[scenario % len(power_values)] in ["7fc00000","7fa00001"]:
                     yield f"gtry {mode} {root}"
                     continue
                 yield f"gcompile {mode} {root}"

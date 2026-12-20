@@ -32,7 +32,7 @@ public final class VanillaBreezeHookOracle {
     static String bits(double value) { return String.format("%016x", Double.doubleToRawLongBits(value)); }
     static final class World extends ClientLevel {
         int sounds, lands;
-        World() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        World() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public boolean isClientSide() { return false; }
         @Override public void playSound(Entity except, Entity source, SoundEvent sound,
                 SoundSource category, float volume, float pitch) {

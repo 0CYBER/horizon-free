@@ -8,7 +8,7 @@ Everything `horizon-server` offers a host or a tool: its commands, every `server
 `horizon-server help` prints:
 
 ```text
-horizon-server: host a Horizon (Minecraft Java Edition 26.3) server
+horizon-server: host a Horizon (Minecraft Java Edition 26.4) server
 
 Usage: horizon-server [--dir DIR] <command>
 

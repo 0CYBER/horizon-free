@@ -31,6 +31,7 @@ pub(super) const JUKEBOX_SONG: &str = "minecraft:jukebox_song";
 /// before 1.20.5, which have no known packs).
 fn releases(version: ServerVersion) -> &'static [&'static str] {
     match version {
+        ServerVersion::V26_3 => &["26.3"],
         ServerVersion::V26_2 => &["26.2"],
         ServerVersion::V26_1 => &["26.1", "26.1.1", "26.1.2"],
         ServerVersion::V1_21_11 => &["1.21.11"],
@@ -57,6 +58,7 @@ fn table(
     &'static [(&'static str, &'static [&'static str])],
 )> {
     Some(match version {
+        ServerVersion::V26_3 => (tables::v26_3::ABSENT, tables::v26_3::LACKING),
         ServerVersion::V26_2 => (tables::v26_2::ABSENT, tables::v26_2::LACKING),
         ServerVersion::V26_1 => (tables::v26_1_2::ABSENT, tables::v26_1_2::LACKING),
         ServerVersion::V1_21_11 => (tables::v1_21_11::ABSENT, tables::v1_21_11::LACKING),
@@ -78,6 +80,7 @@ fn stand_in(registry: &str, entry: &str) -> Option<&'static str> {
     Some(match (registry, entry) {
         (BIOMES, "minecraft:dappled_forest") => "minecraft:forest",
         (BIOMES, "minecraft:pale_garden") => "minecraft:dark_forest",
+        (BIOMES, "minecraft:ice_caves") => "minecraft:dripstone_caves",
         (BIOMES, "minecraft:sulfur_caves") => "minecraft:dripstone_caves",
         (BIOMES, _) => "minecraft:plains",
         (DAMAGE_TYPE, _) => "minecraft:generic",
@@ -363,10 +366,11 @@ impl IdMap {
                 .for_each(|b| *b = self.down_or_first(*b));
             return out;
         }
-        let values: Vec<i32> = (0..chunk::BIOMES)
+        // Still the pinned container, a biome per block: `older_layout_down` makes it per quart cell after.
+        let values: Vec<i32> = (0..chunk::BLOCKS)
             .map(|i| self.down_or_first(p.get(i)))
             .collect();
-        Paletted::from_values(&values, Strategy::Biomes, self.global_bits())
+        Paletted::from_values(&values, Strategy::BlockBiomes, self.global_bits())
     }
 }
 
@@ -521,7 +525,7 @@ pub(super) fn chunks_biomes(map: &IdMap, payload: &[u8]) -> Result<Vec<u8>> {
         let mut r = Reader::new(&c.buffer);
         let mut biomes = Vec::new();
         while r.remaining() > 0 {
-            biomes.push(map.container(&Paletted::read(&mut r, Strategy::Biomes, 0)?));
+            biomes.push(map.container(&Paletted::read(&mut r, Strategy::BlockBiomes, 0)?));
         }
         *c = play::ChunkBiomeData::from_biomes(c.pos, &biomes);
     }
@@ -873,5 +877,36 @@ mod tests {
         let mut none = regs();
         tags(ServerVersion::V1_21_1, &IdMaps::new(), &mut none);
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn ice_caves_leaves_a_26_3_clients_biomes_and_the_ids_after_it_move_down() {
+        let biomes = [
+            "minecraft:badlands",
+            "minecraft:dripstone_caves",
+            "minecraft:ice_caves",
+            "minecraft:the_void",
+        ];
+        let (out, name, map) = registry_data(ServerVersion::V26_3, &registry(BIOMES, &biomes))
+            .unwrap()
+            .unwrap();
+        assert_eq!(name, BIOMES);
+        let sent = configuration::RegistryData::read(&mut Reader::new(&out)).unwrap();
+        let names: Vec<&str> = sent.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "minecraft:badlands",
+                "minecraft:dripstone_caves",
+                "minecraft:the_void"
+            ]
+        );
+        assert_eq!(map.down, [0, 1, 1, 2]);
+        assert_eq!(map.up, [0, 1, 3]);
+        assert!(
+            registry_data(ServerVersion::Current, &registry(BIOMES, &biomes))
+                .unwrap()
+                .is_none()
+        );
     }
 }

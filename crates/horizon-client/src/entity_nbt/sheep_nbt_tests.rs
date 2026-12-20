@@ -789,12 +789,27 @@ fn mobs_keep_their_variant_puff_state_carried_block_and_conversion_times() {
         assert_eq!(number(tag.get(conversion)), Some(-1));
         assert_eq!((back.extra.counter, back.extra.counter2), (-1, 0));
     }
-    // Zombie villagers and zombified piglins keep Zombie's tracker tags.
+    // Zombie villagers and zombified piglins convert neither in water nor
+    // when freezing: 26.4's Zombie.addAdditionalSaveData saves neither
+    // tracker for them, so none of the four tags is written.
     for kind in ["minecraft:zombie_villager", "minecraft:zombified_piglin"] {
         let (_, tag) = round_trip(&new(kind));
-        assert_eq!(number(tag.get("DrownedConversionTime")), Some(-1), "{kind}");
-        assert_eq!(number(tag.get("InWaterTime")), Some(-1), "{kind}");
+        for key in [
+            "DrownedConversionTime",
+            "InWaterTime",
+            "FrostbiteConversionTime",
+            "FreezingTime",
+        ] {
+            assert_eq!(number(tag.get(key)), None, "{kind} {key}");
+        }
     }
+    // A drowned does not convert in water, so it saves no water tags, but
+    // its freezing tracker is saved.
+    let (_, tag) = round_trip(&new("minecraft:drowned"));
+    assert_eq!(number(tag.get("InWaterTime")), None);
+    assert_eq!(number(tag.get("DrownedConversionTime")), None);
+    assert_eq!(number(tag.get("FreezingTime")), Some(-1));
+    assert_eq!(number(tag.get("FrostbiteConversionTime")), Some(-1));
     // A ticking one that left the snow or the water saves -1 over the times
     // it was loaded with (ConversionTracker.tick: setConverting(false)).
     for (kind, conversion, affliction) in [

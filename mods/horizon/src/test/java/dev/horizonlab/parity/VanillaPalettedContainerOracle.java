@@ -60,8 +60,13 @@ public final class VanillaPalettedContainerOracle {
     private static String scenario(String line) {
         var t = line.trim().split(" ");
         boolean blocks = t[1].equals("blocks");
-        int bits = blocks ? 4 : 2;
-        Strategy<Integer> strategy = blocks ? Strategy.createForBlockStates(new Ids(35723)) : Strategy.createForBiomes(new Ids(67));
+        boolean noise = t[1].equals("noise");
+        int bits = noise ? 2 : 4;
+        // 26.4: 37840 block states; biomes are per-block (4096 entries) and the
+        // 64-entry quart container is createForNoiseBiomes.
+        Strategy<Integer> strategy = blocks ? Strategy.createForBlockStates(new Ids(37840))
+            : noise ? Strategy.createForNoiseBiomes(new Ids(68))
+            : Strategy.createForBiomes(new Ids(68));
         var c = new PalettedContainer<>(intern(Integer.parseInt(t[2])), strategy);
         int every = Integer.parseInt(t[3]);
         var checkpoints = new StringJoiner(",");

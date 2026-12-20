@@ -43,6 +43,7 @@ pub(crate) struct Inner {
     /// The older release this writer's client is on (`ConnWriter::older_client`).
     client: Option<ServerVersion>,
     secure_chat: Box<dyn Fn() -> Option<bool> + Send + Sync>,
+    biome_seed: Box<dyn Fn() -> Option<i64> + Send + Sync>,
     phase: Mutex<(u64, Phase)>,
 }
 impl std::ops::Deref for QueuedWriter {
@@ -162,6 +163,7 @@ impl QueuedWriter {
         let version = writer.server_version();
         let client = writer.older_client();
         let secure_chat = Box::new(writer.legacy_secure_chat_observer());
+        let biome_seed = Box::new(writer.biome_seed_observer());
         let (sender, receiver) = byte_channel::channel(CAPACITY).expect("nonzero writer capacity");
         #[cfg(any(test, feature = "test-payload-probe"))]
         let probe = Arc::new(std::array::from_fn::<_, 4, _>(|_| {
@@ -220,6 +222,7 @@ impl QueuedWriter {
             version,
             client,
             secure_chat,
+            biome_seed,
             phase: Mutex::new((0, Phase::Configuration)),
         })))
     }
@@ -255,6 +258,9 @@ impl QueuedWriter {
     }
     pub(crate) fn older_client(&self) -> Option<ServerVersion> {
         self.client
+    }
+    pub(crate) fn biome_seed(&self) -> Option<i64> {
+        (self.biome_seed)()
     }
     pub(crate) fn legacy_secure_chat_enforcement(&self) -> Option<bool> {
         (self.secure_chat)()

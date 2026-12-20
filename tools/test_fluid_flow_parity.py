@@ -18,7 +18,8 @@ except ImportError:
 
 def corpus(states):
     empty=next(s for s in states if s['id']=='minecraft:empty')
-    water=next(s for s in states if s['id']=='minecraft:water' and s['properties']['falling']=='false')
+    # 26.4 has no flowing_water fluid: one water fluid, SOURCE/LEVEL say the rest.
+    water=next(s for s in states if s['id']=='minecraft:water' and s['properties'].get('source')=='true')
     def cell(fluid=empty,blocks=False,ice=False,faces=0):return dict(fluid=fluid,blocks_flow=blocks,ice=ice,faces=faces)
     def row(root,entries=None,**kw):
         f=dict(mode='flow',root=root,states=entries or [cell()],default=0,cells={},position=[0,0,0],fail=-1,direction=2);f.update(kw);return f

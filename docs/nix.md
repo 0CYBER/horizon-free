@@ -2,7 +2,7 @@
 
 The repository is a flake (`flake.nix`, and the game's packages in `nix/`). It builds Horizon from source with nixpkgs'
 `rustPlatform` and holds none of Mojang's files: the game files still come from `horizon-prepare` and your own
-copy of Minecraft 26.3, as everywhere else ([hosting.md](hosting.md), step 2).
+copy of Minecraft 26.4, as everywhere else ([hosting.md](hosting.md), step 2).
 
 | Package | What | Systems |
 |---|---|---|
@@ -26,7 +26,7 @@ Nix wrapper copies one to `$HORIZON_PREPARE_ROOT`, by default `~/.local/share/ho
 pass `--root`. Write the files where you want them with `--output`:
 
 ```sh
-horizon-prepare --prepare --server-jar ~/Downloads/server.jar --output ~/horizon/26.3
+horizon-prepare --prepare --server-jar ~/Downloads/server.jar --output ~/horizon/26.4
 ```
 
 ## A server on NixOS: `services.horizon-server`
@@ -45,7 +45,7 @@ horizon-prepare --prepare --server-jar ~/Downloads/server.jar --output ~/horizon
             enable = true;
             eula = true;                      # you agree to https://aka.ms/MinecraftEULA
             openFirewall = true;              # port 25565 by default
-            resources = "/srv/horizon/26.3";  # the folder horizon-prepare wrote, copied here
+            resources = "/srv/horizon/26.4";  # the folder horizon-prepare wrote, copied here
             init = { world = "survival"; players = [ "Alex" ]; op = "Alex"; };
             settings = { "world.difficulty" = "hard"; "server.max_players" = 10; };
           };
@@ -72,8 +72,8 @@ horizon-prepare --prepare --server-jar ~/Downloads/server.jar --output ~/horizon
 ### Preparing on the server
 
 Instead of `resources`, `prepare` runs `horizon-prepare` before the server starts, from files you put on the
-machine yourself: the 26.3 `server.jar` and a copy of the official launcher's game folder with 26.3 played
-once (`versions/26.3`, `libraries`, `assets`), readable by the `horizon-server` user.
+machine yourself: the 26.4 `server.jar` and a copy of the official launcher's game folder with 26.4 played
+once (`versions/26.4`, `libraries`, `assets`), readable by the `horizon-server` user.
 
 ```nix
 services.horizon-server.prepare = {

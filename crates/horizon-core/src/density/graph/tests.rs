@@ -2,6 +2,31 @@ use super::*;
 use std::sync::Mutex;
 
 #[test]
+fn clamp_compilation_uses_the_declared_input_range() {
+    let mut graph = DensityGraph::new();
+    // The binding intentionally samples outside its declared bounds.
+    let input = graph
+        .bind(
+            Arc::new(ConstantSampler(3.0)),
+            Interval::exact(0.0).unwrap(),
+            7,
+        )
+        .unwrap();
+    let root = graph
+        .insert(GraphNode::Clamp {
+            input,
+            min: -1.0,
+            max: 1.0,
+        })
+        .unwrap();
+    let sampler = DensityCompiler::new(graph).compile_raw(root).unwrap();
+    assert_eq!(
+        sampler.sample_value(&mut SamplerContext::default(), [0; 3]),
+        Ok(3.0)
+    );
+}
+
+#[test]
 fn power_literal_selection_retains_signed_zeros_and_negative_fallback_behavior() {
     let signaling_base = UnarySampler {
         input: Arc::new(ConstantSampler(0.0)),
@@ -721,4 +746,27 @@ fn rung2_blockers_classify_each_reachable_blocker_once() {
         compiler.try_export_rung2(root).unwrap_err().reason,
         ProgramExportReason::NeedsContext
     );
+}
+
+#[test]
+fn rung2_leaves_26_4_upscale_on_the_cpu() {
+    let mut graph = DensityGraph::new();
+    let input = graph.insert(GraphNode::Constant(4.0)).unwrap();
+    let root = graph
+        .insert(GraphNode::Upscale {
+            input,
+            axes: [UpscaleAxis {
+                mode: UpscaleMode::NearestNeighbor,
+                cell_size: 2,
+            }; 3],
+        })
+        .unwrap();
+    let compiler = DensityCompiler::new(graph);
+    let blocker = compiler.try_export_rung2(root).unwrap_err();
+    assert_eq!(blocker.node_kind, "Upscale");
+    assert_eq!(blocker.reason, ProgramExportReason::NeedsContext);
+    let blockers = compiler.rung2_blockers(root);
+    assert_eq!(blockers.len(), 1);
+    assert_eq!(blockers[0].node_kind, "Upscale");
+    assert_eq!(blockers[0].reason, ProgramExportReason::NeedsContext);
 }

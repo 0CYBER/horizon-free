@@ -80,10 +80,10 @@ public final class VanillaWorldOracle {
         // IdMapper keys use object identity. Decoding must return registry-owned
         // objects, just as the real BlockState codec does.
         Codec<String> stateCodec = Codec.STRING.xmap(value -> IDS.byId(Integer.parseInt(value.substring(5))), value -> value);
-        return PalettedContainer.codecRW(stateCodec, biome ? Strategy.createForBiomes(IDS) : Strategy.createForBlockStates(IDS), IDS.byId(0));
+        return PalettedContainer.codecRW(stateCodec, biome ? Strategy.createForNoiseBiomes(IDS) : Strategy.createForBlockStates(IDS), IDS.byId(0));
     }
     private static PalettedContainer<String> palette(boolean biome, int distinct) {
-        PalettedContainer<String> result = new PalettedContainer<>(IDS.byId(0), biome ? Strategy.createForBiomes(IDS) : Strategy.createForBlockStates(IDS));
+        PalettedContainer<String> result = new PalettedContainer<>(IDS.byId(0), biome ? Strategy.createForNoiseBiomes(IDS) : Strategy.createForBlockStates(IDS));
         int axis = biome ? 2 : 4, mask = (1 << axis) - 1, len = biome ? 64 : 4096;
         for (int i = 0; i < len; i++) result.set(i & mask, i >> (axis * 2), (i >> axis) & mask, IDS.byId(i % distinct));
         return result;

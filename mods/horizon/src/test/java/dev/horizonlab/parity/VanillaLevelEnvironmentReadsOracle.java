@@ -46,14 +46,14 @@ public final class VanillaLevelEnvironmentReadsOracle {
             var pos = new ChunkPos(pair.get(0).getAsInt(), pair.get(1).getAsInt());
             var chunk = new ProtoChunk(pos, UpgradeData.EMPTY,
                 LevelHeightAccessor.create(dimension.minY(), dimension.height()), factory, null);
-            chunk.fillBiomesFromNoise((x, y, z) -> lookup.getOrThrow(ResourceKey.create(
+            chunk.fillNoiseBiomesFromNoise(factory, (x, y, z) -> lookup.getOrThrow(ResourceKey.create(
                 Registries.BIOME, Identifier.parse(BIOMES[Math.floorMod(x * 31 + y * 7 + z * 17, BIOMES.length)]))));
             chunk.setPersistedStatus(net.minecraft.world.level.chunk.status.ChunkStatus.BIOMES);
             chunks.put(pos, chunk);
         }
         var manager = new BiomeManager((x, y, z) -> {
             var chunk = chunks.get(new ChunkPos(x >> 2, z >> 2));
-            return chunk == null ? null : chunk.getNoiseBiome(x, y, z);
+            return chunk == null ? null : chunk.getNoiseBiomeChunk().getNoiseBiome(x, y, z);
         }, input.get("zoom_seed").getAsLong());
         int[] p = position(input.getAsJsonArray("position"));
         var result = manager.getBiome(new BlockPos(p[0], p[1], p[2]));
@@ -105,7 +105,7 @@ public final class VanillaLevelEnvironmentReadsOracle {
     private static JsonElement search(JsonObject input, LevelStem stem) {
         var generator = (NoiseBasedChunkGenerator) stem.generator();
         var settings = generator.generatorSettings().value();
-        var random = RandomState.create(ParityData.access.lookupOrThrow(Registries.NOISE), input.get("seed").getAsLong(), settings);
+        var random = RandomState.createForTesting(ParityData.access.lookupOrThrow(Registries.NOISE), input.get("seed").getAsLong(), settings);
         DimensionType dimension = stem.type().value();
         LevelReader bounds = (LevelReader) Proxy.newProxyInstance(LevelReader.class.getClassLoader(), new Class<?>[]{LevelReader.class}, (proxy, method, args) -> {
             return switch (method.getName()) {

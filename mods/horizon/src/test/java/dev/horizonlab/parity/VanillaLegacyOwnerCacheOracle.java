@@ -30,7 +30,7 @@ public final class VanillaLegacyOwnerCacheOracle {
         net.minecraft.server.Services stubServices;
 
         StubServer() {
-            super(null, null, null, null, null, null, null, null, null, false, null);
+            super(null, null, null, null, null, null, null, null, null, false, null, 0L);
         }
 
         @Override public net.minecraft.server.Services services() { return stubServices; }

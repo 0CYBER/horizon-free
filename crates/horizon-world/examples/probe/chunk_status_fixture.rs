@@ -16,7 +16,10 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         ChunkStatus::MAX_STRUCTURE_DISTANCE
     )?;
     for status in ChunkStatus::ALL {
-        let (name, maps) = if let Some(stage) = PreLightChunkStage::ALL.get(status.index()) {
+        let (name, maps) = if let Some(stage) = PreLightChunkStage::ALL
+            .into_iter()
+            .find(|stage| stage.status() == status)
+        {
             (format!("minecraft:{}", stage.name()), stage.heightmaps())
         } else {
             (status.name().to_owned(), status.heightmaps())

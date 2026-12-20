@@ -1,7 +1,7 @@
 # services.horizon-server: a Horizon server on NixOS (docs/nix.md).
 #
 # Horizon ships none of Mojang's files, and neither does this module: the game files come from
-# horizon-prepare run on your own copy of Minecraft 26.3 and the 26.3 server jar you downloaded yourself.
+# horizon-prepare run on your own copy of Minecraft 26.4 and the 26.4 server jar you downloaded yourself.
 # Either point `resources` at a folder you prepared elsewhere, or let `prepare` run horizon-prepare here
 # on files you put on this machine. Nothing here downloads Minecraft; the prepare step even runs without
 # network access.
@@ -134,7 +134,7 @@ let
 in
 {
   options.services.horizon-server = {
-    enable = mkEnableOption "a Horizon server (Minecraft: Java Edition 26.3, rewritten in Rust)";
+    enable = mkEnableOption "a Horizon server (Minecraft: Java Edition 26.4, rewritten in Rust)";
 
     package = mkOption {
       type = types.package;
@@ -185,17 +185,17 @@ in
     resources = mkOption {
       type = types.nullOr absolute;
       default = null;
-      example = "/srv/horizon/26.3";
+      example = "/srv/horizon/26.4";
       description = ''
         A folder of game files you prepared yourself (`horizon-prepare --prepare`, or the launcher; the
-        `26.3` folder it writes). Read only. Null: the files `prepare` writes to `dataDir/game-files`.
+        `26.4` folder it writes). Read only. Null: the files `prepare` writes to `dataDir/game-files`.
         Give it as a string: a Nix path would copy Mojang's files into the world-readable store.
       '';
     };
 
     prepare = {
       enable = mkEnableOption ''
-        running horizon-prepare on this machine, before the server starts, from your own Minecraft 26.3
+        running horizon-prepare on this machine, before the server starts, from your own Minecraft 26.4
         files. It runs once per horizon-prepare package and jar, without network access'';
 
       package = mkOption {
@@ -209,8 +209,8 @@ in
         type = absolute;
         example = "/srv/horizon/server.jar";
         description = ''
-          The 26.3 `server.jar` you downloaded yourself (`downloads.server.url` in your launcher's
-          `versions/26.3/26.3.json`). Its hash is checked against the one Horizon pins.
+          The 26.4 `server.jar` you downloaded yourself (`downloads.server.url` in your launcher's
+          `versions/26.4/26.4.json`). Its hash is checked against the one Horizon pins.
         '';
       };
 
@@ -219,7 +219,7 @@ in
         default = null;
         example = "/srv/horizon/minecraft";
         description = ''
-          A copy of the official launcher's game folder with 26.3 played once (`versions/26.3`,
+          A copy of the official launcher's game folder with 26.4 played once (`versions/26.4`,
           `libraries`, `assets`): the client side horizon-prepare also reads. Must be readable by `user`.
         '';
       };
@@ -343,7 +343,7 @@ in
       };
 
       services.horizon-server-prepare = mkIf cfg.prepare.enable {
-        description = "Prepare Horizon's game files from your own Minecraft 26.3";
+        description = "Prepare Horizon's game files from your own Minecraft 26.4";
         before = [ "horizon-server.service" ];
         requiredBy = [ "horizon-server.service" ];
         unitConfig.RequiresMountsFor = [
@@ -374,7 +374,7 @@ in
       };
 
       services.horizon-server = {
-        description = "Horizon server (Minecraft: Java Edition 26.3)";
+        description = "Horizon server (Minecraft: Java Edition 26.4)";
         wantedBy = [ "multi-user.target" ];
         after = [ "network-online.target" ];
         wants = [ "network-online.target" ];

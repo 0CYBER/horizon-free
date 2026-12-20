@@ -100,8 +100,12 @@ pub fn move_relative<W: LivingAirWorld>(
     speed: f32,
 ) -> Result<(), W::Error> {
     let input = input_vector(input, speed, world.yaw()?);
-    let old = world.velocity();
-    world.set_velocity(Vec3::new(old.x + input.x, old.y + input.y, old.z + input.z))
+    // 26.4 `Entity.addDeltaMovement` drops a non-finite delta entirely.
+    if input.is_finite() {
+        let old = world.velocity();
+        world.set_velocity(Vec3::new(old.x + input.x, old.y + input.y, old.z + input.z))?;
+    }
+    Ok(())
 }
 pub fn handle_on_climbable<W: LivingAirWorld>(
     world: &mut W,

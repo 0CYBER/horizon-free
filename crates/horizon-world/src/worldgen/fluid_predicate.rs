@@ -100,8 +100,8 @@ impl crate::holder_set::HolderLookup for FluidPredicateBindings {
     }
     fn all_keys(&self) -> Result<Vec<String>, String> {
         let mods = crate::fluid::mod_fluids();
-        let mut keys = Vec::with_capacity(FluidKind::ALL.len() + 2 * mods.len());
-        keys.extend(FluidKind::ALL.map(|kind| kind.name().to_owned()));
+        let mut keys = Vec::with_capacity(FluidKind::REGISTRY.len() + 2 * mods.len());
+        keys.extend(FluidKind::REGISTRY.map(|kind| kind.name().to_owned()));
         for (_, fluid) in mods {
             keys.push(fluid.id.clone());
             keys.push(fluid.flowing_id.clone());
@@ -123,7 +123,10 @@ fn bits(mask: u8) -> Vec<u8> {
         .collect()
 }
 fn fluid(name: &str) -> Result<FluidKind, DecodeError> {
+    // 26.4's fluid registry has no flowing_water or flowing_lava elements, so
+    // naming one is a missing-element decode error, not the merged fluid.
     FluidKind::from_name(&identifier(name)?)
+        .filter(|kind| !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))
         .ok_or_else(|| DecodeError::Registry(format!("unknown fluid {name}")))
 }
 
@@ -161,14 +164,8 @@ mod tests {
             ) -> Result<Vec<String>, String> {
                 assert_eq!(lookup.registry(), "minecraft:fluid");
                 assert_eq!(
-                    &lookup.all()?[..FluidKind::ALL.len()],
-                    [
-                        "minecraft:empty",
-                        "minecraft:flowing_water",
-                        "minecraft:water",
-                        "minecraft:flowing_lava",
-                        "minecraft:lava",
-                    ]
+                    &lookup.all()?[..FluidKind::REGISTRY.len()],
+                    ["minecraft:empty", "minecraft:water", "minecraft:lava",]
                 );
                 lookup.tag("minecraft:water")
             }
@@ -182,18 +179,12 @@ mod tests {
             .unwrap()
             .with_resolved_tags(&BTreeMap::from([(
                 "minecraft:water".into(),
-                vec!["minecraft:water".into(), "minecraft:flowing_water".into()],
+                vec!["minecraft:water".into()],
             )]))
             .unwrap();
         assert_eq!(
-            &bindings.all_keys().unwrap()[..FluidKind::ALL.len()],
-            [
-                "minecraft:empty",
-                "minecraft:flowing_water",
-                "minecraft:water",
-                "minecraft:flowing_lava",
-                "minecraft:lava",
-            ]
+            &bindings.all_keys().unwrap()[..FluidKind::REGISTRY.len()],
+            ["minecraft:empty", "minecraft:water", "minecraft:lava",]
         );
         let mut kinds: CustomHolderSetKinds = BTreeMap::new();
         kinds.insert("test:water_tag".into(), Arc::new(CheckFluids));

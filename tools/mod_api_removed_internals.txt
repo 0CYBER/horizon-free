@@ -254,6 +254,7 @@ horizon_client::game::native_server::registered_commands::NativeCommandState::bu
 horizon_server_files::duration::DurationUnit  #21268
 horizon_server_files::duration::duration_parts  #21268
 horizon_server_files::duration::parse_duration  #21268
+horizon_world::worldgen::dripstone::LargeDripstoneFeature  #21345
 horizon_client::game::closest_space::closest_space_nudge  #21543
 horizon_client::game::prediction::close  #21543
 horizon_client::game::prediction::entity_near  #21543
@@ -364,6 +365,13 @@ horizon_client::game::deflect::redirectable  #22416
 horizon_client::game::explosion::redirectable_projectile_kind  #22416
 horizon_client::game::lan_actions::attack_checks::arrow_attackable  #22416
 horizon_client::game::creatures::pickable_projectile_hitboxes_into  #22416
+horizon_client_render::sound_events::Sentinel  #22313
+horizon_world::entity_fluid::FluidTagId  #22313
+horizon_client::game::commands::effects::Game<'_>::effect_arg  #22313
+horizon_client::game::commands::effects::Tracker::changed  kind=field  #22313
+horizon_client::game::commands::effects::effect_name  #22313
+horizon_client::game::screens::reporting_active  #22313
+horizon_client::game::screens::icon_id  #22313
 horizon_client::game::lan_screen::port_error  kind=fn  #22571
 horizon_client::game::armor_stands::Game<'_>::first_shulker_join  #22986
 horizon_client::game::commands::Game<'_>::clone_between  #22896
@@ -377,6 +385,9 @@ horizon_client::game::commands::Game<'_>::take_loot_table  #22866
 horizon_client::game::commands::Game<'_>::write_pending_loot  #22866
 horizon_client::game::native_block_entity_refs::Game<'_>::write_block_entity_data  #22866
 horizon_client::game::remote_camera::CameraEntities<'_>::holds  #23269
+horizon_client::game::dispenser::LAUNCH  #22313
+horizon_client::game::dispenser::optional_event  #22313
+horizon_client::game::dispenser::set_success  #22313
 horizon_client::game::perspective::Game<'_>::snap_player_model_pitch  kind=method  #23289
 horizon_client::game::campfire::Game<'_>::campfire_result_enabled  kind=method  #23371
 horizon_client_render::audio::Muffle  #21122

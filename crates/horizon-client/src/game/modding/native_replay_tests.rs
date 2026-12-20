@@ -81,10 +81,8 @@ fn login_packet() -> horizon_protocol::packets::play::Clientbound {
         spawn: play::SpawnInfo {
             dimension_type: 0,
             dimension: "minecraft:overworld".into(),
-            seed: 0,
             game_type: 0,
             previous_game_type: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,
@@ -1779,6 +1777,7 @@ fn a_replay_sought_forward_in_steps_shows_what_a_rebuild_there_shows() {
                         path: play::PositionPath::Linear([3.5, 64.0, 2.5]),
                         yaw: 0.0,
                         pitch: 0.0,
+                        head_yaw: 0.0,
                         on_ground: true,
                     }),
                 ),

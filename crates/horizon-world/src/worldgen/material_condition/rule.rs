@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{registry::BlockStateId, worldgen::DecodeError};
 use horizon_core::{
-    density::DensitySampler,
+    density::{DensitySampler, SamplerContext},
     noise::Noise,
     position::BlockPos,
     random::{PositionalRandom, RandomSource},
@@ -29,6 +29,10 @@ pub enum MaterialRule {
         /// the vein places nothing there (`DensityGraph::positive_y_bounds`);
         /// `[i32::MIN, i32::MAX]` when unknown.
         positive_y: [i32; 2],
+        /// Whether each of `density`, `richness`, `filler_gap` ignores Y
+        /// (vanilla `DensityFunction.domainAxes` without the Y bit), which
+        /// selects the 2D prefill plane in `PrefillableDensityGetter`.
+        two_d: [bool; 3],
     },
     Sequence(Vec<MaterialRule>),
     Condition {
@@ -86,6 +90,7 @@ pub(super) enum CompiledRule<R: RandomSource> {
         densities: [usize; 3],
         random: R::Positional,
         positive_y: [i32; 2],
+        two_d: [bool; 3],
     },
     Sequence(Vec<Self>),
     Condition {
@@ -120,11 +125,27 @@ impl<R: RandomSource> CompiledRule<R> {
                 richness,
                 filler_gap,
                 positive_y,
+                two_d,
             } => {
-                let surface = &mut context.surface;
-                let density = surface.bind_density_rows(density, true, positive_y)?;
-                let richness = surface.bind_density_rows(richness, true, positive_y)?;
-                let gap = surface.bind_density_rows(filler_gap, false, positive_y)?;
+                let revision = |i: usize| {
+                    if two_d[i] {
+                        context.column_revision
+                    } else {
+                        context.block_revision
+                    }
+                };
+                let density =
+                    context
+                        .surface
+                        .bind_density_rows(density, true, two_d[0], revision(0))?;
+                let richness =
+                    context
+                        .surface
+                        .bind_density_rows(richness, true, two_d[1], revision(1))?;
+                let gap =
+                    context
+                        .surface
+                        .bind_density_rows(filler_gap, false, two_d[2], revision(2))?;
                 let random = root.from_hash_of("minecraft:ore").fork_positional();
                 Self::OreVein {
                     blocks: [ore, raw_ore, filler],
@@ -132,6 +153,7 @@ impl<R: RandomSource> CompiledRule<R> {
                     densities: [density, richness, gap],
                     random,
                     positive_y,
+                    two_d,
                 }
             }
             MaterialRule::Bandlands => Self::Bandlands,
@@ -179,10 +201,21 @@ impl<R: RandomSource> CompiledRule<R> {
                 raw_ore_chance,
                 densities,
                 random,
+                two_d,
                 ..
             } => {
                 // Densities use the context; randomness uses application coordinates.
-                let density = context.surface.density(densities[0], context.position)?;
+                let revision = |i: usize| {
+                    if two_d[i] {
+                        context.column_revision
+                    } else {
+                        context.block_revision
+                    }
+                };
+                let density =
+                    context
+                        .surface
+                        .density(densities[0], context.position, revision(0))?;
                 if density <= 0.0 {
                     return Ok(None);
                 }
@@ -190,9 +223,15 @@ impl<R: RandomSource> CompiledRule<R> {
                 if random.next_float() > density {
                     return Ok(None);
                 }
-                let richness = context.surface.density(densities[1], context.position)?;
+                let richness =
+                    context
+                        .surface
+                        .density(densities[1], context.position, revision(1))?;
                 if random.next_float() < richness
-                    && context.surface.density(densities[2], context.position)? < 0.0
+                    && context
+                        .surface
+                        .density(densities[2], context.position, revision(2))?
+                        < 0.0
                 {
                     Ok(Some(if random.next_float() < *raw_ore_chance {
                         blocks[1]
@@ -293,6 +332,7 @@ where
                 densities,
                 random,
                 positive_y: [low, high],
+                two_d,
             } => {
                 // A non-positive density returns before the vein's
                 // positional random is drawn: nothing else is consumed.
@@ -305,6 +345,7 @@ where
                     densities: *densities,
                     random: random.clone(),
                     positive_y: [*low, *high],
+                    two_d: *two_d,
                 }
             }
             Self::Condition { condition, rule } => match condition.decided(facts) {
@@ -353,12 +394,14 @@ where
                 densities,
                 random,
                 positive_y,
+                two_d,
             } => Self::OreVein {
                 blocks: *blocks,
                 raw_ore_chance: *raw_ore_chance,
                 densities: *densities,
                 random: random.clone(),
                 positive_y: *positive_y,
+                two_d: *two_d,
             },
             Self::Condition { condition, rule } => {
                 let condition = match possible {
@@ -650,7 +693,12 @@ where
         position: BlockPos,
     ) -> Result<bool, MaterialRuleError> {
         for &index in fill.veins() {
-            if self.context.surface.density(index, position)? > 0.0 {
+            if self
+                .context
+                .surface
+                .density(index, position, self.context.block_revision)?
+                > 0.0
+            {
                 return Ok(false);
             }
         }
@@ -705,10 +753,10 @@ impl<R: RandomSource> CompiledSurfaceRule<R> {
     }
 }
 /// A density a rule binds: its root, whether it is sampled over the volume,
-/// and the rows it is read at.
-type DensityBinding = (Arc<dyn DensitySampler>, bool, [i32; 2]);
+/// and whether it ignores Y.
+type DensityBinding = (Arc<dyn DensitySampler>, bool, bool);
 /// The densities `CompiledRule::compile` binds for `rule`, in its order,
-/// with whether it samples each over the volume and the rows it reads.
+/// with whether it samples each over the volume and whether it ignores Y.
 fn density_bindings(rule: &MaterialRule, out: &mut Vec<DensityBinding>) {
     match rule {
         MaterialRule::Reference(value) => density_bindings(value, out),
@@ -716,12 +764,12 @@ fn density_bindings(rule: &MaterialRule, out: &mut Vec<DensityBinding>) {
             density,
             richness,
             filler_gap,
-            positive_y,
+            two_d,
             ..
         } => out.extend([
-            (Arc::clone(density), true, *positive_y),
-            (Arc::clone(richness), true, *positive_y),
-            (Arc::clone(filler_gap), false, *positive_y),
+            (Arc::clone(density), true, two_d[0]),
+            (Arc::clone(richness), true, two_d[1]),
+            (Arc::clone(filler_gap), false, two_d[2]),
         ]),
         MaterialRule::Condition { then_run, .. } => density_bindings(then_run, out),
         MaterialRule::Sequence(children) => {
@@ -794,10 +842,18 @@ where
             });
         }
         self.context.noises_indexed = false;
-        for (sampler, eager, rows) in &cached.densities {
-            self.context
-                .surface
-                .bind_density_rows(Arc::clone(sampler), *eager, *rows)?;
+        for (sampler, eager, two_d) in &cached.densities {
+            let revision = if *two_d {
+                self.context.column_revision
+            } else {
+                self.context.block_revision
+            };
+            self.context.surface.bind_density_rows(
+                Arc::clone(sampler),
+                *eager,
+                *two_d,
+                revision,
+            )?;
         }
         Ok(())
     }
@@ -1009,6 +1065,11 @@ where
     }
 }
 impl<R: RandomSource, T: MaterialSurfaceQueries> MaterialConditions<R, MaterialDensitySources<T>> {
+    /// The shared sampler context the density bindings sample through, for
+    /// callers that interleave aquifer queries with rule evaluation.
+    pub fn sampler_context_mut(&mut self) -> &mut SamplerContext {
+        self.context.surface.sampler_context_mut()
+    }
     /// Re-target the per-cell density bindings for a reused worker.
     pub fn retarget_surface_densities(&mut self, position: [i32; 3]) -> Result<(), DecodeError> {
         self.context.surface.retarget(position)

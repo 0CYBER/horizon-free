@@ -1,7 +1,9 @@
 //! BlockGetter clipping: ordered block/fluid queries and interaction-face override.
-use crate::entity_obstruction::EntityIdentity;
 use horizon_core::{
-    geometry::{BlockHit, Direction, TraversalError, Vec3, VoxelShape, traverse_blocks_in_height},
+    geometry::{
+        Aabb, BlockHit, Direction, TraversalError, Vec3, VoxelShape, sweep_intersected_blocks,
+        traverse_blocks_in_height,
+    },
     position::BlockPos,
 };
 use std::fmt;
@@ -10,7 +12,6 @@ pub enum RayBlockMode {
     Collider,
     Outline,
     Visual,
-    FallDamageResetting,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RayFluidMode {
@@ -157,45 +158,136 @@ pub fn clip_world<W: RayWorld>(
         }),
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResetPortal {
-    EndGateway,
-    EndPortal,
-    NetherPortal,
-}
-pub trait FallResetWorld {
+/// Queries behind `ServerPlayer.fallDamageResettingHack` (26.4): the
+/// FALLDAMAGE_RESETTING clip mode no longer exists. Each method is one native
+/// call in visitation order; providers decide which of them trace a query.
+pub trait FallResetHackWorld {
     type Error;
     type Block: Copy;
+    type Fluid: Copy;
+    fn block_state(&mut self, p: BlockPos) -> Result<Self::Block, Self::Error>;
+    fn is_end_portal(&mut self, state: Self::Block) -> Result<bool, Self::Error>;
+    fn is_end_gateway(&mut self, state: Self::Block) -> Result<bool, Self::Error>;
+    fn is_nether_portal(&mut self, state: Self::Block) -> Result<bool, Self::Error>;
+    fn nether_portal_delay_is_zero(&mut self) -> Result<bool, Self::Error>;
     fn fall_reset_tag(&mut self, state: Self::Block) -> Result<bool, Self::Error>;
-    fn entity_is_player(&mut self, entity: EntityIdentity) -> Result<bool, Self::Error>;
-    fn is_portal(&mut self, state: Self::Block, portal: ResetPortal) -> Result<bool, Self::Error>;
-    fn is_server_level(&self) -> bool;
-    fn players_nether_portal_delay(&mut self) -> Result<i32, Self::Error>;
+    fn entity_inside_shape(
+        &mut self,
+        state: Self::Block,
+        p: BlockPos,
+    ) -> Result<VoxelShape, Self::Error>;
+    fn fluid_of(&mut self, state: Self::Block) -> Result<Self::Fluid, Self::Error>;
+    fn fluid_bounding_box(
+        &mut self,
+        fluid: Self::Fluid,
+        p: BlockPos,
+    ) -> Result<Option<Aabb>, Self::Error>;
+    /// `EntityFluidInteraction.visitedFluidDuringMovement(fluid)` for a fluid
+    /// the swept box collided with; the default records nothing.
+    fn visited_fluid_during_movement(&mut self, _fluid: Self::Fluid) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn reset_fall_distance(&mut self) -> Result<(), Self::Error>;
 }
-/// Supply an entity only when the native context is an EntityCollisionContext
-/// containing one. Player testing is entity type identity, not a class check.
-pub fn fall_reset_shape<W: FallResetWorld>(
+#[derive(Debug)]
+pub enum FallHackError<E> {
+    Traversal(TraversalError),
+    World(E),
+}
+impl<E: fmt::Display> fmt::Display for FallHackError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Traversal(e) => e.fmt(f),
+            Self::World(e) => e.fmt(f),
+        }
+    }
+}
+impl<E: std::error::Error + 'static> std::error::Error for FallHackError<E> {}
+/// A player box at `at`: `EntityDimensions` 0.6 by 1.8, widened from f32.
+pub fn fall_reset_player_box(at: Vec3) -> Aabb {
+    let half = f64::from(0.6f32 / 2.0f32);
+    let height = f64::from(1.8f32);
+    Aabb::new(
+        Vec3::new(at.x - half, at.y, at.z - half),
+        Vec3::new(at.x + half, at.y + height, at.z + half),
+    )
+}
+/// The bounding box of a shape at `p`, or none when the shape is empty.
+pub fn shape_bounding_box(shape: &VoxelShape, p: BlockPos) -> Option<Aabb> {
+    let mut boxes = shape.boxes().iter();
+    let first = boxes.next()?;
+    let offset = Vec3::from_block(p);
+    let mut min = first.min_position().components();
+    let mut max = first.max_position().components();
+    for b in boxes {
+        for i in 0..3 {
+            min[i] = min[i].min(b.min_position().components()[i]);
+            max[i] = max[i].max(b.max_position().components()[i]);
+        }
+    }
+    Some(Aabb::new(
+        Vec3::new(min[0], min[1], min[2]).add_vector(offset),
+        Vec3::new(max[0], max[1], max[2]).add_vector(offset),
+    ))
+}
+/// `ServerPlayer.fallDamageResettingHack(to)` from `position() == from`: visit
+/// every block intersected between the two positions, resetting fall distance
+/// at portals and at tagged blocks whose entity-inside shape the movement
+/// crosses, and noting any fluid whose shape box the entity sweeps through.
+/// Returns the number of resets. A provider failure stops at that query.
+pub fn fall_reset_hack<W: FallResetHackWorld>(
     world: &mut W,
-    state: W::Block,
-    entity: Option<EntityIdentity>,
-) -> Result<VoxelShape, W::Error> {
-    if world.fall_reset_tag(state)? {
-        return Ok(VoxelShape::block());
-    }
-    if let Some(entity) = entity
-        && world.entity_is_player(entity)?
-    {
-        if world.is_portal(state, ResetPortal::EndGateway)?
-            || world.is_portal(state, ResetPortal::EndPortal)?
-        {
-            return Ok(VoxelShape::block());
+    from: Vec3,
+    to: Vec3,
+    max_work: usize,
+) -> Result<i32, FallHackError<W::Error>> {
+    let entity_box = fall_reset_player_box(from);
+    let mut positions = Vec::new();
+    // `ServerPlayer.fallDamageResettingHack` calls
+    // `forEachBlockIntersectedBetween(to, position(), getBoundingBox())`: the
+    // box sits at the second endpoint, so the sweep runs `to` -> `from`.
+    sweep_intersected_blocks(to, from, entity_box, max_work, |p, _step| {
+        positions.push(p);
+        true
+    })
+    .map_err(FallHackError::Traversal)?;
+    let mut resets = 0i32;
+    for p in positions {
+        let state = world.block_state(p).map_err(FallHackError::World)?;
+        let portal = world.is_end_portal(state).map_err(FallHackError::World)?
+            || world.is_end_gateway(state).map_err(FallHackError::World)?
+            || (world
+                .is_nether_portal(state)
+                .map_err(FallHackError::World)?
+                && world
+                    .nether_portal_delay_is_zero()
+                    .map_err(FallHackError::World)?);
+        if portal {
+            world.reset_fall_distance().map_err(FallHackError::World)?;
+            resets += 1;
+        } else if world.fall_reset_tag(state).map_err(FallHackError::World)? {
+            let shape = world
+                .entity_inside_shape(state, p)
+                .map_err(FallHackError::World)?;
+            if shape.clip(to, from, p).is_some() {
+                world.reset_fall_distance().map_err(FallHackError::World)?;
+                resets += 1;
+            }
         }
-        if world.is_server_level()
-            && world.is_portal(state, ResetPortal::NetherPortal)?
-            && world.players_nether_portal_delay()? == 0
+        let fluid = world.fluid_of(state).map_err(FallHackError::World)?;
+        // `Entity.collidedWithFluid(fluid, pos, to, from)`: the box at `to`
+        // moving by `from - to`.
+        if let Some(fluid_box) = world
+            .fluid_bounding_box(fluid, p)
+            .map_err(FallHackError::World)?
+            && entity_box
+                .move_by(to.subtract(from))
+                .collided_along_vector(from.subtract(to), &[fluid_box])
         {
-            return Ok(VoxelShape::block());
+            world
+                .visited_fluid_during_movement(fluid)
+                .map_err(FallHackError::World)?;
         }
     }
-    Ok(VoxelShape::empty())
+    Ok(resets)
 }

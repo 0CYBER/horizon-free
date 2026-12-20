@@ -36,7 +36,7 @@ pub fn main() {
                         i += 3;
                         Some(Path::Linear([num(2), num(3), num(4)]))
                     }
-                    "S" => {
+                    "S" | "I" => {
                         let n: usize = f[2].parse().expect("count");
                         i = 3;
                         let mut steps = Vec::new();
@@ -47,7 +47,7 @@ pub fn main() {
                             ));
                             i += 4;
                         }
-                        Some(Path::Stepped(steps))
+                        Some(Path::Stepped(steps, f[1] == "I"))
                     }
                     _ => None,
                 };

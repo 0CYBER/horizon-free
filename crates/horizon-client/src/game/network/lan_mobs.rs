@@ -776,8 +776,9 @@ impl Game<'_> {
 impl Game<'_> {
     /// Hurt a guest: `f` runs as them, and the knockback it gave reaches
     /// their client. A hurt marks the velocity (Entity.markHurt), which goes
-    /// out once the guest's server copy has travelled (`guest_server_tick`);
-    /// a push with no hurt goes out at once.
+    /// out in the guest's tick with the velocity the hit gave it, before
+    /// that travel decays it (`guest_server_tick`); a push with no hurt
+    /// goes out at once.
     pub(super) fn guest_hit_by<R>(
         &mut self,
         conn: u32,

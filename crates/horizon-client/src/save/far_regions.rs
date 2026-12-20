@@ -190,7 +190,7 @@ mod tests {
         Record::Tag(Arc::new(NamedTag {
             name: "".into(),
             tag: Tag::compound([
-                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
                 ("xPos", Tag::Int(x)),
                 ("zPos", Tag::Int(z)),
                 ("version", Tag::Int(version)),
@@ -244,7 +244,7 @@ mod tests {
         let bad_record = Record::Tag(Arc::new(NamedTag {
             name: "".into(),
             tag: Tag::compound([
-                ("DataVersion", Tag::Int(DATA_VERSION)),
+                ("DataVersion", Tag::Int(WORLD_DATA_VERSION)),
                 ("xPos", Tag::Int(bad.0)),
                 ("zPos", Tag::Int(bad.1)),
                 ("version", Tag::Int(1)),

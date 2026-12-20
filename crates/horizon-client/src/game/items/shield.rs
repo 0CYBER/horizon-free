@@ -177,6 +177,10 @@ impl Game<'_> {
                 .is_some_and(|list| list.iter().any(|spec| matches(spec))),
             pierce,
             angle,
+            // The direct entity's weapon (`DamageSource.getWeaponItem`) is
+            // not carried to this boundary; only the snowball's zero-damage
+            // hits take that branch in vanilla.
+            weapon_knocks_back_even_with_zero_damage: false,
         })
     }
     /// After a hurt with the shield raised: `hurtBlockingItem`, `onBlocked`

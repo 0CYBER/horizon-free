@@ -92,6 +92,7 @@ pub struct RangedAttack {
     fire: Fire,
     attack_time: i32,
     see_time: i32,
+    stop_when_in_range: bool,
 }
 impl RangedAttack {
     pub fn new(speed: f64, min: i32, max: i32, radius: f32, fire: Fire) -> Self {
@@ -103,7 +104,20 @@ impl RangedAttack {
             fire,
             attack_time: -1,
             see_time: 0,
+            stop_when_in_range: true,
         }
+    }
+    /// `RangedAttackGoal.stopWhenInRange`: true (stand still once in range and seen for 5
+    /// ticks) unless a subclass says otherwise, as the Frostbite's does.
+    pub fn stop_when_in_range(mut self, stop: bool) -> Self {
+        self.stop_when_in_range = stop;
+        self
+    }
+    /// The interval suppliers of a goal whose delays change with the difficulty
+    /// (`Frostbite.getRangedAttackIntervalMin` / `Max`).
+    pub fn set_intervals(&mut self, min: i32, max: i32) {
+        self.min = min;
+        self.max = max;
     }
 }
 impl Goal for RangedAttack {
@@ -136,7 +150,10 @@ impl Goal for RangedAttack {
         } else {
             self.see_time = 0;
         }
-        if d2 <= f64::from(self.radius * self.radius) && self.see_time >= 5 {
+        if d2 <= f64::from(self.radius * self.radius)
+            && self.see_time >= 5
+            && self.stop_when_in_range
+        {
             m.nav_stop();
         } else {
             m.nav_move_to_entity(

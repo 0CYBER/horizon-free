@@ -55,7 +55,7 @@ public final class VanillaModelBakingOracle {
                 var positions=new long[4][3];var uvs=new long[4][2];
                 for(int i=0;i<4;i++) {
                     var p=quad.position(i);positions[i]=new long[]{bits(p.x()),bits(p.y()),bits(p.z())};
-                    long packed=quad.packedUV(i);uvs[i]=new long[]{packed >>> 32,packed & 0xffffffffL};
+                    long packed=quad.packedUV(i);uvs[i]=new long[]{bits(net.minecraft.client.model.geom.builders.UVPair.unpackU(packed)),bits(net.minecraft.client.model.geom.builders.UVPair.unpackV(packed))};
                 }
                 quads.add(map("positions",positions,"uv",uvs,"facing",quad.direction().getName(),
                     "cull",face.cullForDirection()==null?null:Direction.rotate(state.transformation().getMatrix(),face.cullForDirection()).getName(),"tint",face.tintIndex(),

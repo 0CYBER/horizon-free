@@ -165,7 +165,7 @@ impl Game<'_> {
             &self.bossbar_path(),
             Tag::compound([
                 ("data", self.bosses.bars.pack()),
-                ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
             ]),
         ) {
             log::warn!("boss bars were not written: {e}");

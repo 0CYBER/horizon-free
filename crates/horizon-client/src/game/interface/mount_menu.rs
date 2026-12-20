@@ -874,10 +874,12 @@ mod tests {
             horizon_client::item_sync::from_network(&raw, &builtin, &Dynamic::default())
         };
         let stick = |holders: &[u8]| {
-            // Body, sound holder 0, no asset or overlay, present holder set.
-            let mut value = vec![6, 1, 0, 0, 1];
+            // Body, optional equip sound (holder 0), no asset or overlay,
+            // and a present allowed-entities set.
+            let mut value = vec![6, 1, 1, 0, 0, 1];
             value.extend_from_slice(holders);
-            value.extend_from_slice(&[1, 1, 1, 1, 0, 1]);
+            // Flags, then an optional shearing sound (also holder 0).
+            value.extend_from_slice(&[1, 1, 1, 1, 0, 1, 1]);
             let mut patch = vec![1, 0, EQUIPPABLE as u8, value.len() as u8];
             patch.extend(value);
             decode(0, patch)

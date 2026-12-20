@@ -37,7 +37,7 @@ def storage_corpus(catalog):
         return f
     for i,f in enumerate(hurt.corpus()):yield extend(f,i%2==0)
     template=extend(next(hurt.corpus()))
-    clean=copy.deepcopy(template['ops'][0]);clean.update(damage=bits(8),blocked=bits(0),ability_invulnerable=False,scales=False,attacker=0,owner=0,can_harm=True,difficulties=[2,2,2],fail=-1,reset_cooldown=True)
+    clean=copy.deepcopy(template['ops'][0]);clean.update(damage=bits(8),blocked=None,ability_invulnerable=False,scales=False,attacker=0,owner=0,can_harm=True,difficulties=[2,2,2],fail=-1,reset_cooldown=True)
     for health in values:
         for absorption in values:
             f=copy.deepcopy(template);f.update(health=bits(health),absorption=bits(absorption),cooldown=0,last_hurt=bits(0));f['ops']=[dict(clean,damage=bits(v),pack=i%2==0) for i,v in enumerate([1,2,4,8,16,32,64])];yield f
@@ -50,6 +50,10 @@ def corpus(catalog):
     rng=random.Random(0x494d4d554e45434f)
     for i,f in enumerate(storage_corpus(catalog)):
         for o in f['ops']:
+            # 26.4: applyItemBlocking returns Optional<Float>; null is "nothing
+            # blocked" (the 26.3 corpus spelled that as a 0.0 amount). Keep
+            # present-0.0 on odd fixtures so both spellings are pinned.
+            if o.get('blocked')=='00000000' and i%2==0:o['blocked']=None
             o.update(removed=False,permanent=o['invulnerable'],temporary=False,creative=False,fire_immune=False,fall_immune=False,fall=False,drowning=False,rule_drowning=True,rule_fall=True,rule_fire=True,rule_freeze=True,changing=False,pearl=False,loaded=True)
             if i%3==0:
                 for k in ['removed','temporary','creative','fire_immune','fall_immune','fall','drowning','changing','pearl']:o[k]=rng.randrange(8)==0

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """DataFixer differential test: worlds saved by older game versions, upgraded by
-vanilla 26.3 and by Horizon, must give the same data.
+the pinned vanilla version and by Horizon, must give the same data.
 
 For every sample world in the private datafix/worlds directory (made by
-tools/datafix_worlds.py with the official server jars of 1.18.2 to 26.2, and
-generated automatically when missing), two upgrades run on a copy:
+tools/datafix_worlds.py with the official server jars of 1.18.2 to 26.3, the last one being the
+DataVersion 5023 saves Horizon opened before 26.4, and generated automatically when missing), two upgrades run on a copy:
 
   vanilla  VanillaDataFixOracle: FileFixerUpper, then DataFixers on level.dat, every
            chunk, entity chunk and POI chunk, player, saved data, advancements and
-           statistics file, exactly as 26.3 does when it opens the world
+           statistics file, exactly as the pinned version does when it opens the world
   horizon  the `datafix_world` probe of horizon-world, which does the same with
            horizon_world::datafix
 

@@ -214,8 +214,9 @@ impl Game<'_> {
                     };
                     let c = game.carts.remove(i);
                     let at = c.position.components();
-                    // AbstractMinecartContainer.remove: contents drop even when
-                    // entity drops are disabled.
+                    // AbstractMinecartContainer.remove: contents drop on a
+                    // destroying removal (26.4: only with entity_drops on,
+                    // gated inside drop_vehicle_contents).
                     game.drop_vehicle_contents(at, &c.items);
                     if !creative {
                         game.entity_killed_event(at, false);

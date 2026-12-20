@@ -450,7 +450,7 @@ impl SaveDir {
             BackendChunk::Tag(root) => root,
         };
         // Proto saves may still be missing decoration from their neighbors.
-        if text(root.tag.get("Status"))
+        if super::chunk_status(&root.tag)
             .is_some_and(|status| status != "minecraft:full" && status != "full")
         {
             return Ok(None);

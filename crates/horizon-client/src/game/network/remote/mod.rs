@@ -2490,6 +2490,9 @@ impl Remote {
     }
     /// `ClientPacketListener.getSeenPlayers`: the player-info entries of the
     /// players this connection has seen, without this client's own profile.
+    /// 26.4's pause menu no longer reads it (other players is gated on the
+    /// multiplayer server instead); the seen set stays for its tests.
+    #[allow(dead_code)]
     pub(super) fn seen_players_other_than_self(&self) -> usize {
         self.seen_players
             .iter()

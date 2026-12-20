@@ -47,7 +47,7 @@ public final class VanillaInteractionClickOracle {
         long gameTime;
 
         World() {
-            super(null, null, null, null, null, null, false, 0L, null, false);
+            super(null, null, null, null, null, null, null, false);
         }
 
         @Override

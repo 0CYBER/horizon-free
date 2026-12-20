@@ -40,7 +40,7 @@ pub(crate) fn particle_of(
     ambient: bool,
     registry_id: impl FnOnce(&str) -> Option<i32>,
 ) -> Option<Particle> {
-    // MobEffect.particleFactory: the omens and the four effects `MobEffects`
+    // MobEffect.particleFactory: the omens and the effects `MobEffects`
     // registers with a particle of their own show that one, the others an
     // entity effect in their colour (faint if ambient).
     let (name, data) = match effect {
@@ -49,6 +49,7 @@ pub(crate) fn particle_of(
         "weaving" => ("item_cobweb", None),
         "oozing" => ("item_slime", None),
         "infested" => ("infested", None),
+        "freezing" => ("freezing", None),
         _ => {
             let def = crate::brewing::effect(effect)?;
             let alpha = if ambient { 38 } else { 255 };

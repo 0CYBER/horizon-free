@@ -18,7 +18,10 @@ use crate::{
 use horizon_core::position::ChunkPos;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use {
     horizon_core::nbt::{Limits, NamedTag, Tag},
@@ -38,6 +41,10 @@ const MAX_REGIONS: usize = 64;
 /// The widest cell, in chunks, drawn from the chunks kept under it
 /// (`Sampler::reduced_column`): its regions all stay open.
 const MAX_KEPT_SIDE: i32 = 128;
+const VALIDATION_CHUNKS: usize = 4;
+const MISMATCHING_CHUNKS: usize = 3;
+const SAMPLED_COLUMNS: usize = 64;
+const MAX_MISMATCHING_COLUMNS: usize = 8;
 
 type Columns = Arc<[Column; 256]>;
 
@@ -173,6 +180,8 @@ struct State {
     bobby: Regions,
     /// `None`: the chunk isn't stored.
     chunks: FxHashMap<(i32, i32), Option<Columns>>,
+    evidence: FxHashMap<(i32, i32), bool>,
+    pending: FxHashMap<(i32, i32), Columns>,
 }
 
 /// A saved full chunk with its stored light, or `None` (`save::decode_lit`
@@ -206,6 +215,10 @@ pub struct ServerTerrain {
     bobby: Option<Bobby>,
     state: Mutex<State>,
     warned: std::sync::atomic::AtomicBool,
+    validate_cache: bool,
+    validation_pending: AtomicBool,
+    invalidated: AtomicBool,
+    validation_accepted: AtomicBool,
 }
 
 impl ServerTerrain {
@@ -214,12 +227,33 @@ impl ServerTerrain {
     }
 
     pub fn with_bobby(dir: PathBuf, bobby: Option<Bobby>) -> Arc<Self> {
+        Self::with_bobby_and_validation(dir, bobby, false)
+    }
+
+    pub fn with_bobby_and_validation(
+        dir: PathBuf,
+        bobby: Option<Bobby>,
+        validate_cache: bool,
+    ) -> Arc<Self> {
+        let validation_pending = validate_cache && (dir.is_dir() || bobby.is_some());
         Arc::new(Self {
             dir,
             bobby,
             state: Mutex::default(),
             warned: Default::default(),
+            validate_cache,
+            validation_pending: AtomicBool::new(validation_pending),
+            invalidated: Default::default(),
+            validation_accepted: Default::default(),
         })
+    }
+
+    pub fn invalidated(&self) -> bool {
+        self.invalidated.load(Ordering::Relaxed)
+    }
+
+    pub fn validation_accepted(&self) -> bool {
+        self.validation_accepted.load(Ordering::Acquire)
     }
 
     /// The stored chunk nearest the middle of the `side` × `side` chunks
@@ -269,11 +303,17 @@ impl ServerTerrain {
 
     /// A stored chunk's columns, else Bobby's (kept here from then on).
     pub fn chunk(&self, x: i32, z: i32) -> Option<Columns> {
+        if self.invalidated() || self.validation_pending.load(Ordering::Acquire) {
+            return None;
+        }
         if let Some(known) = self.state.lock().unwrap().chunks.get(&(x, z)) {
             return known.clone();
         }
         let columns = self.stored(x, z).or_else(|| self.bobby_chunk(x, z));
         let mut state = self.state.lock().unwrap();
+        if self.invalidated() {
+            return None;
+        }
         // Stored by another thread meanwhile (`write`): that, newer than
         // what was read here.
         if let Some(Some(stored)) = state.chunks.get(&(x, z)) {
@@ -288,6 +328,9 @@ impl ServerTerrain {
     fn stored(&self, x: i32, z: i32) -> Option<Columns> {
         let record = {
             let mut state = self.state.lock().unwrap();
+            if self.invalidated() {
+                return None;
+            }
             read(
                 region(&mut state.regions, &self.dir, (x >> 5, z >> 5)),
                 x,
@@ -306,6 +349,9 @@ impl ServerTerrain {
         let bobby = self.bobby.as_ref()?;
         let (record, kept) = {
             let mut state = self.state.lock().unwrap();
+            if self.invalidated() {
+                return None;
+            }
             let key = (x >> 5, z >> 5);
             let kept =
                 region(&mut state.regions, &self.dir, key).is_some_and(|r| r.present[slot(x, z)]);
@@ -321,8 +367,10 @@ impl ServerTerrain {
         }
         let chunk = (bobby.decode)(&root).filter(|chunk| (chunk.x, chunk.z) == (x, z))?;
         let columns = summarize(&chunk, &bobby.kinds);
-        // Not over a chunk the server sent while this one was decoded.
-        if let Err(e) = self.write((x, z), &columns, Some(kept)) {
+        // A seedless cache cannot be changed until the server has accepted it.
+        if !self.validation_pending.load(Ordering::Acquire)
+            && let Err(e) = self.write((x, z), &columns, Some(kept))
+        {
             self.warn_once(&e);
         }
         Some(columns)
@@ -338,19 +386,98 @@ impl ServerTerrain {
 
     /// Keep a chunk's columns, unless they are what is stored already.
     pub fn store(&self, key: (i32, i32), columns: &Columns) -> std::io::Result<()> {
+        if self.invalidated() {
+            return Ok(());
+        }
         let known = self.state.lock().unwrap().chunks.get(&key).cloned();
         let old = known.unwrap_or_else(|| {
-            let old = self.stored(key.0, key.1);
+            let old = self.stored(key.0, key.1).or_else(|| {
+                self.validate_cache
+                    .then(|| self.bobby_chunk(key.0, key.1))
+                    .flatten()
+            });
             let mut state = self.state.lock().unwrap();
             if !state.chunks.contains_key(&key) {
                 remember(&mut state, key, old.clone());
             }
             old
         });
+        let pending = self.validation_pending.load(Ordering::Acquire);
+        if self.validate_cache
+            && pending
+            && let Some(old) = &old
+        {
+            let Some(matches) = compare_columns(old, columns) else {
+                return self.buffer(key, columns);
+            };
+            let decision = {
+                let mut state = self.state.lock().unwrap();
+                state.evidence.entry(key).or_insert(matches);
+                (
+                    state.evidence.len(),
+                    state.evidence.values().filter(|matches| !**matches).count(),
+                )
+            };
+            if decision.0 >= VALIDATION_CHUNKS {
+                if decision.1 >= MISMATCHING_CHUNKS {
+                    self.invalidate_cache();
+                    return Ok(());
+                }
+                self.validation_pending.store(false, Ordering::Release);
+                self.validation_accepted.store(true, Ordering::Release);
+            }
+        }
+        if self.validate_cache && self.validation_pending.load(Ordering::Acquire) {
+            return self.buffer(key, columns);
+        }
+        if pending {
+            self.flush_pending()?;
+        }
         if old.is_some_and(|old| *old == **columns) {
             return Ok(());
         }
         self.write(key, columns, None)
+    }
+
+    fn buffer(&self, key: (i32, i32), columns: &Columns) -> std::io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if !self.invalidated() && self.validation_pending.load(Ordering::Acquire) {
+            state.pending.insert(key, columns.clone());
+        }
+        Ok(())
+    }
+
+    fn flush_pending(&self) -> std::io::Result<()> {
+        let pending = {
+            let mut state = self.state.lock().unwrap();
+            if self.invalidated() || self.validation_pending.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            std::mem::take(&mut state.pending)
+        };
+        for (key, columns) in pending {
+            self.write(key, &columns, None)?;
+        }
+        Ok(())
+    }
+
+    fn invalidate_cache(&self) {
+        let mut state = self.state.lock().unwrap();
+        if self.invalidated() {
+            return;
+        }
+        state.regions.clear();
+        state.bobby.clear();
+        state.chunks.clear();
+        state.evidence.clear();
+        state.pending.clear();
+        self.invalidated.store(true, Ordering::Release);
+        drop(state);
+        if let Err(error) = std::fs::remove_dir_all(&self.dir)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            self.warn_once(&error);
+        }
     }
 
     /// `kept`: whether the chunk's record was in the folder before; the
@@ -367,6 +494,13 @@ impl ServerTerrain {
         };
         let record = ChunkRecord::from_nbt(&root, Compression::Zlib, now(), Limits::default())?;
         let mut state = self.state.lock().unwrap();
+        if self.invalidated() {
+            return Ok(());
+        }
+        if self.validation_pending.load(Ordering::Acquire) {
+            state.pending.insert((x, z), columns.clone());
+            return Ok(());
+        }
         let key = (x >> 5, z >> 5);
         if let Some(kept) = kept
             && (matches!(state.chunks.get(&(x, z)), Some(Some(_)))
@@ -393,6 +527,30 @@ impl ServerTerrain {
         remember(&mut state, (x, z), Some(columns.clone()));
         flushed
     }
+}
+
+fn compare_columns(old: &Columns, current: &Columns) -> Option<bool> {
+    // Compare 64 columns, including height, top state, and biome. Four distinct
+    // overlaps decide the cache. One or two edited chunks can differ widely,
+    // so three mismatching chunks reject it while four overlaps accept it.
+    let mut mismatches = 0;
+    let mut sampled = 0;
+    for (old, current) in old.iter().zip(current.iter()) {
+        if old.surface.is_none() && current.surface.is_none() {
+            continue;
+        }
+        sampled += 1;
+        mismatches += usize::from(match (old.surface, current.surface) {
+            (Some(old), Some(current)) => {
+                (old.height - current.height).abs() > 4
+                    || old.state != current.state
+                    || old.biome != current.biome
+            }
+            (None, None) => false,
+            _ => true,
+        });
+    }
+    (sampled >= SAMPLED_COLUMNS).then_some(mismatches <= MAX_MISMATCHING_COLUMNS)
 }
 
 fn region_path(dir: &Path, (rx, rz): (i32, i32)) -> PathBuf {
@@ -559,6 +717,12 @@ impl LodSource for ServerTerrain {
     fn keeps_observed(&self) -> bool {
         true
     }
+    fn invalidated(&self) -> bool {
+        self.invalidated()
+    }
+    fn validation_accepted(&self) -> bool {
+        self.validation_accepted()
+    }
 }
 
 struct Sampler {
@@ -670,6 +834,22 @@ mod tests {
         }))
     }
 
+    fn different_columns() -> Columns {
+        let mut columns = (*columns()).clone();
+        for column in &mut columns {
+            if let Some(surface) = &mut column.surface {
+                surface.height += 20;
+            }
+        }
+        Arc::new(columns)
+    }
+
+    fn store_four(terrain: &ServerTerrain, columns: &Columns) {
+        for x in 0..4 {
+            terrain.store((x, 0), columns).unwrap();
+        }
+    }
+
     #[test]
     fn columns_survive_their_encoding() {
         let columns = columns();
@@ -729,6 +909,117 @@ mod tests {
         assert_eq!(sampler.column(0, 0), Column::default());
         // One chunk doesn't stand for a far cell of 64 × 64.
         assert_eq!(sampler.reduced_column(-64 * 16, 0, 1024), Column::default());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn matching_rejoin_keeps_a_seedless_cache() {
+        let dir = scratch("server-terrain-match");
+        let columns = columns();
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        store_four(&terrain, &columns);
+        drop(terrain);
+
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        assert!(terrain.chunk(0, 0).is_none());
+        store_four(&terrain, &columns);
+        assert!(!terrain.invalidated());
+        assert!(terrain.chunk(0, 0).is_some());
+        assert!(dir.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn different_seedless_world_drops_the_cache_after_three_chunks() {
+        let dir = scratch("server-terrain-mismatch");
+        let columns = columns();
+        let different = different_columns();
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        store_four(&terrain, &columns);
+        drop(terrain);
+
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        terrain.store((0, 0), &different).unwrap();
+        assert!(!terrain.invalidated());
+        terrain.store((1, 0), &different).unwrap();
+        terrain.store((2, 0), &different).unwrap();
+        terrain.store((3, 0), &different).unwrap();
+        assert!(terrain.invalidated());
+        assert!(!dir.exists());
+        terrain.store((4, 0), &columns).unwrap();
+        assert!(terrain.chunk(0, 0).is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn surface_state_changes_reject_same_height_worlds() {
+        let dir = scratch("server-terrain-state-mismatch");
+        let original = columns();
+        let mut changed = (*original).clone();
+        for column in &mut changed {
+            if let Some(surface) = &mut column.surface {
+                surface.state = BlockStateId(surface.state.0 + 1);
+            }
+        }
+        let changed = Arc::new(changed);
+        let terrain = ServerTerrain::new(dir.clone());
+        store_four(&terrain, &original);
+        drop(terrain);
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        for x in 0..4 {
+            terrain.store((x, 0), &changed).unwrap();
+        }
+        assert!(terrain.invalidated());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn edited_chunks_are_tolerated_when_most_overlaps_match() {
+        let dir = scratch("server-terrain-edits");
+        let original = columns();
+        let edited = different_columns();
+        let terrain = ServerTerrain::new(dir.clone());
+        store_four(&terrain, &original);
+        drop(terrain);
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        terrain.store((0, 0), &edited).unwrap();
+        terrain.store((1, 0), &edited).unwrap();
+        terrain.store((2, 0), &original).unwrap();
+        terrain.store((3, 0), &original).unwrap();
+        assert!(!terrain.invalidated());
+        assert!(terrain.validation_accepted());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unmatched_chunks_do_not_end_validation_or_write() {
+        let dir = scratch("server-terrain-no-overlap");
+        let original = columns();
+        let terrain = ServerTerrain::new(dir.clone());
+        store_four(&terrain, &original);
+        drop(terrain);
+        let before = std::fs::read_dir(&dir).unwrap().count();
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        terrain.store((20, 0), &original).unwrap();
+        assert!(!terrain.validation_accepted());
+        assert!(terrain.chunk(20, 0).is_none());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn duplicate_overlap_does_not_validate() {
+        let dir = scratch("server-terrain-duplicate");
+        let columns = columns();
+        let terrain = ServerTerrain::new(dir.clone());
+        store_four(&terrain, &columns);
+        drop(terrain);
+        let terrain = ServerTerrain::with_bobby_and_validation(dir.clone(), None, true);
+        for _ in 0..4 {
+            terrain.store((0, 0), &columns).unwrap();
+        }
+        assert!(!terrain.validation_accepted());
+        assert!(terrain.chunk(0, 0).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

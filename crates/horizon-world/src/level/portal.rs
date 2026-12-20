@@ -160,7 +160,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if !self.b.is_air(self.state(pos)) {
             return false;
         }
-        if self.can_survive(self.fire_state_for(pos), pos) {
+        if self.is_in_valid_bounds(pos) && self.can_survive(self.fire_state_for(pos), pos) {
             return true;
         }
         // isPortal

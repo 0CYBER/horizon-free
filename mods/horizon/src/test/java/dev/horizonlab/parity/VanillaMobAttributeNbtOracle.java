@@ -17,7 +17,7 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class VanillaMobAttributeNbtOracle {
     static final class Level extends ServerLevel {
-        Level() { super(null, null, null, null, null, null, false, 0L, java.util.List.of(), false); }
+        Level() { super(null, null, null, null, null, null, java.util.List.of(), false); }
         net.minecraft.server.MinecraftServer fake;
         @Override public net.minecraft.server.MinecraftServer getServer() { return fake; }
         net.minecraft.core.RegistryAccess registries;

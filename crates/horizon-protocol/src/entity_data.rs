@@ -248,14 +248,14 @@ impl Particle {
                 data: Some(ParticleData::Mod(r.string(32767)?)),
             });
         }
-        // `minecraft:particle_type` registry order as of 26.3.
+        // `minecraft:particle_type` registry order as of 26.4.
         let data = match id {
-            1 | 2 | 36 | 121 | 125 => Some(ParticleData::State(ids::block_state(r.varint()?))),
+            1 | 2 | 37 | 121 | 125 => Some(ParticleData::State(ids::block_state(r.varint()?))),
             // 1.21.8 and older send `flash` without its colour: white, as the pinned version defaults it.
             particle_type::FLASH if ids::quirks().simple_spell_particles => {
                 Some(ParticleData::Color(-1))
             }
-            28 | 46 | 52 => Some(ParticleData::Color(r.i32()?)),
+            28 | 47 | 53 => Some(ParticleData::Color(r.i32()?)),
             21 => {
                 let color = if ids::quirks().components_before_1_21_2 {
                     legacy_rgb(r)?
@@ -294,9 +294,12 @@ impl Particle {
             particle_type::DRAGON_BREATH if ids::quirks().simple_spell_particles => {
                 Some(ParticleData::Scalar(1.0))
             }
-            particle_type::DRAGON_BREATH | 48 => Some(ParticleData::Scalar(r.f32()?)),
+            particle_type::DRAGON_BREATH | 49 => Some(ParticleData::Scalar(r.f32()?)),
+            // 26.4 `bubble_column_up` (84) and `current_down` (83) carry a
+            // float option (`popChance` / `radius`); they were simple in 26.3.
+            83 | 84 => Some(ParticleData::Scalar(r.f32()?)),
             115 => Some(ParticleData::Delay(r.varint()?)),
-            59 => {
+            60 => {
                 let at = [r.f64()?, r.f64()?, r.f64()?];
                 let color = r.i32()?;
                 let duration = if ids::quirks().trail_without_duration {
@@ -306,8 +309,8 @@ impl Particle {
                 };
                 Some(ParticleData::Trail(at, color, duration))
             }
-            57 => Some(ParticleData::Item(Template::read(r)?)),
-            58 => {
+            58 => Some(ParticleData::Item(Template::read(r)?)),
+            59 => {
                 let kind = if ids::quirks().vibration_source_identifier {
                     match r.string(32767)?.as_str() {
                         "minecraft:block" => 0,
@@ -1114,7 +1117,7 @@ mod tests {
                     let _up = ids::renumbering(version.ids().unwrap(), Way::Up);
                     Particle::read(&mut r).unwrap()
                 };
-                assert_eq!(p.id, 58);
+                assert_eq!(p.id, 59);
                 assert_eq!(p.data, Some(ParticleData::Vibration { source, ticks }));
                 assert_eq!(r.u8().unwrap(), 99);
                 let mut w = Writer::new();
@@ -1132,13 +1135,13 @@ mod tests {
         };
         let old = ServerVersion::V1_20_2.ids().unwrap();
         let particle = Particle {
-            id: 58,
+            id: 59,
             data: Some(ParticleData::Vibration {
                 source: PositionSource::Block([1, 2, 3]),
                 ticks: 20,
             }),
         };
-        // As a 1.20.2 peer holds it: vibration is particle 41 there (58 pinned).
+        // As a 1.20.2 peer holds it: vibration is particle 41 there (59 pinned).
         let mut wire_particle = particle.clone();
         wire_particle.id = 41;
         let mut w = Writer::new();
@@ -1340,10 +1343,13 @@ mod tests {
         ] {
             let ids = version.ids().unwrap();
             for (pinned, expected) in [
-                (15, ParticleData::Scalar(1.0)),
-                (23, ParticleData::ColorPower(-1, 1.0)),
-                (56, ParticleData::ColorPower(-1, 1.0)),
-                (52, ParticleData::Color(-1)),
+                (particle_type::DRAGON_BREATH, ParticleData::Scalar(1.0)),
+                (particle_type::EFFECT, ParticleData::ColorPower(-1, 1.0)),
+                (
+                    particle_type::INSTANT_EFFECT,
+                    ParticleData::ColorPower(-1, 1.0),
+                ),
+                (particle_type::FLASH, ParticleData::Color(-1)),
             ] {
                 let mut w = Writer::new();
                 w.varint(ids.particle_type.down(pinned).unwrap());
@@ -1524,7 +1530,7 @@ mod tests {
         assert_eq!(EntityData::read(&mut Reader::new(&bytes)).unwrap(), entries);
     }
 
-    /// Every particle data shape (26.3 codecs) round-trips, and a PARTICLES
+    /// Every particle data shape (26.4 codecs) round-trips, and a PARTICLES
     /// list is a VarInt count then each particle, so the entry after it
     /// still decodes.
     #[test]
@@ -1539,7 +1545,7 @@ mod tests {
             (23, Some(ParticleData::ColorPower(-1, 2.0))),
             (28, Some(ParticleData::Color(0x7f00ff00))),
             (
-                57,
+                58,
                 Some(ParticleData::Item(Stack {
                     item: 42,
                     count: 3,
@@ -1554,14 +1560,14 @@ mod tests {
                 Some(ParticleData::Mod("mymod:spark".to_owned())),
             ),
             (
-                58,
+                59,
                 Some(ParticleData::Vibration {
                     source: PositionSource::Block([-12, 64, 300]),
                     ticks: 20,
                 }),
             ),
             (
-                58,
+                59,
                 Some(ParticleData::Vibration {
                     source: PositionSource::Entity {
                         id: 99,
@@ -1570,7 +1576,7 @@ mod tests {
                     ticks: 8,
                 }),
             ),
-            (59, Some(ParticleData::Trail([1.5, -2.0, 3.25], 9, 40))),
+            (60, Some(ParticleData::Trail([1.5, -2.0, 3.25], 9, 40))),
             (115, Some(ParticleData::Delay(6))),
             (0, None),
         ]

@@ -238,8 +238,17 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
     }
-    let fluids = FluidKind::ALL
-        .map(|kind| FluidState::from_json(&format!("{{\"id\":\"{}\"}}", kind.name())).unwrap());
+    let fluids = FluidKind::ALL.map(|kind| {
+        FluidState::new(
+            kind,
+            if matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava) {
+                1
+            } else {
+                8
+            },
+            false,
+        )
+    });
     for line in fs::read_to_string(dir.join("inputs.txt"))?.lines() {
         let f: Value = serde_json::from_str(line)?;
         let player = CollisionEntity {

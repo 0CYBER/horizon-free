@@ -2202,6 +2202,9 @@ struct Tints<'a> {
     biomes: &'a Biomes,
     model_data: &'a ModelData,
     zoom: BiomeZoom,
+    /// The columns hold a biome per block (a 26.4 server's, zoomed by it): 26.4's
+    /// `ClientLevel.calculateBlockTint` reads those as they are, and `zoom` goes unused.
+    blocks: bool,
     radius: i32,
     plains: u16,
     /// Chunk x, chunk z and the section's lowest block y.
@@ -2238,6 +2241,7 @@ impl<'a> Tints<'a> {
             biomes,
             model_data,
             zoom,
+            blocks: region[1][1].is_some_and(Chunk::block_biomes),
             radius: radius.clamp(0, 7),
             plains: biomes.id("minecraft:plains"),
             origin,
@@ -2278,6 +2282,7 @@ impl<'a> Tints<'a> {
             biomes,
             model_data,
             zoom,
+            blocks: region[1][1].is_some_and(Chunk::block_biomes),
             radius: radius.clamp(0, 7),
             plains: biomes.id("minecraft:plains"),
             origin,
@@ -2359,7 +2364,14 @@ impl<'a> Tints<'a> {
         // One biome over the section and its blend margin: no zoom per block.
         let id = match self.uniform_biome() {
             Some(biome) => biome,
-            None => Self::biome_id(&self.zoom, self.region, self.plains, self.origin, at),
+            None => Self::biome_id(
+                &self.zoom,
+                self.blocks,
+                self.region,
+                self.plains,
+                self.origin,
+                at,
+            ),
         };
         let [cx, cz, base_y] = self.origin;
         let block = [cx * 16 + at[0], base_y + at[1], cz * 16 + at[2]];
@@ -2380,7 +2392,14 @@ impl<'a> Tints<'a> {
     /// The biome of block `(x, y, z)` (section-local x/z, y in 0..16), as `BiomeManager.getBiome`
     /// picks it.
     fn biome(&self, x: i32, y: i32, z: i32) -> &'a str {
-        let id = Self::biome_id(&self.zoom, self.region, self.plains, self.origin, [x, y, z]);
+        let id = Self::biome_id(
+            &self.zoom,
+            self.blocks,
+            self.region,
+            self.plains,
+            self.origin,
+            [x, y, z],
+        );
         &self.biomes.get(id).name
     }
     /// `BiomeManager.getBiome` over the loaded chunks (plains where there is none), for block
@@ -2388,13 +2407,33 @@ impl<'a> Tints<'a> {
     /// while it holds a layer.
     fn biome_id(
         zoom: &BiomeZoom,
+        blocks: bool,
         region: &[[Option<&Chunk>; 3]; 3],
         plains: u16,
         [cx, cz, base_y]: [i32; 3],
         [x, y, z]: [i32; 3],
     ) -> u16 {
-        let q = zoom.quart_at_block(BlockPos::new(cx * 16 + x, base_y + y, cz * 16 + z));
+        let block = [cx * 16 + x, base_y + y, cz * 16 + z];
+        if blocks {
+            return Self::block_biome(region, plains, [cx, cz], block);
+        }
+        let q = zoom.quart_at_block(BlockPos::new(block[0], block[1], block[2]));
         Self::quart_biome(region, plains, [cx, cz], q)
+    }
+    /// The biome of block `b` in the loaded columns around chunk `(cx, cz)` that hold one per
+    /// block, plains where there is none.
+    fn block_biome(
+        region: &[[Option<&Chunk>; 3]; 3],
+        plains: u16,
+        [cx, cz]: [i32; 2],
+        b: [i32; 3],
+    ) -> u16 {
+        let (rx, rz) = ((b[0] >> 4) - cx + 1, (b[2] >> 4) - cz + 1);
+        if (0..3).contains(&rx) && (0..3).contains(&rz) {
+            region[rz as usize][rx as usize].map_or(plains, |c| c.biome(b[0], b[1], b[2]))
+        } else {
+            plains
+        }
     }
     /// The biome of quart cell `q` in the loaded chunks around chunk `(cx, cz)`, plains where
     /// there is none.
@@ -2419,6 +2458,22 @@ impl<'a> Tints<'a> {
     /// holds one biome, every zoomed cell is that biome.
     fn uniform_biome(&mut self) -> Option<u16> {
         if let Some(uniform) = self.uniform {
+            return uniform;
+        }
+        if self.blocks {
+            // Every column's section at this height holding one biome, the same (a missing
+            // column counts as plains): the blend squares reach no other.
+            let base_y = self.origin[2];
+            let mut seen = None;
+            let uniform = self.region.iter().flatten().all(|c| {
+                let biome = match c {
+                    None => Some(u32::from(self.plains)),
+                    Some(c) => c.section_at(base_y).ok().and_then(|s| s.biomes.uniform()),
+                };
+                biome.is_some() && *seen.get_or_insert(biome) == biome
+            });
+            let uniform = uniform.then(|| seen.flatten().map(|b| b as u16)).flatten();
+            self.uniform = Some(uniform);
             return uniform;
         }
         let (r, [cx, cz, base_y]) = (self.radius, self.origin);
@@ -2529,6 +2584,10 @@ impl<'a> Tints<'a> {
                 }
                 let wx = bx + x + dx;
                 let mut biome = layer.zoomed[cell];
+                if biome == NO_BIOME && self.blocks {
+                    biome = Self::block_biome(self.region, self.plains, [cx, cz], [wx, by, wz]);
+                    layer.zoomed[cell] = biome;
+                }
                 if biome == NO_BIOME {
                     // BiomeManager.getBiome over the loaded chunks (plains
                     // where there is none): `quart_at_block`, its cell's

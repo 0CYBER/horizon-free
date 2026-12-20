@@ -10,7 +10,7 @@ impl Game<'_> {
         sheep_dye::interact(&mut self.mobs[index].clone(), &mut stack, true)
     }
 
-    /// `DyeItem.interactLivingEntity`: PLAYERS, fixed pitch, excluding the
+    /// `Sheep.mobInteract`'s dyeing: PLAYERS, fixed pitch, excluding the
     /// actor on the server because that client's item interaction plays it.
     pub(super) fn interact_sheep_dye(&mut self, index: usize, hand: Hand, client: bool) -> bool {
         let Some(mut stack) = self.with_hand(hand, |g| g.held().cloned()) else {

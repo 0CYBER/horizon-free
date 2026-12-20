@@ -96,6 +96,34 @@ class RunLoggedTest(unittest.TestCase):
                 self.assertIn('vanilla data', log)
                 self.assertEqual(printed, '')
 
+    def test_a_rejected_oracle_shows_where_javac_stopped_and_never_why(self):
+        # javac's messages quote vanilla's signatures: they stay in the log file. The line numbers do not.
+        script = ("import sys\n"
+                  "print('Vanilla.java:46: error: cannot find symbol')\n"
+                  "print('        source.setCustomName(thing);')\n"
+                  "print('  symbol:   method setCustomName(MutableComponent)')\n"
+                  "print('Vanilla.java:99: error: method does not override')\n"
+                  "print('Vanilla.java:46: error: cannot find symbol')\n"
+                  "sys.exit(1)")
+        printed, log, _ = self.run_fake(script, ('-d', 'out'), 'javac', 'compile-java',
+                                        error=subprocess.CalledProcessError)
+        self.assertIn('setCustomName(MutableComponent)', log)
+        self.assertEqual(printed.strip(), 'javac rejected the oracle at 2 place(s): Vanilla.java:46, Vanilla.java:99')
+
+    def test_a_harness_running_javac_itself_gets_the_same_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fake = Path(temporary) / 'javac'
+            fake.write_text("import sys\nprint('A.java:7: error: cannot find symbol')\nsys.exit(1)", encoding='utf-8')
+            real = subprocess.run
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), \
+                    mock.patch.object(harness.base.subprocess, 'run',
+                                      lambda command, **options: real([sys.executable, str(fake)], **options)), \
+                    (Path(temporary) / 'compile-java.log').open('w', encoding='utf-8') as log:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    harness.base.run([str(fake)], stdout=log, stderr=subprocess.STDOUT)
+        self.assertEqual(stderr.getvalue().strip(), 'javac rejected the oracle at 1 place(s): A.java:7')
+
     def test_a_compile_that_passes_prints_nothing(self):
         printed, log, _ = self.run_fake("print('Finished')", ('test', '--no-run'))
         self.assertEqual(log.strip(), 'Finished')

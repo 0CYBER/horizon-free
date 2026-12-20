@@ -16,7 +16,7 @@ public final class VanillaLivingDamageOracle {
     }
     static final class Source extends DamageSource {Data d;Source(){super(null);}@Override public Entity getEntity(){d.query("attacker");return switch(d.state().get("attacker").getAsInt()){case 0->null;case 1->d.other;case 2->d.attacker;default->throw new AssertionError();};}@Override public float getFoodExhaustion(){d.query("food-exhaustion");return single(d.state().get("food_exhaustion"));}}
     static final class Tracker extends CombatTracker {Data d;Tracker(){super(null);}@Override public void recordDamage(DamageSource s,float v){d.query("record "+bits(v));d.recorded=v;}}
-    static final class Level extends ServerLevel {Level(){super(null,null,null,null,null,null,false,0L,List.of(),false);}}
+    static final class Level extends ServerLevel {Level(){super(null,null,null,null,null,null,List.of(),false);}}
     static final class Actor extends net.minecraft.world.entity.decoration.ArmorStand {Actor(){super(null,null);}
 
         Data d;
@@ -53,7 +53,7 @@ public final class VanillaLivingDamageOracle {
     public static void main(String[] args)throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();net.minecraft.server.Bootstrap.bootStrap();var u=Class.forName("sun.misc.Unsafe");var uf=u.getDeclaredField("theUnsafe");uf.setAccessible(true);unsafe=uf.get(null);allocate=u.getMethod("allocateInstance",Class.class);var level=make(Level.class);Path dir=Path.of(args[1]);
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var lines=Files.lines(dir.resolve("inputs.txt"))){for(var line:(Iterable<String>)lines::iterator){var f=JsonParser.parseString(line).getAsJsonObject();var d=new Data();d.f=f;d.out=out;d.reset();d.other=make(Actor.class);d.other.d=d;d.attacker=make(Human.class);d.attacker.d=d;d.tracker=make(Tracker.class);d.tracker.d=d;var source=make(Source.class);source.d=d;boolean player=f.get("player").getAsBoolean();if(player){var actor=make(Human.class);actor.d=d;d.actor=actor;}else{var actor=make(Actor.class);actor.d=d;d.actor=actor;}
-            try{if(player)((Human)d.actor).run(level,source,single(f.get("damage")));else ((Actor)d.actor).run(level,source,single(f.get("damage")));out.println("result ok");}catch(Stop e){out.println("result error");}
+            try{if(player)((Human)d.actor).run(level,source,single(f.get("damage")));else ((Actor)d.actor).run(level,source,single(f.get("damage")));out.println("result ok");}catch(Stop|IllegalArgumentException e){out.println("result error");}
             out.println("final "+bits(d.health)+" "+bits(d.absorption)+" "+bits(d.exhaustion)+" "+bits(d.recorded));out.println("queries "+d.calls);
         }}
     }

@@ -146,7 +146,7 @@ horizon-client-lib mobs::ai::dolphin_noai_air_tests::normal_dolphins_keep_their_
 horizon-client-lib mobs::ai::endermite_goal_tests::an_endermite_takes_the_hostile_goal_list lib daily resources
 horizon-client-lib mobs::ai::forgiveness_tests::peaceful_drops_an_iron_golems_existing_player_target lib daily resources
 horizon-client-lib mobs::ai::fox_screech_tests::a_fox_screeches_only_at_night_with_no_player_near lib daily resources
-horizon-client-lib mobs::ai::freeze_tests::a_skeleton_never_freezes lib daily resources
+horizon-client-lib mobs::ai::freeze_tests::undead_mobs_never_freeze lib daily resources
 horizon-client-lib mobs::ai::hit_effect_tests::a_melee_effect_rides_the_hit_onto_a_mob lib daily resources
 horizon-client-lib mobs::ai::hit_effect_tests::an_easy_cave_spiders_bite_carries_no_effect lib daily resources
 horizon-client-lib mobs::ai::hurt_teleport_contact_tests::a_burning_teleport_does_not_take_the_old_spots_fire_along lib daily resources

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Compare sound event resolution with the vanilla 26.3 client.
+"""Compare sound event resolution with the vanilla 26.4 client.
 
 The oracle builds the real `SoundManager` registry from the client asset root
 (`SoundManager.prepare` + `Preparations.apply`: sounds.json, `replace`,
 subtitles, file validation against the listed .ogg resources, event references
 weighing as much as their event) and resolves seeded `SimpleSoundInstance`s:
-`getOrResolve`, `getVolume`, `getPitch`, `Sound.getAttenuationDistance`, the
-stream/preload/type fields and the instance random's next draw. Horizon's
-`SoundRegistry` + `SoundEngine::resolve` replay the same inputs.
+`resolveAndSelectSound`, `getVolume`, `getPitch`, `Sound.getAttenuationDistance`,
+the stream/preload/type fields and the instance random's next draw. An event
+that is not registered, or has nothing to play, resolves to no sound
+(`sound=none`). Horizon's `SoundRegistry` + `SoundEngine::resolve` replay the
+same inputs.
 """
 import json
 import random
@@ -41,9 +43,9 @@ def main():
     matched, report = h.run_harness(
         'sound-events', 'VanillaSoundEventOracle', 'sound_event_fixture', ''.join(l + '\n' for l in lines),
         java_args=[h.RESOURCES], rust_args=[h.RESOURCES],
-        scope='Real SoundManager.prepare/Preparations.apply over the client asset root and SimpleSoundInstance.getOrResolve/getVolume/getPitch '
+        scope='Real SoundManager.prepare/Preparations.apply over the client asset root and SimpleSoundInstance.resolveAndSelectSound/getVolume/getPitch '
               'for every sounds.json event with seeded randoms (weighted choice, nested event references, MultipliedFloats volume/pitch, '
-              'stream/preload/attenuation fields, EMPTY and INTENTIONALLY_EMPTY sentinels, draw counts) and the full registered event list.')
+              'stream/preload/attenuation fields, unresolved events with no sound, draw counts) and the full registered event list.')
     print(f'{matched:,} sound event lines match the pinned client ({len(lines):,} resolutions): {report}', flush=True)
 
 

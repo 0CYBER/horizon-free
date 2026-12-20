@@ -523,14 +523,14 @@ fn zombie_villager_type(cx: &mut Cx) {
             return;
         }
         if e.get("ZombieType").is_none() {
-            let profession = as_int(e.get("VillagerProfession"), -1);
-            // Vanilla picks a random profession for an invalid one: nothing to match there.
-            let profession = if (0..6).contains(&profession) {
+            // 26.4: ZombieType is the profession plus one; an invalid profession gives 0 (a plain zombie).
+            let profession = as_int(e.get("VillagerProfession"), 0);
+            let profession = if (0..=4).contains(&profession) {
                 profession
             } else {
-                0
+                -1
             };
-            set(e, "ZombieType", Tag::Int(profession));
+            set(e, "ZombieType", Tag::Int(profession + 1));
         }
         remove(e, "IsVillager");
     });

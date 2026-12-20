@@ -398,7 +398,10 @@ fn companions_group_under_their_primary_card() {
     );
     let body = details_body(&index, index.project("coords_hud").unwrap());
     assert!(body.contains("## Components"), "{body}");
-    assert!(body.contains("Soft Glow (shader) 1.0.0 for 26.3"), "{body}");
+    assert!(
+        body.contains(&format!("Soft Glow (shader) 1.0.0 for {GAME}")),
+        "{body}"
+    );
     let body = details_body(&index, index.project("glow").unwrap());
     assert!(body.starts_with("Part of Coordinates HUD."), "{body}");
     // A group stays listed while any member supports the game: with the
@@ -625,12 +628,21 @@ fn installs_combined_native_content_as_one_hmod() {
     let b = "b".repeat(40);
     let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
     for (name, text) in [
-        ("Cargo.toml", "[package]\nname='coords_hud'\nversion='0.1.0'\n".into()),
+        (
+            "Cargo.toml",
+            "[package]\nname='coords_hud'\nversion='0.1.0'\n".into(),
+        ),
         ("src/lib.rs", "fn hook() {}".into()),
-        ("horizon-mod.toml", format!("id='coords_hud'\nname='Sound proof'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{GAME}'\nhorizon='{a}'\nmixins='{b}'\n")),
+        (
+            "horizon-mod.toml",
+            format!(
+                "id='coords_hud'\nname='Sound proof'\nversion='0.1.0'\napi='0.2'\ncapabilities=['registries']\n[native]\ngame='{GAME}'\nhorizon='{a}'\nmixins='{b}'\n"
+            ),
+        ),
         ("assets/coords_hud/sounds.json", "{}".into()),
     ] {
-        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
         zip.write_all(text.as_bytes()).unwrap();
     }
     zip.finish().unwrap();
@@ -2870,6 +2882,24 @@ fn details_dependencies_uses_newest_installable_version() {
     assert_eq!(deps.len(), 1);
     assert_eq!(deps[0].id, "core");
     assert_eq!(deps[0].name.as_deref(), Some("Core Lib"));
+}
+
+#[test]
+fn older_registry_packs_remain_selectable_with_a_warning() {
+    use super::super::{pick, Support};
+    let index = sample();
+    let mut p = index.project("coords_hud").unwrap().clone();
+    p.versions[0].game = "26.3".into();
+    for kind in [index::Kind::ResourcePack, index::Kind::DataPack] {
+        p.kind = kind;
+        let project = project_of(&index, &p).unwrap();
+        assert!(matches!(project.support(), Support::Partial(_)));
+        let versions = [version_of(&index, &p, &p.versions[0])];
+        assert_eq!(
+            pick(project.kind, &versions, false).unwrap().game_versions,
+            ["26.3"]
+        );
+    }
 }
 
 #[test]

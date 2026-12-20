@@ -49,6 +49,9 @@ impl ArmorWorld for World<'_> {
     fn modify_armor_effectiveness(&mut self, _: (), _: (), v: f32) -> io::Result<f32> {
         Ok(v)
     }
+    fn invalid_armor_clamp(&mut self) -> Self::Error {
+        io::Error::other("invalid armor clamp range")
+    }
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = crate::args().nth(1).unwrap();

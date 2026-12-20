@@ -2345,8 +2345,9 @@ fn a_named_effect_particle_is_sent_only_to_horizon_clients() {
         b'w', b'i', b'r', b'l',
     ];
     // ClientboundSetEntityDataPacket: the packet's id, then the entity's.
+    const SET_ENTITY_DATA: u8 = horizon_protocol::ids::play::clientbound::SET_ENTITY_DATA as u8;
     let data = |entity: u8, entries: &[&[u8]]| {
-        let mut body = vec![101, entity];
+        let mut body = vec![SET_ENTITY_DATA, entity];
         body.extend(entries.concat());
         body.push(0xFF);
         body
@@ -2398,7 +2399,7 @@ fn a_named_effect_particle_is_sent_only_to_horizon_clients() {
                 crate::lan::Out::Disconnect(_) => panic!("disconnected"),
             }
         }
-        bodies.retain(|body| body.first() == Some(&101));
+        bodies.retain(|body| body.first() == Some(&SET_ENTITY_DATA));
         bodies
     };
     let zombie = |id: i32, meta: Vec<(u8, i32, Value)>| EntityState {
@@ -3291,7 +3292,7 @@ fn a_release_shoots_before_the_move_behind_it() {
 /// carries came a tick after the Lunge's impulse (lunge_motion).
 #[test]
 fn a_stab_keeps_the_move_behind_it_in_its_tick() {
-    let (hub, handled, before) = drain_action_then_move(8);
+    let (hub, handled, before) = drain_action_then_move(9);
     assert!(
         matches!(handled[..], [S::PlayerAction(_)]),
         "the game was handed {handled:?}"

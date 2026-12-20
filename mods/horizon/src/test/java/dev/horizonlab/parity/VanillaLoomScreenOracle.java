@@ -1,13 +1,20 @@
 package dev.horizonlab.parity;
 
 import com.google.gson.*;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import net.minecraft.client.gui.GuiPipeline;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import net.minecraft.client.InputType;
+import net.minecraft.client.StringSplitter;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.ScrollableLayout;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.inventory.tooltip.TooltipComponent;
 import net.minecraft.client.gui.screens.inventory.CrafterScreen;
 import net.minecraft.client.gui.screens.inventory.LoomScreen;
 import net.minecraft.client.model.object.banner.BannerFlagModel;
@@ -33,9 +40,10 @@ import org.joml.Matrix3x2fStack;
 
 /**
  * Original oracle for the loom and crafter screens' own drawing: vanilla's
- * LoomScreen.extractBackground (slot icons, scroller, pattern buttons with
- * their banner swatches and tooltips, the result banner or the six-layer
- * error) and CrafterScreen's background, disabled slots and redstone arrow,
+ * LoomScreen.extractBackground (slot icons, the result banner or the
+ * six-layer error) and its pattern-area scrollable layout (pattern buttons
+ * with their banner swatches and tooltips, then the scroller), and
+ * CrafterScreen's background, disabled slot widgets and redstone arrow,
  * on screens and menus whose fields come from the case, recording every
  * GuiGraphicsExtractor call they make.
  */
@@ -53,9 +61,15 @@ public final class VanillaLoomScreenOracle {
         Field f = owner.getDeclaredField(name);
         long offset = (long) unsafe.getClass().getMethod("objectFieldOffset", Field.class).invoke(unsafe, f);
         Class<?> t = f.getType();
-        String setter = t == int.class ? "putInt" : t == boolean.class ? "putBoolean" : t == float.class ? "putFloat" : t == long.class ? "putLong" : "putObject";
+        String setter = t == int.class ? "putInt" : t == boolean.class ? "putBoolean" : t == float.class ? "putFloat" : t == long.class ? "putLong" : t == double.class ? "putDouble" : "putObject";
         Class<?> param = t.isPrimitive() ? t : Object.class;
         unsafe.getClass().getMethod(setter, Object.class, long.class, param).invoke(unsafe, target, offset, value);
+    }
+
+    static Object field(Object target, Class<?> owner, String name) throws Exception {
+        Field f = owner.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
     }
 
     static net.minecraft.client.Minecraft mc;
@@ -67,6 +81,13 @@ public final class VanillaLoomScreenOracle {
             var gui = alloc(net.minecraft.client.gui.Gui.class);
             put(gui, net.minecraft.client.gui.Gui.class, "hud", alloc(net.minecraft.client.gui.Hud.class));
             put(mc, net.minecraft.client.Minecraft.class, "gui", gui);
+            put(mc, net.minecraft.client.Minecraft.class, "lastInputType", InputType.MOUSE);
+            var font = alloc(net.minecraft.client.gui.Font.class);
+            put(font, net.minecraft.client.gui.Font.class, "splitter", new StringSplitter((codePoint, style) -> 6f));
+            put(mc, net.minecraft.client.Minecraft.class, "font", font);
+            var instance = net.minecraft.client.Minecraft.class.getDeclaredField("instance");
+            instance.setAccessible(true);
+            instance.set(null, mc);
         }
         return mc;
     }
@@ -79,13 +100,23 @@ public final class VanillaLoomScreenOracle {
     public static final class Capture extends GuiGraphicsExtractor {
         JsonArray draws;
         Matrix3x2fStack stack;
+        int mouseX, mouseY;
+        Deque<int[]> scissors;
         Map<TextureAtlasSprite, String> names = new IdentityHashMap<>();
         private Capture() { super(null, null, 0, 0); }
         @Override public int guiWidth() { return c.get("width").getAsInt(); }
         @Override public int guiHeight() { return c.get("height").getAsInt(); }
+        @Override public int mouseX() { return mouseX; }
+        @Override public int mouseY() { return mouseY; }
         @Override public Matrix3x2fStack pose() { return stack; }
         @Override public void nextStratum() { }
         @Override public void requestCursor(com.mojang.blaze3d.platform.cursor.CursorType type) { }
+        @Override public void enableScissor(int x0, int y0, int x1, int y1) { scissors.push(new int[] {x0, y0, x1, y1}); }
+        @Override public void disableScissor() { if (!scissors.isEmpty()) scissors.pop(); }
+        @Override public boolean containsPointInScissor(int x, int y) {
+            var s = scissors.peek();
+            return s == null || (x >= s[0] && x < s[2] && y >= s[1] && y < s[3]);
+        }
         JsonObject add(String type) {
             var o = new JsonObject();
             o.addProperty("t", type);
@@ -98,18 +129,18 @@ public final class VanillaLoomScreenOracle {
             var o = add("gradient");
             o.addProperty("x1", x1); o.addProperty("y1", y1);
         }
-        @Override public void fill(RenderPipeline p, int x0, int y0, int x1, int y1, int color) {
+        @Override public void fill(GuiPipeline p, int x0, int y0, int x1, int y1, int color) {
             var o = add("fill");
             o.addProperty("x0", tx(Math.min(x0, x1))); o.addProperty("y0", ty(Math.min(y0, y1)));
             o.addProperty("x1", tx(Math.max(x0, x1))); o.addProperty("y1", ty(Math.max(y0, y1)));
             o.addProperty("color", color);
         }
-        @Override public void blitSprite(RenderPipeline p, Identifier id, int x, int y, int w, int h, int color) {
+        @Override public void blitSprite(GuiPipeline p, Identifier id, int x, int y, int w, int h, int color) {
             var o = add("sprite");
             o.addProperty("id", id.getPath());
             o.addProperty("x", tx(x)); o.addProperty("y", ty(y)); o.addProperty("w", w); o.addProperty("h", h);
         }
-        @Override public void blit(RenderPipeline p, Identifier texture, int x, int y, float u, float v, int w, int h, int srcW, int srcH, int texW, int texH, int color) {
+        @Override public void blit(GuiPipeline p, Identifier texture, int x, int y, float u, float v, int w, int h, int srcW, int srcH, int texW, int texH, int color) {
             var o = add("blit");
             o.addProperty("texture", texture.getPath());
             o.addProperty("x", tx(x)); o.addProperty("y", ty(y)); o.addProperty("w", w); o.addProperty("h", h);
@@ -153,6 +184,13 @@ public final class VanillaLoomScreenOracle {
             var o = add("tooltip");
             o.addProperty("key", text.getContents() instanceof TranslatableContents t ? t.getKey() : text.getString());
         }
+        @Override public void setTooltipForNextFrame(net.minecraft.client.gui.Font font, List<FormattedCharSequence> lines, Optional<TooltipComponent> image,
+                                                     ClientTooltipPositioner positioner, int x, int y, boolean replace, Identifier style, int extraSpace) {
+            var o = add("tooltip");
+            var key = new StringBuilder();
+            for (var line : lines) line.accept((i, s, cp) -> { key.appendCodePoint(cp); return true; });
+            o.addProperty("key", key.toString());
+        }
     }
 
     static Holder<BannerPattern> pattern(String id) {
@@ -171,7 +209,7 @@ public final class VanillaLoomScreenOracle {
     static Slot slot(String item, int x, int y) {
         var container = new SimpleContainer(1);
         if (item != null) container.setItem(0, new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(item))));
-        return new Slot(container, 0, x, y);
+        return new Slot(container, 0, x, y, Slot.Section.CONTAINER);
     }
 
     static String opt(String key) {
@@ -199,19 +237,26 @@ public final class VanillaLoomScreenOracle {
         put(screen, AbstractContainerScreen.class, "topPos", c.get("top").getAsInt());
         put(screen, net.minecraft.client.gui.screens.Screen.class, "width", c.get("width").getAsInt());
         put(screen, net.minecraft.client.gui.screens.Screen.class, "height", c.get("height").getAsInt());
-        put(screen, LoomScreen.class, "displayPatterns", c.get("display").getAsBoolean());
         put(screen, LoomScreen.class, "hasMaxPatterns", c.get("hasMax").getAsBoolean());
-        put(screen, LoomScreen.class, "scrollOffs", c.get("scroll").getAsFloat());
-        put(screen, LoomScreen.class, "startRow", c.get("startRow").getAsInt());
         put(screen, LoomScreen.class, "resultBannerPatterns", c.has("resultLayers") ? layers(c.getAsJsonArray("resultLayers")) : null);
+        put(screen, LoomScreen.class, "flag", alloc(BannerFlagModel.class));
+        // The pattern area's scroll in pixels: the case's first row, at 14px a row.
+        put(screen, LoomScreen.class, "patternScrollAmount", (double) (c.get("startRow").getAsInt() * 14));
+        put(screen, net.minecraft.client.gui.screens.Screen.class, "children", new ArrayList<>());
+        put(screen, net.minecraft.client.gui.screens.Screen.class, "narratables", new ArrayList<>());
+        put(screen, net.minecraft.client.gui.screens.Screen.class, "renderables", new ArrayList<>());
         ItemStack dye = opt("dyeStack") == null ? ItemStack.EMPTY : new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(opt("dyeStack"))));
         put(screen, LoomScreen.class, "dyeStack", dye);
-        try {
-            screen.extractBackground(g, c.get("mouseX").getAsInt(), c.get("mouseY").getAsInt(), 0f);
-        } catch (NullPointerException e) {
-            // Lighting setup for the items after the background: no game renderer here.
-            if (System.getenv("ORACLE_TRACE") != null) e.printStackTrace();
-        }
+        g.mouseX = c.get("mouseX").getAsInt();
+        g.mouseY = c.get("mouseY").getAsInt();
+        screen.extractBackground(g);
+        // The pattern buttons and scroller are widgets in a scrollable layout now.
+        var initPatterns = LoomScreen.class.getDeclaredMethod("initPatterns", List.class, ItemStack.class);
+        initPatterns.setAccessible(true);
+        initPatterns.invoke(screen, c.get("display").getAsBoolean() ? patterns : List.of(), dye);
+        var area = (ScrollableLayout) field(screen, LoomScreen.class, "recipeArea");
+        var container = (AbstractWidget) field(area, ScrollableLayout.class, "container");
+        container.extractRenderState(g);
     }
 
     static void crafter(Capture g) throws Exception {
@@ -231,22 +276,20 @@ public final class VanillaLoomScreenOracle {
         put(screen, AbstractContainerScreen.class, "topPos", top);
         put(screen, net.minecraft.client.gui.screens.Screen.class, "width", c.get("width").getAsInt());
         put(screen, net.minecraft.client.gui.screens.Screen.class, "height", c.get("height").getAsInt());
-        screen.extractBackground(g, 0, 0, 0f);
-        // AbstractContainerScreen.extractSlots: the slots under the menu's offset.
-        g.stack.pushMatrix();
-        g.stack.translate(left, top);
-        Method extractSlot = CrafterScreen.class.getDeclaredMethod("extractSlot", GuiGraphicsExtractor.class, Slot.class, int.class, int.class);
-        extractSlot.setAccessible(true);
+        g.mouseX = -100;
+        g.mouseY = -100;
+        screen.extractBackground(g);
+        // The disabled slots are CrafterSlotWidgets now: only they draw here.
         for (int y = 0; y < 3; y++) {
             for (int x = 0; x < 3; x++) {
                 int i = x + y * 3;
                 if (!disabled.get(i).getAsBoolean()) continue;
                 var slot = new CrafterSlot(new SimpleContainer(9), i, 26 + x * 18, 17 + y * 18, menu);
                 put(slot, Slot.class, "index", i);
-                extractSlot.invoke(screen, g, slot, -100, -100);
+                var widget = new net.minecraft.client.gui.components.inventory.CrafterSlotWidget(slot, minecraft(), 176, left, top);
+                widget.extractRenderState(g);
             }
         }
-        g.stack.popMatrix();
         Method redstone = CrafterScreen.class.getDeclaredMethod("extractRedstone", GuiGraphicsExtractor.class);
         redstone.setAccessible(true);
         redstone.invoke(screen, g);
@@ -254,6 +297,15 @@ public final class VanillaLoomScreenOracle {
 
     public static void main(String[] args) throws Exception {
         ParityData.init();
+        // No translations: a pattern button's tooltip lines stay translation keys.
+        net.minecraft.locale.Language.inject(new net.minecraft.locale.Language() {
+            @Override public String getOrDefault(String id, String fallback) { return fallback; }
+            @Override public boolean has(String id) { return false; }
+            @Override public boolean isDefaultRightToLeft() { return false; }
+            @Override public net.minecraft.util.FormattedCharSequence getVisualOrder(net.minecraft.network.chat.FormattedText text) {
+                return net.minecraft.locale.Language.DEFAULT_INSTANCE.getVisualOrder(text);
+            }
+        });
         var field = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
         field.setAccessible(true);
         unsafe = field.get(null);
@@ -267,6 +319,7 @@ public final class VanillaLoomScreenOracle {
                 var g = alloc(Capture.class);
                 g.draws = new JsonArray();
                 g.stack = new Matrix3x2fStack(16);
+                g.scissors = new ArrayDeque<>();
                 put(g, GuiGraphicsExtractor.class, "pose", g.stack);
                 if (c.get("screen").getAsString().equals("loom")) loom(g); else crafter(g);
                 result.add("draws", g.draws);

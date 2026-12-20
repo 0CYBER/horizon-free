@@ -110,8 +110,13 @@ impl Game<'_> {
             r.painting_variants = painting_variants;
             let bits = ceil_log2(biomes.len());
             let column = r.chunk_format.layout();
-            r.chunk_format =
-                Arc::new(ChunkFormat::new(&r.dimension, biomes, bits).in_column(column));
+            let noise_biomes =
+                r.session.server_version() != horizon_protocol::adapter::ServerVersion::Current;
+            r.chunk_format = Arc::new(
+                ChunkFormat::new(&r.dimension, biomes, bits)
+                    .with_noise_biomes(noise_biomes)
+                    .in_column(column),
+            );
             r.registries = registries;
             r.resolve_clocks();
         }
@@ -185,7 +190,10 @@ impl Game<'_> {
         self.world.day_time = r.clock_time(r.default_clock);
         r.level = spawn.dimension.clone();
         r.level_key = mod_api::__private::dimension_key(&spawn.dimension);
-        r.hashed_seed = spawn.seed;
+        // 26.4's spawn info has no seed (its chunks hold their biomes zoomed); an older server's
+        // adapter keeps the one it sent.
+        let biome_seed = r.session.biome_seed();
+        r.hashed_seed = biome_seed.unwrap_or(0);
         r.game_mode = spawn.game_type;
         r.flat = spawn.flat;
         r.loaded_sent = false;
@@ -230,7 +238,7 @@ impl Game<'_> {
             streaming.radius = self.streaming.radius;
             self.streaming = streaming;
             let (time, day) = (self.world.game_time, self.world.day_time);
-            self.reset_client_world(spawn.seed);
+            self.reset_client_world(biome_seed.unwrap_or(0));
             // Entity IDs belong to this ClientLevel, not the connection. A
             // same-level respawn keeps it; a replacement invalidates handles.
             self.native_lifecycle_open_started();
@@ -278,14 +286,18 @@ impl Game<'_> {
             }
         }
         self.streaming.relight_resent = relight_resent;
+        if biome_seed.is_none() {
+            self.clear_lod_for_world_entry();
+        }
         let has_sky = self
             .remote
             .as_ref()
             .is_none_or(|r| r.dimension.has_skylight);
         self.streaming.sky_light = has_sky;
         self.streaming.nether_shading = self.nether_lighting();
-        // The seed in SpawnInfo is already the hashed one the client's BiomeManager holds.
-        self.streaming.biome_zoom = horizon_core::biome::BiomeZoom::new(spawn.seed);
+        // An older server's seed is already the hashed one its client's BiomeManager holds; a
+        // 26.4 server's chunks hold a biome per block, which no zoom reads.
+        self.streaming.biome_zoom = horizon_core::biome::BiomeZoom::new(biome_seed.unwrap_or(0));
         let player = self.player.as_ref();
         self.particles
             .detach_tracking_target(TrackingTarget::LocalPlayer, || {

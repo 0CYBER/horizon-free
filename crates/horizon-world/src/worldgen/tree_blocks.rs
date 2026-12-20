@@ -63,7 +63,7 @@ impl std::fmt::Debug for TreeBlocks {
             .finish_non_exhaustive()
     }
 }
-const DEFAULTS: [&str; 20] = [
+const DEFAULTS: [&str; 21] = [
     "minecraft:cobblestone",
     "minecraft:mossy_cobblestone",
     "minecraft:chest",
@@ -84,6 +84,7 @@ const DEFAULTS: [&str; 20] = [
     "minecraft:cave_air",
     "minecraft:dirt",
     "minecraft:mud",
+    "minecraft:glass",
 ];
 const DISTANCE_TEXT: [&str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"];
 impl TreeBlocks {
@@ -319,6 +320,7 @@ impl TreeBlocks {
             Some(d) => Some(i32::from(*d)),
         }
     }
+    /// `Block.defaultBlockState`: the block's default state.
     pub(crate) fn default_state(&self, name: &str) -> Option<BlockStateId> {
         self.defaults.get(name).copied()
     }
@@ -482,13 +484,6 @@ impl PosSet {
     pub(crate) fn to_vec(&self) -> Vec<[i32; 3]> {
         self.0.entries().map(|(k, _)| k.0).collect()
     }
-    /// iterator().next() followed by iterator.remove().
-    pub(crate) fn pop_first(&mut self) -> Option<[i32; 3]> {
-        let mut cursor = self.0.cursor();
-        let first = self.0.next_entry(&mut cursor).ok().flatten()?.0.0;
-        self.0.remove_current(&mut cursor).ok()?;
-        Some(first)
-    }
 }
 
 /// Util.shuffle (Fisher-Yates from the end with nextInt(i)).
@@ -522,8 +517,7 @@ mod tests {
             (h ^ (h >> 16)) & 15
         });
         assert_eq!(set.to_vec(), expected);
-        assert_eq!(set.pop_first(), Some(expected[0]));
-        assert!(!set.contains(expected[0]));
+        assert_eq!(set.iter().next(), expected.first().copied());
     }
     #[test]
     fn fisher_yates_matches_native_draw_order() {

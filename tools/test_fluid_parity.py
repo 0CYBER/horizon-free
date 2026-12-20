@@ -29,13 +29,15 @@ def codec_corpus():
     for name in ['empty','water','flowing_water','lava','flowing_lava','missing','minecraft:water',':water','MINECRAFT:water','']:
         for definition in [name,{'id':name},{'id':name,'properties':None},{'id':name,'properties':[]},{'id':name,'properties':{'unknown':'x'}}]:
             yield definition
-        for falling,level in itertools.product([None,True,False,0,1,'true','false','TRUE','False',{},[]],
+        for source,level in itertools.product([None,True,False,0,1,'true','false','TRUE','False',{},[]],
                 [None,True,False,0,1,8,9,'0','1','8','9','-1','+2','003','٢','３','2147483648','1.0',' 1',{},[]]):
-            yield {'id':name,'properties':{'falling':falling,'level':level}}
+            yield {'id':name,'properties':{'source':source,'level':level}}
+        yield {'id':name,'properties':{'falling':'true','level':'8'}}
     for definition in [None,True,0,[],{}, {'id':None}, {'id':3}, {'Name':'minecraft:water'}]:yield definition
-    for name in ['water','flowing_water','lava','flowing_lava']:
-        for falling in ['true','false']:
-            for level in range(1,9):yield {'id':name,'properties':{'falling':falling,'level':str(level)}}
+    # 26.4: water and lava are the registry's only flowing fluids, with source and level (1-8) as properties.
+    for name in ['water','lava']:
+        for source in ['true','false']:
+            for level in range(1,9):yield {'id':name,'properties':{'source':source,'level':str(level)}}
 
 
 def main():
@@ -58,7 +60,7 @@ def main():
     for side in jars:java(side,'export',build/f'facts-{side}.json')
     facts=json.loads((build/'facts-server.json').read_text())
     if facts!=json.loads((build/'facts-client.json').read_text()):raise ValueError('reference block-state registries differ')
-    if len(facts['states'])!=35723:raise ValueError('incomplete pinned block-state registry')
+    if len(facts['states'])!=37840:raise ValueError('incomplete pinned block-state registry')
     fixtures=list(corpus(facts));inputs=build/'inputs.txt';inputs.write_text(''.join(json.dumps(value,separators=(',',':'))+'\n' for value in fixtures),encoding='utf-8')
     codec_inputs=build/'codec-inputs.txt';codec_fixtures=list(codec_corpus());codec_inputs.write_text(''.join(json.dumps(v,separators=(',',':'))+'\n' for v in codec_fixtures),encoding='utf-8')
     fixture_paths=[inputs,codec_inputs,build/'facts-client.json',build/'facts-server.json'];tested_fixtures=base.source_hashes(fixture_paths)
@@ -71,7 +73,7 @@ def main():
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} fluid output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
-    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'block_states':len(facts['states']),'fluid_kinds':5,'codec_fixtures':len(codec_fixtures),'fixtures':len(fixtures),'requested_height_queries':len(fixtures)*2,'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'FluidState.CODEC decoding and encoding include all 37 states, object-only identifiers, lenient missing/invalid properties, Unicode integer levels and native defaults. Legacy conversion is checked for codec-derived fluid states as well. Native fluid identity, amount, falling/source/full flags, own-height bits and legacy block conversion for every pinned block state; all fluid-family identity pairs. Surface and camera height query order, above-fluid family checks, source-only downward-face support checks, coordinate wrapping and injected query failures are compared. The fixture supplies stone/air support states; general block support shapes, fluid spreading/ticks, entities and rendering remain outside this comparison.'}
+    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'block_states':len(facts['states']),'fluid_kinds':3,'codec_fixtures':len(codec_fixtures),'fixtures':len(fixtures),'requested_height_queries':len(fixtures)*2,'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'FluidState.CODEC decoding and encoding include all 33 states, object-only identifiers, lenient missing/invalid properties, Unicode integer levels and native defaults. Legacy conversion is checked for codec-derived fluid states as well. Native fluid identity, amount, falling/source/full flags, own-height bits and legacy block conversion for every pinned block state; all fluid-family identity pairs. Surface and camera height query order, above-fluid family checks, source-only downward-face support checks, coordinate wrapping and injected query failures are compared. The fixture supplies stone/air support states; general block support shapes, fluid spreading/ticks, entities and rendering remain outside this comparison.'}
     lab.write_json(report_path,report);print(f'Scoped fluid parity passed: {report_path}')
 
 

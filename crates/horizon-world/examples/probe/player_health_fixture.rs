@@ -142,7 +142,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|v| writeln!(cb.out, "float {:08x}", f32_bits(v)).map_err(|_| ())),
                 "hurt" => state
                     .bind(&mut cb)
-                    .is_hurt()
+                    .can_heal_naturally()
                     .map_err(|_| ())
                     .and_then(|v| writeln!(cb.out, "bool {v}").map_err(|_| ())),
                 "dead" => state

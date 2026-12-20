@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Horizon's Minecraft Java Edition 26.3 network protocol (version 777)"
+description = "Horizon's Minecraft Java Edition 26.4 network protocol (version 778)"
 
 [dependencies]
 horizon-mod-runtime = { path = "../horizon-mod-runtime" }
@@ -22,6 +22,10 @@ sha1 = "0.10"
 sha2 = "0.10"
 # AES-NI at run time on x86 for the connection cipher (crypto/blocks.rs).
 aes = "0.8.4"
+# 26.4's login key exchange (X25519) and its HKDF/HMAC-SHA256 key schedule.
+curve25519-dalek = "4.1"
+hkdf = "0.12"
+hmac = "0.12"
 socket2 = { version = "0.5", features = ["all"] }
 
 # The name servers of Windows' network adapters, for Minecraft SRV redirects.

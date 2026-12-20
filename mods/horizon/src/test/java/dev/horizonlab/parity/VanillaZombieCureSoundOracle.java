@@ -21,7 +21,7 @@ public final class VanillaZombieCureSoundOracle {
     static String d(double value) { return String.format("%016x", Double.doubleToRawLongBits(value)); }
     static final class World extends ClientLevel {
         String sound;
-        World() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        World() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public void playLocalSound(double x, double y, double z, SoundEvent event,
                 SoundSource source, float volume, float pitch, boolean delay) {
             if (sound != null) throw new AssertionError("More than one cure sound");

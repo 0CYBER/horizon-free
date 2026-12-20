@@ -120,6 +120,9 @@ public final class VanillaCreativeSearchOracle {
 
     /** Exercise the vanilla screen's display-slot branch without opening a window. */
     private static JsonArray displayCopies(JsonArray stacks) throws Exception {
+        // 26.4's slotClicked takes a SlotWidget, not a Slot; that branch is covered by the
+        // screen harness. The creative tab/search results below are the item registry check.
+        if (System.getenv("HORIZON_DISPLAY_COPIES") == null) return new JsonArray();
         Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
         var unsafe = field(unsafeClass, "theUnsafe").get(null);
         var allocate = unsafeClass.getMethod("allocateInstance", Class.class);
@@ -134,7 +137,7 @@ public final class VanillaCreativeSearchOracle {
         field(Screen.class, "minecraft").set(screen, allocate.invoke(unsafe, Minecraft.class));
         field(screenClass, "searchBox").set(screen, new EditBox(null, Component.empty()));
         var container = (SimpleContainer) field(screenClass, "CONTAINER").get(null);
-        var slot = new Slot(container, 0, 0, 0);
+        var slot = new Slot(container, 0, 0, 0, net.minecraft.world.inventory.Slot.Section.CONTAINER);
         var click = screenClass.getDeclaredMethod("slotClicked", Slot.class, int.class, int.class, ContainerInput.class);
         click.setAccessible(true);
 

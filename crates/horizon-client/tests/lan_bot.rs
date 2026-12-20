@@ -109,15 +109,23 @@ fn connect(port: u16, name: &str, known_pack: bool) -> Result<Bot, String> {
         .encode(),
     )
     .map_err(e)?;
+    let mut threshold = None;
     loop {
         let (id, payload) = c.recv().map_err(e)?;
         match login::Clientbound::decode(id, &payload).map_err(e)? {
-            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+            login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
             login::Clientbound::LoginFinished(p) => {
                 assert_eq!(p.profile.name, name);
                 assert_eq!(p.profile.uuid, offline_uuid(name));
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-                    .map_err(e)?;
+                // LoginFinished's options turn compression on around the acknowledgement.
+                horizon_protocol::login_client::apply_connection_options(
+                    &mut c,
+                    p.options,
+                    threshold,
+                    None,
+                    &login::Serverbound::LoginAcknowledged(Empty).encode(),
+                )
+                .map_err(e)?;
                 break;
             }
             login::Clientbound::Disconnect(d) => return Err(d.reason_json),
@@ -926,8 +934,11 @@ fn a_signed_in_hosts_lan_authenticates_guests_but_not_its_own_player() {
     let lan = Lan::start_with(sync, net).unwrap();
     let guest = Connection::connect("127.0.0.1", lan.port, Duration::from_secs(5)).unwrap();
     match first_login_packet(guest, lan.port, "Guest") {
-        login::Clientbound::Hello(h) => assert!(h.should_authenticate),
-        other => panic!("expected an encryption request, got {other:?}"),
+        login::Clientbound::Key(k) => {
+            assert!(k.should_authenticate);
+            assert_eq!(k.public_key.len(), 44);
+        }
+        other => panic!("expected a key request, got {other:?}"),
     }
     let owner = Connection::local(lan.connect_local().unwrap());
     match first_login_packet(owner, 0, "Host") {
@@ -1584,8 +1595,14 @@ fn changed_biomes_reach_the_players_that_see_the_column() {
     assert_eq!(packet.chunks.len(), 1, "only the column the player sees");
     assert_eq!(packet.chunks[0].pos, [0, 0]);
     let sections = packet.chunks[0].biomes(24, 7).unwrap();
-    // Section 4 (y 0..16), cell (x 1, y 1, z 2).
-    assert_eq!(sections[4].get(1 << 4 | 2 << 2 | 1), 5);
+    // The 26.4 wire palette addresses each block in the changed quart cell.
+    for y in 4..8 {
+        for z in 8..12 {
+            for x in 4..8 {
+                assert_eq!(sections[4].get(y << 8 | z << 4 | x), 5);
+            }
+        }
+    }
     assert_eq!(sections[4].get(0), 0);
     assert!(
         sections
@@ -2049,6 +2066,16 @@ impl Numbered {
                     return Ok(p);
                 }
                 let (id, payload) = self.c.recv().map_err(e)?;
+                // Inspect the server's actual item ids before the client adapter remaps tags.
+                if self.state == horizon_protocol::State::Configuration
+                    && self.version.clientbound_id(self.state, id)
+                        == Some(horizon_protocol::ids::configuration::clientbound::UPDATE_TAGS)
+                {
+                    return Ok((
+                        horizon_protocol::ids::configuration::clientbound::UPDATE_TAGS,
+                        payload,
+                    ));
+                }
                 if let Some(p) = session.clientbound(id, payload).map_err(e)? {
                     return Ok(p);
                 }
@@ -2109,24 +2136,51 @@ fn join_with(
         })
         .encode(),
     )?;
+    let (mut threshold, mut options) = (None, 0);
     loop {
         let (id, payload) = bot.recv()?;
+        // An older client compresses as soon as it is told to, and its login_finished has no options.
+        if version != ServerVersion::Current {
+            use horizon_protocol::{buf::Codec as _, ids::login::clientbound as cb};
+            let mut r = horizon_protocol::buf::Reader::new(&payload);
+            match id {
+                cb::SETUP_COMPRESSION => bot.c.set_compression(r.varint().map_err(e)?),
+                cb::LOGIN_FINISHED => break,
+                cb::LOGIN_DISCONNECT => {
+                    return Ok(Err(login::Disconnect::read(&mut r).map_err(e)?.reason_json));
+                }
+                other => return Err(format!("unexpected login packet {other}")),
+            }
+            continue;
+        }
         match login::Clientbound::decode(id, &payload).map_err(e)? {
-            login::Clientbound::Compression(p) => bot.c.set_compression(p.threshold),
-            login::Clientbound::LoginFinished(_) => break,
+            login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
+            login::Clientbound::LoginFinished(p) => {
+                options = p.options;
+                break;
+            }
             login::Clientbound::Disconnect(d) => return Ok(Err(d.reason_json)),
             other => return Err(format!("unexpected login packet {other:?}")),
         }
     }
-    bot.send(login::Serverbound::LoginAcknowledged(Empty).encode())?;
+    // LoginFinished's options turn compression on around the acknowledgement.
+    let ack = login::Serverbound::LoginAcknowledged(Empty).encode();
+    match threshold.filter(|_| options & horizon_protocol::crypto::OPTION_COMPRESSION != 0) {
+        Some(threshold) => {
+            bot.c.set_compression_inbound(threshold);
+            bot.send(ack)?;
+            bot.c.set_compression_outbound(threshold);
+        }
+        None => bot.send(ack)?,
+    }
     bot.state = State::Configuration;
     bot.send(cfg::Serverbound::ClientInformation(ClientInformation::new(4)).encode())?;
     let mut payment = Vec::new();
     loop {
         let (id, payload) = bot.recv()?;
         match cfg::Clientbound::decode(id, &payload).map_err(e)? {
-            // A 26.2 client knows its own core pack, not 26.3's: it is sent the registries' data (and so
-            // is this 26.3 client, alike).
+            // A 26.2 client knows its own core pack, not 26.4's: it is sent the registries' data (and so
+            // is this 26.4 client, alike).
             cfg::Clientbound::SelectKnownPacks(_) => bot.send(
                 cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: Vec::new() })
                     .encode(),
@@ -2189,8 +2243,8 @@ fn status_protocol(port: u16, protocol: i32) -> Result<i64, String> {
 }
 
 /// `accept_older_clients` off (the default), a 26.2 client is turned away as vanilla turns it away and the
-/// server list shows 26.3's protocol; on, the client is told its own protocol, logs in in 26.2's packet ids
-/// and is told, before any registry data, that 26.2 isn't translated yet, while a 26.3 client is served as
+/// server list shows 26.4's protocol; on, the client is told its own protocol, logs in in 26.2's packet ids
+/// and is told, before any registry data, that 26.2 isn't translated yet, while a 26.4 client is served as
 /// before. Let past that (the tests-only `older_clients_play`), it is sent the tags in 26.2's item ids, plays in
 /// 26.2's packet ids and sees the block it places.
 #[test]
@@ -2200,7 +2254,7 @@ fn a_26_2_client_joins_only_a_server_that_accepts_older_clients() {
     };
     const OLD: ServerVersion = ServerVersion::V26_2;
     const DIAMOND_26_2: i32 = 926;
-    const DIAMOND_26_3: i32 = 1012;
+    const DIAMOND_26_4: i32 = 1035;
     let mut off = server(&resources);
     let port = off.hub.lan.port;
     let (status, refused) = run(&mut off, move || {
@@ -2238,13 +2292,13 @@ fn a_26_2_client_joins_only_a_server_that_accepts_older_clients() {
         unfinished.contains(horizon_client::lan::OLDER_CLIENTS_UNFINISHED),
         "{unfinished}"
     );
-    // A 26.3 client on the same server: its own ids, as on any server.
+    // A 26.4 client on the same server: its own ids, as on any server.
     let payment = run(&mut on, move || {
         let (_bot, payment) =
             join_as(ServerVersion::Current, port, "New")?.map_err(|r| format!("refused: {r}"))?;
         Ok(payment)
     });
-    assert!(payment.contains(&DIAMOND_26_3), "{payment:?}");
+    assert!(payment.contains(&DIAMOND_26_4), "{payment:?}");
 
     let net = NetConfig {
         accept_older_clients: true,
@@ -2254,7 +2308,8 @@ fn a_26_2_client_joins_only_a_server_that_accepts_older_clients() {
     let mut play = server_with(&resources, net);
     let port = play.hub.lan.port;
     let (payment, placed) = run(&mut play, move || {
-        let (mut bot, payment) = join_as(OLD, port, "Old")?.map_err(|r| format!("refused: {r}"))?;
+        let (mut bot, payment) =
+            join_with(OLD, port, "Old", true)?.map_err(|r| format!("refused: {r}"))?;
         let (mut login, mut chunks, mut placed) = (false, 0, None);
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
@@ -2344,7 +2399,7 @@ fn a_26_2_client_joins_only_a_server_that_accepts_older_clients() {
         Ok((payment, placed.flatten()))
     });
     assert!(payment.contains(&DIAMOND_26_2), "{payment:?}");
-    assert!(!payment.contains(&DIAMOND_26_3), "{payment:?}");
+    assert!(!payment.contains(&DIAMOND_26_4), "{payment:?}");
     assert_eq!(placed, Some(([9, MIN_Y + 5, 9], STONE as i32)));
     assert_eq!(play.placed.len(), 1);
 }
@@ -2371,8 +2426,8 @@ fn a_26_2_clients_walk_dig_swing_and_teleport_confirmations_read_as_26_3s() {
     let below = [9, MIN_Y + 4, 9];
     let walked = [9.5, f64::from(MIN_Y + 5), 9.5];
     let (_bot, confirmed) = run(&mut s, move || {
-        let (mut bot, _) =
-            join_as(ServerVersion::V26_2, port, "Old")?.map_err(|r| format!("refused: {r}"))?;
+        let (mut bot, _) = join_with(ServerVersion::V26_2, port, "Old", true)?
+            .map_err(|r| format!("refused: {r}"))?;
         let (mut confirmed, mut chunks, mut sent) = (0, 0, false);
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
@@ -2487,7 +2542,7 @@ fn a_26_2_clients_walk_dig_swing_and_teleport_confirmations_read_as_26_3s() {
     assert_eq!(punches, 1);
 }
 
-/// A client of each older release the adapter knows (26.1 down to 1.20.5) gets past configuration and is sent chunks without being
+/// A client of each older release the adapter knows (26.3 down to 1.20.5) gets past configuration and is sent chunks without being
 /// disconnected, on a server that accepts older clients.
 #[test]
 fn older_clients_of_each_release_join_and_are_sent_chunks() {
@@ -2495,6 +2550,7 @@ fn older_clients_of_each_release_join_and_are_sent_chunks() {
         return;
     };
     for version in [
+        ServerVersion::V26_3,
         ServerVersion::V26_1,
         ServerVersion::V1_21_11,
         ServerVersion::V1_21_10,

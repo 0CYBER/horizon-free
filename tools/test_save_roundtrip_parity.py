@@ -461,8 +461,8 @@ def unpack(longs, bits, count):
 
 
 def decode_container(container, count, minimum, default):
-    palette = [state_text(e) for e in container.get('palette', [default])] if count == 4096 else \
-        list(container.get('palette', [default]))
+    # Block states are compounds; 26.4's block biomes (4096 per section) and the noise biomes (64) are names.
+    palette = [state_text(e) for e in container.get('palette', [default])]
     if len(palette) == 1:
         return [palette[0]] * count
     bits = max(minimum, (len(palette) - 1).bit_length())
@@ -515,10 +515,13 @@ def normalize_chunk(root):
     for s in root.get('sections', []):
         y = s['Y'][1] if isinstance(s['Y'], tuple) else s['Y']
         blocks = decode_container(s['block_states'], 4096, 4, 'minecraft:air') if 'block_states' in s else ['minecraft:air'] * 4096
-        biomes = decode_container(s['biomes'], 64, 1, 'minecraft:plains') if 'biomes' in s else None
+        # 26.4 saves one biome per block (16^3) in `biomes`; the 4^3 noise biomes only live on proto chunks.
+        biomes = decode_container(s['biomes'], 4096, 1, 'minecraft:plains') if 'biomes' in s else None
         sections[y] = {'blocks': blocks, 'biomes': biomes, 'BlockLight': s.get('BlockLight'),
                        'SkyLight': s.get('SkyLight'), 'has_terrain': 'block_states' in s or 'biomes' in s}
     out = {k: v for k, v in root.items() if k != 'sections'}
+    if 'status' in out:   # 26.4 renamed the chunk's `Status`
+        out['Status'] = out.pop('status')
     out['block_entities'] = {(e['x'], e['y'], e['z']): e for e in root.get('block_entities', [])}
     for key in ('block_ticks', 'fluid_ticks'):
         out[key] = sorted(root.get(key, []), key=lambda t: json.dumps(t, sort_keys=True, default=str))
@@ -527,7 +530,7 @@ def normalize_chunk(root):
 
 # ChunkStatus before NOISE: nothing has filled the chunk's blocks yet.
 BLANK_STATUSES = {'minecraft:empty', 'minecraft:structure_starts', 'minecraft:structure_references',
-                  'minecraft:biomes'}
+                  'minecraft:noise_biomes', 'minecraft:biomes'}
 # ChunkStatus LIGHT and later: the chunk's light is saved.
 LIT_STATUSES = {'minecraft:light', 'minecraft:spawn', 'minecraft:full'}
 
@@ -592,13 +595,23 @@ def chunk_of(entity):
     return int(x // 16), int(z // 16)
 
 
+def by_attribute_id(entity):
+    """A saved `attributes` list in id order. Vanilla writes `AttributeMap.pack()`, which walks an
+    `Object2ObjectOpenHashMap` keyed by `Holder.Reference`; that class keeps `Object.hashCode`, so the order changes
+    from one JVM run to the next and the game reads the list by id."""
+    attributes = entity.get('attributes')
+    if isinstance(attributes, list) and all(isinstance(a, dict) and 'id' in a for a in attributes):
+        entity = {**entity, 'attributes': sorted(attributes, key=lambda a: str(a['id']))}
+    return entity
+
+
 def compare_entities(vanilla, horizon, report, chunks=None):
     def collect(regions):
         out = {}
         for key, root in regions.items():
             for e in unwrap(root).get('Entities', []):
                 uuid = tuple(e['UUID'][1]) if 'UUID' in e else None
-                out[uuid] = e
+                out[uuid] = by_attribute_id(e)
         return out
     a, b = collect(vanilla), collect(horizon)
     # Vanilla drops a lead whose holder it cannot find, which would leave nothing to compare.

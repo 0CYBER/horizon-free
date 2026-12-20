@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Item stacks on the wire: every data component, as vanilla 26.3 encodes it.
+"""Item stacks on the wire: every data component, as vanilla 26.4 encodes it.
 
 VanillaItemWireOracle encodes stacks with ItemStack.OPTIONAL_STREAM_CODEC
 (what a server sends in inventories, recipe books and advancements): each
@@ -23,7 +23,7 @@ except ImportError:
     import lab
     import test_rust_parity as base
 
-COMPONENT_TYPES = 122
+COMPONENT_TYPES = 123
 
 # Probe ItemStack.CODEC before wire encoding, including inputs it must reject.
 PERSISTENT = [
@@ -48,6 +48,7 @@ FIXTURES = [
     ('can_place_on empty', '{can_place_on:[{}]}'),
     ('custom_model_data', '{custom_model_data:{floats:[1.0f,2.5f],flags:[1b,0b],strings:["a"],colors:[16711680]}}'),
     ('tooltip_display', '{tooltip_display:{hide_tooltip:1b,hidden_components:["minecraft:enchantments","minecraft:damage"]}}'),
+    ('tooltip_display split lines', '{tooltip_display:{split_lines:0b,hide_tooltip:1b,hidden_components:["minecraft:damage"]}}'),
     ('repair_cost', '{repair_cost:7}'),
     ('intangible_projectile', '{intangible_projectile:{}}'),
     ('tooltip_style', '{tooltip_style:"minecraft:fancy"}'),
@@ -91,6 +92,7 @@ FIXTURES = [
     ('recipes', '{recipes:["minecraft:stone_bricks"]}'),
     ('attribute_modifiers', '{attribute_modifiers:[{type:"minecraft:attack_damage",id:"minecraft:x",amount:1.5d,operation:"add_value",slot:"mainhand",display:{type:"override",value:"hi"}},{type:"minecraft:armor",id:"minecraft:y",amount:2d,operation:"add_multiplied_total",display:{type:"hidden"}}]}'),
     ('consumable all effects', '{consumable:{consume_seconds:2f,animation:"drink",sound:{sound_id:"minecraft:x",range:4f},has_consume_particles:0b,on_consume_effects:[{type:"apply_effects",effects:[{id:"minecraft:speed",duration:20}],probability:0.5f},{type:"remove_effects",effects:"minecraft:poison"},{type:"remove_effects",effects:["minecraft:poison","minecraft:wither"]},{type:"clear_all_effects"},{type:"teleport_randomly",diameter:8f},{type:"play_sound",sound:"minecraft:entity.generic.eat"}]}}'),
+    ('consumable no sound', '{consumable:{consume_seconds:1.0f,animation:"eat",has_consume_particles:1b}}'),
     ('death_protection', '{death_protection:{death_effects:[{type:"clear_all_effects"}]}}'),
     ('equippable full', '{equippable:{slot:"head",equip_sound:"minecraft:item.armor.equip_gold",asset_id:"minecraft:gold",camera_overlay:"minecraft:misc/pumpkinblur",allowed_entities:"#minecraft:skeletons",dispensable:0b,swappable:0b,damage_on_hurt:0b,equip_on_interact:1b,can_be_sheared:1b,shearing_sound:{sound_id:"minecraft:y"}}}'),
     ('equippable bare', '{equippable:{slot:"chest"}}'),

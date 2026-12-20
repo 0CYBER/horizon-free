@@ -609,13 +609,24 @@ impl<P: PositionalRandom> MaterialSurfaceQueries for CarverSurface<'_, '_, P> {
         self.surface.bind_noise(name)
     }
     fn biome(&mut self, p: BlockPos) -> Result<Option<Arc<str>>, MaterialRuleError> {
-        raw_biome(
-            self.resolver,
-            self.context,
-            self.zoom.quart_at_block(p),
-            &self.trace,
-        )
-        .map(Some)
+        // Vanilla's carving replacement goes through BiomeManager: the
+        // zoomed quart lookup traces "quart", then the manager traces
+        // "biome" — unlike the mask generator's raw quart resolver.
+        let quart = self.zoom.quart_at_block(p);
+        let name = self
+            .resolver
+            .sample(self.context, quart)
+            .map(Arc::from)
+            .map_err(|_| MaterialRuleError::BiomeQueryFailed)?;
+        self.trace.lock().unwrap().push(format!(
+            "quart {} {} {} {name}",
+            quart[0], quart[1], quart[2]
+        ));
+        self.trace
+            .lock()
+            .unwrap()
+            .push(format!("biome {} {} {} {name}", p.x, p.y, p.z));
+        Ok(Some(name))
     }
     fn cold_enough_to_snow(
         &mut self,

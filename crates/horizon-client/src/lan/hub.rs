@@ -598,6 +598,10 @@ pub struct Hub {
     /// tracking pass (arrows shot by players or dispensers): paired as they
     /// joined (IN_GROUND false), then updated in the next pass.
     fresh_joined: std::collections::HashMap<String, Vec<EntityState>>,
+    /// Each level's falling blocks and primed TNT that joined this tick,
+    /// as they were after their first (late-pass) tick: the next tracking
+    /// pass sends their first update from these states.
+    deferred_first: std::collections::HashMap<String, std::collections::HashMap<i32, EntityState>>,
     /// The ranges of entity ids taken this tick in the phases vanilla runs
     /// before the level's ChunkMap.tick (`Entities::synced`).
     pub synced: Vec<(i32, i32)>,
@@ -1314,6 +1318,7 @@ impl Hub {
             entities: Default::default(),
             joined: Default::default(),
             fresh_joined: Default::default(),
+            deferred_first: Default::default(),
             synced: Vec::new(),
             entity_out: Vec::new(),
             entity_gone: Vec::new(),
@@ -4954,7 +4959,9 @@ impl Hub {
             T::EntityEffect | T::TintedLeaves | T::Flash => Some(ParticleData::Color(
                 (((c[3].clamp(0.0, 1.0) * 255.0).round() as i32) << 24) | rgb,
             )),
-            T::DragonBreath | T::SculkCharge => Some(ParticleData::Scalar(options.scale)),
+            T::DragonBreath | T::SculkCharge | T::BubbleColumnUp | T::CurrentDown => {
+                Some(ParticleData::Scalar(options.scale))
+            }
             T::Shriek => Some(ParticleData::Delay(options.scale as i32)),
             T::Geyser | T::GeyserPlume => Some(ParticleData::Geyser(options.geyser?.0)),
             T::GeyserBase | T::GeyserPoof => {
@@ -5496,9 +5503,11 @@ impl Hub {
         }
         self.entity_placed_scratch = placed;
         // `entity_set_disguise`: the clients are told the entities as the type a mod chose.
-        let disguised = self.disguised_states(states[..state_len].iter().chain(ctx.entities));
-        let mut entities: Vec<&EntityState> = if disguised.is_empty() {
-            states[..state_len].iter().chain(ctx.entities).collect()
+        let base_entities: Vec<&EntityState> =
+            states[..state_len].iter().chain(ctx.entities).collect();
+        let disguised = self.disguised_states(base_entities.iter().copied());
+        let entities: Vec<&EntityState> = if disguised.is_empty() {
+            base_entities
         } else {
             let by_id: crate::fast_hash::FxHashMap<i32, &EntityState> =
                 disguised.iter().map(|d| (d.id, d)).collect();
@@ -5519,7 +5528,12 @@ impl Hub {
             joined.extend(fresh);
         }
         let joined = level.joined_states(&entities, joined);
-        Entities::starting_from(&mut entities, &joined);
+        level.joined = joined;
+        level.deferred_first = self
+            .deferred_first
+            .remove(&self.config.dimension)
+            .unwrap_or_default();
+
         level.synced.clone_from(&self.synced);
         let mut outs = std::mem::take(&mut self.entity_out);
         let dimension = &self.config.dimension;
@@ -5666,15 +5680,12 @@ impl Hub {
                 }));
             }
         });
-        // ServerEntity.sendDirtyEntityData on the player's first tick: the
-        // health its creation set is still dirty, and goes to the player too.
+        // ServerPlayer.tick's CriteriaTriggers.TICK, then flushDirty, on the
+        // player's first tick; ChunkMap.sendEntityChanges (after the entity
+        // pass) then sends the dirty entity data, health first.
         let first_tick = self.guests[i].sent_health.is_none();
         if first_tick {
             let g = &self.guests[i];
-            g.send(&C::SetEntityData(play::SetEntityData {
-                id: g.entity_id,
-                values: vec![(9, serializer::FLOAT, Value::Float(g.health))],
-            }));
             // ServerPlayer.tick's CriteriaTriggers.TICK, then flushDirty. A
             // player who has been here has had the tick's criteria already.
             if !g.advancements_loaded {
@@ -5713,22 +5724,20 @@ impl Hub {
             } else {
                 self.flush_advancements(i, true);
             }
+            // ServerEntity.sendDirtyEntityData on the player's first tick: the
+            // health its creation set is still dirty, and goes to the player too.
+            let g = &self.guests[i];
+            g.send(&C::SetEntityData(play::SetEntityData {
+                id: g.entity_id,
+                values: vec![(9, serializer::FLOAT, Value::Float(g.health))],
+            }));
         }
         // ServerEntity.sendDirtyEntityData: the player's changed attribute
         // instances go to the player too (its trackers get them from
-        // track_entities). On the first tick vanilla's ran before
-        // ServerPlayer.tick, whose updatePlayerAttributes (and doTick's
-        // removeFrost) created the instances the guest's tick just made: they
-        // go out on the next tick, after the first chunk batch (#5560). This
-        // server's first batch waits for the player's chunks to be ready, so
-        // they wait for it too: a slow load must not put them before it.
+        // track_entities), in the same sendEntityChanges pass as the health,
+        // after the entity tick that created them.
         self.guests.update(i, |g| {
-            let after_first_batch = g.unacknowledged > 0 || g.max_unacknowledged > 1;
-            if let Some(m) = g
-                .motion
-                .as_mut()
-                .filter(|_| !first_tick && after_first_batch)
-            {
+            if let Some(m) = g.motion.as_mut() {
                 let values = super::attributes::take_dirty(&mut m.attributes);
                 if !values.is_empty() {
                     g.send(&C::UpdateAttributes(play::UpdateAttributes {
@@ -6609,22 +6618,23 @@ impl Hub {
                 // bow's arrow, a trident, a spear) and a stab use the player's
                 // position and known movement now (#8423): shot after the move, an
                 // arrow left the position of the tick after the release, a tick
-                // ahead of the camera's instead of a tick behind it. A STAB (8) does
+                // ahead of the camera's instead of a tick behind it. A STAB (9) does
                 // not hold the move: held a tick, the jump the move carries
                 // (handlePlayerPositionChange's jumpFromGround) ran a tick after the
                 // Lunge's impulse, and the server took two moves in the next tick
                 // (lunge_motion, every jump phase).
                 S::PlayerAction(p) => {
-                    let stab = p.action == 8;
-                    // RELEASE_USE_ITEM, for the prediction's record: in the tick being heard.
-                    // SWAP_ITEM_WITH_OFFHAND gives the hand in use the other's item, and the client
-                    // goes on using only the same item (`LivingEntity.updatingUsingItem`).
+                    let stab = p.action == 9;
+                    // RELEASE_USE_ITEM and CANCEL_USE_ITEM, for the prediction's record: in the
+                    // tick being heard. SWAP_ITEM_WITH_OFFHAND gives the hand in use the other's
+                    // item, and the client goes on using only the same item
+                    // (`LivingEntity.updatingUsingItem`).
                     let swapped = |g: &Guest| {
                         let main = g.inventory.get(g.selected).and_then(Option::as_ref);
                         main.map(|s| &s.item) != g.offhand.as_ref().map(|s| &s.item)
                     };
                     self.guests.update(i, |g| {
-                        let stops = p.action == 6 || (p.action == 7 && swapped(g));
+                        let stops = p.action == 6 || p.action == 7 || (p.action == 8 && swapped(g));
                         if g.heard_use.is_some() && stops {
                             g.heard_use = None;
                             if let Some(record) = g.record.as_mut() {

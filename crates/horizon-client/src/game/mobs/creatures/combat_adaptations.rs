@@ -19,8 +19,7 @@ impl Game<'_> {
         if let Some(damage) = apply_blocking
             && let Some(blocking) =
                 self.player_blocking(source.from, source_damage_type(source), false)
-            && let blocked = blocking.blocked(damage)
-            && blocked > 0.0
+            && let Some(blocked) = blocking.blocked(damage)
         {
             let attacker = match source.attacker {
                 Some(Who::Mob(id)) => Some(id),

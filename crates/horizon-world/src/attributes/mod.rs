@@ -141,19 +141,28 @@ impl Definition {
             range: self.range.map(|(low, high)| (low.min(min), high.max(max))),
         }
     }
+    /// `RangedAttribute.sanitizeValue` (26.4): NaN sanitizes to the minimum;
+    /// anything else goes through `Math.clamp`, which throws on NaN bounds or
+    /// `min > max` (`Double.compare`, so `+0.0 > -0.0` throws too) and otherwise
+    /// computes `Math.min(Math.max(value, min), max)` — in particular `-0.0`
+    /// with a `+0.0` minimum becomes `+0.0`. The throw mirrors Java's here.
     pub fn sanitize(self, value: f64) -> f64 {
         let Some((min, max)) = self.range else {
             return value;
         };
-        if value.is_nan() || value < min {
-            min
-        } else if max.is_nan() {
-            max
-        } else if value == 0.0 && max == 0.0 {
-            f64::from_bits(value.to_bits() | max.to_bits())
-        } else {
-            value.min(max)
+        if value.is_nan() {
+            return min;
         }
+        if min.is_nan() {
+            panic!("min is NaN");
+        }
+        if max.is_nan() {
+            panic!("max is NaN");
+        }
+        if min.total_cmp(&max) == std::cmp::Ordering::Greater {
+            panic!("{min} > {max}");
+        }
+        java_min(java_max(value, min), max)
     }
 }
 pub trait Observer {
@@ -413,6 +422,32 @@ impl Instance {
         self.mark_dirty(observer)
     }
 }
+/// Java's `Math.max(double, double)`: NaN wins, and `+0.0` is above `-0.0`.
+fn java_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b && a == 0.0 {
+        if a.is_sign_negative() { b } else { a }
+    } else if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+/// Java's `Math.min(double, double)`: NaN wins, and `-0.0` is below `+0.0`.
+fn java_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b && a == 0.0 {
+        if a.is_sign_negative() { a } else { b }
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+
 fn array_put(map: &mut Vec<Modifier>, m: Modifier) -> Option<Modifier> {
     if let Some(old) = map.iter_mut().find(|v| v.id() == m.id()) {
         Some(std::mem::replace(old, m))

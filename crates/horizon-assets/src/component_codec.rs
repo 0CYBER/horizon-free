@@ -469,6 +469,7 @@ fn canonical_tooltip_display(value: Value) -> Value {
     let Value::Object(mut map) = value else {
         return value;
     };
+    normalize_bool_field(&mut map, "split_lines", Some(true));
     normalize_bool_field(&mut map, "hide_tooltip", Some(false));
     if let Some(Value::Array(hidden)) = map.remove("hidden_components") {
         let hidden: Vec<Value> = hidden.into_iter().map(normalize_string_id).collect();

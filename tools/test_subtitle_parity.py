@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Horizon's subtitle overlay with the vanilla 26.3 client's SubtitleOverlay.
+"""Compare Horizon's subtitle overlay with the vanilla 26.4 client's SubtitleOverlay.
 
 The Java oracle (VanillaSubtitleOracle) runs vanilla's own SubtitleOverlay with a
 stand-in client: sounds the sound engine reports to its listeners (subtitles from

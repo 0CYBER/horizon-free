@@ -735,12 +735,13 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.place_liquid(pos, state, target, false);
         } else {
             if !b.is_air(state) {
-                // Only `LavaFluid.beforeDestroyingBlock` hisses instead of dropping.
+                // `FlowingFluid.spreadTo`: `beforeDestroyingBlock` (lava hisses),
+                // then `Level.destroyBlock(pos, true)` — destroy particles, drops
+                // and the block_destroy game event — before the legacy block.
                 if lava {
                     self.level_event(1501, pos, 0);
-                } else {
-                    self.drop_resources(state, pos);
                 }
+                self.destroy_block(pos, true, 512);
             }
             let legacy = b.legacy_block(target);
             self.set_block_and_update(pos, legacy);

@@ -342,10 +342,25 @@ pub fn source(id: SourceId) -> Option<Box<dyn Source>> {
     sources().into_iter().find(|s| s.id() == id)
 }
 
+fn previous_registry_game(kind: Kind, game: &str) -> bool {
+    kind != Kind::Modpack && horizon_platform::mod_package::index::previous_game(game, GAME)
+}
+
 /// How well a project of `kind` made for `game_versions` and `loaders` runs in Horizon.
 pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Support {
     if loaders.iter().any(|l| l == horizon::LOADER) {
-        // Made for Horizon and reviewed: it runs when it is for the version Horizon plays.
+        if !game_versions.iter().any(|v| v == GAME)
+            && game_versions
+                .iter()
+                .any(|v| previous_registry_game(kind, v))
+        {
+            use crate::i18n::tr;
+            return match kind {
+                Kind::ResourcePack => Support::Partial(tr("Made for an older Minecraft version. Some resources may look wrong.").into()),
+                Kind::DataPack => Support::Partial(tr("Made for an older Minecraft version. Confirm the compatibility warning before enabling it.").into()),
+                _ => Support::Works,
+            };
+        }
         return match newest_release(game_versions)
             .filter(|_| !game_versions.iter().any(|v| v == GAME))
         {
@@ -452,7 +467,11 @@ pub fn pick(kind: Kind, versions: &[Version], everything: bool) -> Option<&Versi
         .iter()
         .any(|v| v.loaders.iter().any(|l| l == horizon::LOADER))
     {
-        return usable.find(|v| v.game_versions.iter().any(|g| g == GAME));
+        return usable.find(|v| {
+            v.game_versions
+                .iter()
+                .any(|g| g == GAME || previous_registry_game(kind, g))
+        });
     }
     if kind == Kind::Mod {
         let java = |v: &&Version| {

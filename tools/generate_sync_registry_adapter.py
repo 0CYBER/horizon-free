@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate sync_registries.rs: synchronised registries and entries that older
-vanilla releases lack compared with 26.3. Read-only on all inputs.
+vanilla releases lack compared with 26.4. Read-only on all inputs.
 
 Usage: generate_sync_registry_adapter.py <dir>, where <dir>/<release>/server.jar are the vanilla server jars;
 then rustfmt the written file."""
@@ -31,7 +31,7 @@ def jar(release):
 REFERENCE = (lab.VERSION, jar(lab.VERSION))
 RELEASES = [(r, jar(r)) for r in (
     "1.20.2", "1.20.4", "1.20.6", "1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.8",
-    "1.21.9", "1.21.10", "1.21.11", "26.1.2", "26.2",
+    "1.21.9", "1.21.10", "1.21.11", "26.1.2", "26.2", "26.3",
 )]
 BUNDLED = re.compile(r"META-INF/versions/[^/]+/server-[^/]+\.jar")
 

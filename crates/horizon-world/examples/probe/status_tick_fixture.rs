@@ -158,6 +158,9 @@ impl BlendWorld<u8> for World<'_> {
             if blending_in { "blend_in" } else { "blend_out" },
         ))
     }
+    fn invalid_blend_clamp(&mut self) -> Self::Error {
+        "clamp"
+    }
 }
 fn run(f: Value, out: &mut dyn Write) {
     let mut slots: Vec<Effect> = Vec::new();

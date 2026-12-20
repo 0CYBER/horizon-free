@@ -240,13 +240,13 @@ fn axolotl_variant_invalid_codec_payloads_omit_whole_recipes() {
         (serde_json::json!(false), "Not a string"),
         (serde_json::json!({}), "Not a string"),
         (serde_json::json!([]), "Not a string"),
-        (serde_json::json!("LUCY"), "Unknown element name:LUCY"),
-        (serde_json::json!("arctic"), "Unknown element name:arctic"),
+        (serde_json::json!("LUCY"), "Unknown element name: LUCY"),
+        (serde_json::json!("arctic"), "Unknown element name: arctic"),
         (
             serde_json::json!("minecraft:lucy"),
-            "Unknown element name:minecraft:lucy",
+            "Unknown element name: minecraft:lucy",
         ),
-        (serde_json::json!(""), "Unknown element name:"),
+        (serde_json::json!(""), "Unknown element name: "),
     ] {
         let patch = serde_json::json!({"minecraft:axolotl/variant": payload});
         let rule = IngredientRule::Components {
@@ -310,7 +310,7 @@ fn axolotl_variant_boundary_refusals_keep_a_valid_sibling() {
     };
     assert_eq!(
         components::validate(&unknown, &items),
-        Err(format!("component {ID}: Unknown element name:unknown"))
+        Err(format!("component {ID}: Unknown element name: unknown"))
     );
     for payload in [
         serde_json::json!(null),

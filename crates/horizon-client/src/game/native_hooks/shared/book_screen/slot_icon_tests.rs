@@ -209,10 +209,8 @@ fn block_screen_draw_delivers_open_block_position_and_none_for_positionless_menu
                 &horizon_protocol::packets::play::SpawnInfo {
                     dimension_type: 0,
                     dimension: "minecraft:overworld".into(),
-                    seed: 0,
                     game_type: 1,
                     previous_game_type: None,
-                    debug: false,
                     flat: true,
                     last_death: None,
                     portal_cooldown: 0,

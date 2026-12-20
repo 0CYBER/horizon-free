@@ -40,7 +40,10 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
         let n = &b.named;
         let block = b.block(state);
         Some(match class {
-            Class::AmethystCluster | Class::ShelfMushroom | Class::BaseCoralWallFan => {
+            Class::AbstractCrystalCluster
+            | Class::AmethystCluster
+            | Class::ShelfMushroom
+            | Class::BaseCoralWallFan => {
                 let facing = b.facing(state);
                 self.sturdy(rel(pos, facing.opposite()), facing)
             }
@@ -261,16 +264,8 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                 }
                 any
             }
-            Class::Mushroom => {
-                let below_pos = below(pos);
-                let below_state = self.state(below_pos);
-                if b.in_set(below_state, &t.overrides_mushroom_light_requirement) {
-                    true
-                } else {
-                    self.raw_brightness(pos, 0) < 13
-                        && self.may_place_on(state, below_state, below_pos)
-                }
-            }
+            // 26.4 `MushroomBlock.canSurvive`: `canSupportCenter(level, below, UP)`.
+            Class::Mushroom => self.can_support_center(below(pos), Direction::Up),
             Class::Path => {
                 let above = self.above_state(pos);
                 !b.is_solid(above) || b.instance_of(above, Class::FenceGate)
@@ -399,7 +394,8 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
                 Class::LilyPad => {
                     let fluid = self.fluid_at(ground_pos);
                     let above = self.fluid_at(above(ground_pos));
-                    (b.fluid_in(fluid.kind(), b.fluid_tags.supports_lily_pad)
+                    ((fluid.is_source()
+                        && b.fluid_in(fluid.kind(), b.fluid_tags.supports_lily_pad))
                         || b.in_set(ground, &t.supports_lily_pad))
                         && above.kind() == crate::fluid::FluidKind::Empty
                 }
@@ -433,9 +429,11 @@ impl<L: LevelAccess + ?Sized> Signals<'_, L> {
 
     fn frogspawn_may_place_on(&self, pos: BlockPos) -> bool {
         let b = self.b;
-        let fluid = self.fluid_at(pos);
+        // `FrogspawnBlock.mayPlaceOn`: the plant's fluid is read first, then
+        // `supportsFrogSpawn` asks the ground below it.
         let above = self.fluid_at(above(pos));
-        (b.fluid_in(fluid.kind(), b.fluid_tags.supports_frogspawn)
+        let fluid = self.fluid_at(pos);
+        ((fluid.is_source() && b.fluid_in(fluid.kind(), b.fluid_tags.supports_frogspawn))
             || b.in_set(self.state(pos), &b.tags.supports_frogspawn))
             && above.kind() == crate::fluid::FluidKind::Empty
     }

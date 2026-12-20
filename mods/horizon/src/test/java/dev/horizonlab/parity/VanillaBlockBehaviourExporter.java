@@ -23,7 +23,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.SupportType;
@@ -91,17 +90,22 @@ public final class VanillaBlockBehaviourExporter {
                 }
             }
             return o;
-        } else if (depth > 0 && v instanceof SoundType sound) {
-            var o = new JsonObject();
-            o.addProperty("volume", sound.getVolume());
-            o.addProperty("pitch", sound.getPitch());
-            o.addProperty("break", sound.getBreakSound().location().toString());
-            o.addProperty("place", sound.getPlaceSound().location().toString());
-            return o;
         } else if (v instanceof net.minecraft.core.particles.ParticleType<?> particle) {
             return new JsonPrimitive(BuiltInRegistries.PARTICLE_TYPE.getKey(particle).toString());
         } else if (depth > 0 && v.getClass().getName().startsWith("net.minecraft.world.level.block.grower.")) {
-            return fields(v, Object.class);
+            var o = fields(v, Object.class);
+            // 26.4's TreeGrower has no name field (26.3's subclasses carried one);
+            // the registered grower constants are its identity, lowercased.
+            if (v instanceof net.minecraft.world.level.block.grower.TreeGrower) {
+                for (var f : net.minecraft.world.level.block.grower.TreeGrower.class.getFields()) {
+                    try {
+                        if (f.get(null) == v) o.addProperty("name", f.getName().toLowerCase(java.util.Locale.ROOT));
+                    } catch (IllegalAccessException e) {
+                        throw new AssertionError(e);
+                    }
+                }
+            }
+            return o;
         }
         return new JsonPrimitive("<" + v.getClass().getSimpleName() + ">");
     }
@@ -195,7 +199,7 @@ public final class VanillaBlockBehaviourExporter {
             var fluid = state.getFluidState();
             int fluidId = BuiltInRegistries.FLUID.getId(fluid.getType());
             int fluidAmount = fluid.getAmount();
-            boolean falling = fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING);
+            boolean falling = fluid.getType() instanceof FlowingFluid flowing && flowing.isFalling(fluid);
             // Weak/strong signals over an empty level, packed 4 bits per direction.
             long weak = 0;
             long strong = 0;

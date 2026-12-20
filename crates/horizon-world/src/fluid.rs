@@ -173,6 +173,29 @@ impl FluidKind {
         Self::FlowingLava,
         Self::Lava,
     ];
+    /// 26.4's registry: flowing water and lava are levels of water and lava, not entries.
+    pub const REGISTRY: [Self; 3] = [Self::Empty, Self::Water, Self::Lava];
+    /// Its id in 26.4's registry ([`Self::REGISTRY`]), the flowing kinds sharing their fluid's; a mod's
+    /// fluid has none.
+    pub const fn registry_id(self) -> Option<u8> {
+        match self {
+            Self::Empty => Some(0),
+            Self::Water | Self::FlowingWater => Some(1),
+            Self::Lava | Self::FlowingLava => Some(2),
+            Self::Mod(_) | Self::ModFlowing(_) => None,
+        }
+    }
+    /// The kind a 26.4 registry id names, flowing unless `source`.
+    pub const fn from_registry_id(id: u8, source: bool) -> Option<Self> {
+        Some(match (id, source) {
+            (0, _) => Self::Empty,
+            (1, true) => Self::Water,
+            (1, false) => Self::FlowingWater,
+            (2, true) => Self::Lava,
+            (2, false) => Self::FlowingLava,
+            _ => return None,
+        })
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::Empty => "minecraft:empty",
@@ -224,6 +247,19 @@ impl FluidKind {
             Self::Lava => 4,
         }
     }
+    /// The scheduled fluid tick's type id: 26.4's fluid registry holds one entry per
+    /// fluid, its flowing levels ticking as their fluid (`Level.scheduleTick(pos,
+    /// fluid, delay)`), so a flowing kind shares its source kind's id. The tick queue's
+    /// (type, position) dedupe then keeps one tick per fluid and position, as vanilla's
+    /// `LevelChunkTicks` does.
+    pub const fn tick_type_id(self) -> u32 {
+        match self {
+            Self::Empty => Self::Empty.tick_id(),
+            Self::FlowingWater | Self::Water => Self::Water.tick_id(),
+            Self::FlowingLava | Self::Lava => Self::Lava.tick_id(),
+            Self::Mod(fluid) | Self::ModFlowing(fluid) => Self::Mod(fluid).tick_id(),
+        }
+    }
     /// The kind whose [`Self::tick_id`] is `id`.
     pub fn from_tick_id(id: u32) -> Option<Self> {
         if let Some(&kind) = Self::ALL.get(id as usize) {
@@ -261,11 +297,20 @@ impl FluidKind {
             _ => false,
         }
     }
-    /// Its bit in a vanilla fluid tag's mask; a mod's fluid is in none of them.
+    /// Its bits in a vanilla fluid tag's mask: 26.4 registers water and lava once for all their
+    /// levels (`tags/fluid/water.json` is `["minecraft:water"]`), so a tag naming either holds its
+    /// flowing levels too. A mod's fluid is in none of them.
     pub const fn mask(self) -> u8 {
-        match self.vanilla_index() {
-            Some(index) => 1 << index,
-            None => 0,
+        const fn bit(kind: FluidKind) -> u8 {
+            match kind.vanilla_index() {
+                Some(index) => 1 << index,
+                None => 0,
+            }
+        }
+        match self {
+            Self::Water | Self::FlowingWater => bit(Self::Water) | bit(Self::FlowingWater),
+            Self::Lava | Self::FlowingLava => bit(Self::Lava) | bit(Self::FlowingLava),
+            other => bit(other),
         }
     }
 }
@@ -293,8 +338,10 @@ impl FluidState {
                 namespace
             }
         );
-        let kind =
-            FluidKind::from_name(&name).ok_or_else(|| invalid("unknown fluid identifier"))?;
+        // 26.4's registry has no flowing_water or flowing_lava (FluidKind::REGISTRY): those names are unknown.
+        let kind = FluidKind::from_name(&name)
+            .filter(|kind| !matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava))
+            .ok_or_else(|| invalid("unknown fluid identifier"))?;
         if kind == FluidKind::Empty {
             return Ok(Self::EMPTY);
         }
@@ -305,41 +352,58 @@ impl FluidState {
         let mut state = Self {
             kind,
             amount: if flowing { 1 } else { 8 },
-            falling: true,
+            falling: false,
         };
+        let mut source = None;
         if let Some(properties) = value
             .get("properties")
             .and_then(serde_json::Value::as_object)
         {
-            if let Some(value) = properties
-                .get("falling")
+            // 26.4 says whether it is a source (FlowingFluid.SOURCE), "true" or "false" exactly; any other
+            // value, and 26.3's falling, leave the default.
+            source = properties
+                .get("source")
                 .and_then(serde_json::Value::as_str)
-            {
-                match value {
-                    "true" => state.falling = true,
-                    "false" => state.falling = false,
-                    _ => {}
-                }
+                .and_then(|v| match v {
+                    "true" => Some(true),
+                    "false" => Some(false),
+                    _ => None,
+                });
+            if source == Some(false) {
+                state.kind = match state.kind {
+                    FluidKind::Water => FluidKind::FlowingWater,
+                    FluidKind::Lava => FluidKind::FlowingLava,
+                    FluidKind::Mod(fluid) => FluidKind::ModFlowing(fluid),
+                    other => other,
+                };
             }
-            if flowing
-                && let Some(value) = properties
-                    .get("level")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(crate::registry::java_integer)
-                    .filter(|v| (1..=8).contains(v))
+            if let Some(value) = properties
+                .get("level")
+                .and_then(serde_json::Value::as_str)
+                .and_then(crate::registry::java_integer)
+                .filter(|v| (1..=8).contains(v))
             {
                 state.amount = value as u8;
             }
         }
+        // FlowingFluid.isFalling in 26.4: a flowing fluid at the full level falls.
+        if source == Some(false) {
+            state.falling = state.amount == 8;
+        }
         Ok(state)
     }
     pub fn to_json(self) -> io::Result<String> {
-        let mut value = serde_json::json!({"id": self.kind.name()});
+        // 26.4 keeps water and lava as one registry entry each; source/level say whether it flows.
+        let id = match self.kind {
+            FluidKind::FlowingWater => "minecraft:water",
+            FluidKind::FlowingLava => "minecraft:lava",
+            FluidKind::ModFlowing(fluid) => fluid.get().id.as_str(),
+            _ => self.kind.name(),
+        };
+        let mut value = serde_json::json!({"id": id});
         if self.kind != FluidKind::Empty {
-            let mut properties = serde_json::json!({"falling": self.falling.to_string()});
-            if !self.is_source() {
-                properties["level"] = self.amount.to_string().into();
-            }
+            let mut properties = serde_json::json!({"source": self.is_source().to_string()});
+            properties["level"] = self.amount.to_string().into();
             value["properties"] = properties;
         }
         serde_json::to_string(&value).map_err(|e| invalid(e.to_string()))
@@ -453,24 +517,8 @@ impl FluidState {
             return Ok(Self::WATER);
         }
         match state.properties.get("waterlogged").map(String::as_str) {
-            Some("true") => {
-                // The pinned copper-grate blocks use falling source water.
-                let falling = matches!(
-                    state.name.as_str(),
-                    "minecraft:copper_grate"
-                        | "minecraft:exposed_copper_grate"
-                        | "minecraft:weathered_copper_grate"
-                        | "minecraft:oxidized_copper_grate"
-                        | "minecraft:waxed_copper_grate"
-                        | "minecraft:waxed_exposed_copper_grate"
-                        | "minecraft:waxed_weathered_copper_grate"
-                        | "minecraft:waxed_oxidized_copper_grate"
-                );
-                Ok(Self {
-                    falling,
-                    ..Self::WATER
-                })
-            }
+            // 26.4's copper grates hold plain source water too (26.3's fell); a source never falls.
+            Some("true") => Ok(Self::WATER),
             None | Some("false") => Ok(Self::EMPTY),
             _ => Err(invalid("invalid waterlogged block property")),
         }
@@ -709,12 +757,24 @@ mod mod_fluid_tests {
         assert_eq!(FluidKind::Mod(a).mask(), 0);
     }
 
+    /// 26.4's `tags/fluid/water.json` is `["minecraft:water"]` and lava's `["minecraft:lava"]`,
+    /// yet flowing water is water (`FluidState.is(FluidTags.WATER)` for every level).
+    #[test]
+    fn a_tag_naming_water_or_lava_holds_their_flowing_levels() {
+        let water = FluidKind::from_name("minecraft:water").unwrap().mask();
+        let lava = FluidKind::from_name("minecraft:lava").unwrap().mask();
+        assert_ne!(FluidKind::FlowingWater.mask() & water, 0);
+        assert_ne!(FluidKind::FlowingLava.mask() & lava, 0);
+        assert_eq!(FluidKind::FlowingWater.mask() & lava, 0);
+        assert_eq!(FluidKind::FlowingLava.mask() & water, 0);
+        assert_eq!(FluidKind::Empty.mask() & (water | lava), 0);
+    }
+
     #[test]
     fn names_and_tick_ids_round_trip_and_vanilla_keeps_its_registry_ids() {
         for (id, kind) in FluidKind::ALL.into_iter().enumerate() {
             assert_eq!(kind.tick_id(), id as u32);
             assert_eq!(kind.vanilla_index(), Some(id as u8));
-            assert_eq!(kind.mask(), 1 << id);
             assert_eq!(FluidKind::from_tick_id(id as u32), Some(kind));
         }
         let fluid = oil("test:round", "test:flowing_round");
@@ -723,6 +783,24 @@ mod mod_fluid_tests {
             assert_eq!(FluidKind::from_tick_id(kind.tick_id()), Some(kind));
             assert_eq!(kind.vanilla_index(), None);
         }
+        // Scheduled ticks carry the fluid, not the level: flowing kinds share their
+        // source kind's tick type id, so the queue dedupes them per position.
+        assert_eq!(
+            FluidKind::FlowingWater.tick_type_id(),
+            FluidKind::Water.tick_type_id()
+        );
+        assert_eq!(
+            FluidKind::FlowingLava.tick_type_id(),
+            FluidKind::Lava.tick_type_id()
+        );
+        assert_eq!(
+            FluidKind::ModFlowing(fluid).tick_type_id(),
+            FluidKind::Mod(fluid).tick_type_id()
+        );
+        assert_ne!(
+            FluidKind::Water.tick_type_id(),
+            FluidKind::Lava.tick_type_id()
+        );
         assert_eq!(FluidKind::from_tick_id(u32::MAX), None);
         assert_eq!(FluidKind::from_name("test:unregistered"), None);
     }
@@ -733,7 +811,10 @@ mod mod_fluid_tests {
         assert_eq!(oil("test:again", "test:flowing_again"), first);
         let state = FluidState::new(FluidKind::ModFlowing(first), 3, false);
         let json = state.to_json().unwrap();
-        assert!(json.contains("test:flowing_again"));
+        // 26.4 names a flowing state by its fluid, flowing because it isn't a source.
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["id"], "test:again");
+        assert_eq!(value["properties"]["source"], "false");
         assert_eq!(FluidState::from_json(&json).unwrap(), state);
         let bytes = postcard::to_allocvec(&FluidKind::Mod(first)).unwrap();
         assert_eq!(

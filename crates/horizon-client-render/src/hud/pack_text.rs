@@ -299,9 +299,9 @@ impl super::HudRenderer {
 }
 
 /// The packs' `core/lightmap` shader, when a pack replaces either stage. The pipeline's vertex
-/// stage is `core/screenquad.vsh` (`RenderPipelines.LIGHTMAP`): there is no `lightmap.vsh` for
+/// stage is `core/screentriangle.vsh` (`RenderPipelines.LIGHTMAP`): there is no `lightmap.vsh` for
 /// the defaults to fall back to, so a pack that ships only the fragment stage — how fullbright
-/// packs work — still loads, over the game's own screenquad vertex shader.
+/// packs work — still loads, over the game's own screentriangle vertex shader.
 fn load_lightmap(root: &ResourceSource, defaults: &ResourceSource) -> Option<Arc<CoreProgram>> {
     // The game passes the packs' resolved source as both: a shader is the pack's own when it
     // differs from the layer the packs were resolved over.
@@ -319,10 +319,11 @@ fn load_lightmap(root: &ResourceSource, defaults: &ResourceSource) -> Option<Arc
     if own_vertex.is_none() && own_fragment.is_none() {
         return None;
     }
-    let screenquad = "assets/minecraft/shaders/core/screenquad.vsh";
+    let screen_triangle = "assets/minecraft/shaders/core/screentriangle.vsh";
     let vertex = own_vertex
         .or_else(|| read(defaults, vertex_path))
-        .or_else(|| read(defaults, screenquad))?;
+        .or_else(|| read(defaults, screen_triangle))
+        .or_else(|| read(defaults, "assets/minecraft/shaders/core/screenquad.vsh"))?;
     let fragment = own_fragment.or_else(|| read(defaults, fragment_path))?;
     let include = |id: &str| {
         let (namespace, path) = id.split_once(':')?;

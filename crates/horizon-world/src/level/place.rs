@@ -549,7 +549,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 }
                 None
             }
-            Class::AmethystCluster => Some(table.set_dir(wl(default), p.facing, ctx.face)),
+            Class::AbstractCrystalCluster | Class::AmethystCluster => {
+                Some(table.set_dir(wl(default), p.facing, ctx.face))
+            }
             Class::Anvil => Some(table.set_dir(default, p.facing, clockwise(horizontal))),
             Class::BambooStalk => {
                 if self.fluid_at(pos).kind() != crate::fluid::FluidKind::Empty {
@@ -1306,6 +1308,29 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             Class::Snowy => {
                 let snowy = b.in_set(self.above_state(pos), &t.snow);
                 Some(table.set_bool(default, p.snowy, snowy))
+            }
+            Class::Icicle => {
+                // `IcicleBlock.getStateForPlacement`: the speleothem state with
+                // ATTACHED set when this is a start position (a stalactite whose
+                // above neighbour is not the same block, or a stalagmite whose
+                // below neighbour is not), read at the clicked position.
+                let Some(state) = sup!() else {
+                    return Some(None);
+                };
+                let tip = table.dir(state, p.vertical_direction);
+                let with_dir = |dir: Direction| {
+                    b.hot_tags
+                        .speleothems
+                        .as_deref()
+                        .is_some_and(|tag| b.in_set(state, tag))
+                        && b.instance_of(state, Class::Speleothem)
+                        && tip == Some(dir)
+                };
+                let attached = (with_dir(Direction::Down)
+                    && !b.is_block(self.state(rel(pos, Direction::Up)), block))
+                    || (with_dir(Direction::Up)
+                        && !b.is_block(self.state(rel(pos, Direction::Down)), block));
+                Some(table.set_bool(state, p.attached, attached))
             }
             Class::Speleothem => {
                 let Some(vertical) = ctx.nearest_looking_vertical() else {

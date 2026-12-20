@@ -292,6 +292,8 @@ classes! {
     Slime = "SlimeBlock" => "horizon:class/slime",
     HeavyCore = "HeavyCoreBlock" => "horizon:class/heavy_core",
     CryingObsidian = "CryingObsidianBlock" => "horizon:class/crying_obsidian",
+    Icicle = "IcicleBlock" => "horizon:class/icicle",
+    AbstractCrystalCluster = "AbstractCrystalClusterBlock" => "horizon:class/abstract_crystal_cluster",
 }
 
 /// Java interfaces Horizon's port consults through `instanceof`.

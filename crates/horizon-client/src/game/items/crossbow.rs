@@ -605,11 +605,11 @@ mod tests {
     fn multishot_rotates_the_float_view_around_the_table_up_vector() {
         let view = pick_view_vector(37.42, -16.72).map(|v| v as f32);
         let up = pick_view_vector(37.42, -16.72 - 90.0);
-        // 26.3 Entity.calculateViewVector and JOML 1.10.9 Vector3f.rotate.
+        // 26.4 Entity.calculateViewVector and JOML 1.10.9 Vector3f.rotate.
         for (angle, expected) in [
-            (0.0, [-0.5819517_f32, 0.28762293, 0.7605706]),
-            (10.0, [-0.43521142, 0.28325382, 0.85452944]),
-            (-10.0, [-0.7110096, 0.28325382, 0.64350206]),
+            (0.0, [-0.5819517_f32, 0.28771475, 0.7606264]),
+            (10.0, [-0.43519765, 0.28334376, 0.85458726]),
+            (-10.0, [-0.71102345, 0.28334373, 0.6435543]),
         ] {
             assert_eq!(shot_direction(view, up, angle), expected.map(f64::from));
         }

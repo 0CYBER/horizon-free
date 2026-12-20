@@ -989,18 +989,32 @@ pub struct CameraOverlays {
     pub screen_effect_scale: f32,
 }
 
-/// `Hud.extractCameraOverlays`, easing `scope_scale` (`Hud.scopeScale`).
+/// `Hud.update`: while scoping in first person, `scope_scale` (`Hud.scopeScale`)
+/// eases towards 1.125 by half the frame's game ticks; otherwise it is 0.5.
+pub fn update_scope_scale(
+    scope_scale: &mut f32,
+    first_person: bool,
+    scoping: bool,
+    game_time_delta: f32,
+) {
+    if first_person && scoping {
+        *scope_scale += 0.5 * game_time_delta * (1.125 - *scope_scale);
+    } else {
+        *scope_scale = 0.5;
+    }
+}
+
+/// `Hud.extractCameraOverlays`. The spyglass scope draws at `scope_scale` as
+/// [`update_scope_scale`] left it.
 pub fn camera_overlays(w: i32, h: i32, i: &CameraOverlays, scope_scale: &mut f32) -> Vec<GuiDraw> {
     let mut out = Vec::new();
     if let Some((brightness, warning)) = i.vignette {
         out.push(vignette(w, h, brightness, warning));
     }
-    *scope_scale += 0.5 * i.game_time_delta * (1.125 - *scope_scale);
     if i.first_person {
         if i.scoping {
             out.extend(spyglass(w, h, *scope_scale));
         } else {
-            *scope_scale = 0.5;
             for texture in &i.equipment {
                 out.push(screen_blit(
                     w,

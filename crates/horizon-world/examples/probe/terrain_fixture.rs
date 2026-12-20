@@ -197,6 +197,9 @@ fn fixture(
     let density = compiler.get_sampler(router.function(RouterField::FinalDensity))?;
     writeln!(out, "chunk {cx} {cz} {min} {height}")?;
     for repeat in 0..n(&f["repeats"]) {
+        // 26.4 has no NoiseGeneratorSettings.default_block: the fixture block is
+        // the settings material rule's unconditional terminal block, passed here
+        // as the constant-rule default block (VanillaTerrainOracle's BlockRule).
         fill_noise(
             &mut chunk,
             volume,

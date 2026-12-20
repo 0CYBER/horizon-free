@@ -71,6 +71,7 @@ pub fn login(game: SocketAddr, secret: &[u8], who: &Identity) -> Result<Backend,
         .encode(),
     )
     .map_err(down)?;
+    let mut pending_compression = None;
     loop {
         let (id, payload) = c.recv().map_err(down)?;
         match login::Clientbound::decode(id, &payload)
@@ -84,12 +85,31 @@ pub fn login(game: SocketAddr, secret: &[u8], who: &Identity) -> Result<Backend,
                 .encode();
                 c.send(&answer).map_err(down)?;
             }
-            login::Clientbound::Compression(t) => c.set_compression(t.threshold),
-            login::Clientbound::LoginFinished(_) => {
+            login::Clientbound::SetupCompression(t) => pending_compression = Some(t.threshold),
+            login::Clientbound::LoginFinished(p) => {
+                // The one acknowledgement: the proxy is the game's client, so it
+                // runs the same connection-options step vanilla's client does.
+                let ack = login::Serverbound::LoginAcknowledged(
+                    horizon_platform::protocol::packets::Empty,
+                )
+                .encode();
+                super::wire::login_client::apply_connection_options(
+                    &mut c,
+                    p.options,
+                    pending_compression,
+                    None,
+                    &ack,
+                )
+                .map_err(|e| Failure::Protocol(e.to_string()))?;
                 let (reader, writer) = c.split();
                 return Ok(Backend { reader, writer });
             }
             login::Clientbound::Disconnect(d) => return Err(Failure::Refused(d.reason_json)),
+            login::Clientbound::Key(_) | login::Clientbound::ApplyOptions(_) => {
+                return Err(Failure::Protocol(
+                    "the game is in online mode; the proxy needs online-mode=false".into(),
+                ));
+            }
             other => {
                 return Err(Failure::Protocol(format!(
                     "unexpected login packet {other:?}"
@@ -127,11 +147,6 @@ pub fn status_json(game: SocketAddr) -> Result<String, Failure> {
             "unexpected status packet {other:?}"
         ))),
     }
-}
-
-/// LoginAcknowledged: the game starts its configuration.
-pub fn acknowledge(writer: &mut ConnWriter) -> Result<(), super::wire::Error> {
-    writer.send(&login::Serverbound::LoginAcknowledged(super::wire::Empty).encode())
 }
 
 /// The login query answer: the signature over the data, then the data (version 1: address, UUID, name,

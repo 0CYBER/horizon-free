@@ -1,4 +1,3 @@
-use crate::support::common::f64_bits;
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use serde_json::Value;
 use std::{
@@ -13,12 +12,10 @@ use {
         nbt::{Limits, Tag},
     },
     horizon_world::{
-        entity_obstruction::EntityIdentity,
         fluid::{FluidKind, FluidState},
-        fluid_shape::FluidShapeCache,
         interaction_shapes::InteractionShapes,
         registry::{BlockRegistry, BlockStateId},
-        registry_fall_ray::{FallRayRegistry, FallRayWorld, fall_reset_ray},
+        registry_fall_ray::{FallRayRegistry, FallRayWorld, fall_reset_hack},
     },
 };
 fn number(v: &Value) -> f64 {
@@ -39,9 +36,6 @@ struct World<'a, 's, 'r> {
     registry: &'a FallRayRegistry<'s, 'r>,
 }
 impl World<'_, '_, '_> {
-    fn flag(&self, n: &str) -> bool {
-        self.f[n].as_bool().unwrap()
-    }
     fn query(&mut self, s: String) -> io::Result<()> {
         writeln!(self.out, "{s}")?;
         let call = self.calls;
@@ -72,17 +66,13 @@ impl FallRayWorld for World<'_, '_, '_> {
         self.query(format!("fluid {}", pos(p)))?;
         self.registry.fluid_for_block(self.at(p))
     }
-    fn is_server_level(&self) -> bool {
-        self.flag("server")
-    }
-    fn entity_is_player(&mut self, _: EntityIdentity) -> io::Result<bool> {
-        self.query("player".into())?;
-        Ok(self.flag("player"))
-    }
     fn players_nether_portal_delay(&mut self) -> io::Result<i32> {
         self.query("rules".into())?;
         self.query("portal-delay".into())?;
         Ok(self.f["delay"].as_i64().unwrap() as i32)
+    }
+    fn reset_fall_distance(&mut self) -> io::Result<()> {
+        self.query("reset".into())
     }
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -95,7 +85,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             .tag)
     };
     let registry = BlockRegistry::from_nbt(&read("block-registry.nbt")?)?;
-    let interactions = InteractionShapes::from_nbt(&read("interaction-shapes.nbt")?, &registry)?;
+    let entity_inside = InteractionShapes::from_nbt(&read("entity-inside-shapes.nbt")?, &registry)?;
     let tags: Value = serde_json::from_str(&fs::read_to_string(dir.join("bound-tags.json"))?)?;
     let names = |n: &str| -> BTreeSet<String> {
         tags[n]
@@ -120,12 +110,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bindings = Vec::new();
     for b in &blocks {
         for f in &fluids {
-            bindings.push(FallRayRegistry::new(&interactions, b, f)?);
+            bindings.push(FallRayRegistry::new(&entity_inside, b, f)?);
         }
     }
     assert!(
         FallRayRegistry::new(
-            &interactions,
+            &entity_inside,
             &BTreeSet::from(["minecraft:missing".into()]),
             &fluids[0]
         )
@@ -133,7 +123,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     assert!(
         FallRayRegistry::new(
-            &interactions,
+            &entity_inside,
             &blocks[0],
             &BTreeSet::from(["minecraft:missing".into()])
         )
@@ -154,8 +144,6 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         let binding = &bindings
             [(f["block_tags"].as_u64().unwrap() * 3 + f["fluid_tags"].as_u64().unwrap()) as usize];
-        let entity = f["entity"].as_bool().unwrap().then_some(EntityIdentity(0));
-        let mut cache = FluidShapeCache::default();
         for op in f["ops"].as_array().unwrap() {
             let mut w = World {
                 f: &f,
@@ -165,32 +153,19 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 p,
                 registry: binding,
             };
-            match fall_reset_ray(
+            match fall_reset_hack(
                 &mut w,
                 binding,
-                &mut cache,
-                entity,
                 vector(&op["from"]),
                 vector(&op["to"]),
                 10000,
             ) {
-                Ok(r) => {
-                    let h = r.hit;
-                    writeln!(
-                        w.out,
-                        "hit {} {:016x} {:016x} {:016x} {} {} {}",
-                        r.miss,
-                        f64_bits(h.location.x),
-                        f64_bits(h.location.y),
-                        f64_bits(h.location.z),
-                        format!("{:?}", h.direction).to_lowercase(),
-                        pos(h.block),
-                        h.inside
-                    )?;
-                }
+                Ok(resets) => writeln!(w.out, "fall {resets}")?,
                 Err(_) => writeln!(w.out, "error")?,
             }
-            writeln!(w.out, "cached {}", cache.cached_states())?;
+            // 26.4's fall path reads fluid heights (`Fluid.getAABB`) without
+            // ever populating `FlowingFluid.shapes`, so nothing stays cached.
+            writeln!(w.out, "cached 0")?;
             writeln!(w.out, "queries {}", w.calls)?;
         }
     }

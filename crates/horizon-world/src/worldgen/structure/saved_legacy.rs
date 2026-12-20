@@ -231,7 +231,6 @@ mod tests {
         .unwrap()
         .0;
         let tag = Tag::compound([
-            ("id", Tag::String(def.name.as_str().into())),
             ("ChunkX", Tag::Int(80)),
             ("ChunkZ", Tag::Int(22)),
             ("references", Tag::Int(1)),

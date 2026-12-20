@@ -9,6 +9,7 @@ import java.util.*;
 import net.minecraft.core.*;
 import net.minecraft.core.registries.*;
 import net.minecraft.resources.*;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.biome.*;
 import net.minecraft.world.level.block.*;
@@ -19,10 +20,20 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.*;
 import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.densityfunction.*;
+import net.minecraft.world.level.levelgen.material.MaterialRuleContext;
 import net.minecraft.world.level.levelgen.material.rule.MaterialRule;
+import net.minecraft.world.level.levelgen.material.rule.RuleEvaluator;
 import net.minecraft.world.level.levelgen.synth.NormalNoise;
+import net.minecraft.util.context.ContextMap;
 
-/** Original transport calling the actual MaterialSystem.buildSurface on ProtoChunk. */
+/** Transport driving the 26.4 material primitives (NoiseChunk columns,
+    MaterialRuleContext/RuleEvaluator, SurfaceExtensions, aquifer) through the
+    fill, surface, top-material and carving stages in their dumped order.
+    Vanilla 26.4 fused those stages inside ChunkTerrainBuilder.fillColumn and
+    removed the separate MaterialSystem.buildSurface/topMaterial and
+    NoiseBasedChunkGenerator.doFill/applyCarvingMask entry points; the column
+    walks below transcribe that fused walk over chunk columns so each stage
+    keeps its own dump and traces. */
 public final class VanillaMaterialStageOracle {
     private static MappedRegistry<NormalNoise> noises;
     private static MappedRegistry<Biome> biomes;
@@ -39,11 +50,11 @@ public final class VanillaMaterialStageOracle {
         biomes=(MappedRegistry<Biome>)field("biomes");ops=(RegistryOps<JsonElement>)field("ops");
         VanillaHeightmapOracle.bindTags(JsonParser.parseString(Files.readString(dir.resolve("block_tags.json"))).getAsJsonObject());
         var ids=new IdMapper<Holder<Biome>>();for(var id:biomes.keySet())ids.add(biome(id.toString()));
-        factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,Strategy.createForBiomes(ids),biome("minecraft:plains"),null);
+        factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,biome("minecraft:plains"),Strategy.createForNoiseBiomes(ids),null,Strategy.createForBiomes(ids),null);
         var carvers=new MappedRegistry<net.minecraft.world.level.levelgen.carver.WorldCarver>(Registries.CARVER,Lifecycle.stable());
         var carverJson=JsonParser.parseString(Files.readString(dir.resolve("carvers.json"))).getAsJsonObject();
         for(var e:carverJson.entrySet())carvers.register(ResourceKey.create(Registries.CARVER,Identifier.parse(e.getKey())),net.minecraft.world.level.levelgen.carver.WorldCarver.DIRECT_CODEC.parse(JsonOps.INSTANCE,JsonParser.parseString(e.getValue().getAsString())).getOrThrow(),RegistrationInfo.BUILT_IN);carvers.freeze();
-        var carverOps=RegistryOps.create(JsonOps.INSTANCE,new RegistryOps.RegistryInfoLookup(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){if(key.equals(Registries.CARVER))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(carvers);return Optional.empty();}});
+        var carverOps=RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.core.HolderGetter.Provider(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){if(key.equals(Registries.CARVER))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(carvers);return Optional.empty();}});
         var generationField=Biome.class.getDeclaredField("generationSettings");generationField.setAccessible(true);var biomeJson=JsonParser.parseString(Files.readString(dir.resolve("biomes.json"))).getAsJsonObject();
         for(var e:biomeJson.entrySet()) {
             var config=new JsonObject();config.add("carvers",JsonParser.parseString(e.getValue().getAsString()).getAsJsonObject().get("carvers"));config.add("features",new JsonArray());
@@ -54,7 +65,7 @@ public final class VanillaMaterialStageOracle {
     private static RegistryOps<JsonElement> biomeOps() {
         var presets=new MappedRegistry<MultiNoiseBiomeSourceParameterList>(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST,Lifecycle.stable());
         for(var preset:List.of(MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD,MultiNoiseBiomeSourceParameterList.Preset.NETHER))presets.register(ResourceKey.create(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST,preset.id()),new MultiNoiseBiomeSourceParameterList(preset,biomes),RegistrationInfo.BUILT_IN);presets.freeze();
-        return RegistryOps.create(JsonOps.INSTANCE,new RegistryOps.RegistryInfoLookup(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
+        return RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.core.HolderGetter.Provider(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
             if(key.equals(Registries.BIOME))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(biomes);
             if(key.equals(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(presets);return Optional.empty();}});
     }
@@ -63,6 +74,180 @@ public final class VanillaMaterialStageOracle {
         var method=VanillaHeightmapOracle.class.getDeclaredMethod("facts");method.setAccessible(true);var facts=(JsonObject)method.invoke(null);
         var integers=new JsonArray();for(var id:new TreeSet<>(BuiltInRegistries.BLOCK.keySet()))for(var p:BuiltInRegistries.BLOCK.getValue(id).getStateDefinition().getProperties())if(p instanceof IntegerProperty){var a=new JsonArray();a.add(id.toString());a.add(p.getName());integers.add(a);}
         facts.add("integers",integers);Files.writeString(path,facts.toString(),StandardCharsets.UTF_8);
+    }
+    private static Holder<Biome> noiseBiome(ProtoChunk chunk,int x,int y,int z){
+        return chunk.getNoiseBiomeChunk().getNoiseBiome(x,y,z);
+    }
+    private static final java.util.Set<ChunkAccess> PRIMED_HEIGHTMAPS=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    private static int firstAvailable(ProtoChunk chunk,int lx,int lz){
+        // 26.4 ChunkAccess creates an (unprimed) heightmap instance eagerly
+        // and hasPrimedHeightmap only reports its presence, so prime once
+        // per chunk here; later writes go through setBlockState, which
+        // maintains the primed heightmap.
+        if(PRIMED_HEIGHTMAPS.add(chunk))Heightmap.primeHeightmaps(chunk,EnumSet.of(Heightmap.Types.WORLD_SURFACE_WG));
+        return chunk.getHeightmap(Heightmap.Types.WORLD_SURFACE_WG).getFirstAvailable(lx,lz);
+    }
+    private static final int KIND_AIR=0,KIND_FLUID=1,KIND_SOLID=2;
+    private static int kind(BlockState state){return state.isAir()?KIND_AIR:(!state.getFluidState().isEmpty()?KIND_FLUID:KIND_SOLID);}
+    private static int kindAt(ProtoChunk chunk,int x,int y,int z){
+        if(y<chunk.getMinY()||y>=chunk.getMinY()+chunk.getHeight())return KIND_AIR;
+        return kind(chunk.getBlockState(new BlockPos(x,y,z)));
+    }
+    private static void writeBlock(ProtoChunk chunk,int x,int y,int z,BlockState state){
+        var pos=new BlockPos(x,y,z);
+        if(chunk.getBlockState(pos)!=state)chunk.setBlockState(pos,state);
+        if(!state.getFluidState().isEmpty())chunk.markPosForPostProcessing(pos);
+    }
+    private static void fillFromNoise(NoiseChunk noise,ProtoChunk chunk,BlockState defaultBlock){
+        var volume=noise.volume();
+        // 26.4 ChunkTerrainBuilder.fillChunk visits columns X-outermost.
+        for(int lx=0;lx<volume.sizeX();lx++)for(int lz=0;lz<volume.sizeZ();lz++){
+            var column=noise.prepareColumn(lx,lz);
+            int x=volume.blockX(lx),z=volume.blockZ(lz);
+            for(int i=column.topIndexY();i>=0;i--){
+                var state=column.getBlockForIndex(i);
+                if(state==NoiseColumn.AIR)continue;
+                var pos=new BlockPos(x,column.blockY(i),z);
+                if(state==NoiseColumn.SOLID)chunk.setBlockState(pos,defaultBlock);
+                else {chunk.setBlockState(pos,state);if(column.scheduleFluidUpdateForIndex(i))chunk.markPosForPostProcessing(pos);}
+            }
+        }
+    }
+    private static void badlandsExtension(ProtoChunk chunk,int x,int z,int originalTop,BlockState defaultBlock,int writeMin,int writeMax,RandomState random){
+        int min=chunk.getMinY(),max=min+chunk.getHeight()-1;
+        var column=new NoiseColumn(min,chunk.getHeight());
+        for(int y=min;y<=max;y++){
+            var state=chunk.getBlockState(new BlockPos(x,y,z));
+            int k=kind(state);
+            if(k==KIND_FLUID)column.setFluid(y,state);
+            else if(k==KIND_SOLID)column.setSolid(y);
+        }
+        boolean[] wasEmpty=new boolean[chunk.getHeight()];
+        for(int y=min;y<=max;y++)wasEmpty[y-min]=column.isEmpty(y);
+        random.materialSystem().surfaceExtensions().extendErodedBadlands(column,x,z);
+        for(int y=Math.max(writeMin,min);y<=Math.min(writeMax,max);y++)if(wasEmpty[y-min]&&!column.isEmpty(y))writeBlock(chunk,x,y,z,defaultBlock);
+    }
+    private static void frozenExtension(ProtoChunk chunk,int x,int z,int surface,int minimum,int writeMin,int writeMax,Holder<Biome> biome,RandomState random){
+        int min=chunk.getMinY(),max=min+chunk.getHeight()-1;
+        BlockColumn column=new BlockColumn(){
+            public BlockState getBlock(int y){if(y<min||y>max)return Blocks.AIR.defaultBlockState();return chunk.getBlockState(new BlockPos(x,y,z));}
+            public void setBlock(int y,BlockState state){if(y<writeMin||y>writeMax)return;writeBlock(chunk,x,y,z,state);}
+        };
+        random.materialSystem().surfaceExtensions().extendFrozenOcean(minimum,biome.value(),column,x,z,surface);
+    }
+    private static void buildSurface(ProtoChunk chunk,NoiseChunk noise,MaterialRule rule,BiomeManager manager,RandomState random,Set<Holder<Biome>> possible,BlockState defaultBlock,int writeMin,int writeMax){
+        var context=new MaterialRuleContext(random.materialSystem(),random,noise.volumeWithBlocks(),noise.cachingSamplers(),manager,possible);
+        RuleEvaluator evaluator=rule.compile(context);
+        int min=chunk.getMinY();
+        int cx=chunk.getPos().x()<<4,cz=chunk.getPos().z()<<4;
+        int[][] tops=new int[16][16];
+        for(int lx=0;lx<16;lx++)for(int lz=0;lz<16;lz++)tops[lx][lz]=firstAvailable(chunk,lx,lz);
+        for(int lx=0;lx<16;lx++)for(int lz=0;lz<16;lz++){
+            int x=cx+lx,z=cz+lz;
+            int originalTop=tops[lx][lz];
+            Holder<Biome> biomeHolder=manager.getBiome(new BlockPos(x,originalTop,z));
+            if(biomeHolder.is(Biomes.ERODED_BADLANDS)){
+                badlandsExtension(chunk,x,z,originalTop,defaultBlock,writeMin,writeMax,random);
+                tops[lx][lz]=firstAvailable(chunk,lx,lz);
+            }
+            int top=tops[lx][lz];
+            int gx=tops[Math.min(lx+1,15)][lz]-tops[Math.max(lx-1,0)][lz];
+            int gz=tops[lx][Math.min(lz+1,15)]-tops[lx][Math.max(lz-1,0)];
+            context.updateXZ(x,z,gx,gz);
+            int above=0,water=Integer.MIN_VALUE,bottom=Integer.MAX_VALUE;
+            int topWatch=top-1;boolean wroteTop=false;
+            for(int y=top;y>=min;y--){
+                int k=kindAt(chunk,x,y,z);
+                if(k==KIND_AIR){above=0;water=Integer.MIN_VALUE;}
+                else if(k==KIND_FLUID){if(water==Integer.MIN_VALUE)water=y+1;}
+                else {
+                    if(bottom>=y){
+                        bottom=-32512;
+                        for(int below=y-1;below>=min-1;below--){
+                            if(kindAt(chunk,x,below,z)!=KIND_SOLID){bottom=below+1;break;}
+                        }
+                    }
+                    above++;
+                    if(y>=writeMin&&y<=writeMax){
+                        context.updateY(above,y-bottom+1,water,y);
+                        var result=evaluator.tryApply(x,y,z);
+                        if(result!=null){
+                            var pos=new BlockPos(x,y,z);
+                            if(chunk.getBlockState(pos)!=result){
+                                if(y>=topWatch)wroteTop=true;
+                                chunk.setBlockState(pos,result);
+                            }
+                            if(!result.getFluidState().isEmpty())chunk.markPosForPostProcessing(pos);
+                        }
+                    }
+                }
+            }
+            boolean refresh=wroteTop;
+            if(biomeHolder!=null&&(biomeHolder.is(Biomes.FROZEN_OCEAN)||biomeHolder.is(Biomes.DEEP_FROZEN_OCEAN))){
+                int minimum=context.getMinSurfaceLevel();
+                frozenExtension(chunk,x,z,originalTop,minimum,writeMin,writeMax,biomeHolder,random);
+                refresh=true;
+            }
+            if(refresh)tops[lx][lz]=firstAvailable(chunk,lx,lz);
+        }
+    }
+    private static void topMaterial(ProtoChunk chunk,NoiseChunk noise,MaterialRule rule,BiomeManager manager,RandomState random,BlockPos pos,boolean submerged,PrintWriter out){
+        var context=new MaterialRuleContext(random.materialSystem(),random,new DensityVolume(1,1,1,pos.getX(),pos.getY(),pos.getZ()),noise.cachingSamplers(),manager,null);
+        var evaluator=rule.compile(context);
+        int lx=pos.getX()&15,lz=pos.getZ()&15;
+        int gx=firstAvailable(chunk,Math.min(lx+1,15),lz)-firstAvailable(chunk,Math.max(lx-1,0),lz);
+        int gz=firstAvailable(chunk,lx,Math.min(lz+1,15))-firstAvailable(chunk,lx,Math.max(lz-1,0));
+        context.updateXZ(pos.getX(),pos.getZ(),gx,gz);
+        context.updateY(1,1,submerged?pos.getY()+1:Integer.MIN_VALUE,pos.getY());
+        var result=evaluator.tryApply(pos.getX(),pos.getY(),pos.getZ());
+        out.println("top "+(result==null?"none":Integer.toString(Block.getId(result))));
+    }
+    private static void applyCarving(ProtoChunk chunk,CarvingMask mask,MaterialRule rule,RandomState random,NoiseChunk noise,BiomeManager manager,int mode,PrintWriter out){
+        if(mask.isEmpty())return;
+        var context=new MaterialRuleContext(random.materialSystem(),random,noise.volume(),noise.cachingSamplers(),manager,null);
+        var evaluator=rule.compile(context);
+        var aquifer=noise.aquifer();
+        int cx=chunk.getPos().x()<<4,cz=chunk.getPos().z()<<4;
+        for(int x=0;x<16;x++)for(int z=0;z<16;z++){
+            var column=mask.getColumn(x,z);
+            int y=mask.minY();
+            while(y<=mask.maxY()){
+                if(!column.isCarved(y)){y++;continue;}
+                int lo=y;while(y<=mask.maxY()&&column.isCarved(y))y++;
+                int hi=y-1;
+                boolean foundSurface=false;
+                for(int yy=hi;yy>=lo;yy--){
+                    boolean keep;
+                    if(mode==0)keep=true;
+                    else {keep=mode==1&&Math.floorMod(x*31+yy*7+z*17,5)!=0;out.println("filter "+x+" "+yy+" "+z+" "+keep);}
+                    if(!keep)continue;
+                    var pos=new BlockPos(cx+x,yy,cz+z);
+                    var state=chunk.getBlockState(pos);
+                    if(state.is(BlockTags.UNCARVABLE))continue;
+                    foundSurface|=state.is(Blocks.GRASS_BLOCK)||state.is(Blocks.MYCELIUM);
+                    var substance=aquifer.computeSubstance(cx+x,yy,cz+z,0.0);
+                    if(substance==null)continue;
+                    chunk.setBlockState(pos,substance);
+                    if(aquifer.shouldScheduleFluidUpdate()&&!substance.getFluidState().isEmpty())chunk.markPosForPostProcessing(pos);
+                    if(foundSurface){
+                        int below=yy-1;
+                        var belowPos=new BlockPos(cx+x,below,cz+z);
+                        if(chunk.getBlockState(belowPos).is(Blocks.DIRT)){
+                            boolean submerged=!substance.getFluidState().isEmpty();
+                            int gx=firstAvailable(chunk,Math.min(x+1,15),z)-firstAvailable(chunk,Math.max(x-1,0),z);
+                            int gz=firstAvailable(chunk,x,Math.min(z+1,15))-firstAvailable(chunk,x,Math.max(z-1,0));
+                            context.updateXZ(cx+x,cz+z,gx,gz);
+                            context.updateY(1,1,submerged?below+1:Integer.MIN_VALUE,below);
+                            var replacement=evaluator.tryApply(cx+x,below,cz+z);
+                            if(replacement!=null){
+                                chunk.setBlockState(belowPos,replacement);
+                                if(!replacement.getFluidState().isEmpty())chunk.markPosForPostProcessing(belowPos);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     private static void fixture(JsonObject f,PrintWriter out) throws Exception {
         int cx=f.get("cx").getAsInt(),cz=f.get("cz").getAsInt(),min=f.get("min").getAsInt(),height=f.get("height").getAsInt(),sea=f.get("sea").getAsInt();
@@ -73,8 +258,8 @@ public final class VanillaMaterialStageOracle {
         var router=NoiseRouter.CODEC.parse(ops,routerJson).getOrThrow();var defaultBlock=Block.stateById(f.get("default").getAsInt());
         Optional<Aquifer.Config> aquifers=f.has("aquifers")&&!f.get("aquifers").isJsonNull()?Optional.of(Aquifer.Config.CODEC.parse(ops,f.get("aquifers")).getOrThrow()):Optional.empty();
         var fluid=f.has("fluid")?Block.stateById(f.get("fluid").getAsInt()):Blocks.WATER.defaultBlockState();
-        var settings=new NoiseGeneratorSettings(NoiseSettings.create(f.get("noise_min").getAsInt(),f.get("noise_height").getAsInt()),defaultBlock,fluid,router,Holder.direct(rule),List.of(),sea,false,aquifers,legacy,NoiseGeneratorSettings.DebugFunctions.EMPTY);
-        var random=RandomState.create(noises,seed,legacy,defaultBlock,sea,router);
+        var settings=new NoiseGeneratorSettings(NoiseSettings.create(f.get("noise_min").getAsInt(),f.get("noise_height").getAsInt()),fluid,router,Holder.direct(rule),List.of(),sea,false,aquifers,legacy,NoiseGeneratorSettings.DebugFunctions.EMPTY);
+        var random=new RandomState(noises,seed,legacy,router,new VerticalAnchor.Context(min,height,sea));
         var bounds=LevelHeightAccessor.create(f.get("write_min").getAsInt(),f.get("write_max").getAsInt()-f.get("write_min").getAsInt()+1);
         var chunk=new ProtoChunk(new ChunkPos(cx,cz),UpgradeData.EMPTY,LevelHeightAccessor.create(min,height),factory,null){@Override public LevelHeightAccessor getHeightAccessorForGeneration(){return bounds;}};
         chunk.setPersistedStatus(ChunkStatus.BIOMES);
@@ -85,50 +270,48 @@ public final class VanillaMaterialStageOracle {
         if(f.has("biome_source")) {
             source=BiomeSource.CODEC.parse(biomeOps(),f.get("biome_source_json")).getOrThrow();
             var generator=new NoiseBasedChunkGenerator(source,Holder.direct(settings));
-            var create=ChunkGenerator.class.getDeclaredMethod("doCreateBiomes",Blender.class,RandomState.class,ChunkAccess.class);create.setAccessible(true);
+            var create=ChunkGenerator.class.getDeclaredMethod("doCreateNoiseBiomes",Blender.class,RandomState.class,ProtoChunk.class,PalettedContainerFactory.class);create.setAccessible(true);
             for(int dx=-1;dx<=1;dx++)for(int dz=-1;dz<=1;dz++) {
                 int x=cx+dx,z=cz+dz;var neighbor=dx==0&&dz==0?chunk:new ProtoChunk(new ChunkPos(x,z),UpgradeData.EMPTY,LevelHeightAccessor.create(min,height),factory,null);
-                neighbor.setPersistedStatus(ChunkStatus.BIOMES);create.invoke(generator,Blender.empty(),random,neighbor);
+                neighbor.setPersistedStatus(ChunkStatus.BIOMES);create.invoke(generator,Blender.empty(),random,neighbor,factory);
                 out.println("biomechunk "+x+" "+z);
-                for(int section=0;section<height/16;section++){var data=neighbor.getSection(section);for(int y=0;y<4;y++)for(int lz=0;lz<4;lz++)for(int lx=0;lx<4;lx++)out.println("stored "+biomes.getKey(data.getNoiseBiome(lx,y,lz).value()));}
+                for(int section=0;section<height/16;section++){var data=neighbor.getNoiseBiomeChunk().getSection((min>>4)+section);for(int y=0;y<4;y++)for(int lz=0;lz<4;lz++)for(int lx=0;lx<4;lx++)out.println("stored "+biomes.getKey(data.get(lx,y,lz).value()));}
                 neighborhood.put(ChunkPos.pack(x,z),neighbor);
             }
         }
         var names=f.getAsJsonArray("biome_choices");boolean zoom=f.has("biome_zoom")&&f.get("biome_zoom").getAsBoolean();
-        var manager=new BiomeManager((x,y,z)->{
+        NoiseBiomeResolver noiseResolver=(x,y,z)->{
             Holder<Biome> value;
-            if(!neighborhood.isEmpty())value=neighborhood.get(ChunkPos.pack(x>>2,z>>2)).getNoiseBiome(x,y,z);
+            if(!neighborhood.isEmpty())value=noiseBiome(neighborhood.get(ChunkPos.pack(x>>2,z>>2)),x,y,z);
             else {int hash=x*31+y*7+z*17;value=biome(names.get(Math.floorMod(hash,names.size())).getAsString());}
             out.println("quart "+x+" "+y+" "+z+" "+biomes.getKey(value.value()));return value;
-        },BiomeManager.obfuscateSeed(seed)) {
-            @Override public Holder<Biome> getBiome(BlockPos pos) {
+        };
+        var manager=new BiomeManager(noiseResolver,BiomeManager.obfuscateSeed(seed)) {
+            @Override public Holder<Biome> getBiome(int x,int y,int z) {
                 Holder<Biome> value;
-                if(zoom)value=super.getBiome(pos);
-                else {int hash=pos.getX()*31+pos.getY()*7+pos.getZ()*17;value=biome(names.get(Math.floorMod(hash,names.size())).getAsString());}
-                out.println("biome "+pos.getX()+" "+pos.getY()+" "+pos.getZ()+" "+biomes.getKey(value.value()));return value;
+                if(zoom)value=super.getBiome(x,y,z);
+                else {int hash=x*31+y*7+z*17;value=biome(names.get(Math.floorMod(hash,names.size())).getAsString());}
+                out.println("biome "+x+" "+y+" "+z+" "+biomes.getKey(value.value()));return value;
             }
         };
         Set<Holder<Biome>> possible=null;if(!f.get("possible").isJsonNull()){possible=new HashSet<>();for(var name:f.getAsJsonArray("possible"))possible.add(biome(name.getAsString()));}
-        var contextInput=new JsonObject();var contextArray=new JsonArray();contextArray.add(min);contextArray.add(height);contextArray.add(sea);contextInput.add("context",contextArray);
-        var contextMethod=VanillaAnchorOracle.class.getDeclaredMethod("context",JsonObject.class);contextMethod.setAccessible(true);var context=(WorldGenerationContext)contextMethod.invoke(null,contextInput);
+        int writeMin=f.get("write_min").getAsInt(),writeMax=f.get("write_max").getAsInt();
         var volume=new DensityVolume(16,f.get("noise_height").getAsInt(),16,cx<<4,f.get("noise_min").getAsInt(),cz<<4);
         var pickerMethod=NoiseBasedChunkGenerator.class.getDeclaredMethod("createFluidPicker",NoiseGeneratorSettings.class);pickerMethod.setAccessible(true);
         var picker=(Aquifer.FluidPicker)pickerMethod.invoke(null,settings);
-        try(var noise=new NoiseChunk(random,Beardifier.EMPTY,settings,picker,Blender.empty(),volume)) {
+        try(var noise=new NoiseChunk(random,volume,ContextMap.EMPTY,router.finalDensity(),aquifers.orElse(null),picker)) {
             if(f.has("router")) {
-                var generator=new NoiseBasedChunkGenerator(new FixedBiomeSource(biome(names.get(0).getAsString())),Holder.direct(settings));
-                var fill=NoiseBasedChunkGenerator.class.getDeclaredMethod("doFill",NoiseChunk.class,ChunkAccess.class);fill.setAccessible(true);fill.invoke(generator,noise,chunk);
+                fillFromNoise(noise,chunk,defaultBlock);
                 out.println("terrain "+noise.aquifer().shouldScheduleFluidUpdate());dump(chunk,height,out);
             }
             for(int repeat=0;repeat<f.get("repeats").getAsInt();repeat++) {
-                try{random.surfaceSystem().buildSurface(random,manager,context,chunk,noise,rule,possible);out.println("surface "+repeat+" ok");}catch(RuntimeException error){out.println("surface "+repeat+" error");error.printStackTrace();}
+                try{buildSurface(chunk,noise,rule,manager,random,possible,defaultBlock,writeMin,writeMax);out.println("surface "+repeat+" ok");}catch(RuntimeException error){out.println("surface "+repeat+" error");error.printStackTrace();}
                 dump(chunk,height,out);
             }
             for(var query:f.getAsJsonArray("top_queries")) {
                 var q=query.getAsJsonArray();var pos=new BlockPos(q.get(0).getAsInt(),q.get(1).getAsInt(),q.get(2).getAsInt());
                 try {
-                    var result=random.surfaceSystem().topMaterial(rule,random,context,manager::getBiome,chunk,noise.cachingSamplers(),pos,q.get(3).getAsBoolean());
-                    out.println("top "+(result.isPresent()?Integer.toString(Block.getId(result.get())):"none"));
+                    topMaterial(chunk,noise,rule,manager,random,pos,q.get(3).getAsBoolean(),out);
                 }catch(RuntimeException error){out.println("top error");error.printStackTrace();}
             }
             var delegate=noise.aquifer();var traced=new Aquifer() {
@@ -141,30 +324,27 @@ public final class VanillaMaterialStageOracle {
             var aquiferField=NoiseChunk.class.getDeclaredField("aquifer");aquiferField.setAccessible(true);aquiferField.set(noise,traced);
             if(source!=null) {
                 var delegateSource=source;
-                var tracedSource=new BiomeSource() {
-                    protected com.mojang.serialization.MapCodec<? extends BiomeSource> codec(){return com.mojang.serialization.MapCodec.unit(delegateSource);}
-                    protected java.util.stream.Stream<Holder<Biome>> collectPossibleBiomes(){return delegateSource.possibleBiomes().stream();}
-                    public BiomeResolver createResolver(Climate.Sampler sampler) {
-                        var resolver=delegateSource.createResolver(sampler);
-                        return (x,y,z)->{var value=resolver.getNoiseBiome(x,y,z);out.println("rawquart "+x+" "+y+" "+z+" "+biomes.getKey(value.value()));return value;};
-                    }
-                };
-                var generator=new NoiseBasedChunkGenerator(tracedSource,Holder.direct(settings));
-                var generate=NoiseBasedChunkGenerator.class.getDeclaredMethod("generateCarvers",ChunkAccess.class,Blender.class,NoiseChunk.class,RandomState.class,BiomeManager.class,net.minecraft.server.level.WorldGenRegion.class,MaterialRule.class);generate.setAccessible(true);
-                try {generate.invoke(generator,chunk,Blender.empty(),noise,random,manager,null,rule);out.println("generatedcarving ok");}
-                catch(java.lang.reflect.InvocationTargetException error){out.println("generatedcarving error");error.getCause().printStackTrace();}
+                var sampler=settings.noiseRouter().createClimateSampler(noise.cachingSamplers());
+                var delegateResolver=delegateSource.createResolver(sampler);
+                NoiseBiomeResolver tracedResolver=(x,y,z)->{var value=delegateResolver.getNoiseBiome(x,y,z);out.println("rawquart "+x+" "+y+" "+z+" "+biomes.getKey(value.value()));return value;};
+                var generator=new NoiseBasedChunkGenerator(delegateSource,Holder.direct(settings));
+                var generate=NoiseBasedChunkGenerator.class.getDeclaredMethod("generateCarvingMask",ChunkAccess.class,Blender.class,RandomState.class,net.minecraft.server.level.WorldGenRegion.class,NoiseBiomeResolver.class,LevelHeightAccessor.class,VerticalAnchor.Context.class);generate.setAccessible(true);
+                try {
+                    var mask=(CarvingMask)generate.invoke(generator,chunk,Blender.empty(),random,null,tracedResolver,LevelHeightAccessor.create(min,height),random.verticalAnchors());
+                    if(mask!=null)applyCarving(chunk,mask,rule,random,noise,manager,0,out);
+                    out.println("generatedcarving ok");
+                }
+                catch(java.lang.reflect.InvocationTargetException|RuntimeException error){out.println("generatedcarving error");(error instanceof java.lang.reflect.InvocationTargetException ite?ite.getCause():error).printStackTrace();}
                 dump(chunk,height,out);
             }
             var carving=f.getAsJsonObject("carving");
             for(var value:carving.getAsJsonArray("initial")) {var q=value.getAsJsonArray();chunk.setBlockState(new BlockPos(q.get(0).getAsInt(),q.get(1).getAsInt(),q.get(2).getAsInt()),Block.stateById(q.get(3).getAsInt()));}
             var mask=new CarvingMask(min+1,min+height-8);
             for(var value:carving.getAsJsonArray("spans")) {var q=value.getAsJsonArray();for(int y=q.get(2).getAsInt();y<=q.get(3).getAsInt();y++)mask.carve(q.get(0).getAsInt(),y,q.get(1).getAsInt());}
-            var generator=new NoiseBasedChunkGenerator(new FixedBiomeSource(biome(names.get(0).getAsString())),Holder.direct(settings));
-            var apply=NoiseBasedChunkGenerator.class.getDeclaredMethod("applyCarvingMask",ChunkAccess.class,CarvingMask.class,RandomState.class,MaterialRule.class,WorldGenerationContext.class,NoiseChunk.class,java.util.function.Function.class,CarvingMask.Filter.class);apply.setAccessible(true);
             for(var value:carving.getAsJsonArray("filters")) {
-                int mode=value.getAsInt();CarvingMask.Filter filter=mode==0?null:(x,y,z)->{boolean keep=mode==1&&Math.floorMod(x*31+y*7+z*17,5)!=0;out.println("filter "+x+" "+y+" "+z+" "+keep);return keep;};
-                try {apply.invoke(generator,chunk,mask,random,rule,context,noise,(java.util.function.Function<BlockPos,Holder<Biome>>)manager::getBiome,filter);out.println("carving "+mode+" ok");}
-                catch(java.lang.reflect.InvocationTargetException error){out.println("carving "+mode+" error");error.getCause().printStackTrace();}
+                int mode=value.getAsInt();
+                try {applyCarving(chunk,mask,rule,random,noise,manager,mode,out);out.println("carving "+mode+" ok");}
+                catch(RuntimeException error){out.println("carving "+mode+" error");error.printStackTrace();}
                 dump(chunk,height,out);
             }
         }

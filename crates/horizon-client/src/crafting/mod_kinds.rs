@@ -341,6 +341,42 @@ impl Recipes {
         self.find_for(context, crafter, grid, size, map_scale)
     }
 
+    /// The first matching recipe and its assembled outcome: `Some((id, None))`
+    /// when the recipe matches but assembles to nothing (`Recipe.assemble`
+    /// returning `ItemStack.EMPTY`, as a validate-rejected template does),
+    /// where `find_with_dimensions` collapses that to no recipe at all.
+    pub fn find_outcome(
+        &self,
+        context: &LoopContext,
+        grid: &[Option<ItemStack>],
+        size: usize,
+    ) -> Option<(&str, Option<ItemStack>)> {
+        let vanilla = Input::of_rect(grid, size, size, size)?;
+        let vanilla_stacks = InputStacks::from_input(&vanilla);
+        let input = self
+            .mod_crafting
+            .then(|| snapshot_dimensions(grid, size, size, size))
+            .flatten();
+        let ctx = Context {
+            recipes: self,
+            context,
+            map_scale: &|_| None,
+        };
+        for (id, recipe) in &self.crafting {
+            let result = Self::try_recipe(
+                &ctx,
+                Some(&vanilla),
+                Some(&vanilla_stacks),
+                input.as_ref(),
+                recipe,
+            );
+            if let Some(output) = result {
+                return Some((id.as_str(), output));
+            }
+        }
+        None
+    }
+
     /// Lookup preserves the dimensions supplied to recipe_for, including rectangles.
     #[allow(clippy::too_many_arguments)]
     pub fn find_with_dimensions(

@@ -17,7 +17,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * How a client walks a living entity along the positions its server sends: the unmodified
  * {@code SteppedInterpolationHandler.InterpolationData} (setStartingPoint, addStep, addSteps,
- * getNewPositionAndRotation, advance, reset), driven the way
+ * advance, currentStepPosRot, reset), driven the way
  * {@code AbstractInterpolationHandler.interpolateTo} / {@code interpolate} and
  * {@code SteppedInterpolationHandler.startInterpolating} / {@code doInterpolate} drive it, with the
  * entity's own {@code setPos} / {@code setRot}. A steering delta exercises the path adjustments
@@ -48,13 +48,14 @@ public final class VanillaSteppedInterpolationOracle {
         Class<?> dataClass = Class.forName("net.minecraft.world.entity.SteppedInterpolationHandler$InterpolationData");
         Constructor<?> create = dataClass.getDeclaredConstructor();
         create.setAccessible(true);
-        Method advance = method(dataClass, "advance", float.class, int.class);
+        Method advance = method(dataClass, "advance", float.class);
         Method addStep = method(dataClass, "addStep", Vec3.class, float.class, float.class, int.class);
         Method addSteps = method(dataClass, "addSteps", PositionPath.class, float.class, float.class, int.class);
         Method setStartingPoint = method(dataClass, "setStartingPoint", Vec3.class, float.class, float.class);
-        Method next = method(dataClass, "getNewPositionAndRotation");
+        Field currentStep = dataClass.getDeclaredField("currentStepPosRot");
+        currentStep.setAccessible(true);
         Method reset = method(dataClass, "reset");
-        Field remaining = dataClass.getDeclaredField("remainingSteps");
+        Field remaining = dataClass.getDeclaredField("remainingTicks");
         remaining.setAccessible(true);
 
         Object data = null;
@@ -83,14 +84,14 @@ public final class VanillaSteppedInterpolationOracle {
                                 path = PositionPath.of(new Vec3(Double.parseDouble(f[i]), Double.parseDouble(f[i + 1]), Double.parseDouble(f[i + 2])));
                                 i += 3;
                             }
-                            case "S" -> {
+                            case "S", "I" -> {
                                 int n = Integer.parseInt(f[i++]);
                                 List<PositionStep> list = new ArrayList<>();
                                 for (int k = 0; k < n; k++) {
                                     list.add(new PositionStep(new Vec3(Double.parseDouble(f[i]), Double.parseDouble(f[i + 1]), Double.parseDouble(f[i + 2])), Integer.parseInt(f[i + 3])));
                                     i += 4;
                                 }
-                                path = PositionPath.stepped(List.copyOf(list));
+                                path = PositionPath.stepped(List.copyOf(list), f[1].equals("I"));
                             }
                             default -> {
                             }
@@ -98,7 +99,7 @@ public final class VanillaSteppedInterpolationOracle {
                         boolean hasRotation = f[i].equals("R");
                         float y = hasRotation ? Float.parseFloat(f[i + 1]) : 0;
                         float x = hasRotation ? Float.parseFloat(f[i + 2]) : 0;
-                        boolean active = !((List<?>) remaining.get(data)).isEmpty();
+                        boolean active = remaining.getFloat(data) > 0;
                         PositionAndRotation.Mutable target = (PositionAndRotation.Mutable) data;
                         // AbstractInterpolationHandler.interpolateTo(path, yRot, xRot, hasRotation).
                         PositionAndRotation current = active ? target : PositionAndRotation.of(pos, yRot, xRot);
@@ -119,10 +120,15 @@ public final class VanillaSteppedInterpolationOracle {
                             what = "k";
                         } else {
                             // SteppedInterpolationHandler.startInterpolating.
+                            if (path instanceof PositionPath.Stepped stepped && stepped.startImmediately()) {
+                                reset.invoke(data);
+                                active = false;
+                            }
                             if (!active) setStartingPoint.invoke(data, pos, yRot, xRot);
                             if (Objects.equals(end, target.position())) addStep.invoke(data, end, y, x, steps);
                             else addSteps.invoke(data, path, y, x, steps);
                             target.set(end, y, x);
+                            remaining.setFloat(data, steps);
                             what = "i";
                         }
                     }
@@ -136,15 +142,15 @@ public final class VanillaSteppedInterpolationOracle {
                     }
                     case "tick" -> {
                         // AbstractInterpolationHandler.interpolate.
-                        if (((List<?>) remaining.get(data)).isEmpty()) {
+                        if (remaining.getFloat(data) <= 0) {
                             reset.invoke(data);
                             what = "n";
                         } else {
-                            PositionAndRotation t = (PositionAndRotation) next.invoke(data);
+                            advance.invoke(data, 1.0F);
+                            PositionAndRotation t = (PositionAndRotation) currentStep.get(data);
                             pos = t.position();
                             yRot = t.yRot() % 360.0F;
                             xRot = Math.clamp(t.xRot() % 360.0F % 360.0F, -90.0F, 90.0F);
-                            advance.invoke(data, 1.0F, steps);
                             what = "t";
                         }
                     }

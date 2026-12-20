@@ -89,7 +89,7 @@ public final class VanillaRemoteSyncOracle {
     }
 
     static final class Client extends ClientLevel {
-        Client() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        Client() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public boolean isClientSide() { return true; }
         @Override public WorldBorder getWorldBorder() { return border; }
         WorldBorder border;
@@ -185,6 +185,9 @@ public final class VanillaRemoteSyncOracle {
         ParityData.init();
         var mc = make(Minecraft.class);
         field(Minecraft.class, "gui").set(mc, make(Window.class));
+        // 26.4's onClose first asks the screen for its hovered slot, which reads the mouse and the window.
+        field(Minecraft.class, "mouseHandler").set(mc, make(net.minecraft.client.MouseHandler.class));
+        field(Minecraft.class, "window").set(mc, make(com.mojang.blaze3d.platform.Window.class));
         field(Minecraft.class, "tutorial").set(mc, new Tutorial(mc, null));
         var sink = make(Sink.class);
         var entry = new SelectableRecipe.SingleInputEntry<StonecutterRecipe>(Ingredient.of(Items.STONE),
@@ -211,6 +214,14 @@ public final class VanillaRemoteSyncOracle {
                 make(CreativeModeInventoryScreen.class))) {
             sink.closes = new ArrayList<>();
             field(Screen.class, "minecraft").set(screen, mc);
+            if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
+                field(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class, "slotGroups")
+                    .set(screen, new ArrayList<>());
+            }
+            if (screen instanceof net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen<?>) {
+                field(net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen.class, "recipeBookComponent")
+                    .set(screen, make(net.minecraft.client.gui.screens.recipebook.CraftingRecipeBookComponent.class));
+            }
             screen.onClose();
             closes.add(sink.closes);
         }

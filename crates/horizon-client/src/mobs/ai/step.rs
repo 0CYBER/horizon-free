@@ -65,6 +65,7 @@ pub fn inherited_step_sound(
         S::Zombie | S::ZombifiedPiglin => quiet("entity.zombie.step"),
         S::Husk => quiet("entity.husk.step"),
         S::Drowned => quiet("entity.drowned.step"),
+        S::Frostbite => quiet("entity.frostbite.step"),
         S::ZombieVillager => quiet("entity.zombie_villager.step"),
         // Camel.playStepSound and CamelHusk.playStepSound: sand and concrete
         // powder have their own step.

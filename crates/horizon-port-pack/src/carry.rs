@@ -2847,7 +2847,7 @@ mod tests {
         assert!(!row.reason.contains("  "), "{}", row.reason);
         assert!(
             row.reason
-                .contains("(1 recipe result names `item`, which 26.3 skips; NBT"),
+                .contains("(1 recipe result names `item`, which 26.4 skips; NBT"),
             "{}",
             row.reason
         );

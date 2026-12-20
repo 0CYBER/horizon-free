@@ -36,8 +36,8 @@ public final class VanillaMaterialSurfaceOracle {
         for(var band:bands)out.println(label(band));
         out.println("next "+direct.nextLong()+" "+direct.nextInt());
         var zero=DensityFunctions.zero();var router=new NoiseRouter(zero,zero,zero,zero,zero,zero,zero,zero);
-        var random=RandomState.create(noises,seed,legacy,Blocks.STONE.defaultBlockState(),63,router);
-        var system=random.surfaceSystem();
+        var random=new RandomState(noises,seed,legacy,router,new VerticalAnchor.Context(0,384,63));
+        var system=random.materialSystem();
         var bandsField=MaterialSystem.class.getDeclaredField("clayBands");bandsField.setAccessible(true);
         out.println("system bands");for(var band:(BlockState[])bandsField.get(system))out.println(label(band));
         String[] names={"clayBandsOffsetNoise","surfaceNoise","surfaceSecondaryNoise"};

@@ -26,7 +26,7 @@ contract and `capabilities = ["registries"]`. A native mod adds:
 
 ```toml
 [native]
-game = "26.3"
+game = "26.4"
 horizon = "<exact 40-character lowercase Horizon commit>"
 mixins = "<exact 40-character lowercase horizon-mixins commit>"
 ```

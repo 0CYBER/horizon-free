@@ -24,7 +24,7 @@ impl Game<'_> {
         from_version: i32,
         to_version: i32,
     ) -> Result<Compound, DataFixError> {
-        if to_version != horizon_core::version::DATA_VERSION {
+        if to_version != horizon_world::WORLD_DATA_VERSION {
             return Err(DataFixError::TargetNotCurrent(to_version));
         }
         match kind {

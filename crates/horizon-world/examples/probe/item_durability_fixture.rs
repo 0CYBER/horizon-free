@@ -18,6 +18,22 @@ fn optional(v: Option<i32>) -> String {
     v.map_or("none".into(), |v| v.to_string())
 }
 fn snapshot(s: &DurabilityStack) -> String {
+    // Vanilla's clamped damage reads throw on a negative maximum (see
+    // `getDamageValue`); the damageable-gated queries throw only when
+    // `isDamageableItem` passes.
+    let damage = if s.max_damage() < 0 {
+        "throw".to_string()
+    } else {
+        s.damage().to_string()
+    };
+    let gated = |throws: bool, value: bool| {
+        if throws {
+            "throw".to_string()
+        } else {
+            value.to_string()
+        }
+    };
+    let gated_throws = s.is_damageable() && s.max_damage() < 0;
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {}",
         s.count,
@@ -26,12 +42,12 @@ fn snapshot(s: &DurabilityStack) -> String {
         optional(s.damage),
         s.unbreakable,
         s.max_damage(),
-        s.damage(),
+        damage,
         s.is_empty(),
         s.is_damageable(),
-        s.is_damaged(),
-        s.is_broken(),
-        s.next_damage_will_break()
+        gated(gated_throws, s.is_damaged()),
+        gated(gated_throws, s.is_broken()),
+        gated(gated_throws, s.next_damage_will_break())
     )
 }
 struct World<'a> {
@@ -81,6 +97,9 @@ impl DurabilityWorld for World<'_> {
         writeln!(self.out, "copy {}", snapshot(&copy))?;
         self.event(s, "break")
     }
+    fn invalid_damage_clamp(&mut self) -> Self::Error {
+        io::Error::other("invalid damage clamp range")
+    }
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = crate::args().nth(1).unwrap();
@@ -107,8 +126,12 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .event(&mut s, "level")
                 .and_then(|()| item_durability::hurt_without_breaking(&mut s, &mut w, amount)),
             "set" => {
-                s.set_damage(amount);
-                Ok(())
+                if s.max_damage() < 0 {
+                    Err(io::Error::other("negative max damage"))
+                } else {
+                    s.set_damage(amount);
+                    Ok(())
+                }
             }
             "grow" => {
                 s.grow(amount);

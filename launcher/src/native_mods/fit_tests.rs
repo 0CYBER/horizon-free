@@ -895,3 +895,32 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn only_api_source_with_matching_uses_can_cross_the_game_upgrade() {
+    let dir = project_dir("fit-previous", Some(&[("fn:give", "h1")]), None);
+    let verdict = |game: &str| {
+        let bundle = crate::native_mods::bundle_in(&dir).unwrap().unwrap();
+        let project = api::Project::read(&bundle).unwrap();
+        judge_with_game_loader(
+            &project,
+            OTHER_BUILD,
+            game,
+            &mut || Ok(Rc::new(surface(&[("fn:give", "h1")]))),
+            &mut || panic!("cross-game fit must never use game-code fingerprints"),
+        )
+        .unwrap()
+    };
+    assert!(matches!(verdict("26.4"), Verdict::Fits { .. }));
+    assert!(matches!(verdict("26.5"), Verdict::Exact { .. }));
+    let path = dir.join("horizon-mod.toml");
+    let base = std::fs::read_to_string(&path).unwrap();
+    for row in [
+        "[[native.mixin]]\nid='m'\ntarget='game::tick'\nkind='HEAD'\nhelper='src/m.rs'\n",
+        "[[internals]]\nkind='fn'\npath='game::helper'\nhash='int_h1'\n",
+    ] {
+        std::fs::write(&path, format!("{base}\n{row}")).unwrap();
+        assert!(matches!(verdict("26.4"), Verdict::Exact { .. }));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

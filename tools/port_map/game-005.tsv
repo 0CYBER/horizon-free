@@ -111,7 +111,7 @@ EntityEquipment.isEmpty	port	crates/horizon-world/src/player_inventory.rs::Playe
 EntityEquipment.tick	port	crates/horizon-world/src/inventory_tick.rs::tick_equipment	gap: minor: the player's worn items only; items on mobs never tick
 EntityEquipment.dropAll	port	crates/horizon-client/src/game/items/item_entities.rs::Game::drop_inventory	the main inventory, armour and off hand are thrown in random directions on death (Inventory.dropAll)
 EntityFluidInteraction.getOrCreateTrackerFor	inline	crates/horizon-world/src/entity_fluid.rs::EntityFluidInteraction::update	a tracker is found or pushed while scanning the box
-EntityFluidInteraction.getCurrentAccumulatorFor	inline	crates/horizon-world/src/entity_fluid.rs::EntityFluidInteraction::new	one accumulator is made per fluid tag up front
+EntityFluidInteraction.getCurrentAccumulatorFor	inline	crates/horizon-world/src/entity_fluid.rs::EntityFluidInteraction::get_or_create_tracker	the tracker (with its accumulator) for a fluid, made on first use
 EntityFluidInteraction.CurrentAccumulator.accumulate	port	crates/horizon-world/src/entity_fluid.rs::CurrentAccumulator::accumulate
 EntityFluidInteraction.Tracker.reset	inline	crates/horizon-world/src/entity_fluid.rs::EntityFluidInteraction::update	the retain_mut at the start: idle trackers are dropped, the others get height 0 and eyes outside
 EntityReference.of	skip:java		references are plain UUID arrays (extra.owner), looked up when used

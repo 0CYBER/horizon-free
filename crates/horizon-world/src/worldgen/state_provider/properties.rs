@@ -164,6 +164,23 @@ impl StateProperties {
                 .any(|p| p.name == name && p.numeric.is_some()),
         )
     }
+    /// Whether vanilla's randomized-int range validation passes for the
+    /// state's named integer property. `IntegerProperty.getInternalIndex`
+    /// rejects only values above the property maximum (and exactly
+    /// `minimum - 1`); smaller values pass here and fail in `setValue`.
+    pub fn integer_range_valid(
+        &self,
+        state: BlockStateId,
+        name: &str,
+        range: [i32; 2],
+    ) -> Option<bool> {
+        let (_, property) = self.property(state, name)?;
+        let numeric = property.numeric.as_ref()?;
+        let minimum = *numeric.keys().next()?;
+        let maximum = *numeric.keys().next_back()?;
+        let below = minimum.wrapping_sub(1);
+        Some(range[1] <= maximum && !(range[0] <= below && below <= range[1]))
+    }
     pub fn set_integer(&self, state: BlockStateId, name: &str, value: i32) -> Option<BlockStateId> {
         let address = self.addresses.get(state.0 as usize)?;
         let block = &self.blocks[address.block];

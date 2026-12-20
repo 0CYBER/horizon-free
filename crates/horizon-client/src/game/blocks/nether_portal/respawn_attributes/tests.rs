@@ -20,10 +20,8 @@ fn a_new_player_after_a_portal_keeps_the_old_ones_modifiers() {
     let spawn = |dimension: &str| play::SpawnInfo {
         dimension_type: 0,
         dimension: dimension.into(),
-        seed: 1,
         game_type: 0,
         previous_game_type: None,
-        debug: false,
         flat: false,
         last_death: None,
         portal_cooldown: 0,
@@ -139,10 +137,8 @@ fn attributes_sent_between_login_and_position_reach_the_new_player() {
         spawn: play::SpawnInfo {
             dimension_type: 0,
             dimension: "minecraft:overworld".into(),
-            seed: 1,
             game_type: 0,
             previous_game_type: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,

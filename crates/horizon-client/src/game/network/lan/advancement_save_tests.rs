@@ -373,7 +373,7 @@ mod connected_advancement_preservation_tests {
         assert_eq!(
             host.hub.guests[0]
                 .advancements
-                .to_json(&game.adv.tree, horizon_world::DATA_VERSION),
+                .to_json(&game.adv.tree, horizon_world::WORLD_DATA_VERSION),
             read()
         );
         game.lan = Some(host);

@@ -1327,8 +1327,14 @@ impl Special {
             crate::item_data::drop_prototype_values(&mut made, prototype);
         }
         made.tidy();
-        // ItemStackTemplate.validate: oversized stacks become empty.
-        (made.count > 0 && made.count <= ctx.max_stack(&made.item)).then_some(made)
+        // ItemStackTemplate.validate (`ItemStack.validateStrict`): oversized
+        // or broken (damage at max_damage) stacks become empty.
+        let info = ctx.facts(&made);
+        let max_damage = made.max_damage(info);
+        let broken = max_damage > 0
+            && made.effective_damage(info) >= max_damage
+            && !made.carries_component(info, "minecraft:unbreakable");
+        (made.count > 0 && made.count <= ctx.max_stack(&made.item) && !broken).then_some(made)
     }
 }
 #[derive(Clone, Debug)]
@@ -3892,6 +3898,26 @@ pub(crate) mod tests {
         assert_eq!(data.banner_patterns.len(), 1);
         // A shield that already has patterns cannot be decorated again.
         assert!(run(&recipe, &[banner, out]).is_none());
+    }
+    #[test]
+    fn shield_decoration_of_a_broken_shield_makes_nothing() {
+        let recipe = Special::ShieldDecoration {
+            banner: ingredient(&["minecraft:red_banner"]),
+            target: ingredient(&["minecraft:shield"]),
+            result: Template::parse(&serde_json::json!("minecraft:shield")).unwrap(),
+        };
+        let banner = patterned("minecraft:red_banner");
+        let mut shield = ItemStack::new("minecraft:shield", 1);
+        shield.damage = 5;
+        shield
+            .data_mut()
+            .other
+            .push(("minecraft:max_damage".to_owned(), Tag::Int(5)));
+        // ItemStackTemplate.validateStrict rejects the broken result stack.
+        assert!(run(&recipe, &[banner.clone(), shield.clone()]).is_none());
+        // One short of broken decorates.
+        shield.damage = 4;
+        assert!(run(&recipe, &[banner, shield]).is_some());
     }
     #[test]
     fn shapeless_matching_assigns_each_stack_one_ingredient() {

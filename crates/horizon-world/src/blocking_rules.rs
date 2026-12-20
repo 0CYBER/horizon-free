@@ -5,6 +5,10 @@ pub trait TypeMatchWorld {
     type Error;
     type Set: Copy;
     fn source_in_set(&mut self, set: Self::Set) -> Result<bool, Self::Error>;
+    /// Vanilla 26.4 `Math.clamp(value, 0, damage)` throws when `damage` is
+    /// NaN, negative, or `-0.0` (`Float.compare(0.0, -0.0)` is positive);
+    /// implementations surface that failure.
+    fn invalid_damage_clamp(&mut self) -> Self::Error;
 }
 #[derive(Clone, Copy, Debug)]
 pub struct DamageReduction<S> {
@@ -22,8 +26,20 @@ fn min(a: f32, b: f32) -> f32 {
         a.min(b)
     }
 }
+fn max(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        f32::NAN
+    } else if a == 0.0 && b == 0.0 {
+        f32::from_bits(a.to_bits() & b.to_bits())
+    } else {
+        a.max(b)
+    }
+}
+/// Java 26.4 `Math.clamp(value, 0.0, damage)` (bounds already validated):
+/// `Math.max(0.0, Math.min(damage, value))`, so a `-0.0` value becomes
+/// `+0.0`.
 fn clamp(value: f32, damage: f32) -> f32 {
-    if value < 0.0 { 0.0 } else { min(value, damage) }
+    max(0.0, min(damage, value))
 }
 fn round(value: f32) -> i32 {
     (f64::from(value) + 0.5).floor() as i32
@@ -42,6 +58,9 @@ impl<S: Copy> DamageReduction<S> {
             && !world.source_in_set(set)?
         {
             return Ok(0.0);
+        }
+        if damage.is_nan() || damage < 0.0 || (damage == 0.0 && damage.is_sign_negative()) {
+            return Err(world.invalid_damage_clamp());
         }
         Ok(clamp(self.base + self.factor * damage, damage))
     }
@@ -80,16 +99,22 @@ impl<S: Copy> BlockingRules<S> {
             0
         }
     }
+    /// `BlocksAttacks.resolveBlockedDamage`: `Some(min(damage, sum))` when
+    /// the summed reductions are over 0, else nothing (`Optional.empty`).
     pub fn resolve<W: TypeMatchWorld<Set = S>>(
         &self,
         world: &mut W,
         damage: f32,
         angle: f64,
-    ) -> Result<f32, W::Error> {
+    ) -> Result<Option<f32>, W::Error> {
         let mut blocked = 0.0;
         for reduction in &self.reductions {
             blocked += reduction.resolve(world, damage, angle)?;
         }
-        Ok(clamp(blocked, damage))
+        Ok(if blocked > 0.0 {
+            Some(min(blocked, damage))
+        } else {
+            None
+        })
     }
 }

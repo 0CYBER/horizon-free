@@ -6,9 +6,15 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import com.mojang.blaze3d.platform.Window;
+import net.minecraft.client.InputType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.MouseHandler;
 import net.minecraft.client.Options;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.tabs.TabNavigationBar;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.inventory.SlotWidget;
 import net.minecraft.client.gui.screens.inventory.*;
 import net.minecraft.client.gui.screens.recipebook.*;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -52,6 +58,21 @@ public final class VanillaContainerScreenOracle {
         unsafe.getClass().getMethod(setter, Object.class, long.class, param).invoke(unsafe, target, offset, value);
     }
 
+    /** The tab bar `hasClickedOutside` asks whether the point is over. */
+    public static final class FakeTabBar extends TabNavigationBar {
+        boolean hovered;
+        FakeTabBar() { super(0, 0, 0, 0, net.minecraft.client.gui.layouts.LinearLayout.Orientation.HORIZONTAL, 0, null, null, null); }
+        @Override public boolean isMouseOver(double x, double y) { return hovered; }
+    }
+
+    /** The scaled mouse position `getHoveredSlot` reads, set to the case's point. */
+    public static final class FakeMouse extends MouseHandler {
+        double x, y;
+        FakeMouse() { super(null); }
+        @Override public double getScaledXPos(Window window) { return x; }
+        @Override public double getScaledYPos(Window window) { return y; }
+    }
+
     static void record(int slotId, int button, ContainerInput input) {
         clicks.append(" click ").append(slotId).append(' ').append(button).append(' ').append(input.name());
     }
@@ -59,22 +80,22 @@ public final class VanillaContainerScreenOracle {
     // The screens with slotClicked recording what the real mouse handling sends.
     public static final class Chest extends ContainerScreen {
         Chest() { super(null, null, null); }
-        @Override protected void slotClicked(Slot slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
+        @Override protected void slotClicked(SlotWidget slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
     }
 
     public static final class Hopper extends HopperScreen {
         Hopper() { super(null, null, null); }
-        @Override protected void slotClicked(Slot slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
+        @Override protected void slotClicked(SlotWidget slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
     }
 
     public static final class Shulker extends ShulkerBoxScreen {
         Shulker() { super(null, null, null); }
-        @Override protected void slotClicked(Slot slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
+        @Override protected void slotClicked(SlotWidget slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
     }
 
     public static final class Beacon extends BeaconScreen {
         Beacon() { super(null, null, null); }
-        @Override protected void slotClicked(Slot slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
+        @Override protected void slotClicked(SlotWidget slot, int slotId, int button, ContainerInput input) { record(slotId, button, input); }
     }
 
     static AbstractContainerScreen<?> screen(String kind) throws Exception {
@@ -105,10 +126,15 @@ public final class VanillaContainerScreenOracle {
         instance.set(null, shell);
         Options options = new Options(shell, Files.createTempDirectory("opts").toFile());
         put(shell, Minecraft.class, "options", options);
-        Method outside = AbstractContainerScreen.class.getDeclaredMethod("hasClickedOutside", double.class, double.class, int.class, int.class);
+        put(shell, Minecraft.class, "lastInputType", InputType.MOUSE);
+        var mouse = alloc(FakeMouse.class);
+        put(shell, Minecraft.class, "mouseHandler", mouse);
+        Method outside = AbstractContainerScreen.class.getDeclaredMethod("hasClickedOutside", double.class, double.class);
         outside.setAccessible(true);
-        Method hovered = AbstractContainerScreen.class.getDeclaredMethod("getHoveredSlot", double.class, double.class);
+        Method hovered = AbstractContainerScreen.class.getDeclaredMethod("getHoveredSlot");
         hovered.setAccessible(true);
+        Method setWidgets = AbstractContainerScreen.class.getDeclaredMethod("setSlotWidgets", List.class);
+        setWidgets.setAccessible(true);
         Field carried = AbstractContainerMenu.class.getDeclaredField("carried");
         carried.setAccessible(true);
         try (var out = new PrintWriter(Files.newBufferedWriter(Path.of(args[1]), StandardCharsets.UTF_8));
@@ -134,7 +160,10 @@ public final class VanillaContainerScreenOracle {
                 put(screen, AbstractContainerScreen.class, "imageHeight", image.get(3).getAsInt());
                 put(screen, Screen.class, "minecraft", shell);
                 put(screen, Screen.class, "children", new ArrayList<>());
-                put(screen, AbstractContainerScreen.class, "quickCraftSlots", new HashSet<Slot>());
+                put(screen, Screen.class, "narratables", new ArrayList<>());
+                put(screen, Screen.class, "renderables", new ArrayList<>());
+                put(screen, AbstractContainerScreen.class, "quickCraftSlots", new HashSet<SlotWidget>());
+                put(screen, AbstractContainerScreen.class, "slotGroups", new ArrayList<>());
                 put(screen, AbstractContainerScreen.class, "lastQuickMoved", ItemStack.EMPTY);
                 // alloc skips the constructor, which sets skipNextRelease = true:
                 // a fresh screen swallows a release with no press before it.
@@ -142,30 +171,41 @@ public final class VanillaContainerScreenOracle {
                 if (c.has("book")) {
                     var book = c.getAsJsonArray("book");
                     var component = alloc(CraftingRecipeBookComponent.class);
-                    put(component, RecipeBookComponent.class, "visible", book.get(0).getAsBoolean());
-                    var tab = alloc(RecipeBookTabButton.class);
-                    put(tab, net.minecraft.client.gui.components.AbstractWidget.class, "isHovered", book.get(1).getAsBoolean());
-                    put(component, RecipeBookComponent.class, "selectedTab", tab);
+                    put(component, AbstractWidget.class, "visible", book.get(0).getAsBoolean());
+                    // 26.4 asks the whole tab bar whether the point is over it.
+                    var tabBar = alloc(FakeTabBar.class);
+                    put(tabBar, FakeTabBar.class, "hovered", book.get(1).getAsBoolean());
+                    put(component, RecipeBookComponent.class, "tabBar", tabBar);
                     put(screen, AbstractRecipeBookScreen.class, "recipeBookComponent", component);
                 }
                 var menu = alloc(ChestMenu.class);
                 NonNullList<Slot> slots = NonNullList.create();
                 var pos = c.getAsJsonArray("slot");
-                var slot = new Slot(new SimpleContainer(1), 0, pos.get(0).getAsInt(), pos.get(1).getAsInt());
+                var slot = new Slot(new SimpleContainer(1), 0, pos.get(0).getAsInt(), pos.get(1).getAsInt(), Slot.Section.CONTAINER);
                 slot.index = 7;
                 slots.add(slot);
                 put(menu, AbstractContainerMenu.class, "slots", slots);
                 carried.set(menu, ItemStack.EMPTY);
                 put(screen, AbstractContainerScreen.class, "menu", menu);
-                int left = image.get(0).getAsInt(), top = image.get(1).getAsInt();
+                if (kind.equals("chest") || kind.equals("hopper") || kind.equals("shulker") || kind.equals("beacon")) {
+                    // The slot widgets the mouse handling hit-tests, as
+                    // AbstractContainerScreen.updateSlotWidgets builds them.
+                    var widgets = new ArrayList<SlotWidget>();
+                    for (var s : slots) {
+                        widgets.add(new SlotWidget(s, shell, image.get(2).getAsInt(), image.get(0).getAsInt(), image.get(1).getAsInt(), SlotWidget.defaultTooltip(shell)));
+                    }
+                    setWidgets.invoke(screen, widgets);
+                }
                 for (var e : c.getAsJsonArray("events")) {
                     var ev = e.getAsJsonArray();
                     String name = ev.get(0).getAsString();
                     double x = ev.get(1).getAsDouble(), y = ev.get(2).getAsDouble();
+                    mouse.x = x;
+                    mouse.y = y;
                     var sb = new StringBuilder(name);
-                    sb.append(' ').append(outside.invoke(screen, x, y, left, top));
+                    sb.append(' ').append(outside.invoke(screen, x, y));
                     if (!name.equals("point")) {
-                        sb.append(' ').append(hovered.invoke(screen, x, y) != null);
+                        sb.append(' ').append(hovered.invoke(screen) != null);
                         carried.set(menu, ev.get(5).getAsBoolean() ? new ItemStack(Items.STONE, 5) : ItemStack.EMPTY);
                         var event = new MouseButtonEvent(x, y, new MouseButtonInfo(ev.get(3).getAsInt(), ev.get(4).getAsInt()));
                         clicks.setLength(0);

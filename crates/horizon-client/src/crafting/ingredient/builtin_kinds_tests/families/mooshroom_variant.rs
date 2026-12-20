@@ -216,7 +216,7 @@ fn mooshroom_variant_boundary_refusals_keep_a_valid_sibling() {
     };
     assert_eq!(
         components::validate(&unknown, &items),
-        Err(format!("component {ID}: Unknown element name:unknown"))
+        Err(format!("component {ID}: Unknown element name: unknown"))
     );
     for payload in [
         serde_json::json!(null),

@@ -213,7 +213,7 @@ fn a_named_saddle_and_wolfs_armor_drop_with_their_names() {
 /// component patch leaves those, not the item's defaults alone. A plain
 /// helmet (default max damage 165) drops damaged; an unbreakable one, one
 /// whose patch removes `minecraft:damage` or `minecraft:max_damage`, drops
-/// as it was; one patched to max damage 10 drops damaged within 10.
+/// as it was; one patched to max damage 1 rolls to its cap and does not drop.
 #[test]
 fn equipment_damage_roll_follows_the_worn_stacks_components() {
     let loot = loot_with_items(
@@ -272,10 +272,38 @@ fn equipment_damage_roll_follows_the_worn_stacks_components() {
             "{what}"
         );
     }
-    let patched = dropped_damage(Some(("minecraft:max_damage", Tag::Int(10))))
-        .expect("the patched helmet drops");
-    assert!(
-        (1..=10).contains(&patched),
-        "the roll is bounded by the patched max damage: {patched}"
+    assert_eq!(
+        dropped_damage(Some(("minecraft:max_damage", Tag::Int(1)))),
+        None,
+        "the helmet that rolls to its patched maximum is broken"
     );
+}
+
+#[test]
+fn equipment_breakage_follows_the_worn_stack_components() {
+    let loot = loot_with_items(
+        "broken",
+        r#"{"minecraft:iron_sword":{"minecraft:max_damage":250,"minecraft:damage":0}}"#,
+    );
+    for item in ["minecraft:iron_sword", "minecraft:stick"] {
+        let mut full = ItemStack::new(item, 1);
+        full.data_mut()
+            .set_other("minecraft:max_damage", Some(Tag::Int(10)));
+        full.data_mut()
+            .set_other("minecraft:damage", Some(Tag::Int(0)));
+        let mut rolled = super::loot_stack(item, 1);
+        rolled.damage = 9;
+        assert!(!super::stack_is_broken(&loot, &rolled, Some(&full)));
+        rolled.damage = 10;
+        assert!(super::stack_is_broken(&loot, &rolled, Some(&full)));
+        assert!(!super::stack_is_broken(&loot, &rolled, None));
+
+        for removed in ["!minecraft:max_damage", "!minecraft:damage"] {
+            let mut without = full.clone();
+            without
+                .data_mut()
+                .set_other(removed, Some(Tag::Compound(Default::default())));
+            assert!(!super::stack_is_broken(&loot, &rolled, Some(&without)));
+        }
+    }
 }

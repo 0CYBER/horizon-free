@@ -1708,21 +1708,24 @@ impl Game<'_> {
         for pos in tops {
             self.bubble_column_particles(pos);
         }
-        let a = &mut self.armor_stands[i];
         let in_water = in_water || entered;
+        // Entity.applyEffectsFromBlocks (26.4): the blocks the stand is inside
+        // run first -- a honey slide, cobweb or powder snow each forget the
+        // fall so far -- and only then does updateFallDistanceAndCheckFallDamage
+        // add this tick's summed movement (un-narrowed) to the fall distance.
+        self.armor_stands[i].apply_honey_slide(&self.world, self.res.facts());
+        self.armor_stands[i].stick_in_blocks(&self.world, self.res.facts());
+        let a = &mut self.armor_stands[i];
         if in_water {
             a.enchantment_fall_distance = 0.0;
         } else {
-            // Entity.checkFallDamage narrows each movement before adding to the double.
-            a.enchantment_fall_distance += f64::from((a.previous.y - a.position.y).max(0.0) as f32);
+            a.enchantment_fall_distance += (a.previous.y - a.position.y).max(0.0);
         }
         let landed = a.on_ground && a.enchantment_fall_distance > 0.0;
         if a.on_ground {
             a.enchantment_fall_distance = 0.0;
         }
-        // LivingEntity.checkFallDamage: onChangedBlock before the block's
-        // fallOn, then aiStep's applyEffectsFromBlocks (stepOn, then the
-        // blocks it is inside).
+        // LivingEntity.checkFallDamage: onChangedBlock before the block's fallOn.
         loud |= landed;
         if landed {
             self.armor_stand_location_effects(i, true);
@@ -1733,8 +1736,6 @@ impl Game<'_> {
             let (position, bounds) = (stand.position, stand.bounds());
             self.post_landing_event(position, Some(self.landing_pos(position, bounds)), true);
         }
-        self.armor_stands[i].apply_honey_slide(&self.world, self.res.facts());
-        self.armor_stands[i].stick_in_blocks(&self.world, self.res.facts());
         let a = &self.armor_stands[i];
         if !a.marker && !a.no_gravity {
             // `Entity.getKnownMovement`: the move this tick made. The
@@ -1742,13 +1743,7 @@ impl Game<'_> {
             // sets, so it would gate the snowflake away while the stand
             // still travels sideways.
             let known = a.position.subtract(a.previous);
-            self.entity_powder_snow_particles(
-                a.previous,
-                a.position,
-                a.bounds(),
-                known,
-                true,
-            );
+            self.entity_powder_snow_particles(a.previous, a.position, a.bounds(), known, true);
         }
         // LivingEntity.aiStep calls pushEntities after travel. The stand's
         // own doPush is empty; only this shove runs.
@@ -1957,7 +1952,7 @@ impl Game<'_> {
         }
         let cleared = a.freeze_cleared_by_blocks(&self.world, self.res.facts());
         // ArmorStand inherits LivingEntity.canFreeze: not a spectator, not a
-        // `#freeze_immune_entity_types` type (armor_stand is not), and no
+        // `#immune_to_freezing` type (armor_stand is not), and no
         // `#freeze_immune_wearables` piece in an armor slot (the body's too).
         let immune = self
             .res
@@ -2607,11 +2602,7 @@ impl Game<'_> {
                 .props
                 .get(&stack.item)
                 .and_then(|p| p.glint);
-            let has_trim = stack
-                .extra
-                .as_ref()
-                .and_then(|e| e.trim.as_ref())
-                .is_some();
+            let has_trim = stack.extra.as_ref().and_then(|e| e.trim.as_ref()).is_some();
             let (overlay, trim_overlay) = horizon_client::mobs::render::armor_glint_overlays(
                 stack.has_foil(item_glint),
                 has_trim,
@@ -4145,8 +4136,9 @@ mod stand_stuck_tests {
     }
 
     /// `PowderSnowBlock.entityInside` -> `makeStuckInBlock` for a living entity whose feet are
-    /// in powder snow: the fall is forgotten, and the next move goes 1.5 times the speed and
-    /// stops it (vanilla 26.3: a stand in powder snow sinks 0.1176 a tick, fall 0).
+    /// in powder snow: the fall so far is forgotten, and the next move goes 1.5 times the
+    /// speed and stops it. Since 26.4 the fall update runs after the inside effects, so the
+    /// entry tick's own sink (0.37663049823865435 from y=192) is what remains recorded.
     #[test]
     #[ignore = "daily"]
     fn a_stand_in_powder_snow_is_stuck_and_forgets_its_fall() {
@@ -4170,7 +4162,11 @@ mod stand_stuck_tests {
                 return;
             }
             if a.position.y < 191.0 {
-                assert_eq!(a.enchantment_fall_distance, 0.0, "tick {t}: in the snow");
+                assert!(
+                    (a.enchantment_fall_distance - 0.37663049823865435).abs() < 1.0e-12,
+                    "tick {t}: in the snow, fall {}",
+                    a.enchantment_fall_distance
+                );
                 inside = true;
             }
         }
@@ -4238,8 +4234,8 @@ mod stand_stuck_tests {
     }
 
     /// `Entity.applyEffectsFromBlocks` sweeps the whole move: a stand falling 4 blocks in one
-    /// tick straight through a single cobweb is stuck by it and forgets its fall, though its
-    /// box at the end of the move is below the web.
+    /// tick straight through a single cobweb is stuck by it and forgets its fall so far;
+    /// since 26.4 the fall update then adds this tick's movement, recording the full 4.
     #[test]
     #[ignore = "daily"]
     fn a_stand_falling_fast_through_a_cobweb_is_stuck_by_it() {
@@ -4253,7 +4249,10 @@ mod stand_stuck_tests {
             "the move passed the web: y {}",
             a.position.y
         );
-        assert_eq!(a.enchantment_fall_distance, 0.0, "the web forgot the fall");
+        assert_eq!(
+            a.enchantment_fall_distance, 4.0,
+            "the web forgot the fall so far"
+        );
         assert!(a.stuck.length_squared() > 0.0, "the web left it stuck");
     }
 

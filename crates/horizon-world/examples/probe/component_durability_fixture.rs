@@ -1,8 +1,8 @@
 use horizon_world::{
     component_durability::{
-        Change, ComponentDurability, DurabilityPatch, DurabilityPrototype, Key,
+        Change, ComponentDurability, DurabilityPatch, DurabilityPrototype, DurabilityStorageError,
+        Key,
     },
-    component_patch::MissingPrototype,
     item_durability::{self, DurabilityWorld},
 };
 use serde_json::Value;
@@ -64,6 +64,20 @@ fn patch_text(s: &ComponentDurability) -> String {
 fn optional(v: Option<i32>) -> String {
     v.map_or("none".into(), |v| v.to_string())
 }
+fn damage_text(s: &ComponentDurability) -> String {
+    if s.damage_clamp_invalid() {
+        "throw".into()
+    } else {
+        s.damage().to_string()
+    }
+}
+fn flag_text(s: &ComponentDurability, value: bool) -> String {
+    if s.is_damageable() && s.damage_clamp_invalid() {
+        "throw".into()
+    } else {
+        value.to_string()
+    }
+}
 fn snapshot(s: &ComponentDurability) -> String {
     format!(
         "{} {} {} {} {} {} {} {} {} {} {} {} | {}",
@@ -73,12 +87,12 @@ fn snapshot(s: &ComponentDurability) -> String {
         optional(s.raw_component(Key::Damage)),
         s.raw_component(Key::Unbreakable).is_some(),
         s.max_damage(),
-        s.damage(),
+        damage_text(s),
         s.is_empty(),
         s.is_damageable(),
-        s.is_damaged(),
-        s.is_broken(),
-        s.next_damage_will_break(),
+        flag_text(s, s.is_damaged()),
+        flag_text(s, s.is_broken()),
+        flag_text(s, s.next_damage_will_break()),
         patch_text(s)
     )
 }
@@ -106,7 +120,7 @@ impl World<'_> {
 impl DurabilityWorld for World<'_> {
     type Error = io::Error;
     type Stack = ComponentDurability;
-    fn storage_error(error: MissingPrototype) -> Self::Error {
+    fn storage_error(error: DurabilityStorageError) -> Self::Error {
         io::Error::other(error)
     }
     fn infinite_materials(&mut self, s: &mut ComponentDurability) -> io::Result<bool> {
@@ -133,6 +147,9 @@ impl DurabilityWorld for World<'_> {
         writeln!(self.out, "copy {}", snapshot(&copy))?;
         self.event(s, "break")?;
         writeln!(self.out, "copy-after {}", snapshot(&copy))
+    }
+    fn invalid_damage_clamp(&mut self) -> Self::Error {
+        io::Error::other("invalid damage clamp range")
     }
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {

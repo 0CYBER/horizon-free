@@ -278,7 +278,10 @@ fn decorations(c: &Value, atlas: &HudAtlas) -> Vec<GuiDraw> {
             under_water: c["underWater"].as_bool().unwrap_or(false),
             vehicle_hearts,
         };
-        draws.extend(hud.layout(&inputs, w, h));
+        // The oracle calls extractPlayerHealth on the preset tick state, so
+        // extract here too (26.4 folds displayHealth into the max health).
+        let blink = hud.heart_blink(inputs.tick);
+        hud.extract_into_with_heart_blink(&inputs, w, h, blink, &mut draws);
     }
     if vehicle_hearts > 0 {
         draws.extend(hud_layout::vehicle_health(

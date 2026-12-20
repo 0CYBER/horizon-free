@@ -74,7 +74,20 @@ fn state(out: &mut dyn Write, id: usize, a: &Instance, pool: &[Modifier]) -> io:
     }
     Ok(())
 }
+/// 26.4's `Math.clamp` throws on NaN bounds or `min > max`, which the oracle
+/// catches as `error duplicate`; `Definition::sanitize` panics the same way.
+fn is_clamp_panic(payload: &(dyn std::any::Any + Send)) -> bool {
+    let message = if let Some(s) = payload.downcast_ref::<&str>() {
+        *s
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.as_str()
+    } else {
+        return false;
+    };
+    message == "min is NaN" || message == "max is NaN" || message.contains(" > ")
+}
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    std::panic::set_hook(Box::new(|_| {}));
     let arg = crate::args().nth(1).expect("private fixture directory");
     let dir = Path::new(&arg);
     let mut out = io::BufWriter::new(fs::File::create(dir.join("rust.txt"))?);
@@ -128,62 +141,72 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .map(|v| pool[v.as_u64().unwrap() as usize].clone())
                     .collect::<Vec<_>>()
             };
-            let result = match op["mode"].as_str().unwrap() {
-                "base" => instances[target].set_base_value(number(&op["base"]), &mut cb),
-                "add" => instances[target].add_transient(m(), &mut cb),
-                "update" => instances[target].add_or_update_transient(m(), &mut cb),
-                "permanent" => instances[target].add_permanent(m(), &mut cb),
-                "replace" => instances[target].add_or_replace_permanent(m(), &mut cb),
-                "remove" => {
-                    let v = instances[target].remove(m().id(), &mut cb);
-                    match v {
-                        Ok(v) => {
-                            writeln!(cb.out, "removed {v}")?;
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    match op["mode"].as_str().unwrap() {
+                        "base" => instances[target].set_base_value(number(&op["base"]), &mut cb),
+                        "add" => instances[target].add_transient(m(), &mut cb),
+                        "update" => instances[target].add_or_update_transient(m(), &mut cb),
+                        "permanent" => instances[target].add_permanent(m(), &mut cb),
+                        "replace" => instances[target].add_or_replace_permanent(m(), &mut cb),
+                        "remove" => {
+                            let v = instances[target].remove(m().id(), &mut cb);
+                            match v {
+                                Ok(v) => {
+                                    writeln!(cb.out, "removed {v}")
+                                        .map_err(AttributeError::Observer)?;
+                                    Ok(())
+                                }
+                                Err(e) => Err(e),
+                            }
+                        }
+                        "clear" => instances[target].remove_all(&mut cb),
+                        "copy" => {
+                            let source = op["source"].as_u64().unwrap() as usize;
+                            if source == target {
+                                instances[target].replace_from_self(&mut cb)
+                            } else {
+                                let snapshot = instances[source].clone();
+                                instances[target].replace_from(&snapshot, &mut cb)
+                            }
+                        }
+                        "pack" => {
+                            let p = instances[target].pack();
+                            writeln!(
+                                cb.out,
+                                "packed {:016x} {}",
+                                f64_bits(p.base),
+                                refs(&p.modifiers, &pool)
+                            )
+                            .map_err(AttributeError::Observer)?;
+                            packed = Some(p);
                             Ok(())
                         }
-                        Err(e) => Err(e),
+                        "unpack" => instances[target].apply(packed.as_ref().unwrap(), &mut cb),
+                        "apply" => instances[target].apply(
+                            &Packed {
+                                base: number(&op["base"]),
+                                modifiers: mods(),
+                            },
+                            &mut cb,
+                        ),
+                        "many" => instances[target].add_permanent_many(mods(), &mut cb),
+                        "value" => {
+                            writeln!(cb.out, "value {:016x}", f64_bits(instances[target].value()))
+                                .map_err(AttributeError::Observer)?;
+                            Ok(())
+                        }
+                        _ => panic!("fixture mode"),
                     }
-                }
-                "clear" => instances[target].remove_all(&mut cb),
-                "copy" => {
-                    let source = op["source"].as_u64().unwrap() as usize;
-                    if source == target {
-                        instances[target].replace_from_self(&mut cb)
-                    } else {
-                        let snapshot = instances[source].clone();
-                        instances[target].replace_from(&snapshot, &mut cb)
-                    }
-                }
-                "pack" => {
-                    let p = instances[target].pack();
-                    writeln!(
-                        cb.out,
-                        "packed {:016x} {}",
-                        f64_bits(p.base),
-                        refs(&p.modifiers, &pool)
-                    )?;
-                    packed = Some(p);
-                    Ok(())
-                }
-                "unpack" => instances[target].apply(packed.as_ref().unwrap(), &mut cb),
-                "apply" => instances[target].apply(
-                    &Packed {
-                        base: number(&op["base"]),
-                        modifiers: mods(),
-                    },
-                    &mut cb,
-                ),
-                "many" => instances[target].add_permanent_many(mods(), &mut cb),
-                "value" => {
-                    writeln!(cb.out, "value {:016x}", f64_bits(instances[target].value()))?;
-                    Ok(())
-                }
-                _ => panic!("fixture mode"),
-            };
+                }));
             match result {
-                Ok(()) => writeln!(cb.out, "result ok")?,
-                Err(AttributeError::DuplicateModifier(_)) => writeln!(cb.out, "error duplicate")?,
-                Err(AttributeError::Observer(_)) => writeln!(cb.out, "error observer")?,
+                Ok(Ok(())) => writeln!(cb.out, "result ok")?,
+                Ok(Err(AttributeError::DuplicateModifier(_))) => {
+                    writeln!(cb.out, "error duplicate")?
+                }
+                Ok(Err(AttributeError::Observer(_))) => writeln!(cb.out, "error observer")?,
+                Err(panic) if is_clamp_panic(&*panic) => writeln!(cb.out, "error duplicate")?,
+                Err(panic) => std::panic::resume_unwind(panic),
             };
             state(cb.out, 0, &instances[0], &pool)?;
             state(cb.out, 1, &instances[1], &pool)?;

@@ -23,7 +23,7 @@ public final class VanillaBodySupportOracle {
     private static Field position;
 
     static final class Floor extends ServerLevel {
-        Floor() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Floor() { super(null, null, null, null, null, null, List.of(), false); }
         WorldBorder border;
         boolean gold;
         @Override public WorldBorder getWorldBorder() { return border; }
@@ -62,7 +62,7 @@ public final class VanillaBodySupportOracle {
         @Override public boolean isDescending() { return false; }
         @Override public boolean isClientAuthoritative() { return false; }
         @Override public MoveSimulationType getMoveSimulationType() { return MoveSimulationType.SERVER_AND_CLIENT; }
-        @Override protected void checkFallDamage(double dy, boolean grounded, BlockState state, BlockPos p) {}
+        @Override protected void checkFallDamage(boolean grounded, BlockState state, BlockPos p) {}
         @Override public boolean isSuppressingBounce() { return false; }
         @Override protected double getEntityBounciness() { return 0; }
         @Override protected double getEffectiveGravity() { return .04; }

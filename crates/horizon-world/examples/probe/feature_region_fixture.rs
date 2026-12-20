@@ -372,7 +372,7 @@ fn run(
         let result = if kind == "block" {
             region.schedule_block_tick(p, BlockStateId(id), delay)
         } else {
-            region.schedule_fluid_tick(p, FluidKind::ALL[id as usize], delay)
+            region.schedule_fluid_tick(p, FluidKind::REGISTRY[id as usize], delay)
         };
         writeln!(
             out,
@@ -427,7 +427,7 @@ fn run(
             writeln!(
                 out,
                 "ft {} {} {} {} {} {}",
-                FluidKind::ALL[tick.kind.0 as usize].name(),
+                registry_fluid_name(FluidKind::ALL[tick.kind.0 as usize]),
                 tick.pos.x,
                 tick.pos.y,
                 tick.pos.z,
@@ -455,6 +455,16 @@ fn run(
     writeln!(out, "tail {}", random.next_long())?;
     Ok(())
 }
+/// A fluid's name in 26.4's registry, where flowing water/lava are levels of
+/// water/lava rather than entries of their own (vanilla prints the registry key).
+fn registry_fluid_name(kind: FluidKind) -> &'static str {
+    match kind {
+        FluidKind::FlowingWater => "minecraft:water",
+        FluidKind::FlowingLava => "minecraft:lava",
+        FluidKind::ModFlowing(fluid) => &fluid.get().id,
+        other => other.name(),
+    }
+}
 fn query_state(
     world: &mut impl PlacementContext,
     p: [i32; 3],
@@ -466,7 +476,7 @@ fn query_state(
         Ok(fluid) => writeln!(
             out,
             "fluid {} {} {} {} {}",
-            fluid.kind().name(),
+            registry_fluid_name(fluid.kind()),
             fluid.amount(),
             fluid.falling(),
             fluid.is_full(),

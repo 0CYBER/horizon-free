@@ -11,9 +11,15 @@ use horizon_core::{geometry::Direction, position::BlockPos, random::RandomSource
 
 impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     fn speleothem_tag(&self, state: BlockStateId) -> bool {
-        self.b
-            .tag("minecraft:speleothems")
-            .is_some_and(|tag| self.b.in_set(state, tag))
+        // `SpeleothemBlock.isSpeleothemWithDirection`/`isTip` also require
+        // `getBlock() instanceof SpeleothemBlock`: a data pack may put another
+        // block in `#minecraft:speleothems`, and reading a speleothem property
+        // off it is what MC-313449 crashed on.
+        self.b.instance_of(state, Class::Speleothem)
+            && self
+                .b
+                .tag("minecraft:speleothems")
+                .is_some_and(|tag| self.b.in_set(state, tag))
     }
     fn speleothem_with(&self, state: BlockStateId, direction: Direction) -> bool {
         self.speleothem_tag(state)
@@ -80,9 +86,45 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             max,
         )
     }
-    /// `SpeleothemBlock.randomTick` (+ `PointedDripstoneBlock.maybeTransferFluid`).
+    /// `IcicleBlock.wouldMelt`: its dimension evaporates water, it is too
+    /// bright (block light above 4), or a `#melts_icicle_above` block sits
+    /// one or two below it.
+    fn icicle_would_melt(&self, pos: BlockPos) -> bool {
+        if self.level.dimension_type().water_evaporates {
+            return true;
+        }
+        if self.level.block_light(pos) > 4 {
+            return true;
+        }
+        let melts = |state: BlockStateId| {
+            self.b
+                .tag("minecraft:melts_icicle_above")
+                .is_some_and(|tag| self.b.in_set(state, tag))
+        };
+        melts(self.state(below(pos))) || melts(self.state(pos.offset(0, -2, 0)))
+    }
+    /// `SpeleothemBlock.randomTick` (+ `PointedDripstoneBlock.maybeTransferFluid`),
+    /// with `IcicleBlock.randomTick`'s melt branch ahead of it.
     pub(crate) fn speleothem_random_tick(&mut self, state: BlockStateId, pos: BlockPos) {
         let b = self.b;
+        if b.data(state).is(Class::Icicle) {
+            let block = b.block(state);
+            let start = (self.speleothem_with(state, Direction::Down)
+                && !b.is_block(self.above_state(pos), block))
+                || (self.speleothem_with(state, Direction::Up)
+                    && !b.is_block(self.below_state(pos), block));
+            if !start && self.icicle_would_melt(pos) {
+                let stalagmite = self.speleothem_with(state, Direction::Up);
+                if stalagmite
+                    || (self.speleothem_is_tip(state, true) && !b.is_air(self.state(below(pos))))
+                {
+                    self.destroy_block(pos, false, 512);
+                } else {
+                    self.spawn_falling_stalactite(pos, state);
+                }
+                return;
+            }
+        }
         if b.instance_of(state, Class::PointedDripstone) {
             let value = self.random().next_float();
             self.dripstone_transfer_fluid(state, pos, value);
@@ -104,17 +146,33 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             let fluid = b.fluid(self.state(pos.offset(0, 2, 0)));
             can_grow &= fluid.kind() == FluidKind::Water;
         }
+        // `IcicleBlock.canGrow`: also not melting (the caller is a stalactite
+        // start, which the random tick's start check already gives).
+        if data.is(Class::Icicle) {
+            can_grow &= !self.icicle_would_melt(pos);
+        }
         if !can_grow {
             return;
         }
-        let max = if data.is(Class::SulfurSpike) { 2 } else { 7 };
+        let max = if data.is(Class::SulfurSpike) {
+            2
+        } else if data.is(Class::Icicle) {
+            4
+        } else {
+            7
+        };
         let Some(tip_pos) = self.speleothem_find_tip(state, pos, max, false) else {
             return;
         };
         let tip = self.state(tip_pos);
         if self.is_free_hanging_stalactite(tip) && self.speleothem_can_tip_grow(block, tip, tip_pos)
         {
-            if self.random().next_boolean() {
+            // `IcicleBlock.getNaturalGrowthDirections` is only DOWN (its
+            // pick still draws `nextInt(1)`); the others pick from both.
+            if data.is(Class::Icicle) {
+                let _ = self.random().next_int_bound(1);
+                self.speleothem_grow_to(block, tip_pos, Direction::Down);
+            } else if self.random().next_boolean() {
                 self.speleothem_grow_to(block, tip_pos, Direction::Down);
             } else {
                 self.speleothem_grow_stalagmite_below(block, tip_pos);
@@ -169,7 +227,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let b = self.b;
         let target = rel(from, direction);
         let existing = self.state(target);
-        if self.speleothem_unmerged_tip(block, existing, direction.opposite()) {
+        // `IcicleBlock.shouldMergeTips` is false: its tips never merge.
+        if self.speleothem_unmerged_tip(block, existing, direction.opposite())
+            && !b.data(b.default_of(block)).is(Class::Icicle)
+        {
             let (stalactite, stalagmite) =
                 if b.table.dir(existing, b.props.vertical_direction) == Some(Direction::Up) {
                     (above(target), target)

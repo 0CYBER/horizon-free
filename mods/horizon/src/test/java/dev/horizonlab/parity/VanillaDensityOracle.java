@@ -19,6 +19,8 @@ import net.minecraft.world.level.levelgen.densityfunction.*;
 import net.minecraft.world.level.levelgen.densityfunction.generator.*;
 import net.minecraft.world.level.levelgen.synth.*;
 import net.minecraft.world.level.levelgen.densityfunction.op.*;
+import net.minecraft.world.level.levelgen.densityfunction.op.upscale.*;
+import net.minecraft.world.level.levelgen.VerticalAnchor;
 
 /** Original transport: all density arithmetic is evaluated by vanilla classes. */
 public final class VanillaDensityOracle {
@@ -52,8 +54,15 @@ public final class VanillaDensityOracle {
         for(int i=0;i<buffer.size();i++)out.println("fbm-cell "+bits(buffer.get(i)));
         out.println("fbm-parent "+random.nextLong());
     }
+    private static UpscaleFunction linear(DensityFunction input,int xz,int y) {
+        var horizontal=new UpscaleFunction.Axis(UpscaleFunction.Mode.INTERPOLATE_LINEAR,xz);
+        return new UpscaleFunction(input,horizontal,new UpscaleFunction.Axis(UpscaleFunction.Mode.INTERPOLATE_LINEAR,y),horizontal);
+    }
     private static DensityFunction.CompileContext shiftContext(Noise noise) {
         return new DensityFunction.CompileContext() {
+            private final Upscaler.Cache cache=new Upscaler.Cache();
+            public Upscaler.Cache upscalerCache() { return cache; }
+            public VerticalAnchor.Context verticalAnchors() { return new VerticalAnchor.Context(-64,384,63); }
             public Noise createNoiseSampler(net.minecraft.core.Holder<NormalNoise> holder) { return noise; }
             public RandomSource createRandom(net.minecraft.resources.Identifier id) { throw new AssertionError("unexpected random lookup"); }
             public RandomSource createEndIslandRandom() { throw new AssertionError("unexpected end lookup"); }
@@ -118,7 +127,7 @@ public final class VanillaDensityOracle {
                     case "gradient" -> {
                         var axis=Axis.values()[integer(args)];var tiling=TilingMode.values()[integer(args)];
                         int from=integer(args),to=integer(args);float low=small(args),high=small(args);
-                        samplers.add(new GradientFunction(axis,tiling,from,to,low,high).compileSampler(null));
+                        samplers.add(new GradientFunction(axis,tiling,new GradientFunction.Coordinate.Absolute(from),new GradientFunction.Coordinate.Absolute(to),low,high).compileSampler(null));
                         out.println("create "+(samplers.size()-1));
                     }
                     case "noise" -> {
@@ -309,7 +318,7 @@ public final class VanillaDensityOracle {
                     case "gready" -> {
                         graphRegistry.freeze();
                         var zero=DensityFunctions.zero();var router=new net.minecraft.world.level.levelgen.NoiseRouter(zero,zero,zero,zero,zero,zero,zero,zero);
-                        var state=net.minecraft.world.level.levelgen.RandomState.create(graphRegistry,graphWorldSeed,graphLegacy,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),63,router);
+                        var state=new net.minecraft.world.level.levelgen.RandomState(graphRegistry,graphWorldSeed,graphLegacy,router,new VerticalAnchor.Context(-64,384,63));
                         var compilerField=state.getClass().getDeclaredField("densityFunctionCompiler");compilerField.setAccessible(true);graphCompiler=(DensityFunctionCompiler)compilerField.get(state);
                         var contextField=DensityFunctionCompiler.class.getDeclaredField("context");contextField.setAccessible(true);graphContext=(DensityFunction.CompileContext)contextField.get(graphCompiler);
                         out.println("graph-ready");
@@ -365,7 +374,7 @@ public final class VanillaDensityOracle {
                                 var branches=new ArrayList<DensityFunction>();for(int i=0;i<=count;i++)branches.add(graph.get(integer(args)));
                                 yield new IntervalSelectFunction(input,it.unimi.dsi.fastutil.floats.FloatArrayList.wrap(thresholds),branches);
                             }
-                            case "ggradient"->new GradientFunction(Axis.values()[integer(args)],TilingMode.values()[integer(args)],integer(args),integer(args),small(args),small(args));
+                            case "ggradient"->new GradientFunction(Axis.values()[integer(args)],TilingMode.values()[integer(args)],new GradientFunction.Coordinate.Absolute(integer(args)),new GradientFunction.Coordinate.Absolute(integer(args)),small(args),small(args));
                             case "gunary"->new UnaryFunction(UnaryFunction.Type.values()[new int[]{0,1,2,4,5,6,7,8,10,9,3}[integer(args)]],graph.get(integer(args)));
                             case "gbinary"->new BinaryFunction(BinaryFunction.Type.values()[integer(args)],graph.get(integer(args)),graph.get(integer(args)));
                             case "gclamp"->new ClampFunction(graph.get(integer(args)),small(args),small(args));
@@ -373,7 +382,7 @@ public final class VanillaDensityOracle {
                             case "glerp"->new LerpFunction(graph.get(integer(args)),graph.get(integer(args)),graph.get(integer(args)));
                             case "gslice"->new SliceFunction(Axis.values()[integer(args)],integer(args),graph.get(integer(args)));
                             case "gcache"->new CacheFunction(graph.get(integer(args)));
-                            case "ginterp"->new InterpolatedFunction(graph.get(integer(args)),integer(args),integer(args));
+                            case "ginterp"->linear(graph.get(integer(args)),integer(args),integer(args));
                             case "gsurface"->new FindTopSurfaceFunction(graph.get(integer(args)),graph.get(integer(args)),integer(args),integer(args));
                             default->throw new AssertionError();
                         };
@@ -424,7 +433,7 @@ public final class VanillaDensityOracle {
                     }
                     case "interpolate" -> {
                         var input=samplers.get(integer(args));int xz=integer(args),y=integer(args);
-                        samplers.add(construct("InterpolatedFunction$Sampler",new Class<?>[]{DensitySampler.class,int.class,int.class,float.class,float.class},input,xz,y,1.0f/xz,1.0f/y));
+                        samplers.add(linear(new BoundFunction(input,Interval.INFINITE,7),xz,y).compileSampler(shiftContext(null)));
                         out.println("create "+(samplers.size()-1));
                     }
                     case "slice" -> {
@@ -446,7 +455,7 @@ public final class VanillaDensityOracle {
                     case "query" -> {
                         var sampler=samplers.get(integer(args));int x=integer(args),y=integer(args),z=integer(args);
                         try { out.println("query "+bits(sampler.sampleValue(context,x,y,z))); }
-                        catch(ArithmeticException e) { out.println("query error"); }
+                        catch(ArithmeticException | IllegalArgumentException | ArrayIndexOutOfBoundsException e) { out.println("query error"); }
                     }
                     case "volume" -> {
                         var sampler=samplers.get(integer(args));
@@ -456,7 +465,7 @@ public final class VanillaDensityOracle {
                         for(int i=0;i<buffer.size();i++)buffer.set(i,Float.intBitsToFloat(random.nextInt()));
                         for(int pass=0;pass<repeats;pass++) {
                             String status="ok";
-                            try { sampler.sampleVolume(context,buffer,volume); } catch(ArithmeticException | IllegalArgumentException e) { status="error"; }
+                            try { sampler.sampleVolume(context,buffer,volume); } catch(ArithmeticException | IllegalArgumentException | ArrayIndexOutOfBoundsException e) { status="error"; }
                             out.printf("volume %d %s%n",pass,status);
                             for(int i=0;i<buffer.size();i++)out.printf("cell %d %s%n",i,bits(buffer.get(i)));
                         }

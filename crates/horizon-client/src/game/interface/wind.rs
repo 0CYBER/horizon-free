@@ -1016,7 +1016,7 @@ impl Game<'_> {
         };
         self.particles
             .add(&ParticleOptions::simple(ty), center, [1.0, 0.0, 0.0]);
-        self.lan_wind_burst(center, radius, src.sound, block_count, &pushed);
+        self.lan_wind_burst(center, radius, block_count, &pushed);
         Ok(())
     }
     /// The bursts guests' turns put off.

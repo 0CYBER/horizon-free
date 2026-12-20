@@ -577,8 +577,8 @@ impl Blender {
             return noise;
         }
         let cell_x = block_x >> 2;
-        // Java's `blockY / 8` rounds toward zero (Y = -4 is cell 0), unlike the
-        // floor division `getDensityColumn` uses.
+        // Vanilla's `blockY / 8` truncates toward zero (unlike `floorDiv` in
+        // `getDensityColumn`), so negative heights map one cell up.
         let cell_y = block_y / 8;
         let cell_z = block_z >> 2;
         let fixed = self.blending_value(cell_x, cell_y, cell_z, BlendingData::density);

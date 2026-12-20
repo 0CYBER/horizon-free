@@ -311,6 +311,9 @@ mod integration {
             self.event(format!("set-health {}", float_bits(value)))?;
             living_health::set_health(self, value)
         }
+        fn invalid_health_clamp(&mut self) -> Self::Error {
+            "invalid health clamp range"
+        }
     }
     impl UpdateWorld<Key> for World<'_> {
         type Attributes = usize;

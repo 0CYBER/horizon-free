@@ -61,11 +61,11 @@ impl FoodWorld for World<'_> {
         self.query(f, "regeneration")?;
         Ok(self.world()["regen"].as_bool().unwrap())
     }
-    fn is_hurt(&mut self, f: &mut FoodData) -> io::Result<bool> {
+    fn can_heal_naturally(&mut self, f: &mut FoodData) -> io::Result<bool> {
         self.query(f, "is-hurt")?;
         Ok(self.world()["hurt"].as_bool().unwrap())
     }
-    fn heal(&mut self, f: &mut FoodData, v: f32) -> io::Result<()> {
+    fn heal_naturally(&mut self, f: &mut FoodData, v: f32) -> io::Result<()> {
         self.query(f, &format!("heal {:08x}", f32_bits(v)))
     }
     fn health(&mut self, f: &mut FoodData) -> io::Result<f32> {

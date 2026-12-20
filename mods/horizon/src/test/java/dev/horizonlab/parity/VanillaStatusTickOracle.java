@@ -39,7 +39,7 @@ public final class VanillaStatusTickOracle {
   case "client"->d.slots[a].tickClient();case "skip"->d.slots[a].skipBlending();
   case "factor"->{removed.set(d.actor,op.get("removed").getAsBoolean()?Entity.RemovalReason.DISCARDED:null);result=Long.toString(bits(d.slots[a].getBlendFactor(d.actor,fl(op,"partial"))));}
   case "update"->result=Boolean.toString(d.slots[a].update(d.slots[b]));case "copy"->d.slots[b]=new MobEffectInstance(d.slots[a]);case "alias"->d.slots[b]=d.slots[a];default->throw new AssertionError();
- }}catch(Stop e){result="callback";}out.println("result "+result);d.all();}
+ }}catch(Stop e){result="callback";}catch(IllegalArgumentException e){result="clamp";}out.println("result "+result);d.all();}
  }}
  }
 }

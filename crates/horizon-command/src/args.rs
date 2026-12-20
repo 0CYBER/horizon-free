@@ -97,8 +97,10 @@ pub enum ArgType {
     Uuid,
     /// GameProfileArgument.
     GameProfile,
+    /// TimeArgument's bounds (`i32::MIN`/`i32::MAX` where unbounded).
     Time {
         min: i32,
+        max: i32,
     },
     GameMode,
     Message,
@@ -135,7 +137,8 @@ pub enum ArgType {
     NbtPath,
     /// NbtTagArgument: any SNBT value (kept as text).
     NbtTag,
-    /// Vec2Argument: `x z` with `~` relative parts.
+    /// Vec2Argument: `x z` with `~` relative parts; `center` puts whole numbers on the block centre
+    /// (`vec2()`), off for `vec2(false)`.
     Vec2 {
         center: bool,
     },
@@ -289,6 +292,8 @@ impl Coord {
 pub enum Coordinates {
     World([Coord; 3]),
     Local([f64; 3]),
+    /// `LocalCoordinates.XZ`: [left, forwards], turned by yaw alone.
+    LocalXZ([f64; 2]),
 }
 impl Coordinates {
     /// WorldCoordinates/LocalCoordinates.getPosition from the source position
@@ -296,6 +301,19 @@ impl Coordinates {
     pub fn position(&self, pos: [f64; 3], rot: [f32; 2]) -> [f64; 3] {
         match self {
             Coordinates::World(c) => [c[0].get(pos[0]), c[1].get(pos[1]), c[2].get(pos[2])],
+            // `LocalCoordinates.XZ.apply`: the (cos, sin) of yaw + 90 degrees in the
+            // XZ plane, left = -(forwards2d x up) = (sin, 0, -cos) of that angle.
+            Coordinates::LocalXZ([left, forwards]) => {
+                use horizon_core::geometry::trig;
+                let d = trig::DEG_TO_RAD;
+                let cx = f64::from(trig::cos(f64::from((rot[0] + 90.0) * d)));
+                let cz = f64::from(trig::sin(f64::from((rot[0] + 90.0) * d)));
+                [
+                    pos[0] + (cx * forwards + cz * left),
+                    pos[1],
+                    pos[2] + (cz * forwards - cx * left),
+                ]
+            }
             Coordinates::Local([left, up, forwards]) => {
                 use horizon_core::geometry::trig;
                 // `LocalCoordinates.apply`: widen the f32 angle for Mth's table,
@@ -347,7 +365,7 @@ impl Coordinates {
                 c[0].get(f64::from(rot[0])) as f32,
                 c[1].get(f64::from(rot[1])) as f32,
             ],
-            Coordinates::Local(_) => rot,
+            Coordinates::Local(_) | Coordinates::LocalXZ(_) => rot,
         }
     }
 }
@@ -833,6 +851,41 @@ fn parse_local(reader: &mut Reader) -> CmdResult<Coordinates> {
         };
     }
     Ok(Coordinates::Local(v))
+}
+/// `LocalCoordinates.parseXZ` / `readDouble`: two `^` doubles, left then forwards.
+fn parse_local_xz(reader: &mut Reader) -> CmdResult<Coordinates> {
+    let start = reader.cursor;
+    let read_local = |reader: &mut Reader| -> CmdResult<f64> {
+        if !reader.can_read() {
+            return Err(CommandError::tr_at(
+                "argument.pos.missing.double",
+                &[],
+                reader,
+            ));
+        }
+        if reader.peek() != '^' {
+            reader.cursor = start;
+            return Err(CommandError::tr_at("argument.pos.mixed", &[], reader));
+        }
+        reader.skip();
+        Ok(if reader.can_read() && reader.peek() != ' ' {
+            reader.read_double()?
+        } else {
+            0.0
+        })
+    };
+    let left = read_local(reader)?;
+    if !reader.can_read() || reader.peek() != ' ' {
+        reader.cursor = start;
+        return Err(CommandError::tr_at(
+            "argument.pos2d.incomplete",
+            &[],
+            reader,
+        ));
+    }
+    reader.skip();
+    let forwards = read_local(reader)?;
+    Ok(Coordinates::LocalXZ([left, forwards]))
 }
 fn parse_world(reader: &mut Reader, block: bool, center: bool) -> CmdResult<Coordinates> {
     let start = reader.cursor;
@@ -1697,7 +1750,7 @@ impl ArgType {
                 }
                 Arg::Str(name.to_owned())
             }
-            ArgType::ResourceSelector(registry) => {
+            ArgType::ResourceSelector(_registry) => {
                 let start = reader.cursor;
                 while reader.can_read() && {
                     let c = reader.peek();
@@ -1711,13 +1764,10 @@ impl ArgType {
                 } else {
                     format!("minecraft:{raw}")
                 };
-                if select_resources(reg.ids(registry), &pattern).is_empty() {
-                    return Err(CommandError::tr_at(
-                        "argument.resource_selector.not_found",
-                        &[&pattern, registry],
-                        reader,
-                    ));
-                }
+                // `ResourceSelectorArgument.parse` (26.4) only reads the
+                // pattern; a selector matching nothing fails when the
+                // command selects from the registry
+                // (`Result.selectFromRegistry`'s ERROR_NO_MATCHES), not here.
                 Arg::Str(pattern)
             }
             ArgType::HexColor => {
@@ -1792,8 +1842,9 @@ impl ArgType {
             ArgType::Id(_) => Arg::Resource(read_id(reader)?),
             // DimensionArgument: checked when the command runs.
             ArgType::Dimension => Arg::Resource(read_id(reader)?),
-            ArgType::Time { min } => {
-                let v = reader.read_float()?;
+            ArgType::Time { min, max } => {
+                // TimeArgument (26.4): readDouble, then Math.round(amount * unit).
+                let v = reader.read_double()?;
                 let unit = reader.read_unquoted_string();
                 let Some(m) = time_unit(unit) else {
                     return Err(CommandError::tr_at(
@@ -1802,15 +1853,22 @@ impl ArgType {
                         reader,
                     ));
                 };
-                let ticks = horizon_core::jmath::round_f32(v * m as f32);
-                if ticks < *min {
+                let ticks = horizon_core::jmath::round(v * f64::from(m));
+                if ticks < i64::from(*min) {
                     return Err(CommandError::tr_at(
                         "argument.time.tick_count_too_low",
                         &[min, &ticks],
                         reader,
                     ));
                 }
-                Arg::Int(ticks)
+                if ticks > i64::from(*max) {
+                    return Err(CommandError::tr_at(
+                        "argument.time.tick_count_too_high",
+                        &[max, &ticks],
+                        reader,
+                    ));
+                }
+                Arg::Int(ticks as i32)
             }
             ArgType::GameMode => {
                 let name = reader.read_unquoted_string();
@@ -1956,6 +2014,10 @@ impl ArgType {
             ArgType::FloatRange => Arg::DoubleRange(read_double_bounds(reader)?),
             ArgType::Name(_) => Arg::Str(reader.read_string()?),
             ArgType::Vec2 { .. } | ArgType::ColumnPos => {
+                // `Coordinates.parseXZ`: a leading '^' is a local XZ pair.
+                if reader.can_read() && reader.peek() == '^' {
+                    return Ok(Arg::Coords(parse_local_xz(reader)?));
+                }
                 let one = |reader: &mut Reader| match self {
                     ArgType::ColumnPos => parse_coord_int(reader),
                     // Vec2Argument.vec2() centres integers on the block; vec2(false) does not.
@@ -2212,7 +2274,7 @@ impl ArgType {
             }
             ArgType::Time { .. } => {
                 let mut r = Reader::new(builder.remaining());
-                if r.read_float().is_ok() {
+                if r.read_double().is_ok() {
                     let mut b = builder.offset(builder.start + r.cursor);
                     b.suggest_matching(["d", "s", "t", ""]);
                     builder.out.extend(b.out);

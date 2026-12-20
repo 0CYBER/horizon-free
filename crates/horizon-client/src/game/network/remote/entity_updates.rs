@@ -54,6 +54,38 @@ impl Game<'_> {
         }
         self.dropped.push(item);
     }
+    /// `ClientPacketListener.handleAddEntityMotion`: `lerpMotion` of the entity's own motion plus
+    /// `impulse`. An entity whose motion this client doesn't keep is left alone.
+    pub(super) fn remote_add_motion(&mut self, id: i32, impulse: [f64; 3]) {
+        let n = id as u32;
+        let current = if let Some(m) = self.mob_index.get(&self.mobs, n) {
+            m.velocity
+        } else if let Some(d) = self.dropped.iter().find(|d| d.id == n) {
+            d.velocity
+        } else if let Some(f) = self.falling.iter().rev().find(|f| f.id == n) {
+            f.velocity
+        } else if let Some(t) = self.tnts.iter().rev().find(|t| t.id == n) {
+            t.velocity
+        } else if let Some(o) = self.orbs.iter().find(|o| o.id == n) {
+            o.velocity
+        } else if let Some(c) = self.carts.iter().find(|c| c.id == n) {
+            c.velocity
+        } else if let Some(p) = self.creatures.projectiles.iter().find(|p| p.id == n) {
+            p.velocity
+        } else if let Some(t) = self.tridents.iter().find(|t| t.id == n) {
+            t.velocity
+        } else if let Some(r) = self.rockets.iter().find(|r| r.id == n) {
+            r.velocity
+        } else {
+            return;
+        };
+        let v = Vec3::new(
+            current.x + impulse[0],
+            current.y + impulse[1],
+            current.z + impulse[2],
+        );
+        self.remote_motion_body(id, [v.x, v.y, v.z]);
+    }
     /// `Entity.lerpMotion` (and `recreateFromPacket`'s motion) for the
     /// entities whose own tick moves them on a client: dropped items, experience
     /// orbs, falling blocks and primed TNT.

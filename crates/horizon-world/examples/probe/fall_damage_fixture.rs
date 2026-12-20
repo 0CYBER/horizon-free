@@ -1,6 +1,6 @@
 use crate::support::common::f64_bits;
 use horizon_core::{geometry::Vec3, position::BlockPos};
-use horizon_world::fall_damage::{FallDamageWorld, check_fall_damage};
+use horizon_world::fall_damage::{FallDamageWorld, update_fall_distance_and_check_fall_damage};
 use serde_json::Value;
 use std::{
     fs,
@@ -9,6 +9,9 @@ use std::{
 };
 fn number(v: &Value) -> f64 {
     f64::from_bits(u64::from_str_radix(v.as_str().unwrap(), 16).unwrap())
+}
+fn single(v: &Value) -> f32 {
+    f32::from_bits(u32::from_str_radix(v.as_str().unwrap(), 16).unwrap())
 }
 fn support(v: &Value) -> Option<BlockPos> {
     if v.is_null() {
@@ -44,9 +47,9 @@ impl World<'_> {
 impl FallDamageWorld for World<'_> {
     type Error = io::Error;
     type State = u8;
-    fn is_in_water(&mut self) -> io::Result<bool> {
-        self.query("water".into())?;
-        Ok(self.input["water"].as_bool().unwrap())
+    fn fall_distance_multiplier(&mut self) -> io::Result<f32> {
+        self.query("multiplier".into())?;
+        Ok(single(&self.input["multiplier"]))
     }
     fn fall_distance(&self) -> f64 {
         self.fall
@@ -108,7 +111,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             position: Vec3::new(0.3, 1.5, -0.3),
             support: support(&f["support"]),
         };
-        let result = check_fall_damage(
+        let result = update_fall_distance_and_check_fall_damage(
             &mut world,
             number(&f["dy"]),
             f["ground"].as_bool().unwrap(),

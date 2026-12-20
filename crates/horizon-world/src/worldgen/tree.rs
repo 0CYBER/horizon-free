@@ -49,18 +49,6 @@ pub(crate) fn read<W: FeatureWorld>(
 ) -> TreeResult<BlockStateId, W::Error> {
     world.block(position).map_err(world_error)
 }
-/// `FeatureWorld::scan_column`.
-pub(crate) fn scan_column<W: FeatureWorld>(
-    world: &mut W,
-    position: [i32; 3],
-    step: i32,
-    limit: i32,
-    keep: impl FnMut(BlockStateId) -> bool,
-) -> TreeResult<i32, W::Error> {
-    world
-        .scan_column(position, step, limit, keep)
-        .map_err(world_error)
-}
 pub(crate) fn write<W: FeatureWorld>(
     world: &mut W,
     position: [i32; 3],
@@ -744,7 +732,12 @@ fn inside(low: [i32; 3], high: [i32; 3], p: [i32; 3]) -> bool {
     (0..3).all(|i| p[i] >= low[i] && p[i] <= high[i])
 }
 
-/// TreeFeature.updateLeaves: native bucketed breadth-first distance pass.
+/// TreeFeature.updateLeaves (26.4): layered breadth-first distance pass over
+/// two lists. The current layer is popped from the end (LIFO); leaves are
+/// rewritten with distance = layer + 1 as they are discovered, and pushed to
+/// the next layer while that distance is below 7. Afterwards every foliage
+/// position is filled into the shape (TreeFeature.place's lambda), including
+/// leaves the pass never reached, before the edge shape update.
 fn update_leaves<W: FeatureWorld, R>(
     run: &mut Run<'_, W, R>,
     blocks: &TreeBlocks,
@@ -757,52 +750,59 @@ fn update_leaves<W: FeatureWorld, R>(
     }
     let mut shape = Shape::new(span.map(|v| v as i32));
     let local = |p: [i32; 3]| -> [i32; 3] { std::array::from_fn(|i| p[i].wrapping_sub(low[i])) };
-    for p in run.sets.decorations.iter().chain(run.sets.roots.iter()) {
+    for p in run
+        .sets
+        .trunks
+        .iter()
+        .chain(run.sets.decorations.iter())
+        .chain(run.sets.roots.iter())
+    {
         if inside(low, high, p) {
             shape.fill(local(p));
         }
     }
-    let mut to_check: [PosSet; 7] = Default::default();
-    for p in run.sets.trunks.iter() {
-        to_check[0].insert(p);
-    }
-    let mut smallest = 0usize;
-    loop {
-        while smallest >= 7 || !to_check[smallest].is_empty() {
-            if smallest >= 7 {
-                return Ok(shape);
-            }
-            let pos = to_check[smallest]
-                .pop_first()
-                .ok_or(FeatureExecutionError::InvalidState)?;
-            if !inside(low, high, pos) {
+    let mut current: Vec<[i32; 3]> = run.sets.trunks.to_vec();
+    let mut next: Vec<[i32; 3]> = Vec::new();
+    let mut depth = 0usize;
+    while !current.is_empty() || !next.is_empty() {
+        if current.is_empty() {
+            current.append(&mut next);
+            depth += 1;
+        }
+        let Some(pos) = current.pop() else {
+            return Err(FeatureExecutionError::InvalidState);
+        };
+        let distance = depth + 1;
+        for direction in Direction::ALL {
+            let neighbor = tb::relative(pos, direction, 1);
+            if !inside(low, high, neighbor) || shape.full(local(neighbor)) {
                 continue;
             }
-            if smallest != 0 {
-                let state = read(run.world, pos)?;
-                let updated = blocks
-                    .with_distance(state, smallest)
-                    .ok_or(FeatureExecutionError::InvalidState)?;
-                write(run.world, pos, updated, 19)?;
-            }
-            shape.fill(local(pos));
-            for direction in Direction::ALL {
-                let neighbor = tb::relative(pos, direction, 1);
-                if !inside(low, high, neighbor) || shape.full(local(neighbor)) {
+            let state = read(run.world, neighbor)?;
+            if let Some(current_distance) = blocks.leaf_distance(state) {
+                if (current_distance as usize) < distance {
                     continue;
                 }
-                let state = read(run.world, neighbor)?;
-                if let Some(distance) = blocks.leaf_distance(state) {
-                    let next = distance.min(smallest as i32 + 1);
-                    if next < 7 {
-                        to_check[next as usize].insert(neighbor);
-                        smallest = smallest.min(next as usize);
-                    }
+                let updated = blocks
+                    .with_distance(state, distance)
+                    .ok_or(FeatureExecutionError::InvalidState)?;
+                write(run.world, neighbor, updated, 19)?;
+                shape.fill(local(neighbor));
+                if distance + 1 < 7 {
+                    next.push(neighbor);
                 }
             }
         }
-        smallest += 1;
     }
+    // TreeFeature.place fills every foliage position into the shape after the
+    // leaf pass, so leaves it never reached (distance 7+, or persistent
+    // leaves the pass skips) are not mistaken for outer faces at the edge.
+    for p in run.sets.foliage.iter() {
+        if inside(low, high, p) {
+            shape.fill(local(p));
+        }
+    }
+    Ok(shape)
 }
 
 /// StructureTemplate.updateShapeAtEdge face traversal (DiscreteVoxelShape.forAllFaces).

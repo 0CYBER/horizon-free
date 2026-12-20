@@ -1,4 +1,6 @@
-//! Entity.move ordering around collision, support, landing and movement effects.
+//! Entity.move ordering around collision, support and movement effects. Fall
+//! damage is no longer part of the move since 26.4: it runs from
+//! `applyEffectsFromBlocks` (see `fall_damage`).
 use crate::{movement_emission::MovementEmission, registry::BlockStateId};
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use std::collections::VecDeque;
@@ -76,11 +78,6 @@ pub trait EntityMoveWorld {
     fn set_velocity(&mut self, value: Vec3) -> Result<(), Self::Error>;
     fn back_off_edge(&mut self, movement: Vec3, mover: MoverType) -> Result<Vec3, Self::Error>;
     fn collide(&mut self, movement: Vec3) -> Result<Vec3, Self::Error>;
-    fn fall_distance(&self) -> f64;
-    /// FALLDAMAGE_RESETTING blocks and WATER fluids, entity collision context.
-    /// Return true for a non-MISS hit.
-    fn fall_reset_clip(&mut self, from: Vec3, to: Vec3) -> Result<bool, Self::Error>;
-    fn reset_fall_distance(&mut self) -> Result<(), Self::Error>;
     fn movement_history(&mut self) -> &mut MovementHistory;
     fn locally_authoritative(&mut self) -> Result<bool, Self::Error>;
     fn set_on_ground_with_movement(
@@ -92,21 +89,6 @@ pub trait EntityMoveWorld {
     fn minor_horizontal_collision(&mut self, movement: Vec3) -> Result<bool, Self::Error>;
     fn legacy_on_position(&mut self) -> Result<BlockPos, Self::Error>;
     fn block_state(&mut self, p: BlockPos) -> Result<BlockStateId, Self::Error>;
-    fn on_ground(&mut self) -> Result<bool, Self::Error>;
-    /// `Entity.touchingUnloadedChunk` at the move's end: `Entity.
-    /// doCheckFallDamage` (the move's fall check) is skipped whole while
-    /// the box, inflated by a block, reaches a chunk that is not loaded.
-    fn touching_unloaded_chunk(&mut self) -> Result<bool, Self::Error> {
-        Ok(false)
-    }
-    fn check_fall_damage(
-        &mut self,
-        dy: f64,
-        on_ground: bool,
-        state: BlockStateId,
-        p: BlockPos,
-    ) -> Result<(), Self::Error>;
-    fn removed(&mut self) -> Result<bool, Self::Error>;
     fn can_simulate(&mut self) -> Result<bool, Self::Error>;
     fn restitute(
         &mut self,
@@ -166,14 +148,6 @@ pub fn move_entity<W: EntityMoveWorld>(
     let resolved = world.collide(movement)?;
     let length = resolved.length_squared();
     if length > 1.0e-7 || movement.length_squared() - length < 1.0e-7 {
-        if world.fall_distance() != 0.0 && length >= 1.0 {
-            let distance = resolved.length().min(8.0);
-            let from = world.position();
-            let to = from.add_vector(resolved.normalize().scale(distance));
-            if world.fall_reset_clip(from, to)? {
-                world.reset_fall_distance()?;
-            }
-        }
         let from = world.position();
         let to = from.add_vector(resolved);
         world.movement_history().add(MovementRecord {
@@ -207,13 +181,6 @@ pub fn move_entity<W: EntityMoveWorld>(
     world.set_collision_flags(flags);
     let p = world.legacy_on_position()?;
     let state = world.block_state(p)?;
-    if world.locally_authoritative()? && !world.touching_unloaded_chunk()? {
-        let grounded = world.on_ground()?;
-        world.check_fall_damage(resolved.y, grounded, state, p)?;
-    }
-    if world.removed()? {
-        return Ok(());
-    }
     if world.can_simulate()?
         && (nonzero_y && world.collision_flags().vertical || world.collision_flags().horizontal)
     {

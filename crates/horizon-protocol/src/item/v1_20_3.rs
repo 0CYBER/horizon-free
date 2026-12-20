@@ -402,8 +402,13 @@ fn hash_component(component: &Component, hasher: &mut SigHasher) {
                 hasher.add(u64::from(*value as u32));
             }
         }
-        Component::TooltipDisplay { hide, hidden } => {
+        Component::TooltipDisplay {
+            split,
+            hide,
+            hidden,
+        } => {
             hasher.add(13);
+            hasher.add(u64::from(u8::from(*split)));
             hasher.add(u64::from(u8::from(*hide)));
             hasher.add(hidden.len() as u64);
             for kind in hidden {
@@ -639,14 +644,16 @@ fn components_equal(a: &Component, b: &Component) -> bool {
                 && x.iter().zip(y.iter()).all(|(p, q)| p.to_bits() == q.to_bits())
         ),
         Component::TooltipDisplay {
+            split: xs,
             hide: xh,
             hidden: xd,
         } => matches!(
             b,
             Component::TooltipDisplay {
+                split: ys,
                 hide: yh,
                 hidden: yd,
-            } if xh == yh && xd == yd
+            } if xs == ys && xh == yh && xd == yd
         ),
         Component::WritableBook {
             pages: x,
@@ -749,57 +756,51 @@ const SLOTS: &[&str] = &[
     "any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body",
 ];
 const KINDS: &[(&str, i32)] = &[
-    ("custom_data", component::CUSTOM_DATA),
-    ("max_stack_size", component::MAX_STACK_SIZE),
-    ("max_damage", component::MAX_DAMAGE),
-    ("damage", component::DAMAGE),
-    ("unbreakable", component::UNBREAKABLE),
-    ("custom_name", component::CUSTOM_NAME),
-    ("item_name", component::ITEM_NAME),
-    ("lore", component::LORE),
-    ("enchantments", component::ENCHANTMENTS),
-    ("can_place_on", component::CAN_PLACE_ON),
-    ("can_break", component::CAN_BREAK),
-    ("attribute_modifiers", component::ATTRIBUTE_MODIFIERS),
-    ("custom_model_data", component::CUSTOM_MODEL_DATA),
-    ("tooltip_display", component::TOOLTIP_DISPLAY),
-    ("repair_cost", component::REPAIR_COST),
-    (
-        "enchantment_glint_override",
-        component::ENCHANTMENT_GLINT_OVERRIDE,
-    ),
-    ("stored_enchantments", component::STORED_ENCHANTMENTS),
-    ("dyed_color", component::DYED_COLOR),
-    ("map_id", component::MAP_ID),
-    ("map_decorations", component::MAP_DECORATIONS),
-    ("charged_projectiles", component::CHARGED_PROJECTILES),
-    ("bundle_contents", component::BUNDLE_CONTENTS),
-    ("potion_contents", component::POTION_CONTENTS),
-    (
-        "suspicious_stew_effects",
-        component::SUSPICIOUS_STEW_EFFECTS,
-    ),
-    ("writable_book_content", component::WRITABLE_BOOK_CONTENT),
-    ("written_book_content", component::WRITTEN_BOOK_CONTENT),
-    ("trim", component::TRIM),
-    ("debug_stick_state", component::DEBUG_STICK_STATE),
-    ("entity_data", component::ENTITY_DATA),
-    ("bucket_entity_data", component::BUCKET_ENTITY_DATA),
-    ("block_entity_data", component::BLOCK_ENTITY_DATA),
-    ("instrument", component::INSTRUMENT),
-    ("recipes", component::RECIPES),
-    ("lodestone_tracker", component::LODESTONE_TRACKER),
-    ("firework_explosion", component::FIREWORK_EXPLOSION),
-    ("fireworks", component::FIREWORKS),
-    ("profile", component::PROFILE),
-    ("banner_patterns", component::BANNER_PATTERNS),
-    ("base_color", component::BASE_COLOR),
-    ("pot_decorations", component::POT_DECORATIONS),
-    ("container", component::CONTAINER),
-    ("block_state", component::BLOCK_STATE),
-    ("bees", component::BEES),
-    ("lock", component::LOCK),
-    ("container_loot", component::CONTAINER_LOOT),
+    ("custom_data", 0),
+    ("max_stack_size", 1),
+    ("max_damage", 2),
+    ("damage", 3),
+    ("unbreakable", 4),
+    ("custom_name", 6),
+    ("item_name", 9),
+    ("lore", 11),
+    ("enchantments", 13),
+    ("can_place_on", 14),
+    ("can_break", 15),
+    ("attribute_modifiers", 16),
+    ("custom_model_data", 17),
+    ("tooltip_display", 18),
+    ("repair_cost", 19),
+    ("enchantment_glint_override", 21),
+    ("stored_enchantments", 45),
+    ("dyed_color", 47),
+    ("map_id", 48),
+    ("map_decorations", 49),
+    ("charged_projectiles", 51),
+    ("bundle_contents", 52),
+    ("potion_contents", 53),
+    ("suspicious_stew_effects", 55),
+    ("writable_book_content", 56),
+    ("written_book_content", 57),
+    ("trim", 58),
+    ("debug_stick_state", 59),
+    ("entity_data", 60),
+    ("bucket_entity_data", 61),
+    ("block_entity_data", 62),
+    ("instrument", 63),
+    ("recipes", 68),
+    ("lodestone_tracker", 69),
+    ("firework_explosion", 70),
+    ("fireworks", 71),
+    ("profile", 72),
+    ("banner_patterns", 74),
+    ("base_color", 75),
+    ("pot_decorations", 76),
+    ("container", 77),
+    ("block_state", 78),
+    ("bees", 79),
+    ("lock", 81),
+    ("container_loot", 82),
 ];
 pub(super) fn reading() -> bool {
     matches!(ids::active(),Some((ids,ids::Way::Up)) if ids.quirks.legacy_item_nbt)
@@ -810,6 +811,10 @@ pub(super) fn writing() -> bool {
 fn component_id(name: &str) -> Option<i32> {
     let name = name.strip_prefix("minecraft:")?;
     KINDS.iter().find(|(n, _)| *n == name).map(|(_, id)| *id)
+}
+/// 26.4 inserted `dispense_behavior` at 45; every later legacy component moved one id.
+fn pinned_component(kind: i32) -> i32 {
+    if kind >= 45 { kind + 1 } else { kind }
 }
 fn text(value: Option<&Tag>) -> Option<String> {
     d::as_str(value)
@@ -836,7 +841,7 @@ fn registry_id(registry: &str, name: &str) -> Result<i32> {
 fn registry_name(registry: &str, id: i32) -> Result<String> {
     ids::legacy_registry_name(registry, id)
         .filter(|name| !name.is_empty())
-        .ok_or_else(|| Error::new(format!("legacy item id missing from {registry}")))
+        .ok_or_else(|| Error::new(format!("legacy item id {id} missing from {registry}")))
 }
 fn id_tag(registry: &str, value: Option<&Tag>) -> Result<i32> {
     registry_id(
@@ -899,7 +904,7 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
         let name = name.to_string_lossy();
         if let Some(removed) = name.strip_prefix('!') {
             if let Some(kind) = component_id(removed) {
-                stack.removed.push(kind);
+                stack.removed.push(pinned_component(kind));
             }
             continue;
         }
@@ -907,16 +912,12 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
             continue;
         };
         let value = match kind {
-            component::CUSTOM_DATA => Component::Nbt(value.clone()),
-            component::MAX_STACK_SIZE..=component::DAMAGE
-            | component::REPAIR_COST
-            | component::MAP_ID => Component::Int(number(Some(value), 0)),
-            component::UNBREAKABLE => Component::Unit,
-            component::CUSTOM_NAME | component::ITEM_NAME => Component::Text(text_component(value)),
-            component::LORE => {
-                Component::Lore(list(Some(value)).iter().map(text_component).collect())
-            }
-            component::ENCHANTMENTS | component::STORED_ENCHANTMENTS => {
+            0 => Component::Nbt(value.clone()),
+            1..=3 | 19 | 48 => Component::Int(number(Some(value), 0)),
+            4 => Component::Unit,
+            6 | 9 => Component::Text(text_component(value)),
+            11 => Component::Lore(list(Some(value)).iter().map(text_component).collect()),
+            13 | 45 => {
                 let levels = value.get("levels").unwrap_or(value);
                 let mut out = Vec::new();
                 if let Tag::Compound(levels) = levels {
@@ -931,9 +932,9 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                 }
                 Component::Enchantments(out)
             }
-            component::CAN_PLACE_ON | component::CAN_BREAK => predicates(value)?,
-            component::ATTRIBUTE_MODIFIERS => attributes(value)?,
-            component::CUSTOM_MODEL_DATA => Component::CustomModelData {
+            14 | 15 => predicates(value)?,
+            16 => attributes(value)?,
+            17 => Component::CustomModelData {
                 floats: list(value.get("floats"))
                     .iter()
                     .map(|v| d::as_number(v).map_or(0.0, |v| v.float_value()))
@@ -948,18 +949,17 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                     .collect(),
                 colors: int_array(value.get("colors")),
             },
-            component::TOOLTIP_DISPLAY => Component::TooltipDisplay {
+            18 => Component::TooltipDisplay {
+                split: d::as_bool(value.get("split_lines"), true),
                 hide: d::as_bool(value.get("hide_tooltip"), false),
                 hidden: list(value.get("hidden_components"))
                     .iter()
-                    .filter_map(|v| component_id(&text(Some(v))?))
+                    .filter_map(|v| component_id(&text(Some(v))?).map(pinned_component))
                     .collect(),
             },
-            component::ENCHANTMENT_GLINT_OVERRIDE => {
-                Component::Bool(d::as_bool(Some(value), false))
-            }
-            component::DYED_COLOR => Component::Int(number(Some(value), 0)),
-            component::MAP_DECORATIONS => {
+            21 => Component::Bool(d::as_bool(Some(value), false)),
+            47 => Component::Int(number(Some(value), 0)),
+            49 => {
                 let mut value = value.clone();
                 if let Tag::Compound(entries) = &mut value {
                     for entry in entries.values_mut() {
@@ -970,19 +970,15 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                 }
                 raw_nbt(&value)
             }
-            component::DEBUG_STICK_STATE
-            | component::BUCKET_ENTITY_DATA
-            | component::RECIPES
-            | component::LOCK
-            | component::CONTAINER_LOOT => raw_nbt(value),
-            component::CHARGED_PROJECTILES | component::BUNDLE_CONTENTS => Component::Stacks(
+            59 | 61 | 68 | 81 | 82 => raw_nbt(value),
+            51 | 52 => Component::Stacks(
                 list(Some(value))
                     .iter()
                     .map(|v| from_tag(v, None))
                     .collect::<Result<_>>()?,
             ),
-            component::POTION_CONTENTS => potion(value)?,
-            component::SUSPICIOUS_STEW_EFFECTS => Component::StewEffects(
+            53 => potion(value)?,
+            55 => Component::StewEffects(
                 list(Some(value))
                     .iter()
                     .map(|v| {
@@ -993,7 +989,7 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                     })
                     .collect::<Result<_>>()?,
             ),
-            component::WRITABLE_BOOK_CONTENT => {
+            56 => {
                 let pages = list(value.get("pages"));
                 let filtered = pages.iter().any(|p| p.get("filtered").is_some());
                 Component::WritableBook {
@@ -1008,7 +1004,7 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                     },
                 }
             }
-            component::WRITTEN_BOOK_CONTENT => {
+            57 => {
                 let title = value.get("title").unwrap_or(&Tag::End);
                 let pages = list(value.get("pages"));
                 let filtered = pages.iter().any(|p| p.get("filtered").is_some());
@@ -1032,16 +1028,14 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                     },
                 })
             }
-            component::TRIM => Component::Trim {
+            58 => Component::Trim {
                 material: id_tag("minecraft:trim_material", value.get("material"))?,
                 pattern: id_tag("minecraft:trim_pattern", value.get("pattern"))?,
             },
-            component::ENTITY_DATA => typed_data(value, "minecraft:entity_type")?,
-            component::BLOCK_ENTITY_DATA => typed_data(value, "minecraft:block_entity_type")?,
-            component::INSTRUMENT => {
-                Component::Instrument(id_tag("minecraft:instrument", Some(value))?)
-            }
-            component::LODESTONE_TRACKER => {
+            60 => typed_data(value, "minecraft:entity_type")?,
+            62 => typed_data(value, "minecraft:block_entity_type")?,
+            63 => Component::Instrument(id_tag("minecraft:instrument", Some(value))?),
+            69 => {
                 let target = if let Some(target) = value.get("target") {
                     let coords = int_array(target.get("pos"));
                     if coords.len() == 3 {
@@ -1061,16 +1055,16 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                     tracked: d::as_bool(value.get("tracked"), true),
                 }
             }
-            component::FIREWORK_EXPLOSION => Component::FireworkExplosion(explosion(value)),
-            component::FIREWORKS => Component::Fireworks {
+            70 => Component::FireworkExplosion(explosion(value)),
+            71 => Component::Fireworks {
                 flight: number(value.get("flight_duration"), 0),
                 explosions: list(value.get("explosions"))
                     .iter()
                     .map(explosion)
                     .collect(),
             },
-            component::PROFILE => Component::Profile(profile(value)),
-            component::BANNER_PATTERNS => Component::BannerPatterns(
+            72 => Component::Profile(profile(value)),
+            74 => Component::BannerPatterns(
                 list(Some(value))
                     .iter()
                     .map(|v| {
@@ -1081,10 +1075,10 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                     })
                     .collect::<Result<_>>()?,
             ),
-            component::BASE_COLOR => Component::Int(dye(Some(value))),
-            component::POT_DECORATIONS => decorations(value)?,
-            component::CONTAINER => container(value)?,
-            component::BLOCK_STATE => {
+            75 => Component::Int(dye(Some(value))),
+            76 => decorations(value)?,
+            77 => container(value)?,
+            78 => {
                 let mut w = Writer::new();
                 let Tag::Compound(map) = value else {
                     return Err(Error::new("block state is not a map"));
@@ -1096,10 +1090,10 @@ fn from_tag(saved: &Tag, known: Option<(i32, i32)>) -> Result<Stack> {
                 }
                 Component::Raw(w.data)
             }
-            component::BEES => bees(value)?,
+            79 => bees(value)?,
             _ => continue,
         };
-        stack.added.push((kind, value));
+        stack.added.push((pinned_component(kind), value));
     }
     Ok(stack)
 }
@@ -1438,28 +1432,19 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
     let mut hide = 0;
     for (kind, value) in &stack.added {
         match (*kind, value) {
-            (component::DAMAGE, Component::Int(value)) => {
-                d::set(&mut tag, "Damage", Tag::Int(*value))
-            }
-            (component::REPAIR_COST, Component::Int(value)) => {
-                d::set(&mut tag, "RepairCost", Tag::Int(*value))
-            }
-            (component::UNBREAKABLE, Component::Unit) => {
-                d::set(&mut tag, "Unbreakable", Tag::Byte(1))
-            }
-            (component::CUSTOM_NAME | component::ITEM_NAME, Component::Text(value)) => {
+            (3, Component::Int(value)) => d::set(&mut tag, "Damage", Tag::Int(*value)),
+            (19, Component::Int(value)) => d::set(&mut tag, "RepairCost", Tag::Int(*value)),
+            (4, Component::Unit) => d::set(&mut tag, "Unbreakable", Tag::Byte(1)),
+            (6 | 9, Component::Text(value)) => {
                 set_sub(&mut tag, "display", "Name", json_text(value))
             }
-            (component::LORE, Component::Lore(values)) => set_sub(
+            (11, Component::Lore(values)) => set_sub(
                 &mut tag,
                 "display",
                 "Lore",
                 Tag::List(values.iter().map(json_text).collect()),
             ),
-            (
-                component::ENCHANTMENTS | component::STORED_ENCHANTMENTS,
-                Component::Enchantments(values),
-            ) => {
+            (13 | 46, Component::Enchantments(values)) => {
                 let values = values
                     .iter()
                     .map(|(id, level)| {
@@ -1474,7 +1459,7 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     .collect::<Result<Vec<_>>>()?;
                 d::set(
                     &mut tag,
-                    if *kind == component::ENCHANTMENTS {
+                    if *kind == 13 {
                         "Enchantments"
                     } else {
                         "StoredEnchantments"
@@ -1482,58 +1467,58 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     Tag::List(values),
                 );
             }
-            (component::CUSTOM_MODEL_DATA, Component::CustomModelData { floats, .. }) => {
+            (17, Component::CustomModelData { floats, .. }) => {
                 if let Some(value) = floats.first() {
                     d::set(&mut tag, "CustomModelData", Tag::Int(*value as i32));
                 }
             }
-            (component::TOOLTIP_DISPLAY, Component::TooltipDisplay { hide: all, hidden }) => {
+            (
+                18,
+                Component::TooltipDisplay {
+                    hide: all, hidden, ..
+                },
+            ) => {
                 if *all {
                     hide |= 255;
                 }
                 for kind in hidden {
-                    hide |= match *kind {
-                        component::ENCHANTMENTS => 1,
-                        component::ATTRIBUTE_MODIFIERS => 2,
-                        component::UNBREAKABLE => 4,
-                        component::CAN_BREAK => 8,
-                        component::CAN_PLACE_ON => 16,
-                        component::STORED_ENCHANTMENTS => 32,
-                        component::DYED_COLOR => 64,
-                        component::TRIM => 128,
-                        k if v1_21_4::ADDITIONAL.contains(&k) => 32,
+                    hide |= match kind {
+                        13 => 1,
+                        16 => 2,
+                        4 => 4,
+                        15 => 8,
+                        14 => 16,
+                        46 => 32,
+                        48 => 64,
+                        59 => 128,
+                        k if v1_21_4::ADDITIONAL.contains(k) => 32,
                         _ => 0,
                     };
                 }
             }
-            (component::ENCHANTMENT_GLINT_OVERRIDE, Component::Bool(true)) => {
+            (21, Component::Bool(true)) => {
                 if stack.component(component::ENCHANTMENTS).is_none() {
                     d::set(&mut tag, "Enchantments", Tag::List(Vec::new()));
                 }
             }
-            (component::DYED_COLOR, Component::Int(value)) => {
-                set_sub(&mut tag, "display", "color", Tag::Int(*value))
-            }
-            (component::MAP_ID, Component::Int(value)) => d::set(&mut tag, "map", Tag::Int(*value)),
-            (
-                component::CHARGED_PROJECTILES | component::BUNDLE_CONTENTS,
-                Component::Stacks(values),
-            ) => {
+            (48, Component::Int(value)) => set_sub(&mut tag, "display", "color", Tag::Int(*value)),
+            (49, Component::Int(value)) => d::set(&mut tag, "map", Tag::Int(*value)),
+            (52 | 53, Component::Stacks(values)) => {
                 d::set(
                     &mut tag,
-                    if *kind == component::CHARGED_PROJECTILES {
+                    if *kind == 52 {
                         "ChargedProjectiles"
                     } else {
                         "Items"
                     },
                     Tag::List(values.iter().map(legacy_saved).collect::<Result<_>>()?),
                 );
-                if *kind == component::CHARGED_PROJECTILES {
+                if *kind == 52 {
                     d::set(&mut tag, "Charged", Tag::Byte(i8::from(!values.is_empty())));
                 }
             }
             (
-                component::POTION_CONTENTS,
+                54,
                 Component::Potion {
                     potion,
                     color,
@@ -1564,7 +1549,7 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     } // New custom potion names have no old field.
                 }
             }
-            (component::SUSPICIOUS_STEW_EFFECTS, Component::StewEffects(values)) => d::set(
+            (56, Component::StewEffects(values)) => d::set(
                 &mut tag,
                 "effects",
                 Tag::List(
@@ -1582,7 +1567,7 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                         .collect::<Result<_>>()?,
                 ),
             ),
-            (component::WRITABLE_BOOK_CONTENT, Component::WritableBook { pages, filtered }) => {
+            (57, Component::WritableBook { pages, filtered }) => {
                 d::set(
                     &mut tag,
                     "pages",
@@ -1598,7 +1583,7 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     d::set(&mut tag, "filtered_pages", filtered_pages);
                 }
             }
-            (component::WRITTEN_BOOK_CONTENT, Component::WrittenBook(book)) => {
+            (58, Component::WrittenBook(book)) => {
                 d::set(&mut tag, "title", d::string(&book.title));
                 d::set(&mut tag, "author", d::string(&book.author));
                 d::set(&mut tag, "generation", Tag::Int(book.generation));
@@ -1621,7 +1606,7 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     d::set(&mut tag, "filtered_pages", filtered_pages);
                 }
             }
-            (component::TRIM, Component::Trim { material, pattern }) => d::set(
+            (59, Component::Trim { material, pattern }) => d::set(
                 &mut tag,
                 "Trim",
                 Tag::compound([
@@ -1635,12 +1620,12 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     ),
                 ]),
             ),
-            (component::INSTRUMENT, Component::Instrument(id)) => d::set(
+            (64, Component::Instrument(id)) => d::set(
                 &mut tag,
                 "instrument",
                 d::string(&registry_name("minecraft:instrument", *id)?),
             ),
-            (component::LODESTONE_TRACKER, Component::LodestoneTracker { target, tracked }) => {
+            (70, Component::LodestoneTracker { target, tracked }) => {
                 if let Some((dimension, [x, y, z])) = target {
                     d::set(&mut tag, "LodestoneDimension", d::string(dimension));
                     d::set(
@@ -1655,16 +1640,16 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                 }
                 d::set(&mut tag, "LodestoneTracked", Tag::Byte(i8::from(*tracked)));
             }
-            (component::FIREWORK_EXPLOSION, Component::FireworkExplosion(value)) => {
+            (71, Component::FireworkExplosion(value)) => {
                 d::set(&mut tag, "Explosion", legacy_explosion(value))
             }
-            (component::FIREWORKS, Component::Fireworks { flight, .. }) => {
+            (72, Component::Fireworks { flight, .. }) => {
                 set_sub(&mut tag, "Fireworks", "Flight", Tag::Byte(*flight as i8))
             }
-            (component::PROFILE, Component::Profile(profile)) => {
+            (73, Component::Profile(profile)) => {
                 d::set(&mut tag, "SkullOwner", legacy_profile(profile))
             }
-            (component::BANNER_PATTERNS, Component::BannerPatterns(layers)) => {
+            (75, Component::BannerPatterns(layers)) => {
                 let layers = layers
                     .iter()
                     .map(|(id, color)| {
@@ -1682,13 +1667,13 @@ fn legacy_tag(stack: &Stack) -> Result<Tag> {
                     .collect::<Result<Vec<_>>>()?;
                 set_sub(&mut tag, "BlockEntityTag", "Patterns", Tag::List(layers));
             }
-            (component::BASE_COLOR, Component::Int(color)) => {
+            (76, Component::Int(color)) => {
                 set_sub(&mut tag, "BlockEntityTag", "Base", Tag::Int(*color))
             }
             (kind, Component::Raw(bytes)) => legacy_raw(&mut tag, kind, bytes)?,
             _ => {}
         }
-        if let (component::FIREWORKS, Component::Fireworks { explosions, .. }) = (*kind, value)
+        if let (72, Component::Fireworks { explosions, .. }) = (*kind, value)
             && !explosions.is_empty()
         {
             set_sub(
@@ -1799,7 +1784,7 @@ fn bees(value: &Tag) -> Result<Component> {
 fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
     let mut r = Reader::new(bytes);
     match kind {
-        component::MAP_DECORATIONS => {
+        50 => {
             const ICONS: &[&str] = &[
                 "player",
                 "frame",
@@ -1866,9 +1851,9 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
             }
             d::set(tag, "Decorations", Tag::List(entries));
         }
-        component::CAN_PLACE_ON | component::CAN_BREAK => d::set(
+        14 | 15 => d::set(
             tag,
-            if kind == component::CAN_PLACE_ON {
+            if kind == 14 {
                 "CanPlaceOn"
             } else {
                 "CanDestroy"
@@ -1880,13 +1865,13 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
                     .collect(),
             ),
         ),
-        component::ATTRIBUTE_MODIFIERS => d::set(
+        16 => d::set(
             tag,
             "AttributeModifiers",
             Tag::List(legacy_attributes(&mut r)?),
         ),
-        component::DEBUG_STICK_STATE => d::set(tag, "DebugProperty", r.nbt()?),
-        component::ENTITY_DATA | component::BLOCK_ENTITY_DATA => {
+        60 => d::set(tag, "DebugProperty", r.nbt()?),
+        61 | 63 => {
             let id = r.varint()?;
             let mut data = r.nbt()?;
             if let Some(name) = data.get("CustomName").cloned() {
@@ -1896,7 +1881,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
                 &mut data,
                 "id",
                 d::string(&registry_name(
-                    if kind == component::ENTITY_DATA {
+                    if kind == 61 {
                         "minecraft:entity_type"
                     } else {
                         "minecraft:block_entity_type"
@@ -1906,7 +1891,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
             );
             d::set(
                 tag,
-                if kind == component::ENTITY_DATA {
+                if kind == 61 {
                     "EntityTag"
                 } else {
                     "BlockEntityTag"
@@ -1914,15 +1899,15 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
                 data,
             );
         }
-        component::BUCKET_ENTITY_DATA => {
+        62 => {
             if let Tag::Compound(data) = r.nbt()? {
                 for (key, value) in data {
                     d::set(tag, &key.to_string_lossy(), value);
                 }
             }
         }
-        component::RECIPES => d::set(tag, "Recipes", r.nbt()?),
-        component::POT_DECORATIONS => {
+        69 => d::set(tag, "Recipes", r.nbt()?),
+        77 => {
             let mut sherds = Vec::new();
             for _ in 0..4 {
                 sherds.push(if r.bool()? {
@@ -1936,7 +1921,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
             }
             set_sub(tag, "BlockEntityTag", "sherds", Tag::List(sherds));
         }
-        component::CONTAINER => {
+        78 => {
             let mut items = Vec::new();
             for slot in 0..r.count(256)? {
                 if r.bool()? {
@@ -1947,7 +1932,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
             }
             set_sub(tag, "BlockEntityTag", "Items", Tag::List(items));
         }
-        component::BLOCK_STATE => {
+        79 => {
             let mut state = d::empty_map();
             for _ in 0..r.count(65536)? {
                 let key = r.string(32767)?;
@@ -1955,7 +1940,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
             }
             d::set(tag, "BlockStateTag", state);
         }
-        component::BEES => {
+        80 => {
             let mut bees = Vec::new();
             for _ in 0..r.count(65536)? {
                 let id = r.varint()?;
@@ -1976,7 +1961,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
             }
             set_sub(tag, "BlockEntityTag", "Bees", Tag::List(bees));
         }
-        component::LOCK => {
+        82 => {
             let value = r.nbt()?;
             if let Some(Tag::String(value)) = value
                 .get("components")
@@ -1991,7 +1976,7 @@ fn legacy_raw(tag: &mut Tag, kind: i32, bytes: &[u8]) -> Result<()> {
                 );
             }
         }
-        component::CONTAINER_LOOT => {
+        83 => {
             let value = r.nbt()?;
             if let Some(table) = value.get("loot_table") {
                 set_sub(tag, "BlockEntityTag", "LootTable", table.clone());

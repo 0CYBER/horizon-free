@@ -43,7 +43,7 @@ fn upgrades(minecraft: &str) -> Option<bool> {
     let series = |s: &str| minecraft == s || minecraft.starts_with(&format!("{s}."));
     if series("26.2") {
         Some(true)
-    } else if series("26.3") {
+    } else if series("26.3") || series("26.4") {
         Some(false)
     } else {
         None
@@ -246,6 +246,7 @@ mod tests {
         assert!(is_data_only(&r(info(0, true, 3)), "26.2"));
         assert!(is_data_only(&r(info(0, true, 3)), "26.2.1"));
         assert!(is_data_only(&r(info(0, true, 3)), "26.3"));
+        assert!(is_data_only(&r(info(0, true, 3)), "26.4"));
         assert!(!is_data_only(&r(info(0, true, 3)), "1.21.1"));
         assert!(!is_data_only(&r(info(0, true, 3)), "26.21"));
         assert!(!is_data_only(&r(info(1, true, 3)), "26.2"));

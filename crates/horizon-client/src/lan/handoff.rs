@@ -116,7 +116,8 @@ pub fn take(chunk: &mut Chunk) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::{Light, MIN_Y};
+    use crate::chunk::{BLOCK_BIOME_STRATEGY, Light, MIN_Y};
+    use horizon_core::paletted::PalettedContainer;
 
     fn column(x: i32) -> Chunk {
         let mut chunk = Chunk::empty(x, 7);
@@ -162,6 +163,29 @@ mod tests {
         assert_eq!(taken, 1);
         assert_eq!(window.get(1, MIN_Y + 3, 2), 5);
         assert_eq!(window.get(4, 70, 4), 10);
+    }
+
+    #[test]
+    fn baked_block_biomes_share_across_the_integrated_handoff() {
+        let mut server = column(904);
+        let section = Arc::make_mut(&mut server.sections[2]);
+        section.biomes = PalettedContainer::new(BLOCK_BIOME_STRATEGY, 3);
+        section.biomes.set(0, 7);
+        section.biomes.set(1, 9);
+        offer(&server);
+        let mut window = server.clone();
+        for (index, section) in window.sections.iter_mut().enumerate() {
+            Arc::make_mut(section).biomes = PalettedContainer::new(BLOCK_BIOME_STRATEGY, 0);
+            if index != 2 {
+                Arc::make_mut(section).blocks =
+                    PalettedContainer::new(crate::chunk::block_strategy(), 0);
+            }
+        }
+        Arc::make_mut(&mut window.sections[2]).biomes = server.sections[2].biomes.clone();
+        assert_eq!(take(&mut window), 1);
+        assert!(Arc::ptr_eq(&window.sections[2], &server.sections[2]));
+        assert_eq!(window.sections[2].biomes.get(0), 7);
+        assert_eq!(window.sections[2].biomes.get(1), 9);
     }
 
     #[test]

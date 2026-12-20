@@ -1,6 +1,6 @@
 # Horizon native client
 
-`horizon-client` is the playable Rust client for Minecraft Java Edition 26.3.
+`horizon-client` is the playable Rust client for Minecraft Java Edition 26.4.
 It streams a world around the player on worker threads, renders every vanilla
 block model with smooth lighting and biome tints, and runs the validated player
 physics, health and hunger at 20 ticks per second. You can mine with vanilla
@@ -59,7 +59,7 @@ and cannot be loaded by this build; see [Alpine's GPU requirements](https://wiki
 Resource preparation needs a **musl-compatible system JDK 25** (including `java` and `javac`). Mojang's bundled
 Linux Java runtime needs glibc. Install JDK 25 from your distribution or another musl-compatible provider,
 set `JAVA_HOME` to that JDK, and check `"$JAVA_HOME/bin/java" -version`. You also need your own Minecraft Java
-Edition 26.3 installation and its server jar. Download the server jar yourself from the `downloads.server.url`
+Edition 26.4 installation and its server jar. Download the server jar yourself from the `downloads.server.url`
 in that version's launcher JSON. Horizon's preparer does not download it.
 
 Extract the archive and, inside its folder, run the following with your actual paths:
@@ -67,7 +67,7 @@ Extract the archive and, inside its folder, run the following with your actual p
 ```sh
 ./horizon-prepare --prepare --minecraft-dir /path/to/minecraft --server-jar /path/to/server.jar
 ./horizon-prepare sounds --minecraft-dir /path/to/minecraft
-./horizon-client --resources "$PWD/.local/horizon-client/26.3"
+./horizon-client --resources "$PWD/.local/horizon-client/26.4"
 ```
 
 The sounds command copies the sounds from your Minecraft installation's asset store. If that store is
@@ -83,12 +83,12 @@ glibc. An absent musl archive is not a reason to install the glibc archive on a 
 
 Use current stable Rust (1.90+) and JDK 25 (Python 3.11+ only for the development
 harnesses). A checkout never
-downloads the game: resource preparation imports **your own copy** (the 26.3
-client from your official launcher install, and the 26.3 server jar you
+downloads the game: resource preparation imports **your own copy** (the 26.4
+client from your official launcher install, and the 26.4 server jar you
 downloaded yourself),
 verifies it against the pinned checksums, runs vanilla's data generator and small
 exporters against those jars, and extracts the jar's assets and data into ignored
-`.local/horizon-client/26.3/`. Sounds (about 380 MB) are copied from your
+`.local/horizon-client/26.4/`. Sounds (about 380 MB) are copied from your
 launcher's asset store by `horizon-prepare sounds`, each file checked against the asset
 index's SHA-1. Preparation also tries to replace the JAR's gray 1×1 title panorama
 placeholders with the full textures from that asset store. If the store is missing or
@@ -199,7 +199,7 @@ default buffer size.
 The native Rust adapter recognizes 26.2, 26.1.x, 1.21.11, 1.21.9/1.21.10,
 1.21.7/1.21.8, 1.21.6, 1.21.5, 1.21.4, 1.21.2/1.21.3, 1.21/1.21.1,
 1.20.5/1.20.6, 1.20.3/1.20.4 and 1.20.2. It is on by default: the server's status ping selects the adapter. Set
-`HORIZON_OLDER_SERVERS=0` before starting the game to turn it off. The client still needs its prepared **26.3** resources.
+`HORIZON_OLDER_SERVERS=0` before starting the game to turn it off. The client still needs its prepared **26.4** resources.
 
 To turn it off for one run:
 

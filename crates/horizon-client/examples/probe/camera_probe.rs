@@ -216,7 +216,12 @@ fn camera(c: &Value, out: &mut impl Write) -> Result<()> {
                     CameraFluid::PowderSnow,
                 ][op[2].as_u64().unwrap() as usize];
                 let panoramic = b(&op[3]);
+                let (w, h, far) = (fl(&op[4]), fl(&op[5]), fl(&op[6]));
                 let (e, _) = current.as_ref().expect("entity");
+                let dead = e.living.and_then(|l| l.dead);
+                let fov = camera.calculate_fov(pt, fov_option, effect, dead, fluid, panoramic);
+                camera.fov_option = fov_option as f32;
+                camera.setup_perspective(fov, w, h);
                 camera.align_with_entity(e, pt, kind, |from, to| {
                     let Ok(hit) = clip_world(
                         &mut world,
@@ -233,8 +238,6 @@ fn camera(c: &Value, out: &mut impl Write) -> Result<()> {
                         [l.x, l.y, l.z]
                     })
                 });
-                let dead = e.living.and_then(|l| l.dead);
-                let fov = camera.calculate_fov(pt, fov_option, effect, dead, fluid, panoramic);
                 let hud = camera.calculate_hud_fov(pt, effect, dead, fluid);
                 let p = camera.position;
                 let q = camera.rotation;
@@ -258,7 +261,6 @@ fn camera(c: &Value, out: &mut impl Write) -> Result<()> {
                     fb(fov),
                     fb(hud)
                 )?;
-                let (w, h, far) = (fl(&op[4]), fl(&op[5]), fl(&op[6]));
                 let matrix =
                     |m: [f32; 16]| m.iter().map(|&x| format!(" {}", fb(x))).collect::<String>();
                 writeln!(

@@ -54,6 +54,9 @@ impl ArmorWorld for World<'_> {
     fn modify_armor_effectiveness(&mut self, _: (), _: (), v: f32) -> io::Result<f32> {
         Ok(v)
     }
+    fn invalid_armor_clamp(&mut self) -> Self::Error {
+        io::Error::other("invalid armor clamp range")
+    }
 }
 impl DamageReductionWorld for World<'_> {
     fn bypasses(&mut self, b: Bypass) -> io::Result<bool> {

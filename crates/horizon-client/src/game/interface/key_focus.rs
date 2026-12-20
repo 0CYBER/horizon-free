@@ -281,15 +281,16 @@ pub(super) fn on_screen(mut targets: Vec<Target>, (w, h): (f32, f32)) -> Vec<Tar
     targets
 }
 
-/// Which targets the keyboard reaches: vanilla focuses widgets only, never
-/// an inventory's slots, and the creative and recipe-book tabs aren't the
-/// screen's widgets either (`inventory`).
-pub(super) fn keyboard_targets(targets: Vec<Target>, inventory: bool) -> Vec<Target> {
+/// Which targets the keyboard reaches: widgets always; slots and tabs only
+/// where the caller opts in (the creative grid and tabs, an open recipe
+/// book's tabs), as 26.4's keyboard reaches them. Vanilla 26.3 focuses
+/// widgets only, never an inventory's slots or tabs.
+pub(super) fn keyboard_targets(targets: Vec<Target>, slots: bool, tabs: bool) -> Vec<Target> {
     targets
         .into_iter()
         .filter(|t| match t.kind {
-            Kind::Slot => false,
-            Kind::Tab(_) => !inventory,
+            Kind::Slot => slots,
+            Kind::Tab(_) => tabs,
             _ => true,
         })
         .collect()
@@ -577,8 +578,15 @@ mod tests {
             kind: Kind::Tab(false),
         };
         let b = button(0.0, 0.0);
-        assert_eq!(keyboard_targets(vec![slot, tab, b], true), vec![b]);
-        assert_eq!(keyboard_targets(vec![slot, tab, b], false), vec![tab, b]);
+        assert_eq!(keyboard_targets(vec![slot, tab, b], false, false), vec![b]);
+        assert_eq!(
+            keyboard_targets(vec![slot, tab, b], false, true),
+            vec![tab, b]
+        );
+        assert_eq!(
+            keyboard_targets(vec![slot, tab, b], true, true),
+            vec![slot, tab, b]
+        );
     }
 
     #[test]

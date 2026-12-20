@@ -202,19 +202,37 @@ fn run<R: RandomSource>(f: Value, out: &mut dyn Write, make: fn(i64) -> R) {
     };
     w.reset();
     w.all();
-    let result = effect.apply(&mut w, l);
-    writeln!(
-        w.out,
-        "result {}",
-        result.map(|v| v.to_string()).unwrap_or_else(str::to_string)
-    )
-    .unwrap();
+    // 26.4's `Math.clamp` throws on an inverted range, which the oracle
+    // catches as `result clamp`; the shared clamp panics the same way.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| effect.apply(&mut w, l)));
+    match result {
+        Ok(result) => writeln!(
+            w.out,
+            "result {}",
+            result.map(|v| v.to_string()).unwrap_or_else(str::to_string)
+        )
+        .unwrap(),
+        Err(panic) if is_clamp_panic(&*panic) => writeln!(w.out, "result clamp").unwrap(),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
     w.all();
     for (i, r) in w.random.iter_mut().enumerate() {
         writeln!(w.out, "random {i} {} {}", r.next_long(), r.next_long()).unwrap();
     }
 }
+/// The shared clamp's inverted-range panic (`"{low} > {high}"`).
+fn is_clamp_panic(payload: &(dyn std::any::Any + Send)) -> bool {
+    let message = if let Some(s) = payload.downcast_ref::<&str>() {
+        *s
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.as_str()
+    } else {
+        return false;
+    };
+    message.contains(" > ")
+}
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
+    std::panic::set_hook(Box::new(|_| {}));
     let arg = crate::args().nth(1).unwrap();
     let dir = Path::new(&arg);
     let mut out = io::BufWriter::new(fs::File::create(dir.join("rust.txt"))?);

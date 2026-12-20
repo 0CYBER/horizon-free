@@ -5,6 +5,7 @@
     "/third_party/libmimalloc-sys/**",
     "/third_party/naga/**",
     "/tools/layering/mod_vocab_state.json",
+    "/third_party/libmimalloc-sys/**",
     "/Cargo.toml",
     "/.dockerignore"
   ],

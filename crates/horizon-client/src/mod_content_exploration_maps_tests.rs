@@ -185,22 +185,27 @@ fn debug_density_line_lists_the_noise_settings_functions() {
     };
     let terrain = crate::vanillagen::VanillaTerrain::new(terrain_resources, 1234).unwrap();
     let line = terrain.density_debug_line([0, 70, 0]).unwrap();
-    let labels: Vec<&str> = line
-        .strip_prefix("Density ")
-        .unwrap()
-        .split(' ')
-        .step_by(2)
-        .collect();
-    assert_eq!(
-        labels,
-        ["N:", "T:", "V:", "C:", "E:", "D:", "W:", "PV:", "PS:"],
-        "{line}"
-    );
-    assert!(
-        line.split(' ')
-            .skip(2)
-            .step_by(2)
-            .all(|v| v.split('.').nth(1).is_some_and(|d| d.len() == 3)),
-        "{line}"
-    );
+    let mut rest = line.strip_prefix("Density ").unwrap();
+    for label in [
+        "Final Density",
+        "Temperature",
+        "Vegetation",
+        "Continents",
+        "Erosion",
+        "Depth",
+        "Ridges",
+        "Peaks/Valleys",
+        "Prelim Surface",
+    ] {
+        let (name, values) = rest.split_once(": ").unwrap();
+        assert_eq!(name, label, "{line}");
+        let (value, tail) = values.split_once(' ').unwrap_or((values, ""));
+        assert!(
+            value.parse::<f64>().is_ok()
+                && value.split_once('.').is_some_and(|(_, d)| d.len() == 3),
+            "{line}"
+        );
+        rest = tail;
+    }
+    assert!(rest.is_empty(), "{line}");
 }

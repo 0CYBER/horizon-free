@@ -27,7 +27,7 @@ import net.minecraft.world.phys.Vec3;
 public final class VanillaFireworkSoundOracle {
     static final class Level extends ClientLevel {
         List<String> sounds;
-        Level() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        Level() { super(null, null, null, null, 0, 0, null, 0); }
 
         @Override public void playLocalSound(double x, double y, double z, SoundEvent event,
                 SoundSource source, float volume, float pitch, boolean delay) {

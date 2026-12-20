@@ -52,7 +52,7 @@ fn main() -> Result<(), Error> {
                 continue;
             };
             let mut root = record.nbt(Limits::saved())?;
-            if !matches!(root.tag.get("Status"), Some(Tag::String(s)) if s.to_string_lossy().ends_with("full"))
+            if !matches!(root.tag.get("status").or_else(|| root.tag.get("Status")), Some(Tag::String(s)) if s.to_string_lossy().ends_with("full"))
             {
                 continue;
             }

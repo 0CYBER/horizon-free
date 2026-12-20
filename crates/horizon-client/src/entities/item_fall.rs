@@ -41,12 +41,12 @@ impl ItemEntity {
             size_answer: None,
         }
     }
-    /// `Entity.move`'s fall bookkeeping after the item's move: `reset_clip`
-    /// is the cast of a move of a block or more over fall-resetting blocks
-    /// and water (the fall it leaves), then `checkFallDamage` adds the drop,
-    /// narrowed to a float, outside water and ends the fall on the ground.
-    /// Returns the fall it landed with, if it landed after one: the block's
-    /// `fallOn` is the caller's.
+    /// The fall bookkeeping after the item's move: `reset_clip` is the cast
+    /// of a move of a block or more over fall-resetting blocks and water
+    /// (the fall it leaves), then the drop adds to the fall in double and
+    /// the whole fall scales by the fluids multiplier (water zeroes it),
+    /// and the fall ends on the ground. Returns the fall it landed with, if
+    /// it landed after one: the block's `fallOn` is the caller's.
     pub fn check_fall(
         &mut self,
         step: &mut ItemStep,
@@ -58,8 +58,11 @@ impl ItemEntity {
         } else {
             step.prior_fall
         };
-        if !self.was_touching_water && moved.y < 0.0 {
-            self.fall_distance -= f64::from(moved.y as f32);
+        if moved.y < 0.0 {
+            self.fall_distance -= moved.y;
+        }
+        if self.was_touching_water {
+            self.fall_distance *= 0.0;
         }
         let landed = (self.on_ground && self.fall_distance > 0.0).then_some(self.fall_distance);
         if self.on_ground {

@@ -44,18 +44,27 @@ pub trait MaterialSurfaceQueries {
     ) -> Result<usize, DecodeError> {
         Err(DecodeError::Field("missing material density provider"))
     }
-    /// `bind_density` for a density that is read only at blocks whose y lies
-    /// in `rows` (an ore vein's `positive_y`): an eager binding may sample
-    /// those rows alone, and only once one of them is read.
+    /// `bind_density` for a density vanilla's `PrefillableDensityGetter`
+    /// treats by its domain axes: a 2D root (no Y) prefills over the 2D
+    /// plane, a 3D root over the whole expected volume.
     fn bind_density_rows(
         &mut self,
         sampler: Arc<dyn horizon_core::density::DensitySampler>,
         eager: bool,
-        _rows: [i32; 2],
+        _two_d: bool,
+        _revision: i64,
     ) -> Result<usize, DecodeError> {
         self.bind_density(sampler, eager)
     }
-    fn density(&mut self, _index: usize, _position: BlockPos) -> Result<f32, MaterialRuleError> {
+    /// `revision` is the caller's column (2D roots) or block (3D roots)
+    /// update counter, keying the scalar cache like vanilla's
+    /// `PrefillableDensityGetter.lastUpdate`.
+    fn density(
+        &mut self,
+        _index: usize,
+        _position: BlockPos,
+        _revision: i64,
+    ) -> Result<f32, MaterialRuleError> {
         Err(MaterialRuleError::MissingDensityProvider)
     }
     fn preliminary_surface(&mut self, _position: BlockPos) -> Result<f32, MaterialRuleError> {
@@ -120,12 +129,18 @@ impl<T: MaterialSurfaceQueries + ?Sized> MaterialSurfaceQueries for &mut T {
         &mut self,
         sampler: Arc<dyn horizon_core::density::DensitySampler>,
         eager: bool,
-        rows: [i32; 2],
+        two_d: bool,
+        revision: i64,
     ) -> Result<usize, DecodeError> {
-        (**self).bind_density_rows(sampler, eager, rows)
+        (**self).bind_density_rows(sampler, eager, two_d, revision)
     }
-    fn density(&mut self, index: usize, position: BlockPos) -> Result<f32, MaterialRuleError> {
-        (**self).density(index, position)
+    fn density(
+        &mut self,
+        index: usize,
+        position: BlockPos,
+        revision: i64,
+    ) -> Result<f32, MaterialRuleError> {
+        (**self).density(index, position, revision)
     }
     fn preliminary_surface(&mut self, position: BlockPos) -> Result<f32, MaterialRuleError> {
         (**self).preliminary_surface(position)

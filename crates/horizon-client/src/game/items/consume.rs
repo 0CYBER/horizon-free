@@ -73,8 +73,10 @@ impl Game<'_> {
         // FoodProperties.onConsume, the player's one ConsumableListener.
         if let Some((nutrition, saturation)) = horizon_client::item_sync::food(stack, info.food) {
             let at = self.feet();
-            let pitch = self.world.random.triangle_float(1.0, 0.4);
-            self.audio.play(&consumable.sound, at, 1.0, pitch);
+            if let Some(sound) = &consumable.sound {
+                let pitch = self.world.random.triangle_float(1.0, 0.4);
+                self.audio.play(sound, at, 1.0, pitch);
+            }
             if let Some(p) = self.player.as_mut() {
                 // FoodData.eat(nutrition, saturation)
                 let food = &mut p.health.food;
@@ -491,11 +493,8 @@ impl EmissionWorld for Emitter<'_, '_> {
         self.0.eat_particles(&stack, count.max(0) as u32);
         Ok(())
     }
-    fn overrides_consume_sound(&self) -> bool {
-        false
-    }
-    fn consume_sound(&mut self, _: ItemStack) -> Result<String, Infallible> {
-        unreachable!("players play the consumable's own sound")
+    fn consume_sound_override(&mut self, _: ItemStack) -> Result<Option<String>, Infallible> {
+        Ok(None)
     }
     /// `Player.playSound`: at the player's position, for everyone but the
     /// player, whose own client plays it (`level.playSound(player, ...)`):
@@ -1098,11 +1097,11 @@ mod fox_consumption_hook_tests {
                     let mut expected_random = actor.random.clone();
                     // Independent Java Random state-advance budget before the
                     // teleport: emitParticlesAndSounds spends 1 boolean plus
-                    // 3 floats for sound, 16 crumbs spend 4 floats each, and
-                    // FoodProperties' sound triangle spends 2 floats: 70
+                    // 2 floats for sound, 16 crumbs spend 4 floats each, and
+                    // FoodProperties' sound triangle spends 2 floats: 69
                     // advances total. Discarded nextFloat advances the same
                     // 48-bit LCG state once, without copying emission logic.
-                    for _ in 0..70 {
+                    for _ in 0..69 {
                         expected_random.next_float();
                     }
                     // The first teleport attempt consumes three doubles

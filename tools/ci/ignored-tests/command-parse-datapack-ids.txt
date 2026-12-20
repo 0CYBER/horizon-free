@@ -1,0 +1,2 @@
+# 26.4 command parse: datapack recipe and advancement ids survive the registry rebuild at world open.
+horizon-client game::chat::pack_recipe_registry_tests::a_world_packs_recipe_parses_after_a_registry_rebuild lib daily resources

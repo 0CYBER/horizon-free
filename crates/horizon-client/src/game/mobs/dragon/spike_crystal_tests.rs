@@ -70,7 +70,7 @@ fn crystals_after_vanilla_fight(killed: bool) -> usize {
         &game.fight_path(),
         Tag::compound([
             ("data", data),
-            ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+            ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
         ]),
     )
     .unwrap();

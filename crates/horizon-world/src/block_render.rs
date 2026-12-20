@@ -18,6 +18,7 @@ use std::{
 pub enum SkipRendering {
     Never,
     SameBlock,
+    Ice,
     Bars,
     Leaves,
     Liquid,
@@ -28,6 +29,7 @@ pub struct RenderDefinition {
     pub skip: SkipRendering,
     pub can_occlude: bool,
     pub bars_tag: bool,
+    pub face_occluding_ice_tag: bool,
 }
 #[derive(Clone, Copy)]
 struct State {
@@ -161,6 +163,7 @@ impl FaceVisibility {
         match a.definition.skip {
             SkipRendering::Never => false,
             SkipRendering::SameBlock => a.block == b.block,
+            SkipRendering::Ice => b.definition.face_occluding_ice_tag || a.block == b.block,
             SkipRendering::Leaves => !cutout_leaves && b.definition.skip == SkipRendering::Leaves,
             SkipRendering::Liquid => a.fluid.same_family(b.fluid),
             SkipRendering::MangroveRoots => a.block == b.block && vertical,

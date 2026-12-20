@@ -30,7 +30,7 @@ pub(super) fn fixture() -> (BlockRegistry, Biomes) {
     .unwrap();
     fs::remove_dir_all(&root).unwrap();
     let registry = BlockRegistry::from_nbt(&Tag::compound([
-        ("DataVersion", Tag::Int(DATA_VERSION)),
+        ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
         (
             "states",
             Tag::List(vec![

@@ -2495,11 +2495,13 @@ mod tests {
                 "minecraft:drowned",
                 Species::Drowned,
                 26.0,
+                // 26.4: a drowned saves its freezing tracker, not the drowning one
+                // (`Zombie.addAdditionalSaveData` checks `convertsInWater`).
                 &[
                     "IsBaby",
                     "CanBreakDoors",
-                    "DrownedConversionTime",
-                    "InWaterTime",
+                    "FrostbiteConversionTime",
+                    "FreezingTime",
                 ][..],
             ),
         ] {

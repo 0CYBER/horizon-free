@@ -675,6 +675,9 @@ impl Decoration {
         stats.failed += structure_errors;
         region[4]
             .terrain
+            .update_retro_gen_status(PreLightChunkStage::Features.status());
+        region[4]
+            .terrain
             .set_generation_stage(PreLightChunkStage::Features);
         region[4].set_decorated();
         Ok(stats)
@@ -1733,6 +1736,15 @@ impl PlacementContext for World<'_> {
         Ok(name.as_ref() == id)
     }
     fn biome_identity(&mut self, position: [i32; 3]) -> Result<BiomeId, PlacementQueryError> {
+        // Vanilla `ChunkAccess.getBiome` clamps Y to the level height before
+        // the stored-biome lookup, so an above-limit position (emerald
+        // attempts reach y 480) resolves as the top row's biome, with the
+        // zoom corner pick made at the clamped Y.
+        let position = [
+            position[0],
+            position[1].clamp(self.build.0, self.build.1 - 1),
+            position[2],
+        ];
         if let Some(biome) = self.uniform_biome(position) {
             return Ok(biome);
         }
@@ -1809,7 +1821,10 @@ impl PlacementContext for World<'_> {
         size: i32,
         y: i32,
     ) -> Result<Option<bool>, PlacementQueryError> {
-        let (x1, z1) = (x0.wrapping_add(size), z0.wrapping_add(size));
+        let (x1, z1) = (
+            x0.wrapping_add(size).wrapping_sub(1),
+            z0.wrapping_add(size).wrapping_sub(1),
+        );
         if size < 0 || x1 < x0 || z1 < z0 {
             return Ok(None);
         }

@@ -320,7 +320,7 @@ mod tests {
                 read["stats"].get("minecraft:mined").is_none(),
                 "empty types are left out"
             );
-            assert_eq!(read["DataVersion"], horizon_world::DATA_VERSION);
+            assert_eq!(read["DataVersion"], horizon_world::WORLD_DATA_VERSION);
             // An older file is upgraded as it is read: 1.16.5's `play_one_minute` (2586) is
             // 1.17's `play_time` (V2710).
             std::fs::write(
@@ -371,7 +371,7 @@ mod tests {
             let read: serde_json::Value =
                 serde_json::from_str(&game.player_statistics(b).unwrap()).unwrap();
             assert_eq!(read["stats"]["minecraft:custom"]["minecraft:jump"], 7);
-            assert_eq!(read["DataVersion"], horizon_world::DATA_VERSION);
+            assert_eq!(read["DataVersion"], horizon_world::WORLD_DATA_VERSION);
             let json = r#"{"stats":{"minecraft:custom":{"minecraft:jump":9},"minecraft:killed":{"minecraft:zombie":1}},"DataVersion":4000}"#;
             assert!(game.player_set_statistics(b, json));
             assert_eq!(game.player_stat(b, StatType::Custom, "jump"), Some(9));

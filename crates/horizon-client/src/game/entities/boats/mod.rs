@@ -359,25 +359,27 @@ impl Game<'_> {
             fall
         }
     }
+    /// `Entity.updateFallDistanceAndCheckFallDamage` and
     /// `AbstractBoat.checkFallDamage` after a move that went `moved_y` (with
-    /// `b` already where it landed): on the ground the fall resets; a move
-    /// down over anything but water (the block under its `blockPosition`)
-    /// adds to it.
+    /// `b` already where it landed): a move down adds to the fall in double,
+    /// the whole fall scales by the fluids multiplier of the block under its
+    /// `blockPosition` (water 0, lava 0.5), and on the ground it resets.
     pub(super) fn boat_fall(&self, b: &Boat, moved_y: f64) -> f64 {
-        if b.on_ground {
-            return 0.0;
-        }
+        let mut fall = b.fall_distance;
         if moved_y < 0.0 {
-            let below = self.res.facts().get(self.world.block(
-                b.position.x.floor() as i32,
-                (b.position.y.floor() as i32).wrapping_sub(1),
-                b.position.z.floor() as i32,
-            ));
-            if below.fluid != Fluid::Water {
-                return b.fall_distance - f64::from(moved_y as f32);
-            }
+            fall -= moved_y;
         }
-        b.fall_distance
+        let below = self.res.facts().get(self.world.block(
+            b.position.x.floor() as i32,
+            (b.position.y.floor() as i32).wrapping_sub(1),
+            b.position.z.floor() as i32,
+        ));
+        fall *= match below.fluid {
+            Fluid::Water => 0.0,
+            Fluid::Lava => 0.5,
+            _ => 1.0,
+        };
+        if b.on_ground { 0.0 } else { fall }
     }
     /// `AbstractBoat.tick` for one boat (`controlled` when the player rides it).
     pub(super) fn tick_boat(&mut self, mut b: Boat, controlled: bool) -> Boat {
@@ -1714,8 +1716,9 @@ impl Game<'_> {
             let b = self.boats.remove(i);
             // `AbstractChestBoat.remove` spills the chest through
             // `Containers.dropContents` for every destroying removal reason
-            // (the kill below, and a creative hit's discard); that has no
-            // `entity_drops` gate of its own. A plain boat has no slots.
+            // (the kill below, and a creative hit's discard); 26.4 gates that
+            // spill on the entity_drops gamerule (inside
+            // drop_vehicle_contents). A plain boat has no slots.
             self.drop_vehicle_contents(at, &b.items);
             // AbstractBoat.remove, after that: a destroyed boat drops its lead.
             self.boat_removed(&b);
@@ -1942,18 +1945,16 @@ mod tests {
         });
     }
 
-    /// `controlBoat`'s push with `Mth`'s sine table (`(float) Math.sin(i /
-    /// 10430.378350470453)`, indexed by `(long) (radians * 10430.378350470453)
-    /// & 65535`) and float products. Expected values worked out apart from
-    /// Horizon, in Python with float32 rounding; the platform's sine gives
-    /// -0.011894993484020233 for the first x.
+    /// `controlBoat`'s push with `Mth`'s sine table and float products.
+    /// Expected values computed on the 26.4 client jar (`Mth.sin`/`Mth.cos`):
+    /// 26.4 rounds to the nearest table entry, which moves the last case.
     #[test]
     fn paddling_pushes_along_the_sine_table() {
         for (yaw, acceleration, push) in [
             (17.3, 0.04, (-0.011893643997609615, 0.03819085285067558)),
             (-123.45, 0.04, (0.03337550163269043, -0.022047126665711403)),
             (250.0, 0.04, (0.03758755698800087, -0.013681206852197647)),
-            (-6.736, 0.005, (0.0005863539990969002, 0.004965443629771471)),
+            (-6.736, 0.005, (0.0005863539990969002, 0.004965499974787235)),
         ] {
             assert_eq!(paddle_push(yaw, acceleration), push, "yaw {yaw}");
         }

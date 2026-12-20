@@ -36,6 +36,14 @@ impl World<'_> {
         Ok(())
     }
 }
+/// Whether the fluid at index `idx` of [empty, flowing water, water, flowing
+/// lava, lava] is in the swimmable tag the mask lists: 26.4 registers flowing
+/// water and lava once with their sources, so their holders share a listing.
+fn swimmable_member(mask: u64, idx: u64) -> bool {
+    (0..5u64).any(|i| {
+        mask & (1 << i) != 0 && matches!((i, idx), (0, 0) | (1..=2, 1..=2) | (3..=4, 3..=4))
+    })
+}
 impl SwimmingWorld for World<'_> {
     type Error = io::Error;
     fn is_swimming(&mut self) -> io::Result<bool> {
@@ -46,27 +54,33 @@ impl SwimmingWorld for World<'_> {
         self.query("sprint".into())?;
         Ok(self.sprint)
     }
+    fn is_in_swimmable_liquid(&mut self) -> io::Result<bool> {
+        Ok(self.water && swimmable_member(self.f["water_mask"].as_u64().unwrap(), 1))
+    }
+    fn is_eye_in_swimmable(&mut self) -> io::Result<bool> {
+        Ok(self.eye && swimmable_member(self.f["water_mask"].as_u64().unwrap(), 1))
+    }
     fn is_in_water(&mut self) -> io::Result<bool> {
         self.query("water".into())?;
         Ok(self.water)
     }
     fn is_under_water(&mut self) -> io::Result<bool> {
         self.query("under".into())?;
-        swimming::under_water(self)
+        Ok(self.eye)
     }
     fn is_passenger(&mut self) -> io::Result<bool> {
         self.query("passenger".into())?;
         Ok(self.passenger)
     }
-    fn was_eye_in_water(&self) -> bool {
-        self.eye
-    }
     fn block_position(&self) -> BlockPos {
         self.position
     }
-    fn water_at(&mut self, p: BlockPos) -> io::Result<bool> {
+    fn swimmable_at(&mut self, p: BlockPos) -> io::Result<bool> {
         self.query(format!("fluid {} {} {}", p.x, p.y, p.z))?;
-        Ok(self.f["water_mask"].as_u64().unwrap() & (1 << self.f["fluid"].as_u64().unwrap()) != 0)
+        Ok(swimmable_member(
+            self.f["water_mask"].as_u64().unwrap(),
+            self.f["fluid"].as_u64().unwrap(),
+        ))
     }
     fn set_swimming(&mut self, v: bool) -> io::Result<()> {
         self.query(format!("set {v}"))?;

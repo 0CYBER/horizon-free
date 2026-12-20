@@ -1357,20 +1357,6 @@ pub fn to_nbt(
         },
     }
 }
-/// `TagValueInput.getBooleanOr`: any numeric tag, by its `byteValue`
-/// (integral tags keep their low byte; float and double floor first).
-fn numeric_flag(tag: Option<&horizon_core::nbt::Tag>) -> Option<bool> {
-    use horizon_core::nbt::Tag;
-    Some(match tag? {
-        Tag::Byte(v) => *v != 0,
-        Tag::Short(v) => *v & 0xFF != 0,
-        Tag::Int(v) => *v & 0xFF != 0,
-        Tag::Long(v) => *v & 0xFF != 0,
-        Tag::Float(b) => (f32::from_bits(*b).floor() as i32) & 0xFF != 0,
-        Tag::Double(b) => (f64::from_bits(*b).floor() as i32) & 0xFF != 0,
-        _ => return None,
-    })
-}
 /// `TagValueInput.getLong`: any numeric tag, by its `longValue`
 /// (`DoubleTag.longValue` floors; `FloatTag.longValue` truncates).
 fn numeric_long(tag: Option<&horizon_core::nbt::Tag>) -> Option<i64> {
@@ -1403,8 +1389,8 @@ pub fn from_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
         Some(Tag::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
         _ => None,
     };
-    set_has_nectar(m, numeric_flag(tag.get("HasNectar")).unwrap_or(false));
-    set_has_stung(m, numeric_flag(tag.get("HasStung")).unwrap_or(false));
+    set_has_nectar(m, crate::entity_nbt::flag(tag, "HasNectar"));
+    set_has_stung(m, crate::entity_nbt::flag(tag, "HasStung"));
     // `NeutralMob.readPersistentAngerSaveData`: `anger_end_time` by
     // `getLong`; absent, the legacy `AngerTime` by `getInt`, turned into an
     // end time by `setTimeToRemainAngry` (see `finish_load`); both absent,
@@ -1686,9 +1672,12 @@ mod tests {
         assert_eq!(b.anger_end, 123, "anger_end_time by getLong, any numeric");
         assert_eq!(b.anger_time, None);
 
-        // `getBooleanOr` by byteValue: 256 keeps low byte 0, so no nectar.
-        let m = load(vec![("HasNectar", Tag::Double(256.0_f64.to_bits()))]);
+        // `getBooleanOr` by byteValue (26.4): an integral 256 keeps low byte 0, but a
+        // double saturates to 127, so it is nectar.
+        let m = load(vec![("HasNectar", Tag::Int(256))]);
         assert!(!super::has_nectar(&m));
+        let m = load(vec![("HasNectar", Tag::Double(256.0_f64.to_bits()))]);
+        assert!(super::has_nectar(&m));
         // `getLong` floors a double (`DoubleTag.longValue`).
         let m = load(vec![("anger_end_time", Tag::Double((-1.5_f64).to_bits()))]);
         assert_eq!(super::get(&m).unwrap().anger_end, -2);

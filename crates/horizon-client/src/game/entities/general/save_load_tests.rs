@@ -1303,6 +1303,7 @@ fn general_entity_custom_name_and_visibility_save_reload_and_sync() {
                 path: play::PositionPath::Linear([2.0, 65.0, 3.0]),
                 yaw: 40.0,
                 pitch: 10.0,
+                head_yaw: 40.0,
                 on_ground: false,
             }))
             .unwrap();

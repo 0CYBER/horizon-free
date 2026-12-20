@@ -26,7 +26,7 @@ pub const FILE: &str = "server.toml";
 pub const BACKUPS_KEEP: std::ops::RangeInclusive<i64> = 1..=1000;
 pub const PROPERTIES: &str = "server.properties";
 
-/// What `init` writes: every typed setting, with vanilla 26.3's defaults and what it means.
+/// What `init` writes: every typed setting, with vanilla 26.4's defaults and what it means.
 pub const TEMPLATE: &str = r##"# Horizon server settings (docs/server.md). The server writes them into server.properties before
 # every start: edit this file, not that one.
 
@@ -126,7 +126,7 @@ enabled = true               # false pauses it and keeps the webhook
 # mod_copies = "allow"       # "alert" reports native inventory writes that make a copy
 # track = "unstackable"      # "all" also tracks stackable items
 
-# Fights follow 26.3's rules. For 1.8.9's (no attack cooldown or sweep, 1.8 weapon damage; docs/pvp.md):
+# Fights follow 26.4's rules. For 1.8.9's (no attack cooldown or sweep, 1.8 weapon damage; docs/pvp.md):
 # [combat]
 # legacy = true
 
@@ -2453,7 +2453,7 @@ words_file = \"../a.txt\"
 
     #[test]
     fn defaults_are_vanilla() {
-        // Every typed default is what vanilla 26.3 writes for a missing key.
+        // Every typed default is what vanilla 26.4 writes for a missing key.
         let vanilla =
             ServerProperties::new(Properties::default(), &mut SystemEntropy::default()).unwrap();
         for (key, value) in Config::default().vanilla() {

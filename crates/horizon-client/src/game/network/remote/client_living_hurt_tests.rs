@@ -45,10 +45,8 @@ fn client_living_hurt_keeps_same_tick_notices_and_ignores_tilt_and_stale_victims
                 &play::SpawnInfo {
                     dimension_type: 0,
                     dimension: "minecraft:overworld".into(),
-                    seed: 0,
                     game_type: 0,
                     previous_game_type: None,
-                    debug: false,
                     flat: true,
                     last_death: None,
                     portal_cooldown: 0,

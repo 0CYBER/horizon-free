@@ -40,6 +40,7 @@ impl Game<'_> {
         carried.count = 1;
         let kind = match entity_type.to_string().as_str() {
             "minecraft:snowball" => ProjectileKind::Snowball,
+            "minecraft:ice_ball" => ProjectileKind::IceBall,
             "minecraft:egg" => ProjectileKind::Egg,
             "minecraft:ender_pearl" => ProjectileKind::EnderPearl,
             "minecraft:experience_bottle" => ProjectileKind::ExperienceBottle,

@@ -5,6 +5,8 @@ use horizon_core::nbt::Tag;
 /// Borrowed decoded fields; registry lookup happens only while compiling a payload.
 #[derive(Clone, Copy, Debug)]
 pub struct TooltipDisplay<'a> {
+    /// `split_lines`, added in 26.4: whether the GUI tooltip splits long lines.
+    pub split_lines: bool,
     pub hide_tooltip: bool,
     hidden: &'a [Tag],
 }
@@ -14,6 +16,16 @@ impl<'a> TooltipDisplay<'a> {
     pub fn parse(value: &'a Tag) -> Option<Self> {
         let Tag::Compound(_) = value else {
             return None;
+        };
+        let split_lines = match value.get("split_lines") {
+            None | Some(Tag::End) => true,
+            Some(Tag::Byte(v)) => *v != 0,
+            Some(Tag::Short(v)) => *v != 0,
+            Some(Tag::Int(v)) => *v != 0,
+            Some(Tag::Long(v)) => *v != 0,
+            Some(Tag::Float(v)) => f32::from_bits(*v) != 0.0,
+            Some(Tag::Double(v)) => f64::from_bits(*v) != 0.0,
+            _ => return None,
         };
         let hide_tooltip = match value.get("hide_tooltip") {
             None | Some(Tag::End) => false,
@@ -39,6 +51,7 @@ impl<'a> TooltipDisplay<'a> {
             return None;
         }
         Some(Self {
+            split_lines,
             hide_tooltip,
             hidden,
         })
@@ -52,7 +65,8 @@ impl<'a> TooltipDisplay<'a> {
 
     /// Java Set equality ignores insertion order and repeated references.
     pub fn equal(self, other: Self) -> bool {
-        self.hide_tooltip == other.hide_tooltip
+        self.split_lines == other.split_lines
+            && self.hide_tooltip == other.hide_tooltip
             && self
                 .components()
                 .all(|id| other.components().any(|other| id == other))
@@ -81,6 +95,11 @@ impl<'a> TooltipDisplay<'a> {
             b's' as u16,
         ];
         let banner = identifier_units(BANNER).expect("literal component key");
-        !self.hide_tooltip && !self.hidden.is_empty() && self.components().all(|id| id == banner)
+        // `DEFAULT.withHidden(BANNER_PATTERNS, true)`: `split_lines` stays at
+        // the default `true`, `hide_tooltip` at `false`.
+        self.split_lines
+            && !self.hide_tooltip
+            && !self.hidden.is_empty()
+            && self.components().all(|id| id == banner)
     }
 }

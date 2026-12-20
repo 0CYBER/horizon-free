@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the resources a selection of resource packs gives the client with 26.3.
+"""Compare the resources a selection of resource packs gives the client with 26.4.
 
 Builds test packs in a folder (a folder pack and a zip pack, with pack.mcmeta
 overlays for this and an older format, a filter, block textures, language
@@ -22,7 +22,8 @@ try:
 except ImportError:
     import lab, oracle_harness as harness
 
-FORMAT = {"min_format": [97, 0], "max_format": [97, 1]}
+FORMAT = {"min_format": [104, 0], "max_format": [104, 0]}
+PREVIOUS = {"min_format": [97, 0], "max_format": [97, 1]}
 
 
 def write(root, files):
@@ -55,9 +56,12 @@ def packs(folder):
         "assets/minecraft/atlases/blocks.json": {"sources": [{"type": "single", "resource": "horizon:block/a"}]},
         "assets/horizon/lang/en_us.json": {"horizon.ns": "Alpha namespace"},
     })
+    for name, major in [("OldData", 121), ("CurrentData", 129)]:
+        write(folder / name, {"pack.mcmeta": {"pack": {
+            "description": name, "min_format": [major, 0], "max_format": [major, 0]}}})
     beta = folder / "beta-src"
     write(beta, {
-        "pack.mcmeta": {"pack": {"description": "beta", **FORMAT},
+        "pack.mcmeta": {"pack": {"description": "beta", **PREVIOUS},
                         "filter": {"block": [{"namespace": "minecraft", "path": "textures/block/stone\\.png"}]}},
         "assets/minecraft/textures/block/granite.png": b"beta granite",
         "assets/minecraft/lang/en_us.json": {"horizon.k1": "B1"},
@@ -84,6 +88,10 @@ def packs(folder):
 
 
 QUERIES = [
+    "compat file/Alpha",
+    "compat file/Beta.zip",
+    "data_compat file/OldData",
+    "data_compat file/CurrentData",
     "file minecraft:textures/block/stone.png",
     "file minecraft:textures/block/granite.png",
     "file minecraft:textures/block/dirt.png",

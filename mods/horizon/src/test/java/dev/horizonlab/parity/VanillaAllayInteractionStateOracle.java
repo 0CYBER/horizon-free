@@ -25,7 +25,7 @@ public final class VanillaAllayInteractionStateOracle {
  static <T>T make(Class<T> type)throws Exception{return type.cast(allocate.invoke(unsafe,type));}
  static void set(Object o,Class<?> c,String name,Object value)throws Exception{var f=c.getDeclaredField(name);f.setAccessible(true);f.set(o,value);}
  static class World extends ClientLevel {
-  World(){super(null,null,null,null,0,0,null,false,0L,0);}
+  World(){super(null,null,null,null,0,0,null,0);}
   @Override public net.minecraft.world.flag.FeatureFlagSet enabledFeatures(){return net.minecraft.world.flag.FeatureFlags.VANILLA_SET;}
   @Override public void playSeededSound(Entity except,Entity entity,Holder<SoundEvent> sound,SoundSource source,float volume,float pitch,long seed){heard.add(sound.value().location()+":"+source.ordinal()+":"+volume+":"+pitch+":"+(except instanceof net.minecraft.world.entity.player.Player));}
  }

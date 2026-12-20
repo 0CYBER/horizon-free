@@ -342,9 +342,9 @@ from its caller, so the launcher and CLI follow the same checked redirect rules.
 
 Some mods are a data pack in a jar: no classes, a `pack.mcmeta` and a `data/` folder (the skyblock
 packs of Skyblock Plus are). A content mod may not hold `data/minecraft`, so the carry would drop
-what they are for, such as a void world's noise settings. For a 26.2 or 26.3 pack, `port` makes
-them data packs instead: upgraded to 26.3 (`docs/datapack-upgrade.md`; a 26.3 one is copied as
-it is) into `<work>/home/new-world-datapacks/<mod>/`, with what happened in `<work>/datapacks.json`.
+what they are for, such as a void world's noise settings. For 26.2 through 26.4, `port` installs
+them in `<work>/home/new-world-datapacks/<mod>/` and records the result in `<work>/datapacks.json`.
+It upgrades 26.2 packs to 26.3 ([data pack upgrade](datapack-upgrade.md)) and copies 26.3 and 26.4 packs unchanged.
 A content mod an earlier port carried from the same jar is removed, and so is a pack in that folder
 whose jar is no longer a data-only one of the pack: `port` owns the folder.
 
@@ -378,7 +378,7 @@ play. Enable packs in the game's Resource Packs screen; importing never changes 
 
 Paths must stay within staging, links are refused, and one import is limited to 65,536 resource files and
 512 MiB of resource bytes (including both override layers). Indexed downloads are limited to 512 MiB each.
-These checks use synthetic packs and temporary profiles; in-game rendering still needs Minecraft 26.3 prepared
+These checks use synthetic packs and temporary profiles; in-game rendering still needs Minecraft 26.4 prepared
 resources and has not been verified for this local batch.
 
 `check <jar> <out>` takes one mod jar on its own, as the launcher's mod browser installs it
@@ -893,7 +893,7 @@ through the step-4 upgrader and compares only the mod's own ids and effects.
 
 ```
 python3 tools/neoforge_oracle.py export --jars <mods> --deps <their libraries> --out <work>/oracle/facts.json
-cargo run -p horizon-port-pack-cli -- carry <work> --resources .local/horizon-client/26.3
+cargo run -p horizon-port-pack-cli -- carry <work> --resources .local/horizon-client/26.4
 python3 tools/mod_port_harness.py --work <work>      # or --jars/--deps to export first
 ```
 
@@ -959,11 +959,11 @@ their extra code); **partial** with the failing checks, the blocks left out and 
 templates miss; **not yet** with the API tier it waits for, or the dependency; **not needed**
 for libraries, performance mods, pack tooling and what Horizon has built in. Unclassified mods
 (the 20 CurseForge-only rows the reviewed table only guesses) count as not yet. A mod made for
-1.20 or older (its `recipes/` and `loot_tables/` folders named as before 1.21, which 26.3 does
+1.20 or older (its `recipes/` and `loot_tables/` folders named as before 1.21, which 26.4 does
 not read) is carried with its data files moved to 1.21's folder names (`recipe/`, `loot_table/`,
 `tags/block/`..., counted as `folders_renamed`); a file the jar also holds under the new name
 keeps that copy. Their JSON stays 1.20's: a recipe result naming its item as `item` (before
-1.20.5), which 26.3 skips, is kept as it is and counted as `recipes_old_result`, and NBT in loot
+1.20.5), which 26.4 skips, is kept as it is and counted as `recipes_old_result`, and NBT in loot
 functions, ingredients and predicates is not upgraded yet (#10262). In the game each such file
 fails alone and the rest load: those recipes are skipped, `set_nbt` and `copy_nbt` drop their item
 without the NBT, an advancement's NBT predicate matches any item, a template's block renamed since

@@ -5,7 +5,8 @@ use horizon_core::{random::RandomSource, use_animation::UseAnimation};
 pub struct Consumable<S, E = ()> {
     pub seconds: f32,
     pub animation: UseAnimation,
-    pub sound: S,
+    /// 26.4 `Optional<Holder<SoundEvent>>`: absent plays no consume sound.
+    pub sound: Option<S>,
     pub particles: bool,
     pub effects: Vec<E>,
 }
@@ -30,9 +31,12 @@ pub trait EmissionWorld {
     /// direct field used inside spawn_item_particles.
     fn random_source(&mut self, random: Self::Random) -> &mut Self::Source;
     fn spawn_item_particles(&mut self, stack: Self::Stack, count: i32) -> Result<(), Self::Error>;
-    /// Native class/interface membership, not a virtual actor call.
-    fn overrides_consume_sound(&self) -> bool;
-    fn consume_sound(&mut self, stack: Self::Stack) -> Result<Self::Sound, Self::Error>;
+    /// `LivingEntity.getConsumeSoundOverride`: present wins over the
+    /// consumable's own sound; absent falls back to it (itself optional).
+    fn consume_sound_override(
+        &mut self,
+        stack: Self::Stack,
+    ) -> Result<Option<Self::Sound>, Self::Error>;
     fn play_sound(
         &mut self,
         sound: Self::Sound,
@@ -62,24 +66,25 @@ impl<S: Clone, E> Consumable<S, E> {
         stack: W::Stack,
         count: i32,
     ) -> Result<(), W::Error> {
-        let source = world.random_source(random);
-        let eat_volume = if source.next_boolean() { 0.5 } else { 1.0 };
-        let eat_pitch = source.triangle_float(1.0, 0.2);
-        let drink_pitch = 0.9f32 + source.next_float() * (1.0f32 - 0.9f32);
-        let (volume, pitch) = if self.animation == UseAnimation::Drink {
-            (0.5, drink_pitch)
-        } else {
-            (eat_volume, eat_pitch)
-        };
         if self.particles {
             world.spawn_item_particles(stack.clone(), count)?;
         }
-        let sound = if world.overrides_consume_sound() {
-            world.consume_sound(stack)?
-        } else {
-            self.sound.clone()
-        };
-        world.play_sound(sound, volume, pitch)
+        let sound = world
+            .consume_sound_override(stack)?
+            .or_else(|| self.sound.clone());
+        if let Some(sound) = sound {
+            let source = world.random_source(random);
+            let (volume, pitch) = if self.animation == UseAnimation::Drink {
+                (0.5, 0.9f32 + source.next_float() * (1.0f32 - 0.9f32))
+            } else {
+                (
+                    if source.next_boolean() { 0.5 } else { 1.0 },
+                    source.triangle_float(1.0, 0.2),
+                )
+            };
+            world.play_sound(sound, volume, pitch)?;
+        }
+        Ok(())
     }
 }
 

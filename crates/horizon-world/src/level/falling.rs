@@ -52,8 +52,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let b = self.b;
         let p = b.props;
         let is_stalactite = |s: BlockStateId| {
-            b.tag("minecraft:speleothems")
-                .is_some_and(|tag| b.in_set(s, tag))
+            b.instance_of(s, Class::Speleothem)
+                && b.tag("minecraft:speleothems")
+                    .is_some_and(|tag| b.in_set(s, tag))
                 && b.table.dir(s, p.vertical_direction) == Some(Direction::Down)
         };
         let mut fall_pos = pos;

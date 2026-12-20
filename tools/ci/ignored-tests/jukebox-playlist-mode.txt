@@ -1,0 +1,2 @@
+# A jukebox under a container in jukebox_containers keeps playlist_mode; updateShape clears it otherwise (26.4 JukeboxBlock.updateShape), using prepared vanilla resources.
+horizon-world level::tests::jukebox_update_shape_syncs_playlist_mode lib daily resources

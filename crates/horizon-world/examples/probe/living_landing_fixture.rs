@@ -1,7 +1,9 @@
 use crate::support::common::f64_bits;
 use horizon_core::{geometry::Vec3, position::BlockPos};
 use horizon_world::fall_damage::FallDamageWorld;
-use horizon_world::living_landing::{LivingLandingWorld, check_living_fall_damage};
+use horizon_world::living_landing::{
+    LivingLandingWorld, update_living_fall_distance_and_check_fall_damage,
+};
 use serde_json::Value;
 use std::{
     fs,
@@ -10,6 +12,9 @@ use std::{
 };
 fn number(v: &Value) -> f64 {
     f64::from_bits(u64::from_str_radix(v.as_str().unwrap(), 16).unwrap())
+}
+fn single(v: &Value) -> f32 {
+    f32::from_bits(u32::from_str_radix(v.as_str().unwrap(), 16).unwrap())
 }
 fn support(v: &Value) -> Option<BlockPos> {
     if v.is_null() {
@@ -47,9 +52,9 @@ impl World<'_> {
 impl FallDamageWorld for World<'_> {
     type Error = io::Error;
     type State = u8;
-    fn is_in_water(&mut self) -> io::Result<bool> {
-        self.query("water".into())?;
-        Ok(self.water)
+    fn fall_distance_multiplier(&mut self) -> io::Result<f32> {
+        self.query("multiplier".into())?;
+        Ok(single(&self.input["multiplier"]))
     }
     fn fall_distance(&self) -> f64 {
         self.fall
@@ -98,14 +103,6 @@ impl FallDamageWorld for World<'_> {
     }
 }
 impl LivingLandingWorld for World<'_> {
-    fn update_fluid_interaction(&mut self) -> io::Result<bool> {
-        self.query("fluid-update".into())?;
-        self.water = self.input["after_water"].as_bool().unwrap();
-        if self.input["fluid_mutate"].as_bool().unwrap() {
-            self.fall = number(&self.input["after_fall"]);
-        }
-        Ok(self.input["fluid_result"].as_bool().unwrap())
-    }
     fn is_server_level(&self) -> bool {
         self.input["server"].as_bool().unwrap()
     }
@@ -172,7 +169,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             climbable: true,
             support: support(&f["support"]),
         };
-        let result = check_living_fall_damage(
+        let result = update_living_fall_distance_and_check_fall_damage(
             &mut world,
             number(&f["dy"]),
             f["ground"].as_bool().unwrap(),

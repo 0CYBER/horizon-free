@@ -51,7 +51,7 @@ pub fn main() -> horizon_client::Result<()> {
             };
             let root_tag = record.nbt(Limits::default())?;
             let tag = &root_tag.tag;
-            if !matches!(tag.get("Status"), Some(Tag::String(s)) if s.to_string_lossy() == "minecraft:full")
+            if !matches!(tag.get("status").or_else(|| tag.get("Status")), Some(Tag::String(s)) if s.to_string_lossy() == "minecraft:full")
             {
                 continue;
             }

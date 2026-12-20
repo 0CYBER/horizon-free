@@ -516,6 +516,17 @@ impl BlockStateProvider {
                     .has_integer(state, property)
                     .ok_or(StateProviderError::InvalidState)?
                 {
+                    // 26.4 `RandomizedIntStateProvider.getState` (MC-313484)
+                    // validates the value range against the property before
+                    // sampling: a rejected range logs and returns the state
+                    // unmodified, consuming no draw. A sampled value below
+                    // the property minimum then throws in `setValue`.
+                    if !properties
+                        .integer_range_valid(state, property, values.bounds())
+                        .ok_or(StateProviderError::InvalidState)?
+                    {
+                        return Ok(Some(state));
+                    }
                     let value = values.sample(random)?;
                     Some(
                         properties

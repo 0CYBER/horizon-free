@@ -56,6 +56,7 @@ public final class VanillaSprintInputOracle {
         @Override public double getAttributeValue(Holder<net.minecraft.world.entity.ai.attributes.Attribute> attribute){return controlled==null?super.getAttributeValue(attribute):controlled.getAttributeValue(attribute);}
         @Override public boolean isSwimming(){return flag(12);}
         @Override public boolean isInWater(){return flag(13);}
+        @Override public boolean isInSwimmableLiquid(){return flag(13);}
         @Override public boolean onGround(){return flag(14);}
         @Override public boolean isSleeping(){return false;}
         @Override public boolean canPlayerFitWithinBlocksAndEntitiesWhen(Pose pose){
@@ -63,7 +64,7 @@ public final class VanillaSprintInputOracle {
             try{var method=Player.class.getDeclaredMethod("canPlayerFitWithinBlocksAndEntitiesWhen",Pose.class);method.setAccessible(true);return (Boolean)method.invoke(controlled,pose);}catch(ReflectiveOperationException e){throw new AssertionError(e);}
         }
         @Override public float getEffectBlendFactor(Holder<MobEffect> effect,float partial){return 0;}
-        @Override public boolean isEyeInFluid(TagKey<Fluid> tag){return false;}
+        @Override public boolean isEyeInFluid(TagKey<Fluid> tag){return net.minecraft.tags.FluidTags.SWIMMABLE.equals(tag)&&flag(10);}
         @Override public boolean onClimbable(){return false;}
         @Override public boolean tryToStartFallFlying(){return false;}
         // The controlled actor sinks (LivingEntity.goDownInWater on it).
@@ -94,7 +95,7 @@ public final class VanillaSprintInputOracle {
             var mc=make(Minecraft.class);field(Minecraft.class,"options").set(mc,options);
             var gui=make(Gui.class);field(Gui.class,"screen").set(gui,make(LevelLoadingScreen.class));field(Minecraft.class,"gui").set(mc,gui);
             field(Minecraft.class,"tutorial").set(mc,make(Tutorial.class));field(Minecraft.class,"gameMode").set(mc,make(Mode.class));
-            p=make(Actor.class);p.controlled=controlled;p.calls=new ArrayList<>();p.noPhysics=true;p.input=new KeyboardInput(options);
+            p=make(Actor.class);p.controlled=controlled;p.calls=new ArrayList<>();p.noPhysics=true;p.input=new KeyboardInput(options);field(Entity.class,"fluidInteraction").set(p,new net.minecraft.world.entity.EntityFluidInteraction());
             field(Player.class,"abilities").set(p,new Abilities());field(Player.class,"foodData").set(p,controlled.getFoodData());field(LocalPlayer.class,"minecraft").set(p,mc);
             modify=LocalPlayer.class.getDeclaredMethod("modifyInput",net.minecraft.world.phys.Vec2.class);modify.setAccessible(true);
         }
@@ -127,10 +128,10 @@ public final class VanillaSprintInputOracle {
         field(Minecraft.class,"tutorial").set(mc,make(Tutorial.class));field(Minecraft.class,"gameMode").set(mc,make(Mode.class));
         try(var out=new PrintWriter(Files.newBufferedWriter(Path.of(args[1])));var lines=Files.lines(Path.of(args[0]))){
             for(var line:(Iterable<String>)lines::iterator){var f=JsonParser.parseString(line).getAsJsonObject();
-                var p=make(Actor.class);p.calls=new ArrayList<>();p.noPhysics=true;p.sprint=f.get("sprint").getAsBoolean();p.trigger(f.get("trigger").getAsInt());
+                var p=make(Actor.class);p.calls=new ArrayList<>();p.noPhysics=true;p.sprint=f.get("sprint").getAsBoolean();p.trigger(f.get("trigger").getAsInt());field(Entity.class,"fluidInteraction").set(p,new net.minecraft.world.entity.EntityFluidInteraction());
                 var abilities=new Abilities();field(Player.class,"abilities").set(p,abilities);field(Player.class,"foodData").set(p,new FoodData());
                 var level=make(net.minecraft.client.multiplayer.ClientLevel.class);field(net.minecraft.world.level.Level.class,"isClientSide").setBoolean(level,true);
-                p.vehicle=make(Vehicle.class);p.vehicle.actor=p;p.vehicle.configure(level);field(LocalPlayer.class,"minecraft").set(p,mc);
+                p.vehicle=make(Vehicle.class);p.vehicle.actor=p;p.vehicle.configure(level);field(Entity.class,"fluidInteraction").set(p.vehicle,new net.minecraft.world.entity.EntityFluidInteraction());field(LocalPlayer.class,"minecraft").set(p,mc);
                 var keyboard=new KeyboardInput(options);p.input=keyboard;
                 int initial=f.get("initial_keys").getAsInt();for(int i=0;i<keys.length;i++)down.setBoolean(keys[i],(initial&(1<<i))!=0);keyboard.tick();
                 for(var element:f.getAsJsonArray("steps")){var step=element.getAsJsonObject();p.flags=step.get("flags").getAsInt();p.calls.clear();p.item();

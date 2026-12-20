@@ -89,7 +89,7 @@ fn guest_action(item: &str, action: u8) -> Vec<String> {
             0 => game.lan_guest_packet(
                 1,
                 Serverbound::PlayerAction(play::PlayerAction {
-                    action: 7,
+                    action: 8,
                     pos: [0; 3],
                     direction: 0,
                     sequence: 0,
@@ -256,7 +256,7 @@ fn swap_with_emptied_used_slot_clears_silently() {
         game.lan_guest_packet(
             1,
             Serverbound::PlayerAction(PlayerAction {
-                action: 7,
+                action: 8,
                 pos: [0; 3],
                 direction: 0,
                 sequence: 0,

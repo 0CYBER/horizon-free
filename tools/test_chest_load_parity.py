@@ -53,7 +53,9 @@ def main():
                                                      {'client': client}, libraries, lock['minecraft']['java_major'])
     harness.java_run(build, classes, dependencies, 'VanillaChestLoadOracle',
                      [inputs, build / 'client.txt'], 'client')
-    command = harness.build_probe(build, 'chest_load_fixture')
+    # A cold client_probe build under the parity runner's parallel load takes
+    # longer than the shared 900 s compile timeout.
+    command = harness.build_probe(build, 'chest_load_fixture', timeout=1800)
     if os.name == 'nt':
         command[0] = command[0].with_suffix('.exe')
     harness.run_logged([*command, inputs, build / 'rust.txt'], build, 'rust')

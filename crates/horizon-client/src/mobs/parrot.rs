@@ -10,7 +10,7 @@ use horizon_core::{
 };
 
 /// `Parrot.MOB_SOUND_MAP` (the happy ghast's is `SoundEvents.EMPTY`: "").
-const IMITATIONS: [(Species, &str); 41] = [
+const IMITATIONS: [(Species, &str); 42] = [
     (Species::Blaze, "entity.parrot.imitate.blaze"),
     (Species::Bogged, "entity.parrot.imitate.bogged"),
     (Species::Breeze, "entity.parrot.imitate.breeze"),
@@ -19,6 +19,7 @@ const IMITATIONS: [(Species, &str); 41] = [
     (Species::Creaking, "entity.parrot.imitate.creaking"),
     (Species::Creeper, "entity.parrot.imitate.creeper"),
     (Species::Drowned, "entity.parrot.imitate.drowned"),
+    (Species::Frostbite, "entity.parrot.imitate.frostbite"),
     (
         Species::ElderGuardian,
         "entity.parrot.imitate.elder_guardian",

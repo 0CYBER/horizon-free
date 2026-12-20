@@ -55,7 +55,7 @@ const CLASS_RULES: &[(&str, &str)] = &[
     ("LanternBlock", "Lantern"),
     ("HangingRootsBlock", "FullAbove"),
     ("LadderBlock", "FullBehind"),
-    ("AmethystClusterBlock", "FullBehind"),
+    ("AbstractCrystalClusterBlock", "FullBehind"),
     ("TripWireHookBlock", "FullBehind"),
     ("BaseCoralWallFanBlock", "FullBehind"),
     ("WallTorchBlock", "FullBehind"),
@@ -143,4 +143,43 @@ pub fn bind_definitions(
         }
     }
     Ok(definitions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bind_definitions;
+    use crate::pyjson::Value;
+
+    /// 26.4 `IceCrystalBlock` and `AmethystClusterBlock` do not override
+    /// `canSurvive`, so the exporter's declaring class for both (and the
+    /// amethyst buds) is `AbstractCrystalClusterBlock`: its rule faces
+    /// `facing`'s opposite and asks that face to be sturdy (`FullBehind`).
+    /// Vanilla's `ice_crystals` placed feature relies on it, so a missing
+    /// entry left ice crystals with no survival rule and no placement.
+    #[test]
+    fn crystal_clusters_get_the_full_behind_rule() {
+        let classes = Value::Object(vec![
+            (
+                "minecraft:ice_crystal".to_owned(),
+                Value::str("AbstractCrystalClusterBlock"),
+            ),
+            (
+                "minecraft:amethyst_cluster".to_owned(),
+                Value::str("AbstractCrystalClusterBlock"),
+            ),
+            ("minecraft:stone".to_owned(), Value::str("BlockBehaviour")),
+        ]);
+        let bound =
+            bind_definitions(&classes, &Value::Object(vec![]), &Value::Object(vec![])).unwrap();
+        let definitions = bound.as_object().unwrap().to_vec();
+        let rule = |name: &str| {
+            definitions
+                .iter()
+                .find(|(entry_name, _)| entry_name == name)
+                .map(|(_, value)| value.as_str().unwrap_or_default())
+        };
+        assert_eq!(rule("minecraft:ice_crystal"), Some("FullBehind"));
+        assert_eq!(rule("minecraft:amethyst_cluster"), Some("FullBehind"));
+        assert_eq!(rule("minecraft:stone"), Some("Always"));
+    }
 }

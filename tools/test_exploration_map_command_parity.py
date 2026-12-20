@@ -124,7 +124,7 @@ def admit(f):
         assert f[p+'/relative_clock']==['l',0]
         assert f[p+'/UUID']==['I',uuid_words(PLAYER)]
     for p in ['plain','exploration']:assert f[p+'/callback']=={'result':1,'success':['b',1]}
-    assert f['empty/callback']=={'result':0,'success':['b',0]}
+    assert f['empty/callback']=={'result':1,'success':['b',1]}
     assert f['initial/SelectedItem']['id']=='minecraft:map'
     assert f['plain/SelectedItem']==f['initial/SelectedItem']
     s=f['exploration/SelectedItem'];assert s['id']=='minecraft:map' and s['count']==1

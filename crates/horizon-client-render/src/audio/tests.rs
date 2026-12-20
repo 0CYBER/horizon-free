@@ -1933,8 +1933,14 @@ fn bounded_stream_workers_are_shared_and_cancelled_jobs_keep_their_slot_until_ex
 
     let refused = guest.backend.create(true).unwrap();
     let sound = Sound {
+        location: "minecraft:empty".to_owned(),
+        volume: crate::sound_events::Sampled::Constant(1.0),
+        pitch: crate::sound_events::Sampled::Constant(1.0),
+        weight: 1,
+        event: false,
         stream: true,
-        ..Sound::empty()
+        preload: false,
+        attenuation_distance: 16,
     };
     guest.backend.start(refused, &sound, true);
     let mut stopped = Vec::new();

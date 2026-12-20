@@ -75,6 +75,9 @@ impl HealthWorld for World<'_> {
         self.ctx.query(&format!("set {:08x}", f32_bits(v)))?;
         living_health::set_health(self, v)
     }
+    fn invalid_health_clamp(&mut self) -> io::Error {
+        io::Error::other("invalid health clamp range")
+    }
 }
 pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arg = crate::args().nth(1).unwrap();
@@ -103,9 +106,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "set" => w.dispatch_set_health(v),
                 "base" => living_health::set_health(&mut w, v),
                 "absorption" => living_health::set_absorption(&mut w, v),
-                "hurt" => {
-                    living_health::is_hurt(&mut w).and_then(|v| writeln!(w.ctx.out, "bool {v}"))
-                }
+                "hurt" => living_health::can_heal_naturally(&mut w)
+                    .and_then(|v| writeln!(w.ctx.out, "bool {v}")),
                 "dead" => living_health::is_dead_or_dying(&mut w)
                     .and_then(|v| writeln!(w.ctx.out, "bool {v}")),
                 "sync" => w.stores[w.ctx.active].set(v, op["force"].as_bool().unwrap(), |_| {

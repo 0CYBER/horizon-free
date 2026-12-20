@@ -18,34 +18,37 @@ except ImportError:
 
 def corpus():
     def bits(v): return struct.pack('>d',float(v)).hex()
+    def single(v): return struct.pack('>f',float(v)).hex()
     def row(**kw):
-        f=dict(fall=6,dy=-.08,ground=True,water=False,after_water=False,support=None,after_support=None,mutate=False,fail=-1,server=True,fluid_mutate=False,fluid_result=False,changed_mutate=False,particle_mutate=False,block_mutate=False,after_fall=12,safe=3,air=False,position=[.3,1.5,-.3],block_position=[0,1,-1],landing=[3,4,5])
+        f=dict(fall=6,dy=-.08,ground=True,water=False,multiplier=1.0,support=None,after_support=None,mutate=False,fail=-1,server=True,changed_mutate=False,particle_mutate=False,block_mutate=False,after_fall=12,safe=3,air=False,position=[.3,1.5,-.3],block_position=[0,1,-1],landing=[3,4,5])
         f.update(kw)
         for k in ['fall','dy','after_fall','safe']:f[k]=bits(f[k])
+        f['multiplier']=single(f['multiplier'])
         f['position']=[bits(v) for v in f['position']]
         return f
     values=[-float('inf'),-1e40,-1,-1e-46,-0.0,0,1e-46,2.9999989,2.999999,3,3.999999,4,4.000001,6,7,37.5,100,1e40,float('inf'),float('nan')]
+    multipliers=[-float('inf'),-1.0,-0.0,0.0,0.5,1.0,2.0,float('inf'),float('nan')]
     for fall in values:
         for safe in values:
             for server in [False,True]:
                 for ground in [False,True]:
                     for water in [False,True]:
-                        for after_water in [False,True]:
-                            for air in [False,True]:yield row(fall=fall,safe=safe,server=server,ground=ground,water=water,after_water=after_water,air=air)
+                        for air in [False,True]:yield row(fall=fall,safe=safe,server=server,ground=ground,water=water,air=air)
     positions=[[.3,1.5,-.3],[3.5,0,5.5],[3.5,0,10],[8,0,5.5],[4.5,0,6.5],[float('nan'),1,5.5],[3.5,float('inf'),float('nan')],[float('inf'),0,-float('inf')],[30000000.5,-64,-30000000.5],[-0.0,0,-0.0]]
     for position in positions:
         for landing in [[3,4,5],[0,1,-1],[30000000,-64,-30000000],[-2147483648,0,2147483647]]:
             for block_position in [landing,[0,0,0]]:
                 for block_mutate in [False,True]:yield row(position=position,landing=landing,block_position=block_position,block_mutate=block_mutate)
-    for field in ['fluid_mutate','changed_mutate','particle_mutate','block_mutate','mutate']:
+    for field in ['changed_mutate','particle_mutate','block_mutate','mutate']:
         for after in values:
-            for fail in range(-1,14):yield row(**{field:True},after_fall=after,fail=fail,support=[17,-64,-33],after_support=[31,15,-1])
+            for multiplier in [0.0,0.5,1.0]:
+                for fail in range(-1,14):yield row(**{field:True},after_fall=after,multiplier=multiplier,fail=fail,support=[17,-64,-33],after_support=[31,15,-1])
     rng=random.Random(0x4c414e44)
-    flags=['ground','water','after_water','mutate','server','fluid_mutate','fluid_result','changed_mutate','particle_mutate','block_mutate','air']
+    flags=['ground','water','mutate','server','changed_mutate','particle_mutate','block_mutate','air']
     for _ in range(12000):
         f={k:bool(rng.randrange(2)) for k in flags}
         for k in ['fall','dy','after_fall','safe']:f[k]=rng.choice(values) if rng.randrange(3)==0 else rng.uniform(-5,80)
-        yield row(**f,position=rng.choice(positions),support=rng.choice([None,[17,-64,-33]]),after_support=rng.choice([None,[31,15,-1]]),fail=rng.choice([-1,-1,*range(14)]))
+        yield row(**f,multiplier=rng.choice(multipliers),position=rng.choice(positions),support=rng.choice([None,[17,-64,-33]]),after_support=rng.choice([None,[31,15,-1]]),fail=rng.choice([-1,-1,*range(14)]))
 
 
 def main():
@@ -75,7 +78,7 @@ def main():
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} living-landing output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
-    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'Actual LivingEntity.checkFallDamage including its base Entity fall handling. Controlled fluid update, onChangedBlock, attribute, state, particle and block landing providers exercise callback order, mutations, server class identity, particle positions/counts, nonfinite arithmetic, climbing cleanup and partial state after failures. Full fluid immersion, enchantment hooks, particle rendering and player/world integration remain pending.'}
+    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'Actual Entity.updateFallDistanceAndCheckFallDamage dispatching to LivingEntity.checkFallDamage and its base Entity fall handling. Controlled fluids multiplier, onChangedBlock, attribute, state, particle and block landing providers exercise callback order, mutations, server class identity, particle positions/counts, nonfinite arithmetic, climbing cleanup and partial state after failures. Full fluid immersion, enchantment hooks, particle rendering and player/world integration remain pending.'}
     lab.write_json(report_path,report);print(f'Scoped living landing parity passed: {report_path}')
 
 

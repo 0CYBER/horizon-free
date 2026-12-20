@@ -32,7 +32,7 @@ use {
             biome::BiomeId,
             biome_temperature::{BiomeTemperature, BiomeTemperatureSettings, TemperatureModifier},
             biome_weather::BiomeWeatherBindings,
-            block_feature::FeatureBlockBindings,
+            block_feature::{BoundTags, FeatureBlockBindings},
             feature::{FeatureBlocks, FeatureWorld},
             feature_catalog::FeatureCatalog,
             feature_graph::{FeatureDefinition, PlacedFeatureDefinition},
@@ -52,6 +52,7 @@ struct World<'a, 'r, W, R> {
     fluids: &'a FluidStateTable,
     water_mask: u8,
     survival: &'a BlockSurvivalRegistry<'r>,
+    block_tags: &'a Arc<BoundTags>,
     support: &'a BlockSupportRegistry<'r>,
     collision: &'a BlockCollisionRegistry<'r>,
     loot_container: bool,
@@ -340,6 +341,13 @@ impl<W: Write, R: RandomSource> PlacementContext for World<'_, '_, W, R> {
     fn block_state(&mut self, p: [i32; 3]) -> Result<BlockStateId, PlacementQueryError> {
         self.get(p).map_err(query)
     }
+    fn block_matches_tag(&mut self, p: [i32; 3], tag: &str) -> Result<bool, PlacementQueryError> {
+        let state = self.get(p).map_err(query)?;
+        Ok(self
+            .block_tags
+            .get(tag)
+            .is_some_and(|states| states.contains(&state)))
+    }
     fn block_survives(
         &mut self,
         state: BlockStateId,
@@ -389,6 +397,7 @@ fn fixture<R: RandomSource>(
     catalog: &StateProviderCatalog,
     placement: &BlockPlacementBindings<'_>,
     feature_bindings: &FeatureBlockBindings<'_>,
+    block_tags: &Arc<BoundTags>,
     feature_catalog: &FeatureCatalog,
     blocks: FeatureBlocks,
     survival: &BlockSurvivalRegistry<'_>,
@@ -477,6 +486,7 @@ fn fixture<R: RandomSource>(
         fluids,
         water_mask,
         survival,
+        block_tags,
         support,
         calls: 0,
         fail: f["fail"].as_i64().unwrap() as i32,
@@ -584,6 +594,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let tags = tags.build(|name, _| registry.default_state(name).map(|_| name.to_owned()))?;
     assert!(tags.missing.is_empty());
+    let bound_block_tags = FeatureBlockBindings::bind_tags(&registry, &tags.tags)?;
     let definitions: BTreeMap<String, String> =
         serde_json::from_str(&fs::read_to_string(dir.join("survival-rules.json"))?)?;
     let definitions = definitions
@@ -704,22 +715,25 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         &serde_json::from_value(definitions["double_plants"].clone())?,
         &serde_json::from_value(definitions["mossy_carpets"].clone())?,
     )?;
-    let feature_bindings =
-        FeatureBlockBindings::with_tags(&registry, integers.clone(), &tags.tags)?
+    let feature_bindings = FeatureBlockBindings::with_bound_tags(
+        &registry,
+        integers.clone(),
+        bound_block_tags.clone(),
+    )?
+    .with_block_properties(&properties)?
+    .with_fluid_tags(&fluid_tags.tags)?
+    .with_state_providers(
+        StateProviderBindings::new(&registry, integers, &tags.tags)?
             .with_block_properties(&properties)?
-            .with_fluid_tags(&fluid_tags.tags)?
-            .with_state_providers(
-                StateProviderBindings::new(&registry, integers, &tags.tags)?
-                    .with_block_properties(&properties)?
-                    .with_fluid_tags(&fluid_tags.tags)?,
-                StateProviderCatalog::from_resources(&resources)?,
-                BlockPlacementBindings::new(
-                    &registry,
-                    &properties,
-                    &serde_json::from_value(definitions["double_plants"].clone())?,
-                    &serde_json::from_value(definitions["mossy_carpets"].clone())?,
-                )?,
-            )?;
+            .with_fluid_tags(&fluid_tags.tags)?,
+        StateProviderCatalog::from_resources(&resources)?,
+        BlockPlacementBindings::new(
+            &registry,
+            &properties,
+            &serde_json::from_value(definitions["double_plants"].clone())?,
+            &serde_json::from_value(definitions["mossy_carpets"].clone())?,
+        )?,
+    )?;
     let feature_resources: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("feature-catalog.json"))?)?;
     let feature_catalog = FeatureCatalog::from_resources(
@@ -747,6 +761,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &catalog,
                 &placement,
                 &feature_bindings,
+                &bound_block_tags.1,
                 &feature_catalog,
                 blocks,
                 &survival,
@@ -765,6 +780,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &catalog,
                 &placement,
                 &feature_bindings,
+                &bound_block_tags.1,
                 &feature_catalog,
                 blocks,
                 &survival,

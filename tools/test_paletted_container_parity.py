@@ -22,7 +22,9 @@ except ImportError:
     import test_rust_parity as base
 
 BUILD = lab.ROOT / 'target/paletted-container-parity'
-LIMITS = {'blocks': (4096, 35723), 'biomes': (64, 67)}
+# 26.4: 37840 block states; biomes are one per block (4096 entries), and the old
+# 64-entry quart container is `createForNoiseBiomes`.
+LIMITS = {'blocks': (4096, 37840), 'biomes': (4096, 68), 'noise': (64, 68)}
 
 
 def corpus():
@@ -30,7 +32,7 @@ def corpus():
     counts = [1, 2, 3, 4, 5, 8, 9, 15, 16, 17, 31, 32, 33, 64, 100, 128, 129, 200, 256, 257, 300, 700, 2000]
     for kind, (entries, ids) in LIMITS.items():
         for count in counts:
-            if kind == 'biomes' and count > 70:
+            if kind == 'noise' and count > 70:
                 continue
             for trial in range(6):
                 pool = rng.sample(range(ids), min(count, ids))

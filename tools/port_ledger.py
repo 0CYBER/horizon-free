@@ -300,8 +300,11 @@ def line_of(starts, offset):
     return lo + 1
 
 
-def number_token(raw):
-    """A numeric literal's value as a canonical token, or None for a trivial one."""
+def number_token(raw, argb=True):
+    """A numeric literal's value as a canonical token, or None for a trivial one.
+
+    `argb` folds an int in 2**31..2**32 to its signed form (a colour constant);
+    a float or double constant is no colour, however large."""
     s = raw.replace("_", "")
     if re.match(r"-?0[xX]", s):
         s = re.sub(r"(i32|i64|u8|u16|u32|u64|usize|isize|L)$", "", s)
@@ -311,6 +314,9 @@ def number_token(raw):
             return None
         s = str(int(v))
     else:
+        # A floating literal (a point, an exponent or a float suffix) is no colour, from either side's source.
+        if re.search(r"[.eE]|(f32|f64|[fFdD])$", s):
+            argb = False
         s = re.sub(r"(f32|f64|i32|i64|u8|u16|u32|u64|usize|isize|[fFdDL])$", "", s)
     try:
         v = float(s)
@@ -318,7 +324,7 @@ def number_token(raw):
         return None
     if not math.isfinite(v) or abs(v) >= 1e9 and not v.is_integer():
         return None  # NaN, infinities, Float.MAX_VALUE
-    if v.is_integer() and 2 ** 31 <= v < 2 ** 32:
+    if argb and v.is_integer() and 2 ** 31 <= v < 2 ** 32:
         v -= 2 ** 32  # an ARGB colour: Java's int is Rust's u32 (0xFF000000 is -16777216)
         s = str(int(v))
     if not v.is_integer() and any(abs(v * k / math.pi - round(v * k / math.pi)) < 1e-5 and round(v * k / math.pi) != 0
@@ -712,7 +718,7 @@ def parse_class_bytes(item):
                 elif rest.startswith("f:"):
                     import struct as _s
                     v = _s.unpack(">f", bytes.fromhex(rest[2:]))[0]
-                    t2 = number_token(canonical_float(v))
+                    t2 = number_token(canonical_float(v), argb=False)
                     if t2:
                         m["tokens"].add(t2)
                 elif rest.startswith("d:"):
@@ -727,7 +733,7 @@ def parse_class_bytes(item):
                                        if _s.unpack(">f", _s.pack(">f", float(t)))[0] == v)
                         if float(spelled) != v:
                             m["promoted"].add(canonical_float(float(spelled)).lstrip("-"))  # `y - 0.04`: no sign
-                    t2 = number_token(canonical_float(v))
+                    t2 = number_token(canonical_float(v), argb=False)
                     if t2:
                         m["tokens"].add(t2)
                 elif rest.startswith(("i:", "l:")):
@@ -1342,7 +1348,7 @@ def build(sources, jars, jobs):
                     if not cp:
                         # Only the pinned version can call a citation stale. An unknown class is no evidence
                         # of a rename: Java's Math/Number/UUID, JOML's Matrix4f/Quaternion, authlib and
-                        # Horizon's own types (Ranges, Game, its snake_case helpers) are not vanilla 26.3
+                        # Horizon's own types (Ranges, Game, its snake_case helpers) are not vanilla
                         # classes, so citing one says nothing about whether vanilla had it. When its class
                         # is in the index but the method is not, the method is a real rename candidate.
                         continue

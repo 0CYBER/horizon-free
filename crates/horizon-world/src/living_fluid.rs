@@ -30,6 +30,14 @@ pub trait LivingFluidWorld: LivingAirWorld {
     fn is_free(&mut self, offset: Vec3) -> Result<bool, Self::Error>;
     fn is_vehicle(&mut self) -> Result<bool, Self::Error>;
     fn can_float_while_ridden(&mut self) -> Result<bool, Self::Error>;
+    /// `Entity.isSwimming` (the shared swimming flag).
+    fn swimming(&mut self) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+    /// `Entity.hasControllingPassenger`.
+    fn has_controlling_passenger(&mut self) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
     fn fluid_travel_listened(&self) -> bool {
         false
     }
@@ -57,6 +65,10 @@ pub fn fluid_falling_adjusted_movement<W: LivingFluidWorld>(
     Ok(velocity)
 }
 pub fn jump_out_of_fluid<W: LivingFluidWorld>(world: &mut W, old_y: f64) -> Result<(), W::Error> {
+    // 26.4: only a jumping, swimming or passenger-controlled entity jumps out.
+    if !(world.jumping() || world.swimming()? || world.has_controlling_passenger()?) {
+        return Ok(());
+    }
     let mut velocity = world.velocity();
     if world.horizontal_collision() {
         let probe = Vec3::new(
@@ -139,8 +151,9 @@ pub fn travel_in_lava<W: LivingFluidWorld>(
     if world.fluid_travel_listened() {
         // The policy needs the tracked depth before acceleration. Without a
         // listener keep vanilla's depth read after the move.
-        let shallow = world.fluid_height(TravelFluidTag::Lava)? <= world.fluid_jump_threshold()?;
-        let deep = !shallow;
+        // `isFluidDeepEnoughToSwim`: deep only when height exceeds the
+        // threshold (a NaN height or threshold takes the shallow branch).
+        let deep = world.fluid_height(TravelFluidTag::Lava)? > world.fluid_jump_threshold()?;
         let mut values = defaults(deep);
         world.edit_fluid_travel(Some(deep), &mut values);
         edited = Some(values);
@@ -154,9 +167,8 @@ pub fn travel_in_lava<W: LivingFluidWorld>(
     let values = match edited {
         Some(values) => values,
         None => {
-            let shallow =
-                world.fluid_height(TravelFluidTag::Lava)? <= world.fluid_jump_threshold()?;
-            defaults(!shallow)
+            let deep = world.fluid_height(TravelFluidTag::Lava)? > world.fluid_jump_threshold()?;
+            defaults(deep)
         }
     };
     let velocity = dragged_velocity(world, &values)?;
@@ -193,12 +205,16 @@ fn add_extra_gravity<W: LivingFluidWorld>(
     factor: f64,
 ) -> Result<(), W::Error> {
     if factor != 0.0 && gravity != 0.0 {
-        let velocity = world.velocity();
-        world.set_velocity(Vec3::new(
-            velocity.x + 0.0,
-            velocity.y + -gravity * factor,
-            velocity.z + 0.0,
-        ))?;
+        // Vanilla adds this through `addDeltaMovement`, which drops a
+        // non-finite delta (26.4).
+        if (-gravity * factor).is_finite() {
+            let velocity = world.velocity();
+            world.set_velocity(Vec3::new(
+                velocity.x + 0.0,
+                velocity.y + -gravity * factor,
+                velocity.z + 0.0,
+            ))?;
+        }
     }
     Ok(())
 }
@@ -208,8 +224,8 @@ pub fn float_in_liquid_while_ridden<W: LivingFluidWorld>(
     tag: TravelFluidTag,
 ) -> Result<(), W::Error> {
     if world.is_vehicle()? && world.can_float_while_ridden()? {
-        let threshold = world.fluid_jump_threshold()?;
-        if world.fluid_height(tag)? > threshold {
+        // `isFluidDeepEnoughToSwim`: height first, then the jump threshold.
+        if world.fluid_height(tag)? > world.fluid_jump_threshold()? {
             let velocity = world.velocity();
             world.set_velocity(Vec3::new(
                 velocity.x + 0.0,

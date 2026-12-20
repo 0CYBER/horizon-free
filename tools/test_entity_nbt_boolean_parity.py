@@ -20,10 +20,10 @@ CASES = [
     ('long_wrap', '256L', False), ('long_wrap_one', '257L', True),
     ('long_int_wrap', '4294967296L', False), ('long_above_double_precision', '9007199254740993L', True),
     ('float_half', '0.5f', False), ('float_negative_half', '-0.5f', True),
-    ('float_wrap', '256.5f', False), ('float_negative_wrap', '-255.5f', False),
+    ('float_wrap', '256.5f', True), ('float_negative_wrap', '-255.5f', True),
     ('double_half', '0.5d', False), ('double_negative_half', '-0.5d', True),
-    ('double_wrap', '256.5d', False), ('double_negative_wrap', '-255.5d', False),
-    ('float_negative_overflow', '-1.0e20f', False), ('double_negative_overflow', '-1.0e20d', False),
+    ('double_wrap', '256.5d', True), ('double_negative_wrap', '-255.5d', True),
+    ('float_negative_overflow', '-1.0e20f', True), ('double_negative_overflow', '-1.0e20d', True),
     ('double_positive_overflow', '1.0e20d', True),
     ('string_one', '"1"', False), ('string_true', '"true"', False), ('compound', '{a:1}', False),
 ]

@@ -65,7 +65,7 @@ def main():
         fixture_paths.append(path)
     if json.loads((build/"facts-client.json").read_text())!=json.loads((build/"facts-server.json").read_text()):raise ValueError("reference feature block states differ")
     facts=json.loads((build/"facts-server.json").read_text())
-    if len(facts['states'])!=35723:raise ValueError('incomplete pinned registry')
+    if len(facts['states'])!=37840:raise ValueError('incomplete pinned registry')
     fixtures=list(corpus(facts));inputs=build/"inputs.txt";inputs.write_text("".join(json.dumps(f,separators=(",",":"))+"\n" for f in fixtures),encoding="utf-8")
     fixture_paths.append(inputs)
     tested_fixtures=base.source_hashes(fixture_paths)

@@ -53,10 +53,8 @@ fn synced_client_queries_follow_replacement_retirement_and_level_changes() {
         let mut spawn = horizon_protocol::packets::play::SpawnInfo {
             dimension_type: 0,
             dimension: "test:pocket".into(),
-            seed: 0,
             game_type: 1,
             previous_game_type: None,
-            debug: false,
             flat: true,
             last_death: None,
             portal_cooldown: 0,

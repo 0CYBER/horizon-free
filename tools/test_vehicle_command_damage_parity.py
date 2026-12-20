@@ -10,16 +10,21 @@ def program():
   if result is not None:op['expect_result']=result
   if diagnostic:op.update(record=False,trace=True)
   ops.append(op)
- def dirt(near,label):
+ def dirt(near,label,present=True):
   # Every pile of the chest's 40 dirt, whatever the random split: one is in the vehicle's block,
   # and their counts add up to 40 (each pile's count into its own score, then summed).
+  # With entity_drops off (26.4 ContainerEntity.chestVehicleRemoved gates the
+  # contents spill on it) no dirt drops at all.
   sel=f'@e[type=item,nbt={{Item:{{id:"minecraft:dirt"}}}},{near}'
-  cmd(f'/execute if entity {sel},limit=1]',label+'-dirt-present',1,admission=False)
+  if present:
+   cmd(f'/execute if entity {sel},limit=1]',label+'-dirt-present',1,admission=False)
+  else:
+   cmd(f'/execute unless entity {sel},limit=1]',label+'-dirt-present',1,admission=False)
   cmd(f'/execute as {sel}] store result score @s h050 run data get entity @s Item.count',label+'-dirt-counts',diagnostic=True)
   holder=label.replace('-','_')+'_dirt'
   cmd(f'/scoreboard players set {holder} h050 0',label+'-dirt-total-reset',0)
   cmd(f'/scoreboard players operation {holder} h050 += {sel}] h050',label+'-dirt-total-sum',diagnostic=True)
-  cmd(f'/scoreboard players get {holder} h050',label+'-dirt-total',40,admission=False)
+  cmd(f'/scoreboard players get {holder} h050',label+'-dirt-total',40 if present else 0,admission=False)
  def action(text,label):
   for k in ['result','success']:cmd(f'/scoreboard players set {k} h050 -99',label+'-reset-'+k,-99)
   cmd('/execute store result score result h050 store success score success h050 run '+text,label,admission=False)
@@ -89,8 +94,9 @@ def program():
  cmd(f'/data get entity @e[type=item,nbt={{Item:{{id:"minecraft:diamond"}}}},{near},limit=1] PickupDelay','chest-boat-diamonds-delay',admission=False)
  cmd(f'/execute if entity @e[type=item,nbt={{Item:{{id:"minecraft:dirt",count:40}}}},{near}]','chest-boat-dirt-split',admission=False)
  dirt(near,'chest-boat')
- # The contents spill whatever entity_drops says, on the death path and on a creative player's
- # discard alike; only the cart item (and chestVehicleDestroyed's second, empty spill) follow the rule.
+ # 26.4: ContainerEntity.chestVehicleRemoved gates the contents spill on
+ # entity_drops, on the death path and on a creative player's discard alike,
+ # so neither diamond nor dirt drops below; the cart item follows the rule too.
  cmd('/gamerule entity_drops false','drops-off')
  for name,i,z,source in [('no-drops-cart',10,13,''),('creative-cart',11,11,' by @s')]:
   u=str(uuid.UUID(int=(500<<96)|i));near=f'x=11,y=200,z={z},dx=0,dy=0,dz=0'
@@ -101,7 +107,7 @@ def program():
   cmd(f'/execute unless entity {u}',name+'-removed',admission=False)
   cmd(f'/execute if entity @e[type=item,nbt={{Item:{{id:"minecraft:diamond",count:5}}}},{near}]',name+'-diamonds',admission=False)
   cmd(f'/data get entity @e[type=item,nbt={{Item:{{id:"minecraft:diamond"}}}},{near},limit=1] PickupDelay',name+'-diamonds-delay',admission=False)
-  dirt(near,name)
+  dirt(near,name,present=False)
   # Only the first chest minecart's item, from the break above with entity_drops on.
   cmd('/execute if entity @e[type=item,nbt={Item:{id:"minecraft:chest_minecart"}}]',name+'-no-hull',admission=False)
  cmd('/gamerule entity_drops true','drops-restored')

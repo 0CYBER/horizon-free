@@ -1064,7 +1064,6 @@ impl<'a, 'w> Finder<'a, 'w> {
         )
     }
     fn swim_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
-        let mut last = (x, y, z);
         for xx in x..x.saturating_add(self.entity_width) {
             for yy in y..y.saturating_add(self.entity_height) {
                 for zz in z..z.saturating_add(self.entity_depth) {
@@ -1083,11 +1082,12 @@ impl<'a, 'w> Finder<'a, 'w> {
                     ) {
                         return t;
                     }
-                    last = (xx, yy, zz);
                 }
             }
         }
-        if self.pathfindable(last.0, last.1, last.2, PathComputationType::Water) {
+        // `SwimNodeEvaluator.getPathTypeOfMob`: with every cell in water, the
+        // node is water when its own block is pathfindable for water.
+        if self.pathfindable(x, y, z, PathComputationType::Water) {
             PathType::Water
         } else {
             PathType::Blocked

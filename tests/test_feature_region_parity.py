@@ -11,7 +11,7 @@ class FeatureRegionCorpusTests(unittest.TestCase):
         fixtures = list(regions.corpus(facts))
         self.assertEqual(fixtures, list(regions.corpus(facts)))
         self.assertEqual(sorted(i for f in fixtures for i in f['probe_states']), list(range(len(facts['states']))))
-        self.assertTrue(all(len(f['tick_commands']) == 77 for f in fixtures))
+        self.assertTrue(all(len(f['tick_commands']) == 75 for f in fixtures))
         self.assertTrue(all(any(v['type'] == 'spring_feature' for v in f['features']) for f in fixtures))
         self.assertTrue(all([v['active'] for v in f['features'] if v['type'] == 'end_podium'] == [False, True] for f in fixtures))
         self.assertEqual({None if f['write_zone'] is None else tuple(f['write_zone']) for f in fixtures}, {None, (0, 0, 0), (1, 1, 0), (-1, -1, 1), (0, 0, -1)})

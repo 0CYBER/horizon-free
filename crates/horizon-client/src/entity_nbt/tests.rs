@@ -2280,7 +2280,7 @@ fn item_health_uses_floor_then_short_narrowing() {
         (Some(Tag::Double((-1.5_f64).to_bits())), -2),
         (Some(Tag::Float(1.5_f32.to_bits())), 1),
         (Some(Tag::Double(1.5_f64.to_bits())), 1),
-        (Some(Tag::Double((-40000.5_f64).to_bits())), 25535),
+        (Some(Tag::Double((-40000.5_f64).to_bits())), -32768),
         (Some(Tag::Int(32767)), 32767),
         (Some(Tag::Int(32768)), -32768),
         (Some(Tag::Int(-32768)), -32768),
@@ -2525,14 +2525,14 @@ fn nbt_numeric_flags_decode_and_save_modeled_values_without_raw() {
         (Some(Tag::Long(9007199254740993)), true),
         (Some(Tag::Float(0.5f32.to_bits())), false),
         (Some(Tag::Float((-0.5f32).to_bits())), true),
-        (Some(Tag::Float(256.5f32.to_bits())), false),
-        (Some(Tag::Float((-255.5f32).to_bits())), false),
+        (Some(Tag::Float(256.5f32.to_bits())), true),
+        (Some(Tag::Float((-255.5f32).to_bits())), true),
         (Some(Tag::Double(0.5f64.to_bits())), false),
         (Some(Tag::Double((-0.5f64).to_bits())), true),
-        (Some(Tag::Double(256.5f64.to_bits())), false),
-        (Some(Tag::Double((-255.5f64).to_bits())), false),
-        (Some(Tag::Float((-1e20f32).to_bits())), false),
-        (Some(Tag::Double((-1e20f64).to_bits())), false),
+        (Some(Tag::Double(256.5f64.to_bits())), true),
+        (Some(Tag::Double((-255.5f64).to_bits())), true),
+        (Some(Tag::Float((-1e20f32).to_bits())), true),
+        (Some(Tag::Double((-1e20f64).to_bits())), true),
         (Some(Tag::Double(1e20f64.to_bits())), true),
         (Some(string("1")), false),
         (Some(string("true")), false),
@@ -3270,12 +3270,12 @@ fn armor_stand_body_yaw_nbt_load_and_override() {
     assert_eq!(stand.yaw, 135.0);
     assert_eq!(stand.body_yaw, 0.0);
     assert_eq!(stand.previous_body_yaw, 0.0);
-    // ArmorStand.setYBodyRot writes yBodyRotO, yRotO, yHeadRot, yHeadRotO
-    // without overwriting yBodyRot itself.
+    // 26.4 ArmorStand.setYBodyRot is snapToYRot: yBodyRot, yBodyRotO, yHeadRot and
+    // yHeadRotO, with yRot left alone.
     stand.set_body_yaw(42.5);
-    assert_eq!(stand.body_yaw, 0.0);
+    assert_eq!(stand.body_yaw, 42.5);
     assert_eq!(stand.previous_body_yaw, 42.5);
-    assert_eq!(stand.previous_yaw, 42.5);
+    assert_eq!(stand.yaw, 135.0);
     assert_eq!(stand.head_yaw, 42.5);
     assert_eq!(stand.previous_head_yaw, 42.5);
 }

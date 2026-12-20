@@ -1,6 +1,6 @@
 //! Pinned world-border extent geometry and tick-driven size interpolation.
 //! Saved-data codecs, listeners, damage and synchronization are separate layers.
-use super::{Aabb, ShapeError, ShapeOp, Vec3, VoxelShape, clamp, java_max, java_min};
+use super::{Aabb, ShapeError, ShapeOp, Vec3, VoxelShape, java_max, java_min};
 
 #[derive(Debug)]
 pub enum BorderError {
@@ -72,11 +72,15 @@ impl BorderGeometry {
     fn extent_bounds(center: [f64; 2], size: f64, absolute_max: i32) -> [f64; 4] {
         let limit = f64::from(absolute_max);
         let lower = f64::from(-absolute_max);
+        // `java.lang.Math.clamp` (26.4) in both extent classes:
+        // `min(max(value, lower), limit)`, so a -0.0 bound with a zero
+        // absolute limit comes back as +0.0.
+        let clamped = |value: f64| java_min(java_max(value, lower), limit);
         [
-            clamp(center[0] - size / 2.0, lower, limit),
-            clamp(center[1] - size / 2.0, lower, limit),
-            clamp(center[0] + size / 2.0, lower, limit),
-            clamp(center[1] + size / 2.0, lower, limit),
+            clamped(center[0] - size / 2.0),
+            clamped(center[1] - size / 2.0),
+            clamped(center[0] + size / 2.0),
+            clamped(center[1] + size / 2.0),
         ]
     }
     fn shape_for([min_x, min_z, max_x, max_z]: [f64; 4]) -> Result<VoxelShape, ShapeError> {

@@ -33,12 +33,14 @@ pub struct PlayerFloatIds {
 pub enum PlayerHealthError<E, A = LookupError> {
     Attribute(A),
     Data(DataError<E>),
+    InvalidHealthClamp,
 }
 impl<E: fmt::Display, A: fmt::Debug> fmt::Display for PlayerHealthError<E, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Attribute(e) => write!(f, "player health attribute lookup: {e:?}"),
             Self::Data(e) => e.fmt(f),
+            Self::InvalidHealthClamp => write!(f, "invalid health clamp range"),
         }
     }
 }
@@ -99,8 +101,14 @@ impl<'a, O: Observer, A: HealthAttributes> PlayerAttributeHealth<'a, O, A> {
     pub fn absorption(&mut self) -> Result<f32, PlayerHealthError<O::Error, A::Error>> {
         absorption(self)
     }
-    pub fn is_hurt(&mut self) -> Result<bool, PlayerHealthError<O::Error, A::Error>> {
-        living_health::is_hurt(self)
+    pub fn heal_naturally(
+        &mut self,
+        amount: f32,
+    ) -> Result<(), PlayerHealthError<O::Error, A::Error>> {
+        living_health::heal_naturally(self, amount)
+    }
+    pub fn can_heal_naturally(&mut self) -> Result<bool, PlayerHealthError<O::Error, A::Error>> {
+        living_health::can_heal_naturally(self)
     }
     pub fn is_dead_or_dying(&mut self) -> Result<bool, PlayerHealthError<O::Error, A::Error>> {
         living_health::is_dead_or_dying(self)
@@ -138,6 +146,9 @@ impl<O: Observer, A: HealthAttributes> HealthWorld for PlayerAttributeHealth<'_,
     }
     fn dispatch_set_health(&mut self, value: f32) -> Result<(), Self::Error> {
         living_health::set_health(self, value)
+    }
+    fn invalid_health_clamp(&mut self) -> Self::Error {
+        PlayerHealthError::InvalidHealthClamp
     }
 }
 impl<O: Observer, A: HealthAttributes> PlayerHealthWorld for PlayerAttributeHealth<'_, O, A> {

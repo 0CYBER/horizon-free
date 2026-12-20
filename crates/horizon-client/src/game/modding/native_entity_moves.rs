@@ -1959,13 +1959,13 @@ mod tests {
             assert_eq!(game.mobs[1].body_yaw, 77.0);
             assert_eq!(game.mobs[1].yaw, 77.0);
 
-            // Armor stand override writes yBodyRotO/yRotO/yHeadRot without touching yBodyRot.
+            // Armor stand override (26.4 snapToYRot) writes yBodyRot/yBodyRotO/yHeadRot/yHeadRotO.
             let mut stand = horizon_client::entities::ArmorStand::new(14, Vec3::ZERO, 20.0);
             stand.body_yaw = 0.0;
             game.armor_stands.push(stand);
             let stand_ref = game.entity(14).unwrap();
             assert_eq!(stand_ref.set_body_yaw(game, 55.0), Ok(true));
-            assert_eq!(stand_ref.body_yaw(game), Some(0.0));
+            assert_eq!(stand_ref.body_yaw(game), Some(55.0));
             assert_eq!(stand_ref.head_yaw(game), Some(55.0));
 
             if let Some(path) = std::env::var_os("HORIZON_BODY_YAW_REFERENCE") {

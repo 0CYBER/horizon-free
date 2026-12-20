@@ -9,7 +9,9 @@
 //! (another server's or a mod's) gets the type its parser and properties
 //! describe.
 use super::{ArgType, Dispatcher, Node, NodeKind, Suggests};
-use horizon_protocol::packets::play::{ARGUMENT_TYPES, ArgumentProperties, Commands};
+use horizon_protocol::packets::play::{
+    ARGUMENT_TYPES, ArgumentProperties, Commands, NodeSuggestions,
+};
 use std::{
     collections::{HashSet, VecDeque},
     sync::{Mutex, OnceLock},
@@ -93,7 +95,7 @@ pub fn from_packet(packet: &Commands, local: &Dispatcher) -> Dispatcher {
         };
         // The server's providers, as the client knows them
         // (ArgumentNodeStub.build): its own custom ones arrive as `ask_server`.
-        let suggests = node.suggestions.as_deref().and_then(provider).or_else(|| {
+        let suggests = node.suggestions.as_ref().and_then(provider).or_else(|| {
             // ClientSuggestionProvider.suggestRegistryElements: reloadable loot tables
             // are not in the client's registry access, so request the server's IDs.
             matches!(
@@ -122,11 +124,16 @@ pub fn from_packet(packet: &Commands, local: &Dispatcher) -> Dispatcher {
     d
 }
 
-/// SuggestionProviders by id (`SuggestionProviders.getProvider`).
-fn provider(id: &str) -> Option<Suggests> {
-    match id {
-        "minecraft:ask_server" => Some(Suggests::AskServer),
+/// The client's provider for a node's (`SerializableCustomSuggestion.createClientProvider`). The
+/// sounds, post effects and literal strings the client would list itself come from the server's
+/// own provider instead, which lists the same.
+fn provider(suggestions: &NodeSuggestions) -> Option<Suggests> {
+    match suggestions.name() {
         "minecraft:summonable_entities" => Some(Suggests::SummonableEntities),
+        "minecraft:ask_server"
+        | "minecraft:available_sounds"
+        | "minecraft:post_effects"
+        | "minecraft:literal" => Some(Suggests::AskServer),
         _ => None,
     }
 }
@@ -176,8 +183,8 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         _ => "",
     };
     match *name {
-        "brigadier:bool" => ArgType::Bool,
-        "brigadier:integer" => match p {
+        "minecraft:bool" => ArgType::Bool,
+        "minecraft:integer" => match p {
             ArgumentProperties::Integer { min, max } => ArgType::Integer {
                 min: min.unwrap_or(i32::MIN),
                 max: max.unwrap_or(i32::MAX),
@@ -187,7 +194,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: i32::MAX,
             },
         },
-        "brigadier:long" => match p {
+        "minecraft:long" | "brigadier:long" => match p {
             ArgumentProperties::Long { min, max } => ArgType::Long {
                 min: min.unwrap_or(i64::MIN),
                 max: max.unwrap_or(i64::MAX),
@@ -197,7 +204,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: i64::MAX,
             },
         },
-        "brigadier:float" => match p {
+        "minecraft:float" => match p {
             ArgumentProperties::Float { min, max } => ArgType::Float {
                 min: min.unwrap_or(f32::MIN),
                 max: max.unwrap_or(f32::MAX),
@@ -207,7 +214,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: f32::MAX,
             },
         },
-        "brigadier:double" => match p {
+        "minecraft:double" => match p {
             ArgumentProperties::Double { min, max } => ArgType::Double {
                 min: min.unwrap_or(f64::MIN),
                 max: max.unwrap_or(f64::MAX),
@@ -217,11 +224,9 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: f64::MAX,
             },
         },
-        "brigadier:string" => match p {
-            ArgumentProperties::String(1) => ArgType::Str,
-            ArgumentProperties::String(2) => ArgType::Greedy,
-            _ => ArgType::Word,
-        },
+        "minecraft:word" => ArgType::Word,
+        "minecraft:quoted_string" => ArgType::Str,
+        "minecraft:greedy_string" => ArgType::Greedy,
         "minecraft:entity" => match p {
             ArgumentProperties::Entity {
                 single,
@@ -238,8 +243,22 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         "minecraft:game_profile" => ArgType::GameProfile,
         "minecraft:block_pos" => ArgType::BlockPos,
         "minecraft:column_pos" => ArgType::ColumnPos,
-        "minecraft:vec3" => ArgType::Vec3 { center: true },
-        "minecraft:vec2" => ArgType::Vec2 { center: true },
+        "minecraft:vec3" => ArgType::Vec3 {
+            center: matches!(
+                p,
+                ArgumentProperties::Vec3 {
+                    center_correct: true
+                }
+            ),
+        },
+        "minecraft:vec2" => ArgType::Vec2 {
+            center: !matches!(
+                p,
+                ArgumentProperties::Vec2 {
+                    center_correct: false
+                }
+            ),
+        },
         "minecraft:block_state" => ArgType::BlockState,
         "minecraft:block_predicate" => ArgType::BlockPredicate,
         "minecraft:item_stack" => ArgType::Item,
@@ -273,10 +292,14 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         "minecraft:float_range" => ArgType::FloatRange,
         "minecraft:dimension" => ArgType::Dimension,
         "minecraft:gamemode" => ArgType::GameMode,
-        "minecraft:time" => ArgType::Time {
-            min: match p {
-                ArgumentProperties::Time { min } => min,
-                _ => 0,
+        "minecraft:time" => match p {
+            ArgumentProperties::Time { min, max } => ArgType::Time {
+                min: min.unwrap_or(i32::MIN),
+                max: max.unwrap_or(i32::MAX),
+            },
+            _ => ArgType::Time {
+                min: i32::MIN,
+                max: i32::MAX,
             },
         },
         "minecraft:resource_or_tag" => ArgType::ResOrTag(registry()),
@@ -363,7 +386,7 @@ mod tests {
             redirect: None,
             name: name.into(),
             parser: Some((id, props)),
-            suggestions: Some("minecraft:ask_server".into()),
+            suggestions: Some(NodeSuggestions::ask_server()),
         }
     }
 
@@ -379,7 +402,7 @@ mod tests {
                 literal("give", vec![2], false),
                 literal("warp", vec![3], false),
                 argument("targets", "minecraft:entity", vec![2], false),
-                argument("count", "brigadier:integer", range.data, true),
+                argument("count", "minecraft:integer", range.data, true),
                 CommandNode {
                     kind: 0,
                     executable: false,
@@ -522,7 +545,7 @@ mod tests {
                 vec![first, first + 1]
             };
             for name in ["x", "y"] {
-                let mut node = argument(name, "brigadier:string", vec![0], last);
+                let mut node = argument(name, "minecraft:word", Vec::new(), last);
                 node.children = next.clone();
                 nodes.push(node);
             }
@@ -561,12 +584,12 @@ mod tests {
             literal("p", (2..shared as i32).collect(), false),
         ];
         for i in 0..wide {
-            let mut node = argument(&format!("w{i}"), "brigadier:string", vec![0], false);
+            let mut node = argument(&format!("w{i}"), "minecraft:word", Vec::new(), false);
             node.children = vec![shared as i32];
             nodes.push(node);
         }
         let first_literal = shared as i32 + 1;
-        let mut middle = argument("s", "brigadier:string", vec![0], false);
+        let mut middle = argument("s", "minecraft:word", Vec::new(), false);
         middle.children = (first_literal..first_literal + wide as i32).collect();
         nodes.push(middle);
         for i in 0..wide {
@@ -664,17 +687,49 @@ mod tests {
         ));
     }
 
+    /// A server's `time` bounds and `vec2` centring hold on the client as they do in vanilla's
+    /// TimeArgument and Vec2Argument.
+    #[test]
+    fn server_time_bounds_and_uncentred_vec2_hold() {
+        let reg = crate::Registries::default();
+        let id = |name: &str| ARGUMENT_TYPES.iter().position(|p| *p == name).unwrap() as i32;
+        // Both bounds present (flags 3): min 0, max 20.
+        let time = argument_type(id("minecraft:time"), &[3, 0, 0, 0, 0, 0, 0, 0, 20]);
+        let parse = |ty: &ArgType, text: &str| ty.parse(&mut crate::Reader::new(text), &reg);
+        assert!(matches!(parse(&time, "20t"), Ok(crate::Arg::Int(20))));
+        assert_eq!(
+            parse(&time, "21t").map(|_| ()).unwrap_err().key,
+            "argument.time.tick_count_too_high"
+        );
+        let xz = |center: u8| match parse(&argument_type(id("minecraft:vec2"), &[center]), "1 2") {
+            Ok(crate::Arg::Coords(crate::args::Coordinates::World([x, _, z]))) => {
+                (x.value, z.value)
+            }
+            _ => panic!("vec2 did not parse"),
+        };
+        assert_eq!(xz(0), (1.0, 2.0));
+        assert_eq!(xz(1), (1.5, 2.5));
+    }
+
     #[test]
     fn every_argument_type_decodes() {
         for (id, name) in ARGUMENT_TYPES.iter().enumerate() {
             let mut w = Writer::new();
             match *name {
-                "brigadier:integer" | "brigadier:long" | "brigadier:float" | "brigadier:double" => {
+                "minecraft:integer" | "minecraft:long" | "minecraft:float" | "minecraft:double" => {
                     w.u8(0)
                 }
-                "brigadier:string" => w.varint(2),
                 "minecraft:entity" | "minecraft:score_holder" => w.u8(1),
-                "minecraft:time" => w.i32(0),
+                "minecraft:time" => {
+                    w.u8(1);
+                    w.i32(0);
+                }
+                n if ArgumentProperties::uses_context(n) => w.varint(6),
+                "minecraft:vec2" | "minecraft:vec3" => w.bool(true),
+                "minecraft:pattern" => {
+                    w.string(".*");
+                    w.bool(false);
+                }
                 n if n.starts_with("minecraft:resource") && n != "minecraft:resource_location" => {
                     w.string("minecraft:item")
                 }
@@ -706,7 +761,7 @@ mod tests {
                     suggestions: None,
                 },
                 literal("big", vec![2], false),
-                argument("n", "brigadier:long", props.data, true),
+                argument("n", "minecraft:long", props.data, true),
             ],
             root: 0,
         };
@@ -717,7 +772,7 @@ mod tests {
         assert_eq!(ctx.get("n"), Some(&crate::Arg::Long(9_000_000_000)));
         assert!(
             d.parse("big 1.5", &reg).executable().is_err(),
-            "brigadier:long must not accept fractional numbers"
+            "the wire long argument must not accept fractional numbers"
         );
         assert!(d.parse("big 9000000001", &reg).executable().is_err());
         assert!(d.parse("big -6", &reg).executable().is_err());

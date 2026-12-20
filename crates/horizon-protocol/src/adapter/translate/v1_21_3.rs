@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(p.particle.id, 1);
         assert_eq!(
             p.particle.data,
-            Some(crate::entity_data::ParticleData::State(9983))
+            Some(crate::entity_data::ParticleData::State(10396))
         );
     }
 
@@ -141,7 +141,7 @@ mod tests {
             let _up = ids::renumbering(ids, Way::Up);
             crate::entity_data::Particle::read(&mut r).unwrap()
         };
-        assert_eq!(particle.id, 59);
+        assert_eq!(particle.id, 60);
         assert_eq!(
             particle.data,
             Some(crate::entity_data::ParticleData::Trail(

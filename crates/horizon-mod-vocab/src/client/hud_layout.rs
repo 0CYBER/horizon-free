@@ -31,9 +31,9 @@ impl Blend {
     pub fn pipeline(self) -> &'static str {
         match self {
             Blend::Textured => "pipeline/gui_textured",
-            Blend::Vignette => "pipeline/vignette",
+            Blend::Vignette => "pipeline/gui_vignette",
             Blend::Nausea => "pipeline/gui_nausea_overlay",
-            Blend::Crosshair => "pipeline/crosshair",
+            Blend::Crosshair => "pipeline/gui_crosshair",
         }
     }
 }

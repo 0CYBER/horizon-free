@@ -33,8 +33,26 @@ public final class VanillaTreeFeatureOracle {
   static {
    Holder<Biome> biome=Holder.Reference.createStandAlone(new HolderOwner<Biome>(){},Biomes.PLAINS);
    var ids=new IdMapper<Holder<Biome>>();ids.add(biome);
-   FACTORY=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,Strategy.createForBiomes(ids),biome,null);
+   FACTORY=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,biome,Strategy.createForNoiseBiomes(ids),null,Strategy.createForBiomes(ids),null);
   }
+ }
+ private static Holder<Biome> plains;
+ /** The fixture world's biome: plains, built from its bundled climate (26.4
+  * LakeFeature asks getBiome().value().shouldFreeze; the bare ProtoChunks
+  * have no biomes). */
+ private static Holder<Biome> plainsBiome() throws Throwable {
+  if(plains!=null)return plains;
+  var text=new String(VanillaTreeFeatureOracle.class.getResourceAsStream("/data/minecraft/worldgen/biome/plains.json").readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+  var climateField=Class.forName("net.minecraft.world.level.biome.Biome$ClimateSettings").getDeclaredField("CODEC");climateField.setAccessible(true);
+  var codec=(com.mojang.serialization.MapCodec<?>)climateField.get(null);
+  var root=JsonParser.parseString(text).getAsJsonObject();var climateJson=new JsonObject();
+  for(var k:new String[]{"has_precipitation","temperature","temperature_modifier","downfall"})if(root.has(k))climateJson.add(k,root.get(k));
+  var climate=codec.codec().parse(JsonOps.INSTANCE,JsonParser.parseString(climateJson.toString())).result().orElseThrow();
+  var ctor=Biome.class.getDeclaredConstructors()[0];ctor.setAccessible(true);
+  var biome=(Biome)ctor.newInstance(climate,null,null,null);
+  var ref=Holder.Reference.createStandAlone(new HolderOwner<Biome>(){},Biomes.PLAINS);
+  var bind=Holder.Reference.class.getDeclaredMethod("bindValue",Object.class);bind.setAccessible(true);bind.invoke(ref,biome);
+  return plains=ref;
  }
  /** Shared with the Rust fixture: layered column, pseudo-random holes and obstacles, overrides. */
  static final class Terrain {
@@ -87,6 +105,9 @@ public final class VanillaTreeFeatureOracle {
     case "getRawBrightness":case "getMaxLocalRawBrightness":return 15;
     case "getBrightness":return 15;
     case "getSeed":return f.get("world_seed").getAsLong();
+    case "getBiome":return plainsBiome();
+    // 26.4 SculkBlock.attemptUseCharge reads block sounds through the registry access.
+    case "registryAccess":return net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
     case "ensureCanWrite":return true;
     case "getRandom":return shapeRandom;
     case "scheduleTick":return null;  // Edge shape updates also schedule ticks; not compared.
@@ -137,7 +158,7 @@ public final class VanillaTreeFeatureOracle {
   VanillaHeightmapOracle.bindTags(JsonParser.parseString(Files.readString(dir.resolve("tags.json"))).getAsJsonObject());
   var bind=VanillaBlockSurvivalOracle.class.getDeclaredMethod("bindFluidTags",JsonObject.class);bind.setAccessible(true);bind.invoke(null,JsonParser.parseString(Files.readString(dir.resolve("fluid-tags.json"))).getAsJsonObject());
   var providers=new MappedRegistry<BlockStateProvider>(Registries.BLOCK_STATE_PROVIDER,com.mojang.serialization.Lifecycle.stable());
-  var ops=RegistryOps.create(JsonOps.INSTANCE,new RegistryOps.RegistryInfoLookup(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
+  var ops=RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.core.HolderGetter.Provider(){public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
    if(key.equals(Registries.BLOCK_STATE_PROVIDER))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(providers);
    if(key.equals(Registries.FEATURE))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(lazyFeatures);
    if(key.equals(Registries.PLACED_FEATURE))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(lazyPlaced);

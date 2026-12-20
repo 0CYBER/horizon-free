@@ -1,7 +1,7 @@
 package dev.horizonlab.parity;
 import java.lang.reflect.*;
+import java.security.SecureRandom;
 import java.util.*;
-import javax.crypto.Cipher;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.Services;
@@ -13,8 +13,9 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
-import net.minecraft.network.protocol.login.ServerboundKeyPacket;
-import net.minecraft.util.Crypt;
+import net.minecraft.util.crypto.PublicPeerInfo;
+import net.minecraft.util.crypto.SessionKeyExchange;
+import net.minecraft.util.crypto.SessionKeys;
 import com.mojang.authlib.minecraft.SessionService;
 import com.mojang.authlib.exceptions.InvalidCredentialsException;
 import io.netty.channel.ChannelFutureListener;
@@ -44,16 +45,17 @@ public class VanillaLanAuthOracle {
   Minecraft minecraft = (Minecraft)unsafe.allocateInstance(Minecraft.class);
   field(minecraft,"user",new User("Tester",new UUID(0,1),"fixture",Optional.empty(),Optional.empty()));
   field(minecraft,"services",new Services(services,null,null,null,null));
-  var method = ClientHandshakePacketListenerImpl.class.getDeclaredMethod("lambda$handleHello$0",String.class,ServerboundKeyPacket.class,Cipher.class,Cipher.class);method.setAccessible(true);
+  var method = ClientHandshakePacketListenerImpl.class.getDeclaredMethod("lambda$handleKey$0",SessionKeys.class,byte[].class);method.setAccessible(true);
   var stateClass = Class.forName("net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl$State");
   var switchState = ClientHandshakePacketListenerImpl.class.getDeclaredMethod("switchState",stateClass);switchState.setAccessible(true);
   for(var type : new ServerData.Type[]{ServerData.Type.LAN,ServerData.Type.OTHER}) {
    var connection = new RecordingConnection();
    var listener = new ClientHandshakePacketListenerImpl(connection,minecraft,new ServerData("fixture","localhost",type),null,false,null,c->{},null,null);
    switchState.invoke(listener,Enum.valueOf((Class)stateClass,"AUTHORIZING"));
-   var secret=Crypt.generateSecretKey();var key=Crypt.generateKeyPair();
-   var packet=new ServerboundKeyPacket(secret,key.getPublic(),new byte[]{1,2,3,4});
-   method.invoke(listener,"fixture",packet,Crypt.getCipher(Cipher.DECRYPT_MODE,secret),Crypt.getCipher(Cipher.ENCRYPT_MODE,secret));
+   var serverKey=SessionKeyExchange.createKeyPair(new SecureRandom());
+   var exchange=SessionKeyExchange.createClientSide("Tester",SharedConstants.getProtocolVersion(),1L,true);
+   var keys=exchange.createSessionKeys(new PublicPeerInfo(serverKey.getPublic(),"fixture"));
+   method.invoke(listener,keys,keys.computeIntegrityDigest());
    System.out.println("lan_auth="+type+":"+connection.sent+":"+connection.refused);
   }
  }

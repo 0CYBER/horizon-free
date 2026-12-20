@@ -1,5 +1,5 @@
-//! Vertical anchors and their generation bounds in Java Edition 26.3.
-use super::{DecodeError, Object, int_range, required};
+//! Vertical anchors and their generation bounds in Java Edition 26.4.
+use super::{DecodeError, Object, int_range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldGenerationContext {
@@ -61,28 +61,22 @@ impl VerticalAnchor {
 
     pub fn from_json(json: &str) -> Result<Self, DecodeError> {
         let object: Object = serde_json::from_str(json)?;
-        let field = |name| {
-            required(&object, name)
-                .and_then(|raw| int_range(raw, name, -2032, 2031))
-                .ok()
+        // Since 26.4 the codec is ExtraCodecs.singleKeyDispatch: the object
+        // must hold exactly one entry, its key names the anchor type (an
+        // unknown key fails), and its value is the offset in range. Extra or
+        // missing entries, and a bad offset, are errors with no fallback.
+        if object.len() != 1 {
+            return Err(DecodeError::Field("vertical anchor"));
+        }
+        let (name, raw) = object.iter().next().unwrap();
+        let (field, make): (&'static str, fn(i32) -> Self) = match name.as_str() {
+            "absolute" => ("absolute", Self::Absolute),
+            "above_bottom" => ("above_bottom", Self::AboveBottom),
+            "below_top" => ("below_top", Self::BelowTop),
+            "relative_to_sea_level" => ("relative_to_sea_level", Self::RelativeToSeaLevel),
+            _ => return Err(DecodeError::Field("vertical anchor")),
         };
-        // The codec nests exclusive alternatives. An ambiguous inner choice
-        // fails that branch, allowing a valid outer branch to succeed.
-        let exclusive = |left, right| match (left, right) {
-            (Some(value), None) | (None, Some(value)) => Some(value),
-            _ => None,
-        };
-        exclusive(
-            field("absolute").map(Self::Absolute),
-            exclusive(
-                field("above_bottom").map(Self::AboveBottom),
-                exclusive(
-                    field("below_top").map(Self::BelowTop),
-                    field("relative_to_sea_level").map(Self::RelativeToSeaLevel),
-                ),
-            ),
-        )
-        .ok_or(DecodeError::Field("vertical anchor"))
+        Ok(make(int_range(raw, field, -2032, 2031)?))
     }
 
     /// Encode through the same field bounds as the vanilla codec. Constructed

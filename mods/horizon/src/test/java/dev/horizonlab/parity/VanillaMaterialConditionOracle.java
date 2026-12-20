@@ -40,7 +40,7 @@ public final class VanillaMaterialConditionOracle {
     private static String encode(MaterialCondition value) {return MaterialCondition.CODEC.encodeStart(ops,value).result().map(v->canonical(v).toString()).orElse("error");}
     @SuppressWarnings("unchecked")
     private static RegistryOps<JsonElement> conditionOps(HolderGetter<MaterialCondition> lookup) {
-        return RegistryOps.create(JsonOps.INSTANCE,new RegistryOps.RegistryInfoLookup(){
+        return RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.core.HolderGetter.Provider(){
             public <T> Optional<HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key){
                 if(key.equals(Registries.NOISE))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.of(noises);
                 if(key.equals(Registries.DENSITY_FUNCTION))return (Optional<HolderGetter<T>>)(Optional<?>)Optional.ofNullable(densityLookup);
@@ -133,7 +133,9 @@ public final class VanillaMaterialConditionOracle {
     private static void fixture(JsonObject f,PrintWriter out) throws Exception {
         long seed=f.get("seed").getAsLong();boolean legacy=f.get("legacy").getAsBoolean();
         var zero=DensityFunctions.zero();var router=new NoiseRouter(zero,zero,zero,zero,zero,zero,zero,zero);
-        var random=RandomState.create(noises,seed,legacy,Blocks.STONE.defaultBlockState(),63,router);var system=random.surfaceSystem();
+        var getContext=VanillaAnchorOracle.class.getDeclaredMethod("context",JsonObject.class);getContext.setAccessible(true);
+        var generation=(VerticalAnchor.Context)getContext.invoke(null,f);
+        var random=new RandomState(noises,seed,legacy,router,generation);var system=random.materialSystem();
         int[] depth={0};float[] secondary={0};
         if(!f.has("real_noise")||!f.get("real_noise").getAsBoolean()) {
             var noiseField=RandomState.class.getDeclaredField("noiseInstances");noiseField.setAccessible(true);
@@ -150,12 +152,10 @@ public final class VanillaMaterialConditionOracle {
             public float get(double x,double y,double z){if(y!=0)throw new AssertionError("unexpected secondary Y");out.println("secondary query "+(int)x+" "+(int)z);return secondary[0];}
         };
         var secondaryField=MaterialSystem.class.getDeclaredField("surfaceSecondaryNoise");secondaryField.setAccessible(true);secondaryField.set(system,noise);
-        var getContext=VanillaAnchorOracle.class.getDeclaredMethod("context",JsonObject.class);getContext.setAccessible(true);
-        var generation=(WorldGenerationContext)getContext.invoke(null,f);
         var ctor=MaterialRuleContext.class.getDeclaredConstructors()[0];ctor.setAccessible(true);
         String[] currentBiome={"minecraft:plains"};
-        Function<BlockPos,Holder<Biome>> biomeGetter=pos->{
-            out.println("biome query "+pos.getX()+" "+pos.getY()+" "+pos.getZ());
+        net.minecraft.world.level.biome.BiomeResolver biomeGetter=(x,y,z)->{
+            out.println("biome query "+x+" "+y+" "+z);
             if(currentBiome[0]==null)return null;
             if(currentBiome[0].equals("#throw"))throw new IllegalStateException("fixture biome lookup failure");
             return biome(currentBiome[0]);
@@ -202,7 +202,7 @@ public final class VanillaMaterialConditionOracle {
         }
         int[] dims={16,1,16,0,0,0,1,1,1};if(f.has("volume"))for(int i=0;i<9;i++)dims[i]=f.getAsJsonArray("volume").get(i).getAsInt();
         var expected=new DensityVolume(dims[0],dims[1],dims[2],dims[3],dims[4],dims[5],dims[6],dims[7],dims[8]);
-        var context=(MaterialRuleContext)ctor.newInstance(system,random,expected,densitySamplers,biomeGetter,generation,possible);
+        var context=(MaterialRuleContext)ctor.newInstance(system,random,expected,densitySamplers,biomeGetter,possible);
         var updateXZ=MaterialRuleContext.class.getDeclaredMethod("updateXZ",int.class,int.class,int.class,int.class);updateXZ.setAccessible(true);
         var updateY=MaterialRuleContext.class.getDeclaredMethod("updateY",int.class,int.class,int.class,int.class);updateY.setAccessible(true);
         var depthField=MaterialRuleContext.class.getDeclaredField("surfaceDepth");depthField.setAccessible(true);

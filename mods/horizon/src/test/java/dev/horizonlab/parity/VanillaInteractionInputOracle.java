@@ -44,7 +44,7 @@ public final class VanillaInteractionInputOracle {
         @Override public boolean isMouseGrabbed() { return true; }
     }
     public static class Level extends ClientLevel {
-        public Level() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        public Level() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.STONE.defaultBlockState(); }
         @Override public FeatureFlagSet enabledFeatures() { return FeatureFlags.REGISTRY.allFlags(); }
     }

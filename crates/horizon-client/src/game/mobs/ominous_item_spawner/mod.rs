@@ -55,6 +55,7 @@ fn projectile(item: &str) -> Option<(f32, f32, Option<i32>)> {
         | "minecraft:spectral_arrow"
         | "minecraft:tipped_arrow"
         | "minecraft:snowball"
+        | "minecraft:ice_ball"
         | "minecraft:egg"
         | "minecraft:blue_egg"
         | "minecraft:brown_egg"

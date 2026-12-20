@@ -27,7 +27,7 @@ public final class VanillaPlayerBlockingOracle {
         return type.cast(allocate.invoke(unsafe, type));
     }
     static final class Level extends ServerLevel {
-        Level() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Level() { super(null, null, null, null, null, null, List.of(), false); }
         @Override public boolean isClientSide() { return false; }
     }
     static final class Player extends ServerPlayer {
@@ -88,7 +88,7 @@ public final class VanillaPlayerBlockingOracle {
                 arrow.piercing = op.get("pierce").getAsBoolean();
                 var source = new Source(arrow, op.get("behind").getAsBoolean());
                 float damage = op.get("damage").getAsFloat();
-                float blocked = player.creative ? damage : player.applyItemBlocking(player.world, source, damage);
+                float blocked = player.creative ? damage : player.applyItemBlocking(player.world, source, damage).orElse(0.0f);
                 float health = 20 - (damage - blocked);
                 out.println("case " + index++);
                 out.printf(java.util.Locale.ROOT, "shield health=%.6f used=%d stack=%s%n",

@@ -1,4 +1,4 @@
-//! The 26.3 cuboid model format, before parent resolution and quad baking.
+//! The 26.4 cuboid model format, before parent resolution and quad baking.
 //!
 //! Absent geometry differs from an explicit empty element list. Explicit null
 //! elements, faces and display transforms are retained as the native decoder

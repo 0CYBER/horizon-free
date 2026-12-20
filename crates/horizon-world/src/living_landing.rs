@@ -1,9 +1,8 @@
-//! LivingEntity's fluid refresh and landing effects around base fall handling.
-use crate::fall_damage::{FallDamageWorld, check_fall_damage};
+//! LivingEntity's landing effects around base fall handling.
+use crate::fall_damage::{FallDamageWorld, accumulate_fall_distance, check_fall_damage};
 use horizon_core::{geometry::Vec3, position::BlockPos};
 
 pub trait LivingLandingWorld: FallDamageWorld {
-    fn update_fluid_interaction(&mut self) -> Result<bool, Self::Error>;
     /// Native level type identity, independent of its client-side flag.
     fn is_server_level(&self) -> bool;
     fn on_changed_block(&mut self, position: BlockPos) -> Result<(), Self::Error>;
@@ -21,18 +20,33 @@ pub trait LivingLandingWorld: FallDamageWorld {
     fn clear_last_climbable_position(&mut self);
 }
 
-/// Preserve callbacks' field mutations and partial state on failure. The
-/// landing position and state are the original movement phase's arguments.
-pub fn check_living_fall_damage<W: LivingLandingWorld>(
+/// `Entity.updateFallDistanceAndCheckFallDamage` in front of
+/// `LivingEntity.checkFallDamage`: the fall's own step is accumulated and
+/// scaled first, so the landing effects below read the fall including this
+/// move's drop. Preserve callbacks' field mutations and partial state on
+/// failure. The landing position and state are the original movement phase's
+/// arguments.
+pub fn update_living_fall_distance_and_check_fall_damage<W: LivingLandingWorld>(
     world: &mut W,
     dy: f64,
     on_ground: bool,
     state: W::State,
     landing: BlockPos,
 ) -> Result<(), W::Error> {
-    if !world.is_in_water()? {
-        world.update_fluid_interaction()?;
-    }
+    accumulate_fall_distance(world, dy)?;
+    check_living_fall_damage(world, on_ground, state, landing)
+}
+
+/// `LivingEntity.checkFallDamage(onGround, state, pos)` itself: on a server
+/// landing with a fall behind it, the worn enchantments' effects run and the
+/// landing block's dust is thrown up, then the base fall handling, then the
+/// climbable record clears. No fluid refresh here since 26.4.
+pub fn check_living_fall_damage<W: LivingLandingWorld>(
+    world: &mut W,
+    on_ground: bool,
+    state: W::State,
+    landing: BlockPos,
+) -> Result<(), W::Error> {
     if world.is_server_level() && on_ground && world.fall_distance() > 0.0 {
         world.on_changed_block(landing)?;
         let power = world.fall_distance() + 1.0e-6 - world.safe_fall_distance()?;
@@ -61,7 +75,7 @@ pub fn check_living_fall_damage<W: LivingLandingWorld>(
             )?;
         }
     }
-    check_fall_damage(world, dy, on_ground, state, landing)?;
+    check_fall_damage(world, on_ground, state, landing)?;
     if on_ground {
         world.clear_last_climbable_position();
     }

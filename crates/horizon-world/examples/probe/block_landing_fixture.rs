@@ -254,7 +254,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             "SlimeBlock" => FallDefinition::Slime,
             "PowderSnowBlock" => FallDefinition::PowderSnow,
-            "PointedDripstoneBlock" => FallDefinition::PointedDripstone,
+            "PointedDripstoneBlock" | "IcicleBlock" => FallDefinition::PointedDripstone,
             "FarmlandBlock" => FallDefinition::Farmland {
                 base_block: d["base"].as_str().unwrap().into(),
             },

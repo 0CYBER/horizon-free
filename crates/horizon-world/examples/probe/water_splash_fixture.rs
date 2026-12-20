@@ -139,7 +139,7 @@ fn world<'a, R>(f: &'a Value, out: &'a mut dyn Write, rng: R) -> World<'a, R> {
 }
 fn run<R: RandomSource>(f: &Value, out: &mut dyn Write, rng: R) -> io::Result<()> {
     let mut w = world(f, out, rng);
-    match water_splash::water_splash(&mut w, 10000) {
+    match water_splash::water_splash(&mut w, 10000, None) {
         Ok(()) => writeln!(w.out, "result ok")?,
         Err(SplashError::World(_)) => writeln!(w.out, "error")?,
         Err(e) => panic!("unexpected fixture limit: {e}"),
@@ -162,7 +162,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sink = io::sink();
     let mut probe = world(&first, &mut sink, LegacyRandom::new(42));
     assert!(matches!(
-        water_splash::water_splash(&mut probe, 0),
+        water_splash::water_splash(&mut probe, 0, None),
         Err(SplashError::BudgetExceeded)
     ));
     assert_eq!(probe.calls, 6);

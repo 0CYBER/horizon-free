@@ -136,7 +136,7 @@ public final class VanillaBlockUpdateOracle {
         Server server;
         boolean raining, thundering;
         World() {
-            super(null, null, null, null, null, null, false, 0L, List.of(), false);
+            super(null, null, null, null, null, null, List.of(), false);
         }
         java.util.LinkedHashSet<String> blockEvents;
         void emit(String line) {
@@ -508,7 +508,7 @@ public final class VanillaBlockUpdateOracle {
     static final class Server extends net.minecraft.server.MinecraftServer {
         Loot loot;
         Server() {
-            super(null, null, null, null, null, null, null, null, null, false, null);
+            super(null, null, null, null, null, null, null, null, null, false, null, 0L);
         }
         /** Crafting recipes, for the oracles that craft (the crafter); null elsewhere. */
         static net.minecraft.world.item.crafting.RecipeManager recipes;
@@ -580,6 +580,11 @@ public final class VanillaBlockUpdateOracle {
     public static void main(String[] args) throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
+        // A sponge absorbing a waterlogged block's water builds the fluid's
+        // bucket stack (`SimpleWaterloggedBlock.pickupBlock`), whose holder
+        // components nothing binds outside a running server.
+        net.minecraft.world.item.Items.WATER_BUCKET.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
+        net.minecraft.world.item.Items.LAVA_BUCKET.builtInRegistryHolder().bindComponents(net.minecraft.core.component.DataComponentMap.EMPTY);
         AIR = Blocks.AIR.defaultBlockState();
         Path resources = Path.of(args[0]);
         VanillaHeightmapOracle.bindTags(JsonParser.parseString(Files.readString(resources.resolve("block-tags.json"))).getAsJsonObject());

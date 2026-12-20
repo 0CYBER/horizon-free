@@ -61,13 +61,15 @@ pub fn from_tag(mut tag: Tag, known: &dyn Fn(&str) -> bool) -> Vec<Hotbar> {
         .get("DataVersion")
         .and_then(crate::nbt_path::int_value)
         .unwrap_or(1343);
-    // Until the last fixer that rewrites item stacks (`UnfilledBuriedTreasureMapFix`,
-    // 5016) the fixers read each row as a list of stacks: an entry that is
-    // none is dropped from its row (a bare item id is a stack from 3818.5 on)
-    // and a row that is no list ends the reading. After that fixer nothing
-    // reads the rows and bare ids are no stacks.
-    const LAST_STACK_FIXER: i32 = 5016;
-    if version < horizon_world::DATA_VERSION
+    // Until the last fixer that rewrites item stacks (26.4's data-components
+    // fixer at 5125, after 26.3's `UnfilledBuriedTreasureMapFix` at 5016) the
+    // fixers read each row as a
+    // list of stacks: an entry that is none is dropped from its row (a bare
+    // item id is a stack from 3818.5 on) and a row that is no list ends the
+    // reading. After that fixer nothing reads the rows and bare ids are no
+    // stacks.
+    const LAST_STACK_FIXER: i32 = 5125;
+    if version < horizon_world::WORLD_DATA_VERSION
         && let Tag::Compound(rows) = &mut tag
     {
         if version < LAST_STACK_FIXER {
@@ -126,7 +128,7 @@ pub fn load(path: &Path, known: &dyn Fn(&str) -> bool) -> Vec<Hotbar> {
 pub fn save(path: &Path, rows: &[Hotbar]) -> crate::Result<()> {
     let mut entries = vec![(
         JavaString::from("DataVersion"),
-        Tag::Int(horizon_world::DATA_VERSION),
+        Tag::Int(horizon_world::WORLD_DATA_VERSION),
     )];
     for (i, row) in rows.iter().enumerate() {
         let stacks = row.iter().map(|s| match s {

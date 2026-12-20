@@ -24,10 +24,11 @@ def corpus():
         f=dict(ops=ops,no_action=83,cooldown=0,last_hurt=bits(0),duration=7,time=9,stamp=-3,source=False,player=False);f.update(kw);return f
     values=[-float('inf'),-1e30,-1,-0.,0.,1e-40,.1,1,5,10,20,1e30,float('inf'),float('nan')]
     for v in values:
-        for block in values:
+        for block in [None,*values]:
+            blocked=None if block is None else bits(block)
             for cooldown in [-2147483648,0,10,11,2147483647]:
                 for player in [False,True]:
-                    yield row([op(v,blocked=bits(block),effects=2),op(v,blocked=bits(block),component=True),op(v,blocked=bits(block),dead_after=True)],cooldown=cooldown,player=player,last_hurt=bits(v))
+                    yield row([op(v,blocked=blocked,effects=2),op(v,blocked=blocked,component=True),op(v,blocked=blocked,dead_after=True)],cooldown=cooldown,player=player,last_hurt=bits(v))
     for fail in range(-1,38):
         for cooldown in [0,10,11,20]:
             for dead in [False,True]:
@@ -37,7 +38,7 @@ def corpus():
     for _ in range(3000):
         ops=[]
         for __ in range(rng.randrange(1,20)):
-            o=op(rng.choice(values),blocked=bits(rng.choice(values)),effects=rng.randrange(4),game_time=rng.choice([-9223372036854775808,-1,0,9223372036854775807]),fail=rng.choice([-1,-1,-1,*range(38)]),hit_last=bits(rng.choice(values)),hit_cooldown=rng.randrange(-30,31))
+            o=op(rng.choice(values),blocked=None if rng.randrange(4)==0 else bits(rng.choice(values)),effects=rng.randrange(4),game_time=rng.choice([-9223372036854775808,-1,0,9223372036854775807]),fail=rng.choice([-1,-1,-1,*range(38)]),hit_last=bits(rng.choice(values)),hit_cooldown=rng.randrange(-30,31))
             for k in ['invulnerable','dead_before','dead_after','fire','fire_resistance','sleeping','component','freezing','freeze_extra','damages_helmet','helmet','bypasses_cooldown','no_impact','no_knockback','bypasses_invulnerability','mutate_hit']:o[k]=rng.randrange(4)==0
             ops.append(o)
         yield row(ops,cooldown=rng.choice([-2147483648,0,10,11,20,2147483647]),last_hurt=bits(rng.choice(values)),source=bool(rng.randrange(2)),player=bool(rng.randrange(2)))

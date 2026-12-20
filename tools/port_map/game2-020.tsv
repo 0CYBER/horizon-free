@@ -94,9 +94,10 @@ IcebergFeature.signedDistanceCircle	inline	crates/horizon-world/src/worldgen/ice
 IcebergFeature.signedDistanceEllipse	port	crates/horizon-world/src/worldgen/iceberg.rs::signed_ellipse	the rotated ellipse distance
 IcebergFeature.heightDependentRadiusEllipse	inline	crates/horizon-world/src/worldgen/iceberg.rs::IcebergFeature::place	the ellipse radius per height, in the ellipse branch of place
 IcebergFeature.isIcebergState	port	crates/horizon-world/src/worldgen/iceberg.rs::IcebergFeature::iceberg_state	packed ice, snow block or blue ice
-LargeDripstoneFeature.makeDripstone	inline	crates/horizon-world/src/worldgen/dripstone.rs::LargeDripstoneFeature::place	samples bluntness and height scale and builds the column
-LargeDripstoneFeature.placeDebugMarkers	skip:debug		debug markers (diamond, gold and creeper head blocks) for the wind offset
-LargeDripstoneFeature.LargeDripstone.isSuitableForWind	inline	crates/horizon-world/src/worldgen/dripstone.rs::LargeDripstoneFeature::place	the radius and bluntness test that enables wind
+BelowHeightmapPredicate.test	inline	crates/horizon-world/src/worldgen/block_predicate.rs::BlockPredicate::test_inner	strictly below the requested heightmap at the origin column
+LargeSpeleothemFeature.makeSpeleothem	inline	crates/horizon-world/src/worldgen/dripstone.rs::LargeSpeleothemFeature::place	samples bluntness and height scale and builds the column
+LargeSpeleothemFeature.placeDebugMarkers	skip:debug		debug markers (diamond, gold and creeper head blocks) for the wind offset
+LargeSpeleothemFeature.LargeSpeleothem.isSuitableForWind	inline	crates/horizon-world/src/worldgen/dripstone.rs::LargeSpeleothemFeature::place	the radius and bluntness test that enables wind
 MultifaceGrowthFeature.validateBlock	skip:java		codec check that the block is a multiface block
 MultifaceGrowthFeature.validDirections	port	crates/horizon-world/src/worldgen/vegetation.rs::MultifaceGrowthFeature::decode	the directions from the ceiling, floor and horizontal flags, built once at decode
 MultifaceGrowthFeature.getShuffledDirectionsExcept	inline	crates/horizon-world/src/worldgen/vegetation.rs::MultifaceGrowthFeature::place	the shuffled list without the excluded direction
@@ -112,7 +113,7 @@ SpeleothemClusterFeature.replaceBlocksWithBaseBlocks	port	crates/horizon-world/s
 SpeleothemClusterFeature.getChanceOfStalagmiteOrStalactite	inline	crates/horizon-world/src/worldgen/dripstone.rs::SpeleothemClusterFeature::place	the chance from the distance to the cluster edge
 SpeleothemFeature.getTipDirection	inline	crates/horizon-world/src/worldgen/speleothem.rs::SpeleothemFeature::place	picks up or down from the base blocks above and below
 SpeleothemFeature.createPatchOfBaseBlocks	inline	crates/horizon-world/src/worldgen/speleothem.rs::SpeleothemFeature::place	the base block patch with its directional spread
-SpeleothemUtils.isCircleMostlyEmbeddedInStone	port	crates/horizon-world/src/worldgen/dripstone.rs::LargeDripstoneFeature::circle_embedded	the ring of the circle that must be inside stone
+SpeleothemUtils.isCircleMostlyEmbeddedInStone	port	crates/horizon-world/src/worldgen/dripstone.rs::LargeSpeleothemFeature::circle_embedded	the ring of the circle that must be inside stone
 SpeleothemUtils.buildBaseToTipColumn	port	crates/horizon-world/src/worldgen/dripstone.rs::Speleothem::grow	builds the base, middle, frustum and tip blocks in order
 SpeleothemUtils.placeBaseBlockIfPossible	port	crates/horizon-world/src/worldgen/dripstone.rs::Speleothem::place_base_if_possible	sets the base block where a replaceable block is
 SpeleothemUtils.createPointedBlock	port	crates/horizon-world/src/worldgen/dripstone.rs::Speleothem::pointed_state	the pointed block for a direction and thickness

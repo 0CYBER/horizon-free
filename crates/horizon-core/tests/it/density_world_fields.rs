@@ -57,7 +57,7 @@ fn absent_fields_use_vanilla_defaults_including_buffer_tails() {
 }
 
 #[test]
-fn blending_visits_z_x_y_and_preserves_the_input_tail() {
+fn blending_visits_x_z_y_and_preserves_the_input_tail() {
     let blender = Arc::new(SpatialBlender {
         calls: Mutex::new(Vec::new()),
     });
@@ -77,10 +77,10 @@ fn blending_visits_z_x_y_and_preserves_the_input_tail() {
             None,
             Some([1, 2, 3]),
             Some([1, 5, 3]),
-            Some([3, 2, 3]),
-            Some([3, 5, 3]),
             Some([1, 2, 7]),
             Some([1, 5, 7]),
+            Some([3, 2, 3]),
+            Some([3, 5, 3]),
             Some([3, 2, 7]),
             Some([3, 5, 7])
         ]
@@ -88,7 +88,7 @@ fn blending_visits_z_x_y_and_preserves_the_input_tail() {
     assert_eq!(
         buffer,
         [
-            123.5, 153.5, 323.5, 353.5, 127.5, 157.5, 327.5, 357.5, 0.5, 0.5
+            123.5, 153.5, 127.5, 157.5, 323.5, 353.5, 327.5, 357.5, 0.5, 0.5
         ]
     );
 }

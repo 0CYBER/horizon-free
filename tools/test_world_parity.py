@@ -93,7 +93,7 @@ def main():
         marker = "HORIZON_WORLD_RESULT "
         results = [json.loads(line.split(marker, 1)[1]) for line in output.splitlines() if marker in line]
         expected = {"nbt_pairs": 32, "palettes": 44, "palette_values": 123776,
-                    "region_chunks": 48, "registry_states": 35723, "resident_values": 8192}
+                    "region_chunks": 48, "registry_states": 37840, "resident_values": 8192}
         if len(results) != 1 or any(results[0].get(key) != value for key, value in expected.items()):
             raise AssertionError(f"Incomplete world fixture: {results}")
         references.append({"side": side, "jar_sha256": lab.digest(jars[side], "sha256"), **results[0]})

@@ -164,7 +164,14 @@ fn registered_with_features(
     for kind in ["clear", "rain", "thunder"] {
         let k = d.literal(weather, kind);
         d.executes(k, "weather");
-        let dur = d.argument(k, "duration", ArgType::Time { min: 1 });
+        let dur = d.argument(
+            k,
+            "duration",
+            ArgType::Time {
+                min: 1,
+                max: i32::MAX,
+            },
+        );
         d.executes(dur, "weather");
     }
 
@@ -200,17 +207,19 @@ fn registered_with_features(
     d.executes(t, "kill");
 
     // effect clear [<targets> [<effect>]] | give <targets> <effect> [<seconds>|infinite [<amplifier> [<hideParticles>]]]
+    // 26.4: the effect is a ResourceOrTagArgument (a mob_effect tag gives
+    // every effect in it).
     let effect = d.literal(root, "effect");
     d.requires(effect, GAMEMASTERS);
     let clear = d.literal(effect, "clear");
     d.executes(clear, "effect.clear");
     let t = d.argument(clear, "targets", ENTITIES);
     d.executes(t, "effect.clear");
-    let e = d.argument(t, "effect", ArgType::Resource(Resource::Effect));
+    let e = d.argument(t, "effect", ArgType::ResOrTag("minecraft:mob_effect"));
     d.executes(e, "effect.clear");
     let give = d.literal(effect, "give");
     let t = d.argument(give, "targets", ENTITIES);
-    let e = d.argument(t, "effect", ArgType::Resource(Resource::Effect));
+    let e = d.argument(t, "effect", ArgType::ResOrTag("minecraft:mob_effect"));
     d.executes(e, "effect.give");
     let seconds = d.argument(
         e,
@@ -379,7 +388,7 @@ fn registered_with_features(
     let a = d.argument(
         s,
         "structure",
-        ArgType::ResOrTagKey("minecraft:worldgen/structure"),
+        ArgType::ResOrTag("minecraft:worldgen/structure"),
     );
     d.executes(a, "locate.structure");
     let b = d.literal(locate, "biome");
@@ -468,9 +477,30 @@ fn registered_with_features(
         d.executes(c, "title");
     }
     let times = d.literal(t, "times");
-    let fade_in = d.argument(times, "fadeIn", ArgType::Time { min: 0 });
-    let stay = d.argument(fade_in, "stay", ArgType::Time { min: 0 });
-    let fade_out = d.argument(stay, "fadeOut", ArgType::Time { min: 0 });
+    let fade_in = d.argument(
+        times,
+        "fadeIn",
+        ArgType::Time {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
+    let stay = d.argument(
+        fade_in,
+        "stay",
+        ArgType::Time {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
+    let fade_out = d.argument(
+        stay,
+        "fadeOut",
+        ArgType::Time {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
     d.executes(fade_out, "title");
 
     super::tree_scoreboard::register(&mut d, root);
@@ -492,7 +522,7 @@ fn advancement(d: &mut Dispatcher, root: usize) {
         let t = d.argument(a, "targets", PLAYERS);
         for mode in ["only", "from", "until", "through"] {
             let m = d.literal(t, mode);
-            let id = d.argument(m, "advancement", ArgType::ResKey("minecraft:advancement"));
+            let id = d.argument(m, "advancement", ArgType::Res("minecraft:advancement"));
             d.executes(id, "advancement");
             if mode == "only" {
                 let c = d.argument(id, "criterion", ArgType::Greedy);
@@ -508,13 +538,27 @@ fn advancement(d: &mut Dispatcher, root: usize) {
 /// TimeCommand.addClockNodes.
 fn clock_nodes(d: &mut Dispatcher, node: usize) {
     let set = d.literal(node, "set");
-    let t = d.argument(set, "time", ArgType::Time { min: 0 });
+    let t = d.argument(
+        set,
+        "time",
+        ArgType::Time {
+            min: 0,
+            max: i32::MAX,
+        },
+    );
     d.executes(t, "time.set");
     let marker = d.argument(set, "timemarker", ArgType::Id("time_markers"));
     d.suggests(marker, super::Suggests::TimeMarkers);
     d.executes(marker, "time.set.marker");
     let add = d.literal(node, "add");
-    let t = d.argument(add, "time", ArgType::Time { min: i32::MIN });
+    let t = d.argument(
+        add,
+        "time",
+        ArgType::Time {
+            min: i32::MIN,
+            max: i32::MAX,
+        },
+    );
     d.executes(t, "time.add");
     let pause = d.literal(node, "pause");
     d.executes(pause, "time.pause");

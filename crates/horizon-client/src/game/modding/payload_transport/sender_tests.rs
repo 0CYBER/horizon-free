@@ -240,20 +240,28 @@ pub(super) fn connect_peer(port: u16, name: &str) -> Connection {
         .encode(),
     )
     .unwrap();
-    loop {
+    let mut threshold = None;
+    let options = loop {
         assert!(
             Instant::now() < handshake_deadline,
             "login deadline: {name}"
         );
         let (id, body) = c.recv().unwrap();
         match login::Clientbound::decode(id, &body).unwrap() {
-            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
-            login::Clientbound::LoginFinished(_) => break,
+            login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
+            login::Clientbound::LoginFinished(done) => break done.options,
             p => panic!("unexpected login packet {p:?}"),
         }
-    }
-    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-        .unwrap();
+    };
+    // LoginFinished's options turn compression on around the acknowledgement.
+    horizon_protocol::login_client::apply_connection_options(
+        &mut c,
+        options,
+        threshold,
+        None,
+        &login::Serverbound::LoginAcknowledged(Empty).encode(),
+    )
+    .unwrap();
     let local =
         horizon_client::raw_payloads::Local::capture(horizon_client::raw_payloads::Side::Client)
             .unwrap();

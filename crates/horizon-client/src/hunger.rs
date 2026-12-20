@@ -91,8 +91,9 @@ impl PlayerMotion {
     /// Whether `FoodData.tick` would do nothing but `timer = 0` this tick: no exhaustion to pay (at most 4),
     /// food left (the starvation branch is for food at 0 or below), and no healing to count (natural
     /// regeneration off, or the health not below a maximum that is current: its attribute instance is not
-    /// dirty, so `is_hurt`'s read recomputes nothing, or the health at 0 or below or NaN, which `is_hurt`
-    /// answers false before it reads the maximum). False whenever the full tick has anything to do or to read.
+    /// dirty, so `can_heal_naturally`'s read recomputes nothing, or the health at 0 or below or NaN, which
+    /// `can_heal_naturally` answers false before it reads the maximum). False whenever the full tick has
+    /// anything to do or to read.
     fn food_tick_idle(&self, rules: HealthRules) -> bool {
         let food = &self.health.food;
         // `exhaustion > 4.0` is false for NaN too, as in `FoodData::tick`.
@@ -111,7 +112,7 @@ impl PlayerMotion {
         self.attributes
             .clean_value_of("minecraft:max_health")
             .is_some_and(|max| {
-                // Incomparable (a NaN maximum) is not Less, as `is_hurt`'s `<` answers false there.
+                // Incomparable (a NaN maximum) is not Less, as `can_heal_naturally`'s `<` answers false there.
                 health.partial_cmp(&(max as f32)) != Some(std::cmp::Ordering::Less)
             })
     }
@@ -231,7 +232,7 @@ impl FoodWorld for TickWorld<'_> {
     fn natural_regeneration(&mut self, _: (), _: &mut FoodData) -> Result<bool> {
         Ok(self.rules.natural_regeneration)
     }
-    fn is_hurt(&mut self, _: &mut FoodData) -> Result<bool> {
+    fn can_heal_naturally(&mut self, _: &mut FoodData) -> Result<bool> {
         let health = self
             .data
             .get(self.ids.health)
@@ -249,7 +250,7 @@ impl FoodWorld for TickWorld<'_> {
             as f32;
         Ok(health < max_health)
     }
-    fn heal(&mut self, _: &mut FoodData, mut amount: f32) -> Result<()> {
+    fn heal_naturally(&mut self, _: &mut FoodData, mut amount: f32) -> Result<()> {
         let mut cancel = false;
         native_living_heal(self.context, self.entity as u32, &mut amount, &mut cancel);
         if cancel {
@@ -263,7 +264,7 @@ impl FoodWorld for TickWorld<'_> {
             *self.dead,
             &mut observer,
         )?
-        .heal(amount)?;
+        .heal_naturally(amount)?;
         native_living_heal_cause(self.context, self.entity as u32, "satiated", amount);
         Ok(())
     }

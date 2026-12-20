@@ -19,6 +19,8 @@ pub enum ServerDamageError<E, A = LookupError> {
     Attribute(A),
     Data(DataError<E>),
     Environment(E),
+    InvalidArmorClamp,
+    InvalidHealthClamp,
 }
 impl<E: fmt::Display, A: fmt::Debug> fmt::Display for ServerDamageError<E, A> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -26,6 +28,8 @@ impl<E: fmt::Display, A: fmt::Debug> fmt::Display for ServerDamageError<E, A> {
             Self::Attribute(e) => write!(f, "damage attribute lookup: {e:?}"),
             Self::Data(e) => e.fmt(f),
             Self::Environment(e) => e.fmt(f),
+            Self::InvalidArmorClamp => write!(f, "invalid armor clamp range"),
+            Self::InvalidHealthClamp => write!(f, "invalid health clamp range"),
         }
     }
 }
@@ -34,6 +38,7 @@ fn health_error<E, A>(e: PlayerHealthError<E, A>) -> ServerDamageError<E, A> {
     match e {
         PlayerHealthError::Attribute(e) => ServerDamageError::Attribute(e),
         PlayerHealthError::Data(e) => ServerDamageError::Data(e),
+        PlayerHealthError::InvalidHealthClamp => ServerDamageError::InvalidHealthClamp,
     }
 }
 pub trait ServerDamageEnvironment<A: HealthAttributes = EntityAttributes>:
@@ -186,6 +191,9 @@ impl<A: HealthAttributes, E: ServerDamageEnvironment<A>> ArmorWorld
         self.environment
             .modify_armor_effectiveness(l, w, v)
             .map_err(ServerDamageError::Environment)
+    }
+    fn invalid_armor_clamp(&mut self) -> Self::Error {
+        ServerDamageError::InvalidArmorClamp
     }
 }
 impl<A: HealthAttributes, E: ServerDamageEnvironment<A>> DamageReductionWorld

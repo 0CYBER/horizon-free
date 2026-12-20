@@ -269,6 +269,7 @@ fn hit_attempts_reach_the_listener_once_including_refusals() {
                 bypassed: false,
                 pierce: false,
                 angle: 0.0,
+                weapon_knocks_back_even_with_zero_damage: false,
             };
             let id = game
                 .motion

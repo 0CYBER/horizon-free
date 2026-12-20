@@ -287,23 +287,32 @@ impl RangeChoiceSampler {
         needed: Option<&[u64]>,
     ) -> Result<(), SampleError> {
         check_exact_buffer(buffer, volume)?;
-        // Vanilla evaluates the in-range branch before the selector in bulk.
-        sample_with(&*self.when_in_range, context, buffer, volume, needed)?;
         context.with_buffer(volume.size(), |context, input| {
             sample_with(&*self.input, context, input, volume, needed)?;
-            // The other branch is read only where the selector is out of range, so it need
-            // not be sampled elsewhere. It is still asked, in vanilla's order.
-            let outside_needed = needed_where(input, volume, needed, |v| !self.contains(v));
-            let outside_needed = outside_needed.as_deref();
-            context.with_buffer(volume.size(), |context, outside| {
-                sample_with(
-                    &*self.when_out_of_range,
-                    context,
-                    outside,
-                    volume,
-                    outside_needed,
-                )?;
-                self.choose(buffer, input, outside);
+            // The first cell selects the branch that writes directly into the result.
+            // A uniform selector never evaluates the other branch.
+            let inside = self.contains(input[0]);
+            let (first, other) = if inside {
+                (&self.when_in_range, &self.when_out_of_range)
+            } else {
+                (&self.when_out_of_range, &self.when_in_range)
+            };
+            sample_with(&**first, context, buffer, volume, needed)?;
+            let use_other = |value| self.contains(value) != inside;
+            if !input.iter().copied().any(use_other) {
+                return Ok(());
+            }
+            let mask = needed_where(input, volume, needed, use_other);
+            context.with_buffer(volume.size(), |context, scratch| {
+                sample_with(&**other, context, scratch, volume, mask.as_deref())?;
+                // Keep the first branch where the selector agrees with the first cell and
+                // take the other's elsewhere, as a branchless select.
+                if inside {
+                    self.choose(buffer, input, scratch);
+                } else {
+                    self.choose(scratch, input, buffer);
+                    buffer.copy_from_slice(scratch);
+                }
                 Ok(())
             })
         })
@@ -502,11 +511,16 @@ impl std::error::Error for InvalidIntervals {}
 
 /// Compiled interval selection. Threshold order is preserved, including NaNs
 /// and equal thresholds; sorting and codec validation belong to the compiler.
+/// `single_threshold` selects vanilla's one-threshold sampler, whose bulk
+/// path samples the other branch into one scratch buffer before copying any
+/// differing cells; the multi-threshold sampler instead samples each other
+/// branch lazily at its first differing cell and copies as it goes.
 #[derive(Clone, Debug)]
 pub struct IntervalSelectSampler {
     input: Arc<dyn DensitySampler>,
     thresholds: Vec<f32>,
     branches: Vec<Arc<dyn DensitySampler>>,
+    single_threshold: bool,
 }
 impl IntervalSelectSampler {
     pub fn new(
@@ -521,7 +535,23 @@ impl IntervalSelectSampler {
             input,
             thresholds,
             branches,
+            single_threshold: false,
         })
+    }
+    /// Vanilla's `SingleThresholdSampler`: one threshold, an if-below branch
+    /// (index 0) and an if-above branch (index 1).
+    pub fn new_single_threshold(
+        input: Arc<dyn DensitySampler>,
+        threshold: f32,
+        if_below: Arc<dyn DensitySampler>,
+        if_above: Arc<dyn DensitySampler>,
+    ) -> Self {
+        Self {
+            input,
+            thresholds: vec![threshold],
+            branches: vec![if_below, if_above],
+            single_threshold: true,
+        }
     }
     fn select(&self, value: f32) -> usize {
         self.thresholds
@@ -555,7 +585,7 @@ impl DensitySampler for IntervalSelectSampler {
         buffer: &mut [f32],
         volume: DensityVolume,
     ) -> Result<(), SampleError> {
-        self.sample_select(context, buffer, volume, None)
+        self.sample_select_vanilla(context, buffer, volume)
     }
     fn sample_needed(
         &self,
@@ -564,10 +594,78 @@ impl DensitySampler for IntervalSelectSampler {
         volume: DensityVolume,
         needed: &[u64],
     ) -> Result<(), SampleError> {
-        self.sample_select(context, buffer, volume, usable_mask(needed, volume))
+        match usable_mask(needed, volume) {
+            Some(needed) => self.sample_select(context, buffer, volume, Some(needed)),
+            None => self.sample_select_vanilla(context, buffer, volume),
+        }
     }
 }
 impl IntervalSelectSampler {
+    /// Vanilla's bulk path: sample the input into scratch, write the first
+    /// cell's branch straight into the output, then handle the rest starting
+    /// at the first cell selecting a different branch. A branch that another
+    /// cell selects is sampled only when that cell is reached; a failure
+    /// leaves the cells written so far in the output. The single-threshold
+    /// sampler instead completes the other branch into scratch before
+    /// copying any differing cell.
+    fn sample_select_vanilla(
+        &self,
+        context: &mut SamplerContext,
+        buffer: &mut [f32],
+        volume: DensityVolume,
+    ) -> Result<(), SampleError> {
+        check_exact_buffer(buffer, volume)?;
+        let volume_size = volume.size();
+        context.with_buffer(volume_size, |context, input| {
+            sample_with(&*self.input, context, input, volume, None)?;
+            let first = self.select(input[0]);
+            sample_with(&*self.branches[first], context, buffer, volume, None)?;
+            let first_diff = (1..volume_size)
+                .find(|&index| self.select(input[index]) != first)
+                .unwrap_or(volume_size);
+            if first_diff == volume_size {
+                return Ok(());
+            }
+            if self.single_threshold {
+                let other = 1 - first;
+                return context.with_buffer(volume_size, |context, scratch| {
+                    sample_with(&*self.branches[other], context, scratch, volume, None)?;
+                    for index in first_diff..volume_size {
+                        if self.select(input[index]) != first {
+                            buffer[index] = scratch[index];
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            let others = self.branches.len() - 1;
+            let total = volume_size
+                .checked_mul(others)
+                .filter(|count| *count <= isize::MAX as usize / size_of::<f32>())
+                .ok_or(DensityError::VolumeTooLarge)?;
+            context.with_buffer(total, |context, values| {
+                let mut sampled = vec![false; self.branches.len()];
+                for index in first_diff..volume_size {
+                    let selected = self.select(input[index]);
+                    if selected == first {
+                        continue;
+                    }
+                    let slot = if selected < first {
+                        selected
+                    } else {
+                        selected - 1
+                    };
+                    if !sampled[selected] {
+                        sampled[selected] = true;
+                        let chunk = &mut values[slot * volume_size..(slot + 1) * volume_size];
+                        sample_with(&*self.branches[selected], context, chunk, volume, None)?;
+                    }
+                    buffer[index] = values[slot * volume_size + index];
+                }
+                Ok(())
+            })
+        })
+    }
     /// The volume, or with `needed` only the Ys it sets.
     fn sample_select(
         &self,

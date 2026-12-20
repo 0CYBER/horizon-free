@@ -71,17 +71,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .encode(),
     )?;
+    let mut threshold = None;
     loop {
         let (id, payload) = c.recv()?;
+        // An older server compresses as soon as it says so, and its login_finished has no options.
+        if version.is_some() {
+            use horizon_protocol::{
+                buf::{Codec, Reader},
+                ids::login::clientbound as cb,
+            };
+            let mut r = Reader::new(&payload);
+            match id {
+                cb::SETUP_COMPRESSION => c.set_compression(r.varint()?),
+                cb::LOGIN_FINISHED => {
+                    let profile = login::GameProfile::read(&mut r)?;
+                    println!(
+                        "logged in as {} {}",
+                        profile.name,
+                        horizon_protocol::crypto::uuid_string(profile.uuid)
+                    );
+                    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())?;
+                    break;
+                }
+                cb::LOGIN_DISCONNECT => {
+                    return Err(login::Disconnect::read(&mut r)?.reason_json.into());
+                }
+                other => println!("login: packet {other}"),
+            }
+            continue;
+        }
         match login::Clientbound::decode(id, &payload)? {
-            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+            login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
             login::Clientbound::LoginFinished(p) => {
                 println!(
                     "logged in as {} {}",
                     p.profile.name,
                     horizon_protocol::crypto::uuid_string(p.profile.uuid)
                 );
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())?;
+                // LoginFinished's options turn compression on around the acknowledgement.
+                horizon_protocol::login_client::apply_connection_options(
+                    &mut c,
+                    p.options,
+                    threshold,
+                    None,
+                    &login::Serverbound::LoginAcknowledged(Empty).encode(),
+                )?;
                 break;
             }
             login::Clientbound::Disconnect(p) => return Err(p.reason_json.into()),

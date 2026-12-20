@@ -3618,7 +3618,6 @@ impl Audio {
             stream: false,
             preload: false,
             attenuation_distance: 16,
-            sentinel: crate::sound_events::Sentinel::None,
         });
         instance.chosen = true;
         let id = if after == 0 {

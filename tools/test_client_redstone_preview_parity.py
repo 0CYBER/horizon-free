@@ -42,7 +42,9 @@ def main():
     with (work / 'rust.log').open('w', encoding='utf-8') as output:
         base.run(['cargo', 'test', '--locked', '-p', 'horizon-client', '--lib',
                   'game::remote::tests::placement_preview_checks_obstruction_without_changing_the_level',
-                  '--', '--exact'], stdout=output)
+                  '--', '--exact'], stdout=output,
+                 # Compiles horizon-client's whole test binary; a cold cache takes longer than 900 s.
+                 timeout=3600)
     if '1 passed; 0 failed' not in (work / 'rust.log').read_text(encoding='utf-8'):
         raise AssertionError('placement preview regression did not run')
     with (work / 'rust-attack.log').open('w', encoding='utf-8') as output:

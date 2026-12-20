@@ -2485,7 +2485,7 @@ mod tests {
         let mut data = horizon_core::nbt::Compound::new();
         data.insert(
             "DataVersion".into(),
-            horizon_core::nbt::Tag::Int(horizon_world::DATA_VERSION),
+            horizon_core::nbt::Tag::Int(horizon_world::WORLD_DATA_VERSION),
         );
         crate::save::write_dat(
             &root.join("level.dat"),

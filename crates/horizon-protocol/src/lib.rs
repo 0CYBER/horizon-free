@@ -19,6 +19,8 @@ pub mod hash_ops;
 pub mod head_rotation_sync;
 pub mod ids;
 pub mod item;
+pub mod login_client;
+pub mod login_server;
 pub mod map_custom_data;
 pub mod menu_extra;
 pub mod mod_list;

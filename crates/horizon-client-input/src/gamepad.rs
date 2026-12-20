@@ -414,7 +414,7 @@ pub const ACTIONS: &[(&str, Option<Button>)] = &[
     // Horizon's emote wheel: no button is free by default; the stick's cursor picks.
     ("key.emote", None),
     ("key.fullscreen", None),
-    ("key.socialInteractions", None),
+    ("key.otherPlayers", None),
     ("key.quickActions", None),
     ("key.saveToolbarActivator", None),
     ("key.loadToolbarActivator", None),
@@ -2177,7 +2177,7 @@ mod tests {
         let defaults = PadSettings::default();
         for action in [
             "key.fullscreen",
-            "key.socialInteractions",
+            "key.otherPlayers",
             "key.quickActions",
             "key.saveToolbarActivator",
             "key.loadToolbarActivator",

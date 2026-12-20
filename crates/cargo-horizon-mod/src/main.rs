@@ -583,7 +583,7 @@ fn new_code(
     let (manifest, metadata) = if native {
         (
             format!(
-                "{}\n[native]\ngame = \"26.3\"\nhorizon = \"{horizon}\"\nmixins = \"{}\"\n",
+                "{}\n[native]\ngame = \"26.4\"\nhorizon = \"{horizon}\"\nmixins = \"{}\"\n",
                 include_str!("../template/native/horizon-mod.toml"),
                 horizon_mod_package::mixins_tool::REV,
             ),

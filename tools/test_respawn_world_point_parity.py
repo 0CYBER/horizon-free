@@ -29,7 +29,7 @@ PROGRAM = {
                 'disconnect/save/copy personal file', 'same UUID rejoin',
                 'snapshot before', 'kill @s', 'snapshot dead',
                 'ClientCommand action0', 'one delivery world tick', 'receipt', 'snapshot after', 'disconnect/save'],
-    'strict': ['complete packet99 fields/count/order relative to Respawn84',
+    'strict': ['complete set_default_spawn_position fields/count/order relative to respawn',
                'actual UUID/type/Health/mode and unchanged pre-death Pos; landing blockP', 'saved forced personal configuration',
                'world point unchanged', 'floor/air/load', 'actual join deltas2; clock delta configured0/before2/dead2/after3'],
     'diagnostic': ['every full raw packet in both directions/order', 'complete player bodies',
@@ -197,7 +197,7 @@ def default_point(entry):
     pos = [signed(packed >> 38, 26), signed(packed & 4095, 12),
            signed((packed >> 12) & 0x3ffffff, 26)]
     angles = raw[offset + 8:offset + 16]
-    assert len(angles) == 8 and offset + 16 == len(raw), 'complete packet99 required'
+    assert len(angles) == 8 and offset + 16 == len(raw), 'complete set_default_spawn_position required'
     yaw, pitch = struct.unpack('>ff', angles)
     return {'dimension': dimension, 'pos': pos, 'yaw': yaw, 'pitch': pitch,
             'angle_bits': angles.hex(), 'wire': raw.hex()}
@@ -230,12 +230,12 @@ def facts(build, label):
     for n, conn in enumerate(sessions):
         play = [e for e in entries if e['conn'] == conn and e.get('state') == 'play']
         inbound = [e for e in play if e['dir'] == 's2c']
-        respawns = [i for i, e in enumerate(inbound) if e['id'] == 84]
-        points = [(i, default_point(e)) for i, e in enumerate(inbound) if e['id'] == 99]
+        respawns = [i for i, e in enumerate(inbound) if e['name'] == 'respawn']
+        points = [(i, default_point(e)) for i, e in enumerate(inbound) if e['name'] == 'set_default_spawn_position']
         result[f'network/{n}/initial-points'] = [p for i, p in points if not respawns or i < respawns[0]]
         result[f'network/{n}/respawns'] = len(respawns)
         result[f'network/{n}/after-points'] = [p for i, p in points if respawns and i > respawns[0]]
-        result[f'network/{n}/respawn-actions'] = [e['data'] for e in play if e['dir'] == 'c2s' and e['id'] == 12]
+        result[f'network/{n}/respawn-actions'] = [e['data'] for e in play if e['dir'] == 'c2s' and e['name'] == 'client_command']
     return json.loads(json.dumps(result))
 
 

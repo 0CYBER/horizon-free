@@ -4,7 +4,7 @@ import com.google.gson.*;
 import com.mojang.blaze3d.platform.FramerateLimitTracker;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.Window;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import net.minecraft.client.gui.GuiPipeline;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -99,11 +99,15 @@ public final class VanillaGameLoopOracle {
 
     static final class StubServer extends MinecraftServer {
         StubServer() {
-            super(null, null, null, null, null, null, null, null, null, false, null);
+            super(null, null, null, null, null, null, null, null, null, false, null, 0L);
         }
 
         @Override public PlayerList getPlayerList() { return stubPlayers; }
         @Override public CommandSourceStack createCommandSourceStack() { return stubStack; }
+        @Override public void sendSystemMessage(Component component) {
+            var contents = (TranslatableContents) component.getContents();
+            reports.add(contents.getArgs()[0] + " " + contents.getArgs()[1]);
+        }
         @Override public void onTickRateChanged() { }
         @Override protected boolean initServer() { return false; }
         @Override public net.minecraft.server.permissions.LevelBasedPermissionSet operatorUserPermissions() { return null; }
@@ -181,7 +185,7 @@ public final class VanillaGameLoopOracle {
             if (x0 == 0 && x1 == guiWidth()) background = color >>> 24;
             else bar = color >>> 24;
         }
-        @Override public void blit(RenderPipeline pipeline, Identifier id, int x, int y, float u, float v,
+        @Override public void blit(GuiPipeline pipeline, Identifier id, int x, int y, float u, float v,
                                    int w, int h, int sw, int sh, int tw, int th, int color) {
             logo = color >>> 24;
         }
@@ -203,6 +207,8 @@ public final class VanillaGameLoopOracle {
         var overlay = new LoadingOverlay(shell, pending, result -> callbacks[0]++, true);
         gui.setOverlay(overlay);
         var progress = field(LoadingOverlay.class, "currentProgress");
+        // 26.4 eases the bar in update(DeltaTracker) by the real time since the last frame.
+        var frames = new DeltaTracker.Timer(20f, c.getAsJsonArray("ops").get(0).getAsJsonArray().get(0).getAsLong(), d -> d);
         try {
             for (var entry : c.getAsJsonArray("ops")) {
                 var op = entry.getAsJsonArray();
@@ -212,7 +218,9 @@ public final class VanillaGameLoopOracle {
                 if (ms >= c.get("done").getAsLong()) pending.work.complete(null);
                 graphics.background = graphics.logo = graphics.bar = -1;
                 overlay.tick();
-                overlay.extractRenderState(graphics, 0, 0, 0);
+                frames.advanceRealTime(ms);
+                overlay.update(frames);
+                overlay.extractRenderState(graphics);
                 out.println("reload " + ms + " " + callbacks[0] + " " + fb(progress.getFloat(overlay))
                     + " " + graphics.background + " " + graphics.logo + " " + graphics.bar + " " + (gui.overlay() == null));
             }
@@ -279,7 +287,7 @@ public final class VanillaGameLoopOracle {
                     m.endTickWork();
                     spend.setLong(m, before + (op.get(1).getAsLong() - startTime.getLong(m)));
                 }
-                case "stopsprint" -> result = " " + m.stopSprinting();
+                case "stopsprint" -> result = " " + m.stopSprinting(stubStack);
                 case "tick" -> m.tick();
                 default -> throw new IllegalArgumentException(name);
             }
@@ -337,6 +345,7 @@ public final class VanillaGameLoopOracle {
         field(Minecraft.class, "window").set(mc, window);
         field(Minecraft.class, "options").set(mc, options);
         field(Minecraft.class, "framerateLimitTracker").set(mc, make(FramerateLimitTracker.class));
+        field(Minecraft.class, "gui").set(mc, make(Gui.class));
         field(Minecraft.class, "tutorial").set(mc, make(Tutorial.class));
         StubPlayer player = make(StubPlayer.class);
         player.scoping = c.get("scoping").getAsBoolean();
@@ -398,6 +407,7 @@ public final class VanillaGameLoopOracle {
         options.discreteMouseScroll().set(c.get("discrete").getAsBoolean());
         options.mouseWheelSensitivity().set(d(c.get("sens")));
         MouseHandler h = handler(mc);
+        field(Minecraft.class, "mouseHandler").set(mc, h);
         out.println("scroll");
         for (var e : c.getAsJsonArray("ops")) {
             var op = e.getAsJsonArray();

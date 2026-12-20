@@ -200,7 +200,7 @@ impl Game<'_> {
                 &path,
                 Tag::compound([
                     ("data", self.border.pack()),
-                    ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                    ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
                 ]),
             )
         {
@@ -285,7 +285,7 @@ impl Game<'_> {
             &path,
             Tag::compound([
                 ("data", board.pack()),
-                ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
             ]),
         ) {
             log::warn!("the scoreboard was not written: {e}");

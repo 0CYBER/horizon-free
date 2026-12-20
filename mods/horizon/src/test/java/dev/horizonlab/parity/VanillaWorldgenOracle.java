@@ -22,7 +22,7 @@ public final class VanillaWorldgenOracle {
         var noises=new net.minecraft.core.MappedRegistry<NormalNoise>(net.minecraft.core.registries.Registries.NOISE,com.mojang.serialization.Lifecycle.stable());
         var densities=new net.minecraft.core.MappedRegistry<net.minecraft.world.level.levelgen.densityfunction.DensityFunction>(net.minecraft.core.registries.Registries.DENSITY_FUNCTION,com.mojang.serialization.Lifecycle.stable());
         var noiseLookup=noises.createRegistrationLookup();var densityLookup=densities.createRegistrationLookup();
-        var ops=net.minecraft.resources.RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.resources.RegistryOps.RegistryInfoLookup() {
+        var ops=net.minecraft.resources.RegistryOps.create(JsonOps.INSTANCE,new net.minecraft.core.HolderGetter.Provider() {
             public <T> java.util.Optional<net.minecraft.core.HolderGetter<T>> lookup(net.minecraft.resources.ResourceKey<? extends net.minecraft.core.Registry<? extends T>> key) {
                 if(key.equals(net.minecraft.core.registries.Registries.NOISE))return (java.util.Optional<net.minecraft.core.HolderGetter<T>>)(java.util.Optional<?>)java.util.Optional.of(noiseLookup);
                 if(key.equals(net.minecraft.core.registries.Registries.DENSITY_FUNCTION))return (java.util.Optional<net.minecraft.core.HolderGetter<T>>)(java.util.Optional<?>)java.util.Optional.of(densityLookup);
@@ -53,7 +53,7 @@ public final class VanillaWorldgenOracle {
             functions.put("depth",router.depth());functions.put("ridges",router.ridges());
             functions.put("chunk_surface_level",router.chunkSurfaceLevel());functions.put("final_density",router.finalDensity());
         }
-        var state=net.minecraft.world.level.levelgen.RandomState.create(noises,seed,legacy,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),63,router);
+        var state=new net.minecraft.world.level.levelgen.RandomState(noises,seed,legacy,router,new net.minecraft.world.level.levelgen.VerticalAnchor.Context(-64,384,63));
         var compilerField=state.getClass().getDeclaredField("densityFunctionCompiler");compilerField.setAccessible(true);
         var compiler=(net.minecraft.world.level.levelgen.densityfunction.DensityFunctionCompiler)compilerField.get(state);
         var contextField=compiler.getClass().getDeclaredField("context");contextField.setAccessible(true);
@@ -117,7 +117,7 @@ public final class VanillaWorldgenOracle {
                 for(var position:positions)out.println("biome "+resolver.getNoiseBiome(position[0],position[1],position[2]).unwrapKey().orElseThrow().identifier());
                 // F3's Biome builder line (MultiNoiseBiomeSource.addDebugInfo) at block positions.
                 int[][] feet={{0,64,0},{-17,-64,32},{1000,100,-2000},{30000000,319,-30000000},{Integer.MIN_VALUE,Integer.MAX_VALUE,-1}};
-                for(var position:feet){var lines=new java.util.ArrayList<String>();source.addDebugInfo(lines,new net.minecraft.core.BlockPos(position[0],position[1],position[2]),climate);for(var line:lines)out.println("biomedebug "+line);}
+                for(var position:feet){var parts=new java.util.ArrayList<String>();source.addDebugInfo((label,value)->parts.add(value),new net.minecraft.core.BlockPos(position[0],position[1],position[2]),climate);out.println("biomedebug Biome builder PV: "+parts.get(0)+" C: "+parts.get(1)+" E: "+parts.get(2)+" T: "+parts.get(3)+" H: "+parts.get(4));}
                 int[][] minima={{-5,-16,8},{-4,-16,8},{Integer.MAX_VALUE-1,Integer.MIN_VALUE,-1}},extents={{3,4,2},{3,4,2},{2,2,2}};
                 for(int v=0;v<3;v++) {
                     var min=minima[v];var size=extents[v];

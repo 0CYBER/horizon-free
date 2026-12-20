@@ -286,7 +286,13 @@ fn biome_writes_roll_back_and_only_the_root_commit_notifies_clients() {
         };
         assert_eq!(packet.chunks.len(), 1);
         assert_eq!(packet.chunks[0].pos, [0, 0]);
-        let sections = packet.chunks[0].biomes(24, 8).unwrap();
+        // 26.4 sends a biome per block; each quart cell's centre block holds the cell's biome.
+        let sections: Vec<_> = packet.chunks[0]
+            .biomes(24, 8)
+            .unwrap()
+            .iter()
+            .map(|b| horizon_protocol::chunk::noise_biomes_of(b, 7))
+            .collect();
         // Y = 64 is section 8 above min-y -64; local quart (0, 0, 0).
         assert_eq!(sections[8].get(0), 1);
         assert_eq!(sections[8].get(1), 0);

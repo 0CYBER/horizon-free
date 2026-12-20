@@ -1565,9 +1565,9 @@ impl Fuzz {
             }
             60..=66 => {
                 self.sequence += 1;
-                // The whole stack dropped, one item dropped, the use released, the hands
-                // swapped.
-                let action = [4, 5, 6, 7, 7][self.rng.below(5)];
+                // The whole stack dropped, one item dropped, the use released, the use
+                // cancelled, the hands swapped.
+                let action = [4, 5, 6, 7, 8, 8][self.rng.below(6)];
                 let before = placed(game);
                 self.packet(
                     game,
@@ -1583,9 +1583,10 @@ impl Fuzz {
                     4 => "drop",
                     5 => "drop_one",
                     6 => "release_use",
+                    7 => "cancel_use",
                     _ => "swap_hands",
                 });
-                if action == 7 && before != placed(game) {
+                if action == 8 && before != placed(game) {
                     self.count("swapped_hands");
                 }
             }

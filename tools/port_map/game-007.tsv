@@ -18,7 +18,7 @@ SteppedInterpolationHandler.InterpolationData.addRotation	skip:other		same: no c
 SteppedInterpolationHandler.InterpolationData.addStep	port	crates/horizon-world/src/stepped_interpolation.rs::add_step
 SteppedInterpolationHandler.InterpolationData.addSteps	port	crates/horizon-world/src/stepped_interpolation.rs::add_steps
 SteppedInterpolationHandler.InterpolationData.getInterpolationTicks	inline	crates/horizon-world/src/stepped_interpolation.rs::add_steps	the sum of the steps' ticks
-SteppedInterpolationHandler.InterpolationData.getNewPositionAndRotation	port	crates/horizon-world/src/stepped_interpolation.rs::new_position
+SteppedInterpolationHandler.InterpolationData.getNewPositionAndRotation	port	crates/horizon-world/src/stepped_interpolation.rs::SteppedInterpolation::advance
 SteppedInterpolationTracker.addStep	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::add_step	a bounced position (`sync_position`) becomes a step with the ticks since the last one, when any passed
 SteppedInterpolationTracker.updateTracking	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	sendChanges counts the ticks since the last step and marks a bounce (`sync_position`) at once
 SteppedInterpolationTracker.getPositionPath	inline	crates/horizon-client/src/lan/entity.rs::ServerEntity::send_changes	a stepped path when any step was tracked, else a linear one; the tracked steps are cleared after the path is sent

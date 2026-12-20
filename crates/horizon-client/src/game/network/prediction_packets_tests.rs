@@ -741,7 +741,7 @@ impl Bench {
                 Self::send(
                     game,
                     S::PlayerAction(play::PlayerAction {
-                        action: 7,
+                        action: 8,
                         pos: [0; 3],
                         direction: 0,
                         sequence: 0,

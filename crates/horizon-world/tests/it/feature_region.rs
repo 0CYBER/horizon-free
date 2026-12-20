@@ -358,7 +358,10 @@ fn live_center_upgrade_policy_observes_callback_transitions() {
             calls.push((p, flags));
             let center = region.chunk_mut(0, 0)?;
             match flags {
-                1 => center.set_generation_stage(PreLightChunkStage::Features),
+                1 => {
+                    center.update_retro_gen_status(ChunkStatus::Features);
+                    center.set_generation_stage(PreLightChunkStage::Features);
+                }
                 2 => center.set_below_zero_retrogen(Some(
                     BelowZeroRetrogen::new(ChunkStatus::Full, vec![]).unwrap(),
                 )),

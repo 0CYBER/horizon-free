@@ -2337,6 +2337,15 @@ impl Game<'_> {
         at: [f64; 3],
         items: &[Option<ItemStack>],
     ) {
+        // ContainerEntity.chestVehicleRemoved (26.4): the contents spill on a
+        // destroying removal only with the entity_drops gamerule on.
+        if !self
+            .ui
+            .rules
+            .bool_at(horizon_client::gamerules::vanilla::ENTITY_DROPS)
+        {
+            return;
+        }
         for stack in items {
             let count = stack.as_ref().map_or(0, |s| s.count);
             let pieces = horizon_world::level::removal::drop_item_stack_at(

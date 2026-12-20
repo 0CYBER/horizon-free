@@ -72,13 +72,21 @@ public final class VanillaDecorationOracle {
                 try {sorted=FeatureSorter.buildFeaturesPerStep(new ArrayList<>(possible),b->settingsGetter.apply(b).features(),true);}
                 catch(IllegalStateException error){out.println("plan error");continue;}
                 stepsField.set(generator,(Supplier<List<FeatureSorter.StepFeatureData>>)(()->sorted));out.println("plan ok");
-                var factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,Strategy.createForBiomes(ids),holders.get(biomeCount),null);
+                var factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,holders.get(biomeCount),Strategy.createForNoiseBiomes(ids),null,Strategy.createForBiomes(ids),null);
                 var cp=new ChunkPos(f.get("cx").getAsInt(),f.get("cz").getAsInt());var chunks=new HashMap<ChunkPos,ProtoChunk>();
                 var palettes=f.getAsJsonArray("palettes");int ordinal=0;
                 for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++) {
                     var pos=new ChunkPos(cp.x()+dx,cp.z()+dz);var chunk=new ProtoChunk(pos,UpgradeData.EMPTY,LevelHeightAccessor.create(min,height),factory,null);
                     final var values=palettes.get(ordinal++).getAsJsonArray();
-                    chunk.fillBiomesFromNoise((x,y,z)->holders.get(values.get(Math.floorMod((y-(min>>2))*16+(z&3)*4+(x&3),values.size())).getAsInt()));chunks.put(pos,chunk);
+                    chunk.fillNoiseBiomesFromNoise(factory,(x,y,z)->holders.get(values.get(Math.floorMod((y-(min>>2))*16+(z&3)*4+(x&3),values.size())).getAsInt()));
+                    int cell=0;
+                    for(int sy=0;sy<height/16;sy++) {
+                        var container=(PalettedContainer<Holder<Biome>>)chunk.getSection(sy).getBiomes();
+                        for(int y=0;y<4;y++)for(int z=0;z<4;z++)for(int x=0;x<4;x++) {
+                            container.set(x,y,z,holders.get(values.get(cell++%values.size()).getAsInt()));
+                        }
+                    }
+                    chunks.put(pos,chunk);
                 }
                 var access=new RegistryAccess.ImmutableRegistryAccess(List.of(structures,placed)).freeze();
                 var world=(WorldGenLevel)Proxy.newProxyInstance(WorldGenLevel.class.getClassLoader(),new Class<?>[]{WorldGenLevel.class},(proxy,method,values)->switch(method.getName()) {

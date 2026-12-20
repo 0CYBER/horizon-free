@@ -392,7 +392,7 @@ fn named_definitions_follow_the_block_state_fanout() {
 
     let mut render: J = serde_json::from_str(
         r#"{"minecraft:test":{
-        "default":0,"can_occlude":true,"bars_tag":false,"rule":"never",
+        "default":0,"can_occlude":true,"bars_tag":false,"face_occluding_ice_tag":false,"rule":"never",
         "states":[0,1]}}"#,
     )
     .unwrap();

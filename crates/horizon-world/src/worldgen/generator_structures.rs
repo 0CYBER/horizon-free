@@ -1403,9 +1403,8 @@ pub(super) fn read_saved_start(
     bindings: &FeatureBlockBindings<'_>,
 ) -> Option<StructureStart> {
     use horizon_core::nbt::Tag;
-    if !matches!(tag.get("id"), Some(Tag::String(id)) if id.to_string_lossy() == def.name) {
-        return None;
-    }
+    // Vanilla 26.4's StructureStart.load takes the structure separately
+    // and createTag no longer writes an id; `def` is authoritative here.
     let int = |key| super::structure::saved_legacy::int(tag, key);
     if ChunkPos::new(int("ChunkX"), int("ChunkZ")) != chunk {
         return None;

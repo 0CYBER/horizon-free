@@ -164,8 +164,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     sup!()
                 }
             }
-            Class::AmethystCluster | Class::ShelfMushroom => {
-                if class == Class::AmethystCluster {
+            Class::AbstractCrystalCluster | Class::AmethystCluster | Class::ShelfMushroom => {
+                if matches!(
+                    class,
+                    Class::AbstractCrystalCluster | Class::AmethystCluster
+                ) {
                     self.waterlogged_tick(state, pos);
                 }
                 survive_or_air!(dir == b.facing(state).opposite())
@@ -623,6 +626,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     sup!()
                 }
             }
+            Class::Jukebox => table.set_bool(
+                state,
+                p.playlist_mode,
+                self.jukebox_is_in_playlist_mode(pos),
+            ),
             Class::Ladder => {
                 if dir.opposite() == b.facing(state) && !self.can_survive(state, pos) {
                     return Some(air);
@@ -633,7 +641,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             Class::Leaves => {
                 self.waterlogged_tick(state, pos);
                 let distance = self.leaf_distance_at(nstate) + 1;
-                if distance != 1 || table.int(state, p.distance) != distance {
+                if table.int(state, p.distance) != distance {
                     self.schedule_tick(pos, block, 1);
                 }
                 state
@@ -929,6 +937,18 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         self.game_event_state(pos, "minecraft:block_activate", state);
     }
 
+    /// `JukeboxBlockEntity.isInPlaylistMode`: the block above is a
+    /// `JUKEBOX_CONTAINERS` tag member holding a container block entity,
+    /// except a chest that is one half of a double chest.
+    pub(crate) fn jukebox_is_in_playlist_mode(&self, pos: BlockPos) -> bool {
+        let b = self.b;
+        let above_pos = above(pos);
+        let above_state = self.above_state(pos);
+        b.in_set(above_state, &b.tags.jukebox_containers)
+            && self.level.block_entity_is_container(above_pos)
+            && !(b.instance_of(above_state, Class::Chest)
+                && b.table.text(above_state, b.props.kind) != "single")
+    }
     fn bed_neighbour_direction(&self, state: BlockStateId) -> Direction {
         let facing = self.b.facing(state);
         if self.b.table.text(state, self.b.props.part) == "foot" {
@@ -1076,7 +1096,16 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     ) -> BlockStateId {
         let b = self.b;
         let table = &b.table;
-        let cover = self.shape_info_at(top, top_pos).wall_cover;
+        // `WallBlock.updateShape`: a top block in `#wall_side_shape_override`
+        // covers by its outline shape (`getShape`), not its collision shape.
+        // The tag's member is the honey block, whose outline is the full cube
+        // (its collision is the inset 14x15x14 column), so its down face
+        // covers the post and every side test.
+        let cover = if b.in_set(top, &b.tags.wall_side_shape_override) {
+            0b11111
+        } else {
+            self.shape_info_at(top, top_pos).wall_cover
+        };
         let mut result = state;
         let directions = [
             Direction::North,
@@ -1292,8 +1321,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let p = b.props;
         let base = tip.opposite();
         let is_with = |state: BlockStateId, direction: Direction| {
-            b.tag("minecraft:speleothems")
-                .is_some_and(|tag| b.in_set(state, tag))
+            b.instance_of(state, Class::Speleothem)
+                && b.tag("minecraft:speleothems")
+                    .is_some_and(|tag| b.in_set(state, tag))
                 && b.table.dir(state, p.vertical_direction) == Some(direction)
         };
         let front = self.rel_state(pos, tip);

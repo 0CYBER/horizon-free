@@ -2,7 +2,7 @@
 //! (1.20.5) and `ParticleUnflatteningFix`.
 use super::dynamic::{
     as_bool, as_bool_opt, as_double, as_int, as_long, as_number, as_str, as_string, empty_map,
-    int_list, is_empty_map, namespaced, remove, rename, set, stream, string,
+    ensure_namespaced, int_list, is_empty_map, namespaced, remove, rename, set, stream, string,
 };
 use super::json;
 use horizon_core::nbt::{JavaString, Tag};
@@ -1165,7 +1165,7 @@ pub(super) fn unflatten_particle(description: &str) -> Tag {
         Some((a, b)) => (a, Some(b)),
         None => (description, None),
     };
-    let id = namespaced(first);
+    let id = ensure_namespaced(first);
     let mut result = Tag::compound([("type", string(&id))]);
     let Some(contents) = rest else {
         return result;
@@ -1175,14 +1175,8 @@ pub(super) fn unflatten_particle(description: &str) -> Tag {
             let mut stack = Tag::compound([("Count", Tag::Int(1))]);
             match contents.find('{') {
                 None => set(&mut stack, "id", string(contents)),
-                Some(i) => {
-                    set(&mut stack, "id", string(&contents[..i]));
-                    if let Ok((tag, used)) = horizon_core::nbt::parse_snbt(&contents[i..])
-                        && used == contents[i..].len()
-                    {
-                        set(&mut stack, "tag", tag);
-                    }
-                }
+                // 26.4 no longer parses the item's tag.
+                Some(i) => set(&mut stack, "id", string(&contents[..i])),
             }
             set(&mut result, "item", stack);
         }
@@ -1192,9 +1186,13 @@ pub(super) fn unflatten_particle(description: &str) -> Tag {
         | "minecraft:dust_pillar" => {
             let mut state = empty_map();
             match contents.find('[') {
-                None => set(&mut state, "Name", string(&namespaced(contents))),
+                None => set(&mut state, "Name", string(&ensure_namespaced(contents))),
                 Some(i) => {
-                    set(&mut state, "Name", string(&namespaced(&contents[..i])));
+                    set(
+                        &mut state,
+                        "Name",
+                        string(&ensure_namespaced(&contents[..i])),
+                    );
                     let props = parse_block_properties(&contents[i..]);
                     if let Some(Tag::Compound(p)) = &props
                         && !p.is_empty()

@@ -110,6 +110,8 @@ pub(crate) struct TestLevel {
     pub entity_boxes: Vec<Aabb>,
     /// `Level.getGameRules`.
     pub rules: GameRules,
+    /// Positions whose block entity is a container (`block_entity_is_container`).
+    pub containers: HashSet<BlockPos>,
     /// What `creaking_active` samples at every position; None reads the
     /// built-in day timeline's window.
     pub creaking_active: Option<bool>,
@@ -176,6 +178,7 @@ impl TestLevel {
             .unwrap(),
             entity_boxes: Vec::new(),
             rules: GameRules::default(),
+            containers: HashSet::new(),
             creaking_active: None,
             disable_rail_duplication: false,
             disable_carpet_duplication: false,
@@ -213,6 +216,9 @@ impl LevelAccess for TestLevel {
     }
     fn container_open(&self, pos: BlockPos) -> bool {
         self.opened.contains(&pos)
+    }
+    fn block_entity_is_container(&self, pos: BlockPos) -> bool {
+        self.containers.contains(&pos)
     }
     fn recheck_container_openers(&mut self, pos: BlockPos) -> Option<(i32, i32)> {
         self.opener_rechecks.push(pos);
@@ -1419,6 +1425,11 @@ fn walls_and_panes_connect() {
     let stone = w.id("stone", &[]);
     w.set(BlockPos::new(0, 2, 1), stone);
     assert_eq!(w.prop(BlockPos::new(0, 1, 1), "north"), "tall");
+    // `#wall_side_shape_override`: a honey block above covers by its full
+    // outline cube, not its inset collision column, so the sides stay tall.
+    w.set(BlockPos::new(0, 2, 1), w.id("honey_block", &[]));
+    assert_eq!(w.prop(BlockPos::new(0, 1, 1), "north"), "tall");
+    assert_eq!(w.prop(BlockPos::new(0, 1, 1), "south"), "tall");
     w.set(BlockPos::new(5, 1, 0), pane);
     w.set(BlockPos::new(6, 1, 0), pane);
     assert_eq!(w.prop(BlockPos::new(5, 1, 0), "east"), "true");
@@ -3926,7 +3937,9 @@ fn composter_extract_posts_the_emptied_state() {
 
 #[test]
 #[ignore = "daily"]
-fn player_breaks_fire_with_extinguish_not_generic_break_event() {
+fn player_breaks_fire_with_generic_break_event_like_any_block() {
+    // 26.4 dropped `BaseFireBlock.playerWillDestroy`, so fire takes the
+    // generic 2001 from `Block.playerWillDestroy`, not the 1009 extinguish.
     for name in ["fire", "soul_fire", "white_wool"] {
         let mut w = world!();
         let pos = BlockPos::new(0, 1, 0);
@@ -3944,28 +3957,17 @@ fn player_breaks_fire_with_extinguish_not_generic_break_event() {
             true,
             Some(player)
         ));
-        let is_fire = name != "white_wool";
-        let expected_source = if is_fire { None } else { Some(player) };
         assert!(w.level.events.iter().any(|event| matches!(
             event,
-            LevelEvent::LevelEvent { id: 1009 | 2001, pos: at, source, .. }
-                if *at == pos && *source == expected_source
+            LevelEvent::LevelEvent { id: 2001, pos: at, source, .. }
+                if *at == pos && *source == Some(player)
         )));
-        assert_eq!(
-            w.level
+        assert!(
+            !w.level
                 .events
                 .iter()
                 .any(|e| matches!(e,LevelEvent::LevelEvent {id:1009,pos:p,..} if *p==pos)),
-            is_fire,
-            "extinguish for {name}"
-        );
-        assert_eq!(
-            w.level
-                .events
-                .iter()
-                .any(|e| matches!(e,LevelEvent::LevelEvent {id:2001,pos:p,..} if *p==pos)),
-            !is_fire,
-            "generic break for {name}"
+            "no extinguish for {name}"
         );
         assert_eq!(w.get(pos), w.b().air());
     }
@@ -4101,6 +4103,82 @@ fn using_storage_and_interactable_blocks_succeeds() {
         InteractionResult::Pass,
         "an empty jukebox passes"
     );
+}
+
+#[test]
+#[ignore = "daily"]
+fn jukebox_update_shape_syncs_playlist_mode() {
+    // `JukeboxBlock.updateShape`: playlist_mode follows the block above.
+    let mut w = world!();
+    let pos = BlockPos::new(0, 1, 0);
+    let above = BlockPos::new(0, 2, 0);
+    let playing = w.id(
+        "jukebox",
+        &[("has_record", "false"), ("playlist_mode", "true")],
+    );
+    let plain = w.id(
+        "jukebox",
+        &[("has_record", "false"), ("playlist_mode", "false")],
+    );
+    let shape = |w: &mut World<'_>| {
+        let neighbour = w.get(above);
+        w.b().update_shape(
+            &mut w.level,
+            &mut w.ticks,
+            playing,
+            pos,
+            Direction::Up,
+            above,
+            neighbour,
+        )
+    };
+    w.put(pos, playing);
+    assert_eq!(shape(&mut w), plain, "no container above: playlist off");
+    w.put(
+        above,
+        w.id("chest", &[("facing", "north"), ("type", "single")]),
+    );
+    w.level.containers.insert(above);
+    assert_eq!(
+        shape(&mut w),
+        playing,
+        "single chest container: playlist on"
+    );
+    w.put(
+        above,
+        w.id("chest", &[("facing", "north"), ("type", "left")]),
+    );
+    assert_eq!(shape(&mut w), plain, "a double chest half: playlist off");
+    w.put(
+        above,
+        w.id("chest", &[("facing", "north"), ("type", "single")]),
+    );
+    w.level.containers.remove(&above);
+    assert_eq!(
+        shape(&mut w),
+        plain,
+        "no container block entity above: playlist off"
+    );
+    // `JukeboxBlock.neighborChanged`: the same sync, written back in place.
+    let air_block = w.b().block(w.id("air", &[]));
+    let f = w.f;
+    w.put(pos, playing);
+    w.put(
+        above,
+        w.id("chest", &[("facing", "north"), ("type", "single")]),
+    );
+    f.behaviours
+        .handle_neighbor_changed(&mut w.level, &mut w.ticks, pos, air_block);
+    assert_eq!(w.get(pos), playing, "container above: playlist stays on");
+    w.level.containers.remove(&above);
+    f.behaviours
+        .handle_neighbor_changed(&mut w.level, &mut w.ticks, pos, air_block);
+    assert_eq!(w.get(pos), plain, "container gone: playlist off");
+    w.put(pos, plain);
+    w.level.containers.insert(above);
+    f.behaviours
+        .handle_neighbor_changed(&mut w.level, &mut w.ticks, pos, air_block);
+    assert_eq!(w.get(pos), playing, "container back: playlist on");
 }
 
 #[test]

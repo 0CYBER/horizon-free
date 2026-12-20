@@ -1,6 +1,6 @@
 # Modding Horizon
 
-<p class="lede">Horizon is Minecraft: Java Edition 26.3 written in Rust. This book shows you how to make mods
+<p class="lede">Horizon is Minecraft: Java Edition 26.4 written in Rust. This book shows you how to make mods
 for it: new blocks and items from data files, and Rust code that hooks into the game.</p>
 
 ![A Horizon mod is one .hmod package. Its horizon-mod.toml manifest, assets/ and data/ are read by every

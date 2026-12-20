@@ -8,7 +8,8 @@ use crate::{
 };
 use horizon_core::nbt::Tag;
 
-/// Blocks: 16^3 entries; biomes: 4^3 entries per section.
+/// Blocks and 26.4's biomes: 16^3 entries per section; noise biomes (every
+/// biome container before 26.4): 4^3.
 pub const BLOCKS: usize = 4096;
 pub const BIOMES: usize = 64;
 
@@ -17,13 +18,17 @@ pub const BIOMES: usize = 64;
 pub enum Strategy {
     /// Strategy.createForBlockStates.
     Blocks,
-    /// Strategy.createForBiomes.
+    /// 26.4's Strategy.createForNoiseBiomes, which is what createForBiomes was through 26.3: one
+    /// biome per quart cell. Older servers and clients send their sections' biomes in it.
     Biomes,
+    /// 26.4's Strategy.createForBiomes: one biome per block, which the pinned
+    /// `LevelChunkSection.write` and `ClientboundChunksBiomesPacket` send.
+    BlockBiomes,
 }
 impl Strategy {
-    fn entries(self) -> usize {
+    pub fn entries(self) -> usize {
         match self {
-            Self::Blocks => BLOCKS,
+            Self::Blocks | Self::BlockBiomes => BLOCKS,
             Self::Biomes => BIOMES,
         }
     }
@@ -33,7 +38,7 @@ impl Strategy {
             (_, 0) => (true, 0),
             (Self::Blocks, 1..=4) => (true, 4),
             (Self::Blocks, 5..=8) => (true, bits),
-            (Self::Biomes, 1..=3) => (true, bits),
+            (Self::Biomes, 1..=3) | (Self::BlockBiomes, 1..=8) => (true, bits),
             _ => (false, global_bits.max(bits)),
         }
     }
@@ -347,6 +352,25 @@ impl Paletted {
     }
 }
 
+/// A 26.4 section's biomes (one per block, zoomed by the server) as the per-quart container a client
+/// through 26.3 reads and zooms itself. Each quart cell takes the biome of its block `4 * q + 2` on every
+/// axis: `BiomeManager.getBiome` looks there from the cell's own corner, so the cell's noise biome is
+/// almost always the one that block holds. Exact only where no biome border passes. `global_bits` is the
+/// client's own global biome width (`Mth.ceillog2` of its biome count): past 8 biomes in one section the
+/// container goes global, and the client reads as many longs as its width needs, whatever the wire says.
+pub fn noise_biomes_of(blocks: &Paletted, global_bits: u8) -> Paletted {
+    if blocks.bits == 0 {
+        return blocks.clone();
+    }
+    let values: Vec<i32> = (0..BIOMES)
+        .map(|q| {
+            let (x, z, y) = (q & 3, q >> 2 & 3, q >> 4);
+            blocks.get((4 * y + 2) << 8 | (4 * z + 2) << 4 | (4 * x + 2))
+        })
+        .collect();
+    Paletted::from_values(&values, Strategy::Biomes, global_bits)
+}
+
 /// LevelChunkSection.write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
@@ -356,12 +380,25 @@ pub struct Section {
     pub biomes: Paletted,
 }
 impl Section {
+    /// The pinned layout: a biome per block.
     pub fn read(r: &mut Reader, block_bits: u8, biome_bits: u8) -> Result<Self> {
+        Self::read_with(r, block_bits, Strategy::BlockBiomes, biome_bits)
+    }
+    /// The layout through 26.3: a biome per quart cell.
+    pub fn read_noise(r: &mut Reader, block_bits: u8, biome_bits: u8) -> Result<Self> {
+        Self::read_with(r, block_bits, Strategy::Biomes, biome_bits)
+    }
+    pub fn read_with(
+        r: &mut Reader,
+        block_bits: u8,
+        biomes: Strategy,
+        biome_bits: u8,
+    ) -> Result<Self> {
         Ok(Self {
             non_empty: r.i16()?,
             fluids: r.i16()?,
             states: Paletted::read(r, Strategy::Blocks, block_bits)?,
-            biomes: Paletted::read(r, Strategy::Biomes, biome_bits)?,
+            biomes: Paletted::read(r, biomes, biome_bits)?,
         })
     }
     pub fn write(&self, w: &mut Writer) {
@@ -410,9 +447,28 @@ packet!(
 impl ChunkData {
     /// Decode `count` sections from the buffer.
     pub fn sections(&self, count: usize, block_bits: u8, biome_bits: u8) -> Result<Vec<Section>> {
+        self.sections_with(count, block_bits, Strategy::BlockBiomes, biome_bits)
+    }
+    /// Decode `count` sections whose biomes are per quart cell: an older server's column, which the
+    /// adapter passes on with its biomes as they came (`adapter::translate::chunk`).
+    pub fn noise_sections(
+        &self,
+        count: usize,
+        block_bits: u8,
+        biome_bits: u8,
+    ) -> Result<Vec<Section>> {
+        self.sections_with(count, block_bits, Strategy::Biomes, biome_bits)
+    }
+    fn sections_with(
+        &self,
+        count: usize,
+        block_bits: u8,
+        biomes: Strategy,
+        biome_bits: u8,
+    ) -> Result<Vec<Section>> {
         let mut r = Reader::new(&self.buffer);
         (0..count)
-            .map(|_| Section::read(&mut r, block_bits, biome_bits))
+            .map(|_| Section::read_with(&mut r, block_bits, biomes, biome_bits))
             .collect()
     }
     pub fn from_sections(sections: &[Section]) -> Vec<u8> {
@@ -504,6 +560,7 @@ impl crate::retained::OwnedHeap for Strategy {
         match self {
             Self::Blocks => 0usize,
             Self::Biomes => 0usize,
+            Self::BlockBiomes => 0usize,
         }
     }
 }
@@ -626,6 +683,74 @@ mod tests {
         let g = Paletted::from_values(&wide, Strategy::Blocks, 16);
         assert!(g.palette.is_empty() && g.bits == 16);
         assert_eq!(g.get(4095), 4095 * 7);
+    }
+
+    /// 26.4's `LevelChunkSection.write`: after the block states, a biome per block. Built by hand as
+    /// `PalettedContainer.write` lays out a two-biome container (one bit, a linear palette of two ids,
+    /// 4096 bits in 64 longs) followed by a second section, which must start where the first ends.
+    #[test]
+    fn a_26_4_section_reads_a_biome_per_block() {
+        let mut wire = vec![0, 16, 0, 0]; // 16 blocks, no fluids
+        wire.extend([0, 1]); // block states: one state, id 1
+        wire.extend([1, 2, 5, 9]); // biomes: 1 bit, palette [5, 9]
+        // Blocks y 0..8 take biome 5 (index 0), y 8..16 biome 9: bit i of word w is entry 64 w + i.
+        for word in 0..64 {
+            let value: u64 = if word >= 32 { u64::MAX } else { 0 };
+            wire.extend(value.to_be_bytes());
+        }
+        wire.extend([0, 0, 0, 0, 0, 0, 0, 3]); // the next section: air, all biome 3
+        let mut r = Reader::new(&wire);
+        let first = Section::read(&mut r, 16, 7).unwrap();
+        let second = Section::read(&mut r, 16, 7).unwrap();
+        assert_eq!(r.remaining(), 0);
+        assert_eq!((first.biomes.get(0), first.biomes.get(7 << 8 | 15)), (5, 5));
+        assert_eq!((first.biomes.get(8 << 8), first.biomes.get(4095)), (9, 9));
+        assert_eq!(second.biomes.get(4095), 3);
+        // Five to eight bits keep a palette in 26.4 (a hash map), which 26.3 sent as the global one.
+        let many: Vec<i32> = (0..BLOCKS as i32).map(|i| i % 20 * 3).collect();
+        let p = Paletted::from_values(&many, Strategy::BlockBiomes, 7);
+        assert_eq!((p.bits, p.palette.len()), (5, 20));
+        let mut w = Writer::new();
+        p.write(&mut w);
+        assert_eq!(
+            Paletted::read(&mut Reader::new(&w.data), Strategy::BlockBiomes, 7).unwrap(),
+            p
+        );
+    }
+
+    #[test]
+    fn a_client_through_26_3_gets_each_quart_cell_s_own_block() {
+        // y 0..8 desert (2), above it plains (1); x 0..4 of every layer a river (7).
+        let values: Vec<i32> = (0..BLOCKS)
+            .map(|i| match (i & 15, i >> 8) {
+                (0..4, _) => 7,
+                (_, 0..8) => 2,
+                _ => 1,
+            })
+            .collect();
+        let cells = noise_biomes_of(&Paletted::from_values(&values, Strategy::BlockBiomes, 7), 7);
+        assert_eq!(cells.data.len(), storage_len(cells.bits, BIOMES));
+        for q in 0..BIOMES {
+            let expected = match (q & 3, q >> 4) {
+                (0, _) => 7,
+                (_, 0 | 1) => 2,
+                _ => 1,
+            };
+            assert_eq!(cells.get(q), expected, "cell {q}");
+        }
+    }
+
+    /// Nine biomes in a section's cells go global at the client's width (65 biomes: 7 bits, 8 longs), not the
+    /// widest id's (40: 6 bits, 7 longs), or the client reads the next section from the wrong byte.
+    #[test]
+    fn a_global_quart_container_takes_the_client_s_width() {
+        // Cell (qx, qz) of every layer holds biome [..][(qx + 4 qz) % 9]: nine biomes, the widest 40.
+        let values: Vec<i32> = (0..BLOCKS)
+            .map(|i| [0, 1, 2, 3, 4, 5, 6, 7, 40][((i & 15) / 4 + 4 * ((i >> 4 & 15) / 4)) % 9])
+            .collect();
+        let cells = noise_biomes_of(&Paletted::from_values(&values, Strategy::BlockBiomes, 7), 7);
+        assert_eq!((cells.bits, cells.palette.len()), (7, 0));
+        assert_eq!(cells.data.len(), 64usize.div_ceil(64 / 7));
     }
 
     #[test]

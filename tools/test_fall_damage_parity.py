@@ -19,25 +19,28 @@ except ImportError:
 
 def corpus():
     def bits(v):return struct.pack('>d',float(v)).hex()
-    def row(fall=2,dy=-.08,ground=True,water=False,support=None,after_support=None,mutate=False,fail=-1):return dict(fall=bits(fall),dy=bits(dy),ground=ground,water=water,support=support,after_support=after_support,mutate=mutate,fail=fail)
+    def single(v):return struct.pack('>f',float(v)).hex()
+    def row(fall=2,dy=-.08,ground=True,multiplier=1.0,support=None,after_support=None,mutate=False,fail=-1):return dict(fall=bits(fall),dy=bits(dy),ground=ground,multiplier=single(multiplier),support=support,after_support=after_support,mutate=mutate,fail=fail)
     values=[-float('inf'),-1e40,-1,-.08,-1e-46,-0.0,0,1e-46,.08,1,1e40,float('inf'),float('nan')]
+    multipliers=[-float('inf'),-1.0,-0.0,0.0,0.5,1.0,2.0,float('inf'),float('nan')]
     for fall in values:
         for dy in values:
             for ground in [False,True]:
-                for water in [False,True]:
-                    for support in [None,[17,-64,-33]]:yield row(fall,dy,ground,water,support)
+                for multiplier in [0.0,1.0]:
+                    for support in [None,[17,-64,-33]]:yield row(fall,dy,ground,multiplier,support)
     for fall in [-1,0,2,float('nan')]:
         for dy in [-1,-1e-46,0,1]:
-            for support in [None,[17,-64,-33]]:
-                for after in [None,[31,15,-1]]:
-                    for mutate in [False,True]:
-                        for fail in range(-1,6):yield row(fall,dy,support=support,after_support=after,mutate=mutate,fail=fail)
+            for multiplier in multipliers:
+                for support in [None,[17,-64,-33]]:
+                    for after in [None,[31,15,-1]]:
+                        for mutate in [False,True]:
+                            for fail in range(-1,6):yield row(fall,dy,True,multiplier,support,after,mutate,fail)
     rng=random.Random(0x46414c4c)
     for _ in range(5000):
         fall=rng.uniform(-.5,10);dy=rng.uniform(-2,1)
         if rng.randrange(4)==0:fall=rng.choice(values)
         if rng.randrange(4)==0:dy=rng.choice(values)
-        yield row(fall,dy,bool(rng.randrange(2)),bool(rng.randrange(2)),rng.choice([None,[17,-64,-33]]),rng.choice([None,[31,15,-1]]),bool(rng.randrange(2)),rng.choice([-1,-1,0,1,2,3,4,5]))
+        yield row(fall,dy,bool(rng.randrange(2)),rng.choice(multipliers),rng.choice([None,[17,-64,-33]]),rng.choice([None,[31,15,-1]]),bool(rng.randrange(2)),rng.choice([-1,-1,0,1,2,3,4,5]))
 
 
 def main():
@@ -68,7 +71,7 @@ def main():
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} fall-damage output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
-    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'Actual base Entity.checkFallDamage with controlled water state, block landing callback, supporting-block lookup, HIT_GROUND emission and reset. Compares float-narrowed downward displacement accumulation, grounded branches, state/position/support mutations during landing, callback order, nonfinite arithmetic and partial state after failures. LivingEntity fluid updates/particles, registered Block.fallOn behavior, health/damage/attributes and the full movement lifecycle are not established by this scoped check.'}
+    report={'schema':1,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],'platform':platform.platform(),'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),'fixtures':len(fixtures),'sources_sha256':tested_sources,'fixtures_sha256':tested_fixtures,'rust_output_sha256':lab.digest(build/'rust.txt','sha256'),'references':references,'scope':'Actual Entity.updateFallDistanceAndCheckFallDamage (base checkFallDamage since 26.4) with controlled fluids multiplier, block landing callback, supporting-block lookup, HIT_GROUND emission and reset. Compares double downward displacement accumulation scaled by the multiplier, grounded branches, state/position/support mutations during landing, callback order, nonfinite arithmetic and partial state after failures. LivingEntity fluid updates/particles, registered Block.fallOn behavior, health/damage/attributes and the full movement lifecycle are not established by this scoped check.'}
     lab.write_json(report_path,report);print(f'Scoped fall damage parity passed: {report_path}')
 
 

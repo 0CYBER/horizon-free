@@ -21,6 +21,36 @@ use crate::{
     packets::handshake,
 };
 
+/// An older server's encryption request (`ClientboundHelloPacket` before 26.4), which arrives under the
+/// pinned `key` id: the server id, its RSA public key, the challenge and, from 1.20.5, whether the client
+/// should authenticate. Older releases always ask it to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LegacyHello {
+    pub server_id: String,
+    pub public_key: Vec<u8>,
+    pub challenge: Vec<u8>,
+    pub should_authenticate: bool,
+}
+
+impl LegacyHello {
+    pub fn read(version: ServerVersion, payload: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(payload);
+        let server_id = r.string(20)?;
+        let public_key = r.byte_array(r.remaining())?;
+        let challenge = r.byte_array(r.remaining())?;
+        let should_authenticate = version.at_most(ServerVersion::V1_20_3) || r.bool()?;
+        if r.remaining() != 0 {
+            return Err(crate::Error::new("bytes left after an encryption request"));
+        }
+        Ok(Self {
+            server_id,
+            public_key,
+            challenge,
+            should_authenticate,
+        })
+    }
+}
+
 fn to_u8(state: State) -> u8 {
     match state {
         State::Handshake => 0,
@@ -43,6 +73,9 @@ fn from_u8(v: u8) -> State {
 /// Shared by a connection's reader and writer.
 pub struct Session {
     pub version: ServerVersion,
+    /// The hashed seed of the older server's last login or respawn, which 26.4's spawn info no longer
+    /// carries: its chunks hold a biome per quart cell, which the client zooms with it.
+    biome_seed: std::sync::atomic::AtomicI64,
     /// Dimension of the last play login or respawn, for older packets with only a local block position.
     pub(super) dimension: Mutex<String>,
     /// Local entity id and last shift input, for pre-1.21.6 crouch commands.
@@ -72,9 +105,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// The hashed biome seed the server sent last (`CommonPlayerSpawnInfo.seed` through 26.3).
+    pub fn biome_seed(&self) -> i64 {
+        self.biome_seed.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub(super) fn set_biome_seed(&self, seed: i64) {
+        self.biome_seed
+            .store(seed, std::sync::atomic::Ordering::Release);
+    }
     pub fn new(version: ServerVersion) -> Self {
         Self {
             version,
+            biome_seed: std::sync::atomic::AtomicI64::new(0),
             dimension: Mutex::new("minecraft:overworld".into()),
             local_player: Mutex::new(None),
             chat_index: std::sync::atomic::AtomicI32::new(0),
@@ -194,9 +236,9 @@ impl Session {
             }
         };
         if state == State::Login
-            && let Some((id, payload)) = &translated
-            && let Ok(crate::packets::login::Clientbound::Hello(hello)) =
-                crate::packets::login::Clientbound::decode(*id, payload)
+            && self.version != ServerVersion::Current
+            && let Some((ids::login::clientbound::KEY, payload)) = &translated
+            && let Ok(hello) = LegacyHello::read(self.version, payload)
         {
             self.login_requires_authentication
                 .store(hello.should_authenticate, Ordering::Release);
@@ -444,7 +486,7 @@ mod tests {
 
     #[test]
     fn legacy_logins_preserve_the_encryption_requests_authentication_signal() {
-        use crate::packets::{login, play};
+        use crate::packets::play;
         for version in [ServerVersion::V1_20_3, ServerVersion::V1_20_6] {
             for authenticated in [false, true] {
                 let s = Session::new(version);
@@ -458,13 +500,7 @@ mod tests {
                     if version == ServerVersion::V1_20_6 {
                         hello.bool(authenticated);
                     }
-                    let (id, payload) = s.clientbound(1, hello.data).unwrap().unwrap();
-                    let login::Clientbound::Hello(hello) =
-                        login::Clientbound::decode(id, &payload).unwrap()
-                    else {
-                        panic!("hello")
-                    };
-                    assert_eq!(hello.should_authenticate, authenticated);
+                    let (_, _payload) = s.clientbound(1, hello.data).unwrap().unwrap();
                 }
                 assert_eq!(s.login_requires_authentication(), authenticated);
                 if version == ServerVersion::V1_20_3 {

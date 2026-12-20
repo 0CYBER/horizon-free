@@ -6,7 +6,7 @@
 
 use crate::core_shader::{CoreProgram, Glue};
 
-/// `RenderPipelines.LIGHTMAP`'s vertex stage, `core/screenquad.vsh`: three
+/// `RenderPipelines.LIGHTMAP`'s vertex stage, `core/screentriangle.vsh`: three
 /// vertices from the vertex index alone, one triangle over the target.
 pub(crate) const GLUE: Glue = Glue {
     inputs: &[],
@@ -144,7 +144,7 @@ impl PackLightmap {
                 module: &vertex,
                 entry_point: Some("main"),
                 compilation_options: Default::default(),
-                // `core/screenquad` needs no vertices.
+                // `core/screentriangle` needs no vertices.
                 buffers: &[],
             },
             primitive: Default::default(),
@@ -271,7 +271,7 @@ mod tests {
             .join("../../.local/horizon-client")
             .join(horizon_core::VANILLA_VERSION);
         let Ok(vertex) =
-            std::fs::read_to_string(root.join("assets/minecraft/shaders/core/screenquad.vsh"))
+            std::fs::read_to_string(root.join("assets/minecraft/shaders/core/screentriangle.vsh"))
         else {
             eprintln!("skipping: no prepared resources at {}", root.display());
             return;

@@ -1161,6 +1161,7 @@ impl Game<'_> {
             self.with_advancement_hub(|hub, owners| hub.reload_resources(sync, owners));
         }
         self.adv.tree = advancements;
+        self.sync_advancement_registries();
         self.adv.reset_tree();
         self.announce_data_bound(mod_api::TagsUpdateCause::ServerDataLoad { reload: true });
         self.resolve_enchantment_answers();

@@ -165,6 +165,7 @@ packet_enum!(Clientbound, crate::ids::configuration::clientbound {
     ServerLinks(ServerLinks) = SERVER_LINKS,
     ShowDialog(ShowDialog) = SHOW_DIALOG,
     CodeOfConduct(CodeOfConduct) = CODE_OF_CONDUCT,
+    Commands(crate::packets::play::Commands) = COMMANDS,
 });
 
 /// ClientInformation.

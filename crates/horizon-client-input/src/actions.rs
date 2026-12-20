@@ -49,7 +49,7 @@ actions! {
     PickItem, "key.pickItem", None;
     Command, "key.command", Some(KeyCode::Slash);
     Friends, "key.friends", Some(KeyCode::KeyO);
-    SocialInteractions, "key.socialInteractions", Some(KeyCode::KeyP);
+    SocialInteractions, "key.otherPlayers", Some(KeyCode::KeyP);
     ToggleGui, "key.toggleGui", Some(KeyCode::F1);
     ToggleSpectatorShaderEffects, "key.toggleSpectatorShaderEffects", Some(KeyCode::F4);
     Screenshot, "key.screenshot", Some(KeyCode::F2);
@@ -59,6 +59,7 @@ actions! {
     SpectatorOutlines, "key.spectatorOutlines", None;
     SpectatorHotbar, "key.spectatorHotbar", None;
     SwapOffhand, "key.swapOffhand", Some(KeyCode::KeyF);
+    RepeatRecipeOrTrade, "key.repeatRecipeOrTrade", Some(KeyCode::KeyR);
     SaveToolbarActivator, "key.saveToolbarActivator", Some(KeyCode::KeyC);
     LoadToolbarActivator, "key.loadToolbarActivator", Some(KeyCode::KeyX);
     Advancements, "key.advancements", Some(KeyCode::KeyL);

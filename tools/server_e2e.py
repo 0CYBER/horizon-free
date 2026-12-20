@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Horizon's client on a vanilla 26.3 dedicated server, end to end.
+"""Horizon's client on a vanilla 26.4 dedicated server, end to end.
 
 A vanilla server (the pinned server jar, offline mode, a flat world) and one Horizon game joined to it,
 driven by horizon-ctl. The server's console does what a server or its plugins do; the checks read what
@@ -145,12 +145,12 @@ class PacketProxy:
             pass
 
     def open_book(self, hand=0):
-        # ClientboundOpenBookPacket: protocol 777, play packet 0x3b.
-        self.send_packet(0x3b, lab.varint(hand))
+        # ClientboundOpenBookPacket: protocol 778, play packet 0x3c.
+        self.send_packet(0x3c, lab.varint(hand))
 
     def close_container(self, container=0):
-        # ClientboundContainerClosePacket: protocol 777, play packet 0x11 (Paper's closeInventory).
-        self.send_packet(0x11, lab.varint(container))
+        # ClientboundContainerClosePacket: protocol 778, play packet 0x12 (Paper's closeInventory).
+        self.send_packet(0x12, lab.varint(container))
 
     def send_packet(self, packet, data):
         assert self.ready.wait(10), 'client did not connect through the proxy'

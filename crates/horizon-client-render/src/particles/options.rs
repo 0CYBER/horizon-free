@@ -11,7 +11,8 @@ pub struct ParticleOptions {
     /// RGB(A) for dust, spells, entity effects and tinted leaves.
     pub color: [f32; 4],
     /// `DustParticleOptions.scale`, `PowerParticleOption.power`, `SpellParticleOption.power`,
-    /// `SculkChargeParticleOptions.roll`, `ShriekParticleOption.delay`.
+    /// `SculkChargeParticleOptions.roll`, `ShriekParticleOption.delay`,
+    /// `BubbleColumnUpParticleOptions.popChance`, `WaterCurrentDownParticleOptions.radius`.
     pub scale: f32,
     /// `DustColorTransitionOptions.toColor` (`color` is the from colour).
     pub to_color: [f32; 3],
@@ -125,6 +126,20 @@ impl ParticleOptions {
         Self {
             scale: roll,
             ..Self::simple(ParticleType::SculkCharge)
+        }
+    }
+    /// `BubbleColumnUpParticleOptions(popChance)` (`HALF_POP` is 0.5).
+    pub fn bubble_column_up(pop_chance: f32) -> Self {
+        Self {
+            scale: pop_chance,
+            ..Self::simple(ParticleType::BubbleColumnUp)
+        }
+    }
+    /// `WaterCurrentDownParticleOptions(radius)` (`DEFAULT` is 0.5).
+    pub fn current_down(radius: f32) -> Self {
+        Self {
+            scale: radius,
+            ..Self::simple(ParticleType::CurrentDown)
         }
     }
     /// `ShriekParticleOption(delay)`.

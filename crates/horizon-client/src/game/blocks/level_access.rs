@@ -864,6 +864,24 @@ impl LevelAccess for GameLevel<'_> {
         let key = (pos.x, pos.y, pos.z);
         self.open_containers.contains(&key) || self.golem_chests.contains(&key)
     }
+    /// `getBlockEntity(pos) instanceof Container` for
+    /// `JukeboxBlockEntity.isInPlaylistMode`, mirroring `Containers::view`'s
+    /// block-entity test.
+    fn block_entity_is_container(&self, pos: BlockPos) -> bool {
+        let key = (pos.x, pos.y, pos.z);
+        match self.world.block_entities.get(&key) {
+            Some(BlockEntity::Mod(m)) => {
+                !m.id().is_empty()
+                    && self
+                        .world
+                        .block_entities
+                        .mod_container(self.world.block(pos.x, pos.y, pos.z).0)
+                        .is_some()
+            }
+            Some(entity) => !entity.slots().is_empty(),
+            None => false,
+        }
+    }
     /// `ContainerOpenersCounter.recheckOpeners` for the block entity at `pos`,
     /// through `ChestBlock.tick`, `EnderChestBlock.tick` and `BarrelBlock.tick`:
     /// the count a recount of the players with that container open finds, and

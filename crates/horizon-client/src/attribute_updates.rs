@@ -67,6 +67,9 @@ impl HealthWorld for PlayerMotion {
     fn dispatch_set_health(&mut self, value: f32) -> Result<()> {
         living_health::set_health(self, value)
     }
+    fn invalid_health_clamp(&mut self) -> Self::Error {
+        io::Error::other("invalid health clamp range").into()
+    }
 }
 impl UpdateWorld<Key> for PlayerMotion {
     type Level = ();

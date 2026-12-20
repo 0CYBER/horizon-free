@@ -54,7 +54,7 @@ public final class VanillaMarkerParticlesOracle {
     }
     public static final class MarkerLevel extends ClientLevel {
         java.io.BufferedWriter out;
-        MarkerLevel() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        MarkerLevel() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.BARRIER.defaultBlockState(); }
         @Override public FluidState getFluidState(BlockPos pos) { return Fluids.EMPTY.defaultFluidState(); }
         @Override public void addParticle(ParticleOptions options, double x, double y, double z,
@@ -70,7 +70,7 @@ public final class VanillaMarkerParticlesOracle {
      * particle it is asked for by its registry name and position. */
     public static final class CampfireLevel extends ClientLevel {
         java.io.BufferedWriter out;
-        CampfireLevel() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        CampfireLevel() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public BlockState getBlockState(BlockPos pos) { return Blocks.AIR.defaultBlockState(); }
         @Override public FluidState getFluidState(BlockPos pos) { return Fluids.EMPTY.defaultFluidState(); }
         private void record(ParticleOptions options, double x, double y, double z,
@@ -102,7 +102,7 @@ public final class VanillaMarkerParticlesOracle {
         java.util.List<String> particles;
         java.util.List<String> sounds;
         net.minecraft.world.attribute.EnvironmentAttributeSystem attributes;
-        TickLevel() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        TickLevel() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public BlockState getBlockState(BlockPos pos) { return pos.getY() < 64 ? floor : state; }
         /** The state's own fluid, as the probe's world reports it: a waterlogged
          * block hands the loop a water source, which it then ticks and drips. */

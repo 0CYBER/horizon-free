@@ -174,9 +174,6 @@ pub struct Quirks {
     pub vibration_source_identifier: bool,
     /// Through 1.21.8 these particle types carried no options at all.
     pub simple_spell_particles: bool,
-    /// The block holder sets of can_place_on, can_break and tool hold this version's own block ids (1.21.10
-    /// and 1.21.11 number blocks differently from the pinned version; the rest of those layouts is the pinned one).
-    pub block_components_renumbered: bool,
 }
 impl Quirks {
     pub const NONE: Self = Self {
@@ -203,7 +200,6 @@ impl Quirks {
         components_as_json: false,
         vibration_source_identifier: false,
         simple_spell_particles: false,
-        block_components_renumbered: false,
     };
 }
 
@@ -399,6 +395,11 @@ fn apply(id: i32, pick: impl Fn(&Ids) -> Remap) -> i32 {
     }
 }
 
+/// Whether a reader is currently turning an older server's ids into pinned ids.
+pub(crate) fn renumbering_up() -> bool {
+    matches!(ACTIVE.get(), Some((_, Way::Up)))
+}
+
 /// An item id as read or about to be written on this thread. Written for an older client, an item it
 /// lacks becomes its stand-in.
 pub fn item(id: i32) -> i32 {
@@ -526,14 +527,14 @@ mod tests {
         static IDS: Ids = super::super::v26_2_ids::IDS;
         assert_eq!(item(926), 926);
         {
-            // diamond: 926 in 26.2, 1012 in 26.3.
+            // diamond: 926 in 26.2, 1035 in 26.4.
             let _up = renumbering(&IDS, Way::Up);
-            assert_eq!(item(926), 1012);
+            assert_eq!(item(926), 1035);
             {
                 let _down = renumbering(&IDS, Way::Down);
-                assert_eq!(item(1012), 926);
+                assert_eq!(item(1035), 926);
             }
-            assert_eq!(item(926), 1012);
+            assert_eq!(item(926), 1035);
         }
         assert_eq!(item(926), 926);
     }
@@ -542,9 +543,9 @@ mod tests {
     fn the_26_2_tables_match_the_reports() {
         // Read off both versions' registries and blocks reports by hand.
         let ids = crate::adapter::ServerVersion::V26_2.ids().unwrap();
-        assert_eq!(ids.item.up(926), Some(1012)); // diamond
+        assert_eq!(ids.item.up(926), Some(1035)); // diamond
         assert_eq!(ids.item.up(1), Some(1)); // stone
-        assert_eq!(ids.block_state.up(13330), Some(15177)); // oak_slab type=top waterlogged=true
+        assert_eq!(ids.block_state.up(13330), Some(16002)); // oak_slab type=top waterlogged=true
         assert_eq!(ids.block_state.up(3987), Some(5543)); // chest, first state
         assert_eq!(ids.block_state.up(8), Some(8)); // grass_block
         assert_eq!(ids.state_bits(), (15, 16));
@@ -553,12 +554,12 @@ mod tests {
     #[test]
     fn components_the_pinned_version_dropped_are_read_past() {
         use crate::buf::{Codec, Reader, Writer};
-        use crate::item::{Component, Slot, component};
+        use crate::item::{Component, Slot};
         let ids = crate::adapter::ServerVersion::V1_21_11.ids().unwrap();
-        // A filled map (1104 in 1.21.11, 1238 in 26.3) as a 1.21.11 server sends it. Its patch adds
-        // map_color (43, gone in 26.3), swing_animation (40, gone too), damage 5 (3 in both) and a
-        // tooltip_display (18 in both) hiding dyed_color (42, 47 in 26.3) and swing_animation; it removes
-        // map_color and potion_contents (49, 53 in 26.3). Ids read off both versions' registries reports.
+        // A filled map (1104 in 1.21.11, 1262 in 26.4) as a 1.21.11 server sends it. Its patch adds
+        // map_color (43, gone in 26.4), swing_animation (40, gone too), damage 5 (3 in both) and a
+        // tooltip_display (18 in both) hiding dyed_color (42, 48 in 26.4) and swing_animation; it removes
+        // map_color and potion_contents (49, 54 in 26.4). Ids read off both versions' registries reports.
         let sent = [
             1, 0xd0, 0x08, // count, item
             4, 2, // added, removed
@@ -572,21 +573,22 @@ mod tests {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
-        assert_eq!((stack.item, stack.count), (1238, 1));
+        assert_eq!((stack.item, stack.count), (1262, 1));
         assert_eq!(
             stack.added,
             [
-                (component::DAMAGE, Component::Int(5)),
+                (3, Component::Int(5)),
                 (
-                    component::TOOLTIP_DISPLAY,
+                    18,
                     Component::TooltipDisplay {
+                        split: true,
                         hide: false,
-                        hidden: vec![component::DYED_COLOR],
+                        hidden: vec![48],
                     },
                 ),
             ]
         );
-        assert_eq!(stack.removed, [component::POTION_CONTENTS]);
+        assert_eq!(stack.removed, [54]);
         // Written back to that server, the kept components take its numbers again.
         let mut w = Writer::new();
         {
@@ -599,14 +601,14 @@ mod tests {
     #[test]
     fn attack_animation_is_written_to_26_2_as_its_swing_animation() {
         use crate::buf::{Codec, Writer};
-        use crate::item::{Component, Slot, Stack, component};
+        use crate::item::{Component, Slot, Stack};
         let ids = crate::adapter::ServerVersion::V26_2.ids().unwrap();
         // A stone with a custom attack_animation (40, a SwingAnimation: type 1, duration 6) and a custom
         // interact_animation (41), which 26.2 lacks. 26.2 reads one swing_animation (40) and no more.
         let mut stack = Stack::new(1, 1);
         stack.added = vec![
-            (component::ATTACK_ANIMATION, Component::Raw(vec![1, 6])),
-            (component::INTERACT_ANIMATION, Component::Raw(vec![0, 6])),
+            (40, Component::Raw(vec![1, 6])),
+            (41, Component::Raw(vec![0, 6])),
         ];
         let mut w = Writer::new();
         {
@@ -620,14 +622,14 @@ mod tests {
     #[test]
     fn components_whose_layout_changed_are_read_in_the_servers() {
         use crate::buf::{Codec, Reader};
-        use crate::item::{Component, Slot, component};
+        use crate::item::{Component, Slot};
         let ids = crate::adapter::ServerVersion::V1_21_11.ids().unwrap();
         let read = |sent: &[u8]| {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(sent)).unwrap().unwrap()
         };
-        // A decorated pot (319 in 1.21.11, 392 in 26.3) as a 1.21.11 server sends it: pot_decorations (72)
-        // lists a brick (1025) and an angler sherd (1445, 1598 in 26.3); damage_resistant (27) a tag id;
+        // A decorated pot (319 in 1.21.11, 404 in 26.4) as a 1.21.11 server sends it: pot_decorations (72)
+        // lists a brick (1025) and an angler sherd (1445, 1626 in 26.4); damage_resistant (27) a tag id;
         // jukebox_playable (62) a song by holder: the flag set, then the song's id plus one.
         let mut sent = vec![1, 0xbf, 0x02, 3, 0];
         sent.extend([72, 2, 0x81, 0x08, 0xa5, 0x0b]);
@@ -635,19 +637,16 @@ mod tests {
         sent.extend(b"minecraft:is_fire");
         sent.extend([62, 1, 3]);
         let stack = read(&sent);
-        assert_eq!(stack.item, 392);
+        assert_eq!(stack.item, 404);
         let mut resistant = vec![0, 17];
         resistant.extend(b"minecraft:is_fire");
         assert_eq!(
             stack.added,
             [
                 // Only the left side holds an item: one sherd by its pinned id, no components.
-                (
-                    component::POT_DECORATIONS,
-                    Component::Raw(vec![0, 1, 0xbe, 0x0c, 1, 0, 0, 0, 0]),
-                ),
-                (component::DAMAGE_RESISTANT, Component::Raw(resistant)),
-                (component::JUKEBOX_PLAYABLE, Component::Raw(vec![3])),
+                (77, Component::Raw(vec![0, 1, 0xda, 0x0c, 1, 0, 0, 0, 0])),
+                (27, Component::Raw(resistant)),
+                (67, Component::Raw(vec![3])),
             ]
         );
         // A song named by its key has no pinned holder: the component goes.
@@ -706,11 +705,11 @@ mod tests {
     #[test]
     fn items_inside_components_take_the_pinned_ids_and_layout() {
         use crate::buf::{Codec, Reader};
-        use crate::item::{Component, Slot, component};
+        use crate::item::{Component, Slot};
         let ids = crate::adapter::ServerVersion::V1_21_11.ids().unwrap();
-        // A shulker box (581 in 1.21.11, 656 in 26.3) as a 1.21.11 server sends it. Its container (73, 77
-        // in 26.3) lists ItemStacks, a count first: two diamonds (898, 1012 in 26.3) with a map_color (43,
-        // gone in 26.3), then an empty slot. Its use_remainder (25 in both) is a bowl (892, 1006).
+        // A shulker box (581 in 1.21.11, 678 in 26.4) as a 1.21.11 server sends it. Its container (73, 78
+        // in 26.4) lists ItemStacks, a count first: two diamonds (898, 1035 in 26.4) with a map_color (43,
+        // gone in 26.4), then an empty slot. Its use_remainder (25 in both) is a bowl (892, 1029).
         let sent = [
             1, 0xc5, 0x04, 2, 0, // the box, two added components
             73, 2, 2, 0x82, 0x07, 1, 0, 43, 0, 0, 0, 5, 0, // container
@@ -720,19 +719,13 @@ mod tests {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
-        assert_eq!(stack.item, 656);
+        assert_eq!(stack.item, 678);
         // Templates, the item first: the diamonds without the color, then no item.
         assert_eq!(
             stack.added,
             [
-                (
-                    component::CONTAINER,
-                    Component::Raw(vec![2, 1, 0xf4, 0x07, 2, 0, 0, 0]),
-                ),
-                (
-                    component::USE_REMAINDER,
-                    Component::Raw(vec![0xee, 0x07, 1, 0, 0])
-                ),
+                (78, Component::Raw(vec![2, 1, 0x8b, 0x08, 2, 0, 0, 0])),
+                (25, Component::Raw(vec![0x85, 0x08, 1, 0, 0])),
             ]
         );
     }
@@ -748,11 +741,11 @@ mod tests {
             let _up = renumbering(ids, Way::Up);
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
-        assert_eq!((stack.item, stack.count), (1012, 3));
+        assert_eq!((stack.item, stack.count), (1035, 3));
         let mut w = Writer::new();
         {
             let _down = renumbering(ids, Way::Down);
-            Slot::write(&Some(Stack::new(1012, 3)), &mut w);
+            Slot::write(&Some(Stack::new(1035, 3)), &mut w);
         }
         assert_eq!(w.data, sent);
     }
@@ -764,8 +757,9 @@ mod tests {
         let ids = crate::adapter::ServerVersion::V1_21_5.ids().unwrap();
         let raw = |kind: i32| ids.data_component_type.down(kind).unwrap();
         // A stone as 1.21.5 sends it, with two attribute modifiers (holders: armor is 0 in 1.21.5, 1 in
-        // 26.3, so the holder is its id plus one, 1 and 3; attack damage is 2 and 3 in 26.3, so 3 and 4)
-        // and an equippable for the chest: no display, no shearing fields.
+        // 26.4, so the holder is its id plus one, 1 and 3; attack damage is 2 and 3 in 26.4, so 3 and 4)
+        // and an equippable for the chest: no display, no shearing fields. Its equip sound is a holder:
+        // item.armor.equip_generic, 70 in 1.21.5 and 50 in 26.4.
         let mut sent = Writer::new();
         sent.varint(1);
         sent.varint(1);
@@ -795,7 +789,8 @@ mod tests {
             Slot::read(&mut Reader::new(&sent)).unwrap().unwrap()
         };
         assert_eq!(stack.item, 1);
-        // The pinned layout: each entry with a default display, then the shears' sound by default.
+        // The pinned layout: each entry with a default display; the equip sound (item.armor.equip_generic, 50
+        // in 26.4) and the shears' sound (item.shears.snip, 999) now each come after a presence flag.
         let mut modifiers = Writer::new();
         modifiers.varint(2);
         for (holder, id, amount, operation, slot) in [
@@ -809,13 +804,17 @@ mod tests {
             modifiers.varint(slot);
             modifiers.varint(0);
         }
+        // 26.4 made both sounds optional: a present flag before each holder. The shears' sound is
+        // item.shears.snip (999 in 26.4).
         let mut equippable = Writer::new();
         equippable.varint(3);
-        equippable.varint(71);
+        equippable.bool(true);
+        equippable.varint(51);
         for b in [false, false, false, true, true, true, false, false] {
             equippable.bool(b);
         }
-        equippable.varint(1448);
+        equippable.bool(true);
+        equippable.varint(1000);
         assert_eq!(
             stack.added,
             [

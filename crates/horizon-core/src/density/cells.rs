@@ -156,9 +156,9 @@ impl SamplerContext {
                         for dz in 0..w {
                             for dx in 0..w {
                                 let dst =
-                                    &mut output[((z + dz) * 16 + x + dx) * sy + start..][..len];
+                                    &mut output[((x + dx) * 16 + z + dz) * sy + start..][..len];
                                 if sign == 0 {
-                                    let src = (dz * w + dx) * len;
+                                    let src = (dx * w + dz) * len;
                                     dst.copy_from_slice(&scratch[src..src + len]);
                                 } else {
                                     dst.fill(sign as f32);

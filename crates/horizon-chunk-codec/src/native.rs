@@ -4,7 +4,9 @@ use crate::{
     tables::{TableCache, TableHashes},
 };
 use horizon_client_lib::{
-    chunk::{BIOME_STRATEGY, Chunk, Light, NibbleRows, Section, block_strategy},
+    chunk::{
+        BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, Chunk, Light, NibbleRows, Section, block_strategy,
+    },
     save::{self, BackendChunk, BackendContext, BlockEntityCache},
 };
 use horizon_core::{
@@ -14,13 +16,16 @@ use horizon_core::{
     provenance,
     ticks::{SavedTick, TickPriority, TickTypeId},
 };
-use horizon_world::{DATA_VERSION, chunk::legacy_entities, worldgen::blending::BlendingData};
+use horizon_world::{WORLD_DATA_VERSION, chunk::legacy_entities, worldgen::blending::BlendingData};
 use std::{
     io,
     sync::{Arc, RwLock},
 };
 
 const VERSION: u8 = 1;
+// The high bit of a biome palette's width distinguishes 4096 block samples
+// from the original 64 quart samples, including uniform (zero-bit) sections.
+const BLOCK_BIOMES: u8 = 0x80;
 const FLAG_LIT: u8 = 1;
 const FLAG_DELTA: u8 = 2;
 const TAIL_FIELD: usize = 22;
@@ -266,7 +271,7 @@ impl ChunkCodec {
         block_ticks.retain(in_chunk);
         fluid_ticks.retain(in_chunk);
         let rest = tail.nbt()?;
-        if rest.tag.get("DataVersion") != Some(&Tag::Int(DATA_VERSION)) {
+        if rest.tag.get("DataVersion") != Some(&Tag::Int(WORLD_DATA_VERSION)) {
             return Err(invalid("native chunk Minecraft data version mismatch"));
         }
         if rest.tag.get("xPos") != Some(&Tag::Int(header.x))
@@ -275,7 +280,7 @@ impl ChunkCodec {
         {
             return Err(invalid("native rest NBT disagrees with the chunk position"));
         }
-        let status = rest.tag.get("Status");
+        let status = rest.tag.get("status").or_else(|| rest.tag.get("Status"));
         if strict && status.is_some_and(|tag| !matches!(tag, Tag::String(_))) {
             return Err(invalid("native rest NBT Status must be a string"));
         }
@@ -401,7 +406,8 @@ fn put_container(
     strategy: Strategy,
     ids: usize,
 ) -> io::Result<()> {
-    if container.strategy() != strategy {
+    let block_biomes = strategy == BIOME_STRATEGY && container.strategy() == BLOCK_BIOME_STRATEGY;
+    if !block_biomes && container.strategy() != strategy {
         return Err(invalid("unexpected section palette strategy"));
     }
     let rebuilt;
@@ -410,8 +416,8 @@ fn put_container(
             .palette()
             .is_some_and(|palette| palette.iter().any(|&id| id as usize >= ids))
     {
-        let values: [_; BIOME_STRATEGY.entries()] =
-            std::array::from_fn(|index| container.get(index));
+        let strategy = container.strategy();
+        let values: Vec<_> = (0..strategy.entries()).map(|i| container.get(i)).collect();
         rebuilt = PalettedContainer::from_values(strategy, &values);
         &rebuilt
     } else {
@@ -419,7 +425,11 @@ fn put_container(
     };
     check_ids(container, ids)?;
     let (bits, palette, words) = container.to_wire();
-    out.push(bits);
+    out.push(if block_biomes {
+        bits | BLOCK_BIOMES
+    } else {
+        bits
+    });
     put_varint(out, palette.len() as u32);
     for id in palette {
         put_varint(out, id);
@@ -527,6 +537,11 @@ impl<'a> Reader<'a> {
 
     fn container(&mut self, strategy: Strategy, ids: usize) -> io::Result<PalettedContainer> {
         let bits = self.byte()?;
+        let (strategy, bits) = if strategy == BIOME_STRATEGY && bits & BLOCK_BIOMES != 0 {
+            (BLOCK_BIOME_STRATEGY, bits & !BLOCK_BIOMES)
+        } else {
+            (strategy, bits)
+        };
         let count = self.varint()? as usize;
         if count > strategy.entries()
             || count > self.0.len()

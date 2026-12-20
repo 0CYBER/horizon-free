@@ -140,7 +140,7 @@ fn a_capability_this_build_does_not_know_blocks_only_its_version() {
     assert_eq!(listed.known(), [Capability::Registries]);
     assert_eq!(listed.unknown(), ["game-read"]);
     assert!(listed.unsupported().unwrap().contains("game-read"));
-    assert!(index.installable(hud, "26.3").is_none());
+    assert!(index.installable(hud, "26.4").is_none());
     let pack = index.project("cozy").unwrap();
     assert!(index.installable(pack, &pack.versions[0].game).is_some());
     // Written back, the unknown name stays.
@@ -561,8 +561,8 @@ fn the_newest_unrevoked_version_for_this_game_is_installed() {
     newer.file.sha256 = "2".repeat(64);
     index.projects[0].versions.insert(0, newer);
     let p = index.project("coords_hud").unwrap();
-    assert_eq!(index.installable(p, "26.3").unwrap().version, "0.2.0");
-    assert_eq!(index.installable(p, "26.4"), None);
+    assert_eq!(index.installable(p, "26.4").unwrap().version, "0.2.0");
+    assert_eq!(index.installable(p, "26.3"), None);
     index.revoked.push(Revoked {
         id: "coords_hud".into(),
         sha256: Some("2".repeat(64)),
@@ -570,10 +570,10 @@ fn the_newest_unrevoked_version_for_this_game_is_installed() {
         date: String::new(),
     });
     let p = index.project("coords_hud").unwrap();
-    assert_eq!(index.installable(p, "26.3").unwrap().version, "0.1.0");
+    assert_eq!(index.installable(p, "26.4").unwrap().version, "0.1.0");
     index.revoked.last_mut().unwrap().sha256 = None;
     let p = index.project("coords_hud").unwrap();
-    assert_eq!(index.installable(p, "26.3"), None);
+    assert_eq!(index.installable(p, "26.4"), None);
 }
 
 /// The shader pack `glow` with one version per API line in `apis`, newest first, each named
@@ -601,7 +601,7 @@ fn a_shader_pack_version_is_for_a_line_the_game_serves() {
     let picked = |apis: &[&str], served: &[&str]| {
         let glow = glow_for(&index, apis);
         index
-            .installable_for(&glow, "26.3", served)
+            .installable_for(&glow, "26.4", served)
             .map(|v| v.api.clone())
     };
     for (served, only_01, only_02, mixed) in [
@@ -620,9 +620,9 @@ fn a_shader_pack_version_is_for_a_line_the_game_serves() {
     // What this build itself serves is the answer where nothing names a game (the game's own
     // mod list), and only shader packs are asked.
     let old = glow_for(&index, &["0.1"]);
-    assert_eq!(index.installable(&old, "26.3"), None);
+    assert_eq!(index.installable(&old, "26.4"), None);
     let hud = index.project("coords_hud").unwrap();
-    assert!(index.installable_for(hud, "26.3", &["0.1"]).is_some());
+    assert!(index.installable_for(hud, "26.4", &["0.1"]).is_some());
     assert!(!needs_other_shader_api(hud, &hud.versions[0], &["0.1"]));
 }
 
@@ -766,6 +766,37 @@ fn shader_packs_pass_the_game_s_own_check() {
     );
     assert_eq!(Kind::Shader.extension(), Some("hshader"));
     assert!(open(&Kind::Shader).is_ok());
+}
+
+#[test]
+fn previous_game_candidates_are_limited_to_the_26_4_transition() {
+    let index = sample();
+    let mut project = index.project("coords_hud").unwrap().clone();
+    project.versions[0].game = "26.3".into();
+    for kind in [
+        Kind::Mod,
+        Kind::NativeMod,
+        Kind::ShaderPack,
+        Kind::ResourcePack,
+        Kind::DataPack,
+    ] {
+        project.kind = kind;
+        assert!(
+            index.installable(&project, "26.4").is_some(),
+            "{:?}",
+            project.kind
+        );
+        assert!(index.installable(&project, "26.5").is_none());
+    }
+    project.kind = Kind::Modpack;
+    assert!(index.installable(&project, "26.4").is_none());
+    project.kind = Kind::Mod;
+    project.versions[0].api = "0.1".into();
+    assert!(index.installable(&project, "26.4").is_none());
+    let mut shader = glow_for(&index, &["0.1"]);
+    shader.versions[0].game = "26.3".into();
+    assert!(index.installable_for(&shader, "26.4", &["0.2"]).is_none());
+    assert!(index.installable_for(&shader, "26.4", &["0.1"]).is_some());
 }
 
 /// A zip of `files` in `dir`, numbered like the pack helpers above.

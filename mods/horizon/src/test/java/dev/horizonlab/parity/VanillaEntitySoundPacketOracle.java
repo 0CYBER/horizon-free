@@ -59,7 +59,7 @@ public final class VanillaEntitySoundPacketOracle {
     }
     static final class StubServer extends MinecraftServer {
         StubServer() {
-            super(null, null, null, null, null, null, null, null, null, false, null);
+            super(null, null, null, null, null, null, null, null, null, false, null, 0L);
         }
 
         @Override public PlayerList getPlayerList() { return stubPlayers; }
@@ -98,7 +98,7 @@ public final class VanillaEntitySoundPacketOracle {
                     var again = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
                     try {
                         int id = bytes.readVarInt();
-                        if (id != 119) throw new AssertionError("not a pinned positional sound: " + id);
+                        if (id != 120) throw new AssertionError("not a pinned positional sound: " + id);
                         var p = ClientboundSoundPacket.STREAM_CODEC.decode(bytes);
                         if (bytes.isReadable()) throw new AssertionError("trailing sound bytes");
                         again.writeVarInt(id);

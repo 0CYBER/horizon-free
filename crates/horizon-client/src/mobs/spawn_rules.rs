@@ -152,6 +152,7 @@ pub fn allowed_in_peaceful(s: Species) -> bool {
             | S::Creeper
             | S::Drowned
             | S::ElderGuardian
+            | S::Frostbite
             | S::Enderman
             | S::Endermite
             | S::Evoker
@@ -580,6 +581,21 @@ fn placement_predicate<L: SpawnLevel>(
             }
             monster_rules(s, l, reason, random, x, y, z)
                 && (is_spawner(reason) || can_see_sky(l, x, sky - 1, z))
+        }
+        S::Frostbite => {
+            // Monster.checkColdVariantSpawnRules: no sky test in the biomes
+            // tagged `spawns_cold_variants_underground`; otherwise the powder
+            // snow a surface mob may stand under must still see the sky.
+            let spawn = monster_rules(s, l, reason, random, x, y, z);
+            if l.biome_tag("minecraft:spawns_cold_variants_underground", x, y, z) {
+                spawn
+            } else {
+                let mut sky = y + 1;
+                while name(l, x, sky, z) == "minecraft:powder_snow" {
+                    sky += 1;
+                }
+                spawn && (is_spawner(reason) || can_see_sky(l, x, sky - 1, z))
+            }
         }
         S::Strider => {
             // Each cell read once: the climb stops at the first non-lava

@@ -188,17 +188,45 @@ pub trait BlendWorld<H> {
         blending_in: bool,
         instance: &EffectInstance<H>,
     ) -> Result<i32, Self::Error>;
+    /// Vanilla 26.4 `Math.clamp` in `BlendState.tick` throws when the blend
+    /// duration ticks are negative (`-step > step` for `step = 1/ticks`);
+    /// implementations surface that failure.
+    fn invalid_blend_clamp(&mut self) -> Self::Error;
 }
-fn float_clamp(v: f32, lo: f32, hi: f32) -> f32 {
-    if v < lo {
-        lo
-    } else if v.is_nan() || hi.is_nan() {
+/// Java's `Math.min(float, float)`: NaN wins, and `-0.0` is below `+0.0`.
+fn java_min(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
         f32::NAN
-    } else if v == 0.0 && hi == 0.0 {
-        f32::from_bits(v.to_bits() | hi.to_bits())
+    } else if a == 0.0 && b == 0.0 {
+        f32::from_bits(a.to_bits() | b.to_bits())
     } else {
-        v.min(hi)
+        a.min(b)
     }
+}
+/// Java's `Math.max(float, float)`: NaN wins, and `+0.0` is above `-0.0`.
+fn java_max(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        f32::NAN
+    } else if a == 0.0 && b == 0.0 {
+        f32::from_bits(a.to_bits() & b.to_bits())
+    } else {
+        a.max(b)
+    }
+}
+/// Java 26.4 `Math.clamp(value, min, max)`: throws on a NaN bound or
+/// `min > max` (`Float.compare`, so `+0.0 > -0.0` throws too), even for a
+/// NaN value; otherwise `Math.min(Math.max(value, min), max)`. Mirrors the
+/// throw as [`BlendWorld::invalid_blend_clamp`].
+fn blend_clamp<H, W: BlendWorld<H>>(
+    world: &mut W,
+    value: f32,
+    min: f32,
+    max: f32,
+) -> Result<f32, W::Error> {
+    if min.is_nan() || max.is_nan() || min.total_cmp(&max) == std::cmp::Ordering::Greater {
+        return Err(world.invalid_blend_clamp());
+    }
+    Ok(java_min(java_max(value, min), max))
 }
 impl<H> EffectInstance<H> {
     fn tick_down(&self) {
@@ -301,8 +329,8 @@ impl<H: Clone> EffectInstance<H> {
             self.write().blend.factor = target;
         } else {
             let step = 1.0 / ticks as f32;
-            let mut data = self.write();
-            data.blend.factor += float_clamp(target - data.blend.factor, -step, step);
+            let clamped = blend_clamp(world, target - self.read().blend.factor, -step, step)?;
+            self.write().blend.factor += clamped;
         }
         Ok(())
     }

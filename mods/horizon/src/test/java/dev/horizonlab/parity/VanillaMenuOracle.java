@@ -77,7 +77,7 @@ public final class VanillaMenuOracle {
     static final class World extends ServerLevel {
         Server server;
         World() {
-            super(null, null, null, null, null, null, false, 0L, List.of(), false);
+            super(null, null, null, null, null, null, List.of(), false);
         }
         @Override public net.minecraft.server.MinecraftServer getServer() { return server; }
         @Override public RecipeManager recipeAccess() { return recipes; }
@@ -138,6 +138,12 @@ public final class VanillaMenuOracle {
         }
         @Override public boolean hasDisconnected() { return false; }
         @Override public void playSound(net.minecraft.sounds.SoundEvent sound, float volume, float pitch) {
+            sounds.add(sound.location().toString());
+        }
+        // 26.4: BundleItem's insert-fail sound goes through
+        // Entity.playSound(SoundEvent), whose default reads isSilent
+        // (this stand-in has no entityData).
+        @Override public void playSound(net.minecraft.sounds.SoundEvent sound) {
             sounds.add(sound.location().toString());
         }
         @Override public ItemEntity drop(ItemStack stack, boolean thrown, net.minecraft.util.Prediction p) {

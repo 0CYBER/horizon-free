@@ -73,7 +73,8 @@ pub fn load(root: &Path, properties: &MovementProperties<'_>) -> Result<BlockLan
             },
             "SlimeBlock" => FallDefinition::Slime,
             "PowderSnowBlock" => FallDefinition::PowderSnow,
-            "PointedDripstoneBlock" => FallDefinition::PointedDripstone,
+            // IcicleBlock.fallOn is SpeleothemBlock.fallOnDamage too: an upward tip is a stalagmite.
+            "PointedDripstoneBlock" | "IcicleBlock" => FallDefinition::PointedDripstone,
             "FarmlandBlock" => FallDefinition::Farmland {
                 base_block: d["base"].as_str().ok_or("missing farmland base")?.into(),
             },
@@ -407,8 +408,16 @@ impl MotionWorld<'_, '_, '_> {
 impl FallDamageWorld for MotionWorld<'_, '_, '_> {
     type Error = Box<dyn std::error::Error>;
     type State = BlockStateId;
-    fn is_in_water(&mut self) -> Result<bool> {
-        Ok(self.player.fluids.was_touching_water)
+    fn fall_distance_multiplier(&mut self) -> Result<f32> {
+        // `EntityFluidInteraction.getFallDistanceMultiplier`: water zeroes
+        // the fall, lava halves it, anything else's terrain leaves it.
+        Ok(if self.player.fluids.was_touching_water {
+            0.0
+        } else if self.player.is_in_lava() {
+            0.5
+        } else {
+            1.0
+        })
     }
     fn fall_distance(&self) -> f64 {
         self.player.fall_distance
@@ -457,9 +466,6 @@ impl FallDamageWorld for MotionWorld<'_, '_, '_> {
     }
 }
 impl LivingLandingWorld for MotionWorld<'_, '_, '_> {
-    fn update_fluid_interaction(&mut self) -> Result<bool> {
-        self.update_fluids()
-    }
     fn is_server_level(&self) -> bool {
         true
     }

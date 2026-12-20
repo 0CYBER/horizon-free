@@ -15,7 +15,7 @@ Full reference: `docs/port-ledger.md`.
 python3 tools/port_ledger.py build          # ~20 s; again after pulling main
 ```
 
-It needs the vanilla jar (the launcher's `versions/26.3/26.3.jar`, or `--jar`) and/or the lab's decompiled
+It needs the vanilla jar (the launcher's `versions/26.4/26.4.jar`, or `--jar`) and/or the lab's decompiled
 sources (`python3 tools/lab.py decompile`, or `--sources DIR`). If `build` says it has no vanilla code, run
 the lab first; don't guess vanilla from memory.
 

@@ -150,6 +150,20 @@ struct Inputs {
     density_remaining: i32,
     ore_values: [f32; 3],
     ore_remaining: [i32; 3],
+    /// One traced sampler per ore channel per fixture, like vanilla's
+    /// singleton ore density functions: repeated compiles of an ore rule
+    /// within a fixture share one prefill.
+    ore: [Option<Arc<TracedDensity>>; 3],
+}
+fn ore_sampler(inputs: &Arc<Mutex<Inputs>>, channel: usize) -> Arc<TracedDensity> {
+    let mut guard = inputs.lock().unwrap();
+    if guard.ore[channel].is_none() {
+        guard.ore[channel] = Some(Arc::new(TracedDensity {
+            inputs: inputs.clone(),
+            channel: Some(channel),
+        }));
+    }
+    guard.ore[channel].clone().unwrap()
 }
 #[derive(Debug)]
 struct TracedDensity {
@@ -198,10 +212,13 @@ impl DensitySampler for TracedDensity {
             "{} volume {sx} {sy} {sz} {x} {y} {z} {dx} {dy} {dz}",
             self.label()
         ));
-        for iz in 0..sz {
-            for ix in 0..sx {
+        // Vanilla 26.4 sampleVolumeNaive order: X outer, Z middle, Y inner,
+        // filling sequentially, i.e. at DensityVolume.indexUnchecked's
+        // y + (z + x * sizeZ) * sizeY (26.3 had the transposed layout).
+        for ix in 0..sx {
+            for iz in 0..sz {
                 for iy in 0..sy {
-                    buffer[iy + (ix + iz * sx) * sy] = self.sample_value(
+                    buffer[volume.index([ix, iy, iz]).unwrap()] = self.sample_value(
                         context,
                         [
                             x.wrapping_add((ix as i32).wrapping_mul(dx)),
@@ -312,19 +329,11 @@ fn rule(
             raw_ore_chance: f32::from_bits(
                 u32::from_str_radix(v[1].as_str().unwrap(), 16).unwrap(),
             ),
-            density: Arc::new(TracedDensity {
-                inputs: inputs.clone(),
-                channel: Some(0),
-            }),
-            richness: Arc::new(TracedDensity {
-                inputs: inputs.clone(),
-                channel: Some(1),
-            }),
-            filler_gap: Arc::new(TracedDensity {
-                inputs: inputs.clone(),
-                channel: Some(2),
-            }),
+            density: ore_sampler(inputs, 0),
+            richness: ore_sampler(inputs, 1),
+            filler_gap: ore_sampler(inputs, 2),
             positive_y: [i32::MIN, i32::MAX],
+            two_d: [true, true, true],
         },
         "if" => MaterialRule::Condition {
             if_true: condition(&v[1], registry),

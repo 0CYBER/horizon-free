@@ -63,6 +63,9 @@ impl TypeMatchWorld for World<'_> {
             _ => panic!("set"),
         })
     }
+    fn invalid_damage_clamp(&mut self) -> io::Error {
+        io::Error::other("invalid damage clamp range")
+    }
 }
 impl ItemBlockingWorld for World<'_> {
     type Error = io::Error;
@@ -109,9 +112,14 @@ impl ItemBlockingWorld for World<'_> {
         self.event("position")?;
         Ok(vec(&self.state()["position"]).unwrap())
     }
-    fn resolve(&mut self, c: usize, damage: f32, angle: f64) -> io::Result<f32> {
+    fn resolve(&mut self, c: usize, damage: f32, angle: f64) -> io::Result<Option<f32>> {
         let rules = Arc::clone(&self.components[c].rules);
         rules.resolve(self, damage, angle)
+    }
+    fn weapon_knocks_back_even_with_zero_damage(&mut self) -> io::Result<bool> {
+        // `getWeaponItem()` is a plain getter in vanilla: no event, and the
+        // snowball stack is the only vanilla item in the tag.
+        Ok(self.state()["weapon"].as_i64().unwrap_or(0) == 1)
     }
     fn level(&mut self) -> io::Result<u64> {
         self.event("level")?;
@@ -201,7 +209,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             changed: false,
         };
         match item_blocking::apply(&mut w, single(&f["damage"])) {
-            Ok(v) => writeln!(w.out, "blocked {:08x}\nresult ok", f32_bits(v))?,
+            Ok(Some(v)) => writeln!(w.out, "blocked {:08x}\nresult ok", f32_bits(v))?,
+            Ok(None) => writeln!(w.out, "blocked empty\nresult ok")?,
             Err(_) => writeln!(w.out, "result error")?,
         };
         writeln!(w.out, "queries {} {}", w.calls, w.changed)?;

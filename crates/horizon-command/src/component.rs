@@ -183,7 +183,7 @@ fn action_event(t: &Tag, actions: &[(&str, &[&str])], payload: &dyn Fn(&str, &Co
         return partial("Not a string");
     };
     let Some((_, fields)) = actions.iter().find(|(a, _)| *a == name) else {
-        return partial(format!("Unknown element name:{name}"));
+        return partial(format!("Unknown element name: {name}"));
     };
     // The action is decoded (and filtered) before its value codec runs.
     payload(&name, map)?;

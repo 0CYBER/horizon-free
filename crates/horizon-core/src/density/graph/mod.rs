@@ -59,6 +59,21 @@ pub enum GraphBinary {
 
 /// References belong to the graph that creates them. New nodes may refer only
 /// to existing immutable nodes, keeping the definition graph acyclic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpscaleMode {
+    NearestNeighbor,
+    InterpolateLinear,
+    InterpolateCosine,
+    InterpolateCubic,
+    BSplineCubic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpscaleAxis {
+    pub mode: UpscaleMode,
+    pub cell_size: i32,
+}
+
 #[derive(Clone, Debug)]
 pub enum GraphNode {
     Constant(f32),
@@ -138,6 +153,10 @@ pub enum GraphNode {
         xz: i32,
         y: i32,
     },
+    Upscale {
+        input: FunctionId,
+        axes: [UpscaleAxis; 3],
+    },
     Surface {
         density: FunctionId,
         upper: FunctionId,
@@ -177,7 +196,8 @@ impl GraphNode {
             | Self::Slice { input, .. }
             | Self::Cache(input)
             | Self::BlendDensity(input)
-            | Self::Interpolated { input, .. } => vec![input],
+            | Self::Interpolated { input, .. }
+            | Self::Upscale { input, .. } => vec![input],
             Self::Binary { left, right, .. } => vec![left, right],
             Self::Round {
                 input, multiple, ..
@@ -308,6 +328,14 @@ impl GraphNode {
             } => vec![7, axis as u64, i(coordinate), id(input)],
             Self::Cache(input) => vec![8, id(input)],
             Self::Interpolated { input, xz, y } => vec![9, id(input), i(xz), i(y)],
+            Self::Upscale { input, axes } => {
+                let mut key = vec![23, id(input)];
+                for axis in axes {
+                    key.push(axis.mode as u64);
+                    key.push(i(axis.cell_size));
+                }
+                key
+            }
             Self::Surface {
                 density,
                 upper,
@@ -747,11 +775,30 @@ impl DensityGraph {
             } => self
                 .range(alpha)?
                 .lerp_ranges(self.range(first)?, self.range(second)?),
+            GraphNode::Upscale { input, axes } => super::upscale_range(self.range(input)?, axes)?,
+            // Vanilla compiles interpolation to an UpscaleFunction with
+            // linear axes, whose range applies the coefficient hulls.
+            GraphNode::Interpolated { input, xz, y } => super::upscale_range(
+                self.range(input)?,
+                [
+                    UpscaleAxis {
+                        mode: UpscaleMode::InterpolateLinear,
+                        cell_size: xz,
+                    },
+                    UpscaleAxis {
+                        mode: UpscaleMode::InterpolateLinear,
+                        cell_size: y,
+                    },
+                    UpscaleAxis {
+                        mode: UpscaleMode::InterpolateLinear,
+                        cell_size: xz,
+                    },
+                ],
+            )?,
             GraphNode::Slice { input, .. }
             | GraphNode::Cache(input)
             | GraphNode::BlendDensity(input)
-            | GraphNode::Reference { input, .. }
-            | GraphNode::Interpolated { input, .. } => self.range(input)?,
+            | GraphNode::Reference { input, .. } => self.range(input)?,
             GraphNode::Surface { upper, lower, .. } => Interval::new(
                 lower as f32,
                 super::arithmetic::java_max(lower as f32, self.range(upper)?.max()),
@@ -791,13 +838,14 @@ impl DensityGraph {
         else {
             return Ok(None);
         };
-        let (first, last) = (from.min(to), from.max(to));
+        let gradient =
+            GradientSampler::compile(Axis::Y, TilingMode::ClampToEdge, from, to, low, high);
+        let (first, last) = (from.min(gradient.to), from.max(gradient.to));
         if i64::from(last) - i64::from(first) > 1 << 16 {
             return Ok(None);
         }
         // The compiled sampler's own arithmetic, at every y it varies over;
         // beyond them the clamped value is that of the nearer end.
-        let gradient = GradientSampler::new(Axis::Y, TilingMode::ClampToEdge, from, to, low, high);
         let inside = |y| -> Result<bool, CompileError> {
             let value = gradient.compute(y)?;
             Ok(value >= min && value < max)

@@ -16,7 +16,7 @@ public final class VanillaHeightProviderOracle {
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt"),StandardCharsets.UTF_8))) {
             for(var line:Files.readAllLines(dir.resolve("inputs.txt"))) {
                 var f=JsonParser.parseString(line).getAsJsonObject();long seed=f.get("seed").getAsLong();
-                var context=(WorldGenerationContext)contextMethod.invoke(null,f);
+                var context=(VerticalAnchor.Context)contextMethod.invoke(null,f);
                 RandomSource random=f.get("legacy").getAsBoolean()?new LegacyRandomSource(seed):new XoroshiroRandomSource(seed);
                 com.mojang.serialization.DataResult<HeightProvider> decoded;
                 try {decoded=HeightProvider.CODEC.parse(JsonOps.INSTANCE,JsonParser.parseString(f.get("definition").getAsString()));} catch(IllegalArgumentException error) {out.println("decode error");out.println("tail "+random.nextLong());continue;}

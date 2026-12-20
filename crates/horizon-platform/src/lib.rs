@@ -45,7 +45,8 @@ pub mod protocol {
     /// codecs, packets, ids, connection framing, encryption and the account-service hash; and the
     /// places a play packet names, for a mod's `connection::ClientboundRewriter`.
     pub use horizon_protocol::{
-        Error, PROTOCOL_VERSION, buf, connection, crypto, ids, packets, places, rsa,
+        Error, PROTOCOL_VERSION, buf, connection, crypto, ids, login_client, login_server, packets,
+        places, rsa,
     };
     pub use horizon_protocol::{resolve_server_addresses, server_redirect};
 }

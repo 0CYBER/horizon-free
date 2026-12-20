@@ -171,9 +171,9 @@ fn raw_sends_reach_a_vanilla_peer_within_the_clientbound_limit() {
             .unwrap()
             .publish()
             .unwrap();
-        // Play clientbound custom_payload (0x18), the channel as a length-prefixed string,
+        // Play clientbound custom_payload (0x19), the channel as a length-prefixed string,
         // then the body with no envelope: written out by hand, not by the encoder under test.
-        let mut expected = vec![0x18, 15];
+        let mut expected = vec![0x19, 15];
         expected.extend_from_slice(b"bungeecord:main");
         expected.extend_from_slice(&body);
         assert!(out().contains(&expected));

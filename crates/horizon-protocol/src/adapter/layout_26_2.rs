@@ -40,7 +40,13 @@ pub enum Out {
 }
 
 /// The pinned `payload` of packet `id` in `state`, as a 26.2 client (`ids`) reads it.
-pub fn clientbound(ids: &'static Ids, state: State, id: i32, payload: &[u8]) -> Result<Out> {
+pub fn clientbound(
+    ids: &'static Ids,
+    state: State,
+    id: i32,
+    payload: &[u8],
+    biome_bits: u8,
+) -> Result<Out> {
     use packet_ids::play::clientbound as cb;
     Ok(match (state, id) {
         (State::Configuration, packet_ids::configuration::clientbound::REGISTRY_DATA) => {
@@ -51,6 +57,10 @@ pub fn clientbound(ids: &'static Ids, state: State, id: i32, payload: &[u8]) -> 
         (State::Play, cb::UPDATE_ADVANCEMENTS) => Out::Rewritten(advancements(ids, payload)?),
         (State::Play, cb::MAP_ITEM_DATA) => Out::Rewritten(map_item_data(ids, payload)?),
         (State::Play, cb::AWARD_STATS) => Out::Rewritten(award_stats(ids, payload)?),
+        (State::Play, cb::LEVEL_CHUNK_WITH_LIGHT) => {
+            Out::Rewritten(level_chunk(payload, biome_bits)?)
+        }
+        (State::Play, cb::CHUNKS_BIOMES) => Out::Rewritten(chunks_biomes(payload, biome_bits)?),
         _ => Out::Untouched,
     })
 }
@@ -75,14 +85,15 @@ fn registry_data(payload: &[u8]) -> Result<Out> {
 }
 
 /// 26.2's CommonPlayerSpawnInfo: the game types as bytes, -1 for no previous one (26.3: VarInts, the
-/// optional one as id + 1).
+/// optional one as id + 1), and the hashed seed and `isDebug` 26.4 dropped ([`super::client_session`]'s
+/// `spawn_info_26_3` says why they are 0 and false).
 fn spawn_info(s: &play::SpawnInfo, w: &mut Writer) {
     w.varint(s.dimension_type);
     w.string(&s.dimension);
-    w.i64(s.seed);
+    w.i64(0);
     w.i8(s.game_type as i8);
     w.i8(s.previous_game_type.map_or(-1, |g| g as i8));
-    w.bool(s.debug);
+    w.bool(false);
     w.bool(s.flat);
     <crate::buf::Opt<play::GlobalPos>>::write(&s.last_death, w);
     w.varint(s.portal_cooldown);
@@ -113,6 +124,39 @@ fn respawn(payload: &[u8]) -> Result<Vec<u8>> {
     let mut w = Writer::new();
     spawn_info(&p.spawn, &mut w);
     w.i8(p.keep);
+    Ok(w.data)
+}
+
+/// 26.4 stores one biome per block. Clients through 26.2 still read one biome per quart cell.
+fn level_chunk(payload: &[u8], biome_bits: u8) -> Result<Vec<u8>> {
+    let mut p = play::LevelChunkWithLight::read(&mut Reader::new(payload))?;
+    let mut r = Reader::new(&p.chunk.buffer);
+    let mut sections = Vec::new();
+    while r.remaining() > 0 {
+        let mut section = crate::chunk::Section::read(&mut r, 0, 0)?;
+        section.biomes = crate::chunk::noise_biomes_of(&section.biomes, biome_bits);
+        sections.push(section);
+    }
+    p.chunk.buffer = crate::chunk::ChunkData::from_sections(&sections);
+    let mut w = Writer::new();
+    play::LevelChunkWithLight::write(&p, &mut w);
+    Ok(w.data)
+}
+
+fn chunks_biomes(payload: &[u8], biome_bits: u8) -> Result<Vec<u8>> {
+    let mut p = play::ChunksBiomes::read(&mut Reader::new(payload))?;
+    for chunk in &mut p.chunks {
+        let mut r = Reader::new(&chunk.buffer);
+        let mut biomes = Vec::new();
+        while r.remaining() > 0 {
+            let blocks =
+                crate::chunk::Paletted::read(&mut r, crate::chunk::Strategy::BlockBiomes, 0)?;
+            biomes.push(crate::chunk::noise_biomes_of(&blocks, biome_bits));
+        }
+        *chunk = play::ChunkBiomeData::from_biomes(chunk.pos, &biomes);
+    }
+    let mut w = Writer::new();
+    play::ChunksBiomes::write(&p, &mut w);
     Ok(w.data)
 }
 
@@ -202,10 +246,11 @@ pub(super) fn commands(
 ) -> Result<Vec<u8>> {
     let mut tree = play::Commands::read(&mut Reader::new(payload))?;
     for node in &mut tree.nodes {
-        let Some((parser, props)) = &node.parser else {
+        let Some((parser, props)) = node.parser.as_ref() else {
             continue;
         };
-        let lacks_registry = match play::ArgumentProperties::decode(*parser, props) {
+        let parser = *parser;
+        let lacks_registry = match play::ArgumentProperties::decode(parser, props) {
             Ok(play::ArgumentProperties::Registry(name)) => absent(&if name.contains(':') {
                 name
             } else {
@@ -213,25 +258,68 @@ pub(super) fn commands(
             }),
             _ => false,
         };
-        match ids
-            .command_argument_type
-            .down(*parser)
-            .filter(|_| !lacks_registry)
-        {
+        let name = play::ARGUMENT_TYPES[parser as usize];
+        let old = match name {
+            "minecraft:word" | "minecraft:quoted_string" | "minecraft:greedy_string" => {
+                Some(STRING_PARSER)
+            }
+            // Older clients have no time maximum or uncentred coordinate parser. Keep the
+            // command usable as a server-checked string rather than validating it differently.
+            "minecraft:time" => match play::ArgumentProperties::decode(parser, props) {
+                Ok(play::ArgumentProperties::Time { max: None, .. }) => {
+                    ids.command_argument_type.down(parser)
+                }
+                _ => None,
+            },
+            "minecraft:vec2" | "minecraft:vec3" => {
+                match play::ArgumentProperties::decode(parser, props) {
+                    Ok(play::ArgumentProperties::Vec2 {
+                        center_correct: true,
+                    })
+                    | Ok(play::ArgumentProperties::Vec3 {
+                        center_correct: true,
+                    }) => ids.command_argument_type.down(parser),
+                    _ => None,
+                }
+            }
+            _ => ids.command_argument_type.down(parser),
+        };
+        match old.filter(|_| !lacks_registry) {
             Some(old) => {
                 if let Some(p) = &mut node.parser {
                     p.0 = old;
+                    if old == STRING_PARSER {
+                        p.1 = vec![match name {
+                            "minecraft:quoted_string" => 1,
+                            "minecraft:greedy_string" => 2,
+                            _ => 0,
+                        }];
+                    } else if name == "minecraft:time" {
+                        let min = match play::ArgumentProperties::decode(parser, &p.1) {
+                            Ok(play::ArgumentProperties::Time { min, .. }) => {
+                                min.unwrap_or(i32::MIN)
+                            }
+                            _ => 0,
+                        };
+                        let mut w = Writer::new();
+                        w.i32(min);
+                        p.1 = w.data;
+                    } else if matches!(name, "minecraft:vec2" | "minecraft:vec3")
+                        || play::ArgumentProperties::uses_context(name)
+                    {
+                        p.1.clear();
+                    }
                 }
             }
             None => {
                 let kind = if node.children.is_empty() { 2 } else { 0 };
                 node.parser = Some((STRING_PARSER, vec![kind]));
-                node.suggestions = Some("minecraft:ask_server".into());
+                node.suggestions = Some(play::NodeSuggestions::ask_server());
             }
         }
     }
     let mut w = Writer::new();
-    play::Commands::write(&tree, &mut w);
+    tree.write_before_26_4(&mut w);
     Ok(w.data)
 }
 
@@ -288,10 +376,8 @@ mod tests {
         play::SpawnInfo {
             dimension_type: 0,
             dimension: "minecraft:overworld".into(),
-            seed: 42,
             game_type: 1,
             previous_game_type: previous,
-            debug: false,
             flat: true,
             last_death: None,
             portal_cooldown: 0,
@@ -358,7 +444,7 @@ mod tests {
             if display {
                 w.nbt(&horizon_core::nbt::Tag::String("T".into()));
                 w.nbt(&horizon_core::nbt::Tag::String("D".into()));
-                crate::item::Template::write(&crate::item::Stack::new(1012, 1), &mut w);
+                crate::item::Template::write(&crate::item::Stack::new(1035, 1), &mut w);
                 w.varint(0);
                 w.i32(2);
             }
@@ -416,11 +502,12 @@ mod tests {
             r.nbt().unwrap();
             [(); 4].map(|_| r.varint().unwrap())
         };
-        // 1.21.1's barrier is 443, stone is 1, the diamond 805.
-        assert_eq!(icon(&body(40)), [1, 443, 0, 0]);
-        assert_eq!(icon(&body(577)), [1, 443, 0, 0]);
+        // Cinnabar (52) is new in 26.x; the barrier is 594 pinned. 1.21.1's barrier is 443, stone is 1,
+        // the diamond (1035 pinned) 805.
+        assert_eq!(icon(&body(52)), [1, 443, 0, 0]);
+        assert_eq!(icon(&body(594)), [1, 443, 0, 0]);
         assert_eq!(icon(&body(1)), [1, 1, 0, 0]);
-        assert_eq!(icon(&body(1012)), [1, 805, 0, 0]);
+        assert_eq!(icon(&body(1035)), [1, 805, 0, 0]);
     }
 
     #[test]
@@ -444,27 +531,68 @@ mod tests {
             nodes: vec![
                 node(0, vec![1, 2], None),
                 node(2, vec![], Some((uuid, vec![]))),
-                node(2, vec![], Some((3, vec![0]))), // brigadier:integer, no bounds
+                node(2, vec![], Some((24, vec![0]))), // minecraft:integer, no bounds
             ],
             root: 0,
         };
         let mut w = Writer::new();
         play::Commands::write(&tree, &mut w);
         let body = commands(ids(), |_| false, &w.data).unwrap();
+        let _up = ids::renumbering(ids(), Way::Up);
         let out = play::Commands::read(&mut Reader::new(&body)).unwrap();
         let uuid_down = ids().command_argument_type.down(uuid);
         match uuid_down {
-            // uuid is new in 26.3: a greedy string asking the server.
+            // A parser the client lacks becomes a greedy string asking the server.
             None => {
-                assert_eq!(out.nodes[1].parser, Some((STRING_PARSER, vec![2])));
+                assert_eq!(out.nodes[1].parser, Some((20, Vec::new())));
                 assert_eq!(
-                    out.nodes[1].suggestions.as_deref(),
-                    Some("minecraft:ask_server")
+                    out.nodes[1].suggestions,
+                    Some(play::NodeSuggestions::ask_server())
                 );
             }
-            Some(old) => assert_eq!(out.nodes[1].parser.as_ref().unwrap().0, old),
+            Some(_) => assert_eq!(out.nodes[1].parser.as_ref().unwrap().0, uuid),
         }
-        assert_eq!(out.nodes[2].parser, Some((3, vec![0])));
+        assert_eq!(out.nodes[2].parser, Some((24, vec![0])));
+    }
+
+    #[test]
+    fn new_argument_layouts_are_written_for_a_26_2_client() {
+        let node = |parser: (i32, Vec<u8>)| play::CommandNode {
+            kind: 2,
+            executable: true,
+            restricted: false,
+            children: Vec::new(),
+            redirect: None,
+            name: "x".into(),
+            parser: Some(parser),
+            suggestions: None,
+        };
+        let tree = play::Commands {
+            nodes: vec![
+                play::CommandNode {
+                    kind: 0,
+                    executable: false,
+                    restricted: false,
+                    children: vec![1, 2, 3, 4, 5],
+                    redirect: None,
+                    name: String::new(),
+                    parser: None,
+                    suggestions: None,
+                },
+                node((42, Vec::new())),          // quoted string
+                node((20, Vec::new())),          // greedy string
+                node((58, vec![1, 0, 0, 0, 1])), // time, minimum only
+                node((60, vec![1])),             // vec2, centred
+                node((61, vec![1])),             // vec3, centred
+            ],
+            root: 0,
+        };
+        let mut w = Writer::new();
+        play::Commands::write(&tree, &mut w);
+        let body = commands(ids(), |_| false, &w.data).unwrap();
+        let _up = ids::renumbering(ids(), Way::Up);
+        let back = play::Commands::read(&mut Reader::new(&body)).unwrap();
+        assert_eq!(back, tree);
     }
 
     #[test]
@@ -505,16 +633,16 @@ mod tests {
         // A 1.21.11 client has no world_clock registry: its `commands` packet failed with
         // "Registry minecraft:world_clock not found" and the login ended.
         let body = commands(ids(), |r| r == "minecraft:world_clock", &w.data).unwrap();
+        let _up = ids::renumbering(ids(), Way::Up);
         let out = play::Commands::read(&mut Reader::new(&body)).unwrap();
-        assert_eq!(out.nodes[1].parser, Some((STRING_PARSER, vec![2])));
+        assert_eq!(out.nodes[1].parser, Some((20, Vec::new())));
         assert_eq!(
-            out.nodes[1].suggestions.as_deref(),
-            Some("minecraft:ask_server")
+            out.nodes[1].suggestions,
+            Some(play::NodeSuggestions::ask_server())
         );
-        let kept = ids().command_argument_type.down(resource).unwrap();
         assert_eq!(
             out.nodes[2].parser,
-            Some((kept, registry("minecraft:block")))
+            Some((resource, registry("minecraft:block")))
         );
     }
 
@@ -542,13 +670,13 @@ mod tests {
         let mut w = Writer::new();
         play::AwardStats::write(
             &play::AwardStats {
-                stats: vec![(STAT_CUSTOM, 0, 5), (STAT_CUSTOM, 77, 1), (1, 1012, 2)],
+                stats: vec![(STAT_CUSTOM, 0, 5), (STAT_CUSTOM, 77, 1), (1, 1035, 2)],
             },
             &mut w,
         );
         let out = award_stats(ids, &w.data).unwrap();
         let p = play::AwardStats::read(&mut Reader::new(&out)).unwrap();
-        let expected: Vec<_> = [(STAT_CUSTOM, 0, 5), (STAT_CUSTOM, 77, 1), (1, 1012, 2)]
+        let expected: Vec<_> = [(STAT_CUSTOM, 0, 5), (STAT_CUSTOM, 77, 1), (1, 1035, 2)]
             .into_iter()
             .filter_map(|(k, v, n)| {
                 let v = match k {
@@ -559,7 +687,7 @@ mod tests {
             })
             .collect();
         assert_eq!(p.stats, expected);
-        // diamond: 1012 pinned, 926 in 26.2.
+        // diamond: 1035 pinned, 926 in 26.2.
         assert!(p.stats.contains(&(1, 926, 2)));
     }
 
@@ -567,18 +695,18 @@ mod tests {
     fn pot_sides_and_container_slots_take_26_2_s_layout_and_ids() {
         use crate::item::{Component, Stack, Template, component};
         let v26_2 = ids();
-        // A pot with a diamond (1012 pinned, 926 in 26.2) at the back, the rest undecorated, and a
+        // A pot with a diamond (1035 pinned, 926 in 26.2) at the back, the rest undecorated, and a
         // container holding three diamonds and an empty slot: their pinned bytes.
         let mut pot = Writer::new();
         pot.bool(true);
-        Template::write(&Stack::new(1012, 1), &mut pot);
+        Template::write(&Stack::new(1035, 1), &mut pot);
         (0..3).for_each(|_| pot.bool(false));
         let mut container = Writer::new();
         container.varint(2);
         container.bool(true);
-        Template::write(&Stack::new(1012, 3), &mut container);
+        Template::write(&Stack::new(1035, 3), &mut container);
         container.bool(false);
-        let mut stack = Stack::new(1012, 1);
+        let mut stack = Stack::new(1035, 1);
         for (kind, bytes) in [
             (component::POT_DECORATIONS, &pot.data),
             (component::CONTAINER, &container.data),
@@ -596,7 +724,7 @@ mod tests {
             let _up = ids::renumbering(v26_2, Way::Up);
             Template::read(&mut Reader::new(&w.data)).unwrap()
         };
-        assert_eq!(back.item, 1012);
+        assert_eq!(back.item, 1035);
         for (kind, bytes) in [
             (component::POT_DECORATIONS, &pot.data),
             (component::CONTAINER, &container.data),
@@ -605,6 +733,37 @@ mod tests {
             back.component(kind).unwrap().write(kind, &mut b);
             assert_eq!(&b.data, bytes, "component {kind}");
         }
+    }
+
+    #[test]
+    fn older_clients_receive_quart_biomes_for_changed_biome_columns() {
+        use crate::adapter::ServerVersion;
+        use crate::chunk::{Paletted, Strategy};
+        use crate::packets::play::{ChunkBiomeData, ChunksBiomes};
+
+        let values: Vec<i32> = (0..crate::chunk::BLOCKS)
+            .map(|i| (i % 101) as i32)
+            .collect();
+        let blocks = Paletted::from_values(&values, Strategy::BlockBiomes, 7);
+        let packet = ChunksBiomes {
+            chunks: vec![ChunkBiomeData::from_biomes([3, -2], &[blocks])],
+        };
+        let mut input = Writer::new();
+        ChunksBiomes::write(&packet, &mut input);
+        let Out::Rewritten(output) = clientbound(
+            ServerVersion::V26_2.ids().unwrap(),
+            State::Play,
+            packet_ids::play::clientbound::CHUNKS_BIOMES,
+            &input.data,
+            7,
+        )
+        .unwrap() else {
+            panic!("the biome update must be rewritten")
+        };
+        let converted = ChunksBiomes::read(&mut Reader::new(&output)).unwrap();
+        let biomes = converted.chunks[0].noise_biomes(1, 7).unwrap();
+        assert_eq!(biomes[0].bits, 7);
+        assert_eq!(biomes[0].get(0), values[(2 << 8) | (2 << 4) | 2]);
     }
 
     #[test]
@@ -622,10 +781,10 @@ mod tests {
         let tag = SlotDisplay::Tag(HolderSet::Tag("minecraft:planks".into()));
         assert_eq!(round(&tag), tag);
         // Items have no TagSlotDisplay form in 26.2: a composite of the items.
-        let items = SlotDisplay::Tag(HolderSet::Items(vec![1012]));
+        let items = SlotDisplay::Tag(HolderSet::Items(vec![1035]));
         assert_eq!(
             round(&items),
-            SlotDisplay::Composite(vec![SlotDisplay::Item(1012)])
+            SlotDisplay::Composite(vec![SlotDisplay::Item(1035)])
         );
     }
 }

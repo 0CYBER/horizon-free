@@ -452,10 +452,8 @@ fn enabled_world_registries_bind_consumers_and_travel_in_configuration() {
     let spawn = horizon_protocol::packets::play::SpawnInfo {
         dimension_type,
         dimension: "minecraft:overworld".into(),
-        seed: 1,
         game_type: 1,
         previous_game_type: None,
-        debug: false,
         flat: true,
         last_death: None,
         portal_cooldown: 0,

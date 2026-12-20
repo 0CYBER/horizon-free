@@ -1235,6 +1235,16 @@ fn a_passenger_in_powder_snow_freezes_and_thaws() {
             speed + slow
         );
     }
+    // The Freezing effect holds the frost out of powder snow
+    // (`hasEffect(MobEffects.FREEZING)` in LivingEntity.aiStep).
+    player.status.freezing = true;
+    player.ticks_frozen = 10;
+    tick(&mut player, &mut scene);
+    assert_eq!(player.ticks_frozen, 10);
+    player.status.freezing = false;
+    tick(&mut player, &mut scene);
+    assert_eq!(player.ticks_frozen, 8);
+    player.ticks_frozen = 0;
     // What cannot freeze (a freeze-immune player) takes no frost in it.
     player.position = in_snow;
     player.old_position = in_snow;
@@ -1886,6 +1896,7 @@ fn player_fire_damage_queues_hurt_sound_only_for_fresh_hits() {
         bypassed: false,
         pierce: false,
         angle: 0.0,
+        weapon_knocks_back_even_with_zero_damage: false,
     };
     let outcome = player
         .hurt_blocking(
@@ -2136,7 +2147,7 @@ fn a_spectator_entering_water_makes_no_splash() {
             resources,
             health: &resources.health,
         };
-        horizon_world::entity_fluid_tick::EntityFluidTickWorld::water_splash(&mut w).unwrap();
+        horizon_world::entity_fluid_tick::EntityFluidTickWorld::water_splash(&mut w, None).unwrap();
         assert_eq!(w.player.events.is_empty(), spectator);
     }
 }
@@ -2170,7 +2181,7 @@ fn a_splash_and_wet_step_leave_the_level_draw_for_playback() {
         resources: &v.motion,
         health: &v.motion.health,
     };
-    horizon_world::entity_fluid_tick::EntityFluidTickWorld::water_splash(&mut w).unwrap();
+    horizon_world::entity_fluid_tick::EntityFluidTickWorld::water_splash(&mut w, None).unwrap();
     let splash = 1.0 + (expected.next_float() - expected.next_float()) * 0.4;
     assert!(matches!(w.player.events[0], MotionEvent::Splash { pitch, .. } if pitch == splash));
     // Width 0.6: 13 bubbles (x, z, vy) followed by 13 splashes (x, z).

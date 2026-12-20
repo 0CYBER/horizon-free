@@ -12,10 +12,8 @@ fn spawn(game_type: i32, previous_game_type: Option<i32>) -> play::SpawnInfo {
     play::SpawnInfo {
         dimension_type: 0,
         dimension: "minecraft:overworld".into(),
-        seed: 0,
         game_type,
         previous_game_type,
-        debug: false,
         flat: true,
         last_death: None,
         portal_cooldown: 0,

@@ -230,8 +230,8 @@ fn old_layout(work: &Path, key: &str) -> OldLayout {
     }
     let recipes = match count("recipes_old_result") {
         0 => String::new(),
-        1 => "1 recipe result names `item`, which 26.3 skips; ".to_owned(),
-        n => format!("{n} recipe results name `item`, which 26.3 skips; "),
+        1 => "1 recipe result names `item`, which 26.4 skips; ".to_owned(),
+        n => format!("{n} recipe results name `item`, which 26.4 skips; "),
     };
     OldLayout::Renamed(format!(
         "made for Minecraft 1.20 or older: {renamed} data files moved to 1.21's folder names, \
@@ -410,7 +410,7 @@ pub fn build(records: &[Record], work: &Path) -> Vec<Row> {
                 (Status::NotNeeded, not_needed(&r.class).to_owned())
             } else if matches!(layout, OldLayout::NotCarried) {
                 let why = "made for Minecraft 1.20 or older: its data folders (recipes/, \
-                           loot_tables/, tags/blocks/...) are named as before 1.21, which 26.3 \
+                           loot_tables/, tags/blocks/...) are named as before 1.21, which 26.4 \
                            does not read; not carried";
                 (Status::NotYet, why.to_owned())
             } else if let Some(installed) = packs.get(&r.key) {

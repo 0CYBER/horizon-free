@@ -287,6 +287,20 @@ fn bytes(hex: &str) -> Vec<u8> {
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect()
 }
+fn pinned_id(version: crate::adapter::ServerVersion, registry: &str, id: i32) -> Option<i32> {
+    let ids = version.ids()?;
+    let remap = match registry {
+        "minecraft:item" => ids.item,
+        "minecraft:block" => ids.block,
+        "minecraft:entity_type" => ids.entity_type,
+        "minecraft:block_entity_type" => ids.block_entity_type,
+        "minecraft:attribute" => ids.attribute,
+        "minecraft:mob_effect" => ids.mob_effect,
+        _ => ids::Remap::Same,
+    };
+    remap.up(id)
+}
+
 fn context() -> ids::LegacyRegistries {
     let mut out = ids::LegacyRegistries::new();
     type Entry = (i32, &'static str, &'static str);
@@ -440,6 +454,7 @@ fn context() -> ids::LegacyRegistries {
     for &(registry, values) in registries {
         let mut table = crate::registry::Ids::default();
         for &(id, old, current) in values {
+            let id = pinned_id(crate::adapter::ServerVersion::V26_3, registry, id).unwrap();
             table
                 .names
                 .resize(table.names.len().max(id as usize + 1), String::new());
@@ -453,32 +468,44 @@ fn context() -> ids::LegacyRegistries {
 }
 fn context_764() -> ids::LegacyRegistries {
     let mut out = context();
-    for (registry, id, old, current) in [
+    for (registry, id, old, current, version) in [
         (
             "minecraft:item",
             238,
             "minecraft:grass",
             "minecraft:short_grass",
+            crate::adapter::ServerVersion::V26_3,
+        ),
+        (
+            "minecraft:item",
+            173,
+            "minecraft:grass",
+            "minecraft:short_grass",
+            crate::adapter::ServerVersion::V1_20_2,
         ),
         (
             "minecraft:block",
             140,
             "minecraft:grass",
             "minecraft:short_grass",
+            crate::adapter::ServerVersion::V26_3,
         ),
         (
             "minecraft:item",
             1444,
             "minecraft:tipped_arrow",
             "minecraft:tipped_arrow",
+            crate::adapter::ServerVersion::V26_3,
         ),
         (
             "minecraft:entity_type",
             136,
             "minecraft:tnt",
             "minecraft:tnt",
+            crate::adapter::ServerVersion::V26_3,
         ),
     ] {
+        let id = pinned_id(version, registry, id).unwrap();
         let table = out.get_mut(registry).unwrap();
         table
             .names
@@ -500,30 +527,17 @@ fn normalized(mut stack: Option<Stack>) -> Option<Stack> {
                 Component::Enchantments(levels) => levels.sort_unstable(),
                 Component::TooltipDisplay { hidden, .. } => hidden.sort_unstable(),
                 Component::Raw(data)
-                    if matches!(
-                        *kind,
-                        component::MAP_DECORATIONS
-                            | component::DEBUG_STICK_STATE
-                            | component::ENTITY_DATA
-                            | component::BUCKET_ENTITY_DATA
-                            | component::BLOCK_ENTITY_DATA
-                            | component::RECIPES
-                            | component::POT_DECORATIONS
-                            | component::CONTAINER
-                            | component::BEES
-                            | component::LOCK
-                            | component::CONTAINER_LOOT
-                    ) =>
+                    if matches!(*kind, 50 | 60 | 61 | 62 | 63 | 69 | 77 | 78 | 80 | 82 | 83) =>
                 {
                     let mut r = Reader::new(data);
                     let mut w = Writer::new();
                     match *kind {
-                        component::ENTITY_DATA | component::BLOCK_ENTITY_DATA => {
+                        61 | 63 => {
                             w.varint(r.varint().unwrap());
                             w.nbt(&r.nbt().unwrap());
                         }
-                        component::POT_DECORATIONS | component::CONTAINER => {
-                            let n = if *kind == component::POT_DECORATIONS {
+                        77 | 78 => {
+                            let n = if *kind == 77 {
                                 4
                             } else {
                                 let n = r.varint().unwrap();
@@ -540,7 +554,7 @@ fn normalized(mut stack: Option<Stack>) -> Option<Stack> {
                                 }
                             }
                         }
-                        component::BEES => {
+                        80 => {
                             let n = r.varint().unwrap();
                             w.varint(n);
                             for _ in 0..n {
@@ -738,8 +752,13 @@ fn check_legacy_fixture(
         Slot::read(&mut r).unwrap_or_else(|e| panic!("{label}: {e}"))
     };
     assert_eq!(r.remaining(), 0, "{label}");
-    let expected =
-        Slot::read(&mut Reader::new(&pinned)).unwrap_or_else(|e| panic!("{label} pinned: {e}"));
+    let expected = {
+        let _up = ids::renumbering(
+            crate::adapter::ServerVersion::V26_3.ids().unwrap(),
+            ids::Way::Up,
+        );
+        Slot::read(&mut Reader::new(&pinned)).unwrap_or_else(|e| panic!("{label} pinned: {e}"))
+    };
     assert_eq!(normalized(stack.clone()), normalized(expected), "{label}");
     if semantic_downgrade {
         let mut w = Writer::new();

@@ -5,8 +5,8 @@
 use super::Game;
 use horizon_client::{
     chunk::{
-        BIOME_STRATEGY, Chunk, ColumnLayout, FullLight, Light, NibbleRows, Section, block_strategy,
-        known_block_state, known_blocks_only, shared_generation,
+        BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, Chunk, ColumnLayout, FullLight, Light, NibbleRows,
+        Section, block_strategy, known_block_state, known_blocks_only, shared_generation,
     },
     streaming::Streaming,
 };
@@ -40,6 +40,8 @@ pub(super) struct ChunkFormat {
     pub(super) has_skylight: bool,
     biome_map: Vec<u16>,
     biome_bits: u8,
+    /// A biome per quart cell, as a server through 26.3 sends them; 26.4's come per block.
+    noise_biomes: bool,
 }
 
 /// Per-worker reusable scratch buffers for [`ChunkFormat::column_with_scratch`].
@@ -77,13 +79,25 @@ fn biome_container_from_cells(cells: &[u32; 64]) -> PalettedContainer {
     }
 }
 
-fn repeat_biome_layer(source: &PalettedContainer, layer: usize) -> PalettedContainer {
+/// A section of `source`'s biomes in every layer of its bottom (`top` false) or top layer: what the
+/// client column holds past the level's sections.
+fn repeat_biome_layer(source: &PalettedContainer, top: bool) -> PalettedContainer {
+    let strategy = source.strategy();
     if source.bits() == 0 {
-        return PalettedContainer::new(BIOME_STRATEGY, source.get(0));
+        return PalettedContainer::new(strategy, source.get(0));
     }
-    let base = layer * 16;
-    let cells: [u32; 64] = std::array::from_fn(|j| source.get(base + (j & 15)));
-    biome_container_from_cells(&cells)
+    // A layer of quart cells is 16 entries, one of blocks 256.
+    let layer = strategy.entries() / if strategy == BIOME_STRATEGY { 4 } else { 16 };
+    let base = if top { strategy.entries() - layer } else { 0 };
+    let cells: Vec<u32> = (0..strategy.entries())
+        .map(|j| source.get(base + j % layer))
+        .collect();
+    let first = cells[0];
+    if cells.iter().all(|&c| c == first) {
+        PalettedContainer::new(strategy, first)
+    } else {
+        PalettedContainer::from_values(strategy, &cells)
+    }
 }
 
 fn unpack_wire_biomes(words: &[u64], bits: u8, out: &mut [u32; 64]) {
@@ -249,6 +263,14 @@ impl ChunkFormat {
             has_skylight: dimension.has_skylight,
             biome_map,
             biome_bits,
+            noise_biomes: false,
+        }
+    }
+    /// Reads a biome per quart cell (a server through 26.3) rather than per block.
+    pub(super) fn with_noise_biomes(self, noise_biomes: bool) -> Self {
+        Self {
+            noise_biomes,
+            ..self
         }
     }
     /// Until a replay supplies its registry, local biomes only map ids. A zero
@@ -267,6 +289,7 @@ impl ChunkFormat {
     pub(super) fn with_dimension(&self, dimension: &DimensionType) -> Self {
         Self {
             column: self.column,
+            noise_biomes: self.noise_biomes,
             ..Self::new(dimension, self.biome_map.clone(), self.biome_bits)
         }
     }
@@ -281,6 +304,9 @@ impl ChunkFormat {
         r: &mut Reader<'_>,
         keep: bool,
     ) -> Result<Option<PalettedContainer>, String> {
+        if !self.noise_biomes {
+            return self.decode_block_biomes(r, keep);
+        }
         let wire = r.u8().map_err(|e| e.to_string())?;
         if wire == 0 {
             let raw = r.varint().map_err(|e| e.to_string())?;
@@ -362,6 +388,91 @@ impl ChunkFormat {
             *c = self.map_biome(*c as i32);
         }
         Ok(Some(biome_container_from_cells(&cells)))
+    }
+
+    /// 26.4's biome container (`Strategy.createForBiomes`, a biome per block): palettes up to 8 bits,
+    /// each as wide as the wire says, then the server's global palette.
+    fn decode_block_biomes(
+        &self,
+        r: &mut Reader<'_>,
+        keep: bool,
+    ) -> Result<Option<PalettedContainer>, String> {
+        const ENTRIES: usize = 4096;
+        let wire = r.u8().map_err(|e| e.to_string())?;
+        if wire == 0 {
+            let raw = r.varint().map_err(|e| e.to_string())?;
+            return Ok(
+                keep.then(|| PalettedContainer::new(BLOCK_BIOME_STRATEGY, self.map_biome(raw)))
+            );
+        }
+        let (has_palette, bits) = if wire <= 8 {
+            (true, wire)
+        } else {
+            (false, self.biome_bits.max(wire))
+        };
+        if bits > 32 {
+            return Err(format!("{bits} bits per entry, more than 32"));
+        }
+        let palette = if has_palette {
+            let n = r.count(1 << bits).map_err(|e| e.to_string())?;
+            (0..n)
+                .map(|_| r.varint().map_err(|e| e.to_string()))
+                .collect::<Result<Vec<i32>, String>>()?
+        } else {
+            Vec::new()
+        };
+        let raw_words = r
+            .bytes(storage_len(bits, ENTRIES) * 8)
+            .map_err(|e| e.to_string())?;
+        if !keep {
+            return Ok(None);
+        }
+        let words: Vec<u64> = raw_words
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|w| u64::from_be_bytes(*w))
+            .collect();
+        let mapped: Vec<u32> = palette.iter().map(|&b| self.map_biome(b)).collect();
+        if mapped.len() >= 2
+            && all_distinct(&mapped)
+            && let Ok(c) = PalettedContainer::from_wire(
+                BLOCK_BIOME_STRATEGY,
+                bits,
+                mapped.clone(),
+                words.clone(),
+            )
+        {
+            return Ok(Some(match c.uniform() {
+                Some(v) => PalettedContainer::new(BLOCK_BIOME_STRATEGY, v),
+                None => c,
+            }));
+        }
+        // A palette naming one biome twice (two server biomes the client has as one), or the global
+        // palette: biome by biome.
+        let per = 64 / usize::from(bits);
+        let mask = if bits == 32 {
+            u64::from(u32::MAX)
+        } else {
+            (1u64 << bits) - 1
+        };
+        let default_biome = self.map_biome(0);
+        let cells: Vec<u32> = (0..ENTRIES)
+            .map(|i| {
+                let raw = (words[i / per] >> ((i % per) * usize::from(bits)) & mask) as usize;
+                if has_palette {
+                    mapped.get(raw).copied().unwrap_or(default_biome)
+                } else {
+                    self.map_biome(raw as i32)
+                }
+            })
+            .collect();
+        let first = cells[0];
+        Ok(Some(if cells.iter().all(|&c| c == first) {
+            PalettedContainer::new(BLOCK_BIOME_STRATEGY, first)
+        } else {
+            PalettedContainer::from_values(BLOCK_BIOME_STRATEGY, &cells)
+        }))
     }
 
     fn decode_light_into(&self, light: &LightData, sections: &mut [Section]) {
@@ -579,19 +690,19 @@ impl ChunkFormat {
                 }
                 if let Some(biomes) = biomes {
                     if keep_first {
-                        first_biomes = Some(repeat_biome_layer(&biomes, 0));
+                        first_biomes = Some(repeat_biome_layer(&biomes, false));
                     }
                     if keep_last {
-                        last_biomes = Some(repeat_biome_layer(&biomes, 3));
+                        last_biomes = Some(repeat_biome_layer(&biomes, true));
                     }
                     slot.biomes = biomes;
                 }
             } else if let Some(biomes) = biomes {
                 if keep_first {
-                    first_biomes = Some(repeat_biome_layer(&biomes, 0));
+                    first_biomes = Some(repeat_biome_layer(&biomes, false));
                 }
                 if keep_last {
-                    last_biomes = Some(repeat_biome_layer(&biomes, 3));
+                    last_biomes = Some(repeat_biome_layer(&biomes, true));
                 }
             }
         }
@@ -701,10 +812,10 @@ impl ChunkFormat {
                 self.decode_biome_container(&mut r, in_column || keep_first || keep_last)?;
             if let Some(biomes) = biomes {
                 if keep_first {
-                    first_biomes = Some(repeat_biome_layer(&biomes, 0));
+                    first_biomes = Some(repeat_biome_layer(&biomes, false));
                 }
                 if keep_last {
-                    last_biomes = Some(repeat_biome_layer(&biomes, 3));
+                    last_biomes = Some(repeat_biome_layer(&biomes, true));
                 }
                 if in_column {
                     parsed.push((target as usize, biomes));
@@ -1322,12 +1433,64 @@ mod tests {
         }))
     }
 
+    /// A 26.4 server sends a biome per block; a server through 26.3 one per quart cell, which the
+    /// adapter passes on as it came.
+    #[test]
+    fn biomes_come_per_block_from_26_4_and_per_quart_cell_before() {
+        let overworld = DimensionType::vanilla("minecraft:overworld");
+        let column = |biomes: Paletted| {
+            let section = Wire {
+                non_empty: 0,
+                fluids: 0,
+                states: Paletted::from_values(&[0; 4096], Wiring::Blocks, 16),
+                biomes,
+            };
+            let C::LevelChunkWithLight(mut p) = *packet(0, 0) else {
+                unreachable!()
+            };
+            p.chunk.buffer = ChunkData::from_sections(&vec![section; 24]);
+            p
+        };
+        // Wire biome 2 (our 9) on the block x = 5, z = 6 of every layer, 1 (our 7) elsewhere.
+        let blocks: Vec<i32> = (0..4096)
+            .map(|i| {
+                if i & 15 == 5 && i >> 4 & 15 == 6 {
+                    2
+                } else {
+                    1
+                }
+            })
+            .collect();
+        let pinned = ChunkFormat::new(&overworld, vec![0, 7, 9], 2)
+            .column(&column(Paletted::from_values(
+                &blocks,
+                Wiring::BlockBiomes,
+                2,
+            )))
+            .unwrap();
+        assert!(pinned.block_biomes());
+        for y in [-64, 3, 300] {
+            assert_eq!(pinned.biome(5, y, 6), 9);
+            assert_eq!(pinned.biome(4, y, 6), 7);
+            assert_eq!(pinned.biome(5, y, 7), 7);
+        }
+        // Wire biome 2 in quart cell (1, 0, 1) of every section: blocks 4..8 on x and z.
+        let cells: Vec<i32> = (0..64).map(|q| if q & 15 == 5 { 2 } else { 1 }).collect();
+        let older = ChunkFormat::new(&overworld, vec![0, 7, 9], 2)
+            .with_noise_biomes(true)
+            .column(&column(Paletted::from_values(&cells, Wiring::Biomes, 2)))
+            .unwrap();
+        assert!(!older.block_biomes());
+        assert_eq!(older.biome(7, 0, 4), 9);
+        assert_eq!(older.biome(8, 0, 4), 7);
+    }
+
     #[test]
     fn replay_local_biomes_do_not_widen_consecutive_direct_sections() {
         // 257 local entries would need nine bits, but the recording uses seven.
         let mut map: Vec<u16> = (0..257).collect();
         map.swap(0, 64);
-        let mut format = ChunkFormat::for_replay(map);
+        let mut format = ChunkFormat::for_replay(map).with_noise_biomes(true);
         format.sections = 2;
         let sections = [0, 64].map(|base| {
             let ids: [i32; 64] = std::array::from_fn(|i| base + i as i32);
@@ -1350,6 +1513,37 @@ mod tests {
         assert_eq!(chunk.sections[0].biomes.get(63), 63);
         assert_eq!(chunk.sections[1].biomes.get(0), 0);
         assert_eq!(chunk.sections[1].biomes.get(63), 127);
+    }
+
+    #[test]
+    fn replay_local_block_biomes_do_not_widen_consecutive_direct_sections() {
+        // Our 1025-entry mapping needs eleven bits, but the 26.4 wire uses nine.
+        let mut map: Vec<u16> = (0..1025).collect();
+        map.swap(0, 64);
+        let mut format = ChunkFormat::for_replay(map);
+        format.sections = 2;
+        let sections = [0, 64].map(|base| {
+            let ids: Vec<i32> = (0..4096).map(|i| base + i % 320).collect();
+            let biomes = Paletted::from_values(&ids, Wiring::BlockBiomes, 9);
+            assert_eq!(biomes.bits, 9);
+            Wire {
+                non_empty: 4096,
+                fluids: 0,
+                states: Paletted::from_values(&[1; 4096], Wiring::Blocks, 16),
+                biomes,
+            }
+        });
+        let mut boxed = packet(0, 1);
+        let C::LevelChunkWithLight(p) = &mut *boxed else {
+            panic!("not a chunk packet");
+        };
+        p.chunk.buffer = ChunkData::from_sections(&sections);
+        let chunk = format.column(p).unwrap();
+        assert!(chunk.block_biomes());
+        assert_eq!(chunk.sections[0].biomes.get(0), 64);
+        assert_eq!(chunk.sections[0].biomes.get(4095), 255);
+        assert_eq!(chunk.sections[1].biomes.get(0), 0);
+        assert_eq!(chunk.sections[1].biomes.get(4095), 319);
     }
 
     /// A recording without registry data still decodes its chunks' wire biome ids with the
@@ -1611,14 +1805,14 @@ mod tests {
         // Wire biome 1 everywhere, with 2 in the lowest and the highest cells.
         let containers: Vec<Paletted> = (0..nether.sections())
             .map(|i| {
-                let mut cells = [1; 64];
+                let mut cells = [1; 4096];
                 if i == 0 {
                     cells[0] = 2;
                 }
                 if i == nether.sections() - 1 {
-                    cells[63] = 2;
+                    cells[4095] = 2;
                 }
-                Paletted::from_values(&cells, Wiring::Biomes, 2)
+                Paletted::from_values(&cells, Wiring::BlockBiomes, 2)
             })
             .collect();
         let data = play::ChunkBiomeData::from_biomes([2, -3], &containers);

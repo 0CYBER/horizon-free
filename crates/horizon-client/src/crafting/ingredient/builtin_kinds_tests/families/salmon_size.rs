@@ -226,13 +226,13 @@ fn salmon_size_invalid_codec_payloads_omit_whole_recipes() {
         (serde_json::json!(false), "Not a string"),
         (serde_json::json!({}), "Not a string"),
         (serde_json::json!([]), "Not a string"),
-        (serde_json::json!("SMALL"), "Unknown element name:SMALL"),
-        (serde_json::json!("arctic"), "Unknown element name:arctic"),
+        (serde_json::json!("SMALL"), "Unknown element name: SMALL"),
+        (serde_json::json!("arctic"), "Unknown element name: arctic"),
         (
             serde_json::json!("minecraft:small"),
-            "Unknown element name:minecraft:small",
+            "Unknown element name: minecraft:small",
         ),
-        (serde_json::json!(""), "Unknown element name:"),
+        (serde_json::json!(""), "Unknown element name: "),
     ] {
         let patch = serde_json::json!({"minecraft:salmon/size": payload});
         let rule = IngredientRule::Components {
@@ -295,7 +295,7 @@ fn salmon_size_boundary_refusals_keep_a_valid_sibling() {
     };
     assert_eq!(
         components::validate(&unknown, &items),
-        Err(format!("component {ID}: Unknown element name:unknown"))
+        Err(format!("component {ID}: Unknown element name: unknown"))
     );
     for payload in [
         serde_json::json!(null),

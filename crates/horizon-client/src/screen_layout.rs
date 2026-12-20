@@ -134,19 +134,6 @@ pub fn loom(v: &LoomView, banners: &Banners) -> Vec<ScreenDraw> {
             ));
         }
     }
-    let sy = (41.0 * v.scroll) as i32;
-    let active = v.display && v.patterns.len() > 16;
-    out.push(sprite(
-        if active {
-            "container/loom/scroller"
-        } else {
-            "container/loom/scroller_disabled"
-        },
-        xo + 119,
-        yo + 13 + sy,
-        12,
-        15,
-    ));
     match v.result {
         Some((base, layers)) if !v.has_max => out.push(ScreenDraw::Banner {
             base: base.to_owned(),
@@ -159,54 +146,82 @@ pub fn loom(v: &LoomView, banners: &Banners) -> Vec<ScreenDraw> {
         _ if v.has_max => out.push(sprite("container/loom/error", xo + 138, yo + 52, 26, 26)),
         _ => {}
     }
+    // The pattern buttons and scroller are widgets in a scrollable layout now:
+    // the layout draws the buttons intersecting its 56px viewport (edges
+    // included), then the scrollbar. Its scroll is a pixel amount, here the
+    // first row at 14px a row, clamped to the content's overhang.
+    let rows = v.patterns.len().div_ceil(4) as i32;
+    let max_scroll = (rows * 14 - 56).max(0);
+    let px = (v.start_row as i32 * 14).clamp(0, max_scroll);
     if v.display {
         let (x, y) = (xo + 60, yo + 13);
-        'rows: for row in 0..4 {
-            for column in 0..4 {
-                let index = (row + v.start_row) * 4 + column;
-                let Some(pattern) = v.patterns.get(index) else {
-                    break 'rows;
-                };
-                let (px, py) = (x + column as i32 * 14, y + row as i32 * 14);
-                let (mx, my) = v.mouse;
-                let highlighted = mx >= px as f32
-                    && my >= py as f32
-                    && mx < (px + 14) as f32
-                    && my < (py + 14) as f32;
-                let button = if index as i32 == v.selected {
-                    "container/loom/pattern_selected"
-                } else if highlighted {
-                    out.push(ScreenDraw::Tooltip {
-                        key: banners.layer_key(&BannerLayer::new(pattern, v.dye)),
-                    });
-                    "container/loom/pattern_highlighted"
-                } else {
-                    "container/loom/pattern"
-                };
-                out.push(sprite(button, px, py, 14, 14));
-                // extractBannerOnButton: a grey 5x10 swatch with the pattern's front.
-                out.push(ScreenDraw::SpriteOf {
-                    id: banners.banner_texture(pattern),
-                });
-                let (bx, by) = (px + 4, py + 2);
-                out.push(ScreenDraw::Fill {
-                    x0: bx,
-                    y0: by,
-                    x1: bx + 5,
-                    y1: by + 10,
-                    color: diffuse("gray"),
-                });
-                let v0 = 1.0 / 64.0;
-                out.push(ScreenDraw::Atlas {
-                    x0: bx,
-                    y0: by,
-                    x1: bx + 5,
-                    y1: by + 10,
-                    uv: [0.0, 21.0 / 64.0, v0, v0 + 40.0 / 64.0],
+        let (mx, my) = v.mouse;
+        for (index, pattern) in v.patterns.iter().enumerate() {
+            let (row, column) = (index / 4, index % 4);
+            let (bx, by) = (x + column as i32 * 14, y + row as i32 * 14 - px);
+            if by + 14 < y || by > y + 56 {
+                continue;
+            }
+            let highlighted = mx >= bx as f32
+                && my >= by as f32
+                && mx < (bx + 14) as f32
+                && my < (by + 14) as f32
+                && mx >= x as f32
+                && mx < (x + 56) as f32
+                && my >= y as f32
+                && my < (y + 56) as f32;
+            let button = if index as i32 == v.selected {
+                "container/loom/pattern_selected"
+            } else if highlighted {
+                "container/loom/pattern_highlighted"
+            } else {
+                "container/loom/pattern"
+            };
+            out.push(sprite(button, bx, by, 14, 14));
+            // The banner swatch: a grey 5x10 fill with the pattern's front.
+            out.push(ScreenDraw::SpriteOf {
+                id: banners.banner_texture(pattern),
+            });
+            let (sx, sy) = (bx + 4, by + 2);
+            out.push(ScreenDraw::Fill {
+                x0: sx,
+                y0: sy,
+                x1: sx + 5,
+                y1: sy + 10,
+                color: diffuse("gray"),
+            });
+            let v0 = 1.0 / 64.0;
+            out.push(ScreenDraw::Atlas {
+                x0: sx,
+                y0: sy,
+                x1: sx + 5,
+                y1: sy + 10,
+                uv: [0.0, 21.0 / 64.0, v0, v0 + 40.0 / 64.0],
+            });
+            if highlighted {
+                out.push(ScreenDraw::Tooltip {
+                    key: banners.layer_key(&BannerLayer::new(pattern, v.dye)),
                 });
             }
         }
     }
+    let active = v.display && v.patterns.len() > 16;
+    let sy = if !v.display || max_scroll == 0 {
+        0
+    } else {
+        px * (56 - 15) / max_scroll
+    };
+    out.push(sprite(
+        if active {
+            "container/loom/scroller"
+        } else {
+            "container/loom/scroller_disabled"
+        },
+        xo + 119,
+        yo + 13 + sy,
+        12,
+        15,
+    ));
     out
 }
 

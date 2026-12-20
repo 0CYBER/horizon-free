@@ -811,6 +811,13 @@ impl HealthHud {
         layout: &HudStatusLayout,
         out: &mut Vec<GuiDraw>,
     ) {
+        self.tick_health(i);
+        self.extract_into_with_status(i, w, h, blink, layout, out);
+    }
+
+    /// `Hud.tickPlayerHealth`: the display-health and blink bookkeeping
+    /// `layout_into_with_heart_blink` runs before extracting.
+    fn tick_health(&mut self, i: &HealthInputs) {
         let tick = i64::from(i.tick);
         let current = ceil(i.health);
         if current < self.last_health && i.damage_cooldown {
@@ -825,6 +832,39 @@ impl HealthHud {
             self.last_health_time = i.millis;
         }
         self.last_health = current;
+    }
+
+    /// `Hud.extractPlayerHealth` on the state as it stands (no tick):
+    /// 26.4 folds `displayHealth` into the max health, so a caller that
+    /// presets the tick state extracts with exactly that state.
+    pub fn extract_into_with_heart_blink(
+        &mut self,
+        i: &HealthInputs,
+        w: i32,
+        h: i32,
+        blink: bool,
+        out: &mut Vec<GuiDraw>,
+    ) {
+        let layout = HudStatusLayout {
+            vehicle_health_offset: 0,
+            show_food_while_riding: false,
+            air_vehicle_health_hearts: i.vehicle_hearts,
+            contextual_bar: ContextualBar::Empty,
+            show_experience_level: true,
+        };
+        self.extract_into_with_status(i, w, h, blink, &layout, out);
+    }
+
+    fn extract_into_with_status(
+        &mut self,
+        i: &HealthInputs,
+        w: i32,
+        h: i32,
+        blink: bool,
+        layout: &HudStatusLayout,
+        out: &mut Vec<GuiDraw>,
+    ) {
+        let current = ceil(i.health);
         let old = self.display_health;
         let mut random = LegacyRandom::new(i64::from(i.tick.wrapping_mul(312_871)));
         let mut next = |bound: i32| random.next_int_bound(bound).unwrap_or(0);

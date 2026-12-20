@@ -19,7 +19,8 @@ impl std::fmt::Display for DensityError {
 }
 impl std::error::Error for DensityError {}
 
-/// A bounded strided density volume. The flat layout is Z, X, Y (Y innermost).
+/// A bounded strided density volume. The flat layout is X, Z, Y (Y innermost),
+/// matching vanilla 26.4's `DensityVolume.indexUnchecked` (`y + (z + x * sizeZ) * sizeY`).
 /// Block coordinate multiplication and addition retain Java's i32 wrapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DensityVolume {
@@ -65,12 +66,15 @@ impl DensityVolume {
     pub fn size(self) -> usize {
         self.size
     }
+    /// Vanilla 26.4 `DensityVolume.maxBlock*`: the last sample's block
+    /// coordinate, `block(size - 1)` per axis (26.3 returned the extent end,
+    /// `min + size * step - 1`).
     #[inline]
     pub fn maximum(self) -> [i32; 3] {
         [
-            self.coordinate(0, self.sizes[0]).wrapping_sub(1),
-            self.coordinate(1, self.sizes[1]).wrapping_sub(1),
-            self.coordinate(2, self.sizes[2]).wrapping_sub(1),
+            self.coordinate(0, self.sizes[0] - 1),
+            self.coordinate(1, self.sizes[1] - 1),
+            self.coordinate(2, self.sizes[2] - 1),
         ]
     }
     #[inline]
@@ -79,7 +83,7 @@ impl DensityVolume {
         if position[0] >= size_x || position[1] >= size_y || position[2] >= size_z {
             return None;
         }
-        Some(position[1] + (position[0] + position[2] * size_x) * size_y)
+        Some(position[1] + (position[2] + position[0] * size_z) * size_y)
     }
     #[inline]
     pub fn block(self, axis: Axis, index: usize) -> Option<i32> {
@@ -112,7 +116,7 @@ impl DensityVolume {
         let y = quotient(self.minimum[1], self.steps[1], self.sizes[1], position[1])?;
         let z = quotient(self.minimum[2], self.steps[2], self.sizes[2], position[2])?;
         (x < self.sizes[0] && y < self.sizes[1] && z < self.sizes[2])
-            .then(|| y + (x + z * self.sizes[0]) * self.sizes[1])
+            .then(|| y + (z + x * self.sizes[2]) * self.sizes[1])
     }
     #[inline]
     pub(crate) fn coordinate(self, axis: usize, index: usize) -> i32 {

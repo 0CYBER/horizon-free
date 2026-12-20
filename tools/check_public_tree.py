@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 PRIVATE_ROOTS = {".local", "decompiled", "minecraft", "assets", "run", "logs"}
 PRIVATE_EXTENSIONS = {".jar", ".class", ".jfr", ".hprof", ".java"}
@@ -140,6 +141,63 @@ def candidate_blobs(revisions, baseline):
     return sorted(candidates)
 
 
+PREFETCH_CHUNK = 2000
+PREFETCH_ATTEMPTS = 4
+
+
+def promisor_remotes():
+    """Names of the remotes this clone fetched missing objects from (a blob-less clone's origin); none otherwise."""
+    result = subprocess.run(["git", "config", "--get-regexp", r"^remote\..*\.promisor$"], capture_output=True)
+    names = []
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        key, _, value = line.partition(" ")
+        if value.strip() == "true":
+            names.append(key[len("remote."):-len(".promisor")])
+    return names
+
+
+def missing_objects(shas):
+    """The ids among `shas` the object database lacks, without fetching any of them."""
+    result = subprocess.run(["git", "--no-replace-objects", "cat-file", "--batch-check"],
+                            input=("\n".join(shas) + "\n").encode("ascii"), capture_output=True,
+                            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    if result.returncode != 0:
+        raise RuntimeError(f"git cat-file --batch-check failed: {result.stderr.decode('utf-8', 'replace').strip()}")
+    return [line.split()[0] for line in result.stdout.decode("utf-8", "replace").splitlines()
+            if line.endswith(" missing")]
+
+
+def prefetch_blobs(shas):
+    """Fetch the blobs a blob-less clone lacks in a few large requests, before the scan reads them.
+
+    The scan's `git cat-file --batch` otherwise fetches each missing blob on its own (about 2 s each): 2,577 of them took
+    6 minutes in CI, and one network timeout in that run killed cat-file and the whole check (2026-12-18, #22313). Here a
+    failed request is retried, and what still cannot be fetched is an error, never skipped: a blob that is not read is not
+    scanned.
+    """
+    if not shas:  # Nothing new to read: an empty id list would otherwise be read as one blank, "missing" object.
+        return
+    missing = missing_objects(shas)
+    if not missing:
+        return
+    remotes = promisor_remotes()
+    if not remotes:
+        return  # Not a partial clone: the scan reports the missing blob itself.
+    # What git's own lazy fetch runs: no negotiation (we want these ids whatever we have), and nothing else touched.
+    command = ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", remotes[0], "--no-tags", "--no-write-fetch-head",
+               "--recurse-submodules=no", "--filter=blob:none", "--stdin"]
+    for start in range(0, len(missing), PREFETCH_CHUNK):
+        chunk = missing[start:start + PREFETCH_CHUNK]
+        for attempt in range(1, PREFETCH_ATTEMPTS + 1):
+            result = subprocess.run(command, input=("\n".join(chunk) + "\n").encode("ascii"), capture_output=True)
+            if result.returncode == 0:
+                break
+            if attempt == PREFETCH_ATTEMPTS:
+                detail = result.stderr.decode("utf-8", "replace").strip()
+                raise RuntimeError(f"git fetch of {len(chunk)} blobs failed {attempt} times: {detail}")
+            time.sleep(5 * attempt)
+
+
 def table_blobs(shas):
     """Blob ids among `shas` that hold a retired data fixer table.
 
@@ -264,6 +322,7 @@ def table_blobs_in_revisions(revisions, range_spec, remember=False):
     key = table_rule_key() if remember else None
     known = known_clean_blobs(key) if remember else set()
     unknown = blobs - known
+    prefetch_blobs(sorted(unknown))
     guilty = table_blobs(sorted(unknown))
     if remember and unknown - guilty:
         remember_clean_blobs(key, known | (unknown - guilty))

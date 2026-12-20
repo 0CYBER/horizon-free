@@ -220,10 +220,7 @@ pub(super) fn load() -> io::Result<(BlockRegistry, Behaviours)> {
         } else {
             FluidState::EMPTY
         };
-        let kind = FluidKind::ALL
-            .iter()
-            .position(|k| *k == fluid.kind())
-            .unwrap();
+        let kind = fluid.kind().registry_id().unwrap();
         let flags = if stone {
             data::state_flags::SOLID
         } else if game["replaceable"] == true && fluid == FluidState::EMPTY {
@@ -260,23 +257,17 @@ pub(super) fn load() -> io::Result<(BlockRegistry, Behaviours)> {
     )?;
 
     let mut definitions = Map::new();
-    for kind in FluidKind::ALL {
-        let amount = if matches!(kind, FluidKind::FlowingWater | FluidKind::FlowingLava) {
-            1
-        } else {
-            8
-        };
-        let default: Value = serde_json::from_str(&FluidState::new(kind, amount, false).to_json()?)
+    // 26.4's fluids: a source of the full level by default, `source` and `level` as properties.
+    for kind in FluidKind::REGISTRY {
+        let default: Value = serde_json::from_str(&FluidState::new(kind, 8, false).to_json()?)
             .map_err(io::Error::other)?;
         let mut properties = Map::new();
-        if let Some(values) = default["properties"].as_object() {
-            properties.insert("falling".into(), json!(["false", "true"]));
-            if values.contains_key("level") {
-                properties.insert(
-                    "level".into(),
-                    json!((1..=8).map(|i| i.to_string()).collect::<Vec<_>>()),
-                );
-            }
+        if default["properties"].is_object() {
+            properties.insert("source".into(), json!(["true", "false"]));
+            properties.insert(
+                "level".into(),
+                json!((1..=8).map(|i| i.to_string()).collect::<Vec<_>>()),
+            );
         }
         definitions.insert(
             kind.name().into(),
@@ -290,7 +281,7 @@ pub(super) fn load() -> io::Result<(BlockRegistry, Behaviours)> {
             "states": behaviour_rows,
             "blocks": blocks,
             "items": {},
-            "fluids": FluidKind::ALL.map(FluidKind::name),
+            "fluids": FluidKind::REGISTRY.map(FluidKind::name),
             "fluid_state_definitions": definitions,
         }),
     )?;

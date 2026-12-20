@@ -1,7 +1,7 @@
 # Host a server
 
-`horizon-server` hosts a Minecraft Java Edition 26.3 server with Horizon's own game as the engine: one native
-program, no Java, one settings file, a command line, and a web panel. Vanilla 26.3 clients and Horizon clients
+`horizon-server` hosts a Minecraft Java Edition 26.4 server with Horizon's own game as the engine: one native
+program, no Java, one settings file, a command line, and a web panel. Vanilla 26.4 clients and Horizon clients
 can join it. This page covers what works on `main` today and says plainly what doesn't yet. The design and the
 plan are in [server.md](server.md).
 
@@ -36,7 +36,7 @@ plan are in [server.md](server.md).
 - **No Docker image is published.** You build it yourself from the repository (below). Publishing an image
   needs the project owner.
 - Nothing of Mojang's is downloaded or shipped. The server reads the game files you prepare from your own copy
-  of Minecraft 26.3.
+  of Minecraft 26.4.
 
 ## 1. Install
 
@@ -91,9 +91,9 @@ from there too.
 
 ## 2. Prepare the game files
 
-Horizon reads Minecraft's data from your own copy of the game. You need Minecraft Java Edition 26.3, played
-once from the official launcher on this computer, a Java 25 runtime, and the 26.3 `server.jar`: it's the
-`downloads.server.url` in your launcher's `versions/26.3/26.3.json`. Then:
+Horizon reads Minecraft's data from your own copy of the game. You need Minecraft Java Edition 26.4, played
+once from the official launcher on this computer, a Java 25 runtime, and the 26.4 `server.jar`: it's the
+`downloads.server.url` in your launcher's `versions/26.4/26.4.json`. Then:
 
 ```sh
 horizon-prepare --prepare --server-jar /path/to/server.jar
@@ -119,7 +119,7 @@ horizon-launcher servers run "My server" -- start
 
 `account sign-in` prints a link and a code to enter in a browser (a device-code flow), so the host needs no
 display; use a Microsoft account that owns Minecraft: Java Edition. `prepare --download` checks that ownership
-again and, for an owner, downloads the pinned 26.3 files from Mojang itself — the version file, client jar,
+again and, for an owner, downloads the pinned 26.4 files from Mojang itself — the version file, client jar,
 libraries and assets, each checked against Mojang's size and SHA-1. It downloads the server jar too (the
 `downloads.server` entry of that same version file, SHA-1 checked), and it runs on a Java 25 it finds on the
 host or on Mojang's own runtime, which it downloads when none is installed; on Linux x86-64 that Java download
@@ -131,9 +131,9 @@ writes the server folder (a new survival world, normal difficulty, 10 players, w
 first player and operator — say a name of your own for `Alex`), and `servers run … -- start` starts it in the
 background, as `horizon-server start` does in section 3.
 
-If you would rather prepare on your own computer instead, copy the prepared `26.3` folder to the server with
+If you would rather prepare on your own computer instead, copy the prepared `26.4` folder to the server with
 `horizon-server import-resources DIR` (it checks the folder and its version first), or by hand: into
-`~/.local/share/horizon/game-files/horizon-client/26.3`, or into `resources/` in the server folder, or anywhere
+`~/.local/share/horizon/game-files/horizon-client/26.4`, or into `resources/` in the server folder, or anywhere
 `[engine] resources` in `server.toml` names. A folder copied this way needs release v2026.10.17.07 or
 newer: older ones don't keep `registries.json` and `commands.json` with the prepared files, and the
 server then stops with "registries.json not found next to the resources". Prepare again with a newer release.
@@ -218,7 +218,7 @@ max_viewed_ticking_chunks = 441
 max_viewed_loaded_chunks_per_level = 16384
 max_viewed_ticking_chunks_per_level = 3528
 admin_feedback_to_ops = true # operators see each other's commands ([name: ...]); false: only the log
-accept_older_clients = false # true: 26.2 clients join too (see below; work in progress)
+accept_older_clients = false # true: older clients can join (see below; work in progress)
 
 [world]
 name = "world"
@@ -260,7 +260,7 @@ token = ""                   # 16 characters or more; "" a new random one at eve
 allow_public = false         # legacy, ignored (plain HTTP: bind stays loopback/tailnet)
 ```
 
-The defaults are vanilla 26.3's. Unknown keys and values vanilla would refuse are errors, so a typo stops the
+The defaults are vanilla 26.4's. Unknown keys and values vanilla would refuse are errors, so a typo stops the
 start instead of being ignored. When the game changes a setting itself (`/whitelist on`), the change is copied
 back into `server.toml` when it stops, and your comments are kept. Changes to the file apply at the next
 restart: there is no live reload yet.
@@ -280,15 +280,12 @@ while each operator still reads their own command's answer.
 
 ### Older clients: `accept_older_clients`
 
-Off by default, a Horizon setting with no vanilla equivalent: a vanilla server, and Horizon's, turn away a client of
-any other release. With `accept_older_clients = true` a 26.2 client may join too. Horizon renumbers its packets and
-the blocks, items, entities, particles and sounds in them both ways, with no proxy in between; what 26.3 added and
-26.2 lacks is shown as the nearest thing 26.2 has (a poplar log as a birch log, a wool slab as a stone slab), and
-what has no such thing (a cushion) isn't shown. The server list shows the server as joinable for 26.2.
+By default, the server accepts only 26.4 clients. Set `accept_older_clients = true` to let clients from
+1.20.5 through 26.3 join a dedicated server. The server list then shows a compatible version to each of those
+clients. Horizon translates packet layouts and registry IDs for each connection.
 
-This is work in progress (#10404): the packets whose layout changed between 26.2 and 26.3 aren't translated yet,
-so for now a 26.2 player gets through the login and is then told that 26.2 can't be translated yet, before the
-server sends anything it would misread. 26.3 clients are served exactly as before, whatever the setting.
+Compatibility is still in progress (#10404). Older clients may show a substitute for content their version
+lacks, or omit it altogether. Test your world's content with the client versions you plan to support.
 
 ### Seeing further: `max_view_distance`
 
@@ -726,7 +723,7 @@ the API and the panel show the webhook as `(set)`. The letters are Pixelify Sans
 
 ### Tools written for vanilla's management protocol
 
-Vanilla 26.3 has its own management protocol, JSON-RPC over a WebSocket, and Horizon's server speaks it too, so a
+Vanilla 26.4 has its own management protocol, JSON-RPC over a WebSocket, and Horizon's server speaks it too, so a
 tool written for a vanilla server manages a Horizon one. It's off by default; turn it on in `server.toml`:
 
 ```toml
@@ -867,7 +864,7 @@ filesystem corruption or storage hardware that ignores flushes.
 
 ### 1.8 combat: `[combat]`
 
-Fights follow 26.3's rules. For 1.8.9's (no attack cooldown or sweep, 1.8 weapon damage, Strength and
+Fights follow 26.4's rules. For 1.8.9's (no attack cooldown or sweep, 1.8 weapon damage, Strength and
 Sharpness; the list is in [pvp.md](pvp.md#18-combat-in-worlds-you-host-combatrules-default-off)), add to
 `server.toml`, then restart:
 
@@ -876,7 +873,7 @@ Sharpness; the list is in [pvp.md](pvp.md#18-combat-in-worlds-you-host-combatrul
 legacy = true
 ```
 
-Players join with any vanilla 26.3 client: only the server decides the damage.
+Players join with any vanilla 26.4 client: only the server decides the damage.
 
 ### Mods' biome regions: `[biome_regions]`
 
@@ -936,7 +933,7 @@ folder alone.
 The egg installs the server build of the current Nightly (nothing of Mojang's) and runs `horizon-server`
 through `packaging/server/panel-start.sh`: the first start writes `server.toml` from the panel's settings, and the
 port always follows the panel's allocation. Prepare the game files on your own computer (section 2) and upload the
-prepared `26.3` folder's contents to `resources/` in the server's files. Set the EULA setting to true before the
+prepared `26.4` folder's contents to `resources/` in the server's files. Set the EULA setting to true before the
 first start: until then the server stops and says why. The settings (world, seed, whitelist, players, operator,
 online mode) are read on the first start; afterwards edit `server.toml`. The panel's Stop sends `stop`, which saves
 the world first.
@@ -963,7 +960,7 @@ docker build -f packaging/server/Dockerfile -t horizon-server .
 
 docker run -d --name horizon -p 25565:25565 --stop-timeout 180 \
   -v horizon-data:/data \
-  -v /path/to/26.3:/opt/horizon/.local/horizon-client/26.3:ro \
+  -v /path/to/26.4:/opt/horizon/.local/horizon-client/26.4:ro \
   -e HORIZON_EULA=true -e HORIZON_WHITELIST=true -e HORIZON_PLAYERS=Alex,Steve -e HORIZON_OP=Alex \
   horizon-server
 ```
@@ -982,7 +979,7 @@ docker run -d --name horizon -p 25565:25565 --stop-timeout 180 \
 
 ## 10. How fast is it
 
-The latest bot benchmark compares Horizon with vanilla 26.3, Paper, Fabric + Lithium and Pumpkin:
+The latest bot benchmark compares Horizon with vanilla 26.4, Paper, Fabric + Lithium and Pumpkin:
 [performance/server-benchmarks.md](performance/server-benchmarks.md). It ran main on 2026-12-07 on 4 cores of
 a Ryzen 5 5600X, with 0 to 100 players walking, exploring and standing around spawn. In short:
 

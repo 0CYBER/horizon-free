@@ -179,7 +179,7 @@ impl SurfaceGrid {
         x: i32,
         z: i32,
     ) -> i32 {
-        surface.depth_from_noise(x, z, self.depth[((z & 15) * 16 + (x & 15)) as usize])
+        surface.depth_from_noise(x, z, self.depth[((x & 15) * 16 + (z & 15)) as usize])
     }
     pub(super) fn secondary<P: PositionalRandom>(
         &mut self,
@@ -190,7 +190,7 @@ impl SurfaceGrid {
         let grid = self
             .secondary
             .get_or_insert_with(|| Self::sample(&*surface.secondary, self.volume));
-        f64::from(grid[((z & 15) * 16 + (x & 15)) as usize])
+        f64::from(grid[((x & 15) * 16 + (z & 15)) as usize])
     }
 }
 

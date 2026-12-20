@@ -414,20 +414,19 @@ impl Game<'_> {
         self.audio
             .play("minecraft:item.spyglass.stop_using", at, 1.0, 1.0);
     }
-    /// `Hud.extractCameraOverlays`: the spyglass scope, its size easing
-    /// towards 1.125 by half the frame's `DeltaTracker.getGameTimeDeltaTicks`
-    /// (the clock's tickrate-aware advance, not the frame's raw length) and
-    /// reset to 0.5 while not scoping in first person.
+    /// `Hud.update` and the spyglass scope of `Hud.extractCameraOverlays`:
+    /// the size eases towards 1.125 by half the frame's game ticks while
+    /// scoping in first person and is reset to 0.5 otherwise.
     pub(super) fn advance_spyglass(&mut self) -> bool {
-        self.scope_scale += 0.5 * self.clock.game_time_delta_ticks() * (1.125 - self.scope_scale);
-        if !self.camera_type.is_first_person() {
-            return false;
-        }
-        if !self.scoping() {
-            self.scope_scale = 0.5;
-            return false;
-        }
-        true
+        let first_person = self.camera_type.is_first_person();
+        let scoping = self.scoping();
+        hud_overlays::update_scope_scale(
+            &mut self.scope_scale,
+            first_person,
+            scoping,
+            self.clock.game_time_delta_ticks(),
+        );
+        first_person && scoping
     }
 
     pub(super) fn draw_spyglass(&mut self, batch: &mut HudBatch) {
@@ -549,10 +548,8 @@ mod tests {
         let spawn = |dimension: &str| play::SpawnInfo {
             dimension_type: 0,
             dimension: dimension.into(),
-            seed: 1,
             game_type: 0,
             previous_game_type: None,
-            debug: false,
             flat: false,
             last_death: None,
             portal_cooldown: 0,

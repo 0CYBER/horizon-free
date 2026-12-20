@@ -273,6 +273,66 @@ fn server_use_item_packet_fires_once_after_use_item_on_with_block_crosshair() {
     });
 }
 
+/// A guest's off-hand snowball: the UseItemOn packet (block part, passes)
+/// throws nothing, the UseItem packet throws one snowball and uses one up.
+#[test]
+#[ignore = "daily"]
+fn guest_offhand_snowball_throws_on_the_use_item_packet() {
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+    with_packet_game(|game| {
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        game.world.set(0, 64, 0, stone).unwrap();
+        game.forced_hit = Some(hit());
+        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.inventory[g.selected] = None;
+            g.offhand = Some(ItemStack::new("minecraft:snowball", 16));
+            g.game_mode = 0;
+        });
+        let before = game.creatures.projectiles.len();
+        game.lan_guest_packet(
+            12,
+            S::UseItemOn(play::UseItemOn {
+                hand: 1,
+                pos: [0, 64, 0],
+                face: 1,
+                cursor: [0.5, 1.0, 0.5],
+                inside: false,
+                world_border: false,
+                sequence: 5,
+            }),
+        );
+        assert_eq!(
+            game.creatures.projectiles.len(),
+            before,
+            "the block part alone throws nothing"
+        );
+        game.lan_guest_packet(
+            12,
+            S::UseItem(play::UseItem {
+                hand: 1,
+                sequence: 6,
+                yaw: 0.0,
+                pitch: 0.0,
+            }),
+        );
+        assert_eq!(
+            game.creatures.projectiles.len(),
+            before + 1,
+            "the UseItem packet throws the snowball"
+        );
+        let offhand = game.lan.as_ref().unwrap().hub.guests[0]
+            .offhand
+            .as_ref()
+            .map(|s| s.count);
+        assert_eq!(offhand, Some(15), "one snowball used up");
+    });
+}
+
 /// Each `player_air_right_click`: the packet's player, name, hand and held item id, and the
 /// `acting_player()` the listener runs as.
 type AirHeard = Arc<Mutex<Vec<(u128, String, String, String, Option<u128>)>>>;

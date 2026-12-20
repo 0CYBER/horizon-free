@@ -88,7 +88,7 @@ fn fixture_dimension(root: &Path, shape: LevelShape, seed: u64) -> [NamedTag; 4]
         priority: TickPriority::Normal,
     });
     extras.fluid_ticks.push(SavedTick {
-        kind: TickTypeId(1),
+        kind: TickTypeId(2),
         pos: BlockPos::new(pos.0, pos.1, pos.2),
         delay: 3,
         priority: TickPriority::Normal,
@@ -100,6 +100,8 @@ fn fixture_dimension(root: &Path, shape: LevelShape, seed: u64) -> [NamedTag; 4]
             decorated: true,
             block_entities: Vec::new(),
             entities: Vec::new(),
+            noise_biomes: None,
+            retrogen: None,
         },
         base.registry,
         base.biomes,

@@ -162,6 +162,7 @@ fn serve(stream: TcpStream, seen: &Mutex<Seen>, secret: &[u8]) -> Result<(), wir
                 properties: vec![],
             },
             session: uuid,
+            options: 0,
         })
         .encode(),
     )?;
@@ -192,6 +193,34 @@ fn serve(stream: TcpStream, seen: &Mutex<Seen>, secret: &[u8]) -> Result<(), wir
     }
 }
 
+/// The player's end of login: LoginFinished names the connection options (26.4), which the
+/// client switches on around its LoginAcknowledged, as `login_client` does for a real client.
+fn finish_login(c: &mut Connection, name: Option<&str>) {
+    let mut threshold = None;
+    loop {
+        let (id, payload) = c.recv().unwrap();
+        match login::Clientbound::decode(id, &payload).unwrap() {
+            login::Clientbound::SetupCompression(t) => threshold = Some(t.threshold),
+            login::Clientbound::LoginFinished(done) => {
+                if let Some(name) = name {
+                    assert_eq!(done.profile.name, name);
+                }
+                let ack = login::Serverbound::LoginAcknowledged(wire::Empty).encode();
+                wire::login_client::apply_connection_options(
+                    c,
+                    done.options,
+                    threshold,
+                    None,
+                    &ack,
+                )
+                .unwrap();
+                return;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
 /// A client's whole join through the proxy at `port`, up to the game's Login packet; the connection is kept.
 pub fn join(port: u16, name: &str, said: &[(i32, Vec<u8>)]) -> Connection {
     let mut c = Connection::connect("127.0.0.1", port, Duration::from_secs(5)).unwrap();
@@ -216,19 +245,7 @@ pub fn join(port: u16, name: &str, said: &[(i32, Vec<u8>)]) -> Connection {
         .encode(),
     )
     .unwrap();
-    loop {
-        let (id, payload) = c.recv().unwrap();
-        match login::Clientbound::decode(id, &payload).unwrap() {
-            login::Clientbound::Compression(t) => c.set_compression(t.threshold),
-            login::Clientbound::LoginFinished(done) => {
-                assert_eq!(done.profile.name, name);
-                break;
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-    c.send(&login::Serverbound::LoginAcknowledged(wire::Empty).encode())
-        .unwrap();
+    finish_login(&mut c, Some(name));
     for (id, payload) in said {
         c.send(&body(*id, payload)).unwrap();
     }
@@ -334,6 +351,15 @@ fn a_player_joins_chats_and_the_game_sees_who_they_are() {
     assert!(seen.config.iter().any(|(id, p)| *id
         == ids::configuration::serverbound::CLIENT_INFORMATION
         && p == &[1, 2, 3]));
+    // One acknowledgement only: a second LoginAcknowledged would reach the game as a
+    // FinishConfiguration before the client's information.
+    assert_eq!(
+        seen.config.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [
+            ids::configuration::serverbound::CLIENT_INFORMATION,
+            ids::configuration::serverbound::FINISH_CONFIGURATION
+        ]
+    );
     assert_eq!(seen.play.last().unwrap(), &(ECHO, b"hello".to_vec()));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -523,16 +549,7 @@ impl Player {
             .encode(),
         )
         .unwrap();
-        loop {
-            let (id, payload) = c.recv().unwrap();
-            match login::Clientbound::decode(id, &payload).unwrap() {
-                login::Clientbound::Compression(t) => c.set_compression(t.threshold),
-                login::Clientbound::LoginFinished(_) => break,
-                other => panic!("{other:?}"),
-            }
-        }
-        c.send(&login::Serverbound::LoginAcknowledged(wire::Empty).encode())
-            .unwrap();
+        finish_login(&mut c, None);
         Self {
             c,
             state: Phase::Config,

@@ -37,7 +37,7 @@ fn disc_bits(strategy: Strategy, len: usize) -> u8 {
 }
 fn is_global(strategy: Strategy, len: usize) -> bool {
     match strategy.kind {
-        Kind::Blocks => len > 256,
+        Kind::Blocks | Kind::BlockBiomes => len > 256,
         Kind::Biomes => len > 8,
     }
 }

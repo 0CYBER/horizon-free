@@ -103,7 +103,7 @@ fn fixture(root: &Path) -> [NamedTag; 4] {
         priority: TickPriority::Normal,
     });
     extras.fluid_ticks.push(SavedTick {
-        kind: TickTypeId(1),
+        kind: TickTypeId(2),
         pos: BlockPos::new(pos.0, pos.1, pos.2),
         delay: 3,
         priority: TickPriority::Normal,
@@ -271,7 +271,7 @@ fn upgrades_117_chunk_and_proto_with_the_saved_version() {
     let Outcome::Converted(report) = run(root, Format::Native) else {
         panic!("expected new conversion")
     };
-    assert_eq!((report.native_chunks, report.nbt_chunks), (1, 1));
+    assert_eq!((report.native_chunks, report.nbt_chunks), (0, 2));
     run(root, Format::Anvil);
     for (file, pos) in [(FULL_FILE, TARGET), (PROTO_FILE, PROTO)] {
         let output = read(root, file, pos);
@@ -791,7 +791,7 @@ fn refuses_to_discard_a_stale_chest_with_items() {
 fn refuses_malformed_proto_headers_before_publishing() {
     for (field, invalid, expected) in [
         (
-            "Status",
+            "status",
             Some(Tag::String("minecraft:unknown".into())),
             "status",
         ),
@@ -1027,7 +1027,7 @@ fn native_legacy_overworld_chunk_needs_generator_settings_for_anvil() {
     let Outcome::Converted(report) = run(root, Format::Anvil) else {
         panic!("expected new conversion")
     };
-    assert_eq!((report.native_chunks, report.nbt_chunks), (1, 0));
+    assert_eq!((report.native_chunks, report.nbt_chunks), (0, 1));
     let output = read(root, FULL_FILE, TARGET);
     assert_eq!(output.tag.get("DataVersion"), Some(&Tag::Int(DATA_VERSION)));
     assert!(output.tag.get("Level").is_none());

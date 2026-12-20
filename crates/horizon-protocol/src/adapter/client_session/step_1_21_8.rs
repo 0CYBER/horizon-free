@@ -1,5 +1,5 @@
 //! 1.21.10's packets in 1.21.8's layout for a 1.21.8 client (and 1.21.7, protocol 772): the mirror of `translate`'s
-//! `mod v1_21_8` (1.21.8 to 1.21.10). Five packets change layout: add_entity and set_entity_motion (the LpVec3
+//! `mod v1_21_8` (1.21.8 to 1.21.10). Six packets change layout: add_entity, set_entity_motion and add_entity_motion (the LpVec3
 //! velocity becomes three shorts), set_default_spawn_position (the dimension name and the pitch go),
 //! player_rotation (the relative flags go) and explode (the radius, the block count and the block particles go).
 //! Entity data: a player's main hand and skin parts move back to 18 and 17, its hearts and score to 15 and 16, and
@@ -27,7 +27,7 @@ pub(super) fn clientbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
     }
     Ok(match id {
         cb::ADD_ENTITY => Some(add_entity(payload)?),
-        cb::SET_ENTITY_MOTION => Some(set_entity_motion(payload)?),
+        cb::SET_ENTITY_MOTION | cb::ADD_ENTITY_MOTION => Some(set_entity_motion(payload)?),
         cb::SET_DEFAULT_SPAWN_POSITION => Some(spawn_position(payload)?),
         cb::PLAYER_ROTATION => Some(player_rotation(payload)?),
         cb::EXPLODE => Some(explode(payload)?),
@@ -103,22 +103,33 @@ fn player_rotation(payload: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// explode: the centre, the knockback, the particle and the sound stay; the radius, the block count and the block
-/// particles go.
+/// particles go. The payload is in 26.3's layout (26.2's from `world`, the steps above having
+/// converted 26.4's to it): a non-optional particle and sound, the block particles and the
+/// sound flag after them, all dropped here but the particle and sound.
 fn explode(payload: &[u8]) -> Result<Vec<u8>> {
-    // The pinned read ends with a play-sound flag 1.21.10 does not have: a set one is appended to read it.
-    let mut body = payload.to_vec();
-    body.push(1);
-    let mut e = super::read_in_client_ids(|| play::Explode::read(&mut Reader::new(&body)))?;
+    let (center, knockback, mut particle, mut sound) = super::read_in_client_ids(|| {
+        let mut r = Reader::new(payload);
+        let center = Vec3d::read(&mut r)?;
+        r.f32()?;
+        r.i32()?;
+        let knockback = <Opt<Vec3d>>::read(&mut r)?;
+        Ok((
+            center,
+            knockback,
+            crate::entity_data::Particle::read(&mut r)?,
+            SoundHolder::read(&mut r)?,
+        ))
+    })?;
     // The particle and sound were read back as pinned ids; the client reads its own. Unmapped
     // ids keep the pinned ones here: in production `world::explode` drops/silences those first.
     if let Some(ids) = super::CLIENT_IDS.get() {
-        let _ = super::explode_renumber(ids, &mut e.particle, &mut e.sound);
+        let _ = super::explode_renumber(ids, &mut particle, &mut sound);
     }
     Ok(super::write_in_client_ids(|w| {
-        Vec3d::write(&e.center, w);
-        <Opt<Vec3d>>::write(&e.knockback, w);
-        e.particle.write(w);
-        SoundHolder::write(&e.sound, w);
+        Vec3d::write(&center, w);
+        <Opt<Vec3d>>::write(&knockback, w);
+        particle.write(w);
+        SoundHolder::write(&sound, w);
     }))
 }
 
@@ -263,17 +274,15 @@ mod tests {
         let id = packet_ids::play::clientbound::EXPLODE;
         assert_eq!(round_trip(&session, id, &body), body);
 
-        // And the 1.21.10 side the pinned reader sees: the radius and count it was given, no block particles.
+        // And the 1.21.10 side: the radius and count it was given, the knockback still there.
         let up = translate::client_layout_v1_21_8::clientbound(&session, State::Play, id, &body)
             .unwrap()
             .unwrap();
-        let mut up = up;
-        up.push(1);
-        let e = play::Explode::read(&mut Reader::new(&up)).unwrap();
-        assert_eq!(e.radius, 3.0);
-        assert_eq!(e.block_count, 0);
-        assert!(e.block_particles.is_empty());
-        assert_eq!(e.knockback, Some([0.5, 0.0, -0.25]));
+        let mut r = Reader::new(&up);
+        assert_eq!(Vec3d::read(&mut r).unwrap(), [10.0, 64.0, -3.0]);
+        assert_eq!(r.f32().unwrap(), 3.0);
+        assert_eq!(r.i32().unwrap(), 0);
+        assert_eq!(<Opt<Vec3d>>::read(&mut r).unwrap(), Some([0.5, 0.0, -0.25]));
     }
 
     #[test]

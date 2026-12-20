@@ -396,6 +396,10 @@ impl Connection {
         self.reader.older_client = session.clone();
         self.writer.older_client = session;
     }
+    /// The older release this connection's client speaks to ([`Self::adapt`]), `None` for the pinned one.
+    pub fn older_server(&self) -> Option<crate::adapter::ServerVersion> {
+        self.reader.adapter.as_ref().map(|s| s.version)
+    }
     /// The older release this connection's client is on ([`Self::serve_older`]), `None` for the pinned one.
     pub fn older_client(&self) -> Option<crate::adapter::ServerVersion> {
         self.reader.older_client.as_ref().map(|s| s.version)
@@ -410,14 +414,43 @@ impl Connection {
         self.reader.threshold = t;
         self.writer.threshold = t;
     }
+    /// Connection.setupInboundCompression: what arrives is read with `threshold` (negative disables).
+    pub fn set_compression_inbound(&mut self, threshold: i32) {
+        self.reader.threshold = usize::try_from(threshold).ok();
+    }
+    /// Connection.setupOutboundCompression: what is sent is written with `threshold`.
+    pub fn set_compression_outbound(&mut self, threshold: i32) {
+        self.writer.threshold = usize::try_from(threshold).ok();
+    }
     /// Connection.setEncryptionKey: both directions keyed with the shared secret.
     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
-        let mut decrypt = Cfb8::new(secret, secret);
+        self.enable_encryption_keys((secret, secret), (secret, secret));
+    }
+    /// Connection.setInboundEncryptionKey: only what arrives is decrypted from now on.
+    pub fn enable_inbound_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        let mut decrypt = Cfb8::new(key, iv);
         // Bytes already read past the last packet were sent encrypted.
         let r = &mut self.reader;
         decrypt.decrypt(&mut r.buffer[r.start..r.end]);
         self.reader.decrypt = Some(decrypt);
-        self.writer.encrypt = Some(Cfb8::new(secret, secret));
+    }
+    /// Connection.setOutboundEncryptionKey: only what is sent is encrypted from now on.
+    pub fn enable_outbound_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        self.writer.encrypt = Some(Cfb8::new(key, iv));
+    }
+    /// Connection.setEncryptionKey with 26.4's per-direction keys and IVs: `inbound` decrypts what
+    /// arrives, `outbound` encrypts what is sent, each as `(key, iv)`.
+    pub fn enable_encryption_keys(
+        &mut self,
+        inbound: (&[u8; 16], &[u8; 16]),
+        outbound: (&[u8; 16], &[u8; 16]),
+    ) {
+        let mut decrypt = Cfb8::new(inbound.0, inbound.1);
+        // Bytes already read past the last packet were sent encrypted.
+        let r = &mut self.reader;
+        decrypt.decrypt(&mut r.buffer[r.start..r.end]);
+        self.reader.decrypt = Some(decrypt);
+        self.writer.encrypt = Some(Cfb8::new(outbound.0, outbound.1));
     }
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
         self.writer.send(body)
@@ -829,6 +862,14 @@ impl ConnWriter {
         self.adapter
             .as_ref()
             .and_then(|a| a.legacy_secure_chat_enforcement())
+    }
+
+    /// The hashed biome seed an older server sent last ([`crate::adapter::Session::biome_seed`]), live
+    /// after the writer moved to another thread; `None` for the pinned release, whose chunks carry their
+    /// biomes zoomed.
+    pub fn biome_seed_observer(&self) -> impl Fn() -> Option<i64> + Send + Sync + 'static {
+        let adapter = self.adapter.clone();
+        move || adapter.as_ref().map(|a| a.biome_seed())
     }
 
     /// Observe live secure-chat metadata after moving the writer to another thread.
@@ -1313,8 +1354,8 @@ mod tests {
     }
 
     /// A published body for an older client is in that client's numbering: the rewriter reads it
-    /// under this release's id and what it makes goes back down. 1.21.4 numbers custom_payload one
-    /// up from 26.3.
+    /// under this release's id and what it makes goes back down. 1.21.5 numbers custom_payload
+    /// 26, one up from pinned 26.4's 25 (1.21.4's 25 is the pinned one now).
     #[test]
     fn a_rewriter_reads_an_older_clients_published_payload() {
         use crate::packets::custom_payload::CustomPayload;
@@ -1331,7 +1372,7 @@ mod tests {
                 true
             }
         }
-        let version = crate::adapter::ServerVersion::V1_21_4;
+        let version = crate::adapter::ServerVersion::V1_21_5;
         let body = Clientbound::CustomPayload(CustomPayload {
             channel: "test:small".into(),
             data: vec![1, 2],
@@ -1375,7 +1416,8 @@ mod tests {
             Clientbound::AddEntity(AddEntity {
                 id: 5,
                 uuid: 9,
-                kind: 100,
+                // Pinned 100 has no 1.21.4 counterpart (the spawn would be dropped); 1 maps to 1.
+                kind: 1,
                 position: [1.5, 64.0, -3.25],
                 velocity: [0.25, 0.5, -0.125],
                 pitch: 0,

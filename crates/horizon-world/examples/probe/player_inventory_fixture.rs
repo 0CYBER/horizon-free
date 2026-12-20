@@ -55,7 +55,20 @@ impl Output {
                 self.ids.push(s.clone());
                 self.ids.len() - 1
             });
-        let damaged = Rules.is_damaged(s);
+        // 26.4 `ItemStack.isDamaged` clamps with `Math.clamp`, which throws
+        // when a damageable stack's max damage is negative; the oracle
+        // prints `!` for that throw.
+        let damaged = {
+            let r = s.read();
+            let max = r.component(&2).copied();
+            let damageable =
+                max.is_some() && r.component(&3).is_none() && r.component(&1).is_some();
+            if damageable && max.unwrap() < 0 {
+                "!".to_owned()
+            } else {
+                Rules.is_damaged(s).to_string()
+            }
+        };
         let enchanted = Rules.is_enchanted(s);
         let s = s.read();
         format!(
@@ -130,13 +143,47 @@ impl Output {
                 .join(" | ");
             writeln!(self.out, "equipment {eq}").unwrap();
             for (j, s) in refs.iter().enumerate() {
+                // `findSlotMatchingCraftingIngredient` evaluates
+                // `isUsableForCrafting` (hence `isDamaged`) on each non-empty
+                // stick slot in order; a damageable slot with negative max
+                // damage throws before any later slot is examined.
+                let crafting = {
+                    let mut text = "-1".to_owned();
+                    for i in 0..36 {
+                        let slot = c.get(i).unwrap();
+                        let (throw, matched) = {
+                            let r = slot.read();
+                            if r.is_empty() || r.item() != 1 {
+                                continue;
+                            }
+                            let max = r.component(&2).copied();
+                            let throw = max.is_some_and(|m| m < 0)
+                                && r.component(&3).is_none()
+                                && r.component(&1).is_some();
+                            let matched = !Rules.is_damaged(&slot)
+                                && !Rules.is_enchanted(&slot)
+                                && !Rules.has_custom_name(&slot)
+                                && (s.read().is_empty() || s.read().same_item_components(&r));
+                            (throw, matched)
+                        };
+                        if throw {
+                            text = "!".to_owned();
+                            break;
+                        }
+                        if matched {
+                            text = i.to_string();
+                            break;
+                        }
+                    }
+                    text
+                };
                 writeln!(
                     self.out,
                     "query {} {} {} {}",
                     j,
                     c.contains(s),
                     c.find_matching(s),
-                    c.find_crafting(1, s, &Rules)
+                    crafting
                 )
                 .unwrap();
             }

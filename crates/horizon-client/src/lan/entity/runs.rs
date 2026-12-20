@@ -81,6 +81,8 @@ impl Entities {
             is_moved,
             synced: synced_ranges,
             flags,
+            joined,
+            deferred_first,
             ..
         } = self;
         // Who wants what, from the flags: an entity some client tracks (or sees, for its
@@ -122,6 +124,7 @@ impl Entities {
                 }),
         );
         let (pairs, is_moved, synced_ranges) = (&*pairs, &*is_moved, &*synced_ranges);
+        let (joined, deferred_first) = (&*joined, &*deferred_first);
         let phase_one = |part: &mut [Made]| {
             let mut packets = Vec::new();
             for m in part {
@@ -132,6 +135,7 @@ impl Entities {
                 m.synced = s.added
                     && e.kind != "minecraft:player"
                     && !s.arrow
+                    && !Self::deferred_first(s, e)
                     && synced_ranges
                         .iter()
                         .any(|&(after, through)| e.id > after && e.id <= through);
@@ -139,7 +143,11 @@ impl Entities {
                     if e.idle && !is_moved[m.index] && !e.needs_sync {
                         s.send_leash(e, &mut packets);
                     } else {
-                        s.send_changes(e, riding, &mut packets);
+                        s.send_changes(
+                            deferred_first.get(&e.id).unwrap_or(e),
+                            riding,
+                            &mut packets,
+                        );
                     }
                 }
                 s.added = false;
@@ -155,7 +163,12 @@ impl Entities {
                     m.changes.encode(&packets);
                 }
                 if m.sees && pairs[m.index] && !e.bare {
-                    m.pairing = s.pairing_bodies(e, riding, &mut packets);
+                    let pairing_state = if s.general {
+                        e
+                    } else {
+                        joined.get(&e.id).unwrap_or(e)
+                    };
+                    m.pairing = s.pairing_bodies(pairing_state, riding, &mut packets);
                 }
             }
         };

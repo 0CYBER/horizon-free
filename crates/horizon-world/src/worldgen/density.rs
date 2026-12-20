@@ -8,7 +8,10 @@ use horizon_core::{
     density::{
         BlendedNoise, CubicSpline, DistanceMetric, Interval, RoundMode, ShiftNoiseKind,
         SplinePoint, TilingMode, WorldField,
-        graph::{DensityGraph, FunctionId, GraphBinary, GraphNode, GraphUnary, NoiseId},
+        graph::{
+            DensityGraph, FunctionId, GraphBinary, GraphNode, GraphUnary, NoiseId, UpscaleAxis,
+            UpscaleMode,
+        },
     },
     geometry::Axis,
 };
@@ -380,6 +383,28 @@ impl Loader<'_> {
                     xz: int_range(req(&object, "cell_size_xz")?, "cell_size_xz", 1, i32::MAX)?,
                     y: int_range(req(&object, "cell_size_y")?, "cell_size_y", 1, i32::MAX)?,
                 },
+                "minecraft:upscale" => {
+                    let axis = |name: &'static str| -> Result<UpscaleAxis, DecodeError> {
+                        let raw = req(&object, name)?;
+                        let axis: Fields<'_> = serde_json::from_str(raw.get())?;
+                        let mode = match string(req(&axis, "mode")?)?.as_str() {
+                            "nearest_neighbor" => UpscaleMode::NearestNeighbor,
+                            "interpolate_linear" => UpscaleMode::InterpolateLinear,
+                            "interpolate_cosine" => UpscaleMode::InterpolateCosine,
+                            "interpolate_cubic" => UpscaleMode::InterpolateCubic,
+                            "b_spline_cubic" => UpscaleMode::BSplineCubic,
+                            _ => return Err(DecodeError::Field("upscale mode")),
+                        };
+                        Ok(UpscaleAxis {
+                            mode,
+                            cell_size: int_range(req(&axis, "cell_size")?, "cell_size", 1, 64)?,
+                        })
+                    };
+                    GraphNode::Upscale {
+                        input: self.input(&object, "input", depth)?,
+                        axes: [axis("x")?, axis("y")?, axis("z")?],
+                    }
+                }
                 "minecraft:find_top_surface" => GraphNode::Surface {
                     density: self.input(&object, "density", depth)?,
                     upper: self.input(&object, "upper_bound", depth)?,
@@ -588,6 +613,50 @@ mod tests {
         densities.remove("minecraft:z");
         assert!(DensityRegistry::from_json(&BTreeMap::new(), &densities).is_err());
     }
+    #[test]
+    fn upscale_codec_accepts_all_modes_and_independent_axes() {
+        let axis = |mode: &str, cell_size: u32| {
+            serde_json::json!({"mode": mode, "cell_size": cell_size}).to_string()
+        };
+        for (x, y, z) in [
+            (
+                "nearest_neighbor",
+                "interpolate_linear",
+                "interpolate_cosine",
+            ),
+            ("interpolate_cubic", "b_spline_cubic", "nearest_neighbor"),
+            ("interpolate_linear", "interpolate_cubic", "b_spline_cubic"),
+        ] {
+            let json = format!(
+                r#"{{"type":"upscale","input":0,"x":{},"y":{},"z":{}}}"#,
+                axis(x, 1),
+                axis(y, 2),
+                axis(z, 3)
+            );
+            let registry = DensityRegistry::from_json(
+                &BTreeMap::new(),
+                &BTreeMap::from([("minecraft:a".into(), json)]),
+            )
+            .unwrap();
+            let root = registry.value("minecraft:a").unwrap();
+            let compiler = DensityCompiler::new(registry.into_graph());
+            assert!(compiler.compile_raw(root).is_ok());
+        }
+        for invalid in [
+            r#"{"type":"upscale","input":0,"x":{"mode":"missing","cell_size":1},"y":{"mode":"interpolate_linear","cell_size":1},"z":{"mode":"interpolate_linear","cell_size":1}}"#,
+            r#"{"type":"upscale","input":0,"x":{"mode":"interpolate_linear","cell_size":0},"y":{"mode":"interpolate_linear","cell_size":1},"z":{"mode":"interpolate_linear","cell_size":1}}"#,
+            r#"{"type":"upscale","input":0,"x":{"mode":"interpolate_linear","cell_size":65},"y":{"mode":"interpolate_linear","cell_size":1},"z":{"mode":"interpolate_linear","cell_size":1}}"#,
+        ] {
+            assert!(
+                DensityRegistry::from_json(
+                    &BTreeMap::new(),
+                    &BTreeMap::from([("minecraft:a".into(), invalid.into())])
+                )
+                .is_err()
+            );
+        }
+    }
+
     #[test]
     fn codec_validation_rejects_invalid_gradients_intervals_and_splines() {
         for json in [
@@ -1281,14 +1350,13 @@ mod tests {
                     .sample_volume(&mut SamplerContext::default(), &mut values, volume)
                     .unwrap();
                 let function = Counted { varies };
-                let mut index = 0;
                 for z in 0..2 {
                     for x in 0..3 {
                         for y in 0..5 {
                             let position = [-7 + 4 * x, 16 + 8 * y, 4 + 4 * z];
                             let expected = function.value(position, seed) + offset;
+                            let index = volume.index_of_block(position).unwrap();
                             assert_eq!(values[index], expected, "{position:?} with y: {varies}");
-                            index += 1;
                         }
                     }
                 }
@@ -1306,7 +1374,7 @@ mod tests {
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| {
                     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../.local/horizon-client/26.3")
+                        .join("../../.local/horizon-client/26.4")
                 });
             let read = |name: &str| -> Option<BTreeMap<String, String>> {
                 let text = std::fs::read_to_string(root.join("worldgen").join(name)).ok()?;

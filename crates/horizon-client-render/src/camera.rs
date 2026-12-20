@@ -617,6 +617,15 @@ pub struct Camera {
     /// from.
     pub eye: [f64; 3],
     pub eye_rotation: [f32; 2],
+    /// `Camera.fov`: the last `calculateFov` result `update` stored, which
+    /// `getMaxZoom` reads alongside the option.
+    pub fov: f32,
+    /// `Options.fov` as a float, as `getMaxZoom` reads it.
+    pub fov_option: f32,
+    /// `Projection.width`/`height` from the last `setupPerspective`, which
+    /// `getNearPlane` reads.
+    pub projection_width: f32,
+    pub projection_height: f32,
 }
 impl Default for Camera {
     fn default() -> Self {
@@ -635,6 +644,10 @@ impl Default for Camera {
             detached: false,
             eye: [0.0; 3],
             eye_rotation: [0.0; 2],
+            fov: 0.0,
+            fov_option: 0.0,
+            projection_width: 0.0,
+            projection_height: 0.0,
         }
     }
 }
@@ -675,6 +688,16 @@ impl Camera {
         self.forwards = self.rotation.transform([0.0, 0.0, -1.0]);
         self.up = self.rotation.transform([0.0, 1.0, 0.0]);
         self.left = self.rotation.transform([-1.0, 0.0, 0.0]);
+    }
+    /// `Camera.update`'s `fov = calculateFov(...)` and
+    /// `setupPerspective(PROJECTION_Z_NEAR, depthFar, fov, width, height)`:
+    /// stores the field of view and the window size `getMaxZoom`'s near
+    /// plane reads. The near plane itself is always at 0.05 and its far
+    /// plane does not enter `getNearPlane`.
+    pub fn setup_perspective(&mut self, fov: f32, width: f32, height: f32) {
+        self.fov = fov;
+        self.projection_width = width;
+        self.projection_height = height;
     }
     /// `Camera.getNearPlane(fov)` for a `width` x `height` window, at the
     /// projection's `zNear` of 0.05.
@@ -767,13 +790,24 @@ impl Camera {
             self.move_by(0.0, 0.15, 0.0);
         }
     }
-    /// `Camera.getMaxZoom`: eight rays from the corners of a 0.2 cube about
-    /// the eye, shortening the distance to the nearest visual-shape hit.
+    /// `Camera.getMaxZoom`: eight rays from the corners of a cube about
+    /// the eye, whose half side is the near plane's top-left corner length
+    /// at the larger of the stored field of view and the option (at least
+    /// 0.1), shortening the distance to the nearest visual-shape hit
+    /// measured from the ray's own corner.
     pub fn max_zoom(
         &self,
         mut distance: f32,
         clip: &mut impl FnMut([f64; 3], [f64; 3]) -> Option<[f64; 3]>,
     ) -> f32 {
+        let effective_fov = java_max(self.fov, self.fov_option);
+        let top_left = self
+            .near_plane(effective_fov, self.projection_width, self.projection_height)
+            .points()[1];
+        let top_left_len =
+            (top_left[0] * top_left[0] + top_left[1] * top_left[1] + top_left[2] * top_left[2])
+                .sqrt() as f32;
+        let half_side = java_max(0.1, top_left_len);
         let at = self.position;
         for i in 0..8 {
             let offset = [
@@ -781,15 +815,15 @@ impl Camera {
                 ((i >> 1 & 1) * 2 - 1) as f32,
                 ((i >> 2 & 1) * 2 - 1) as f32,
             ];
-            let from: [f64; 3] = std::array::from_fn(|a| at[a] + f64::from(offset[a] * 0.1));
+            let from: [f64; 3] = std::array::from_fn(|a| at[a] + f64::from(offset[a] * half_side));
             let back = f64::from(-distance);
             let to: [f64; 3] =
                 std::array::from_fn(|a| from[a] + f64::from(self.forwards[a]) * back);
             if let Some(hit) = clip(from, to) {
-                let d = [hit[0] - at[0], hit[1] - at[1], hit[2] - at[2]];
+                let d = [hit[0] - from[0], hit[1] - from[1], hit[2] - from[2]];
                 let dist_sq = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f32;
                 if dist_sq < distance * distance {
-                    distance = dist_sq.sqrt();
+                    distance = f64::from(dist_sq).sqrt() as f32;
                 }
             }
         }
@@ -906,7 +940,8 @@ pub fn modify_fov_based_on_death_or_fluid(
 ) -> f32 {
     if let Some(death_time) = dead {
         let duration = java_min(death_time as f32 + partial, 20.0);
-        fov /= (1.0 - 500.0 / (duration + 500.0)) * 2.0 + 1.0;
+        let factor = (1.0 - 500.0 / (duration + 500.0)) * 2.0 + 1.0;
+        fov /= lerp(effect_scale, 1.0, factor);
     }
     if matches!(fluid, CameraFluid::Lava | CameraFluid::Water) {
         fov *= lerp(effect_scale, 1.0, 0.857_142_87);
@@ -1259,7 +1294,11 @@ mod tests {
             living: None,
             mount: None,
         };
-        let mut camera = Camera::default();
+        let mut camera = Camera {
+            fov_option: 70.0,
+            ..Default::default()
+        };
+        camera.setup_perspective(70.0, 1600.0, 900.0);
         camera.align_with_entity(&entity, 1.0, CameraType::ThirdPersonBack, |_, _| None);
         assert!((camera.position[2] + 4.0).abs() < 1e-6);
         camera.align_with_entity(&entity, 1.0, CameraType::ThirdPersonBack, |_, _| {
@@ -1286,7 +1325,11 @@ mod tests {
             mount: Some((3.0, 4.0)),
         };
         for kind in [CameraType::ThirdPersonBack, CameraType::ThirdPersonFront] {
-            let mut camera = Camera::default();
+            let mut camera = Camera {
+                fov_option: 70.0,
+                ..Default::default()
+            };
+            camera.setup_perspective(70.0, 1600.0, 900.0);
             let mut calls = 0;
             let mut rays = 0;
             let z = if kind.is_mirrored() { 1.0 } else { -1.0 };

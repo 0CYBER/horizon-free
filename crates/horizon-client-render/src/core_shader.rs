@@ -597,6 +597,11 @@ fn rewrite(
             };
             let qualifiers = decl.qualifiers.join(" ");
             match decl.storage {
+                // 26.4's OIT includes declare subpass inputs under pass-specific
+                // guards. Let the GLSL preprocessor discard the inactive branches.
+                "uniform" if decl.ty == "subpassInput" => {
+                    writeln!(out, "{line}").unwrap();
+                }
                 "uniform" if decl.ty == "sampler2D" => {
                     let binding = SAMPLERS
                         .iter()

@@ -336,6 +336,9 @@ impl LivingFluidWorld for MotionWorld<'_, '_, '_> {
     fn can_float_while_ridden(&mut self) -> Result<bool> {
         Ok(false)
     }
+    fn swimming(&mut self) -> Result<bool> {
+        Ok(self.player.swimming)
+    }
     fn fluid_travel_listened(&self) -> bool {
         crate::native_client_hooks::living_fluid_travel_listened()
     }

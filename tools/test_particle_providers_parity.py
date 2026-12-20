@@ -32,7 +32,7 @@ gust gust_emitter_large gust_emitter_small happy_villager heart infested landing
 landing_obsidian_tear large_smoke lava mycelium nautilus note pale_oak_leaves poof portal rain reverse_portal
 sculk_charge_pop sculk_soul smoke small_flame small_gust sneeze snowflake sonic_boom soul soul_fire_flame splash
 spore_blossom_air totem_of_undying underwater vault_connection warped_spore white_ash white_smoke witch
-sweep_attack glow wax_on wax_off electric_spark scrape squid_ink glow_squid_ink item_slime item_snowball item_cobweb
+sweep_attack glow wax_on wax_off electric_spark scrape squid_ink glow_squid_ink item_slime item_cobweb
 sulfur_cube_goo firefly trial_spawner_detection trial_spawner_detection_ominous trial_omen raid_omen ominous_spawning
 spit fishing dust_plume red_poplar_leaves orange_poplar_leaves yellow_poplar_leaves pause_mob_growth
 reset_mob_growth sulfur_bubbles""".split()

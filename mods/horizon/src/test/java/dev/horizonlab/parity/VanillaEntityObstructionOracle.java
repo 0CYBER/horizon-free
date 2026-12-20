@@ -20,7 +20,7 @@ public final class VanillaEntityObstructionOracle {
     }
     private static final class PlayerLevel extends net.minecraft.server.level.ServerLevel {
         Body body;
-        PlayerLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        PlayerLevel() { super(null, null, null, null, null, null, List.of(), false); }
         @Override public void broadcastEntityEvent(Entity entity, byte event) {
             if (entity != body || event != 60) throw new AssertionError(event);
         }

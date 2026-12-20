@@ -239,6 +239,7 @@ fn print_properties(p: &ServerProperties, before: &str, out: &mut String) -> std
         ("server-ip", p.server_ip.clone()),
         ("allow-flight", p.allow_flight.to_string()),
         ("motd", p.motd.clone()),
+        ("status-contact-details", p.status_contact_details.clone()),
         ("enable-code-of-conduct", p.code_of_conduct.to_string()),
         ("bug-report-link", p.bug_report_link.clone()),
         ("force-gamemode", p.force_game_mode.to_string()),
@@ -321,6 +322,7 @@ fn print_properties(p: &ServerProperties, before: &str, out: &mut String) -> std
         ("region-file-compression", p.region_file_compression.clone()),
         ("enable-jmx-monitoring", p.enable_jmx_monitoring.to_string()),
         ("enable-status", p.enable_status.to_string()),
+        ("enable-legacy-status", p.enable_legacy_status.to_string()),
         ("hide-online-players", p.hide_online_players.to_string()),
         (
             "entity-broadcast-range-percentage",
@@ -345,6 +347,11 @@ fn print_properties(p: &ServerProperties, before: &str, out: &mut String) -> std
         (
             "pause-when-empty-seconds",
             p.pause_when_empty_seconds.to_string(),
+        ),
+        ("allowed-connection-ids", p.allowed_connection_ids.clone()),
+        (
+            "key-rotation-period-seconds",
+            p.key_rotation_period_seconds.to_string(),
         ),
         ("accepts-transfers", p.accepts_transfers.to_string()),
         (

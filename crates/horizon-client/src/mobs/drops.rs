@@ -104,6 +104,7 @@ pub fn is_monster(s: Species) -> bool {
             | S::Enderman
             | S::Endermite
             | S::Evoker
+            | S::Frostbite
             | S::Giant
             | S::Guardian
             | S::Husk
@@ -207,7 +208,7 @@ fn zombie_family(s: Species) -> bool {
     use Species as S;
     matches!(
         s,
-        S::Zombie | S::Husk | S::Drowned | S::ZombieVillager | S::ZombifiedPiglin
+        S::Zombie | S::Husk | S::Drowned | S::Frostbite | S::ZombieVillager | S::ZombifiedPiglin
     )
 }
 fn is_raider(s: Species) -> bool {
@@ -323,6 +324,16 @@ fn slot_drop(m: &Mob, slot: &str, stack: LootStack) -> Drop {
         }
         None => Drop::Item(stack),
     }
+}
+/// `ItemStack.isBroken` as `Entity.spawnAtLocation` checks it since 26.4: a
+/// damageable stack whose damage reached its max spawns nothing (the slot is
+/// still cleared, as vanilla clears it after the null return).
+fn stack_is_broken(
+    loot: &LootData,
+    stack: &LootStack,
+    full: Option<&crate::items::ItemStack>,
+) -> bool {
+    damageable_max(loot, stack, full).is_some_and(|max| max > 0 && stack.damage >= max)
 }
 /// `setItemSlot(slot, EMPTY)`.
 pub fn clear_slot(m: &mut Mob, slot: &str) {
@@ -635,14 +646,14 @@ pub fn finish_death(
             if m.random.next_float() >= chance {
                 continue;
             }
-            if !preserve
-                && let Some(max) =
-                    damageable_max(d.loot, &stack, stored_slot_stack(m, slot).as_ref())
-            {
+            let full = stored_slot_stack(m, slot);
+            if !preserve && let Some(max) = damageable_max(d.loot, &stack, full.as_ref()) {
                 let inner = m.random.next_int_bound((max - 3).max(1)).unwrap_or(0);
                 stack.damage = max - m.random.next_int_bound(1 + inner).unwrap_or(0);
             }
-            out.push(slot_drop(m, slot, stack));
+            if !stack_is_broken(d.loot, &stack, full.as_ref()) {
+                out.push(slot_drop(m, slot, stack));
+            }
             clear_slot(m, slot);
         }
         // Enderman.dropCustomDeathLoot: after Monster's, the carried block.
@@ -666,6 +677,7 @@ pub fn finish_death(
         }
         if let Some(stack) = slot_item(m, "mainhand")
             && !d.loot.prevents_equipment_drop(&stack)
+            && !stack_is_broken(d.loot, &stack, stored_slot_stack(m, "mainhand").as_ref())
         {
             out.push(slot_drop(m, "mainhand", stack));
             clear_slot(m, "mainhand");
@@ -679,6 +691,7 @@ pub fn finish_death(
         }
         if let Some(stack) = slot_item(m, "mainhand")
             && !d.loot.prevents_equipment_drop(&stack)
+            && !stack_is_broken(d.loot, &stack, stored_slot_stack(m, "mainhand").as_ref())
         {
             out.push(slot_drop(m, "mainhand", stack));
             clear_slot(m, "mainhand");

@@ -1,10 +1,7 @@
-use horizon_core::{
-    geometry::Vec3,
-    random::{LegacyRandom, RandomSource, XoroshiroRandom},
-};
+use horizon_core::random::{LegacyRandom, RandomSource, XoroshiroRandom};
 use horizon_world::{
     food::FoodData,
-    food_properties::{ConsumptionSound, FoodConsumptionWorld, FoodProperties, SoundCategory},
+    food_properties::{FoodConsumptionWorld, FoodProperties},
 };
 use serde_json::Value;
 use std::{
@@ -26,7 +23,6 @@ struct World<'a, R> {
     out: &'a mut dyn Write,
     foods: [FoodData; 2],
     random: [R; 2],
-    position: Vec3,
     changed: bool,
     calls: i32,
 }
@@ -36,12 +32,6 @@ impl<R: RandomSource> World<'_, R> {
     }
     fn reset(&mut self) {
         let c = self.config().clone();
-        let p = &c["position"];
-        self.position = Vec3::new(
-            p[0].as_f64().unwrap(),
-            p[1].as_f64().unwrap(),
-            p[2].as_f64().unwrap(),
-        );
         for i in 0..2 {
             let f = &c["foods"][i];
             self.foods[i] = FoodData {
@@ -107,9 +97,6 @@ impl<R: RandomSource> FoodConsumptionWorld for World<'_, R> {
     fn random_source(&mut self, r: usize) -> &mut R {
         &mut self.random[r]
     }
-    fn position(&self) -> Vec3 {
-        self.position
-    }
     fn is_player(&self) -> bool {
         self.f["player"].as_bool().unwrap()
     }
@@ -118,21 +105,8 @@ impl<R: RandomSource> FoodConsumptionWorld for World<'_, R> {
         let i = n(self.config(), "food") as usize;
         Ok(&mut self.foods[i])
     }
-    fn play_sound(&mut self, s: ConsumptionSound<(), u8>) -> Result<(), Self::Error> {
-        let category = match s.category {
-            SoundCategory::Neutral => 6,
-            SoundCategory::Players => 7,
-        };
-        self.event(format!(
-            "sound {} {} {} {} {} {} {}",
-            s.sound,
-            category,
-            s.position.x.to_bits(),
-            s.position.y.to_bits(),
-            s.position.z.to_bits(),
-            bits(s.volume),
-            bits(s.pitch)
-        ))
+    fn play_sound(&mut self, s: u8, volume: f32, pitch: f32) -> Result<(), Self::Error> {
+        self.event(format!("sound {s} {} {}", bits(volume), bits(pitch)))
     }
 }
 fn run<R: RandomSource>(f: Value, out: &mut dyn Write, make: fn(i64) -> R) {
@@ -147,13 +121,12 @@ fn run<R: RandomSource>(f: Value, out: &mut dyn Write, make: fn(i64) -> R) {
         out,
         foods: [FoodData::default(); 2],
         random,
-        position: Vec3::ZERO,
         changed: false,
         calls: 0,
     };
     w.reset();
     w.all();
-    let result = properties.on_consume(&mut w, (), 0, 1);
+    let result = properties.on_consume(&mut w, (), Some(0), 1);
     writeln!(w.out, "result {}", result.err().unwrap_or("ok")).unwrap();
     w.all();
     for (i, r) in w.random.iter_mut().enumerate() {

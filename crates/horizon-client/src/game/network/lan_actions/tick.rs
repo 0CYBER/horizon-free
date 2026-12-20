@@ -568,6 +568,9 @@ mod guest_turn_merge_tests;
 #[path = "tests/fall_sound_tests.rs"]
 mod fall_sound_tests;
 #[cfg(test)]
+#[path = "tests/guest_knockback_motion_tests.rs"]
+mod guest_knockback_motion_tests;
+#[cfg(test)]
 #[path = "tests/player_cramming_tests.rs"]
 mod player_cramming_tests;
 

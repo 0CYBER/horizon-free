@@ -9,6 +9,12 @@ mod blocks;
 pub use blocks::Blocks as Aes128;
 use blocks::LANES;
 
+pub mod session;
+pub use session::{
+    KeyExchange, OPTION_COMPRESSION, OPTION_ENCRYPTION, Peer, SessionInfo, SessionKeys, Side,
+    public_key_from_der,
+};
+
 /// AES/CFB8 stream state for one direction of a connection.
 #[derive(Clone)]
 pub struct Cfb8 {

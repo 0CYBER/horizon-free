@@ -8,8 +8,11 @@ class TerrainCorpusTests(unittest.TestCase):
         names=["air","void_air","cave_air","stone","water","lava","oak_leaves","glass","oak_slab"]
         facts={"states":[["minecraft:"+name,name.endswith("air"),name in ["water","lava","oak_slab"]] for name in names],
                "defaults":{"minecraft:"+name:i for i,name in enumerate(names)}}
-        setting={"noise":{"min_y":-64,"height":384},"default_block":"minecraft:stone","default_fluid":"minecraft:water","sea_level":63,"noise_router":{},"aquifers":{"barrier":0}}
-        return facts,{"settings":{"minecraft:overworld":json.dumps(setting)}}
+        # 26.4 settings carry a material_rule reference, not a default_block; the
+        # corpus block is that rule's unconditional terminal block (here stone).
+        setting={"noise":{"min_y":-64,"height":384},"material_rule":"minecraft:overworld","default_fluid":"minecraft:water","sea_level":63,"noise_router":{},"aquifers":{"barrier":0}}
+        rule={"type":"minecraft:sequence","sequence":["minecraft:unused_reference",{"type":"minecraft:block","result_state":"minecraft:stone"}]}
+        return facts,{"settings":{"minecraft:overworld":json.dumps(setting)},"rules":{"minecraft:overworld":json.dumps(rule)}}
 
     def test_corpus_retains_presets_seed_modes_and_repeat_fills(self):
         facts,bundle=self.inputs();fixtures=list(terrain.corpus(facts,bundle))
@@ -17,6 +20,7 @@ class TerrainCorpusTests(unittest.TestCase):
         self.assertEqual(len(fixtures),66)
         self.assertEqual({f["legacy"] for f in fixtures[:6]},{True,False})
         self.assertEqual({f["seed"] for f in fixtures[:6]},{0,-1,0x123456789abcdef})
+        self.assertTrue(all(f["block"]==3 for f in fixtures[:6]))
         self.assertTrue(all(f["initial"] for f in fixtures))
         self.assertTrue(any(f["repeats"]==2 for f in fixtures[:6]))
         self.assertTrue(any(f["aquifers"] is None for f in fixtures))

@@ -38,7 +38,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
@@ -94,7 +93,7 @@ public final class VanillaFinalizeSpawnOracle {
     }
 
     static final class Lvl extends ServerLevel {
-        Lvl() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Lvl() { super(null, null, null, null, null, null, List.of(), false); }
         RegistryAccess registries;
         net.minecraft.server.MinecraftServer fake;
         BlockState floor;
@@ -105,7 +104,6 @@ public final class VanillaFinalizeSpawnOracle {
         ResourceKey<Level> dimensionKey;
         List<Entity> entities = new ArrayList<>();
         net.minecraft.world.attribute.EnvironmentAttributeSystem attributes;
-        BiomeManager biomeManager;
         WorldBorder border = new WorldBorder();
         GameRules rules;
         Structures structures;
@@ -127,7 +125,8 @@ public final class VanillaFinalizeSpawnOracle {
         @Override public DimensionType dimensionType() { return dimensionType; }
         @Override public ResourceKey<Level> dimension() { return dimensionKey; }
         @Override public Holder<Biome> getBiome(BlockPos pos) { return biome; }
-        @Override public BiomeManager getBiomeManager() { return biomeManager; }
+        @Override public Holder<Biome> getBiome(int x, int y, int z) { return biome; }
+        @Override public Holder<Biome> getUncachedBiome(int x, int y, int z) { return biome; }
         @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() { return attributes; }
         @Override public WorldBorder getWorldBorder() { return border; }
         @Override public GameRules getGameRules() { return rules; }
@@ -435,10 +434,6 @@ public final class VanillaFinalizeSpawnOracle {
         level.scoreboard = new net.minecraft.server.ServerScoreboard(server);
         level.border = new WorldBorder();
         level.rules = new GameRules(net.minecraft.world.flag.FeatureFlags.REGISTRY.allFlags());
-        level.biomeManager = new BiomeManager((x, y, z) -> level.biome, 0L) {
-            @Override public Holder<Biome> getBiome(BlockPos pos) { return level.biome; }
-            @Override public Holder<Biome> getBiome(int x, int y, int z) { return level.biome; }
-        };
         Structures structures = (Structures) alloc(Structures.class);
         structures.level = level;
         level.structures = structures;

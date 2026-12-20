@@ -6,7 +6,7 @@ CASES = [
     ('long', '5L', 5), ('byte', '5b', 5),
     ('negative_float', '-1.5f', -2), ('negative_double', '-1.5d', -2),
     ('positive_float', '1.5f', 1), ('positive_double', '1.5d', 1),
-    ('negative_outside_short', '-40000.5d', 25535),
+    ('negative_outside_short', '-40000.5d', -32768),
     ('short_max', '32767', 32767), ('int_above_short', '32768', -32768),
     ('short_min', '-32768', -32768), ('int_below_short', '-32769', 32767),
     ('long_low_bits', '65535L', -1), ('long_wrap', '65536L', 0),

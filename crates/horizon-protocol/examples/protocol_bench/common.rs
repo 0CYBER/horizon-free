@@ -38,6 +38,7 @@ pub(super) fn play_session(version: ServerVersion) -> horizon_protocol::Result<S
             &login::LoginFinished {
                 profile,
                 session: 0,
+                options: 0,
             },
             &mut success,
         );

@@ -162,6 +162,7 @@ pub trait FluidEntityWorld: FluidBlockWorld + FluidMembership {
     fn block_x(&self) -> i32;
     fn eye_y(&mut self) -> Result<f64, Self::Error>;
     fn block_z(&self) -> i32;
+    fn flow_scale(&mut self, fluid: crate::fluid::FluidKind) -> Result<f64, Self::Error>;
 }
 impl<W: FluidMembership> FluidMembership for RegistryFluidWorld<'_, '_, W> {
     fn fluid_in_tag(&self, fluid: crate::fluid::FluidKind, tag: FluidTagId) -> bool {
@@ -205,5 +206,8 @@ impl<W: FluidEntityWorld> FluidInteractionWorld for RegistryFluidWorld<'_, '_, W
     }
     fn flow(&mut self, s: FluidState, p: BlockPos) -> Result<Vec3, Self::Error> {
         crate::fluid_flow::flow_at(self, s, p)
+    }
+    fn flow_scale(&mut self, fluid: crate::fluid::FluidKind) -> Result<f64, Self::Error> {
+        self.world.flow_scale(fluid).map_err(FluidQueryError::World)
     }
 }

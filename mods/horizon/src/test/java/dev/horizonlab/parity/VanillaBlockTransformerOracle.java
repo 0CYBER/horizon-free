@@ -98,7 +98,7 @@ public final class VanillaBlockTransformerOracle {
                         if (!data.disallowedFaces().contains(face)) {
                             BlockState state = data.blockStateProvider().value().getOptionalState(level, RandomSource.create(0L), BlockPos.ZERO);
                             if (state != null) {
-                                result = index + "\t" + describe(state) + "\t" + BuiltInRegistries.SOUND_EVENT.getKey(data.sound().value())
+                                result = index + "\t" + describe(state) + "\t" + data.sound().map(h -> BuiltInRegistries.SOUND_EVENT.getKey(h.value()).toString()).orElse("minecraft:empty")
                                     + "\t" + data.particle().name().toLowerCase() + "\t"
                                     + data.loot().map(k -> k.identifier().toString()).orElse("-") + "\t" + data.dropStrategy().name().toLowerCase()
                                     + "\t" + data.updateFromNeighbors() + "\t" + data.transformType().name().toLowerCase() + "\t" + data.consumeOnUse()

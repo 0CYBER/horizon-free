@@ -27,9 +27,9 @@ pub const OFFICIAL_STATUS_ADDRESS: &str = horizon_addresses::OFFICIAL_SERVER_STA
 /// The port a server address without one means.
 pub const DEFAULT_PORT: u16 = 25565;
 
-/// The protocol version the handshake names (`horizon_protocol`'s, 26.3). A server answers the
+/// The protocol version the handshake names (`horizon_protocol`'s, 26.4). A server answers the
 /// status of any version.
-const PROTOCOL: i32 = 777;
+const PROTOCOL: i32 = 778;
 
 /// The longest status answer read: room for a 64x64 icon in base64 and a long description.
 const MAX_ANSWER: usize = 256 * 1024;

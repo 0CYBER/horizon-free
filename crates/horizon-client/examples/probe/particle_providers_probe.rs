@@ -75,6 +75,10 @@ fn options(case: &Value) -> Option<ParticleOptions> {
             scale,
             ..ParticleOptions::simple(ty)
         },
+        // The oracle builds `BubbleColumnUpParticleOptions.HALF_POP` and
+        // `WaterCurrentDownParticleOptions.DEFAULT`, both 0.5.
+        ParticleType::BubbleColumnUp => ParticleOptions::bubble_column_up(0.5),
+        ParticleType::CurrentDown => ParticleOptions::current_down(0.5),
         ParticleType::SculkCharge => ParticleOptions::sculk_charge(scale),
         ParticleType::Geyser | ParticleType::GeyserPlume => {
             ParticleOptions::geyser(ty, o["water_blocks"].as_i64()? as i32)

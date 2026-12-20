@@ -4,7 +4,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.nbt.*;
-import net.minecraft.world.level.levelgen.BelowZeroRetrogen;
+import net.minecraft.world.level.levelgen.RetroGen;
 
 /** Original typed-NBT transport for the native retrogen codec and hole queries. */
 public final class VanillaRetrogenDataOracle {
@@ -33,9 +33,9 @@ public final class VanillaRetrogenDataOracle {
             int index=0;
             for(var line:Files.readAllLines(Path.of(args[0]))){
                 out.println("case "+index++);
-                var result=BelowZeroRetrogen.CODEC.parse(NbtOps.INSTANCE,tag(JsonParser.parseString(line))).result();
+                var result=RetroGen.CODEC.parse(NbtOps.INSTANCE,tag(JsonParser.parseString(line))).result();
                 if(result.isEmpty()){out.println("decoded error");continue;}
-                var data=result.get();var encoded=(CompoundTag)BelowZeroRetrogen.CODEC.encodeStart(NbtOps.INSTANCE,data).getOrThrow();
+                var data=result.get();var encoded=(CompoundTag)RetroGen.CODEC.encodeStart(NbtOps.INSTANCE,data).getOrThrow();
                 out.println("decoded "+data.targetStatus().getName()+" "+data.hasBedrockHoles()+" "+encoded.size());
                 out.println("encoded_target "+((StringTag)encoded.get("target_status")).value());
                 var words=(LongArrayTag)encoded.get("missing_bedrock");

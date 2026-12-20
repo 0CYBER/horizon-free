@@ -19,7 +19,7 @@ public final class VanillaBiomeSourceOracle {
         var end=constructor.newInstance(ids.byId(0),ids.byId(1),ids.byId(2),ids.byId(3),ids.byId(4));
         Path dir=Path.of(args[1]);try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt"),StandardCharsets.UTF_8))) {
             for(var line:Files.readAllLines(dir.resolve("inputs.txt"))) {
-                var f=JsonParser.parseString(line).getAsJsonObject();BiomeResolver resolver;
+                var f=JsonParser.parseString(line).getAsJsonObject();NoiseBiomeResolver resolver;
                 switch(f.get("kind").getAsString()) {
                     case "fixed" -> resolver=new FixedBiomeSource(ids.byId(7)).createResolver(null);
                     case "checkerboard" -> {var values=new ArrayList<Holder<Biome>>();for(var v:f.getAsJsonArray("biomes"))values.add(ids.byId(v.getAsInt()));resolver=new CheckerboardColumnBiomeSource(HolderSet.direct(values),f.get("scale").getAsInt()).createResolver(null);}

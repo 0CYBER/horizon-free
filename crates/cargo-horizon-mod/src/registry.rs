@@ -249,7 +249,7 @@ pub fn main(args: &[String]) -> Result<(), String> {
                     published,
                     notes: notes.as_deref().unwrap_or(""),
                     asset: parsed.value("--name").unwrap_or(name),
-                    game: parsed.value("--game").unwrap_or("26.3"),
+                    game: parsed.value("--game").unwrap_or("26.4"),
                     signature: signature.as_deref(),
                 },
                 path,

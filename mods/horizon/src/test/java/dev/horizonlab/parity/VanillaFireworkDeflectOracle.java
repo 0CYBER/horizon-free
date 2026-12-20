@@ -33,7 +33,7 @@ public final class VanillaFireworkDeflectOracle {
     static String bits(float value) { return String.format("%08x", Float.floatToRawIntBits(value)); }
     static final class World extends ClientLevel {
         int sounds, lands;
-        World() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        World() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public boolean isClientSide() { return false; }
         @Override public void playSound(Entity except, Entity source, SoundEvent sound,
                 SoundSource category, float volume, float pitch) {
@@ -108,7 +108,7 @@ public final class VanillaFireworkDeflectOracle {
         net.minecraft.world.level.chunk.ChunkAccess chunk;
         @Override public net.minecraft.world.level.chunk.ChunkAccess getChunk(int x, int z,
                 net.minecraft.world.level.chunk.status.ChunkStatus status, boolean create) { return chunk; }
-        WallWorld() { super(null, null, null, null, 0, 0, null, false, 0L, 0); }
+        WallWorld() { super(null, null, null, null, 0, 0, null, 0); }
         @Override public boolean isClientSide() { return false; }
         @Override public net.minecraft.world.level.block.state.BlockState getBlockState(net.minecraft.core.BlockPos pos) {
             return pos.getX() == wallX && pos.getY() == 64 && pos.getZ() == 0
@@ -232,8 +232,9 @@ public final class VanillaFireworkDeflectOracle {
         ids.add(biome);
         var factory = new net.minecraft.world.level.chunk.PalettedContainerFactory(
             net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY),
-            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null,
-            net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), biome, null);
+            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null, biome,
+            net.minecraft.world.level.chunk.Strategy.createForNoiseBiomes(ids), null,
+            net.minecraft.world.level.chunk.Strategy.createForBiomes(ids), null);
         world.chunk = new net.minecraft.world.level.chunk.ProtoChunk(
             new net.minecraft.world.level.ChunkPos(0, 0),
             net.minecraft.world.level.chunk.UpgradeData.EMPTY,
@@ -259,8 +260,8 @@ public final class VanillaFireworkDeflectOracle {
                 field(Entity.class, "visitedBlocks").set(rocket, new it.unimi.dsi.fastutil.longs.LongOpenHashSet());
                 field(Entity.class, "insideEffectCollector").set(rocket,
                     new net.minecraft.world.entity.InsideBlockEffectApplier.StepBasedCollector());
-                field(Entity.class, "fluidInteraction").set(rocket, new net.minecraft.world.entity.EntityFluidInteraction(
-                    java.util.Set.of(net.minecraft.tags.FluidTags.WATER, net.minecraft.tags.FluidTags.LAVA)));
+                field(Entity.class, "fluidInteraction").set(rocket,
+                    new net.minecraft.world.entity.EntityFluidInteraction());
                 field(Entity.class, "levelCallback").set(rocket, new net.minecraft.world.level.entity.EntityInLevelCallback() {
                     @Override public void onMove() {}
                     @Override public void onRemove(Entity.RemovalReason reason) {}

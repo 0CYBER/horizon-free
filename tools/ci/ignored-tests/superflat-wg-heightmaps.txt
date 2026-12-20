@@ -1,0 +1,2 @@
+# 26.4 superflat: WG heightmaps stay primed over the flat layers.
+horizon-world worldgen::generator::tests::a_superflat_worldgen_heightmaps_are_primed_over_the_layers lib daily resources

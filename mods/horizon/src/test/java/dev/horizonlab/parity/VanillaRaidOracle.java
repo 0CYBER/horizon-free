@@ -43,7 +43,6 @@ import net.minecraft.world.entity.raid.Raider;
 import net.minecraft.world.entity.raid.Raids;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -113,7 +112,7 @@ public final class VanillaRaidOracle {
     }
 
     static final class Lvl extends ServerLevel {
-        Lvl() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Lvl() { super(null, null, null, null, null, null, List.of(), false); }
         RegistryAccess registries;
         net.minecraft.server.MinecraftServer fake;
         @Override public net.minecraft.server.MinecraftServer getServer() { return fake; }
@@ -131,7 +130,6 @@ public final class VanillaRaidOracle {
         List<Entity> entities = new ArrayList<>();
         List<ServerPlayer> playerList = new ArrayList<>();
         net.minecraft.world.attribute.EnvironmentAttributeSystem attributes;
-        BiomeManager biomeManager;
         GameRules rules;
         RandomSource neutral = new Neutral();
         RandomSource main;
@@ -181,7 +179,8 @@ public final class VanillaRaidOracle {
         @Override public DimensionType dimensionType() { return dimensionType; }
         @Override public ResourceKey<Level> dimension() { return dimensionKey; }
         @Override public Holder<Biome> getBiome(BlockPos pos) { return biome; }
-        @Override public BiomeManager getBiomeManager() { return biomeManager; }
+        @Override public Holder<Biome> getBiome(int x, int y, int z) { return biome; }
+        @Override public Holder<Biome> getUncachedBiome(int x, int y, int z) { return biome; }
         @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() { return attributes; }
         @Override public GameRules getGameRules() { return rules; }
         net.minecraft.world.level.border.WorldBorder border = new net.minecraft.world.level.border.WorldBorder();
@@ -402,13 +401,6 @@ public final class VanillaRaidOracle {
         level.playerList = new ArrayList<>();
         level.neutral = new Neutral();
         level.border = new net.minecraft.world.level.border.WorldBorder();
-        level.biomeManager = new BiomeManager((x, y, z) -> level.biome, 0L) {
-            @Override public Holder<Biome> getBiome(BlockPos pos) { return level.biome; }
-            @Override public Holder<Biome> getBiome(int x, int y, int z) { return level.biome; }
-            @Override public Holder<Biome> getNoiseBiomeAtPosition(double x, double y, double z) { return level.biome; }
-            @Override public Holder<Biome> getNoiseBiomeAtPosition(BlockPos pos) { return level.biome; }
-            @Override public Holder<Biome> getNoiseBiomeAtQuart(int x, int y, int z) { return level.biome; }
-        };
         // The village points of interest for createOrExtendRaid.
         var poi = (net.minecraft.world.entity.ai.village.poi.PoiManager) alloc(PoiStub.class);
         ((PoiStub) poi).level = level;
@@ -720,12 +712,12 @@ public final class VanillaRaidOracle {
 
     /** The village points of interest: all occupied, in the order given. */
     static final class PoiStub extends net.minecraft.world.entity.ai.village.poi.PoiManager {
-        PoiStub() { super(null, null, null, false, null, null, null); }
+        PoiStub() { super(null, null, null, false, null, null); }
         Lvl level;
         @Override public java.util.stream.Stream<net.minecraft.world.entity.ai.village.poi.PoiRecord> getInSquare(
             Predicate<Holder<net.minecraft.world.entity.ai.village.poi.PoiType>> predicate, BlockPos center, int radius,
             net.minecraft.world.entity.ai.village.poi.PoiManager.Occupancy occupancy) {
-            var type = BuiltInRegistries.POINT_OF_INTEREST_TYPE.getOrThrow(net.minecraft.world.entity.ai.village.poi.PoiTypes.MEETING);
+            var type = net.minecraft.world.entity.ai.village.poi.PoiTypes.MEETING;
             List<net.minecraft.world.entity.ai.village.poi.PoiRecord> out = new ArrayList<>();
             for (BlockPos p : level.pois)
                 if (Math.abs(p.getX() - center.getX()) <= radius && Math.abs(p.getZ() - center.getZ()) <= radius)

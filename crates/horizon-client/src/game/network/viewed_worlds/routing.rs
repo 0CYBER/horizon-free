@@ -333,7 +333,7 @@ impl Game<'_> {
                 .unwrap_or(horizon_core::LevelKey::OVERWORLD);
             std::sync::Arc::new(DimensionFacts::of_builtin_level(key).clone())
         });
-        let mut world = World::new(air, spawn.seed);
+        let mut world = World::new(air, r.session.biome_seed().unwrap_or(0));
         world.shape = format.shape;
         world.fast_lava = facts.fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(&facts));

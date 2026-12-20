@@ -9,7 +9,7 @@ use crate::{
     world::World,
 };
 use horizon_core::{
-    geometry::{Aabb, Direction, Vec3, VoxelShape, traverse_blocks, trig},
+    geometry::{Aabb, Direction, Vec3, VoxelShape, trig},
     position::BlockPos,
     random::RandomSource,
 };
@@ -794,9 +794,10 @@ impl PlayerMotion {
     pub fn is_fully_frozen(&self) -> bool {
         self.ticks_frozen >= Self::TICKS_REQUIRED_TO_FREEZE
     }
-    /// `LivingEntity.canFreeze`: not a spectator, no freeze-immune armor.
+    /// `LivingEntity.canFreeze`: not a spectator, no freeze-immune armor, and
+    /// not on fire (`Entity.canFreeze`).
     pub fn can_freeze(&self) -> bool {
-        !self.spectator && !self.freeze_immune
+        !self.spectator && !self.freeze_immune && self.fire_ticks <= 0
     }
     /// What powder snow's contextual collision asks of the player.
     pub fn powder_snow_subject(&self) -> crate::collisions::PowderSnowSubject<'static> {
@@ -1907,7 +1908,14 @@ impl MotionWorld<'_, '_, '_> {
                 || self.fluid_at(near_surface).kind() != horizon_world::fluid::FluidKind::Empty
             {
                 let blend = if look_y < -0.2 { 0.085 } else { 0.06 };
-                self.player.velocity.y += (look_y - self.player.velocity.y) * blend;
+                // addDeltaMovement(0, (lookY - y) * blend, 0): a nonfinite
+                // delta or sum leaves the velocity standing.
+                let v = self.player.velocity;
+                let delta = Vec3::new(0.0, (look_y - v.y) * blend, 0.0);
+                let sum = Vec3::new(v.x + delta.x, v.y + delta.y, v.z + delta.z);
+                if delta.is_finite() && sum.is_finite() {
+                    self.player.velocity = sum;
+                }
             }
         }
         let flying_y = (!passenger && self.player.flying).then_some(self.player.velocity.y);
@@ -2047,7 +2055,8 @@ impl MotionWorld<'_, '_, '_> {
             p.auto_spin_attack_ticks = 0;
         }
     }
-    /// `hurtServer(damageSources().freeze(), 1)` for a fully frozen player.
+    /// `hurtServer(damageSources().freeze(), hasEffect(FREEZING) ? 1.5 : 1)`
+    /// for a fully frozen player.
     fn freeze_damage(&mut self) -> Result<()> {
         let id = self
             .resources
@@ -2055,8 +2064,14 @@ impl MotionWorld<'_, '_, '_> {
             .damage
             .id("minecraft:freeze")
             .ok_or("missing freeze damage type")?;
+        // LivingEntity.aiStep: the freezing effect makes freeze damage 1.5.
+        let amount = if self.player.status.freezing {
+            1.5
+        } else {
+            1.0
+        };
         self.player.events.push(MotionEvent::Health(
-            crate::health::HealthEvent::FreezeDamage(1.0),
+            crate::health::HealthEvent::FreezeDamage(amount),
         ));
         let rules = self.scene.health_rules;
         self.player.hurt(
@@ -2070,7 +2085,7 @@ impl MotionWorld<'_, '_, '_> {
             self.health,
             rules,
             id,
-            1.0,
+            amount,
         )?;
         Ok(())
     }
@@ -2112,7 +2127,9 @@ impl MotionWorld<'_, '_, '_> {
     /// `LivingEntity.aiStep`'s ServerLevel-only freezing step, after block
     /// contact. Both the frozen count and the speed modifier are synced.
     fn server_freezing(&mut self) -> Result<()> {
-        if !self.player.in_powder_snow || !self.player.can_freeze() {
+        if !self.player.can_freeze()
+            || (!self.player.in_powder_snow && !self.player.status.freezing)
+        {
             self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
         }
         self.player.remove_frost()?;
@@ -2205,6 +2222,7 @@ impl MotionWorld<'_, '_, '_> {
                 }
             }
         }
+        let had_history = !self.player.history.records().is_empty();
         movements.clear();
         if from.is_none() {
             movements.extend(self.player.history.records().iter().copied());
@@ -2385,6 +2403,9 @@ impl MotionWorld<'_, '_, '_> {
             });
         }
         let planned_list = effects.take_planned();
+        // `applyEffectsFromBlocks` sums the tick's movement records for the
+        // fall update it runs after the inside blocks.
+        let fall_dy: f64 = movements.iter().map(|m| m.to.y - m.from.y).sum();
         drop(Restore(movements, visited, effects));
         sweep_result?;
         // `applyAndClear`: the plan applies in order, in this tick, until the
@@ -2411,6 +2432,21 @@ impl MotionWorld<'_, '_, '_> {
                 PlannedInside::Effect(_) => {}
                 PlannedInside::Write(write) => self.apply_entity_write(write)?,
             }
+        }
+        // `Entity.applyEffectsFromBlocks`: after the inside blocks, a locally
+        // authoritative entity's fall from this tick's recorded moves is
+        // updated and checked. A server's player gets its fall check per
+        // client move instead (the ServerStuck/ServerDamage passes keep
+        // theirs out of here).
+        if pass == BlockPass::Client
+            && had_history
+            && self.locally_authoritative()?
+            && !self.touching_unloaded_chunk()?
+        {
+            let on_ground = self.player.ground.on_ground;
+            let pos = self.legacy_on_position()?;
+            let state = self.block(pos);
+            self.check_fall_damage(fall_dy, on_ground, state, pos)?;
         }
         Ok(())
     }
@@ -3120,6 +3156,64 @@ impl EdgeBackoffWorld for MotionWorld<'_, '_, '_> {
         self.no_player_collision(bounds)
     }
 }
+impl MotionWorld<'_, '_, '_> {
+    /// `Entity.touchingUnloadedChunk`: the player's box inflated by one
+    /// block reaches a chunk with no resident column here.
+    fn touching_unloaded_chunk(&mut self) -> Result<bool> {
+        let half = f64::from(self.player.dimensions.width) / 2.0 + 1.0;
+        let at = self.player.position;
+        let section = |v: f64| (v as i32) >> 4;
+        let (x0, x1) = (
+            section((at.x - half).floor()),
+            section((at.x + half).ceil()),
+        );
+        let (z0, z1) = (
+            section((at.z - half).floor()),
+            section((at.z + half).ceil()),
+        );
+        Ok(!(x0..=x1).all(|x| (z0..=z1).all(|z| self.scene.chunks.contains_key(&(x, z)))))
+    }
+    /// `Entity.updateFallDistanceAndCheckFallDamage` for the player: the
+    /// move's drop accumulates (in double) and scales by the fluids
+    /// multiplier, then the landing check runs (`ServerPlayer`'s smash
+    /// particles first, then `LivingEntity`'s and the base handling). Since
+    /// 26.4 this runs from `applyEffectsFromBlocks`, not from `Entity.move`;
+    /// a server's player still gets it per client move from `guest_body`.
+    pub fn check_fall_damage(
+        &mut self,
+        dy: f64,
+        grounded: bool,
+        state: BlockStateId,
+        position: BlockPos,
+    ) -> Result<()> {
+        // LivingEntity.aiStep: Slow Falling and Levitation reset the fall
+        // distance every tick, so landing under either does not hurt.
+        if self.player.status.slow_falling || self.player.status.levitation.is_some() {
+            self.player.fall_distance = 0.0;
+        }
+        horizon_world::fall_damage::accumulate_fall_distance(self, dy)?;
+        // LivingEntity.checkFallDamage: a landing runs onChangedBlock.
+        if grounded && self.player.fall_distance > 0.0 {
+            self.player.location_effects.landed = true;
+        }
+        if self.player.spawn_extra_particles_on_fall && grounded && self.player.fall_distance > 0.0
+        {
+            self.player.events.push(MotionEvent::SmashLanding {
+                state,
+                position,
+                fall_distance: self.player.fall_distance,
+            });
+            self.player.spawn_extra_particles_on_fall = false;
+        }
+        self.player.events.push(MotionEvent::Landing {
+            dy,
+            grounded,
+            state,
+            position,
+        });
+        horizon_world::living_landing::check_living_fall_damage(self, grounded, state, position)
+    }
+}
 impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
     type Error = Box<dyn std::error::Error>;
     fn no_physics(&self) -> bool {
@@ -3191,30 +3285,6 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
         let max_step = self.player.attribute("minecraft:step_height")? as f32;
         self.resolve_player_movement(movement, max_step)
     }
-    fn fall_distance(&self) -> f64 {
-        self.player.fall_distance
-    }
-    fn fall_reset_clip(&mut self, from: Vec3, to: Vec3) -> Result<bool> {
-        // ClipContext.Block.FALLDAMAGE_RESETTING: tagged reset blocks are a full
-        // block, not their collider; ClipContext.Fluid.WATER: the water's shape.
-        // Both shapes are queried for every visited block (the water's first
-        // query fixes its cached shape), either one hitting ends the ray.
-        let hit = traverse_blocks(from, to, 1_000_000, |p| {
-            let water = match self.water_clip(from, to, p) {
-                Ok(hit) => hit,
-                Err(e) => return Some(Err(e)),
-            };
-            let name = &self.assets.registry.state(self.block(p)).unwrap().name;
-            let reset = self.resources.fall_reset.contains(name)
-                && VoxelShape::block().clip(from, to, p).is_some();
-            (water || reset).then_some(Ok(()))
-        })?;
-        hit.transpose().map(|h| h.is_some())
-    }
-    fn reset_fall_distance(&mut self) -> Result<()> {
-        self.player.fall_distance = 0.0;
-        Ok(())
-    }
     fn movement_history(&mut self) -> &mut MovementHistory {
         &mut self.player.history
     }
@@ -3265,58 +3335,6 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
     }
     fn block_state(&mut self, p: BlockPos) -> Result<BlockStateId> {
         Ok(self.block(p))
-    }
-    fn on_ground(&mut self) -> Result<bool> {
-        Ok(self.player.ground.on_ground)
-    }
-    /// `Entity.touchingUnloadedChunk`: the player's box inflated by one
-    /// block reaches a chunk with no resident column here.
-    fn touching_unloaded_chunk(&mut self) -> Result<bool> {
-        let half = f64::from(self.player.dimensions.width) / 2.0 + 1.0;
-        let at = self.player.position;
-        let section = |v: f64| (v as i32) >> 4;
-        let (x0, x1) = (
-            section((at.x - half).floor()),
-            section((at.x + half).ceil()),
-        );
-        let (z0, z1) = (
-            section((at.z - half).floor()),
-            section((at.z + half).ceil()),
-        );
-        Ok(!(x0..=x1).all(|x| (z0..=z1).all(|z| self.scene.chunks.contains_key(&(x, z)))))
-    }
-    fn check_fall_damage(
-        &mut self,
-        dy: f64,
-        grounded: bool,
-        state: BlockStateId,
-        position: BlockPos,
-    ) -> Result<()> {
-        // LivingEntity.checkFallDamage: a landing runs onChangedBlock.
-        // (Slow Falling and Levitation reset the fall distance in aiStep,
-        // before travel: `dry_tick`.)
-        if grounded && self.player.fall_distance > 0.0 {
-            self.player.location_effects.landed = true;
-        }
-        if self.player.spawn_extra_particles_on_fall && grounded && self.player.fall_distance > 0.0
-        {
-            self.player.events.push(MotionEvent::SmashLanding {
-                state,
-                position,
-                fall_distance: self.player.fall_distance,
-            });
-            self.player.spawn_extra_particles_on_fall = false;
-        }
-        self.player.events.push(MotionEvent::Landing {
-            dy,
-            grounded,
-            state,
-            position,
-        });
-        horizon_world::living_landing::check_living_fall_damage(self, dy, grounded, state, position)
-    }
-    fn removed(&mut self) -> Result<bool> {
-        Ok(false)
     }
     fn can_simulate(&mut self) -> Result<bool> {
         Ok(true)

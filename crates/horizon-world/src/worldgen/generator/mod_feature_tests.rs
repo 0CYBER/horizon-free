@@ -41,7 +41,7 @@ fn generator(seed: i64) -> OverworldGenerator {
     let root = std::env::var_os("HORIZON_TEST_RESOURCES")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.3")
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.4")
         });
     assert!(
         root.join("worldgen/world_presets.json").exists(),

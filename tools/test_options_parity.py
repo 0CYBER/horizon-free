@@ -56,14 +56,16 @@ def option_keys():
     return ALL_KEYS
 
 
-# Every key the 26.3 Options writes, in processing order (verified by the
+# Every key the 26.4 Options writes, in processing order (verified by the
 # defaults case: a mismatch in either name or order fails the comparison).
 ALL_KEYS = [
     'ao', 'biomeBlendRadius', 'chunkSectionFadeInTime', 'cutoutLeaves', 'enableVsync', 'entityDistanceScaling',
     'entityShadows', 'forceUnicodeFont', 'japaneseGlyphVariants', 'fov', 'fovEffectScale', 'darknessEffectScale',
-    'glintSpeed', 'glintStrength', 'preferredGraphicsBackend', 'graphicsPreset', 'prioritizeChunkUpdates',
+    'glintSpeed', 'glintStrength', 'preferredGraphicsBackend', 'preferDXGIPresent', 'graphicsPreset',
+    'prioritizeChunkUpdates',
     'fullscreen', 'exclusiveFullscreen', 'macFullscreenMenuVisibility', 'gamma', 'guiScale', 'debugGuiScale',
-    'maxAnisotropyBit', 'textureFiltering', 'maxFps', 'improvedTransparency', 'inactivityFpsLimit', 'mipmapLevels',
+    'maxAnisotropyBit', 'textureFiltering', 'maxFps', 'improvedFog', 'improvedTransparency',
+    'inactivityFpsLimit', 'mipmapLevels',
     'narrator', 'particles', 'reducedDebugInfo', 'renderClouds', 'cloudRange', 'renderDistance',
     'simulationDistance', 'screenEffectScale', 'soundDevice', 'vignette', 'weatherRadius', 'autoJump',
     'rotateWithMinecart', 'operatorItemsTab', 'autoSuggestions', 'chatColors', 'chatLinks', 'chatLinksPrompt',
@@ -164,9 +166,13 @@ def make_cases(build):
         'resourcePacks:["programer_art","x"]\nincompatibleResourcePacks:[]\n', 'resourcePacks:[\'programer_art\']\n',
         'menuBackgroundBlurriness:-3\n', 'menuBackgroundBlurriness:1e3\n', 'menuBackgroundBlurriness:\n', 'chatOpacity:0\n',
         'chatOpacity:1\ntextBackgroundOpacity:0.2\n', 'preferredGraphicsBackend:vulkan\n', 'onboardAccessibility:true\n',
+        # 26.4's OptionsRenameFieldFix renames the social-interactions key binding.
+        'key_key.socialInteractions:key.keyboard.q\n',
+        'key_key.socialInteractions:key.keyboard.q\nkey_key.otherPlayers:key.keyboard.e\n',
     ]
     versions = [-1, 0, 100, 504, 505, 815, 816, 1343, 1344, 1445, 1446, 1935, 1936, 2555, 2556, 2557, 2558, 3200, 3201,
-                3213, 3214, 3318, 3319, 3942, 3943, 4650, 4651, 4660, 4661, 4891, 4892, 5022, 5023, 5024, 9999]
+                3213, 3214, 3318, 3319, 3942, 3943, 4650, 4651, 4660, 4661, 4891, 4892, 5022, 5023, 5024, 5120, 5121,
+                5122, 9999]
     for version in versions:
         for body in legacy:
             write(directory, n, f'version:{version}\n{body}')
@@ -198,7 +204,7 @@ def make_cases(build):
 
 
 def main():
-    scope = ('Real Options.load and Options.save (26.3) on generated options.txt files: the full option table in '
+    scope = ('Real Options.load and Options.save (26.4) on generated options.txt files: the full option table in '
              'processing order with defaults, every codec/validator path (int ranges, quantised doubles, unit doubles with '
              'boolean alternative, string and id enums with wrapping, clouds, fov, frame limit, scroll sensitivity), plain '
              'fields, lenient Gson parsing and syntax-error aborts, key mappings (names, scancode-number forms, unbinding), '

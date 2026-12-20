@@ -256,14 +256,16 @@ def registry_samples(registries, registry, allow_tag, allow_inline=False):
 def pools(parser, props, registries):
     """(valid samples, bad samples) for one argument node."""
     props = props or {}
-    if parser == 'brigadier:bool':
+    if parser in ('brigadier:bool', 'minecraft:bool'):
         return BOOLS, BAD_BOOLS
-    if parser == 'brigadier:integer' or parser == 'brigadier:long':
+    if parser in ('brigadier:integer', 'brigadier:long', 'minecraft:integer', 'minecraft:long'):
         return int_samples(props)
-    if parser in ('brigadier:double', 'brigadier:float'):
+    if parser in ('brigadier:double', 'brigadier:float', 'minecraft:double', 'minecraft:float'):
         return double_samples(props)
-    if parser == 'brigadier:string':
-        kind = props.get('type', 'word')
+    if parser in ('brigadier:string', 'minecraft:word', 'minecraft:quoted_string', 'minecraft:greedy_string'):
+        # 26.4 splits brigadier:string by kind into word/quoted_string/greedy_string arguments.
+        kind = {'minecraft:word': 'word', 'minecraft:quoted_string': 'phrase',
+                'minecraft:greedy_string': 'greedy'}.get(parser, props.get('type', 'word'))
         if kind == 'greedy':
             return ['hello world', 'a', '@a x', '"q" r', ''], []
         if kind == 'phrase':
@@ -375,6 +377,20 @@ def pools(parser, props, registries):
     return ['0'], ['@@bad@@']
 
 
+def argument_info(child):
+    """(parser id, properties) of an argument node in either tree dump format.
+
+    26.3's export was flat ({"parser": id, "properties": {...}}); 26.4's
+    ArgumentUtils.serializeNodeToJson nests the argument codec's encoding:
+    {"argument": {"type": id, ...properties}}.
+    """
+    if 'parser' in child:
+        return child['parser'], child.get('properties')
+    argument = child.get('argument') or {}
+    properties = {k: v for k, v in argument.items() if k != 'type'}
+    return argument.get('type'), properties or None
+
+
 def resolve(tree, path):
     node = tree
     for name in path:
@@ -404,10 +420,11 @@ def walk(tree, registries, limit_per_root=0):
                 tokens.append(name)
                 kinds.append(None)
             else:
-                valid, bad = pools(child['parser'], child.get('properties'), registries)
+                parser, properties = argument_info(child)
+                valid, bad = pools(parser, properties, registries)
                 pick = valid[0]
                 tokens.append(pick)
-                kinds.append((valid, bad, child['parser'], name))
+                kinds.append((valid, bad, parser, name))
             rec(child, tokens, kinds, redirects, counter)
             tokens.pop()
             kinds.pop()

@@ -222,14 +222,14 @@ mod block_state_guard_tests {
     #[test]
     fn a_future_version_is_refused_by_name() {
         assert_eq!(
-            upgrade_block_state(5024, state()),
-            Err(UpgradeError::FutureVersion(5024))
+            upgrade_block_state(5137, state()),
+            Err(UpgradeError::FutureVersion(5137))
         );
     }
 
     #[test]
     fn the_current_version_comes_back_unchanged() {
-        assert_eq!(upgrade_block_state(5023, state()), Ok(state()));
+        assert_eq!(upgrade_block_state(5136, state()), Ok(state()));
     }
 
     #[test]

@@ -259,7 +259,7 @@ impl Beardifier {
             (start <= end).then_some((start as i32, end as i32))
         };
         let kernel = kernel();
-        let [sx, sy, _] = sizes;
+        let [_, sy, sz] = sizes;
         for piece in &self.pieces {
             if piece.adjustment == TerrainAdjustment::None {
                 continue;
@@ -296,11 +296,10 @@ impl Beardifier {
             for z in z0..=z1 {
                 let pz = minimum[2] + z * steps[2];
                 let dz = 0.max((p_lo[2] - pz).max(pz - p_hi[2]));
-                let z_base = z as usize * sx;
                 for x in x0..=x1 {
                     let px = minimum[0] + x * steps[0];
                     let dx = 0.max((p_lo[0] - px).max(px - p_hi[0]));
-                    let col_base = (x as usize + z_base) * sy;
+                    let col_base = (z as usize + x as usize * sz) * sy;
                     match piece.adjustment {
                         TerrainAdjustment::None => {}
                         TerrainAdjustment::Bury => {
@@ -399,12 +398,11 @@ impl Beardifier {
             for z in z0..=z1 {
                 let dz = (minimum[2] + z * steps[2]) - junction.source_z;
                 let z_sq = dz as f32 * dz as f32;
-                let z_base = z as usize * sx;
                 for x in x0..=x1 {
                     let dx = (minimum[0] + x * steps[0]) - junction.source_x;
                     let x_sq = dx as f32 * dx as f32;
                     let kcol = &kernel[((dz + 12) * 24 + (dx + 12)) as usize * 24..][..24];
-                    let col_base = (x as usize + z_base) * sy;
+                    let col_base = (z as usize + x as usize * sz) * sy;
                     for y in y0..=y1 {
                         let dy = (minimum[1] + y * steps[1]) - junction.source_ground_y;
                         let vertical = dy as f32 + 0.5;
@@ -760,7 +758,7 @@ mod tests {
             beardifier
                 .sample_volume(&mut ctx, &mut got, volume)
                 .unwrap();
-            let [sx, sy, _] = volume.sizes();
+            let [_, sy, sz] = volume.sizes();
             let min = volume.minimum();
             let steps = volume.steps();
             let bounds = beardifier.affected.unwrap();
@@ -778,7 +776,7 @@ mod tests {
             for z in low[2]..=high[2] {
                 for x in low[0]..=high[0] {
                     for y in low[1]..=high[1] {
-                        let idx = (x as usize + z as usize * sx) * sy + y as usize;
+                        let idx = (z as usize + x as usize * sz) * sy + y as usize;
                         let pt = [
                             min[0].wrapping_add(x.wrapping_mul(steps[0])),
                             min[1].wrapping_add(y.wrapping_mul(steps[1])),

@@ -23,7 +23,11 @@ pub(super) fn read(kind: i32, r: &mut Reader) -> Result<Option<Vec<u8>>> {
         // An older sender's embedded sign lines and custom names are JSON strings;
         // stored raw values are pinned, so they become components here (the mirror
         // of the down conversion, which would otherwise encode the string again).
-        return entity_data_up(kind, r).map(Some);
+        // Then 26.3's entity and block entity type ids, which this early return would skip.
+        let up = entity_data_up(kind, r)?;
+        return Ok(Some(
+            super::v26_3::read(kind, &mut Reader::new(&up))?.unwrap_or(up),
+        ));
     }
     if ids::quirks().components_before_1_21_6 {
         rewrite(kind, r, true)
@@ -34,24 +38,24 @@ pub(super) fn read(kind: i32, r: &mut Reader) -> Result<Option<Vec<u8>>> {
     }
 }
 
-pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn write(kind: i32, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     if kind == component::BLOCKS_ATTACKS
         && matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.blocks_attacks_bypass_is_tag)
     {
-        return super::skip::blocks_attacks_bypass(bytes, false).ok();
+        return super::skip::blocks_attacks_bypass(bytes, false).map(Some);
     }
     if kind == component::DAMAGE_RESISTANT
         && matches!(ids::active(), Some((ids, ids::Way::Down)) if !ids.quirks.either_holders_and_tag_resistance)
     {
-        return renumber_damage_holder_set(&mut Reader::new(bytes)).ok();
+        return renumber_damage_holder_set(&mut Reader::new(bytes)).map(Some);
     }
-    if matches!(ids::active(), Some((_, ids::Way::Down)))
+    if super::client_before_26_3()
         && matches!(kind, component::CONSUMABLE | component::DEATH_PROTECTION)
     {
-        return consume_rewrite(kind, &mut Reader::new(bytes), false).ok();
+        return consume_rewrite(kind, &mut Reader::new(bytes), false).map(Some);
     }
     if kind == component::REPAIRABLE && matches!(ids::active(), Some((_, ids::Way::Down))) {
-        return renumber_item_holder_set(&mut Reader::new(bytes)).ok();
+        return renumber_item_holder_set(&mut Reader::new(bytes)).map(Some);
     }
     if matches!(ids::active(), Some((_, ids::Way::Down)))
         && matches!(
@@ -62,7 +66,7 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
                 | component::MOB_VISIBILITY
         )
     {
-        return typed_entity_down(kind, &mut Reader::new(bytes)).ok();
+        return typed_entity_down(kind, &mut Reader::new(bytes)).map(Some);
     }
     if matches!(ids::active(), Some((_, ids::Way::Down)))
         && ids::quirks_written().components_before_1_21_5
@@ -77,17 +81,17 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
             _ => None,
         };
         if let Some(converted) = converted {
-            return Some(converted);
+            return Ok(Some(converted));
         }
     }
     if matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.components_before_1_21_6) {
-        rewrite(kind, &mut Reader::new(bytes), false).ok().flatten()
+        rewrite(kind, &mut Reader::new(bytes), false)
     } else if kind == component::ATTRIBUTE_MODIFIERS
         && matches!(ids::active(), Some((ids, ids::Way::Down)) if renumbers_attributes(ids.quirks))
     {
-        attribute_ids(&mut Reader::new(bytes), false).ok()
+        attribute_ids(&mut Reader::new(bytes), false).map(Some)
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -426,7 +430,18 @@ fn consume_rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Vec<u8>> {
     if kind == component::CONSUMABLE {
         w.f32(r.f32()?);
         w.varint(r.varint()?);
-        consume_sound(r, &mut w, true)?;
+        // The pinned 26.4 sound is optional (absent: the default eating sound); an older
+        // client writes it directly, so reading one writes the flag as present.
+        if up {
+            w.bool(true);
+            consume_sound(r, &mut w, true)?;
+        } else if r.bool()? {
+            consume_sound(r, &mut w, true)?;
+        } else {
+            w.varint(0);
+            w.string("minecraft:entity.generic.eat");
+            w.bool(false);
+        }
         w.bool(r.bool()?);
     }
     let n = r.count(r.remaining())?;
@@ -650,7 +665,14 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
         }
         component::EQUIPPABLE => {
             w.varint(r.varint()?);
-            sound(r, &mut w)?;
+            if up {
+                w.bool(true);
+                sound(r, &mut w)?;
+            } else if r.bool()? {
+                sound(r, &mut w)?;
+            } else {
+                direct_sound(&mut w, "minecraft:item.armor.equip_generic");
+            }
             for _ in 0..2 {
                 let present = r.bool()?;
                 w.bool(present);
@@ -698,15 +720,25 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
             }
             if up {
                 w.bool(false); // Equippable's default canBeSheared.
-                w.varint(1448); // Pinned item.shears.snip (1447) as a sound holder.
+                w.bool(true);
+                w.varint(1000); // Pinned item.shears.snip (999) as a sound holder.
             } else {
                 r.bool()?;
-                skip_sound(r)?;
+                // Older clients have no shearing fields: drop the sound, present or not.
+                if r.bool()? {
+                    skip_sound(r)?;
+                }
             }
         }
         _ => return Ok(None),
     }
     Ok(Some(w.data))
+}
+
+fn direct_sound(w: &mut Writer, id: &str) {
+    w.varint(0);
+    w.string(id);
+    w.bool(false);
 }
 
 /// A sound holder that isn't written on: read past, whatever the other side has.
@@ -767,6 +799,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_unavailable_equip_sound_drops_the_component_from_the_wire() {
+        let _down = ids::renumbering(ServerVersion::V1_21_5.ids().unwrap(), Way::Down);
+        let mut stack = Stack::new(1, 1);
+        // Chest, present sound holder 261 + 1, no asset, overlay or entity set.
+        stack.added.push((
+            component::EQUIPPABLE,
+            Component::Raw(bytes("04018602000000010101000000")),
+        ));
+        let mut w = Writer::new();
+        Slot::write(&Some(stack), &mut w);
+        assert_eq!(w.data, [1, 1, 0, 0]);
+    }
+
     /// From 1.21.6 the pinned layout is kept, but attribute ids are the older release's: attack damage is 3 in
     /// 26.3 and 2 in 1.21.11, where 3 is attack knockback. Only that id changes; the rest is copied both ways.
     #[test]
@@ -791,7 +837,7 @@ mod tests {
         {
             let _down = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Down);
             assert_eq!(
-                write(component::ATTRIBUTE_MODIFIERS, &pinned),
+                write(component::ATTRIBUTE_MODIFIERS, &pinned).unwrap(),
                 Some(old.clone())
             );
         }
@@ -826,7 +872,7 @@ mod tests {
         {
             let _down = ids::renumbering(ServerVersion::V26_1.ids().unwrap(), Way::Down);
             assert_eq!(
-                write(component::ATTRIBUTE_MODIFIERS, &pinned),
+                write(component::ATTRIBUTE_MODIFIERS, &pinned).unwrap(),
                 Some(old.clone())
             );
         }
@@ -837,7 +883,10 @@ mod tests {
         }
         {
             let _down = ids::renumbering(ServerVersion::V26_2.ids().unwrap(), Way::Down);
-            assert_eq!(write(component::ATTRIBUTE_MODIFIERS, &pinned), None);
+            assert_eq!(
+                write(component::ATTRIBUTE_MODIFIERS, &pinned).unwrap(),
+                None
+            );
         }
     }
 
@@ -853,7 +902,7 @@ mod tests {
         for version in [ServerVersion::V1_21_11, ServerVersion::V26_1] {
             let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
             assert_eq!(
-                write(component::ATTRIBUTE_MODIFIERS, &pinned),
+                write(component::ATTRIBUTE_MODIFIERS, &pinned).unwrap(),
                 Some(old.clone())
             );
         }
@@ -945,12 +994,14 @@ mod tests {
             (component::BLOCK_ENTITY_DATA, true),
             (component::BUCKET_ENTITY_DATA, false),
         ] {
-            let mut raw = Writer::new();
-            let ty = if kind == component::BLOCK_ENTITY_DATA {
-                25
+            // 26.4's block entity 54 has no 1.21.4 counterpart; 7 has one.
+            let id = if kind == component::BLOCK_ENTITY_DATA {
+                7
             } else {
                 54
             };
+            let ty = id;
+            let mut raw = Writer::new();
             if typed {
                 raw.varint(ty);
             }
@@ -1019,15 +1070,15 @@ mod tests {
             "CustomName",
             Tag::String("{\"text\":\"Bob\"}".into()),
         )]));
-        let pinned = {
+        let (pinned, pinned_id) = {
             let _up = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Up);
             match Component::read(component::ENTITY_DATA, &mut Reader::new(&legacy.data)).unwrap() {
-                Component::Raw(bytes) => bytes,
+                Component::Raw(bytes) => (bytes, ids::entity_type(54)),
                 _ => panic!("entity data reads raw"),
             }
         };
         let mut r = Reader::new(&pinned);
-        assert_eq!(r.varint().unwrap(), 54);
+        assert_eq!(r.varint().unwrap(), pinned_id);
         let tag = r.nbt().unwrap();
         assert_eq!(
             tag.get("CustomName"),
@@ -1037,7 +1088,7 @@ mod tests {
         let mut w = Writer::new();
         let want_ty = {
             let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
-            let mapped = ids::entity_type(54);
+            let mapped = ids::entity_type(pinned_id);
             Component::Raw(pinned).write(component::ENTITY_DATA, &mut w);
             mapped
         };
@@ -1090,10 +1141,10 @@ mod tests {
             ids::{self, Way},
         };
         let _down = ids::renumbering(ServerVersion::V26_2.ids().unwrap(), Way::Down);
-        // Holder [zombie 154 pinned] + visibility 0.5 -> [151] for the 26.2 client.
+        // Holder [zombie 156 pinned] + visibility 0.5 -> [151] for the 26.2 client.
         let mut stored = Writer::new();
         stored.varint(2);
-        stored.varint(154);
+        stored.varint(156);
         stored.f32(0.5);
         let down =
             typed_entity_down(component::MOB_VISIBILITY, &mut Reader::new(&stored.data)).unwrap();
@@ -1198,7 +1249,10 @@ mod tests {
                 Slot::read(&mut r).unwrap()
             };
             assert_eq!(r.remaining(), 0, "{label}");
-            let mut expected = Slot::read(&mut Reader::new(&pinned)).unwrap();
+            let mut expected = {
+                let _up = ids::renumbering(ServerVersion::V26_3.ids().unwrap(), Way::Up);
+                Slot::read(&mut Reader::new(&pinned)).unwrap()
+            };
             let mut actual = stack.clone();
             actual
                 .as_mut()
@@ -1234,7 +1288,7 @@ mod tests {
         let expected = bytes(&format!("0102{entry}0000"));
         let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
         assert_eq!(
-            write(component::ATTRIBUTE_MODIFIERS, &pinned),
+            write(component::ATTRIBUTE_MODIFIERS, &pinned).unwrap(),
             Some(expected)
         );
     }

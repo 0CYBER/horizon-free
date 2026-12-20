@@ -58,16 +58,40 @@ pub trait TeleportConsumeWorld {
     fn reset_fall_distance(&mut self) -> Result<(), Self::Error>;
     fn reset_impulse(&mut self) -> Result<(), Self::Error>;
 }
-fn clamp(v: f64, low: f64, high: f64) -> f64 {
-    if v < low {
-        low
-    } else if v.is_nan() || high.is_nan() {
+/// Java's `Math.max(double, double)`: NaN wins, and `+0.0` is above `-0.0`.
+fn java_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
         f64::NAN
-    } else if v == 0.0 && high == 0.0 {
-        f64::from_bits(v.to_bits() | high.to_bits())
+    } else if a == b && a == 0.0 {
+        if a.is_sign_negative() { b } else { a }
+    } else if a > b {
+        a
     } else {
-        v.min(high)
+        b
     }
+}
+/// Java's `Math.min(double, double)`: NaN wins, and `-0.0` is below `+0.0`.
+fn java_min(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a == b && a == 0.0 {
+        if a.is_sign_negative() { a } else { b }
+    } else if a < b {
+        a
+    } else {
+        b
+    }
+}
+/// Vanilla 26.4 `Math.clamp` (26.3's `Mth.clamp` returned the low bound for
+/// an inverted range and kept `-0.0`): `min(max(v, low), high)`, so clamping
+/// `-0.0` into a range starting at `+0.0` yields `+0.0`, and an inverted
+/// range throws. The bounds come from `i32`s so they are never NaN; the
+/// throw mirrors Java's here.
+fn clamp(v: f64, low: f64, high: f64) -> f64 {
+    if low.total_cmp(&high) == std::cmp::Ordering::Greater {
+        panic!("{low} > {high}");
+    }
+    java_min(java_max(v, low), high)
 }
 fn packed_offset(a: BlockPos, b: BlockPos) -> i32 {
     let axis = |a: i32, b: i32| b.wrapping_sub(a).clamp(-127, 127) + 127;

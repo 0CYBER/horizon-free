@@ -4,7 +4,7 @@
 //! types and biomes (a biome value overrides its dimension's).
 use crate::options_ui::{MusicGroup, MusicTrack};
 use crate::sound_engine::{InstanceId, MUSIC, PlayResult, SoundEngine, SoundInstance, Sounds};
-use crate::sound_events::{Sentinel, SoundRegistry};
+use crate::sound_events::SoundRegistry;
 use horizon_core::random::{LegacyRandom, RandomSource};
 pub use mod_api::client::music::{Music, MusicLayer};
 use serde_json::Value;
@@ -537,7 +537,7 @@ impl MusicManager {
                 None => self.off.iter().any(|off| off == id),
             });
         instance.random = random;
-        let Some(sound) = sound.filter(|s| s.sentinel == Sentinel::None) else {
+        let Some(sound) = sound else {
             // Nothing left to play (every track of the situation is off, or
             // the event is unknown): retry after a normal delay, so turning
             // a track back on is heard without reloading the music.

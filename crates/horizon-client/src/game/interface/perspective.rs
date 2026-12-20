@@ -6,7 +6,7 @@ use super::{Game, Screen, native_mob_draw::PlayerRender, shoulders::shoulder_var
 use crate::game::crossbow::DEFAULT_CROSSBOW_CHARGE_TICKS;
 use horizon_client::{
     blocks::BlockFacts,
-    camera::{CameraEntity, CameraType, LivingCamera},
+    camera::{CameraEntity, CameraType, LivingCamera, lerp, lerp_d},
     collisions::SceneCollisions,
 };
 use horizon_client::{
@@ -396,6 +396,31 @@ impl Game<'_> {
             },
             facts: self.res.facts(),
         };
+        // `Camera.update`: the field of view is calculated and stored and
+        // the projection set up at the window size before aligning, as
+        // `getMaxZoom`'s near plane reads both. The fluid is taken at the
+        // eye; the rendered field of view still comes from `fov_degrees`
+        // at the aligned camera.
+        let eye = [
+            lerp_d(f64::from(partial), entity.previous[0], entity.position[0]),
+            lerp_d(f64::from(partial), entity.previous[1], entity.position[1])
+                + f64::from(lerp(partial, view.eye_height_old, view.eye_height)),
+            lerp_d(f64::from(partial), entity.previous[2], entity.position[2]),
+        ];
+        view.fov_option = self.settings.fov as i32 as f32;
+        let fov = view.calculate_fov(
+            partial,
+            self.settings.fov as i32,
+            self.fov_effect_scale(),
+            self.death_time(),
+            self.camera_fluid(eye),
+            false,
+        );
+        let [width, height] = self
+            .renderer
+            .as_ref()
+            .map_or([1, 1], |r| [r.config.width, r.config.height]);
+        view.setup_perspective(fov, width as f32, height.max(1) as f32);
         view.align_with_entity_distance(
             &entity,
             partial,
@@ -2571,7 +2596,7 @@ mod preview_tests {
     #[test]
     fn an_invisible_body_keeps_its_armour() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client/26.3");
+            .join("../../.local/horizon-client/26.4");
         let Some(kind) = player_type(&root) else {
             return;
         };

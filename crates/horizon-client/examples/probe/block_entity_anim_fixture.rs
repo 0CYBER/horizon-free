@@ -445,7 +445,7 @@ pub fn main() -> Result<()> {
                 let a = anims.block_anim(pos, time, partial, Default::default());
                 let (style, progress) = match a.wobble {
                     Some((true, p)) => ("POSITIVE", p),
-                    Some((false, p)) => ("null", p),
+                    Some((false, p)) => ("NEGATIVE", p),
                     None => ("null", 0.0),
                 };
                 let _ = write!(
