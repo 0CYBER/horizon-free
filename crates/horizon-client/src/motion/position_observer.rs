@@ -53,9 +53,10 @@ impl MotionWorld<'_, '_, '_> {
     }
 
     /// `Entity.move(MoverType.SELF, movement)` for a client mod's `move_local_player_by`:
-    /// runs ordinary collision-resolved movement (step height, ground, fall, velocity,
-    /// edge backoff, block speed factor) without firing the server-only `entity_move` hook
-    /// or auto-jump, returning the actual displacement made.
+    /// runs ordinary collision-resolved movement (step height, ground, velocity, edge
+    /// backoff, block speed factor) and records the movement for `applyEffectsFromBlocks`
+    /// without firing the server-only `entity_move` hook or auto-jump, returning the actual
+    /// displacement made.
     pub fn move_local_by(&mut self, movement: Vec3) -> Result<Vec3> {
         let before = self.player.position;
         entity_move::move_entity(self, MoverType::SelfMovement, movement)?;

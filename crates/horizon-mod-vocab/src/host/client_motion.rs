@@ -7,8 +7,9 @@ pub trait ClientMotionClientHost {
     /// Side: client.
     /// For a client mod: moves the local player by `delta` (in blocks) through ordinary
     /// collision resolution (`Entity.move(MoverType.SELF, delta)`), keeping the player's
-    /// usual collision scan, step height, ground, fall and velocity effects. Returns the
-    /// actual displacement made.
+    /// usual collision scan, step height, ground, velocity, and movement-history effects
+    /// (fall distance is updated when `applyEffectsFromBlocks` runs, as in vanilla 26.4).
+    /// Returns the actual displacement made.
     ///
     /// Typically called from the local player's client-side `player_tick_pre` before the
     /// player's own movement. Sends no network packet: the normal position report carries

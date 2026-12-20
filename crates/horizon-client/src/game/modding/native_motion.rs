@@ -90,8 +90,10 @@ impl Game<'_> {
 
     /// For a client mod: moves the local player by `delta` through ordinary collision
     /// resolution (`Entity.move(MoverType.SELF, delta)`), keeping step height, ground,
-    /// fall, and velocity effects. Returns the actual displacement made, or `Ok(None)`
-    /// when no local player can move or `delta` is non-finite / out of bounds.
+    /// velocity, and movement-history effects (fall distance is updated when
+    /// `applyEffectsFromBlocks` runs, as in vanilla 26.4). Returns the actual displacement
+    /// made, or `Ok(None)` when no local player can move or `delta` is non-finite / out of
+    /// bounds.
     pub(super) fn move_local_player_by(
         &mut self,
         delta: [f64; 3],
@@ -418,13 +420,35 @@ mod motion_tests {
         assert!(p.collision.horizontal);
         assert_eq!(p.velocity.x, 0.0, "horizontal collision zeroes velocity.x");
 
-        // Fall and land on the stone floor: updates on_ground and resets fall_distance.
+        // Fall and land on the stone floor: `Entity.move` updates `on_ground`, zeros
+        // `velocity.y`, and records movement history; since 26.4 fall distance accumulates
+        // and resets when `applyEffectsFromBlocks` flushes that history.
+        let apply_block_effects = |game: &mut Game<'_>| {
+            let entities = game.player_entity_collisions();
+            let player = game.player.as_mut().unwrap();
+            horizon_client::motion::MotionWorld {
+                entities: &entities,
+                player,
+                scene: &mut game.world,
+                assets: &game.pack.assets,
+                collision_binding: game.collision,
+                resources: game.motion,
+                health: &game.health_resources,
+                loop_context: &game.loop_context,
+                damage_hooks: &game.damage_hooks,
+                tag_items: None,
+                block_registries: None,
+            }
+            .apply_effects_from_blocks()
+            .unwrap();
+        };
         {
             let p = game.player.as_mut().unwrap();
             p.position = horizon_core::geometry::Vec3::new(1.5, 67.0, 1.5);
             p.ground.on_ground = false;
             p.fall_distance = 0.0;
             p.velocity = horizon_core::geometry::Vec3::new(0.0, -0.5, 0.0);
+            p.history.clear();
         }
         let fell = <dyn mod_api::ClientHost>::move_local_player_by(&mut game, [0.0, -1.5, 0.0])
             .unwrap()
@@ -432,6 +456,13 @@ mod motion_tests {
         assert!((fell[1] + 1.5).abs() < 1e-6);
         let p = game.player.as_ref().unwrap();
         assert!(!p.ground.on_ground);
+        assert_eq!(
+            p.fall_distance, 0.0,
+            "Entity.move defers fall_distance to applyEffectsFromBlocks in 26.4"
+        );
+        assert_eq!(p.history.records().len(), 1);
+        apply_block_effects(&mut game);
+        let p = game.player.as_ref().unwrap();
         assert!(p.fall_distance > 1.0, "fall_distance={}", p.fall_distance);
 
         let landed = <dyn mod_api::ClientHost>::move_local_player_by(&mut game, [0.0, -2.5, 0.0])
@@ -441,8 +472,10 @@ mod motion_tests {
         let p = game.player.as_ref().unwrap();
         assert!((p.position.y - 64.0).abs() < 1e-6);
         assert!(p.ground.on_ground);
-        assert_eq!(p.fall_distance, 0.0);
         assert_eq!(p.velocity.y, 0.0);
+        apply_block_effects(&mut game);
+        let p = game.player.as_ref().unwrap();
+        assert_eq!(p.fall_distance, 0.0);
 
         // Outside the world phase -> LevelWriteError::Unavailable without unwinding.
         let outside = {
