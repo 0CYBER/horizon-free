@@ -505,6 +505,10 @@ pub struct Ai {
     pub no_action_time: i32,
     pub ai_paused: bool, // A mod paused serverAiStep (`MobRef::set_ai_paused`): mobs/ai_pause.rs.
     pub dab_turns: u32,
+    /// Ticks skipped by DAB since the previous AI turn (0 when DAB is off).
+    pub dab_skipped: u32,
+    /// Elapsed ticks represented by the current AI turn (0/1 when DAB is off).
+    pub dab_step: u32,
     pub aggressive: bool,
     pub panicking: bool,
     pub malus: [Option<f32>; PATH_TYPES],
@@ -3813,7 +3817,7 @@ pub(super) fn next_scute_time(m: &mut Mob) -> i32 {
 }
 /// `Armadillo.customServerAiStep`: the scute timer keeps counting down and is
 /// only reset once `shouldDropLoot` (not a baby, `mob_drops` on) lets it shed.
-fn armadillo_server_ai_step(m: &mut Mob, mob_drops: bool, events: &mut Vec<MobEvent>) {
+pub(super) fn armadillo_server_ai_step(m: &mut Mob, mob_drops: bool, events: &mut Vec<MobEvent>) {
     if !m.alive() {
         return;
     }

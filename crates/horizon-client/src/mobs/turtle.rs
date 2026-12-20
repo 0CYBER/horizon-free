@@ -84,6 +84,10 @@ pub fn stable_destination(m: &Mob, w: &MobWorld, p: [i32; 3]) -> Option<bool> {
 pub fn has_egg(m: &Mob) -> bool {
     m.extra.flag
 }
+/// `Turtle.isLayingEgg`.
+pub(super) fn is_laying_egg(m: &Mob) -> bool {
+    m.extra.flag2
+}
 /// `Turtle.setLayingEgg`.
 fn set_laying_egg(m: &mut Mob, on: bool) {
     m.extra.counter = i32::from(on);

@@ -94,11 +94,38 @@ pub struct State {
     time: i32,
     /// `LivingEntity.discardFriction`, set through the long jump.
     pub discard_friction: bool,
+    /// Mob age when `sample_cooldown` last set `LONG_JUMP_COOLDOWN_TICKS`, so
+    /// `count_down_cooldown` on the same AI turn decrements by 1 instead of
+    /// backdating across DAB-skipped ticks.
+    cooldown_sampled_age: Option<u32>,
 }
 
 /// The frog brain's attack target, while its tongue behavior is active.
 pub fn attack_target(m: &Mob) -> Option<Who> {
     m.extra.frog.target.map(Who::Mob)
+}
+
+/// Whether the frog is actively targeting or tracking edible prey for `ShootTongue`.
+pub(super) fn dab_active(m: &Mob) -> bool {
+    m.extra.frog.target.is_some() || m.extra.frog.nearest.is_some()
+}
+
+#[cfg(test)]
+pub(super) fn set_dab_test_state(
+    m: &mut Mob,
+    target: Option<u32>,
+    scan: i32,
+    unreachable: Vec<(u32, i32)>,
+) {
+    let f = &mut m.extra.frog;
+    f.target = target;
+    f.scan = scan;
+    f.unreachable = unreachable;
+}
+
+#[cfg(test)]
+pub(super) fn dab_test_timers(m: &Mob) -> (i32, usize) {
+    (m.extra.frog.scan, m.extra.frog.unreachable.len())
 }
 
 pub fn register(m: &mut Mob) {
@@ -212,13 +239,14 @@ fn can_eat(w: &MobWorld, s: &Seen) -> bool {
 
 /// `FrogAttackablesSensor` (every 20 ticks) and the memory timers.
 pub fn server_ai_step(m: &mut Mob, w: &MobWorld) {
+    let delta = super::dab::ai_step_ticks(m);
     count_down_cooldown(m);
     let f = &mut m.extra.frog;
     f.unreachable.retain_mut(|(_, ttl)| {
-        *ttl -= 1;
+        *ttl -= delta;
         *ttl > 0
     });
-    f.scan -= 1;
+    f.scan -= delta;
     if f.scan > 0 {
         return;
     }
@@ -727,12 +755,27 @@ impl Goal for ShootTongue {
     }
 }
 
+fn cooldown_sampled_age_mut(m: &mut Mob) -> &mut Option<u32> {
+    if m.species() == Species::Goat {
+        &mut m.extra.goat.cooldown_sampled_age
+    } else {
+        &mut m.extra.frog.cooldown_sampled_age
+    }
+}
+
 /// `CountDownCooldownTicks.tick` of `LONG_JUMP_COOLDOWN_TICKS`: one less each
 /// tick, erased the tick after it reaches 0 (the core activity of a frog and
-/// a goat).
+/// a goat). A cooldown sampled during the current turn did not exist across
+/// DAB-skipped ticks, so it decrements by only 1 on that turn.
 pub(super) fn count_down_cooldown(m: &mut Mob) {
+    let freshly_sampled = cooldown_sampled_age_mut(m).take() == Some(m.age);
+    let delta = if freshly_sampled {
+        1
+    } else {
+        i64::from(super::dab::ai_step_ticks(m))
+    };
     match jump_cooldown(m) {
-        Some(t) if t > 0 => set_jump_cooldown(m, Some(t - 1)),
+        Some(t) if t >= delta => set_jump_cooldown(m, Some(t - delta)),
         Some(_) => set_jump_cooldown(m, None),
         None => {}
     }
@@ -767,6 +810,7 @@ fn sample_cooldown(m: &mut Mob, lr: &mut LevelRandom, div: i32) {
     };
     let t = lr.next_int_between_inclusive(lo, hi).unwrap_or(lo) / div;
     set_jump_cooldown(m, Some(i64::from(t)));
+    *cooldown_sampled_age_mut(m) = Some(m.age);
 }
 
 /// The jump sound each activity hands to `LongJumpToRandomPos`: the frog's, or
@@ -1672,5 +1716,101 @@ mod tests {
             "vanilla: size-1 cubes only; with a zombie packed into \
              #frog_food the zombie is eaten and a size-2 slime still is not"
         );
+    }
+
+    #[test]
+    fn freshly_sampled_long_jump_cooldown_is_not_backdated_by_dab_step() {
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        for (id, kind_id, species) in [
+            (1_u32, "minecraft:frog", Species::Frog),
+            (2_u32, "minecraft:goat", Species::Goat),
+        ] {
+            let make_mob = || {
+                let mut kind = crate::mobs::sensor_scan_tests::kind();
+                let k = std::sync::Arc::make_mut(&mut kind);
+                k.id = kind_id.into();
+                k.species = species;
+                let mut m = Mob::new(id, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.on_ground = true;
+                m
+            };
+
+            // DAB-on turn representing 20 elapsed ticks: `LongJump::stop` samples a new cooldown,
+            // and the same turn's `server_ai_step` / `goat::tick` must remove only 1 tick.
+            let mut m = make_mob();
+            m.age = 20;
+            m.ai.dab_step = 20;
+            let sampled = {
+                let w = fx.mob_world(&[], 20, 20);
+                let mut lr = fx.damage_level(&mut lent);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: &w,
+                    level: &mut lr,
+                    events: &mut events,
+                };
+                let mut jump = LongJump {
+                    mid_jump: true,
+                    ..LongJump::default()
+                };
+                jump.stop(&mut m, &mut cx);
+                let sampled = jump_cooldown(&m).expect("LongJump::end must sample a cooldown");
+                if species == Species::Goat {
+                    crate::mobs::goat::tick(&mut m);
+                } else {
+                    server_ai_step(&mut m, &w);
+                }
+                sampled
+            };
+            assert_eq!(
+                jump_cooldown(&m),
+                Some(sampled - 1),
+                "{kind_id}: newly sampled cooldown must decrement by 1 on its sampling turn even when dab_step=20"
+            );
+
+            // On the next DAB turn (20 ticks later), the cooldown existed across the full interval.
+            m.age = 40;
+            m.ai.dab_step = 20;
+            count_down_cooldown(&mut m);
+            assert_eq!(
+                jump_cooldown(&m),
+                Some(sampled - 21),
+                "{kind_id}: pre-existing cooldown must advance by the full 20-tick DAB step"
+            );
+
+            // DAB-off control (`dab_step == 1`): identical 1-tick decrement on sampling and next turn.
+            let mut off = make_mob();
+            off.age = 20;
+            off.ai.dab_step = 1;
+            let off_sampled = {
+                let w = fx.mob_world(&[], 20, 20);
+                let mut lr = fx.damage_level(&mut lent);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: &w,
+                    level: &mut lr,
+                    events: &mut events,
+                };
+                let mut jump = LongJump {
+                    mid_jump: true,
+                    ..LongJump::default()
+                };
+                jump.stop(&mut off, &mut cx);
+                let sampled = jump_cooldown(&off).expect("LongJump::end must sample a cooldown");
+                if species == Species::Goat {
+                    crate::mobs::goat::tick(&mut off);
+                } else {
+                    server_ai_step(&mut off, &w);
+                }
+                sampled
+            };
+            assert_eq!(jump_cooldown(&off), Some(off_sampled - 1));
+            off.age = 21;
+            off.ai.dab_step = 1;
+            count_down_cooldown(&mut off);
+            assert_eq!(jump_cooldown(&off), Some(off_sampled - 2));
+        }
     }
 }

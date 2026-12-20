@@ -1497,8 +1497,7 @@ impl Goal for AttackTurtleEgg {
         if !cx.w.can_grief(m.id) {
             return false;
         }
-        if self.base.next_start > 0 {
-            self.base.next_start -= 1;
+        if self.base.cooling_down(m) {
             return false;
         }
         // Most of the level holds no turtle egg: its sections' palettes say

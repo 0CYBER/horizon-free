@@ -171,7 +171,7 @@ pub fn pollinating(m: &Mob) -> bool {
     m.species() == Species::Bee && get(m).is_some_and(|b| b.pollinating)
 }
 /// `BeeLookControl.resetXRotOnTick`: the pitch stays put while pollinating.
-fn set_pollinating(m: &mut Mob, value: bool) {
+pub(super) fn set_pollinating(m: &mut Mob, value: bool) {
     st(m).pollinating = value;
     m.ai.look.kind = if value {
         LookKind::Fixed
@@ -365,32 +365,40 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld) {
 /// without nectar and the anger.
 pub fn server_ai_step(m: &mut Mob, cx: &mut Cx) {
     finish_load(m, cx.w.game_time);
+    let delta = super::dab::ai_step_ticks(m);
     let stung = has_stung(m);
     let in_water = m.fluids.in_water;
     let b = st(m);
-    b.under_water = if in_water { b.under_water + 1 } else { 0 };
+    b.under_water = if in_water {
+        b.under_water.saturating_add(delta)
+    } else {
+        0
+    };
     if b.under_water > 20 {
         m.damage(cx.level, 1.0, Damage::of(DamageKind::Drown));
     }
     if stung {
-        let b = st(m);
-        b.time_since_sting += 1;
-        let t = b.time_since_sting;
-        if t % 5 == 0
-            && m.random
-                .next_int_bound((1200 - t).clamp(1, 1200))
+        let prev = st(m).time_since_sting;
+        let t = prev.saturating_add(delta);
+        st(m).time_since_sting = t;
+        for step in prev.div_euclid(5)..t.div_euclid(5) {
+            let check_t = (step + 1) * 5;
+            if m.random
+                .next_int_bound((1200 - check_t).clamp(1, 1200))
                 .unwrap_or(1)
                 == 0
-        {
-            let health = m.health;
-            m.damage(cx.level, health, Damage::of(DamageKind::Generic));
+            {
+                let health = m.health;
+                m.damage(cx.level, health, Damage::of(DamageKind::Generic));
+                break;
+            }
         }
     }
     if !has_nectar(m) {
         // Vanilla `int` increments wrap; a save can load `i32::MAX` here
         // (`TicksSincePollination` now reads any numeric tag).
         let ticks = &mut st(m).ticks_without_nectar;
-        *ticks = ticks.wrapping_add(1);
+        *ticks = ticks.wrapping_add(delta);
     }
     update_persistent_anger(m, cx.w);
 }

@@ -476,7 +476,7 @@ impl Goal for CubeRandomDirection {
             && (m.on_ground || m.is_in_liquid() || m.has_effect("minecraft:levitation"))
     }
     fn tick(&mut self, m: &mut Mob, _: &mut Cx) {
-        self.next -= 1;
+        self.next -= super::dab::ai_step_ticks(m);
         if self.next <= 0 {
             self.next = reduced(40 + m.random.next_int_bound(60).unwrap_or(0));
             self.degrees = m.random.next_int_bound(360).unwrap_or(0) as f32;

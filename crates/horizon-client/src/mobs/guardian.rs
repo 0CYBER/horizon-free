@@ -416,7 +416,9 @@ pub fn elder_curse_param(silent: bool) -> f32 {
 /// `ElderGuardian.customServerAiStep`: every minute, mining fatigue III for
 /// players within 50 blocks; a home within 16 blocks.
 pub fn elder_server_ai_step(m: &mut Mob, cx: &mut Cx) {
-    if (m.age as i64 + i64::from(m.id)) % 1200 == 0 {
+    let delta = i64::from(super::dab::ai_step_ticks(m));
+    let end = i64::from(m.age) + i64::from(m.id);
+    if end.div_euclid(1200) > (end - delta).div_euclid(1200) {
         cx.events.push(MobEvent::ElderCurse {
             mob: m.id,
             at: [m.position.x, m.position.y, m.position.z],

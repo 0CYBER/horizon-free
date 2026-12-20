@@ -116,6 +116,7 @@ pub fn exempt(m: &Mob) -> bool {
         || m.extra.leash_pending.is_some()
         || m.extra.leash_player.is_some()
         || ((m.extra.tame || m.extra.owner.is_some()) && !m.extra.sitting)
+        || farm_active_task(m)
         || (m.species() == Species::Villager && villager_active_task(m))
 }
 
@@ -134,6 +135,40 @@ pub fn runs_ai(m: &Mob, w: &MobWorld) -> bool {
         return true;
     };
     runs_ai_with(&dab, m, w.nearest_player)
+}
+
+/// Non-villager farm and lure behaviours whose timers or movement break if throttled:
+/// - Frogs locked onto or sensing a slime/magma cube (`ShootTongue` stores its target in
+///   `m.extra.frog`, not `m.ai.target`).
+/// - Piglins admiring gold or holding a gold ingot in the off hand (`ADMIRE = 119`).
+/// - Bees actively pollinating a flower, carrying nectar back to a hive, or angry.
+/// - Sheep actively grazing (`EatBlock` 40-tick graze animation).
+/// - Turtles actively laying eggs (`TurtleLayEggGoal` 200-tick dig animation and stay timer).
+/// - Copper golems actively transporting items between chests.
+/// - Mobs actively fleeing via `AvoidEntity` (e.g. creepers from cats) or lured to a turtle egg
+///   (`AttackTurtleEgg`).
+fn farm_active_task(m: &Mob) -> bool {
+    let species = m.species();
+    (species == Species::Frog && super::frog::dab_active(m))
+        || (species == Species::Piglin && super::piglin::dab_bartering(m))
+        || (species == Species::Bee
+            && (super::bee::pollinating(m)
+                || super::bee::has_nectar(m)
+                || super::bee::get(m).is_some_and(|b| b.angry_at.is_some())))
+        || (species == Species::Sheep
+            && (m.extra.anim_ticks > 0 || m.ai.goals.is_running("EatBlock")))
+        || (species == Species::Turtle
+            && super::turtle::has_egg(m)
+            && (super::turtle::is_laying_egg(m) || m.ai.goals.is_running("TurtleLayEggGoal")))
+        || (species == Species::CopperGolem && super::animal_brain::copper_golem_transporting(m))
+        || m.ai.goals.is_running("AvoidEntity")
+        || m.ai.goals.is_running("AttackTurtleEgg")
+}
+
+/// Elapsed game ticks represented by the current AI turn (1 when DAB is off or on consecutive AI
+/// ticks, or `1 + skipped` when DAB skipped ticks since the previous AI turn).
+pub(super) fn ai_step_ticks(m: &Mob) -> i32 {
+    m.ai.dab_step.max(1) as i32
 }
 
 /// `Mob.serverAiStep` for a mob in `LivingEntity.aiStep`: all of it on an AI tick, and on the others only
@@ -155,16 +190,53 @@ fn step_with(
     events: &mut Vec<MobEvent>,
 ) {
     if dab.is_none_or(|d| runs_ai_with(&d, m, w.nearest_player)) {
-        if dab.is_some() {
+        let step = if dab.is_some() {
             count_turn(m);
-        }
+            std::mem::take(&mut m.ai.dab_skipped).saturating_add(1)
+        } else {
+            m.ai.dab_skipped = 0;
+            1
+        };
+        m.ai.dab_step = step;
         super::ai::server_ai_step(m, w, level_random, events);
+        m.ai.dab_step = 1;
         return;
     }
     // Neither the goals and targets, nor the brains, nor `customServerAiStep`, so no draw of theirs.
+    m.ai.dab_skipped = m.ai.dab_skipped.saturating_add(1);
     m.ai.no_action_time += 1;
     if m.species() == Species::HappyGhast {
         super::happy_ghast::ensure_setup(m, Some(w));
+    }
+    // Armadillo scute countdown runs every tick like chicken eggs so scute farms keep vanilla pace.
+    if m.species() == Species::Armadillo {
+        super::ai::armadillo_server_ai_step(m, w.mob_drops, events);
+    }
+    // CubeMobMoveControl resets `Operation::MoveTo` to `Wait` each tick; preserve the active hop
+    // request across DAB-skipped ticks at the running goal's vanilla cadence (`CubeFloat` has
+    // `every_tick() == true`; `CubeKeepJumping` uses the default `every_tick() == false` so it
+    // only renews on alternating selector ticks, keeping mid-air movement and grounded jump-delay
+    // countdown at the DAB-off rate).
+    if matches!(
+        m.species(),
+        Species::Slime | Species::MagmaCube | Species::SulfurCube
+    ) && !m.extra.passenger
+    {
+        let floating = m.ai.goals.is_running("CubeFloat");
+        let keep_jumping = !floating && m.ai.goals.is_running("CubeKeepJumping");
+        let renew = floating
+            || (keep_jumping && {
+                let tick = if m.ai.dab_turns == 0 {
+                    u64::from(m.age)
+                } else {
+                    u64::from(m.ai.dab_turns) + u64::from(m.ai.dab_skipped)
+                };
+                (tick + u64::from(m.id)).is_multiple_of(2)
+            });
+        if renew {
+            m.ai.mov.speed_modifier = if floating { 1.2 } else { 1.0 };
+            m.ai.mov.operation = super::control::Operation::MoveTo;
+        }
     }
     // Then the rest of `serverAiStep`: the navigation follows its path, the controls carry it out.
     navigation_and_controls(m, w, events);
@@ -504,5 +576,627 @@ mod tests {
                 "seed {seed}: breeding pair 25 blocks from player must produce a baby under DAB"
             );
         }
+    }
+
+    fn mob_of(id: u32, kind_id: &str, species: Species) -> Mob {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let def = Arc::make_mut(&mut kind);
+        def.id = kind_id.into();
+        def.species = species;
+        Mob::new(id, kind, Vec3::new(0.5, 64.0, 0.5), 0.0)
+    }
+
+    #[test]
+    fn slime_and_magma_cube_keep_momentum_and_jump_cadence_under_dab() {
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        // Paired DAB-on vs DAB-off grounded jump-delay countdown across odd/even IDs and
+        // even/odd DAB intervals: `CubeKeepJumping` has `every_tick() == false`, so grounded
+        // cubes must decrement their jump delay at the exact same alternating cadence as DAB-off.
+        for (distance, expected_interval) in [(32.0_f64, 4_i64), (36.0, 5), (200.0, 20)] {
+            assert_eq!(DEFAULTS.interval(distance * distance), expected_interval);
+            let nearest = Some(Vec3::new(0.5 + distance, 64.0, 0.5));
+            for (name, species) in [
+                ("minecraft:slime", Species::Slime),
+                ("minecraft:magma_cube", Species::MagmaCube),
+            ] {
+                for id in [1_u32, 2] {
+                    let mut off = mob_of(id, name, species);
+                    let mut on = mob_of(id, name, species);
+                    crate::mobs::cube::register(&mut off);
+                    crate::mobs::cube::register(&mut on);
+                    off.on_ground = true;
+                    on.on_ground = true;
+                    off.extra.counter = 200;
+                    on.extra.counter = 200;
+                    let mut events = Vec::new();
+                    // Bootstrap ticks 0..=1 so `CubeKeepJumping` is running on both.
+                    for tick in 0_u32..=1 {
+                        off.age = tick;
+                        on.age = tick;
+                        let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                        w.nearest_player = nearest;
+                        let mut lr = fx.damage_level(&mut lent);
+                        step_with(None, &mut off, &w, &mut lr, &mut events);
+                        step_with(Some(DEFAULTS), &mut on, &w, &mut lr, &mut events);
+                    }
+                    assert!(off.ai.goals.is_running("CubeKeepJumping"));
+                    assert!(on.ai.goals.is_running("CubeKeepJumping"));
+
+                    // Measure steady-state countdown over 40 ticks (a common multiple of 2*4, 2*5, 2*20).
+                    off.extra.counter = 100;
+                    on.extra.counter = 100;
+                    for tick in 2_u32..42 {
+                        off.age = tick;
+                        on.age = tick;
+                        let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                        w.nearest_player = nearest;
+                        let mut lr = fx.damage_level(&mut lent);
+                        step_with(None, &mut off, &w, &mut lr, &mut events);
+                        step_with(Some(DEFAULTS), &mut on, &w, &mut lr, &mut events);
+                    }
+                    assert_eq!(off.extra.counter, 80, "{name} id={id}: DAB-off baseline");
+                    assert_eq!(
+                        on.extra.counter, off.extra.counter,
+                        "{name} id={id} interval={expected_interval}: DAB-on grounded jump-delay countdown must match DAB-off"
+                    );
+                }
+            }
+        }
+
+        // 32 blocks away with defaults (start=12, mod=8): 1024 >> 8 = interval 4.
+        let nearest = Some(Vec3::new(32.5, 64.0, 0.5));
+        for (id, name, species) in [
+            (1, "minecraft:slime", Species::Slime),
+            (2, "minecraft:magma_cube", Species::MagmaCube),
+        ] {
+            let mut off = mob_of(id, name, species);
+            let mut on = mob_of(id, name, species);
+            crate::mobs::cube::register(&mut off);
+            crate::mobs::cube::register(&mut on);
+            off.on_ground = false;
+            on.on_ground = false;
+
+            // Bootstrap ticks 0..=7 and then compare mid-air forward cadence over 8 ticks.
+            let mut events = Vec::new();
+            for tick in 0_u32..8 {
+                off.age = tick;
+                on.age = tick;
+                let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                w.nearest_player = nearest;
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(None, &mut off, &w, &mut lr, &mut events);
+                step_with(Some(DEFAULTS), &mut on, &w, &mut lr, &mut events);
+            }
+            assert!(on.ai.goals.is_running("CubeKeepJumping"));
+            let (mut off_thrust, mut on_thrust) = (0_u32, 0_u32);
+            for tick in 8_u32..16 {
+                off.age = tick;
+                on.age = tick;
+                off.ai.zza = 0.0;
+                on.ai.zza = 0.0;
+                let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                w.nearest_player = nearest;
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(None, &mut off, &w, &mut lr, &mut events);
+                step_with(Some(DEFAULTS), &mut on, &w, &mut lr, &mut events);
+                off_thrust += u32::from(off.ai.zza > 0.0);
+                on_thrust += u32::from(on.ai.zza > 0.0);
+            }
+            assert_eq!(off_thrust, 4, "{name}: DAB-off mid-air thrust cadence");
+            assert_eq!(
+                on_thrust, off_thrust,
+                "{name}: DAB-on mid-air thrust cadence must match DAB-off"
+            );
+
+            // On the ground, jump delay counts down and fires across DAB-skipped ticks.
+            on.on_ground = true;
+            on.extra.counter = 1;
+            on.ai.jumping = false;
+            let mut jumped = false;
+            for tick in 16_u32..24 {
+                on.age = tick;
+                let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                w.nearest_player = nearest;
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(Some(DEFAULTS), &mut on, &w, &mut lr, &mut events);
+                jumped |= on.ai.jumping;
+            }
+            assert!(
+                jumped,
+                "{name}: jump delay must count down and jump across DAB-skipped ticks"
+            );
+
+            // `CubeFloat` has `every_tick() == true` and renews `MoveTo` every skipped tick.
+            let mut floater = mob_of(id, name, species);
+            crate::mobs::cube::register(&mut floater);
+            floater.on_ground = false;
+            floater.fluids.in_water = true;
+            floater.fluids.water = 0.0;
+            assert!(
+                !exempt(&floater),
+                "shallow water does not exempt via floats()"
+            );
+            {
+                floater.age = 0;
+                let mut w = fx.mob_world(&[], 0, 0);
+                w.nearest_player = nearest;
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(Some(DEFAULTS), &mut floater, &w, &mut lr, &mut events);
+            }
+            assert!(floater.ai.goals.is_running("CubeFloat"));
+            for tick in 1_u32..=3 {
+                floater.age = tick;
+                floater.ai.zza = 0.0;
+                let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                w.nearest_player = nearest;
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(Some(DEFAULTS), &mut floater, &w, &mut lr, &mut events);
+                assert!(
+                    floater.ai.zza > 0.0,
+                    "{name}: CubeFloat must renew MoveTo on every DAB-skipped tick {tick}"
+                );
+            }
+
+            // A passenger cube does not keep jumping on skipped ticks.
+            on.extra.passenger = true;
+            on.on_ground = false;
+            on.ai.zza = 1.0;
+            on.ai.mov.operation = crate::mobs::control::Operation::Wait;
+            on.age = 25;
+            {
+                let mut w = fx.mob_world(&[], 25, 25);
+                w.nearest_player = nearest;
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(Some(DEFAULTS), &mut on, &w, &mut lr, &mut events);
+            }
+            assert_eq!(on.ai.zza, 0.0, "{name}: riding cube must stay still");
+        }
+    }
+
+    #[test]
+    fn frog_tongue_attack_exempt_and_cooldowns_advance_under_dab() {
+        let nearest = Some(Vec3::new(32.5, 64.0, 0.5));
+        let mut m = mob_of(1, "minecraft:frog", Species::Frog);
+        assert!(!exempt(&m));
+        assert_eq!(deciding(&mut m, 32.0), 70);
+
+        // Active tongue target exempts the frog from DAB.
+        crate::mobs::frog::set_dab_test_state(&mut m, Some(2), 10, Vec::new());
+        assert!(exempt(&m));
+        assert_eq!(deciding(&mut m, 32.0), 280);
+
+        // Idle frog under DAB interval=4 advances scan and unreachable timers by elapsed ticks.
+        crate::mobs::frog::set_dab_test_state(&mut m, None, 12, vec![(99, 12)]);
+        assert!(!exempt(&m));
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+        let mut events = Vec::new();
+        for tick in 1_u32..=12 {
+            m.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut m, &w, &mut lr, &mut events);
+        }
+        // After 12 ticks (3 AI turns of delta=4), unreachable TTL 12 expired and scan reset to 20.
+        let (scan, unreachable_len) = crate::mobs::frog::dab_test_timers(&m);
+        assert_eq!(
+            unreachable_len, 0,
+            "unreachable TTL must expire in 12 ticks"
+        );
+        assert_eq!(scan, 20, "scan timer must fire and reset after 12 ticks");
+    }
+
+    #[test]
+    fn piglin_bartering_exempt_and_completes_at_vanilla_speed_under_dab() {
+        let nearest = Some(Vec3::new(32.5, 64.0, 0.5));
+        let mut m = mob_of(1, "minecraft:piglin", Species::Piglin);
+        assert!(!exempt(&m));
+        assert_eq!(deciding(&mut m, 32.0), 70);
+
+        // Holding a non-gold item (e.g. shield) without admiring does not exempt.
+        crate::mobs::piglin::hold_in_offhand(
+            &mut m,
+            crate::items::ItemStack::new("minecraft:shield", 1),
+        );
+        assert!(!exempt(&m));
+
+        // Admiring gold ingot exempts and finishes in exact vanilla 119 ticks.
+        crate::mobs::piglin::hold_in_offhand(
+            &mut m,
+            crate::items::ItemStack::new("minecraft:gold_ingot", 1),
+        );
+        assert!(exempt(&m), "holding gold ingot in offhand exempts piglin");
+        m.extra.using_item = crate::mobs::piglin::ADMIRE;
+        assert!(exempt(&m));
+
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+        let mut finish_tick = None;
+        for tick in 1_u32..=130 {
+            m.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            let mut events = Vec::new();
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut m, &w, &mut lr, &mut events);
+            if events
+                .iter()
+                .any(|e| matches!(e, MobEvent::FinishAdmiring { mob: 1 }))
+            {
+                finish_tick = Some(tick);
+                break;
+            }
+        }
+        assert_eq!(
+            finish_tick,
+            Some(crate::mobs::piglin::ADMIRE as u32),
+            "piglin bartering must finish at exact vanilla ADMIRE ticks under DAB"
+        );
+    }
+
+    #[test]
+    fn armadillo_scute_countdown_runs_on_dab_skipped_ticks() {
+        let nearest = Some(Vec3::new(32.5, 64.0, 0.5));
+        let mut m = mob_of(1, "minecraft:armadillo", Species::Armadillo);
+        m.extra.egg_time = 6;
+
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+        let mut shed_tick = None;
+        for tick in 1_u32..=10 {
+            m.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            let mut events = Vec::new();
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut m, &w, &mut lr, &mut events);
+            if events
+                .iter()
+                .any(|e| matches!(e, MobEvent::ShedScute { mob: 1, .. }))
+            {
+                shed_tick = Some(tick);
+                break;
+            }
+        }
+        assert_eq!(
+            shed_tick,
+            Some(6),
+            "armadillo scute timer must count down every tick even when DAB skips ticks"
+        );
+    }
+
+    #[test]
+    fn bee_pollinating_and_nectar_exempt_and_stung_does_not_phase_lock() {
+        let mut m = mob_of(1, "minecraft:bee", Species::Bee);
+        assert!(!exempt(&m));
+
+        crate::mobs::bee::set_pollinating(&mut m, true);
+        assert!(exempt(&m), "pollinating bee is exempt");
+        crate::mobs::bee::set_pollinating(&mut m, false);
+        assert!(!exempt(&m));
+
+        crate::mobs::bee::set_has_nectar(&mut m, true);
+        assert!(exempt(&m), "bee carrying nectar is exempt");
+        crate::mobs::bee::set_has_nectar(&mut m, false);
+        assert!(!exempt(&m));
+
+        // With interval=5 (distance=36 -> 1296 >> 8 = 5) and initial time_since_sting=1,
+        // `t % 5 == 0` would permanently phase-lock without delta crossing; verify the bee dies.
+        let nearest = Some(Vec3::new(36.5, 64.0, 0.5));
+        assert_eq!(DEFAULTS.interval(36.0 * 36.0), 5);
+        crate::mobs::bee::set_has_stung(&mut m, true);
+        m.extra.bee.as_mut().unwrap().time_since_sting = 1;
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+        let mut events = Vec::new();
+        for tick in 1_u32..=1205 {
+            m.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut m, &w, &mut lr, &mut events);
+            if !m.alive() {
+                break;
+            }
+        }
+        assert!(
+            !m.alive(),
+            "stung bee must still die within ~1200 ticks even when DAB interval divides 5"
+        );
+    }
+
+    #[test]
+    fn sheep_grazing_is_exempt_from_dab() {
+        let mut m = mob_of(1, "minecraft:sheep", Species::Sheep);
+        assert!(!exempt(&m));
+
+        m.extra.anim_ticks = 40;
+        assert!(exempt(&m), "grazing sheep is exempt during 40-tick graze");
+        m.extra.anim_ticks = 0;
+        assert!(!exempt(&m));
+    }
+
+    #[test]
+    fn sniffer_cooldown_and_copper_golem_transport_work_under_dab() {
+        let nearest = Some(Vec3::new(32.5, 64.0, 0.5));
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        // Sniffer: sniff_cooldown TTL advances by elapsed DAB ticks (not 1 per AI turn).
+        let mut sniffer = mob_of(1, "minecraft:sniffer", Species::Sniffer);
+        crate::mobs::animal_brain::init(&mut sniffer, 1);
+        crate::mobs::animal_brain::mem(&mut sniffer)
+            .sniff_cooldown
+            .set_ttl((), 16);
+        let mut events = Vec::new();
+        for tick in 1_u32..=20 {
+            sniffer.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut sniffer, &w, &mut lr, &mut events);
+        }
+        assert!(
+            !crate::mobs::animal_brain::mem(&mut sniffer)
+                .sniff_cooldown
+                .present(),
+            "sniffer sniff_cooldown must expire in ~16 game ticks under DAB interval=4"
+        );
+
+        // Copper golem: idle is throttled and transport cooldown counts down at vanilla speed;
+        // holding an item exempts it from DAB.
+        let mut golem = mob_of(2, "minecraft:copper_golem", Species::CopperGolem);
+        crate::mobs::animal_brain::init(&mut golem, 2);
+        assert!(!exempt(&golem));
+        crate::mobs::animal_brain::mem(&mut golem)
+            .transport_items_cooldown_ticks
+            .set(16);
+        let mut cooldown_cleared = false;
+        for tick in 1_u32..=20 {
+            golem.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut golem, &w, &mut lr, &mut events);
+            if !crate::mobs::animal_brain::mem(&mut golem)
+                .transport_items_cooldown_ticks
+                .present()
+            {
+                cooldown_cleared = true;
+                break;
+            }
+        }
+        assert!(
+            cooldown_cleared,
+            "copper golem transport cooldown must expire at vanilla speed under DAB"
+        );
+
+        crate::mobs::transport_items::set_held(
+            &mut golem,
+            Some(crate::items::ItemStack::new("minecraft:iron_ingot", 1)),
+        );
+        assert!(
+            exempt(&golem),
+            "copper golem carrying an item to sort is exempt from DAB"
+        );
+    }
+
+    #[test]
+    fn elder_guardian_mining_fatigue_never_phase_locks_under_dab() {
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        for (distance, expected_interval) in [(32.0_f64, 4_i64), (200.0_f64, 20_i64)] {
+            assert_eq!(DEFAULTS.interval(distance * distance), expected_interval);
+            let nearest = Some(Vec3::new(0.5 + distance, 64.0, 0.5));
+            for id in 1_u32..=4 {
+                let mut m = mob_of(id, "minecraft:elder_guardian", Species::ElderGuardian);
+                let mut curses = 0;
+                for tick in 1_u32..=2400 {
+                    m.age = tick;
+                    let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+                    w.nearest_player = nearest;
+                    let mut events = Vec::new();
+                    let mut lr = fx.damage_level(&mut lent);
+                    step_with(Some(DEFAULTS), &mut m, &w, &mut lr, &mut events);
+                    curses += events
+                        .iter()
+                        .filter(|e| matches!(e, MobEvent::ElderCurse { mob, .. } if *mob == id))
+                        .count();
+                }
+                assert_eq!(
+                    curses, 2,
+                    "elder guardian id={id} at interval={expected_interval} must curse twice in 2400 ticks"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn avoid_entity_and_turtle_egg_lures_work_under_dab() {
+        use crate::mobs::goals::{Avoid, AvoidEntity, Cx, Goal, MoveToBlock};
+
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        for x in -15..=15 {
+            for z in -15..=15 {
+                fx.set(x, 63, z, "minecraft:stone");
+            }
+        }
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        // Creeper fleeing a nearby cat runs AvoidEntity and becomes DAB-exempt.
+        let mut creeper = mob_of(1, "minecraft:creeper", Species::Creeper);
+        creeper.on_ground = true;
+        creeper.ai.goals.add(
+            3,
+            AvoidEntity::new(Avoid::Species(vec![Species::Cat]), 6.0, 1.0, 1.2),
+        );
+        assert!(!exempt(&creeper));
+        let mut cat = mob_of(2, "minecraft:cat", Species::Cat);
+        cat.position = Vec3::new(2.5, 64.0, 0.5);
+        cat.on_ground = true;
+        let seen_cat = cat.seen(None, fx.items());
+        let others = [seen_cat];
+        let mut events = Vec::new();
+        for tick in 0_u32..=40 {
+            creeper.age = tick;
+            creeper.ai.seen_cache.clear();
+            let mut w = fx.mob_world(&others, i64::from(tick), i64::from(tick));
+            w.nearest_player = Some(Vec3::new(32.5, 64.0, 0.5));
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut creeper, &w, &mut lr, &mut events);
+            if creeper.ai.goals.is_running("AvoidEntity") {
+                break;
+            }
+        }
+        assert!(
+            creeper.ai.goals.is_running("AvoidEntity"),
+            "creeper must start AvoidEntity when a cat is within 6 blocks"
+        );
+        assert!(
+            exempt(&creeper),
+            "creeper actively fleeing a cat via AvoidEntity is exempt from DAB"
+        );
+
+        // Running AttackTurtleEgg exempts undead lured by a turtle egg.
+        #[derive(Clone, Debug)]
+        struct StubTurtleEgg;
+        impl Goal for StubTurtleEgg {
+            fn flags(&self) -> u8 {
+                0
+            }
+            fn can_use(&mut self, _: &mut Mob, _: &mut Cx) -> bool {
+                true
+            }
+            fn box_clone(&self) -> Box<dyn Goal> {
+                Box::new(self.clone())
+            }
+            fn name(&self) -> &'static str {
+                "AttackTurtleEgg"
+            }
+        }
+        let mut zombie = mob_of(3, "minecraft:zombie", Species::Zombie);
+        zombie.ai.goals.add(4, StubTurtleEgg);
+        assert!(!exempt(&zombie));
+        {
+            let mut w = fx.mob_world(&[], 0, 0);
+            w.nearest_player = Some(Vec3::new(32.5, 64.0, 0.5));
+            let mut lr = fx.damage_level(&mut lent);
+            zombie.age = 0;
+            step_with(Some(DEFAULTS), &mut zombie, &w, &mut lr, &mut events);
+        }
+        assert!(
+            exempt(&zombie),
+            "zombie running AttackTurtleEgg must be exempt from DAB"
+        );
+
+        // MoveToBlock cooldown and repath tick_within advance cleanly by DAB step ticks.
+        let mut mtb = MoveToBlock::new(1.0, 24, 3);
+        mtb.next_start = 10;
+        let mut lure_mob = mob_of(4, "minecraft:zombified_piglin", Species::ZombifiedPiglin);
+        lure_mob.on_ground = true;
+        lure_mob.ai.dab_step = 4;
+        assert!(mtb.cooling_down(&lure_mob));
+        assert_eq!(mtb.next_start, 6);
+        assert!(mtb.cooling_down(&lure_mob));
+        assert_eq!(mtb.next_start, 2);
+        assert!(!mtb.cooling_down(&lure_mob));
+        assert_eq!(mtb.next_start, 0);
+
+        // Repath at try_ticks crossing 40 does not phase-lock when dab_step=4.
+        mtb.block = [5, 63, 0];
+        mtb.try_ticks = 38;
+        lure_mob.ai.nav.path = None;
+        let w = fx.mob_world(&[], 1, 1);
+        mtb.tick_within(&mut lure_mob, &w, 1.14);
+        assert_eq!(mtb.try_ticks, 42);
+        assert!(
+            lure_mob.ai.nav.path.is_some(),
+            "MoveToBlock must repath when try_ticks crosses a multiple of 40 under DAB"
+        );
+    }
+
+    #[test]
+    fn turtle_egg_laying_completes_without_timeout_under_dab_interval_20() {
+        use std::collections::{HashMap, HashSet};
+
+        // 200 blocks away -> max DAB interval 20.
+        let nearest = Some(Vec3::new(200.5, 64.0, 0.5));
+        assert_eq!(DEFAULTS.interval(200.0 * 200.0), 20);
+
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let sand_tags = HashMap::from([(
+            "minecraft:sand".to_string(),
+            HashSet::from(["minecraft:stone".to_string()]),
+        )]);
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        let mut turtle = mob_of(1, "minecraft:turtle", Species::Turtle);
+        crate::mobs::turtle::register(&mut turtle);
+        turtle.on_ground = true;
+        turtle.extra.home = Some([0, 64, 0]);
+        assert!(!exempt(&turtle), "idle turtle is not exempt from DAB");
+
+        // Run ticks 0..=19 idle so tick 20 enters AI with 19 DAB-skipped ticks (`dab_step == 20`).
+        let mut events = Vec::new();
+        for tick in 0_u32..20 {
+            turtle.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            w.block_tags = &sand_tags;
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut turtle, &w, &mut lr, &mut events);
+        }
+        assert_eq!(turtle.ai.dab_skipped, 19);
+
+        // Give the turtle an egg at home over sand; `TurtleLayEggGoal` starts on the next full
+        // selector turn (tick 40 for odd id=1, entering with `dab_step == 20`) and must finish
+        // digging without timing out or being interrupted.
+        turtle.extra.flag = true;
+        let mut started_at = None;
+        let mut laid_at = None;
+        for tick in 20_u32..=280 {
+            turtle.age = tick;
+            let mut w = fx.mob_world(&[], i64::from(tick), i64::from(tick));
+            w.nearest_player = nearest;
+            w.block_tags = &sand_tags;
+            let mut lr = fx.damage_level(&mut lent);
+            events.clear();
+            step_with(Some(DEFAULTS), &mut turtle, &w, &mut lr, &mut events);
+            if events
+                .iter()
+                .any(|e| matches!(e, MobEvent::SourcedSound("entity.turtle.lay_egg", ..)))
+            {
+                laid_at = Some(tick);
+                break;
+            }
+            if started_at.is_none() && turtle.ai.goals.is_running("TurtleLayEggGoal") {
+                started_at = Some(tick);
+            }
+            if started_at.is_some() {
+                assert!(
+                    turtle.ai.goals.is_running("TurtleLayEggGoal"),
+                    "tick {tick}: TurtleLayEggGoal must stay uninterrupted until digging finishes"
+                );
+                assert!(
+                    exempt(&turtle),
+                    "tick {tick}: turtle actively laying eggs must be exempt from DAB"
+                );
+            }
+        }
+        let started_at = started_at.expect("TurtleLayEggGoal must start under DAB");
+        assert!(
+            laid_at.is_some_and(|t| t <= started_at + 205),
+            "turtle must finish laying eggs in ~200 ticks without timing out (started={started_at}, laid={laid_at:?})"
+        );
+        assert!(!crate::mobs::turtle::has_egg(&turtle));
+        assert!(!crate::mobs::turtle::is_laying_egg(&turtle));
+        assert!(
+            !exempt(&turtle),
+            "turtle returns to DAB throttling once egg laying finishes"
+        );
     }
 }

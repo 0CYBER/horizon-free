@@ -3002,7 +3002,8 @@ impl Goal for EatBlock {
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let chance = reduced(if m.is_baby() { 50 } else { 1000 });
-        if m.random.next_int_bound(chance).unwrap_or(1) != 0 {
+        let delta = super::dab::ai_step_ticks(m);
+        if m.random.next_int_bound(chance).unwrap_or(chance) >= delta {
             return false;
         }
         let (x, y, z) = (
@@ -3212,6 +3213,18 @@ impl MoveToBlock {
             ..Default::default()
         }
     }
+    /// Count down `next_start` by the elapsed AI ticks (1 when DAB is off).
+    /// Returns `true` while the cooldown is still waiting.
+    pub fn cooling_down(&mut self, m: &Mob) -> bool {
+        if self.next_start > 0 {
+            self.next_start -= super::dab::ai_step_ticks(m);
+            if self.next_start >= 0 {
+                return true;
+            }
+            self.next_start = 0;
+        }
+        false
+    }
     /// `canUse` with a custom `nextStartTick` delay.
     pub fn can_use(
         &mut self,
@@ -3220,8 +3233,7 @@ impl MoveToBlock {
         next: i32,
         valid: impl Fn(&MobWorld, [i32; 3]) -> bool,
     ) -> bool {
-        if self.next_start > 0 {
-            self.next_start -= 1;
+        if self.cooling_down(m) {
             return false;
         }
         self.next_start = next;
@@ -3341,15 +3353,17 @@ impl MoveToBlock {
         let d2 = (m.position.x - t[0]).powi(2)
             + (m.position.y - t[1]).powi(2)
             + (m.position.z - t[2]).powi(2);
+        let delta = super::dab::ai_step_ticks(m);
         if d2 >= accepted * accepted {
             self.reached = false;
-            self.try_ticks += 1;
-            if self.try_ticks % 40 == 0 {
+            let prev = self.try_ticks;
+            self.try_ticks += delta;
+            if self.try_ticks.div_euclid(40) > prev.div_euclid(40) {
                 m.nav_move_to(w, [t[0], t[1] - 0.5, t[2]], self.speed);
             }
         } else {
             self.reached = true;
-            self.try_ticks -= 1;
+            self.try_ticks -= delta;
         }
     }
 }

@@ -505,10 +505,18 @@ pub(crate) fn delay_sensors(m: &mut Mob) {
     m.extra.piglin.sense_in = m.random.next_int_bound(20).unwrap_or(0);
 }
 
+/// Whether a piglin is actively admiring gold, walking to a sighted gold item, or holding a gold
+/// ingot in its off hand for bartering.
+pub(super) fn dab_bartering(m: &Mob) -> bool {
+    m.extra.using_item > 0
+        || m.extra.piglin.seen_admire > 0
+        || m.extra.off_hand_id() == Some("minecraft:gold_ingot")
+}
+
 /// Count brain turns, not entity age. Even an initial delay of zero fires
 /// just once on the first turn.
-fn sensor_due(delay: &mut i32) -> bool {
-    *delay -= 1;
+fn sensor_due(delay: &mut i32, delta: i32) -> bool {
+    *delay -= delta;
     if *delay > 0 {
         return false;
     }
@@ -530,14 +538,15 @@ fn tick_anger(m: &mut Mob) -> bool {
 /// `Brain.forgetOutdatedMemories`: expire memories before sensors and
 /// behaviours. An expired anger can invalidate the held player target.
 fn forget_memories(m: &mut Mob) -> bool {
+    let delta = super::dab::ai_step_ticks(m);
     if m.species() == Species::Piglin {
         m.extra.piglin.hunt_wait = match m.extra.piglin.hunt_wait {
             Some(i64::MAX) => Some(i64::MAX),
-            Some(ttl) if ttl > 0 => Some(ttl - 1),
+            Some(ttl) if ttl >= i64::from(delta) => Some(ttl - i64::from(delta)),
             _ => None,
         };
     } else if m.extra.ints[0] > 0 {
-        m.extra.ints[0] -= 1; // Hoglin PACIFIED.
+        m.extra.ints[0] = (m.extra.ints[0] - delta).max(0); // Hoglin PACIFIED.
     }
     let expired = match m.extra.piglin.avoid.as_mut() {
         Some(a) => {
@@ -565,25 +574,26 @@ fn forget_memories(m: &mut Mob) -> bool {
     }
     let anger_ended = tick_anger(m);
     let b = &mut m.extra.piglin;
-    b.admire_disabled = (b.admire_disabled - 1).max(0);
-    b.walk_off = (b.walk_off - 1).max(0);
-    b.seen_admire = (b.seen_admire - 1).max(0);
-    b.ate_recently = (b.ate_recently - 1).max(0);
-    let universal_ended = b.universal_anger == 1;
-    b.universal_anger = (b.universal_anger - 1).max(0);
+    b.admire_disabled = (b.admire_disabled - delta).max(0);
+    b.walk_off = (b.walk_off - delta).max(0);
+    b.seen_admire = (b.seen_admire - delta).max(0);
+    b.ate_recently = (b.ate_recently - delta).max(0);
+    let universal_ended = b.universal_anger > 0 && b.universal_anger <= delta;
+    b.universal_anger = (b.universal_anger - delta).max(0);
     anger_ended || universal_ended
 }
 
 /// `Brain.tickSensors`: `Sensor.tick` runs each due scan in provider order.
 fn tick_sensors(m: &mut Mob, w: &MobWorld) {
-    if m.species() == Species::Piglin && sensor_due(&mut m.extra.piglin.hurt_in) {
+    let delta = super::dab::ai_step_ticks(m);
+    if m.species() == Species::Piglin && sensor_due(&mut m.extra.piglin.hurt_in, delta) {
         // `HurtBySensor.doTick`: damage is forgotten after 40 ticks.
         m.extra.piglin.hurt = m
             .last_damage
             .as_ref()
             .is_some_and(|(_, at)| i64::from(m.age) - at <= 40);
     }
-    if sensor_due(&mut m.extra.piglin.sense_in) {
+    if sensor_due(&mut m.extra.piglin.sense_in, delta) {
         match m.species() {
             Species::Piglin => {
                 m.extra.repellent = find_piglin_repellent(m, w);

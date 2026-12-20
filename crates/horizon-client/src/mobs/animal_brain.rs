@@ -39,12 +39,16 @@ impl<T> Default for Slot<T> {
     }
 }
 impl<T> Slot<T> {
+    #[cfg(test)]
     fn tick(&mut self) {
+        self.tick_by(1);
+    }
+    fn tick_by(&mut self, delta: i64) {
         if self.v.is_some() && self.ttl != NEVER {
-            if self.ttl <= 0 {
+            if self.ttl < delta {
                 self.clear();
             } else {
-                self.ttl -= 1;
+                self.ttl -= delta;
             }
         }
     }
@@ -221,38 +225,38 @@ pub struct Memories {
     pub doors_to_close: Slot<Vec<[i32; 3]>>,
 }
 impl Memories {
-    fn tick(&mut self) {
-        self.nearest_attackable.tick();
-        self.attack_target.tick();
-        self.attack_cooling_down.tick();
-        self.hunting_cooldown.tick();
-        self.play_dead_ticks.tick();
-        self.mobs.tick();
-        self.visible_mobs.tick();
-        self.nearest_players.tick();
-        self.nearest_visible_player.tick();
-        self.nearest_visible_targetable_player.tick();
-        self.nearest_visible_targetable_players.tick();
-        self.nearest_visible_adult.tick();
-        self.walk_target.tick();
-        self.look_target.tick();
-        self.breed_target.tick();
-        self.path.tick();
-        self.hurt_by.tick();
-        self.hurt_by_entity.tick();
-        self.cant_reach_walk_target_since.tick();
-        self.tempting_player.tick();
-        self.temptation_cooldown_ticks.tick();
-        self.is_panicking.tick();
-        self.sniffer_digging.tick();
-        self.sniffer_sniffing_target.tick();
-        self.sniffer_happy.tick();
-        self.sniff_cooldown.tick();
-        self.gaze_cooldown_ticks.tick();
-        self.transport_items_cooldown_ticks.tick();
-        self.visited_block_positions.tick();
-        self.unreachable_transport_block_positions.tick();
-        self.doors_to_close.tick();
+    fn tick_by(&mut self, delta: i64) {
+        self.nearest_attackable.tick_by(delta);
+        self.attack_target.tick_by(delta);
+        self.attack_cooling_down.tick_by(delta);
+        self.hunting_cooldown.tick_by(delta);
+        self.play_dead_ticks.tick_by(delta);
+        self.mobs.tick_by(delta);
+        self.visible_mobs.tick_by(delta);
+        self.nearest_players.tick_by(delta);
+        self.nearest_visible_player.tick_by(delta);
+        self.nearest_visible_targetable_player.tick_by(delta);
+        self.nearest_visible_targetable_players.tick_by(delta);
+        self.nearest_visible_adult.tick_by(delta);
+        self.walk_target.tick_by(delta);
+        self.look_target.tick_by(delta);
+        self.breed_target.tick_by(delta);
+        self.path.tick_by(delta);
+        self.hurt_by.tick_by(delta);
+        self.hurt_by_entity.tick_by(delta);
+        self.cant_reach_walk_target_since.tick_by(delta);
+        self.tempting_player.tick_by(delta);
+        self.temptation_cooldown_ticks.tick_by(delta);
+        self.is_panicking.tick_by(delta);
+        self.sniffer_digging.tick_by(delta);
+        self.sniffer_sniffing_target.tick_by(delta);
+        self.sniffer_happy.tick_by(delta);
+        self.sniff_cooldown.tick_by(delta);
+        self.gaze_cooldown_ticks.tick_by(delta);
+        self.transport_items_cooldown_ticks.tick_by(delta);
+        self.visited_block_positions.tick_by(delta);
+        self.unreachable_transport_block_positions.tick_by(delta);
+        self.doors_to_close.tick_by(delta);
     }
 }
 
@@ -548,7 +552,8 @@ pub fn tick(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut
         }
     }
     // forgetOutdatedMemories
-    mem(m).tick();
+    let delta = i64::from(super::dab::ai_step_ticks(m));
+    mem(m).tick_by(delta);
     tick_sensors(m, w, events);
     let mut list = std::mem::take(&mut brain_mut(m).list);
     let mut cx = Bx {
@@ -640,17 +645,30 @@ pub fn is_panicking(m: &Mob) -> bool {
 pub fn is_tempted(m: &Mob) -> bool {
     mem_ref(m).is_some_and(|mm| mm.tempting_player.present())
 }
+/// Whether a copper golem is actively holding or transporting items between chests.
+pub(super) fn copper_golem_transporting(m: &Mob) -> bool {
+    if super::transport_items::held(m).is_some() {
+        return true;
+    }
+    brain(m).is_some_and(|b| {
+        b.list.iter().any(|e| match &e.b {
+            B::Transport(t) => t.is_active(),
+            _ => false,
+        })
+    })
+}
 /// The explored positions are the sniffer's `SNIFFER_EXPLORED_POSITIONS`.
 const EXPLORED_MAX: usize = 20;
 
 // ---- Sensors ------------------------------------------------------------
 
 fn tick_sensors(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
+    let delta = i64::from(super::dab::ai_step_ticks(m));
     let n = brain_mut(m).sensors.len();
     for i in 0..n {
         let (sensor, fire) = {
             let s = &mut brain_mut(m).sensors[i];
-            s.1 -= 1;
+            s.1 -= delta;
             if s.1 <= 0 {
                 s.1 = 20;
                 (s.0, true)
@@ -1648,23 +1666,26 @@ impl B {
                 }
             }
             B::CountDownTemptation(_) => {
+                let delta = super::dab::ai_step_ticks(m);
                 let v = mem(m).temptation_cooldown_ticks.value();
                 match v {
-                    Some(v) if v > 0 => mem(m).temptation_cooldown_ticks.set(v - 1),
+                    Some(v) if v >= delta => mem(m).temptation_cooldown_ticks.set(v - delta),
                     _ => self.do_stop(m, cx),
                 }
             }
             B::CountDownGaze(_) => {
+                let delta = super::dab::ai_step_ticks(m);
                 let v = mem(m).gaze_cooldown_ticks.value();
                 match v {
-                    Some(v) if v > 0 => mem(m).gaze_cooldown_ticks.set(v - 1),
+                    Some(v) if v >= delta => mem(m).gaze_cooldown_ticks.set(v - delta),
                     _ => self.do_stop(m, cx),
                 }
             }
             B::CountDownTransport(_) => {
+                let delta = super::dab::ai_step_ticks(m);
                 let v = mem(m).transport_items_cooldown_ticks.value();
                 match v {
-                    Some(v) if v > 0 => mem(m).transport_items_cooldown_ticks.set(v - 1),
+                    Some(v) if v >= delta => mem(m).transport_items_cooldown_ticks.set(v - delta),
                     _ => self.do_stop(m, cx),
                 }
             }
