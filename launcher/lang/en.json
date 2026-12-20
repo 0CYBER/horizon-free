@@ -1924,6 +1924,8 @@
   "Couldn't load dependencies.": "Couldn't load dependencies.",
   "Dependencies": "Dependencies",
   "Incompatible": "Incompatible",
+  "Incompatible WebAssembly mod: built for an older Horizon mod ABI and needs a rebuild.": "Incompatible WebAssembly mod: built for an older Horizon mod ABI and needs a rebuild.",
+  "Incompatible WebAssembly mod: imports removed host calls ({calls}) and needs a rebuild.": "Incompatible WebAssembly mod: imports removed host calls ({calls}) and needs a rebuild.",
   "Installed (conflict)": "Installed (conflict)",
   "Installed {main} and dependencies ({deps}) into horizon-mods and turned them on, checksum checked (Options > Mods in the game).": "Installed {main} and dependencies ({deps}) into horizon-mods and turned them on, checksum checked (Options > Mods in the game).",
   "Installed {main} and dependencies ({deps}) into {instance}. Build to play with it.": "Installed {main} and dependencies ({deps}) into {instance}. Build to play with it.",

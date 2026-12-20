@@ -1169,13 +1169,11 @@ impl WasmMod {
                 "host_reply" => Some(Extern::Func(Func::wrap(store, host_reply))),
                 name => {
                     let key = crate::calls::key(name);
-                    if matches!(
-                        key,
-                        "ClientHost::clipboard_text" | "ClientHost::set_clipboard_text"
-                    ) {
-                        // Refuse Wasm binaries that import the clipboard calls (older SDK widgets'
-                        // Cut ignores `set_clipboard_text`'s result and deletes the selection).
-                        // The current SDK has neither call on wasm, so a rebuild drops them.
+                    if horizon_mod_package::manifest::WASM_DENIED_CALLS.contains(&key) {
+                        // Refuse Wasm binaries that import denied host calls (e.g. clipboard calls
+                        // whose older SDK widgets' Cut ignores `set_clipboard_text`'s result and
+                        // deletes the selection). The current SDK omits them on wasm, so a rebuild
+                        // drops them.
                         unlinked.get_or_insert(Refusal::Denied {
                             call: key.to_owned(),
                         });

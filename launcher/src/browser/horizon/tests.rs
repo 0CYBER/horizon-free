@@ -2936,3 +2936,236 @@ fn search_page_reports_total_before_slicing() {
     assert_eq!(p2.projects.len(), 1);
     assert_eq!(p2.next_offset, None);
 }
+
+#[test]
+fn works_with_my_build_hides_incompatible_wasm_mods_and_unfiltered_blocks_install() {
+    use super::super::Support;
+    let mut index = sample();
+    let template = index.project("coords_hud").unwrap().clone();
+
+    // A pre-Dec-7 Wasm mod whose newest version imports removed clipboard calls and whose
+    // previous version uses the pre-named-calls legacy transport (the `zoom` case).
+    let mut broken_wasm = template.clone();
+    broken_wasm.id = "zoom".into();
+    broken_wasm.name = "Zoom".into();
+    broken_wasm.downloads = 10_000;
+    let mut v_denied = template.versions[0].clone();
+    v_denied.version = "3.0.3".into();
+    v_denied.game = "26.3".into();
+    v_denied.wasm = Some(index::Wasm {
+        denied_calls: vec!["ClientHost::clipboard_text".into()],
+        legacy_transport: false,
+        sdk: None,
+    });
+    let mut v_legacy = template.versions[0].clone();
+    v_legacy.version = "3.0.2".into();
+    v_legacy.game = "26.3".into();
+    v_legacy.wasm = Some(index::Wasm {
+        denied_calls: Vec::new(),
+        legacy_transport: true,
+        sdk: None,
+    });
+    broken_wasm.versions = vec![v_denied, v_legacy];
+
+    // A compatible Wasm mod carried over from 26.3 stays visible and installable.
+    let mut clean_wasm = template.clone();
+    clean_wasm.id = "clean_wasm".into();
+    clean_wasm.name = "Clean Wasm".into();
+    clean_wasm.downloads = 50;
+    clean_wasm.versions[0].game = "26.3".into();
+    clean_wasm.versions[0].wasm = Some(index::Wasm::default());
+
+    index.projects = vec![template, broken_wasm, clean_wasm];
+
+    // Default ("Works with my build" on) hides the incompatible Wasm mod.
+    let works_query = Query::new("", Kind::Mod);
+    assert!(works_query.filters.works_on);
+    let visible: Vec<String> = search(&index, &works_query)
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(visible.iter().any(|id| id == "coords_hud"), "{visible:?}");
+    assert!(visible.iter().any(|id| id == "clean_wasm"), "{visible:?}");
+    assert!(!visible.iter().any(|id| id == "zoom"), "{visible:?}");
+
+    // Turning "Works with my build" off lists it last as blocked and non-installable.
+    let mut unfiltered = Query::new("", Kind::Mod);
+    unfiltered.filters.works_on = false;
+    let all = search(&index, &unfiltered);
+    let zoom_card = all.iter().find(|p| p.id == "zoom").unwrap();
+    assert_eq!(all.last().unwrap().id, "zoom");
+    match zoom_card.support() {
+        Support::No(reason) => {
+            assert!(reason.contains("ClientHost::clipboard_text"), "{reason}");
+        }
+        other => panic!("expected Support::No for incompatible Wasm mod, got {other:?}"),
+    }
+    let zoom = index.project("zoom").unwrap();
+    assert!(newest(&index, zoom).is_err());
+    let versions: Vec<_> = zoom
+        .versions
+        .iter()
+        .map(|v| version_of(&index, zoom, v))
+        .collect();
+    assert!(versions[0].blocked.is_some());
+    assert!(versions[1].blocked.is_some());
+}
+
+#[test]
+fn version_picker_skips_incompatible_wasm_and_install_checks_legacy_index_downloads() {
+    let mut index = sample();
+    let template = index.project("coords_hud").unwrap().clone();
+
+    // Newest version is incompatible Wasm; older version is compatible -> pick the older one.
+    let mut mixed = template.clone();
+    mixed.id = "mixed_wasm".into();
+    mixed.name = "Mixed Wasm".into();
+    let mut v_bad = template.versions[0].clone();
+    v_bad.version = "2.0.0".into();
+    v_bad.wasm = Some(index::Wasm {
+        denied_calls: vec!["ClientHost::set_clipboard_text".into()],
+        legacy_transport: false,
+        sdk: None,
+    });
+    let mut v_good = template.versions[0].clone();
+    v_good.version = "1.0.0".into();
+    v_good.wasm = Some(index::Wasm::default());
+    mixed.versions = vec![v_bad, v_good];
+    assert_eq!(
+        installable(&index, &mixed).map(|v| v.version.as_str()),
+        Some("1.0.0")
+    );
+    assert_eq!(newest(&index, &mixed).unwrap().version, "1.0.0");
+
+    // Even when an older `index.json` omits `wasm`, installing a downloaded `.hmod` that
+    // imports a denied Wasm call is refused before writing to `horizon-mods/`.
+    let dir = scratch("wasm-legacy-index-install");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    // Minimal valid Wasm module importing `ClientHost::clipboard_text#00000000000000ff`.
+    let module: Vec<u8> = {
+        let mut out = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+        let mut section = |id: u8, body: &[u8]| {
+            out.push(id);
+            let mut len = body.len();
+            loop {
+                let mut byte = (len & 0x7f) as u8;
+                len >>= 7;
+                if len != 0 {
+                    byte |= 0x80;
+                }
+                out.push(byte);
+                if len == 0 {
+                    break;
+                }
+            }
+            out.extend_from_slice(body);
+        };
+        let encode_str = |s: &str, buf: &mut Vec<u8>| {
+            buf.push(s.len() as u8);
+            buf.extend_from_slice(s.as_bytes());
+        };
+        // Custom section `dylink.0` with MemInfo(0, 0, 0, 0).
+        let mut dylink = Vec::new();
+        encode_str("dylink.0", &mut dylink);
+        dylink.extend_from_slice(&[1, 4, 0, 0, 0, 0]);
+        section(0, &dylink);
+        // Type section: 1 func type `() -> ()`.
+        section(1, &[1, 0x60, 0, 0]);
+        // Import section: `env::memory` (memory 1) + `horizon::ClientHost::clipboard_text#00000000000000ff` (func 0).
+        let mut imports = vec![2];
+        encode_str("env", &mut imports);
+        encode_str("memory", &mut imports);
+        imports.extend_from_slice(&[0x02, 0x00, 0x01]);
+        encode_str("horizon", &mut imports);
+        encode_str("ClientHost::clipboard_text#00000000000000ff", &mut imports);
+        imports.extend_from_slice(&[0x00, 0x00]);
+        section(2, &imports);
+        // Function section: 3 functions of type 0.
+        section(3, &[3, 0, 0, 0]);
+        // Export section: `horizon_layout` (1), `horizon_in` (2), `horizon_hook` (3).
+        let mut exports = vec![3];
+        for (idx, name) in [
+            (1u8, "horizon_layout"),
+            (2, "horizon_in"),
+            (3, "horizon_hook"),
+        ] {
+            encode_str(name, &mut exports);
+            exports.extend_from_slice(&[0x00, idx]);
+        }
+        section(7, &exports);
+        // Code section: 3 empty bodies.
+        section(10, &[3, 2, 0, 0x0b, 2, 0, 0x0b, 2, 0, 0x0b]);
+        out
+    };
+    let manifest = format!(
+        "id = \"bad_wasm\"\nname = \"Bad Wasm\"\nversion = \"1.0.0\"\napi = \"0.2\"\n\
+         capabilities = [\"registries\"]\n[wasm]\nsha512 = \"{}\"\ntoolchain = \"1.99.1\"\n\
+         built_with = \"test\"\n",
+        horizon_platform::mod_package::manifest::sha512_of(&module)
+    );
+    let hmod_bytes =
+        horizon_platform::mod_package::Package::write_files(&manifest, &[("mod.wasm", &module)])
+            .unwrap();
+    let hmod_path = dir.join("bad_wasm-1.0.0.hmod");
+    fs::write(&hmod_path, &hmod_bytes).unwrap();
+
+    let mut bad_project = template;
+    bad_project.id = "bad_wasm".into();
+    bad_project.name = "Bad Wasm".into();
+    bad_project.key = None;
+    let mut v = bad_project.versions[0].clone();
+    v.version = "1.0.0".into();
+    v.api = "0.2".into();
+    v.side = Some(mod_vocab::Side::Client);
+    v.capabilities = vec![horizon_platform::mod_package::Capability::Registries].into();
+    v.game = GAME.into();
+    v.wasm = None; // Simulates an older `index.json` built before `wasm` metadata existed.
+    v.file = index::File {
+        name: "bad_wasm-1.0.0.hmod".into(),
+        url: format!("file://{}", hmod_path.display()),
+        size: hmod_bytes.len() as u64,
+        sha256: index::sha256(&hmod_bytes),
+        signature: None,
+    };
+    bad_project.versions = vec![v];
+    index.projects = vec![bad_project];
+
+    let project = project_of(&index, &index.projects[0]).unwrap();
+    let err = install_from(&index, &Files::LOCAL, &project, &home, &|_, _| {}).unwrap_err();
+    assert!(err.contains("ClientHost::clipboard_text"), "{err}");
+    assert!(!home.join("horizon-mods/bad_wasm.hmod").exists());
+
+    // Reusing an already-installed incompatible version with an older index must also refuse
+    // before re-enabling the mod.
+    fs::create_dir_all(home.join("horizon-mods")).unwrap();
+    fs::write(home.join("horizon-mods/bad_wasm.hmod"), &hmod_bytes).unwrap();
+    java::set_enabled(&home, "bad_wasm", false).unwrap();
+    let entry = serde_json::json!({
+        "source": "horizon",
+        "project": "bad_wasm",
+        "slug": "bad_wasm",
+        "title": "Bad Wasm",
+        "kind": "mod",
+        "version": "1.0.0",
+        "number": "1.0.0",
+        "file": "horizon-mods/bad_wasm.hmod",
+        "checksum": format!("SHA-256:{}", index::sha256(&hmod_bytes)),
+        "page": ""
+    });
+    installed::Installed {
+        entries: vec![serde_json::from_value(entry).unwrap()],
+    }
+    .save(&home)
+    .unwrap();
+    let reuse_err = install_from(&index, &Files::LOCAL, &project, &home, &|_, _| {}).unwrap_err();
+    assert!(
+        reuse_err.contains("ClientHost::clipboard_text"),
+        "{reuse_err}"
+    );
+    assert!(
+        !java::is_enabled(&home, "bad_wasm"),
+        "reused incompatible Wasm mod must not be re-enabled"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

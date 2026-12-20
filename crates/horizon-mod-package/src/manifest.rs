@@ -11,7 +11,10 @@ pub use jar::{
     JarConflict, JarInputsError, JarRef, JarRequirement, MissingJar, collect_jar_requirements,
     jar_requirements_for, missing_jars,
 };
-pub use wasm::{MAX_WASM, Wasm, WasmError, sha512_of};
+pub use wasm::{
+    DENIED_CALLS as WASM_DENIED_CALLS, MAX_WASM, Wasm, WasmError, WasmImports,
+    inspect_imports as inspect_wasm_imports, sha512_of,
+};
 
 use mod_surface::uses::USES_FILE;
 use serde::{Deserialize, Serialize};

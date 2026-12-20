@@ -87,6 +87,10 @@ fn a_call_linked_by_name_reaches_the_games_method() {
 
 #[test]
 fn old_wasm_clipboard_imports_are_refused_until_rebuilt() {
+    assert_eq!(
+        crate::boundary::WASM_DENIED_KEYS,
+        horizon_mod_package::manifest::WASM_DENIED_CALLS
+    );
     crate::test_stack::on_guest_stack(|| {
         for call in [
             ("ClientHost", "clipboard_text"),

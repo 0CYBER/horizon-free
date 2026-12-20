@@ -960,3 +960,156 @@ fn only_a_permissive_licence_in_the_expression_warns() {
     assert_eq!(license_notice_warning("MIT", &mit), None);
     assert!(license_notice_warning("zlib", &mit).is_some());
 }
+
+#[test]
+fn wasm_metadata_is_inspected_and_filtered_from_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let dylink = r#"(@custom "dylink.0" "\01\04\00\00\00\00")"#;
+    let exports = r#"(func (export "horizon_layout")) (func (export "horizon_in")) (func (export "horizon_hook"))"#;
+    let write_wasm_hmod = |file: &str, version: &str, imports: &str, uses: Option<&[u8]>| {
+        let module = wat::parse_str(format!(
+            r#"(module {dylink} (import "env" "memory" (memory 1)) {imports} {exports})"#
+        ))
+        .unwrap();
+        let manifest = format!(
+            "id = \"zoom\"\nname = \"Zoom\"\nversion = \"{version}\"\napi = \"0.2\"\n\
+             capabilities = [\"registries\"]\n[wasm]\nsha512 = \"{}\"\ntoolchain = \"1.99.1\"\n\
+             built_with = \"test\"\n",
+            crate::manifest::sha512_of(&module)
+        );
+        let mut files: Vec<(&str, &[u8])> = vec![("mod.wasm", &module)];
+        if let Some(uses) = uses {
+            files.push((mod_surface::uses::USES_FILE, uses));
+        }
+        let bytes = Package::write_files(&manifest, &files).unwrap();
+        let path = dir.path().join(file);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+
+    let uses_json = serde_json::json!({
+        "schema": mod_surface::uses::USES_SCHEMA,
+        "made_for": "abc1234",
+        "entries": [],
+    })
+    .to_string();
+    let denied = write_wasm_hmod(
+        "zoom-3.0.3.hmod",
+        "3.0.3",
+        r#"(import "horizon" "host" (func))
+           (import "horizon" "Host::level#00000000000000ff" (func))
+           (import "horizon" "ClientHost::clipboard_text#00000000000000ff" (func))"#,
+        Some(uses_json.as_bytes()),
+    );
+    let legacy = write_wasm_hmod(
+        "zoom-3.0.2.hmod",
+        "3.0.2",
+        r#"(import "horizon" "host" (func))"#,
+        None,
+    );
+    let logging_only = write_wasm_hmod(
+        "zoom-3.0.5.hmod",
+        "3.0.5",
+        r#"(import "horizon" "host" (func))
+           (import "horizon" "host_reply" (func))"#,
+        Some(uses_json.as_bytes()),
+    );
+    let clean = write_wasm_hmod(
+        "zoom-3.0.4.hmod",
+        "3.0.4",
+        r#"(import "horizon" "host" (func))
+           (import "horizon" "Host::level#00000000000000ff" (func))"#,
+        None,
+    );
+
+    let denied_facts = inspect(&Kind::Mod, &denied).unwrap();
+    assert_eq!(
+        denied_facts.wasm,
+        Some(Wasm {
+            denied_calls: vec!["ClientHost::clipboard_text".into()],
+            legacy_transport: false,
+            sdk: Some("abc1234".into()),
+        })
+    );
+    let legacy_facts = inspect(&Kind::Mod, &legacy).unwrap();
+    assert_eq!(
+        legacy_facts.wasm,
+        Some(Wasm {
+            denied_calls: Vec::new(),
+            legacy_transport: true,
+            sdk: None,
+        })
+    );
+    let logging_only_facts = inspect(&Kind::Mod, &logging_only).unwrap();
+    assert_eq!(
+        logging_only_facts.wasm,
+        Some(Wasm {
+            denied_calls: Vec::new(),
+            legacy_transport: false,
+            sdk: Some("abc1234".into()),
+        })
+    );
+    assert_eq!(
+        logging_only_facts.wasm.as_ref().unwrap().incompatible(),
+        None
+    );
+    let clean_facts = inspect(&Kind::Mod, &clean).unwrap();
+    assert_eq!(clean_facts.wasm, Some(Wasm::default()));
+
+    let mut index = sample();
+    let base = index.project("coords_hud").unwrap().clone();
+    let make_version = |ver: &str, path: &Path, wasm: Option<Wasm>| Version {
+        version: ver.into(),
+        api: "0.2".into(),
+        side: Some(Side::Client),
+        capabilities: vec![Capability::Registries].into(),
+        game: "26.3".into(),
+        wasm,
+        file: File {
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            url: format!(
+                "https://github.com/horizon-rust/horizon-mods/releases/download/zoom-{ver}/zoom-{ver}.hmod"
+            ),
+            size: std::fs::metadata(path).unwrap().len(),
+            sha256: sha256_file(path).unwrap(),
+            signature: None,
+        },
+        ..base.versions[0].clone()
+    };
+    let project = Project {
+        id: "zoom".into(),
+        name: "Zoom".into(),
+        key: None,
+        versions: vec![
+            make_version("3.0.3", &denied, denied_facts.wasm.clone()),
+            make_version("3.0.2", &legacy, legacy_facts.wasm.clone()),
+            make_version("3.0.4", &clean, clean_facts.wasm.clone()),
+        ],
+        ..base
+    };
+    index.projects.push(project);
+
+    // Round-trip preserves `wasm` on Wasm versions and omits it on non-Wasm versions.
+    let json = serde_json::to_string(&index).unwrap();
+    let reparsed = Index::parse(&json).unwrap();
+    assert_eq!(reparsed, index);
+    assert!(
+        reparsed.project("coords_hud").unwrap().versions[0]
+            .wasm
+            .is_none()
+    );
+
+    // `installable` skips both denied-call and legacy-transport versions and picks the clean one.
+    let zoom = reparsed.project("zoom").unwrap();
+    assert_eq!(
+        reparsed
+            .installable(zoom, "26.4.1")
+            .map(|v| v.version.as_str()),
+        Some("3.0.4")
+    );
+
+    // Backward compatibility: an older index entry omitting `wasm` still passes `check_file`.
+    let mut legacy_entry = zoom.versions[2].clone();
+    legacy_entry.wasm = None;
+    check_file(&reparsed, zoom, &legacy_entry, &clean).unwrap();
+}

@@ -529,6 +529,7 @@ fn version_at(
     }
     Ok(Version {
         native_binaries: v.native_binaries.clone(),
+        wasm: facts.wasm,
         version: v.version.clone(),
         published: v.published.clone(),
         changelog: v.changelog.clone(),

@@ -797,3 +797,25 @@ fn a_stopped_run_ends_between_two_mods() {
     assert!(batch.stop().load(Ordering::Relaxed));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn auto_update_skips_incompatible_wasm_versions() {
+    let dir = scratch("auto-incompatible-wasm");
+    let v1 = ruby(&dir, "1.0.0", &["lamp"], &[]);
+    let v2 = ruby(&dir, "1.1.0", &["lamp", "ore"], &[]);
+    let home = with_ruby(&dir, &v1);
+    let mut index = index_of(&[("1.1.0", GAME, &v2), ("1.0.0", GAME, &v1)]);
+    let ruby_proj = index.projects.iter_mut().find(|p| p.id == "ruby").unwrap();
+    ruby_proj.versions[0].wasm = Some(index::Wasm {
+        denied_calls: vec!["ClientHost::clipboard_text".into()],
+        legacy_transport: false,
+        sdk: None,
+    });
+    let entry = installed::Installed::load(&home)
+        .unwrap()
+        .find(SourceId::Horizon, "ruby")
+        .unwrap()
+        .clone();
+    assert_eq!(decide(&index, &entry, &PLAY), Decision::Skip);
+    let _ = fs::remove_dir_all(&dir);
+}

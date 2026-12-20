@@ -229,6 +229,10 @@ pub struct Version {
     pub dependencies: Vec<Requirement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_binaries: Vec<NativeBinary>,
+    /// Wasm compatibility metadata inspected from `mod.wasm` and optional `uses.json`; absent for
+    /// content mods, non-mod projects, and older index entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<Wasm>,
     pub file: File,
 }
 
@@ -297,6 +301,11 @@ impl Version {
         } else {
             &self.requires
         }
+    }
+
+    /// Why this Wasm mod version is known incompatible with this Horizon, if it is.
+    pub fn wasm_incompatible(&self) -> Option<WasmIncompatible> {
+        self.wasm.as_ref().and_then(Wasm::incompatible)
     }
 }
 
@@ -633,6 +642,7 @@ impl Index {
         project.versions.iter().find(|v| {
             v.targets(&project.kind, game)
                 && v.capabilities.unknown().is_empty()
+                && v.wasm_incompatible().is_none()
                 && !needs_other_shader_api(project, v, served)
                 && self.revoked(&project.id, &v.file.sha256).is_none()
         })
@@ -795,6 +805,9 @@ fn check_version(p: &Project, v: &Version, local_files: bool) -> Result<(), Stri
             .ok_or_else(|| at("native binary needs a signature".into()))?;
         minisign_verify::Signature::decode(signature)
             .map_err(|e| at(format!("native signature: {e}")))?;
+    }
+    if let Some(wasm) = &v.wasm {
+        wasm::check(wasm).map_err(at)?;
     }
     let f = &v.file;
     let extension_ok = p
@@ -1026,6 +1039,9 @@ pub struct Facts {
     pub license: String,
     /// Original Java jars the mod layers, in manifest order.
     pub jars: Vec<crate::manifest::JarRef>,
+    /// Wasm compatibility metadata inspected from `mod.wasm` (and `uses.json` when present);
+    /// `None` for non-Wasm packages.
+    pub wasm: Option<Wasm>,
 }
 
 impl Facts {
@@ -1061,7 +1077,8 @@ impl Facts {
             || caps != listed
             || !version.capabilities.unknown().is_empty()
             || self.game.as_ref().is_some_and(|g| *g != version.game)
-            || deps_differ;
+            || deps_differ
+            || !wasm::matches(self.wasm.as_ref(), version.wasm.as_ref());
         if !differs {
             return Ok(());
         }
@@ -1120,6 +1137,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
             if package.is_native() {
                 return Err("it has native code: it is a native-mod".into());
             }
+            let wasm = wasm::inspect(&package, path)?;
             let m = package.manifest;
             crate::Content::read(path, &m)?;
             let dependencies = manifest_requirements(&m);
@@ -1132,6 +1150,7 @@ pub fn inspect(kind: &Kind, path: &Path) -> Result<Facts, String> {
                 license: m.license,
                 dependencies,
                 jars: m.jar,
+                wasm,
                 ..Facts::default()
             })
         }
@@ -1472,5 +1491,7 @@ pub mod native;
 pub mod page;
 pub mod record;
 pub mod registry;
+mod wasm;
+pub use wasm::{Wasm, WasmIncompatible};
 #[cfg(test)]
 mod tests;

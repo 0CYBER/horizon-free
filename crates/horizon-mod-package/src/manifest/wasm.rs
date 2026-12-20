@@ -4,6 +4,59 @@ use sha2::{Digest, Sha512};
 /// The most a `mod.wasm` may weigh.
 pub const MAX_WASM: u64 = 64 << 20;
 
+/// Wasm host calls this build refuses to link (`horizon-mod-wasm` enforces the same list).
+/// Sorted by key (`Owner::method`) so serialized index entries are deterministic.
+pub const DENIED_CALLS: &[&str] = &[
+    "ClientHost::clipboard_text",
+    "ClientHost::set_clipboard_text",
+];
+
+/// What a `mod.wasm`'s `horizon` function imports say about compatibility with this Horizon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WasmImports {
+    /// Sorted, deduplicated `Owner::method` keys from [`DENIED_CALLS`] imported by `mod.wasm`.
+    pub denied_calls: Vec<String>,
+    /// True when `mod.wasm` imports `horizon::host` / `horizon::host_reply` without any named
+    /// `Owner::method#<sig>` calls. `index::Wasm::from_imports` only classifies this as legacy
+    /// pre-#18253 transport when the package also lacks modern `uses.json` SDK metadata, so
+    /// current logging-only guests (`HOST_LOG`) remain compatible.
+    pub legacy_transport: bool,
+}
+
+/// Scans a `mod.wasm`'s `horizon` function imports for compatibility metadata.
+pub fn inspect_imports(bytes: &[u8]) -> Result<WasmImports, WasmError> {
+    let mut denied = std::collections::BTreeSet::new();
+    let mut imports_host = false;
+    let mut has_named_calls = false;
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        let payload = payload.map_err(|_| WasmError::InvalidMember)?;
+        if let wasmparser::Payload::ImportSection(section) = payload {
+            for import in section.into_imports() {
+                let import = import.map_err(|_| WasmError::InvalidMember)?;
+                if import.module != "horizon" || !matches!(import.ty, wasmparser::TypeRef::Func(_))
+                {
+                    continue;
+                }
+                match import.name {
+                    "host" | "host_reply" => imports_host = true,
+                    name if name.contains("::") && name.contains('#') => {
+                        has_named_calls = true;
+                        let key = name.split_once('#').map_or(name, |(k, _)| k);
+                        if DENIED_CALLS.contains(&key) {
+                            denied.insert(key.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(WasmImports {
+        denied_calls: denied.into_iter().collect(),
+        legacy_transport: imports_host && !has_named_calls,
+    })
+}
+
 /// A wasm mod's `[wasm]` section, written by `cargo horizon-mod build --wasm` (or a mod converter),
 /// never by hand: what its one `mod.wasm` is and what it was built and linked against.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

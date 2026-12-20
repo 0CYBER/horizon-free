@@ -2010,6 +2010,8 @@
   "Couldn't load dependencies.": "无法加载依赖项。",
   "Dependencies": "依赖项",
   "Incompatible": "不兼容",
+  "Incompatible WebAssembly mod: built for an older Horizon mod ABI and needs a rebuild.": "不兼容的 WebAssembly 模组：基于旧版 Horizon 模组 ABI 构建，需要重新编译。",
+  "Incompatible WebAssembly mod: imports removed host calls ({calls}) and needs a rebuild.": "不兼容的 WebAssembly 模组：导入了已移除的宿主调用（{calls}），需要重新编译。",
   "Installed (conflict)": "已安装（冲突）",
   "Installed {main} and dependencies ({deps}) into horizon-mods and turned them on, checksum checked (Options > Mods in the game).": "已将 {main} 及其依赖项（{deps}）安装到 horizon-mods 并启用，校验和已验证（游戏内的“选项 > 模组”）。",
   "Installed {main} and dependencies ({deps}) into {instance}. Build to play with it.": "已将 {main} 及其依赖项（{deps}）安装到 {instance}。请先构建再游玩。",
