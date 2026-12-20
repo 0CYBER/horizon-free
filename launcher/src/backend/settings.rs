@@ -132,11 +132,11 @@ pub struct Settings {
     /// one now (the owner gate's screen).
     #[serde(default)]
     pub owner_notice_seen: bool,
-    /// Seconds a partner banner (the sidebar's card or the Servers page's banner) has been on
-    /// screen, over every start, up to `partner::SEEN_BEFORE_HIDE`: only then can the player hide it.
+    /// Seconds elapsed over every start, up to `partner::SEEN_BEFORE_HIDE`: only then can the
+    /// player hide the Servers page's partner banner.
     #[serde(default)]
     pub partner_seen_secs: u64,
-    /// The player hid a partner banner: the sidebar's card and the Servers page's banner are both gone for good.
+    /// The player hid the Servers page's partner banner for good.
     #[serde(default)]
     pub partner_hidden: bool,
     /// What the window does while the game runs. Stays by default.

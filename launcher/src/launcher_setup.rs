@@ -43,7 +43,7 @@ impl Launcher {
                     if s.partner_hidden || s.partner_seen_secs >= partner::SEEN_BEFORE_HIDE {
                         return false;
                     }
-                    // On screen on every page: the card in the sidebar, the banner on Servers.
+                    // Count while the launcher is open so the Servers page banner can be hidden.
                     s.partner_seen_secs += 10;
                     if s.partner_seen_secs % 60 == 0
                         || s.partner_seen_secs >= partner::SEEN_BEFORE_HIDE
