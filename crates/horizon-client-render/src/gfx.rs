@@ -11149,7 +11149,10 @@ impl Renderer {
         };
         let mesh_frame = surface_setup::mesh_shader::mesh_frame_allowed(
             &surface_setup::mesh_shader::MeshGateInputs {
-                has_mesh_terrain: self.mesh_terrain.is_some(),
+                has_mesh_terrain: self
+                    .mesh_terrain
+                    .as_ref()
+                    .is_some_and(|terrain| terrain.store.pages_fit_dispatch()),
                 mesh_oom_backing_off,
                 has_flat: self.flat.is_some(),
                 visbuf_pages_fit: self.visbuf.is_none()

@@ -281,11 +281,45 @@ pub(in crate::gfx) fn switch_with(setting: crate::graphics::TerrainPipelineMode)
     resolve_with(std::env::var_os(ENV_VAR).as_deref(), setting)
 }
 
+/// Minimum useful mesh dispatch capacity for enabling the terrain mesh pipeline.
+///
+/// The cull pass dispatches slices per arena page and clamps each dispatch to device limits.
+/// Apple7/Apple8 report only 1,024 workgroups, which can truncate ordinary scenes (#24141).
+/// This threshold avoids selecting mesh on those devices; the per-page frame check also guards
+/// against overflow on devices with higher limits.
+pub(in crate::gfx) const MIN_MESH_DISPATCH_WORKGROUPS: u32 = 1 << 16;
+
+/// Most workgroups one 2D mesh dispatch can launch under `limits`, as `write_2d_mesh_dispatch`
+/// shapes it: `x` capped by the per-dimension and total limits, `y` by what the total leaves.
+pub(in crate::gfx) fn mesh_dispatch_capacity(limits: &wgpu::Limits) -> u64 {
+    let max_dim = limits.max_mesh_workgroups_per_dimension.clamp(1, 65_535);
+    let max_total = limits.max_mesh_workgroup_total_count.max(1);
+    dispatch_capacity(max_dim, max_total)
+}
+
+fn dispatch_capacity(max_dim: u32, max_total: u32) -> u64 {
+    let wg_x = max_dim.min(max_total);
+    u64::from(wg_x) * u64::from(max_dim.min(max_total / wg_x))
+}
+
+fn pages_fit_dispatch(
+    mut counts: impl Iterator<Item = usize>,
+    slices_per_meshlet: usize,
+    capacity: u64,
+) -> bool {
+    counts.all(|count| (count as u64).saturating_mul(slices_per_meshlet as u64) <= capacity)
+}
+
+/// Whether `limits` offer enough capacity to make the mesh pipeline useful.
+pub(in crate::gfx) fn dispatch_fits_frame(limits: &wgpu::Limits) -> bool {
+    mesh_dispatch_capacity(limits) >= u64::from(MIN_MESH_DISPATCH_WORKGROUPS)
+}
+
 /// Computes the adapter offer status for hardware mesh shaders (`MeshPipelineOffer`).
 pub(super) fn adapter_offer(adapter: &wgpu::Adapter) -> crate::graphics::MeshPipelineOffer {
     if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
         crate::graphics::MeshPipelineOffer::Software
-    } else if adapter.features().contains(MESH_SHADER) {
+    } else if adapter.features().contains(MESH_SHADER) && dispatch_fits_frame(&adapter.limits()) {
         crate::graphics::MeshPipelineOffer::Offered
     } else {
         crate::graphics::MeshPipelineOffer::Unsupported
@@ -905,6 +939,15 @@ pub(in crate::gfx) struct MeshSectionStore {
 
 #[allow(dead_code)]
 impl MeshSectionStore {
+    /// Each page uses separate opaque and cutout dispatches; conservatively bound either one.
+    pub fn pages_fit_dispatch(&self) -> bool {
+        pages_fit_dispatch(
+            self.table.pages.values().map(|page| page.resident_count),
+            self.config.max_slices_per_meshlet() as usize,
+            dispatch_capacity(self.max_mesh_wg_dim, self.max_mesh_wg_total),
+        )
+    }
+
     fn invalidate_page(&mut self, page: u32) {
         if let Some(pg) = self.gpu_pages.get_mut(&page) {
             pg.prepared_revision = 0;
@@ -2347,6 +2390,42 @@ impl MeshTerrain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_dispatch_capacity_applies_per_page() {
+        assert!(pages_fit_dispatch([512].into_iter(), 2, 1024));
+        assert!(!pages_fit_dispatch([1025].into_iter(), 1, 1024));
+        assert!(pages_fit_dispatch([512, 512].into_iter(), 2, 1024));
+    }
+
+    #[test]
+    fn mesh_dispatch_must_fit_a_frame() {
+        let limits = |dim, total| wgpu::Limits {
+            max_mesh_workgroups_per_dimension: dim,
+            max_mesh_workgroup_total_count: total,
+            ..Default::default()
+        };
+        // Metal Apple7/Apple8 (M1/M2): 1024 per draw drops all but 1024 slices of a frame (#24141).
+        assert_eq!(mesh_dispatch_capacity(&limits(1024, 1024)), 1024);
+        assert!(!dispatch_fits_frame(&limits(1024, 1024)));
+        // Metal Apple9 (2^20): x = 65 535 (dimension clamp), y = 2^20 / 65 535 = 16.
+        assert_eq!(
+            mesh_dispatch_capacity(&limits(1 << 20, 1 << 20)),
+            65_535 * 16
+        );
+        assert!(dispatch_fits_frame(&limits(1 << 20, 1 << 20)));
+        // Desktop Vulkan/D3D12: 65 535 per dimension, 2^22 total.
+        // x = 65 535, y = floor(2^22 / 65 535) = 64.
+        assert_eq!(
+            mesh_dispatch_capacity(&limits(65_535, 1 << 22)),
+            65_535 * 64
+        );
+        assert!(dispatch_fits_frame(&limits(65_535, 1 << 22)));
+        // Total below the dimension limit caps x and leaves one row.
+        assert_eq!(mesh_dispatch_capacity(&limits(65_535, 4096)), 4096);
+        // A device that reports no mesh limits is treated as one workgroup.
+        assert_eq!(mesh_dispatch_capacity(&limits(0, 0)), 1);
+    }
 
     fn validate_wgsl(label: &str, source: &str) -> naga::Module {
         let module = naga::front::wgsl::parse_str(source)
