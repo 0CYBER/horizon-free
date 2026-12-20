@@ -37,6 +37,11 @@ pub(super) const RAID_ANCHOR: i32 = 8;
 /// Chunks around the End's centre that stay in one region while the fight runs: `EnderDragonFight.validPlayer`'s
 /// 192 blocks.
 pub(super) const FIGHT_ANCHOR: i32 = 12;
+/// Chunks around a forced chunk (`/forceload` or a mod's forced ticket) that stay in one region: its 1-chunk
+/// block-ticking ring plus one full region section (`1 << SECTION_SHIFT` chunks), so every section overlapping
+/// its 3×3 block-ticking (and 1×1 entity-ticking) footprint has all eight neighbour sections owned by the same
+/// region and is never paused by [`Game::pause_border_sections`], and its 5×5 `FULL` ring stays whole.
+pub(super) const FORCED_ANCHOR: i32 = 1 + (1 << super::regions::SECTION_SHIFT);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -214,8 +219,9 @@ impl Game<'_> {
         (self.dim, self.region_id().unwrap_or(SERVER))
     }
 
-    /// The areas this game must keep whole in one region: each raid whose centre it holds, and the End's island
-    /// while it holds a fight that runs. As (chunk, radius in chunks) for [`super::regions::Regions::with_anchors`].
+    /// The areas this game must keep whole in one region: each raid whose centre it holds, the End's island
+    /// while it holds a fight that runs, and each forced chunk's ticking footprint and non-pause border. As
+    /// (chunk, radius in chunks) for [`super::regions::Regions::with_anchors`].
     pub(super) fn level_anchors(&self) -> Vec<((i32, i32), i32)> {
         let mut out = Vec::new();
         if self.raiding.raids_in(self.dim) {
@@ -228,6 +234,14 @@ impl Game<'_> {
         }
         if self.dimension_type().has_ender_dragon_fight && self.fight.keeps_arena_whole() {
             out.push(((0, 0), FIGHT_ANCHOR));
+        }
+        if let Some(link) = &self.regions.link {
+            link.shared
+                .extend_forced_anchors(&self.streaming.forced, &mut out);
+        } else {
+            for &c in &self.streaming.forced {
+                out.push((c, FORCED_ANCHOR));
+            }
         }
         out
     }

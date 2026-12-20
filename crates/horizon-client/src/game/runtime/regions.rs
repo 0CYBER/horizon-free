@@ -604,6 +604,7 @@ impl Spares {
         game.end.clear_region_state();
         game.bosses.clear_transient();
         game.streaming.extra.clear();
+        game.streaming.forced.clear();
         game.world.block_log_held.clear();
         game.sculk.swap_level(&mut Default::default());
         game.clear_client_particles();
@@ -670,9 +671,62 @@ pub(in crate::game) struct SetShared {
     /// Chunks the server's game still holds in sections a region owns now (it claimed them since): the region's
     /// streamer loads none of them until the server's has unloaded (and saved) it.
     server_held: std::sync::RwLock<FxHashSet<(i32, i32)>>,
+    /// Forced chunks of the level as the server's game holds them: worker regions anchor them in
+    /// [`Game::region_topology`] even before owning their centre section, so a player's view approaching a
+    /// root-owned forced chunk cannot claim part of its footprint without its centre.
+    forced: std::sync::RwLock<FxHashSet<(i32, i32)>>,
 }
 
 impl SetShared {
+    /// Updates the level's shared forced chunks when they changed on the server's game.
+    pub(super) fn set_forced(&self, forced: &std::collections::HashSet<(i32, i32)>) {
+        {
+            let current = self
+                .forced
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if current.len() == forced.len() && forced.iter().all(|c| current.contains(c)) {
+                return;
+            }
+        }
+        let mut slot = self
+            .forced
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.clear();
+        slot.extend(forced.iter().copied());
+    }
+
+    /// Appends every forced chunk of the level (and any worker-local forced chunk not yet published) as a
+    /// [`super::region_level_data::FORCED_ANCHOR`] anchor.
+    pub(super) fn extend_forced_anchors(
+        &self,
+        local: &std::collections::HashSet<(i32, i32)>,
+        out: &mut Vec<((i32, i32), i32)>,
+    ) {
+        let shared = self
+            .forced
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for &c in shared.iter() {
+            out.push((c, super::region_level_data::FORCED_ANCHOR));
+        }
+        for &c in local {
+            if !shared.contains(&c) {
+                out.push((c, super::region_level_data::FORCED_ANCHOR));
+            }
+        }
+    }
+
+    /// Whether any shared forced chunk satisfies `pred`.
+    fn any_forced_in(&self, pred: impl Fn((i32, i32)) -> bool) -> bool {
+        let shared = self
+            .forced
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !shared.is_empty() && shared.iter().copied().any(pred)
+    }
+
     /// Whether the server's game still holds chunk `(x, z)` of a region's section.
     pub(super) fn server_holds(&self, chunk: (i32, i32)) -> bool {
         let held = self
@@ -1954,6 +2008,7 @@ impl Game<'_> {
         let split = self.split_level(&regions, false);
         laps.lap("split_level");
         let shared = Arc::new(SetShared::default());
+        shared.set_forced(&self.streaming.forced);
         // A command on a place of this level runs in the region that owns it (region_scatter.rs).
         self.regions
             .tasks
@@ -2104,6 +2159,7 @@ impl Game<'_> {
         let own = Arc::clone(&set.shared);
         self.streaming.own = Some(Arc::new(move |x, z| own.server_owns((x, z))));
         // The level as its regions read it at the start of their ticks.
+        set.shared.set_forced(&self.streaming.forced);
         self.publish_global();
         self.deliver_away_out_home();
         let pool = Arc::clone(
@@ -2177,23 +2233,7 @@ impl Game<'_> {
             w.refill_entity_ids(&pool);
             // The chunks kept loaded whatever the distance (`/forceload`, a mod's ticket) in the sections this
             // region owns are its streamer's to keep.
-            if !self.streaming.forced.is_empty() || !w.streaming.forced.is_empty() {
-                let mine: std::collections::HashSet<(i32, i32)> = self
-                    .streaming
-                    .forced
-                    .iter()
-                    .copied()
-                    .filter(|&c| {
-                        set.shared
-                            .map
-                            .owner_of_chunk(c)
-                            .is_some_and(|o| o.id == slot.uid)
-                    })
-                    .collect();
-                if w.streaming.forced != mine {
-                    w.streaming.forced = mine;
-                }
-            }
+            sync_region_forced(&self.streaming.forced, &set.shared, slot.uid, w);
             if let (Some(shell), Some(host)) = (w.lan.as_mut(), self.lan.as_ref()) {
                 shell.hub.copy_region_settings(&host.hub);
             }
@@ -2214,6 +2254,7 @@ impl Game<'_> {
             if let Some(w) = slot.game.as_deref_mut() {
                 w.copy_tick_settings_from(self);
                 w.take_save_ask(save);
+                sync_region_forced(&self.streaming.forced, &set.shared, slot.uid, w);
             }
             slot.fresh = false;
             slot.save_sent = save.0;
@@ -3152,22 +3193,7 @@ impl Game<'_> {
     /// the other game holds. Every section next to a ticking one is owned (its ring), so in the steady state none
     /// of the region's ticking chunks is kept still (docs/hosting.md, "Block updates at borders").
     pub(super) fn pause_border_sections(&mut self) {
-        let area = &self.regions.area;
-        let sections: FxHashSet<(i32, i32)> = area
-            .iter()
-            .filter(|&(_, &kind)| kind != super::region_map::Kind::Ring)
-            .map(|(&s, _)| s)
-            .filter(|&(sx, sz)| {
-                (-1..=1).any(|dx| (-1..=1).any(|dz| !area.contains_key(&(sx + dx, sz + dz))))
-            })
-            .collect();
-        // A ring section's own neighbours are not the region's: its chunks tick only when they are a ticking
-        // section's, which then has a ring of its own.
-        let rings = area
-            .iter()
-            .filter(|&(_, &kind)| kind == super::region_map::Kind::Ring)
-            .map(|(&s, _)| s);
-        let sections = sections.into_iter().chain(rings).collect();
+        let sections = paused_border_sections(&self.regions.area);
         self.tickets
             .set_paused(Some(horizon_client::ticket_levels::Paused {
                 shift: SECTION_SHIFT,
@@ -3359,7 +3385,15 @@ impl Game<'_> {
                     .insert(section, super::region_map::Kind::Ring);
             }
         }
-        if stale.len() >= SHRINK_SLACK {
+        let release_stale = stale.len() >= SHRINK_SLACK
+            || (!stale.is_empty()
+                && forced_footprint_dropped(
+                    &link.shared,
+                    &self.streaming.forced,
+                    &self.regions.area,
+                    &desired,
+                ));
+        if release_stale {
             // Given up once its streamer has unloaded their chunks ([`Game::release_left_sections`]).
             let mut leaving = self
                 .regions
@@ -3370,6 +3404,11 @@ impl Game<'_> {
                 self.regions.area.remove(&section);
                 leaving.insert(section);
             }
+            self.streaming.forced.retain(|&c| {
+                self.regions
+                    .area
+                    .contains_key(&(c.0 >> SECTION_SHIFT, c.1 >> SECTION_SHIFT))
+            });
         }
         // A raid or the fight whose ground went to a region carved off, or let go: the server's game hands it on.
         self.send_level_owned_home();
@@ -3568,6 +3607,16 @@ impl Game<'_> {
             link.shared.ask_merge(id, other);
         }
         dest.regions.area = claimed;
+        dest.streaming.forced = self
+            .streaming
+            .forced
+            .iter()
+            .copied()
+            .filter(|&c| layout.of_chunk(c).is_some())
+            .collect();
+        self.streaming
+            .forced
+            .retain(|&c| layout.of_chunk(c).is_none());
         dest.regions.topology_seen = None;
         let born_link = RegionLink { id, ..link.clone() };
         dest.own_region_streaming(&born_link);
@@ -3594,6 +3643,7 @@ impl Game<'_> {
             let have = self.regions.area.entry(section).or_insert(kind);
             *have = (*have).max(kind);
         }
+        self.streaming.forced.extend(b.streaming.forced.drain());
         // Its sections on their way out are this game's now (the map reassigns them), and leave from here.
         let left: Vec<_> = b
             .regions
@@ -3718,6 +3768,67 @@ impl Game<'_> {
         }
         merged
     }
+}
+
+/// Copies the forced chunks whose centre section `uid` actively owns into worker region `w`.
+fn sync_region_forced(
+    server_forced: &std::collections::HashSet<(i32, i32)>,
+    shared: &SetShared,
+    uid: RegionId,
+    w: &mut Game<'_>,
+) {
+    if server_forced.is_empty() && w.streaming.forced.is_empty() {
+        return;
+    }
+    let mine: std::collections::HashSet<(i32, i32)> = server_forced
+        .iter()
+        .copied()
+        .filter(|&c| {
+            shared.map.owner_of_chunk(c).is_some_and(|o| o.id == uid)
+                && w.regions
+                    .area
+                    .contains_key(&(c.0 >> SECTION_SHIFT, c.1 >> SECTION_SHIFT))
+        })
+        .collect();
+    if w.streaming.forced != mine {
+        w.streaming.forced = mine;
+    }
+}
+
+/// Sections of `area` kept still by [`Game::pause_border_sections`]: every ring section, and every non-ring
+/// section missing at least one of its eight neighbour sections in `area`.
+fn paused_border_sections(area: &Area) -> FxHashSet<(i32, i32)> {
+    let sections = area
+        .iter()
+        .filter(|&(_, &kind)| kind != super::region_map::Kind::Ring)
+        .map(|(&s, _)| s)
+        .filter(|&(sx, sz)| {
+            (-1..=1).any(|dx| (-1..=1).any(|dz| !area.contains_key(&(sx + dx, sz + dz))))
+        });
+    // A ring section's own neighbours are not the region's: its chunks tick only when they are a ticking
+    // section's, which then has a ring of its own.
+    let rings = area
+        .iter()
+        .filter(|&(_, &kind)| kind == super::region_map::Kind::Ring)
+        .map(|(&s, _)| s);
+    sections.chain(rings).collect()
+}
+
+/// Whether any forced chunk's 5×5 `FULL` footprint overlaps a section in `area` that `desired` dropped.
+fn forced_footprint_dropped(
+    shared: &SetShared,
+    local: &std::collections::HashSet<(i32, i32)>,
+    area: &Area,
+    desired: &Area,
+) -> bool {
+    let dropped = |c: (i32, i32)| {
+        let (x0, x1) = ((c.0 - 2) >> SECTION_SHIFT, (c.0 + 2) >> SECTION_SHIFT);
+        let (z0, z1) = ((c.1 - 2) >> SECTION_SHIFT, (c.1 + 2) >> SECTION_SHIFT);
+        (x0..=x1).any(|sx| {
+            (z0..=z1).any(|sz| !desired.contains_key(&(sx, sz)) && area.contains_key(&(sx, sz)))
+        })
+    };
+    shared.any_forced_in(dropped) || local.iter().copied().any(dropped)
 }
 
 /// The chunks region game `w` holds.
@@ -5235,6 +5346,152 @@ pub(super) mod tests {
         let apart = Regions::with_anchors(none, &players, 3, &far);
         assert_eq!(apart.count, 2);
         assert_eq!(apart.of_chunk((400, 0)), None);
+    }
+
+    /// A forced chunk at `(963, 1015)` (section `(240, 253)`) whose 3×3/5×5 ticking footprint crosses into
+    /// section `(241, 254)` stays whole and unpaused when a player's view reaches `(241, 254)` without
+    /// `(240, 253)`, merges two workers approaching from opposite sides, and stays on the root level when no
+    /// player is near.
+    #[test]
+    fn forced_chunk_footprint_stays_unsplit_and_unpaused_across_section_boundaries() {
+        let center = (963, 1015);
+        let border_ticking = (964, 1016);
+        assert_eq!(
+            (center.0 >> SECTION_SHIFT, center.1 >> SECTION_SHIFT),
+            (240, 253)
+        );
+        assert_eq!(
+            (
+                border_ticking.0 >> SECTION_SHIFT,
+                border_ticking.1 >> SECTION_SHIFT
+            ),
+            (241, 254)
+        );
+        // Player at (975, 1027) with view = view_distance + 1 = 11 claims sections 241..=246 x 254..=259:
+        // it reaches (241, 254) without reaching (240, 253). A second player at (0, 0) keeps two regions.
+        let view = 11;
+        let players = [(0, 0), (975, 1027)];
+        let none: [(i32, i32); 0] = [];
+
+        // Baseline without forced anchors: the footprint splits across the section boundary and (241, 254)
+        // is paused as a border section.
+        let unanchored = Regions::new(none, &players, view);
+        let near_r = unanchored
+            .of_chunk(border_ticking)
+            .expect("player view claims (241, 254)");
+        assert_eq!(
+            unanchored.of_chunk(center),
+            None,
+            "without forced anchors the forced centre stays on the root level"
+        );
+        assert!(
+            paused_border_sections(&unanchored.area_of(near_r)).contains(&(241, 254)),
+            "without forced anchors (241, 254) is paused on the region border"
+        );
+
+        // Publish the forced chunk through `SetShared` (as `resident_turn` / initial split does for worker
+        // regions whose own `streaming.forced` is still empty).
+        let shared = SetShared::default();
+        let server_forced: std::collections::HashSet<(i32, i32)> = [center].into_iter().collect();
+        shared.set_forced(&server_forced);
+        let mut anchors = Vec::new();
+        shared.extend_forced_anchors(&std::collections::HashSet::new(), &mut anchors);
+        assert_eq!(
+            anchors,
+            vec![(center, super::super::region_level_data::FORCED_ANCHOR)]
+        );
+
+        // With forced anchors, the player's region claims the entire 5x5 FULL footprint (including the
+        // forced centre in (240, 253)) and its surrounding border sections, while the far player stays
+        // in a separate region.
+        let anchored = Regions::with_anchors(none, &players, view, &anchors);
+        assert_eq!(anchored.count, 2);
+        let owner = anchored
+            .of_chunk(center)
+            .expect("forced centre joins the approaching player's region");
+        assert_ne!(owner, anchored.of_chunk((0, 0)).unwrap());
+        for dx in -2..=2 {
+            for dz in -2..=2 {
+                assert_eq!(
+                    anchored.of_chunk((center.0 + dx, center.1 + dz)),
+                    Some(owner),
+                    "5x5 FULL footprint chunk ({}, {}) must stay in the same region",
+                    center.0 + dx,
+                    center.1 + dz
+                );
+            }
+        }
+
+        // `pause_border_sections` must leave every section of the 3x3 block-ticking (and 1x1
+        // entity-ticking) footprint unpaused so the forced ticket ticks all of it.
+        let area = anchored.area_of(owner);
+        let paused = paused_border_sections(&area);
+        for sx in 240..=241 {
+            for sz in 253..=254 {
+                assert!(
+                    !paused.contains(&(sx, sz)),
+                    "forced ticking section ({sx}, {sz}) must not be paused"
+                );
+            }
+        }
+        let mut tickets = horizon_client::ticket_levels::ChunkTickets::default();
+        tickets.set_paused(Some(horizon_client::ticket_levels::Paused {
+            shift: SECTION_SHIFT,
+            sections: paused,
+        }));
+        tickets.update(Some(horizon_client::ticket_levels::Sources {
+            players: vec![(975, 1027)],
+            forced: vec![center],
+            view_distance: 10,
+            simulation_distance: 4,
+            ..Default::default()
+        }));
+        let levels = tickets.levels();
+        assert!(
+            levels.entity_ticking(center.0, center.1),
+            "forced centre must stay entity-ticking"
+        );
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                assert!(
+                    levels.block_ticking(center.0 + dx, center.1 + dz),
+                    "forced 3x3 chunk ({}, {}) must stay block-ticking",
+                    center.0 + dx,
+                    center.1 + dz
+                );
+            }
+        }
+
+        // Two players approaching the forced chunk from opposite sides merge into one region instead of
+        // splitting the forced footprint between two workers.
+        let flanking = Regions::with_anchors(none, &[(950, 1002), (975, 1027)], view, &anchors);
+        assert_eq!(flanking.count, 1);
+        assert_eq!(flanking.of_chunk(center), flanking.of_chunk(border_ticking));
+
+        // When no player is near the forced chunk, no worker region claims any part of its footprint.
+        let far_only = Regions::with_anchors(none, &[(0, 0), (400, 0)], view, &anchors);
+        assert_eq!(far_only.count, 2);
+        for dx in -2..=2 {
+            for dz in -2..=2 {
+                assert_eq!(far_only.of_chunk((center.0 + dx, center.1 + dz)), None);
+            }
+        }
+
+        // Dropping the forced area after the player walks away flags immediate release so the forced
+        // sections do not linger paused as `Kind::Ring` waiting for `SHRINK_SLACK`.
+        let walked_away = Regions::with_anchors(none, &[(1200, 1200)], view, &anchors).area_of(0);
+        assert!(forced_footprint_dropped(
+            &shared,
+            &std::collections::HashSet::new(),
+            &area,
+            &walked_away
+        ));
+        assert!(!forced_footprint_dropped(
+            &shared,
+            &std::collections::HashSet::new(),
+            &area,
+            &area
+        ));
     }
 
     /// What vanilla looks up near a ticking chunk within one section (64 blocks: a villager's job site and
