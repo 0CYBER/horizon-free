@@ -92,9 +92,13 @@ const HURT_TICKS: i32 = 40;
 /// - In a raid: raids are balanced around raiders that act every tick.
 /// - Ridden, riding, with passengers, or led: a rider's input and a lead's pull expect a reply.
 /// - Tamed and not sitting: it follows or defends its owner, and teleports to them.
-/// - A villager actively breeding (`BREED_TARGET` or running `VillagerMakeLove`) or claiming a job
-///   site (`POTENTIAL_JOB_SITE`): `VillagerMakeLove` gives birth only on an exact tick, and job
-///   acquisition stalls under multi-tick throttling.
+/// - A villager actively breeding (`BREED_TARGET` or running `VillagerMakeLove`), claiming a job
+///   site (`POTENTIAL_JOB_SITE`), or actively panicking (`HURT_BY`, `NEAREST_HOSTILE`, or
+///   `Act::Panic` while not lobotomized): `VillagerMakeLove` gives birth only on an exact tick,
+///   job acquisition stalls under multi-tick throttling, and `VillagerPanicTrigger` emits
+///   `GolemCheck` only when `game_time % 100 == 0` while `GOLEM_DETECTED_RECENTLY` decays per
+///   brain tick. Lobotomized villagers are excluded from the panic exemption so frozen panic state
+///   does not keep spinning their server AI ticks.
 pub fn exempt(m: &Mob) -> bool {
     matches!(m.species(), Species::Wither | Species::Warden)
         || m.ai.target.is_some()
@@ -119,6 +123,8 @@ fn villager_active_task(m: &Mob) -> bool {
     super::villager_brain::has_breed_target(m)
         || super::villager_brain::is_making_love(m)
         || super::villager_brain::has_potential_job_site(m)
+        || (super::villager::ext(m).and_then(|e| e.lobotomized) != Some(true)
+            && super::villager_brain::is_panicking(m))
 }
 
 /// Whether the mob runs its AI this tick (`tick_count % interval == 0`). Always, with the setting
@@ -356,6 +362,87 @@ mod tests {
             .set([1, 64, 0]);
         assert!(exempt(&v), "potential_job_site exempts villager from DAB");
         assert_eq!(deciding(&mut v, 60.0), 280);
+        crate::mobs::villager_brain::mem(&mut v)
+            .potential_job_site
+            .clear();
+
+        crate::mobs::villager_brain::mem(&mut v)
+            .nearest_hostile
+            .set(Who::Mob(99));
+        assert!(exempt(&v), "nearest_hostile exempts villager from DAB");
+        assert_eq!(deciding(&mut v, 60.0), 280);
+
+        // Frozen panic state on a lobotomized villager must not bypass DAB throttling.
+        crate::mobs::villager::ext_mut(&mut v).lobotomized = Some(true);
+        assert!(
+            !exempt(&v),
+            "lobotomized villager with stale panic state must stay DAB-throttled"
+        );
+        assert_eq!(deciding(&mut v, 60.0), 20);
+    }
+
+    #[test]
+    fn far_panicking_villager_triggers_golem_check_with_dab_enabled() {
+        // 32 blocks away with defaults -> interval 4, which divides 100. With
+        // `(game_time - v.age) % 4 != 0`, a non-exempt villager would never run
+        // its brain on `game_time % 100 == 0` and would never emit `GolemCheck`.
+        let nearest = Some(Vec3::new(32.5, 64.0, 0.5));
+        assert_eq!(DEFAULTS.interval(32.0 * 32.0), 4);
+
+        let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        let mut v = crate::mobs::villager_brain::test_world::villager(1, Vec3::new(0.5, 64.0, 0.5));
+        let mut zombie_kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        zombie_kind.id = "minecraft:zombie".into();
+        zombie_kind.species = Species::Zombie;
+        zombie_kind.width = 0.6;
+        zombie_kind.height = 1.95;
+        zombie_kind.eye_height = 1.74;
+        let zombie = Mob::new(2, Arc::new(zombie_kind), Vec3::new(3.5, 64.0, 0.5), 0.0);
+
+        let mut golem_check_ticks = Vec::new();
+        for tick in 1_i64..=400 {
+            // Offset `v.age` by 1 so `v.age % 4 == 0` never coincides with `tick % 100 == 0`.
+            v.age = (tick + 1) as u32;
+            let others = [v.seen(None, fx.items()), zombie.seen(None, fx.items())];
+            let mut w = fx.mob_world(&others, tick, 6_000 + tick);
+            w.nearest_player = nearest;
+            let mut events = Vec::new();
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut v, &w, &mut lr, &mut events);
+            if events
+                .iter()
+                .any(|e| matches!(e, MobEvent::GolemCheck { mob: 1, needed: 3 }))
+            {
+                golem_check_ticks.push(tick);
+            }
+        }
+        assert!(
+            exempt(&v),
+            "panicking villager near a zombie must stay exempt from DAB"
+        );
+        assert_eq!(
+            golem_check_ticks,
+            vec![100, 200, 300, 400],
+            "panicking villager 32 blocks from player must emit GolemCheck on every game_time % 100 == 0 \
+             despite (game_time - age) % 4 != 0"
+        );
+
+        // Once the zombie is gone, the villager calms down and returns to DAB throttling.
+        for tick in 401_i64..=500 {
+            v.age = (tick + 1) as u32;
+            let others = [v.seen(None, fx.items())];
+            let mut w = fx.mob_world(&others, tick, 6_000 + tick);
+            w.nearest_player = nearest;
+            let mut events = Vec::new();
+            let mut lr = fx.damage_level(&mut lent);
+            step_with(Some(DEFAULTS), &mut v, &w, &mut lr, &mut events);
+        }
+        assert!(
+            !exempt(&v),
+            "villager must return to DAB throttling after the hostile leaves"
+        );
     }
 
     #[test]

@@ -4678,6 +4678,10 @@ pub(super) fn is_making_love(m: &Mob) -> bool {
     }
     brain(m).is_some_and(|b| b.list.iter().any(|e| running(&e.b)))
 }
+/// Whether the villager is panicking (threatened by a hostile, recently hurt, or in `Act::Panic`).
+pub(super) fn is_panicking(m: &Mob) -> bool {
+    panic_condition(m) || brain(m).is_some_and(|b| b.is_active(Act::Panic))
+}
 /// The memories other villagers read: the interaction target, the path's
 /// nodes (while it is not done), whether a golem was seen lately and the
 /// last sleep.
