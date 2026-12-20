@@ -4801,6 +4801,31 @@ mod tests {
     }
 
     #[test]
+    fn potion_tags_resolve_both_freezing_potions() {
+        let root = std::env::temp_dir().join(format!("horizon-potion-tags-{}", std::process::id()));
+        let dir = root.join("data/minecraft/tags/potion");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("tradeable.json"),
+            json!({"values": ["minecraft:swiftness", "minecraft:freezing", "minecraft:long_freezing"]}).to_string(),
+        )
+        .unwrap();
+        let tags = load_tag_lists(&root, "potion", &PackOverlay::NONE).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            tags.get("minecraft:tradeable").map(Vec::as_slice),
+            Some(
+                [
+                    "minecraft:swiftness".to_owned(),
+                    "minecraft:freezing".to_owned(),
+                    "minecraft:long_freezing".to_owned()
+                ]
+                .as_slice()
+            )
+        );
+    }
+
+    #[test]
     fn malformed_tag_files_are_skipped_and_valid_ones_still_load() {
         let root = std::env::temp_dir().join(format!(
             "horizon-tag-malformed-{}-{}",

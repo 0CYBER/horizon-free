@@ -905,6 +905,8 @@ pub const VANILLA_POTIONS: &[&str] = &[
     "minecraft:weaving",
     "minecraft:oozing",
     "minecraft:infested",
+    "minecraft:freezing",
+    "minecraft:long_freezing",
 ];
 
 /// One `set_attributes` modifier row `(modifier id, attribute id,
