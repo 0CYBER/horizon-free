@@ -5,6 +5,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
+use horizon_platform::mod_package::index::record::MAX_INDEX;
 use horizon_release_sign::{
     dist,
     dist_store::{self, Anchor},
@@ -21,7 +22,6 @@ use tokio::sync::Mutex;
 
 const FRESH: Duration = Duration::from_secs(30);
 const DEADLINE: Duration = Duration::from_secs(7);
-const MAX_INDEX: u64 = 4 << 20;
 
 type Entry = (Instant, Result<Bytes, ()>);
 
@@ -330,6 +330,75 @@ mod tests {
         std::fs::remove_dir_all(&records).unwrap();
         assert!(load(Some(list(1)), index).is_err());
         assert_eq!(load(Some(list(2)), index).unwrap().as_ref(), index);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn signed_index_accepts_over_4_mib_and_refuses_over_16_mib() {
+        let key = SigningKey::generate().unwrap().0;
+        let sign = |kind, seq, body: serde_json::Value| {
+            let payload =
+                dist::make_payload(kind, 1, seq, "t", body.to_string().as_bytes()).unwrap();
+            let mut envelope = Envelope::new(&payload);
+            envelope.sign(kind, &key).unwrap();
+            envelope.to_bytes()
+        };
+        let roles = sign(
+            Kind::Roles,
+            0,
+            json!({
+                "root": {"keys": [key.public_base64()], "threshold": 1},
+                "releases": [], "launcher": [], "registry": [key.public_base64()],
+                "floors": {"releases": 0, "registry": 0},
+            }),
+        );
+        let anchor = Anchor {
+            root: Root::new(vec![key.public()], 1).unwrap(),
+            chain: &[&roles],
+        };
+        let dir = std::env::temp_dir().join(format!("registry-cap-{}", anchor.root.digest()));
+        std::fs::create_dir(&dir).unwrap();
+        let records = dir.join("registry.dist");
+        let database_path = dir.join("registry.sqlite3");
+
+        let over_4_mib = vec![b'a'; (4 << 20) + 1];
+        let digest = sha256_hex(&over_4_mib);
+        let accepted_list = sign(
+            Kind::Registry,
+            1,
+            json!({
+                "index": {"size": over_4_mib.len(), "sha256": digest},
+                "bases": ["https://dl.playhorizon.dev/mods/{tag}/{file}"],
+            }),
+        );
+        let database =
+            std::sync::Mutex::new(crate::ratings::Ratings::open(&database_path).unwrap());
+        let fetched = refresh(&records, &anchor, &database, |url, _| match url {
+            "https://dl.playhorizon.dev/dist/registry.json" => Ok(Some(accepted_list.clone())),
+            "https://dl.playhorizon.dev/dist/roles-2.json" => Ok(None),
+            _ if url == format!("https://dl.playhorizon.dev/mods/objects/{digest}") => {
+                Ok(Some(over_4_mib.clone()))
+            }
+            _ => panic!("unexpected mirror request {url}"),
+        })
+        .unwrap();
+        assert_eq!(fetched.len(), (4 << 20) + 1);
+
+        let over_16_mib_list = sign(
+            Kind::Registry,
+            2,
+            json!({
+                "index": {"size": (16u64 << 20) + 1, "sha256": digest},
+                "bases": ["https://dl.playhorizon.dev/mods/{tag}/{file}"],
+            }),
+        );
+        let refused = refresh(&records, &anchor, &database, |url, _| match url {
+            "https://dl.playhorizon.dev/dist/registry.json" => Ok(Some(over_16_mib_list.clone())),
+            "https://dl.playhorizon.dev/dist/roles-2.json" => Ok(None),
+            _ => panic!("unexpected mirror request {url}"),
+        })
+        .unwrap_err();
+        assert!(refused.contains("larger"), "unexpected error: {refused}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
