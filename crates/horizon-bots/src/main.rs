@@ -1,4 +1,4 @@
-//! `horizon-bots`: load-test bots for any Minecraft Java Edition 26.4 server, vanilla, Paper or Horizon
+//! `horizon-bots`: load-test bots for any Minecraft Java Edition 26.4.1 server, vanilla, Paper or Horizon
 //! (docs/server.md, section 9). Each bot logs in offline, goes through configuration as vanilla's client
 //! does, answers keep-alives and pings, accepts teleports, acknowledges chunk batches, and moves at 20 Hz.
 //!
@@ -67,7 +67,7 @@ use std::{
 };
 
 const HELP: &str = "\
-horizon-bots: load-test bots for a Minecraft Java Edition 26.4 server (offline mode, creative)
+horizon-bots: load-test bots for a Minecraft Java Edition 26.4.1 server (offline mode, creative)
 
   --server HOST:PORT     default 127.0.0.1:25565
   --bots N               default 10

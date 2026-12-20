@@ -113,7 +113,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-core` | Simulation primitives: Java `Random`s, `jmath` (HotSpot-exact `Math`), positions, noise, density, paletted storage, `version.rs` (the pinned version) |
 | `horizon-simd` | Zero-dependency, Google Highway-inspired portable SIMD (`AVX-512F`, `AVX2`, `SSE4.1`, `SSE2`, `ARM64 NEON`, `WASM SIMD128`, `Scalar`) and FFTW3-style CPU wisdom dispatcher (`HORIZON_SIMD` env override), isolating `core::arch` intrinsics so engine crates keep `#![forbid(unsafe_code)]` |
 | `horizon-guest-stack` | Guest thread-stack reservations and executable startup, with no allocator dependency |
-| `horizon-protocol` | Network protocol 778: codecs, framing, encryption, `packets/{handshake,status,login,configuration,play}.rs`, `entity_data.rs` |
+| `horizon-protocol` | Network protocol 779: codecs, framing, encryption, `packets/{handshake,status,login,configuration,play}.rs`, `entity_data.rs` |
 | `horizon-assets` | Resource decoding: block-state and item models, baking, atlases |
 | `horizon-prepare` | Builds `.local/horizon-client/26.4.1` from the player's own Minecraft install (runs the Java exporters) |
 | `horizon-game-discovery` | Directory-derived `game/` module declarations for builds: area folders, `.game-area` markers, header cfg/visibility |

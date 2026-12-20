@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// What an agent reads before its first call.
 const INSTRUCTIONS: &str = concat!(
-    "Run and moderate a Horizon (Minecraft Java Edition 26.4) server. Start with status and players. Moderation tools (kick, ban, pardon, ban_ip, op, whitelist...) run vanilla's console commands and answer `changed` and the console's lines; events and logs read what happened since a number they return. Destructive and privilege-granting tools (run_command, kick, ban, ban_ip, op, deop, delete_backup, restore, restart, stop) need confirm: true, once the server owner agreed. ",
+    "Run and moderate a Horizon (Minecraft Java Edition 26.4.1) server. Start with status and players. Moderation tools (kick, ban, pardon, ban_ip, op, whitelist...) run vanilla's console commands and answer `changed` and the console's lines; events and logs read what happened since a number they return. Destructive and privilege-granting tools (run_command, kick, ban, ban_ip, op, deop, delete_backup, restore, restart, stop) need confirm: true, once the server owner agreed. ",
     horizon_mcp::untrusted_rule!()
 );
 
