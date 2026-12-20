@@ -51,6 +51,7 @@ fn displayed_trade_items_have_no_drop_chance_and_clear_restores_it() {
             level,
             events: &mut events,
             now: 0,
+            delta: 1,
             refresh: false,
         };
         let mut behavior = show_trades();

@@ -40,7 +40,7 @@ fn shape_tag(shape: &VoxelShape) -> Tag {
     ])
 }
 
-fn state_facts(name: &str, solid: bool) -> crate::blocks::StateFacts {
+fn state_facts(name: &str, solid: bool, classes: &[&str]) -> crate::blocks::StateFacts {
     let sound: Arc<str> = Arc::from("");
     crate::blocks::StateFacts {
         name: Arc::from(name),
@@ -80,7 +80,7 @@ fn state_facts(name: &str, solid: bool) -> crate::blocks::StateFacts {
         outline_offset: false,
         legacy_solid: solid,
         sturdy_full: if solid { 0x3f } else { 0 },
-        classes: Arc::from([]),
+        classes: classes.iter().map(|c| Arc::from(*c)).collect(),
         outline: Arc::from([]),
         outline_edges: Arc::from([]),
         map_color: 0,
@@ -121,12 +121,24 @@ fn shared() -> &'static Shared {
                     ]),
                 ),
             ]),
+            Tag::compound([("id", Tag::String("minecraft:composter".into()))]),
+            Tag::compound([("id", Tag::String("minecraft:farmland".into()))]),
+            Tag::compound([
+                ("id", Tag::String("minecraft:wheat".into())),
+                (
+                    "properties",
+                    Tag::compound([("age", Tag::String("0".into()))]),
+                ),
+            ]),
         ];
         let defaults = Tag::compound([
             ("minecraft:air", Tag::Int(0)),
             ("minecraft:stone", Tag::Int(1)),
             ("minecraft:lectern", Tag::Int(2)),
             ("minecraft:red_bed", Tag::Int(3)),
+            ("minecraft:composter", Tag::Int(4)),
+            ("minecraft:farmland", Tag::Int(5)),
+            ("minecraft:wheat", Tag::Int(6)),
         ]);
         let registry: &'static BlockRegistry = Box::leak(Box::new(
             BlockRegistry::from_nbt(&Tag::compound([
@@ -138,10 +150,13 @@ fn shared() -> &'static Shared {
         ));
         let facts = crate::blocks::BlockFacts {
             states: vec![
-                state_facts("minecraft:air", false),
-                state_facts("minecraft:stone", true),
-                state_facts("minecraft:lectern", true),
-                state_facts("minecraft:red_bed", false),
+                state_facts("minecraft:air", false, &[]),
+                state_facts("minecraft:stone", true, &[]),
+                state_facts("minecraft:lectern", true, &[]),
+                state_facts("minecraft:red_bed", false, &[]),
+                state_facts("minecraft:composter", true, &[]),
+                state_facts("minecraft:farmland", true, &["FarmlandBlock"]),
+                state_facts("minecraft:wheat", false, &["CropBlock"]),
             ],
             air: BlockStateId(0),
             woods: Default::default(),
@@ -158,7 +173,7 @@ fn shared() -> &'static Shared {
                         ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
                         ("states", Tag::List(states.clone())),
                         ("shapes", Tag::List(vec![empty_shape, full_shape])),
-                        ("cached_shapes", Tag::IntArray(vec![0, 1, 1, 0])),
+                        ("cached_shapes", Tag::IntArray(vec![0, 1, 1, 0, 1, 1, 0])),
                     ]),
                     registry,
                 )
@@ -201,6 +216,9 @@ fn shared() -> &'static Shared {
                         ("minecraft:stone", block_props()),
                         ("minecraft:lectern", block_props()),
                         ("minecraft:red_bed", block_props()),
+                        ("minecraft:composter", block_props()),
+                        ("minecraft:farmland", block_props()),
+                        ("minecraft:wheat", block_props()),
                     ]),
                 ),
             ]),
@@ -234,6 +252,27 @@ fn shared() -> &'static Shared {
                 ),
                 (
                     "minecraft:red_bed".to_owned(),
+                    LandingDefinition {
+                        fall: FallDefinition::Default,
+                        shelf_mushroom_bounce: false,
+                    },
+                ),
+                (
+                    "minecraft:composter".to_owned(),
+                    LandingDefinition {
+                        fall: FallDefinition::Default,
+                        shelf_mushroom_bounce: false,
+                    },
+                ),
+                (
+                    "minecraft:farmland".to_owned(),
+                    LandingDefinition {
+                        fall: FallDefinition::Default,
+                        shelf_mushroom_bounce: false,
+                    },
+                ),
+                (
+                    "minecraft:wheat".to_owned(),
                     LandingDefinition {
                         fall: FallDefinition::Default,
                         shelf_mushroom_bounce: false,
@@ -477,4 +516,321 @@ fn is_making_love_detects_running_make_love_inside_gate() {
         !is_making_love(&m),
         "stops reporting once MakeLove finishes"
     );
+}
+
+pub(crate) fn zombie(id: u32, pos: Vec3) -> Mob {
+    let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+    kind.id = "minecraft:zombie".into();
+    kind.species = Species::Zombie;
+    kind.width = 0.6;
+    kind.height = 1.95;
+    kind.eye_height = 1.74;
+    Mob::new(id, Arc::new(kind), pos, 0.0)
+}
+
+#[test]
+fn panic_trigger_fires_golem_check_under_dab_despite_phase_offset() {
+    let mut fx = Fixture::new();
+    let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+    let mut v = villager(1, Vec3::new(0.5, 64.0, 0.5));
+    let z = zombie(2, Vec3::new(3.5, 64.0, 0.5));
+
+    // Simulate DAB interval = 4 with `(game_time - v.age) % 4 != 0`: brain runs only on
+    // ticks 3, 7, 11, ..., so `game_time % 100 == 0` is NEVER visited.
+    let mut golem_check_ticks = Vec::new();
+    for game_time in 1_i64..=350 {
+        v.age = (game_time + 1) as u32;
+        if !v.age.is_multiple_of(4) {
+            continue;
+        }
+        assert_ne!(
+            game_time % 100,
+            0,
+            "test setup must never tick on game_time % 100 == 0"
+        );
+        let others = [v.seen(None, fx.items()), z.seen(None, fx.items())];
+        let w = fx.mob_world(&others, game_time, 6_000 + game_time);
+        let mut events = Vec::new();
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut events);
+        if events
+            .iter()
+            .any(|e| matches!(e, MobEvent::GolemCheck { mob: 1, needed: 3 }))
+        {
+            golem_check_ticks.push(game_time);
+        }
+    }
+    assert!(
+        golem_check_ticks.len() >= 3,
+        "B::PanicTrigger must emit GolemCheck across 100-tick boundaries under DAB interval 4, \
+         got ticks {golem_check_ticks:?}"
+    );
+
+    // Without DAB (`delta == 1`), GolemCheck must still fire strictly on `game_time % 100 == 0`.
+    let mut v_vanilla = villager(3, Vec3::new(0.5, 64.0, 0.5));
+    let mut vanilla_ticks = Vec::new();
+    for game_time in 1_i64..=350 {
+        v_vanilla.age = game_time as u32;
+        let others = [v_vanilla.seen(None, fx.items()), z.seen(None, fx.items())];
+        let w = fx.mob_world(&others, game_time, 6_000 + game_time);
+        let mut events = Vec::new();
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v_vanilla, &w, &mut lr, &mut events);
+        if events
+            .iter()
+            .any(|e| matches!(e, MobEvent::GolemCheck { mob: 3, needed: 3 }))
+        {
+            vanilla_ticks.push(game_time);
+        }
+    }
+    assert!(
+        vanilla_ticks.len() >= 3 && vanilla_ticks.iter().all(|t| t % 100 == 0),
+        "non-DAB ticks must fire strictly on game_time % 100 == 0, got {vanilla_ticks:?}"
+    );
+}
+
+#[test]
+fn memory_ttl_and_hostile_sensor_advance_by_real_elapsed_ticks_under_dab() {
+    let mut fx = Fixture::new();
+    let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+    // 1) `golem_detected_recently` (599-tick TTL) must expire in 600 real ticks under DAB (interval = 4),
+    //    without `sync()` stretching `golem_until`.
+    let mut v = villager(1, Vec3::new(0.5, 64.0, 0.5));
+    let w0 = fx.mob_world(&[], 100, 3_000);
+    {
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w0, &mut lr, &mut Vec::new());
+    }
+    golem_detected(&mut v, 100);
+    assert_eq!(crate::mobs::villager::ext(&v).unwrap().golem_until, 700);
+
+    for game_time in (104_i64..=696).step_by(4) {
+        let w = fx.mob_world(&[], game_time, 3_000 + game_time);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+        assert!(
+            mem_ref(&v).unwrap().golem_detected_recently.present(),
+            "golem memory must still be present at game_time {game_time}"
+        );
+        assert_eq!(
+            crate::mobs::villager::ext(&v).unwrap().golem_until,
+            700,
+            "sync must not stretch golem_until under DAB at game_time {game_time}"
+        );
+    }
+    let w_end = fx.mob_world(&[], 700, 3_700);
+    {
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w_end, &mut lr, &mut Vec::new());
+    }
+    assert!(
+        !mem_ref(&v).unwrap().golem_detected_recently.present(),
+        "golem_detected_recently must expire after 600 real ticks under DAB"
+    );
+    assert_eq!(crate::mobs::villager::ext(&v).unwrap().golem_until, 0);
+
+    // 2) `sense_hostiles` must detect a nearby zombie within ~20-40 real ticks under DAB
+    //    (both interval = 4 and interval = 20), not stretched to 80-400 ticks.
+    let z = zombie(2, Vec3::new(3.5, 64.0, 0.5));
+    for interval in [4_i64, 20_i64] {
+        let mut v_sense = villager(10 + interval as u32, Vec3::new(0.5, 64.0, 0.5));
+        let mut detected_at = None;
+        for step_idx in 0_i64..=5 {
+            let game_time = 1 + step_idx * interval;
+            v_sense.age = game_time as u32;
+            let others = [v_sense.seen(None, fx.items()), z.seen(None, fx.items())];
+            let w = fx.mob_world(&others, game_time, 6_000 + game_time);
+            let mut lr = fx.damage_level(&mut lent);
+            tick(&mut v_sense, &w, &mut lr, &mut Vec::new());
+            if mem_ref(&v_sense).is_some_and(|mm| mm.nearest_hostile.present()) {
+                detected_at = Some(game_time);
+                break;
+            }
+        }
+        assert!(
+            detected_at.is_some_and(|t| t <= 41),
+            "sense_hostiles under DAB interval {interval} must detect zombie within 41 real ticks, \
+             got {detected_at:?}"
+        );
+    }
+}
+
+#[test]
+fn use_bonemeal_triggers_under_dab_even_when_age_is_never_divisible_by_ten() {
+    let mut fx = Fixture::new();
+    fx.set(0, 63, 0, "minecraft:farmland");
+    fx.set(0, 64, 0, "minecraft:wheat");
+    fx.set(1, 64, 0, "minecraft:composter");
+    let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+    let mut farmer = villager(1, Vec3::new(0.5, 64.0, 0.5));
+    farmer.extra.profession = crate::mobs::villager::ProfessionState::from_id("minecraft:farmer");
+    farmer.extra.home = Some([1, 64, 0]);
+    crate::mobs::villager::ext_mut(&mut farmer).inventory =
+        vec![crate::items::ItemStack::new("minecraft:bone_meal", 8)];
+
+    // Step by DAB interval 4 starting at odd age (1, 5, 9, 13, ...): `m.age % 10` is NEVER 0.
+    // `UseBonemeal` must still start across 10-tick boundaries and emit `MobEvent::Bonemeal`.
+    let mut bonemealed = false;
+    for step_idx in 0_i64..60 {
+        let game_time = 1 + step_idx * 4;
+        farmer.age = game_time as u32;
+        assert_ne!(
+            farmer.age % 10,
+            0,
+            "odd age sequence never hits age % 10 == 0"
+        );
+        let w = fx.mob_world(&[], game_time, 3_000 + game_time);
+        let mut events = Vec::new();
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut farmer, &w, &mut lr, &mut events);
+        if events.iter().any(|e| {
+            matches!(
+                e,
+                MobEvent::Bonemeal {
+                    mob: 1,
+                    pos: [0, 64, 0]
+                }
+            )
+        }) {
+            bonemealed = true;
+            break;
+        }
+    }
+    assert!(
+        bonemealed,
+        "farmer must use bonemeal under DAB interval 4 even when age % 10 != 0 on every AI tick"
+    );
+}
+
+#[test]
+fn golem_detected_written_while_brain_skipped_only_ages_since_write() {
+    let mut fx = Fixture::new();
+    let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+    let mut v = villager(1, Vec3::new(0.5, 64.0, 0.5));
+    {
+        let w = fx.mob_world(&[], 100, 3_000);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    // A memory that existed at t=100 must still age by the full 1000-tick skipped interval.
+    mem(&mut v).potential_job_site.set_ttl([0, 64, 0], 500);
+
+    // While the brain is skipped, a nearby golem summon at t=1000 writes TTL=599 (golem_until=1600).
+    golem_detected(&mut v, 1_000);
+    assert_eq!(crate::mobs::villager::ext(&v).unwrap().golem_until, 1_600);
+
+    // Resuming at t=1100 has delta=1000, but golem_detected_recently only existed for 100 ticks.
+    {
+        let w = fx.mob_world(&[], 1_100, 4_000);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert!(
+        !mem_ref(&v).unwrap().potential_job_site.present(),
+        "memories that existed before the skip still expire over the full delta"
+    );
+    assert!(
+        mem_ref(&v).unwrap().golem_detected_recently.present(),
+        "golem_detected written at t=1000 must stay alive when resuming at t=1100"
+    );
+    assert_eq!(mem_ref(&v).unwrap().golem_detected_recently.ttl(), 499);
+    assert_eq!(crate::mobs::villager::ext(&v).unwrap().golem_until, 1_600);
+
+    // Still present at t=1599 (TTL 0), then expires at t=1600.
+    {
+        let w = fx.mob_world(&[], 1_599, 4_499);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert!(mem_ref(&v).unwrap().golem_detected_recently.present());
+    assert_eq!(mem_ref(&v).unwrap().golem_detected_recently.ttl(), 0);
+    assert_eq!(crate::mobs::villager::ext(&v).unwrap().golem_until, 1_600);
+
+    {
+        let w = fx.mob_world(&[], 1_600, 4_500);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert!(!mem_ref(&v).unwrap().golem_detected_recently.present());
+    assert_eq!(crate::mobs::villager::ext(&v).unwrap().golem_until, 0);
+}
+
+#[test]
+fn sensor_timer_carries_overshoot_only_when_delta_exceeds_one() {
+    let mut fx = Fixture::new();
+    let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+    let mut v = villager(1, Vec3::new(0.5, 64.0, 0.5));
+    {
+        let w = fx.mob_world(&[], 10, 3_000);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+
+    // 1) Vanilla `delta == 1`: a sensor initialized to 0 drops to -1 and resets to full rate (20).
+    brain_mut(&mut v).sensors[0] = 0;
+    {
+        let w = fx.mob_world(&[], 11, 3_001);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert_eq!(
+        brain_mut(&mut v).sensors[0],
+        SENSOR_RATES[0],
+        "delta == 1 must keep vanilla's full-rate reset even when sensor started at 0"
+    );
+
+    // 2) DAB `delta > 1`: sensor at 1 with delta = 3 overshoots by 2 -> next period is 18.
+    brain_mut(&mut v).sensors[0] = 1;
+    {
+        let w = fx.mob_world(&[], 14, 3_004);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert_eq!(
+        brain_mut(&mut v).sensors[0],
+        18,
+        "delta > 1 must carry the 2-tick overshoot into the next 20-tick period"
+    );
+
+    // 3) Overshoot >= rate wraps modulo rate and stays in 1..=rate.
+    brain_mut(&mut v).sensors[0] = 1;
+    {
+        let w = fx.mob_world(&[], 39, 3_029);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert_eq!(brain_mut(&mut v).sensors[0], 16);
+
+    brain_mut(&mut v).sensors[0] = 1;
+    {
+        let w = fx.mob_world(&[], 60, 3_050);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+    }
+    assert_eq!(brain_mut(&mut v).sensors[0], SENSOR_RATES[0]);
+
+    // 4) Over 140 ticks stepped by delta = 7 (not dividing 20), carrying overshoot keeps exact
+    //    20-tick cadence (7 fires, landing back at full rate on tick 200).
+    brain_mut(&mut v).sensors[0] = SENSOR_RATES[0];
+    let mut fires = 0;
+    for step in 1_i64..=20 {
+        let now = 60 + step * 7;
+        let before = brain_mut(&mut v).sensors[0];
+        let w = fx.mob_world(&[], now, 3_000 + now);
+        let mut lr = fx.damage_level(&mut lent);
+        tick(&mut v, &w, &mut lr, &mut Vec::new());
+        if before <= 7 {
+            fires += 1;
+        }
+    }
+    assert_eq!(
+        fires, 7,
+        "140 ticks at 20-tick sensor rate must fire 7 times"
+    );
+    assert_eq!(brain_mut(&mut v).sensors[0], SENSOR_RATES[0]);
 }

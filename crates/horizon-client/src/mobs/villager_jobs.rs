@@ -458,6 +458,7 @@ mod yield_job_site_tests {
                 level: &mut lr,
                 events: &mut events,
                 now: 1,
+                delta: 1,
                 refresh: false,
             };
             assert!(yield_job_site(&mut mobs[0], &mut cx));
@@ -545,6 +546,7 @@ mod yield_job_site_tests {
                 level: &mut lr,
                 events: &mut events,
                 now: 1,
+                delta: 1,
                 refresh: false,
             };
             assert!(yield_job_site(&mut mobs[0], &mut cx));

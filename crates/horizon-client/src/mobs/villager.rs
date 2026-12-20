@@ -394,6 +394,9 @@ pub struct Ext {
     /// `[entities] villager_lobotomize`: whether the last check found the villager stuck
     /// (`villager_lobotomy`). Not saved; `None` until the first check.
     pub lobotomized: Option<bool>,
+    /// `[entities] villager_lobotomize`: cached next recheck/restock timestamps
+    /// (`villager_lobotomy`). Not saved; `None` until the first check.
+    pub lobotomy: Option<lobotomy::State>,
 }
 pub mod lobotomy;
 pub fn ext(m: &Mob) -> Option<&Ext> {

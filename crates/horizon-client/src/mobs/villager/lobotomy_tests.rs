@@ -186,13 +186,13 @@ fn a_stuck_librarian_restocks_only_at_its_own_workstation_within_reach() {
                         super::super::ProfessionState::from_id("minecraft:librarian");
                     m.extra.home = Some([x, 64, 0]);
                     m.extra.trade = Some(Box::new(used_librarian_offer()));
-                    let own_workstation = block == "minecraft:lectern";
+                    let lobotomized = block == "minecraft:lectern" && x == 1;
                     assert_eq!(
                         step(&mut m, &w, 100, &mut Vec::new()),
-                        own_workstation,
+                        lobotomized,
                         "{block} at x {x}, day time {day_time}"
                     );
-                    if !own_workstation {
+                    if !lobotomized {
                         restock_at_job_site(&mut m, &w, &mut Vec::new());
                     }
                     let uses = m.extra.trade.as_ref().unwrap().offers[0].uses;
@@ -224,6 +224,14 @@ fn a_released_villager_gets_its_brain_back_at_its_next_check() {
                         registry.default_state("minecraft:lectern").unwrap(),
                     )
                     .unwrap();
+                world
+                    .set(
+                        4,
+                        64,
+                        3,
+                        registry.default_state("minecraft:lectern").unwrap(),
+                    )
+                    .unwrap();
             },
             |w, types| {
                 let mut w = w.clone();
@@ -233,8 +241,10 @@ fn a_released_villager_gets_its_brain_back_at_its_next_check() {
                 m.extra.home = Some([1, 64, 0]);
                 w.game_time = 50;
                 assert!(step(&mut m, &w, 100, &mut Vec::new()), "walled in");
-                // It leaves the cell; the answer stands until the villager's turn (game time + 1 a multiple of 100).
+                // It leaves the cell (staying beside a lectern so reach stays valid); the cached
+                // stuck answer stands until the villager's next recheck turn (game time 99).
                 m.position = Vec3::new(3.5, 64.0, 3.5);
+                m.extra.home = Some([4, 64, 3]);
                 w.game_time = 60;
                 assert!(
                     step(&mut m, &w, 100, &mut Vec::new()),
@@ -445,11 +455,194 @@ fn breaking_workstation_wakes_lobotomized_villager_immediately() {
         "intact lectern allows lobotomy to resume"
     );
 
-    // An unloaded chunk at the remembered job site must not falsely read as air and wake it.
-    villager_brain::mem(&mut m).job_site.set([1_000, 64, 0]);
+    // An unloaded chunk at a within-reach remembered job site (across the chunk border x=31|32)
+    // must not falsely read as air and wake the lobotomized villager.
+    m.position = Vec3::new(31.5, 64.0, 0.5);
+    m.extra.mount = Some(7);
+    villager_brain::mem(&mut m).job_site.set([32, 64, 0]);
     let w = fx.mob_world(&[], 54, 3_000);
     assert!(
         step(&mut m, &w, 100, &mut events),
         "unloaded job-site chunk does not wake lobotomized villager"
+    );
+}
+
+#[test]
+fn lobotomized_villager_restocks_and_rechecks_under_dab_regardless_of_phase() {
+    let mut fx = villager_brain::test_world::Fixture::new();
+    fx.build_cell(0, 0);
+    fx.set(1, 64, 0, "minecraft:lectern");
+
+    // Test all 4 phase offsets `(game_time + id - age) % 4` under DAB interval = 4.
+    // With `m.age = tick + 1` and DAB running only when `m.age % 4 == 0`, ticks are 3, 7, 11, ...;
+    // modulo `(game_time + id) % 300 == 0` permanently phase-locked 3 of these 4 IDs.
+    for id in 1_u32..=4 {
+        let mut m = villager_brain::test_world::villager(id, SPOT);
+        m.extra.profession = super::super::ProfessionState::from_id("minecraft:librarian");
+        m.extra.home = Some([1, 64, 0]);
+        m.extra.trade = Some(Box::new(used_librarian_offer()));
+
+        let mut events = Vec::new();
+        for game_time in 1_i64..=400 {
+            m.age = (game_time + 1) as u32;
+            if !m.age.is_multiple_of(4) {
+                continue;
+            }
+            let w = fx.mob_world(&[], game_time, 3_000);
+            assert!(
+                step(&mut m, &w, 100, &mut events),
+                "villager id {id} stays lobotomized in 1x1 cell at tick {game_time}"
+            );
+        }
+        assert_eq!(
+            m.extra.trade.as_ref().unwrap().offers[0].uses,
+            0,
+            "villager id {id} must restock under DAB interval 4 regardless of phase"
+        );
+
+        // Open the west wall and ensure recheck wakes the villager within ~100 ticks under DAB.
+        fx.set(-1, 64, 0, "minecraft:air");
+        fx.set(-1, 65, 0, "minecraft:air");
+        let mut woke = false;
+        for game_time in 401_i64..=520 {
+            m.age = (game_time + 1) as u32;
+            if !m.age.is_multiple_of(4) {
+                continue;
+            }
+            let w = fx.mob_world(&[], game_time, 3_000);
+            if !step(&mut m, &w, 100, &mut events) {
+                woke = true;
+                break;
+            }
+        }
+        assert!(
+            woke,
+            "villager id {id} must recheck and wake under DAB interval 4 when released"
+        );
+        // Restore the west wall for the next ID.
+        fx.set(-1, 64, 0, "minecraft:stone");
+        fx.set(-1, 65, 0, "minecraft:stone");
+    }
+}
+
+#[test]
+fn booth_villager_beyond_workstation_reach_keeps_brain_until_close() {
+    let mut fx = villager_brain::test_world::Fixture::new();
+    // 2x3 walled booth (6 walkable cells == MAX_ROOM): open cells are x in 0..=2, z in 0..=1.
+    let booth = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)];
+    for x in -1..=3 {
+        for z in -1..=2 {
+            if !booth.contains(&(x, z)) {
+                fx.set(x, 64, z, "minecraft:stone");
+                fx.set(x, 65, z, "minecraft:stone");
+            }
+        }
+    }
+    // Lectern in the east wall at (3, 64, 0).
+    fx.set(3, 64, 0, "minecraft:lectern");
+
+    let mut m = villager_brain::test_world::villager(1, Vec3::new(0.5, 64.0, 0.5));
+    m.extra.profession = super::super::ProfessionState::from_id("minecraft:librarian");
+    m.extra.home = Some([3, 64, 0]);
+    m.extra.trade = Some(Box::new(used_librarian_offer()));
+
+    let w = fx.mob_world(&[], 299, 3_000);
+    assert!(
+        is_stuck(&m, &w),
+        "2x3 booth has <= MAX_ROOM cells so geometry reports stuck"
+    );
+    assert!(
+        !step(&mut m, &w, 100, &mut Vec::new()),
+        "villager standing >= 1.73 blocks from its lectern must keep its brain to avoid restock deadlock"
+    );
+
+    // Once the villager walks adjacent to the lectern (< 1.73 blocks), it can lobotomize and restock.
+    m.position = Vec3::new(2.5, 64.0, 0.5);
+    assert!(
+        step(&mut m, &w, 100, &mut Vec::new()),
+        "villager within 1.73 blocks of its lectern can lobotomize"
+    );
+    assert_eq!(
+        m.extra.trade.as_ref().unwrap().offers[0].uses,
+        0,
+        "lobotomized villager within 1.73 blocks restocks on schedule"
+    );
+}
+
+#[test]
+fn lobotomy_keeps_brain_active_for_hostile_bed_and_farmer_near_farmland() {
+    let mut fx = villager_brain::test_world::Fixture::new();
+    fx.build_cell(0, 0);
+    fx.set(1, 64, 0, "minecraft:lectern");
+
+    let mut lib = villager_brain::test_world::villager(1, SPOT);
+    lib.extra.profession = super::super::ProfessionState::from_id("minecraft:librarian");
+    lib.extra.home = Some([1, 64, 0]);
+    lib.extra.trade = Some(Box::new(used_librarian_offer()));
+
+    let mut events = Vec::new();
+    assert!(
+        step(&mut lib, &fx.mob_world(&[], 10, 3_000), 100, &mut events),
+        "baseline traded librarian in 1x1 cell lobotomizes"
+    );
+
+    // 1) Nearby hostile (zombie within 8 blocks) wakes the villager for iron farms / panic.
+    let near_zombie = villager_brain::test_world::zombie(2, Vec3::new(4.5, 64.0, 0.5));
+    let others_near = [near_zombie.seen(None, fx.items())];
+    assert!(
+        !step(
+            &mut lib,
+            &fx.mob_world(&others_near, 11, 3_000),
+            100,
+            &mut events
+        ),
+        "nearby zombie must keep villager brain active"
+    );
+    let far_zombie = villager_brain::test_world::zombie(2, Vec3::new(12.5, 64.0, 0.5));
+    let others_far = [far_zombie.seen(None, fx.items())];
+    assert!(
+        step(
+            &mut lib,
+            &fx.mob_world(&others_far, 12, 3_000),
+            100,
+            &mut events
+        ),
+        "zombie outside acceptable distance allows lobotomy to resume"
+    );
+
+    // 2) Nearby bed keeps the villager brain active for sleeping and trading-hall iron farms.
+    fx.set(-2, 64, 0, "minecraft:red_bed");
+    assert!(
+        !step(&mut lib, &fx.mob_world(&[], 13, 3_000), 100, &mut events),
+        "nearby bed must keep villager brain active"
+    );
+    fx.set(-2, 64, 0, "minecraft:air");
+    assert!(
+        step(&mut lib, &fx.mob_world(&[], 14, 3_000), 100, &mut events),
+        "removing the bed allows lobotomy to resume"
+    );
+
+    // 3) Farmer adjacent to farmland keeps its brain active (micro crop cells), while a farmer
+    //    without nearby farmland and a librarian beside farmland still lobotomize.
+    fx.set(0, 63, 0, "minecraft:farmland");
+    assert!(
+        step(&mut lib, &fx.mob_world(&[], 15, 3_000), 100, &mut events),
+        "non-farmer beside farmland still lobotomizes"
+    );
+
+    fx.set(1, 64, 0, "minecraft:composter");
+    let mut farmer = villager_brain::test_world::villager(3, SPOT);
+    farmer.extra.profession = super::super::ProfessionState::from_id("minecraft:farmer");
+    farmer.extra.home = Some([1, 64, 0]);
+    farmer.extra.trade = Some(Box::new(used_librarian_offer()));
+    assert!(
+        !step(&mut farmer, &fx.mob_world(&[], 16, 3_000), 100, &mut events),
+        "farmer adjacent to farmland must keep its brain active"
+    );
+
+    fx.set(0, 63, 0, "minecraft:stone");
+    assert!(
+        step(&mut farmer, &fx.mob_world(&[], 17, 3_000), 100, &mut events),
+        "trading-hall farmer without nearby farmland still lobotomizes"
     );
 }
