@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <b>Minecraft 26.4, rewritten from scratch in Rust.</b><br>
+  <b>Minecraft 26.4.1, rewritten from scratch in Rust.</b><br>
   Play on existing worlds and servers.
 </p>
 
@@ -57,7 +57,7 @@
 
 <h2 align="center">What you need</h2>
 
-- **Your own copy of Minecraft: Java Edition.** Horizon ships no Minecraft files. It builds them from the game you bought, so install version 26.4 and start it once.
+- **Your own copy of Minecraft: Java Edition.** Horizon ships no Minecraft files. It builds them from the game you bought, so install version 26.4.1 and start it once.
 - **Windows, macOS or Linux:** Windows on x64 or ARM64, macOS 12 or later, Linux on x86-64.
 
 <h2 align="center">Made by the Horizon Team</h2>

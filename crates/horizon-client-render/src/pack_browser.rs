@@ -188,6 +188,7 @@ fn version_targets(version: &serde_json::Value, target: &str) -> bool {
 
 fn compatible_fallback_versions(game_version: &str) -> &'static [&'static str] {
     match game_version {
+        "26.4.1" => &["26.4", "26.3", "26.2", "26.1", "26.0"],
         "26.4" => &["26.3", "26.2", "26.1", "26.0"],
         _ => &[],
     }

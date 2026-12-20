@@ -158,7 +158,7 @@ jobs:
       - name: Access to the vanilla data
         id: access
         env:
-          SET: ${{ secrets.VANILLA_DATA_DEPLOY_KEY != '' && secrets.VANILLA_DATA_PASSPHRASE_26_4 != '' }}
+          SET: ${{ secrets.VANILLA_DATA_DEPLOY_KEY != '' && secrets.VANILLA_DATA_PASSPHRASE_26_4_1 != '' }}
         run: echo "data=$SET" >> "$GITHUB_OUTPUT"
       # Only a run of main writes the caches every other run starts from (docs/ci-runners.md#hosted-parity): main, the
       # protected default branch, by an event that runs main's own code (a dispatch or a push; the allow-list keeps a
@@ -364,7 +364,7 @@ jobs:
       # on the CPU here (lavapipe), and beside 7 other harnesses remote_fireball saw its egg in 1 of 6 samples, twice
       # (2026-11-23), as on playhorizon. tools/parity.py turns solo off by itself on more than 4 CPUs.
       PARITY_SOLO: "1"
-      DATASET: 26.4-linux-x64
+      DATASET: 26.4.1-linux-x64
     steps:
       - name: Folders for the data, outside the checkout
         run: |
@@ -430,7 +430,7 @@ jobs:
         shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
         env:
           VANILLA_DATA_DEPLOY_KEY: ${{ secrets.VANILLA_DATA_DEPLOY_KEY }}
-          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4 }}
+          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4_1 }}
           GH_TOKEN: ${{ github.token }}
           TRUSTED_SHA: ${{ needs.plan.outputs.trusted }}
           BASH_ENV: ''
@@ -536,7 +536,7 @@ jobs:
         if: steps.entries.outcome == 'success'
         shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
         env:
-          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4 }}
+          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4_1 }}
           GH_TOKEN: ${{ github.token }}
           TRUSTED_SHA: ${{ needs.plan.outputs.trusted }}
           BASH_ENV: ''
@@ -759,7 +759,7 @@ jobs:
         if: ${{ !cancelled() && needs.plan.outputs.saves == 'true' && steps.entries.outcome == 'success' && steps.harnesses.outcome != 'skipped' }}
         shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
         env:
-          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4 }}
+          VANILLA_DATA_PASSPHRASE: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4_1 }}
           GH_TOKEN: ${{ github.token }}
           TRUSTED_SHA: ${{ needs.plan.outputs.trusted }}
           BASH_ENV: ''

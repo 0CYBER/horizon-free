@@ -71,7 +71,7 @@ under the version store and can be rerun alone.
 it:
 
 ```
-versions/26.4/
+versions/26.4.1/
   version.json            Mojang's version JSON (sha1 checked against the manifest)
   jars/client.jar         sha1 checked against version.json
   jars/server.jar         the bundler; server-game.jar beside it, unpacked with sha256 checks

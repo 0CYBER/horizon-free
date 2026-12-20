@@ -1635,7 +1635,7 @@ status-heartbeat-interval=0
         assert_eq!(
             reply.unwrap().unwrap(),
             json!({ "jsonrpc": "2.0", "id": null, "result": {
-                "started": false, "version": { "name": "26.4", "protocol": 778 } } })
+                "started": false, "version": { "name": "26.4.1", "protocol": 779 } } })
         );
     }
 

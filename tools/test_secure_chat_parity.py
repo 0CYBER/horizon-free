@@ -169,7 +169,7 @@ def status(port):
                 return value
     with socket.create_connection(('127.0.0.1', port), timeout=10) as s:
         host = b'127.0.0.1'
-        s.sendall(packet(b'\x00' + lab.varint(778) + lab.varint(len(host)) + host + port.to_bytes(2, 'big') + b'\x01'))
+        s.sendall(packet(b'\x00' + lab.varint(lab.version_info()['protocol_version']) + lab.varint(len(host)) + host + port.to_bytes(2, 'big') + b'\x01'))
         s.sendall(packet(b'\x00'))
         length = read_varint(s)
         data = b''

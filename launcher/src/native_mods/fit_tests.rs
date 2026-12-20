@@ -911,7 +911,7 @@ fn only_api_source_with_matching_uses_can_cross_the_game_upgrade() {
         )
         .unwrap()
     };
-    assert!(matches!(verdict("26.4"), Verdict::Fits { .. }));
+    assert!(matches!(verdict("26.4.1"), Verdict::Fits { .. }));
     assert!(matches!(verdict("26.5"), Verdict::Exact { .. }));
     let path = dir.join("horizon-mod.toml");
     let base = std::fs::read_to_string(&path).unwrap();
@@ -920,7 +920,7 @@ fn only_api_source_with_matching_uses_can_cross_the_game_upgrade() {
         "[[internals]]\nkind='fn'\npath='game::helper'\nhash='int_h1'\n",
     ] {
         std::fs::write(&path, format!("{base}\n{row}")).unwrap();
-        assert!(matches!(verdict("26.4"), Verdict::Exact { .. }));
+        assert!(matches!(verdict("26.4.1"), Verdict::Exact { .. }));
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

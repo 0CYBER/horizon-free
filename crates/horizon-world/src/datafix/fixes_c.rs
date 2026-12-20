@@ -251,6 +251,28 @@ pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
     out.push((key(5125, 0), |cx| {
         cx.each_out(Ty::DataComponents, default_component_sounds)
     }));
+    // V5138 is `SAME_NAMESPACED`: no type changes, only the fix below.
+    out.push((key(5138, 0), |cx| {
+        cx.each(Ty::Chunk, clear_level_chunk_heightmaps)
+    }));
+}
+
+// ------------------------------------------------------------------ 5138
+
+/// `ClearLevelChunkHeightmapsFix`: the four heightmaps a full chunk saved
+/// before 26.4.1 stored are dropped (`WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG`
+/// stay) and primed again from the blocks when the chunk loads.
+fn clear_level_chunk_heightmaps(c: &mut Tag) {
+    if let Some(heightmaps) = c.get_mut("Heightmaps") {
+        for name in [
+            "WORLD_SURFACE",
+            "OCEAN_FLOOR",
+            "MOTION_BLOCKING",
+            "MOTION_BLOCKING_NO_LEAVES",
+        ] {
+            remove(heightmaps, name);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ 4424

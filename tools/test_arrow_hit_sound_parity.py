@@ -48,7 +48,7 @@ def recorded_sounds(folder):
         rows.append(dict(sequence=len(rows), timestamp_ms=stamp, payload=payload.hex()))
     assert rows, 'empty recording'
     (folder / 'packets.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
-    # 120 is ClientboundSoundPacket in pinned protocol 778. Decode and reencode
+    # 120 is ClientboundSoundPacket in the pinned protocol. Decode and reencode
     # with the existing official codec below; no handwritten sound decoder.
     sounds = [r for r in rows if bytes.fromhex(r['payload'])[0] == 120]
     assert sounds, 'no sound packets'

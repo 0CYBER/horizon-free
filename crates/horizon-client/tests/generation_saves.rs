@@ -54,7 +54,7 @@ fn a_5023_world_is_upgraded_to_26_4() {
                 _ => None,
             }
         });
-    assert_eq!(data_version, Some(5136));
+    assert_eq!(data_version, Some(5141));
     assert!(!horizon_client::save::needs_world_upgrade(dir.path()));
 }
 

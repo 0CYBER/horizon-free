@@ -236,7 +236,7 @@ impl Session {
             }
         };
         if state == State::Login
-            && self.version != ServerVersion::Current
+            && !self.version.is_pinned_layout()
             && let Some((ids::login::clientbound::KEY, payload)) = &translated
             && let Ok(hello) = LegacyHello::read(self.version, payload)
         {
@@ -297,7 +297,12 @@ impl Session {
     fn intention(&self, payload: &[u8]) -> Result<Vec<u8>> {
         let mut r = Reader::new(payload);
         let _pinned = r.varint()?;
-        let host = r.string(255)?;
+        // 26.4 and later read a host of 1024 characters, older releases 255.
+        let host = r.string(if self.version.is_pinned_layout() {
+            1024
+        } else {
+            255
+        })?;
         let port = r.u16()?;
         let intent = r.varint()?;
         let next = if intent == handshake::STATUS {

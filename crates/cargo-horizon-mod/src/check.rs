@@ -526,7 +526,7 @@ mod tests {
         assert!(
             report
                 .text()
-                .contains("cozy 1.0.0 (modpack, format 1, for 26.4)")
+                .contains("cozy 1.0.0 (modpack, format 1, for 26.4.1)")
         );
         // A signed content mod passes; a bad signature is still refused.
         let hmod = fixture("coords_hud-0.1.0.hmod");

@@ -153,7 +153,7 @@ fn a_shader_pack_lights_the_faces_itself() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/horizon-client/26.4")
+                .join("../../.local/horizon-client/26.4.1")
         });
     let assets = Assets::load(&root).unwrap();
     let facts = BlockFacts::load(&root, assets.registry).unwrap();
@@ -220,7 +220,7 @@ fn a_shader_pack_lights_every_nether_face_like_an_up_face() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/horizon-client/26.4")
+                .join("../../.local/horizon-client/26.4.1")
         });
     let assets = Assets::load(&root).unwrap();
     let facts = BlockFacts::load(&root, assets.registry).unwrap();
@@ -284,7 +284,7 @@ fn separate_ao_passes_ao_in_alpha_without_darkening_rgb() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/horizon-client/26.4")
+                .join("../../.local/horizon-client/26.4.1")
         });
     let assets = Assets::load(&root).unwrap();
     let facts = BlockFacts::load(&root, assets.registry).unwrap();
@@ -345,7 +345,7 @@ fn reused_mesh_matches_fresh_geometry_across_sections_and_resource_reload() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/horizon-client/26.4")
+                .join("../../.local/horizon-client/26.4.1")
         });
     let assets = Assets::load(&root).unwrap();
     let facts = BlockFacts::load(&root, assets.registry).unwrap();
@@ -527,7 +527,7 @@ fn a_shader_pack_s_still_water_top_starts_at_its_south_west_corner() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/horizon-client/26.4")
+                .join("../../.local/horizon-client/26.4.1")
         });
     let assets = Assets::load(&root).unwrap();
     let facts = BlockFacts::load(&root, assets.registry).unwrap();

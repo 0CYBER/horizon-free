@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn vanilla_trims_are_recoloured() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.4");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.4.1");
         if !root.join("assets/minecraft/textures/trims").is_dir() {
             return;
         }

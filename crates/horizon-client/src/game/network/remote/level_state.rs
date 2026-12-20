@@ -111,7 +111,7 @@ impl Game<'_> {
             let bits = ceil_log2(biomes.len());
             let column = r.chunk_format.layout();
             let noise_biomes =
-                r.session.server_version() != horizon_protocol::adapter::ServerVersion::Current;
+                !r.session.server_version().is_pinned_layout();
             r.chunk_format = Arc::new(
                 ChunkFormat::new(&r.dimension, biomes, bits)
                     .with_noise_biomes(noise_biomes)

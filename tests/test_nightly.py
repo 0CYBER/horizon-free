@@ -1042,12 +1042,12 @@ class OffMainDryRunTests(unittest.TestCase):
         # one exception is the vanilla data, which a dry run needs to build at all: its two secrets go to the game
         # build alone, which gives them only to its data jobs, and only for main's commit or a dry-run/* branch's
         # (game-build.yml's plan; tests/test_ci_parity_fuzz.py).
-        data = {f"      {name}: ${{{{ secrets.{name} }}}}" for name in ("VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4")}
+        data = {f"      {name}: ${{{{ secrets.{name} }}}}" for name in ("VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4_1")}
         self.assertLessEqual(data, set(build.splitlines()))
         for line in build.splitlines():
             if ("secrets." in line or "'release'" in line) and line not in data:
                 self.assertIn(dry, line)
-        self.assertEqual(set(jobs["build"]["secrets"]), {"VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4"})
+        self.assertEqual(set(jobs["build"]["secrets"]), {"VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4_1"})
         self.assertEqual(set(jobs["sdk-publish"]["secrets"]), {"RELEASE_SIGNING_KEY", "RELEASE_SIGNING_KEY_NEXT"})
         self.assertIn(dry, jobs["sdk-publish"]["with"]["publish"])
         sdk = yaml.safe_load((WORKFLOWS / "sdk-publish.yml").read_text())["jobs"]

@@ -219,9 +219,9 @@ gh workflow run parity-hosted.yml --ref <branch> -f full=true                   
 - **The game's data.** Horizon's code never downloads the game. The data comes from `horizon-rust/vanilla-data`, a
   private repository of the maintainers' own Minecraft files.
   - It holds them encrypted (AES-256, zstd) in datasets made with `lab.py prepare`. The current dataset,
-    `26.4-linux-x64`, contains jars and libraries without sources, sounds or other languages.
+    `26.4.1-linux-x64`, contains jars and libraries without sources, sounds or other languages.
   - A read-only deploy key (`VANILLA_DATA_DEPLOY_KEY`) clones it. Workflows pass
-    `VANILLA_DATA_PASSPHRASE_26_4` to the isolated fetch and cache scripts as `VANILLA_DATA_PASSPHRASE`.
+    `VANILLA_DATA_PASSPHRASE_26_4_1` to the isolated fetch and cache scripts as `VANILLA_DATA_PASSPHRASE`.
     Older branches still use the original secret and `26.3-linux-x64`.
   - Those two secrets reach the step that runs `tools/ci/fetch-vanilla-data.sh`, and the passphrase also reaches
     the steps that run `tools/ci/sealed-cache.sh` (below). The scripts write them to a private folder, remove that

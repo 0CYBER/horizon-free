@@ -31,6 +31,7 @@ pub(super) const JUKEBOX_SONG: &str = "minecraft:jukebox_song";
 /// before 1.20.5, which have no known packs).
 fn releases(version: ServerVersion) -> &'static [&'static str] {
     match version {
+        ServerVersion::V26_4 => &["26.4"],
         ServerVersion::V26_3 => &["26.3"],
         ServerVersion::V26_2 => &["26.2"],
         ServerVersion::V26_1 => &["26.1", "26.1.1", "26.1.2"],
@@ -58,6 +59,7 @@ fn table(
     &'static [(&'static str, &'static [&'static str])],
 )> {
     Some(match version {
+        ServerVersion::V26_4 => (tables::v26_4::ABSENT, tables::v26_4::LACKING),
         ServerVersion::V26_3 => (tables::v26_3::ABSENT, tables::v26_3::LACKING),
         ServerVersion::V26_2 => (tables::v26_2::ABSENT, tables::v26_2::LACKING),
         ServerVersion::V26_1 => (tables::v26_1_2::ABSENT, tables::v26_1_2::LACKING),

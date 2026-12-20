@@ -2,7 +2,7 @@
 
 The repository is a flake (`flake.nix`, and the game's packages in `nix/`). It builds Horizon from source with nixpkgs'
 `rustPlatform` and holds none of Mojang's files: the game files still come from `horizon-prepare` and your own
-copy of Minecraft 26.4, as everywhere else ([hosting.md](hosting.md), step 2).
+copy of Minecraft 26.4.1, as everywhere else ([hosting.md](hosting.md), step 2).
 
 | Package | What | Systems |
 |---|---|---|
@@ -73,7 +73,7 @@ horizon-prepare --prepare --server-jar ~/Downloads/server.jar --output ~/horizon
 
 Instead of `resources`, `prepare` runs `horizon-prepare` before the server starts, from files you put on the
 machine yourself: the 26.4 `server.jar` and a copy of the official launcher's game folder with 26.4 played
-once (`versions/26.4`, `libraries`, `assets`), readable by the `horizon-server` user.
+once (`versions/26.4.1`, `libraries`, `assets`), readable by the `horizon-server` user.
 
 ```nix
 services.horizon-server.prepare = {

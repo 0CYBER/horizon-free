@@ -20,7 +20,7 @@ packet_enum!(Serverbound, crate::ids::handshake::serverbound { Intention(Intenti
 
 /// The host limit a server behind a proxy reads the handshake with: `Short.MAX_VALUE`, as Paper does with proxy
 /// forwarding on, for the data a proxy puts after the host (Floodgate's). [`Intention`]'s own codec has vanilla's
-/// 1024 (255 before 26.4).
+/// 1024 (26.4 and 26.4.1 alike).
 pub const PROXY_HOST_LIMIT: usize = 32767;
 
 /// The handshake with its host read up to `host_limit` characters; anything but an intention, or bytes left

@@ -378,7 +378,7 @@ play. Enable packs in the game's Resource Packs screen; importing never changes 
 
 Paths must stay within staging, links are refused, and one import is limited to 65,536 resource files and
 512 MiB of resource bytes (including both override layers). Indexed downloads are limited to 512 MiB each.
-These checks use synthetic packs and temporary profiles; in-game rendering still needs Minecraft 26.4 prepared
+These checks use synthetic packs and temporary profiles; in-game rendering still needs Minecraft 26.4.1 prepared
 resources and has not been verified for this local batch.
 
 `check <jar> <out>` takes one mod jar on its own, as the launcher's mod browser installs it
@@ -893,7 +893,7 @@ through the step-4 upgrader and compares only the mod's own ids and effects.
 
 ```
 python3 tools/neoforge_oracle.py export --jars <mods> --deps <their libraries> --out <work>/oracle/facts.json
-cargo run -p horizon-port-pack-cli -- carry <work> --resources .local/horizon-client/26.4
+cargo run -p horizon-port-pack-cli -- carry <work> --resources .local/horizon-client/26.4.1
 python3 tools/mod_port_harness.py --work <work>      # or --jars/--deps to export first
 ```
 

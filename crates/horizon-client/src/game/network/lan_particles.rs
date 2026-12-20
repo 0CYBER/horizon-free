@@ -430,7 +430,7 @@ impl Game<'_> {
     /// This window plays on an older release's server through the adapter.
     fn older_server(&self) -> bool {
         self.remote.as_ref().is_some_and(|r| {
-            r.session.server_version() != horizon_protocol::adapter::ServerVersion::Current
+            !r.session.server_version().is_pinned_layout()
         })
     }
 

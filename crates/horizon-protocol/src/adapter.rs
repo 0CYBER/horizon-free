@@ -44,6 +44,8 @@ pub mod v26_2;
 mod v26_2_ids;
 pub mod v26_3;
 mod v26_3_ids;
+pub mod v26_4;
+mod v26_4_ids;
 
 pub use client_session::ClientSession;
 pub use session::Session;
@@ -59,6 +61,8 @@ pub enum ServerVersion {
     /// The pinned version ([`crate::PROTOCOL_VERSION`]): nothing to translate.
     #[default]
     Current,
+    /// 26.4: protocol 778, the release before the pinned 26.4.1.
+    V26_4,
     V26_3,
     V26_2,
     /// 26.1, 26.1.1 and 26.1.2: one protocol.
@@ -90,8 +94,9 @@ impl ServerVersion {
     }
 
     /// Newest first.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Current,
+        Self::V26_4,
         Self::V26_3,
         Self::V26_2,
         Self::V26_1,
@@ -108,6 +113,12 @@ impl ServerVersion {
         Self::V1_20_2,
     ];
 
+    /// Whether this server or client lays its packets out as the pinned version does (26.4 and 26.4.1 differ
+    /// only in the game-rule packet): nothing above the id table and `translate::v26_4` applies to it.
+    pub fn is_pinned_layout(self) -> bool {
+        matches!(self, Self::Current | Self::V26_4)
+    }
+
     /// Whether this is `other` or an older release: the translation steps from `other` up apply.
     pub fn at_most(self, other: Self) -> bool {
         let age = |v: Self| Self::ALL.iter().position(|&a| a == v).unwrap_or(0);
@@ -118,6 +129,7 @@ impl ServerVersion {
     pub fn protocol(self) -> i32 {
         match self {
             Self::Current => crate::PROTOCOL_VERSION,
+            Self::V26_4 => v26_4::PROTOCOL,
             Self::V26_3 => v26_3::PROTOCOL,
             Self::V26_2 => v26_2::PROTOCOL,
             Self::V26_1 => v26_1_2::PROTOCOL,
@@ -139,6 +151,7 @@ impl ServerVersion {
     pub fn name(self) -> &'static str {
         match self {
             Self::Current => crate::GAME_VERSION,
+            Self::V26_4 => v26_4::NAME,
             Self::V26_3 => v26_3::NAME,
             Self::V26_2 => v26_2::NAME,
             Self::V26_1 => "26.1",
@@ -192,6 +205,10 @@ impl ServerVersion {
             stacks_in_components: true,
             count_first_templates: true,
             ..BEFORE_26_3
+        };
+        static V26_4: ids::Ids = ids::Ids {
+            quirks: ids::Quirks::NONE,
+            ..v26_4_ids::IDS
         };
         static V26_3: ids::Ids = ids::Ids {
             quirks: ids::Quirks::NONE,
@@ -404,6 +421,7 @@ impl ServerVersion {
         };
         match self {
             Self::Current => None,
+            Self::V26_4 => Some(&V26_4),
             Self::V26_3 => Some(&V26_3),
             Self::V26_2 => Some(&V26_2),
             Self::V26_1 => Some(&V26_1),
@@ -473,6 +491,8 @@ impl ServerVersion {
     fn table(self, state: State, direction: Direction) -> &'static [Option<u8>] {
         match (self, direction) {
             (Self::Current, _) => &[],
+            (Self::V26_4, Direction::Clientbound) => v26_4::clientbound(state),
+            (Self::V26_4, Direction::Serverbound) => v26_4::serverbound(state),
             (Self::V26_3, Direction::Clientbound) => v26_3::clientbound(state),
             (Self::V26_3, Direction::Serverbound) => v26_3::serverbound(state),
             (Self::V26_2, Direction::Clientbound) => v26_2::clientbound(state),

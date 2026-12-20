@@ -7,7 +7,7 @@ fn snbt(s: &str) -> Tag {
 
 #[test]
 fn current_data_is_left_alone() {
-    let mut tag = snbt("{DataVersion: 5136, Status: \"minecraft:full\"}");
+    let mut tag = snbt("{DataVersion: 5141, Status: \"minecraft:full\"}");
     let before = tag.clone();
     update_chunk(&mut tag, "minecraft:overworld", Some("minecraft:noise"));
     assert_eq!(tag, before);
@@ -731,4 +731,25 @@ fn legacy_entities_follow_the_26_4_fixers() {
         text(cloud.get("custom_particle").and_then(|p| p.get("type"))).as_deref(),
         Some("minecraft:mobSpell")
     );
+}
+
+/// `ClearLevelChunkHeightmapsFix` (5138) drops the four stored heightmaps and keeps the worldgen ones.
+#[test]
+fn chunk_heightmaps_saved_before_5138_are_cleared() {
+    let mut chunk = snbt(
+        "{Heightmaps: {WORLD_SURFACE: [L; 1L], OCEAN_FLOOR: [L; 2L], MOTION_BLOCKING: [L; 3L], MOTION_BLOCKING_NO_LEAVES: [L; 4L], WORLD_SURFACE_WG: [L; 5L], OCEAN_FLOOR_WG: [L; 6L]}}",
+    );
+    update(Ty::Chunk, &mut chunk, 5136, 5141);
+    assert_eq!(
+        chunk,
+        snbt("{Heightmaps: {WORLD_SURFACE_WG: [L; 5L], OCEAN_FLOOR_WG: [L; 6L]}}"),
+    );
+
+    let mut newer = snbt("{Heightmaps: {WORLD_SURFACE: [L; 1L]}}");
+    update(Ty::Chunk, &mut newer, 5138, 5141);
+    assert_eq!(newer, snbt("{Heightmaps: {WORLD_SURFACE: [L; 1L]}}"));
+
+    let mut none = snbt("{status: \"minecraft:full\"}");
+    update(Ty::Chunk, &mut none, 5136, 5141);
+    assert_eq!(none, snbt("{status: \"minecraft:full\"}"));
 }

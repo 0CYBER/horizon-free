@@ -147,7 +147,7 @@ pub(super) fn judge_with_game_loader(
     }
     let manifest = &project.bundle.manifest;
     // Game-code fingerprints can establish compatibility between Nightlies
-    // of the same game. Only API-only source may cross the 26.3 -> 26.4 boundary.
+    // of the same game. Only API-only source may cross the 26.4 -> 26.4.1 and 26.3 -> 26.4.1 boundaries.
     let exact = if cross_game
         && (made_for == build
             || !horizon_platform::mod_package::index::previous_game(source_game, target_game))

@@ -47,10 +47,10 @@ import lab  # noqa: E402
 from server_bench import DONE, Server  # noqa: E402
 
 EXE = '.exe' if os.name == 'nt' else ''
-PROTOCOL = 778
+PROTOCOL = lab.version_info()['protocol_version']
 NAME = 'Prox'
 
-# Packet ids of protocol 778 (crates/horizon-protocol/src/ids.rs).
+# Packet ids of the pinned protocol (crates/horizon-protocol/src/ids.rs).
 HANDSHAKE, LOGIN_START, LOGIN_ACK = 0, 0, 3
 CFG_FINISH, CFG_KEEP_ALIVE, CFG_PING, CFG_KNOWN_PACKS, CFG_DISCONNECT = 3, 4, 5, 15, 2
 PLAY_KEEP_ALIVE_IN, PLAY_KEEP_ALIVE_OUT, PLAY_LOGIN, PLAY_DISCONNECT, PLAY_START_CONFIG = 46, 28, 51, 33, 121

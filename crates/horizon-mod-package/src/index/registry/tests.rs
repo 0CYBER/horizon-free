@@ -3,7 +3,7 @@
 use super::*;
 
 const HMOD: &str = "f891bde88f4b841fd35c4f3305bc8904b671ebe9d5ad28d5aecc57e8b23fc3ce";
-const HPACK: &str = "cc3990f378920afa8ddfe0e7e53f065528c82845efe754515642f1427ede5431";
+const HPACK: &str = "12a192331e5a2766b285f79cf750beec96beefd75679da2c8df97250aeb51ac0";
 const HSHADER: &str = "9e7e2f54db26151ff30d4f39a0192b6f82144afa6507d4fffb3157977e15d178";
 
 fn fixtures() -> PathBuf {
@@ -38,7 +38,7 @@ key = "RWS/AoT50ekAULLFG7HiTPTE4eTQEONCCMbKsPE7JBxt3XJ37BY4w7bp"
 [[versions]]
 version = "0.1.0"
 published = "2026-10-24"
-game = "26.4"
+game = "26.4.1"
 file = "coords_hud-0.1.0.hmod"
 sha256 = "{HMOD}"
 signature = """{sig}"""
@@ -61,9 +61,9 @@ source = "https://github.com/horizon-rust/horizon-mods"
 [[versions]]
 version = "1.0.0"
 published = "2026-10-24"
-game = "26.4"
+game = "26.4.1"
 file = "cozy-1.0.0.hpack"
-sha256 = "cc3990f378920afa8ddfe0e7e53f065528c82845efe754515642f1427ede5431"
+sha256 = "12a192331e5a2766b285f79cf750beec96beefd75679da2c8df97250aeb51ac0"
 "#;
 
 const GLOW: &str = r#"id = "glow"
@@ -81,7 +81,7 @@ source = "https://github.com/horizon-rust/horizon-mods"
 [[versions]]
 version = "1.0.0"
 published = "2026-10-26"
-game = "26.4"
+game = "26.4.1"
 file = "glow-1.0.0.hshader"
 sha256 = "9e7e2f54db26151ff30d4f39a0192b6f82144afa6507d4fffb3157977e15d178"
 "#;
@@ -629,7 +629,7 @@ fn a_project_listed_by_its_repository_takes_its_versions_from_releases() {
         published: "2026-10-30",
         notes,
         asset,
-        game: "26.4",
+        game: "26.4.1",
         signature: None,
     };
     let v = release_version(

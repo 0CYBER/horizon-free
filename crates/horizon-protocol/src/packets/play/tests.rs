@@ -321,8 +321,9 @@ fn serverbound_abilities_carry_only_flying() {
 
 #[test]
 fn world_options_packets_match_vanilla_stream_codecs() {
-    // mcsrc.dev 26.3: difficulty is a VarInt, locking is a Boolean,
-    // rule entries are ResourceKey identifiers followed by UTF-8 values.
+    // 26.4.1: difficulty is a VarInt, locking is a Boolean. A clientbound rule entry is a ResourceKey
+    // identifier and a value; a serverbound one is the rule's `minecraft:game_rule` registry id (keep_inventory
+    // is 18 in the 26.4.1 registries report) and a value of at most 64 characters.
     let difficulty = Serverbound::ChangeDifficulty(ChangeDifficultyRequest { difficulty: 3 });
     assert_eq!(&difficulty.encode()[1..], &[3]);
     round_trip(difficulty, Serverbound::encode, Serverbound::decode);
@@ -334,13 +335,34 @@ fn world_options_packets_match_vanilla_stream_codecs() {
         name: "minecraft:keep_inventory".into(),
         value: "true".into(),
     };
+    let set_payload = b"\x01\x12\x04true";
     let set = Serverbound::SetGameRule(SetGameRule {
-        entries: vec![entry.clone()],
+        entries: vec![SetGameRuleEntry {
+            name: entry.name.clone(),
+            value: entry.value.clone(),
+        }],
     });
-    assert_eq!(&set.encode()[1..], payload);
+    assert_eq!(&set.encode()[1..], set_payload);
     assert_eq!(
-        Serverbound::decode(crate::ids::play::serverbound::SET_GAME_RULE, payload).unwrap(),
+        Serverbound::decode(crate::ids::play::serverbound::SET_GAME_RULE, set_payload).unwrap(),
         set
+    );
+    // A rule outside the vanilla registry follows the id one past it with its identifier.
+    let modded = Serverbound::SetGameRule(SetGameRule {
+        entries: vec![SetGameRuleEntry {
+            name: "mymod:rule".into(),
+            value: "1".into(),
+        }],
+    });
+    assert_eq!(&modded.encode()[1..], b"\x01\x3b\x0amymod:rule\x011");
+    round_trip(modded, Serverbound::encode, Serverbound::decode);
+    // An id past the escape is no rule.
+    assert!(
+        Serverbound::decode(
+            crate::ids::play::serverbound::SET_GAME_RULE,
+            b"\x01\x3c\x04true"
+        )
+        .is_err()
     );
     let values = Clientbound::GameRuleValues(GameRuleValues {
         entries: vec![entry],
@@ -353,7 +375,7 @@ fn world_options_packets_match_vanilla_stream_codecs() {
     assert!(
         Serverbound::decode(
             crate::ids::play::serverbound::SET_GAME_RULE,
-            &payload[..payload.len() - 1]
+            &set_payload[..set_payload.len() - 1]
         )
         .is_err()
     );
@@ -1925,5 +1947,30 @@ fn disguised_chat_roundtrips_inline_chat_type() {
         Clientbound::DisguisedChat(packet),
         Clientbound::encode,
         Clientbound::decode,
+    );
+}
+
+/// `GAME_RULES` is the wire id order of the `minecraft:game_rule` registry: a rule vanilla adds or moves
+/// shifts every id after it and the escape id, so the list is compared with the prepared 26.4.1 report.
+#[test]
+#[ignore = "daily"]
+fn game_rules_follow_the_prepared_registry_in_order() {
+    let resources = std::env::var_os("HORIZON_TEST_RESOURCES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.local/horizon-client/26.4.1")
+        });
+    let report = crate::registry::Builtin::find(&resources)
+        .unwrap_or_else(|| panic!("no registries.json under {}", resources.display()));
+    let builtin = crate::registry::Builtin::load(&report).unwrap();
+    let rules = builtin.get("minecraft:game_rule").unwrap();
+    for (id, name) in GAME_RULES.iter().enumerate() {
+        assert_eq!(rules.name(id as i32), Some(*name), "game rule id {id}");
+    }
+    assert_eq!(
+        rules.name(GAME_RULES.len() as i32),
+        None,
+        "the registry has more rules than GAME_RULES"
     );
 }

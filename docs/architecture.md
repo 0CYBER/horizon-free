@@ -115,7 +115,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-guest-stack` | Guest thread-stack reservations and executable startup, with no allocator dependency |
 | `horizon-protocol` | Network protocol 778: codecs, framing, encryption, `packets/{handshake,status,login,configuration,play}.rs`, `entity_data.rs` |
 | `horizon-assets` | Resource decoding: block-state and item models, baking, atlases |
-| `horizon-prepare` | Builds `.local/horizon-client/26.4` from the player's own Minecraft install (runs the Java exporters) |
+| `horizon-prepare` | Builds `.local/horizon-client/26.4.1` from the player's own Minecraft install (runs the Java exporters) |
 | `horizon-game-discovery` | Directory-derived `game/` module declarations for builds: area folders, `.game-area` markers, header cfg/visibility |
 | `horizon-server` | `horizon-server`: `server.toml`, CLI, supervisor of the headless game ([hosting.md](hosting.md)) |
 | `horizon-server-launch` | Shared dedicated-server configuration, install layout and engine commands for the supervisor and launcher |
@@ -214,7 +214,7 @@ Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python 
 Single player, LAN guests and dedicated servers all run the server code, so a fix there serves all three. When you change how the server and its clients talk (packets, tracking, guests, the server thread itself), check it there:
 
 ```sh
-cargo run --profile fast -p horizon-game -- --resources .local/horizon-client/26.4 --world T                 # server thread
+cargo run --profile fast -p horizon-game -- --resources .local/horizon-client/26.4.1 --world T                 # server thread
 python3 tools/lan_e2e.py --check <name>                  # host on its server thread, guest is a server client
 python3 tools/parity.py dedicated_server server_entities server_player_damage
 ```

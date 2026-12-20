@@ -249,7 +249,9 @@ pub fn main(args: &[String]) -> Result<(), String> {
                     published,
                     notes: notes.as_deref().unwrap_or(""),
                     asset: parsed.value("--name").unwrap_or(name),
-                    game: parsed.value("--game").unwrap_or("26.4"),
+                    game: parsed
+                        .value("--game")
+                        .unwrap_or(horizon_mod_package::index::PINNED_GAME),
                     signature: signature.as_deref(),
                 },
                 path,

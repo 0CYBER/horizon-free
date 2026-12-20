@@ -843,7 +843,11 @@ impl Camera {
         if panoramic {
             return 90.0;
         }
-        let fov = fov_option as f32 * lerp(partial, self.old_fov_modifier, self.fov_modifier);
+        // 26.4.1 caps the field of view at 135 degrees before the death and fluid zoom.
+        let fov = java_min(
+            135.0,
+            fov_option as f32 * lerp(partial, self.old_fov_modifier, self.fov_modifier),
+        );
         modify_fov_based_on_death_or_fluid(partial, fov, effect_scale, dead, fluid)
     }
     /// `Camera.calculateHudFov`.

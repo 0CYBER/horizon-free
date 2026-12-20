@@ -159,7 +159,7 @@ jobs:
     # Only the vanilla data's two secrets, which game-build.yml's `exporters` and `smoke` need; no signing key.
     secrets:
       VANILLA_DATA_DEPLOY_KEY: ${{ secrets.VANILLA_DATA_DEPLOY_KEY }}
-      VANILLA_DATA_PASSPHRASE_26_4: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4 }}
+      VANILLA_DATA_PASSPHRASE_26_4_1: ${{ secrets.VANILLA_DATA_PASSPHRASE_26_4_1 }}
 
   sdk:
     needs: pick

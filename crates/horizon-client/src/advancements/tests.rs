@@ -1299,7 +1299,7 @@ fn a_blow_with_no_killer_fails_its_entity_tests() {
 #[test]
 fn uh_oh_accepts_either_tnt_event_only_for_adult_sulfur_cubes() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.local/horizon-client/26.4/data/minecraft/advancement/husbandry/uh_oh.json");
+        .join("../../.local/horizon-client/26.4.1/data/minecraft/advancement/husbandry/uh_oh.json");
     if !path.exists() {
         return;
     }

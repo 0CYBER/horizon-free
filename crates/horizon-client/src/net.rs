@@ -1538,7 +1538,7 @@ fn login_once(
         .encode(),
     )
     .map_err(e)?;
-    let adapted = c.older_server();
+    let adapted = c.older_server().filter(|v| !v.is_pinned_layout());
     let mut pending_compression: Option<i32> = None;
     let mut pending_keys: Option<SessionKeys> = None;
     let mut rate_limited: Option<crate::auth::JoinError> = None;
@@ -2020,9 +2020,11 @@ fn receive_play(
                 Err(err) => {
                     if id == horizon_protocol::ids::play::clientbound::PLAYER_POSITION
                         && (34..=38).contains(&payload.len())
-                        && shared_writer.lock().unwrap().as_ref().is_some_and(|w| {
-                            w.server_version() != horizon_protocol::adapter::ServerVersion::Current
-                        })
+                        && shared_writer
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .is_some_and(|w| !w.server_version().is_pinned_layout())
                         && let Some(pos) = decode_legacy_player_position(&payload)
                     {
                         log::warn!(

@@ -1342,11 +1342,102 @@ packet!(ChangeDifficultyRequest { difficulty: i32 => VarInt });
 packet!(LockDifficulty { locked: bool => Bool });
 // ServerboundPlayerAbilitiesPacket: only whether the player flies (2).
 packet!(PlayerAbilitiesRequest { flags: i8 => Byte });
-/// Maximum entries accepted in a serverbound `SetGameRule` packet.
-/// Vanilla 26.3 defines ~55 game rules; 512 leaves ample headroom for custom or
-/// modded rules while bounding decode allocation.
-pub const MAX_SET_GAME_RULE_ENTRIES: usize = 512;
-packet!(SetGameRule { entries: Vec<GameRuleEntry> => ListN<GameRuleEntry, MAX_SET_GAME_RULE_ENTRIES> });
+/// Maximum entries in a serverbound `SetGameRule` packet: `ByteBufCodecs.list(256)` in 26.4.1.
+pub const MAX_SET_GAME_RULE_ENTRIES: usize = 256;
+/// The `minecraft:game_rule` registry in id order (registries.json of 26.4.1): 26.4.1's
+/// `ServerboundSetGameRulePacket.Entry` names a rule by `ByteBufCodecs.holderRegistry`, a VarInt id.
+pub const GAME_RULES: [&str; 59] = [
+    "minecraft:advance_time",
+    "minecraft:advance_weather",
+    "minecraft:allow_entering_nether_using_portals",
+    "minecraft:block_drops",
+    "minecraft:block_explosion_drop_decay",
+    "minecraft:command_blocks_work",
+    "minecraft:command_block_output",
+    "minecraft:drowning_damage",
+    "minecraft:elytra_movement_check",
+    "minecraft:ender_pearls_vanish_on_death",
+    "minecraft:entity_drops",
+    "minecraft:fall_damage",
+    "minecraft:fire_damage",
+    "minecraft:fire_spread_radius_around_player",
+    "minecraft:forgive_dead_players",
+    "minecraft:freeze_damage",
+    "minecraft:global_sound_events",
+    "minecraft:immediate_respawn",
+    "minecraft:keep_inventory",
+    "minecraft:lava_source_conversion",
+    "minecraft:limited_crafting",
+    "minecraft:locator_bar",
+    "minecraft:log_admin_commands",
+    "minecraft:max_block_modifications",
+    "minecraft:max_command_forks",
+    "minecraft:max_command_sequence_length",
+    "minecraft:max_entity_cramming",
+    "minecraft:max_minecart_speed",
+    "minecraft:max_snow_accumulation_height",
+    "minecraft:mob_drops",
+    "minecraft:mob_explosion_drop_decay",
+    "minecraft:mob_griefing",
+    "minecraft:natural_health_regeneration",
+    "minecraft:player_movement_check",
+    "minecraft:players_nether_portal_creative_delay",
+    "minecraft:players_nether_portal_default_delay",
+    "minecraft:players_sleeping_percentage",
+    "minecraft:projectiles_can_break_blocks",
+    "minecraft:pvp",
+    "minecraft:raids",
+    "minecraft:random_tick_speed",
+    "minecraft:reduced_debug_info",
+    "minecraft:respawn_radius",
+    "minecraft:send_command_feedback",
+    "minecraft:show_advancement_messages",
+    "minecraft:show_death_messages",
+    "minecraft:spawner_blocks_work",
+    "minecraft:spawn_mobs",
+    "minecraft:spawn_monsters",
+    "minecraft:spawn_patrols",
+    "minecraft:spawn_phantoms",
+    "minecraft:spawn_wandering_traders",
+    "minecraft:spawn_wardens",
+    "minecraft:spectators_generate_chunks",
+    "minecraft:spread_vines",
+    "minecraft:tnt_explodes",
+    "minecraft:tnt_explosion_drop_decay",
+    "minecraft:universal_anger",
+    "minecraft:water_source_conversion",
+];
+/// A game rule by its registry id. `GAME_RULES` must follow the registry: when vanilla adds a rule, the escape id
+/// (`GAME_RULES.len()`) moves up one. A rule outside the vanilla registry (a mod's) goes as the id one past it
+/// followed by its identifier, which a vanilla server refuses like any id it lacks.
+pub struct GameRuleId;
+impl Codec<String> for GameRuleId {
+    fn read(r: &mut Reader) -> Result<String> {
+        let id = r.varint()?;
+        match usize::try_from(id) {
+            Ok(i) if i < GAME_RULES.len() => Ok(GAME_RULES[i].to_owned()),
+            Ok(i) if i == GAME_RULES.len() => Ident::read(r),
+            _ => Err(Error::new(format!("game rule id {id}"))),
+        }
+    }
+    fn write(v: &String, w: &mut Writer) {
+        let name = if v.contains(':') {
+            v.clone()
+        } else {
+            format!("minecraft:{v}")
+        };
+        match GAME_RULES.iter().position(|&n| n == name) {
+            Some(i) => w.varint(i as i32),
+            None => {
+                w.varint(GAME_RULES.len() as i32);
+                Ident::write(&name, w);
+            }
+        }
+    }
+}
+// ServerboundSetGameRulePacket.Entry: the rule's registry id, then its value (at most 64 characters).
+packet!(SetGameRuleEntry { name: String => GameRuleId, value: String => StrN<64> });
+packet!(SetGameRule { entries: Vec<SetGameRuleEntry> => ListN<SetGameRuleEntry, MAX_SET_GAME_RULE_ENTRIES> });
 packet!(ChunkBatchReceived { chunks_per_tick: f32 => Float });
 packet!(
     /// ServerboundClientCommandPacket.Action: 0 respawn, 1 request stats, 2 request game rules.

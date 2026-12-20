@@ -1526,7 +1526,7 @@ fn older_client(
     use horizon_protocol::adapter::ServerVersion;
     let version = ServerVersion::from_protocol(protocol)?;
     (shared.config.accept_older_clients
-        && version.at_most(ServerVersion::V26_3)
+        && version.at_most(ServerVersion::V26_4)
         && !version.at_most(ServerVersion::V1_20_3))
     .then_some(version)
 }
@@ -1665,7 +1665,7 @@ fn authenticate(
     user: &str,
 ) -> Result<Result<(u128, Vec<login::Property>), String>, String> {
     let e = |e: horizon_protocol::Error| e.to_string();
-    let (digest, session) = match c.older_client() {
+    let (digest, session) = match c.older_client().filter(|v| !v.is_pinned_layout()) {
         // A client before 26.4 still logs in with RSA, encrypted as soon as its key arrives.
         Some(version) => (legacy_key_exchange(c, online, version)?, None),
         None => {
@@ -2239,7 +2239,7 @@ fn configure(
     let threshold = shared.config.compression_threshold;
     let compress = threshold >= 0 && !c.is_memory();
     // A client before 26.4 compresses as soon as it is told the threshold, both ways.
-    let legacy = c.older_client().is_some();
+    let legacy = c.older_client().is_some_and(|v| !v.is_pinned_layout());
     if compress {
         // ClientboundSetupCompressionPacket: the threshold is stored now and applied with the login
         // finished packet's options.
@@ -2437,7 +2437,7 @@ fn configure(
     };
     // An older client's packet ids are translated, not yet what is inside them (#10404): the registry data,
     // tags and play packets would reach it in 26.3's ids and layouts, so it is turned away before them.
-    if let Some(version) = c.older_client()
+    if let Some(version) = c.older_client().filter(|v| !v.is_pinned_layout())
         && !shared.config.older_clients_play
     {
         let text = super::OLDER_CLIENTS_UNFINISHED;

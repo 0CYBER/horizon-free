@@ -626,6 +626,12 @@ pub mod v26_2 {
     ];
 }
 
+/// 26.4 against 26.4.1: no `data/minecraft` JSON differs, so the synchronised registries are the same.
+pub mod v26_4 {
+    pub const ABSENT: &[&str] = &[];
+    pub const LACKING: &[(&str, &[&str])] = &[];
+}
+
 pub mod v26_3 {
     pub const ABSENT: &[&str] = &["minecraft:block_sound_set", "minecraft:dispense_behavior"];
     pub const LACKING: &[(&str, &[&str])] = &[

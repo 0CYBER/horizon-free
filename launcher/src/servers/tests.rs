@@ -44,7 +44,7 @@ fn a_versions_staging_folder_keeps_its_whole_name() {
     );
     assert_ne!(
         staging(files, "copying"),
-        staging(Path::new("game-files/horizon-client/26.4"), "copying"),
+        staging(Path::new("game-files/horizon-client/26.4.1"), "copying"),
         "two versions do not stage into one folder"
     );
 }

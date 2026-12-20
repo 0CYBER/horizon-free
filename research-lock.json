@@ -1,18 +1,12 @@
 {
   "minecraft": {
-    "version": "26.4",
-    "manifest_sha1": "f28593f100192e4ff35c66734d29aad86fc7afd8",
-    "accepted_manifest_sha1": [
-      "3a6156214e8e872d28b5b9e8a0ec6d668db7508c",
-      "939140a66838424aa7b3e2e2457bdfba2577f29c"
-    ],
-    "accepted_manifest_note": "Other 26.4 version JSONs Mojang republished: only assetIndex differs; client and server jars and Java major are unchanged.",
+    "version": "26.4.1",
+    "manifest_sha1": "2e78ccd27d8b41f8450ba452a9d47689ee544578",
     "accepted_asset_index_sha1": [
-      "d6b9da100a5398e18577c55d30b83c85e9f3adbc",
       "0ce67b61b37acccf33b9851b92095c2b8343f9a9"
     ],
-    "client_sha1": "4c2bf9e253762186ec9d85a4583ace96caa2a82e",
-    "server_sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+    "client_sha1": "c51ee711a01fe08367403248f57ab6be85b372ac",
+    "server_sha1": "20079a472e74225dc17f924ae69eb7710b372f58",
     "java_major": 25
   },
   "vineflower": {

@@ -71,7 +71,7 @@ class ParityFuzzWorkflowTests(unittest.TestCase):
         for workflow, job in ((self.hosted, "run"), (self.fuzz, "fuzz")):
             self.assertEqual(workflow["jobs"][job]["env"]["DATASET"], f"{version}-linux-x64", job)
             fetch = named(workflow, job, "Fetch the vanilla data")
-            self.assertEqual(fetch["env"]["VANILLA_DATA_PASSPHRASE"], "${{ secrets.VANILLA_DATA_PASSPHRASE_26_4 }}")
+            self.assertEqual(fetch["env"]["VANILLA_DATA_PASSPHRASE"], "${{ secrets.VANILLA_DATA_PASSPHRASE_26_4_1 }}")
 
     def test_the_fetch_step_is_hosted_paritys(self):
         for name in ("Folders for the data, outside the checkout", "Fetch the vanilla data"):
@@ -84,7 +84,7 @@ class ParityFuzzWorkflowTests(unittest.TestCase):
                 found = set(SECRET.findall(yaml.safe_dump(step)))
                 if found:
                     holders[(job, step.get("name"))] = found
-        key, passphrase = "secrets.VANILLA_DATA_DEPLOY_KEY", "secrets.VANILLA_DATA_PASSPHRASE_26_4"
+        key, passphrase = "secrets.VANILLA_DATA_DEPLOY_KEY", "secrets.VANILLA_DATA_PASSPHRASE_26_4_1"
         self.assertEqual(holders, {
             ("plan", "Access to the vanilla data"): {key, passphrase},  # only whether they are set
             ("fuzz", "Fetch the vanilla data"): {key, passphrase},
@@ -341,16 +341,16 @@ class GameBuildDataTests(unittest.TestCase):
                 found = set(SECRET.findall(yaml.safe_dump(step)))
                 if found:
                     holders[(job, step.get("name"))] = found
-        both = {"secrets.VANILLA_DATA_DEPLOY_KEY", "secrets.VANILLA_DATA_PASSPHRASE_26_4"}
+        both = {"secrets.VANILLA_DATA_DEPLOY_KEY", "secrets.VANILLA_DATA_PASSPHRASE_26_4_1"}
         self.assertEqual(holders, {("plan", "Access to the vanilla data"): both,
                                    ("exporters", "Fetch the vanilla data"): both,
                                    ("smoke", "Fetch the vanilla data"): both})
         self.assertEqual(len(SECRET.findall(self.text)), 6)
         self.assertEqual(set(self.game[True]["workflow_call"]["secrets"]),
-                         {"VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4"})
+                         {"VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4_1"})
         caller = yaml.safe_load(NIGHTLY_BUILD.read_text(encoding="utf-8"))["jobs"]["build"]
         self.assertEqual(caller["secrets"], {name: f"${{{{ secrets.{name} }}}}" for name in
-                                             ("VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4")})
+                                             ("VANILLA_DATA_DEPLOY_KEY", "VANILLA_DATA_PASSPHRASE_26_4_1")})
         self.assertNotIn("secrets: inherit", self.text + NIGHTLY_BUILD.read_text(encoding="utf-8"))
 
     def test_before_the_secret_the_runner_has_only_pinned_actions_work(self):
