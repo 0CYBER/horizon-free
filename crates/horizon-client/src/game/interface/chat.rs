@@ -2693,7 +2693,11 @@ impl Game<'_> {
             .is_some();
         if cancel {
             self.ui.screenshot_messages.remove(at);
-            self.post_screenshot_chat(screenshot_cancel_line(message));
+            // A listener that cancels with an empty message took the pixels for itself (an in-memory capture
+            // started by `request_screenshot`): it writes no file and posts no line.
+            if let Some(line) = screenshot_cancel_line(message) {
+                self.post_screenshot_chat(line);
+            }
             return None;
         }
         if by_mod {
@@ -2780,14 +2784,21 @@ pub(super) fn screenshot_saved_line(path: &std::path::Path, hdr: Option<&std::pa
     }
 }
 
-/// `ScreenshotEvent.getCancelMessage`: the listener's line, or the default reason.
-pub(super) fn screenshot_cancel_line(message: Option<Text>) -> Text {
-    message.unwrap_or_else(|| {
+/// `ScreenshotEvent.getCancelMessage`: the listener's line, or the default reason. An empty literal is
+/// no line at all: a mod that took the pixels for itself leaves nothing in chat.
+pub(super) fn screenshot_cancel_line(message: Option<Text>) -> Option<Text> {
+    // The empty literal itself, by component: `Text` compares by rendered spans, which would also take a
+    // translation or other component that happens to render to nothing.
+    let empty = Text::literal("").component();
+    if message.as_ref().is_some_and(|m| m.component() == empty) {
+        return None;
+    }
+    Some(message.unwrap_or_else(|| {
         Text::translate(
             "screenshot.failure",
             &[Text::translate("horizon.screenshot.canceled", &[])],
         )
-    })
+    }))
 }
 /// `yyyy-MM-dd_HH.mm.ss[_n].png` (Util.getFilenameFormattedDateTime, in local time).
 pub fn screenshot_name(dir: &std::path::Path, pending: &[std::path::PathBuf]) -> String {
@@ -3026,14 +3037,25 @@ mod tests {
     #[test]
     fn canceled_screenshot_keeps_a_custom_line_or_the_default_reason() {
         let custom = Text::literal("kept");
-        assert_eq!(screenshot_cancel_line(Some(custom.clone())), custom);
+        assert_eq!(screenshot_cancel_line(Some(custom.clone())), Some(custom));
         assert_eq!(
             screenshot_cancel_line(None),
-            Text::translate(
+            Some(Text::translate(
                 "screenshot.failure",
                 &[Text::translate("horizon.screenshot.canceled", &[])]
-            )
+            ))
         );
+    }
+
+    /// A cancel with an empty literal message posts no line: the mod took the pixels for itself.
+    #[test]
+    fn canceled_screenshot_with_an_empty_message_posts_no_line() {
+        assert_eq!(screenshot_cancel_line(Some(Text::literal(""))), None);
+        assert!(screenshot_cancel_line(Some(Text::literal(" "))).is_some());
+        // A translation that renders to nothing is still a message the mod asked for.
+        let blank = Text::translate_with_fallback("u4.no_such_key", "", &[]);
+        assert!(blank.plain().is_empty());
+        assert!(screenshot_cancel_line(Some(blank)).is_some());
     }
 
     /// An F2 shot with an HDR copy links both files; one without links the SDR file alone,

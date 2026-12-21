@@ -1,0 +1,3 @@
+ids = ["hook:screenshot"]
+why = "A screenshot listener that cancels with an empty literal message now posts no chat line at all (before, the empty message still posted a blank line). The hook moves from version 1 to 2."
+migrate = "Only a listener that cancels with an empty literal message sees a difference: if you relied on the blank chat line, return a non-empty message. A listener that cancels with a non-empty message or with None is unchanged. Rebuild native and wasm mods against hook version 2."

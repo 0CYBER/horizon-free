@@ -11,11 +11,14 @@ pub trait Hooks {
     /// to replace the success chat line. `None` uses the normal translated,
     /// clickable line for the final file name. Return `Flow::Cancel` to write
     /// no files and post `message`, or the translated cancellation line when
-    /// `message` is `None`. Invalid paths (including symlinks) report screenshot
-    /// failure; parent folders are created. HDR copies follow the final name
+    /// `message` is `None`; an empty literal `message` posts no line at all, so a mod
+    /// that took the pixels for itself (a `request_screenshot` it started, cancelled
+    /// in this hook) leaves nothing on disk and nothing in chat. Invalid paths
+    /// (including symlinks) report screenshot failure; parent folders are created. HDR copies follow the final name
     /// with `-hdr.png`. Agent captures and world icons do not fire this hook.
     #[hook(
         side = "client",
+        version = 2,
         contract = "cancel",
         out = "cancel",
         neoforge = "ScreenshotEvent",
