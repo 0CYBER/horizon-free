@@ -613,6 +613,19 @@ fn albedo_marks(text: &str, albedo: bool) -> String {
         .replace("@albedo_set@", set)
 }
 
+/// Under `[entity] hand = "scene"`, the entry point drawing the first-person hand into the
+/// world target and marking its pixels in `hand_mask` (`R8Unorm`, binding 64).
+const HAND_SCENE_ENTRY: &str = "
+struct horizon_entity_hand_out {
+    @location(0) color: vec4<f32>,
+    @location(1) mask: f32,
+}
+@fragment fn horizon_entity_fs_hand_scene(in: horizon_entity_out, @builtin(front_facing) front: bool)
+    -> horizon_entity_hand_out {
+    return horizon_entity_hand_out(horizon_entity_color(in, front), 1.0);
+}
+";
+
 /// `shader_source`'s shader writing the surface target too (`surface_entries`), for a pack's
 /// `[entity] surface = true`: `packed` for `[material] surface_material`'s layout, `albedo` for
 /// its `surface_albedo` target.
@@ -623,6 +636,26 @@ pub(super) fn surfaced(text: &str, packed: bool, albedo: bool) -> String {
         "the entries' fragment header moved"
     );
     text.replacen(FRAGMENT, colour, 1) + &surface_entries(packed, albedo)
+}
+
+/// Adds `horizon_entity_fs_hand_scene` for `[entity] hand = "scene"`; when `surfaced` is false,
+/// lifts `FRAGMENT` into `horizon_entity_color` first so both entry points share it.
+pub(super) fn with_hand_scene(text: &str, surfaced: bool) -> String {
+    if surfaced {
+        return text.to_owned() + HAND_SCENE_ENTRY;
+    }
+    let colour = "fn horizon_entity_color(in: horizon_entity_out, front: bool) -> vec4<f32> {";
+    assert!(
+        text.contains(FRAGMENT),
+        "the entries' fragment header moved"
+    );
+    let plain_fs = "
+@fragment fn horizon_entity_fs(in: horizon_entity_out, @builtin(front_facing) front: bool)
+    -> @location(0) vec4<f32> {
+    return horizon_entity_color(in, front);
+}
+";
+    text.replacen(FRAGMENT, colour, 1) + plain_fs + HAND_SCENE_ENTRY
 }
 
 /// The entities' group 0 (gfx.rs's entity draws, the native shadow pass's): their globals, the
@@ -642,6 +675,8 @@ pub struct EntityPipelines {
     /// The first-person hand over the finished frame: the colour alone, in the overlays' format.
     hand: wgpu::RenderPipeline,
     hand_format: wgpu::TextureFormat,
+    /// `[entity] hand = "scene"`: the hand into the world target and `hand_mask`.
+    hand_scene: Option<wgpu::RenderPipeline>,
 }
 
 /// The pack's entity stage: its pipelines, and for a stage that calls a trace function, where
@@ -651,6 +686,8 @@ pub struct NativeEntity {
     pub(super) writes_surface: bool,
     /// `[entity] surface` and `[material] surface_albedo`: they write its albedo target too.
     pub(super) writes_albedo: bool,
+    /// `[entity] hand = "scene"`: draws the hand into the world target and marks `hand_mask`.
+    pub(super) scene_hand: bool,
     /// Built with a `trace` that misses: every device, every frame without the scene.
     pipelines: EntityPipelines,
     pub(super) scene: Option<StageTrace<EntityPipelines>>,
@@ -704,6 +741,7 @@ impl NativeEntity {
         Ok(Self {
             writes_surface: manifest.entity_surface,
             writes_albedo: manifest.entity_surface && manifest.surface_albedo,
+            scene_hand: manifest.entity_hand == horizon_shader_api::Hand::Scene,
             pipelines,
             scene,
             kept,
@@ -744,8 +782,12 @@ impl NativeEntity {
             stage.entity_material(),
             albedo,
         );
+        let scene_hand = manifest.entity_hand == horizon_shader_api::Hand::Scene;
         if manifest.entity_surface {
             text = surfaced(&text, manifest.surface_material, albedo);
+        }
+        if scene_hand {
+            text = with_hand_scene(&text, manifest.entity_surface);
         }
         let module = naga::front::wgsl::parse_str(&text)
             .map_err(|e| format!("{}: {}", stage.file, e.emit_to_string(&text)))?;
@@ -796,10 +838,16 @@ impl NativeEntity {
         // Each as the renderer's own pipeline for the same quads (gfx.rs's `entity_pipeline`
         // and `static_entity_pipeline`): its depth bias and its blend. `surface`: writing the
         // surface target too (`[entity] surface`), else the colour alone.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum EntityTarget {
+            Surface,
+            Colour,
+            HandScene,
+        }
         let pipeline =
             |vertex: &str,
              retained: Option<&wgpu::BindGroupLayout>,
-             surface: bool,
+             target: EntityTarget,
              (format, constants): (wgpu::TextureFormat, &[(&str, f64)])| {
                 let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] =
                     Default::default();
@@ -823,22 +871,34 @@ impl NativeEntity {
                         .then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })];
-                if surface {
+                if target == EntityTarget::Surface {
                     // `[entity] surface`: the surface target, the frontmost point's.
                     targets.push(Some(wgpu::ColorTargetState {
                         format: super::native_material::SURFACE_FORMAT,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }));
-                }
-                if surface && albedo {
-                    // `[material] surface_albedo` under `[entity] surface`: its target too.
+                    if albedo {
+                        // `[material] surface_albedo` under `[entity] surface`: its target too.
+                        targets.push(Some(wgpu::ColorTargetState {
+                            format: super::native_material::ALBEDO_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        }));
+                    }
+                } else if target == EntityTarget::HandScene {
+                    // `[entity] hand = "scene"`: marks every drawn hand pixel with 1.0.
                     targets.push(Some(wgpu::ColorTargetState {
-                        format: super::native_material::ALBEDO_FORMAT,
+                        format: super::native_post::HAND_MASK_FORMAT,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     }));
                 }
+                let entry_point = match target {
+                    EntityTarget::HandScene => "horizon_entity_fs_hand_scene",
+                    EntityTarget::Colour if manifest.entity_surface => "horizon_entity_fs_colour",
+                    _ => "horizon_entity_fs",
+                };
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(&stage.label),
                     layout: Some(&layout),
@@ -862,11 +922,7 @@ impl NativeEntity {
                     multisample: Default::default(),
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if manifest.entity_surface && !surface {
-                            "horizon_entity_fs_colour"
-                        } else {
-                            "horizon_entity_fs"
-                        }),
+                        entry_point: Some(entry_point),
                         compilation_options: options,
                         targets: &targets,
                     }),
@@ -874,7 +930,11 @@ impl NativeEntity {
                     cache: None,
                 })
             };
-        let surface = manifest.entity_surface;
+        let surface = if manifest.entity_surface {
+            EntityTarget::Surface
+        } else {
+            EntityTarget::Colour
+        };
         let frame_target = (format, &constants[..]);
         let built = EntityPipelines {
             entities: pipeline("horizon_entity_vs", None, surface, frame_target),
@@ -884,9 +944,29 @@ impl NativeEntity {
                 surface,
                 frame_target,
             ),
-            colour: surface.then(|| pipeline("horizon_entity_vs", None, false, frame_target)),
-            hand: pipeline("horizon_entity_vs", None, false, (overlay, &hand_constants)),
+            colour: manifest.entity_surface.then(|| {
+                pipeline(
+                    "horizon_entity_vs",
+                    None,
+                    EntityTarget::Colour,
+                    frame_target,
+                )
+            }),
+            hand: pipeline(
+                "horizon_entity_vs",
+                None,
+                EntityTarget::Colour,
+                (overlay, &hand_constants),
+            ),
             hand_format: overlay,
+            hand_scene: scene_hand.then(|| {
+                pipeline(
+                    "horizon_entity_vs",
+                    None,
+                    EntityTarget::HandScene,
+                    frame_target,
+                )
+            }),
         };
         let internal = pollster::block_on(internal.pop());
         if let Some(e) = internal.or(pollster::block_on(validation.pop())) {
@@ -909,6 +989,14 @@ impl super::native_pack::NativePack {
             retained: &stage.retained,
             colour: stage.colour.as_ref().unwrap_or(&stage.entities),
             hand: (&stage.hand, stage.hand_format),
+            hand_scene: stage
+                .hand_scene
+                .as_ref()
+                .map(|pipeline| super::external::SceneHand {
+                    pipeline,
+                    mask: &self.frame.hand_mask_view,
+                    depth: &self.frame.hand_depth_view,
+                }),
             frame,
             surface: writes.then_some(&self.frame.surface_view),
             albedo: albedo.then_some(&self.frame.albedo_view),

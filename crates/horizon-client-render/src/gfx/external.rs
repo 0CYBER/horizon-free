@@ -470,6 +470,15 @@ pub struct DisplacementPrepare<'a, I> {
     pub view_proj: glam::Mat4,
 }
 
+/// `[entity] hand = "scene"`: the first-person hand's pipeline into the world target and
+/// `hand_mask`, with the mask and dedicated depth views for this frame.
+#[derive(Clone, Copy)]
+pub struct SceneHand<'a> {
+    pub pipeline: &'a wgpu::RenderPipeline,
+    pub mask: &'a wgpu::TextureView,
+    pub depth: &'a wgpu::TextureView,
+}
+
 /// The pipelines a pack's entity stage draws the entity stream's ordinary quads and the
 /// retained block entities with, and what they read beside the entities' groups
 /// (`ExternalPipeline::entity_layers`).
@@ -481,6 +490,8 @@ pub struct EntityLayers<'a> {
     pub colour: &'a wgpu::RenderPipeline,
     /// The first-person hand's colour-only pipeline, and the overlay format it was built in.
     pub hand: (&'a wgpu::RenderPipeline, wgpu::TextureFormat),
+    /// `[entity] hand = "scene"`: the hand's world-target pipeline and its mask/depth views.
+    pub hand_scene: Option<SceneHand<'a>>,
     /// Their group 3: the pack's frame, with this frame's version of the kept resources the
     /// stage reads where it reads any.
     pub frame: &'a wgpu::BindGroup,
@@ -501,6 +512,7 @@ impl EntityLayers<'_> {
     pub fn colour_only(self) -> Self {
         Self {
             entities: self.colour,
+            hand_scene: None,
             surface: None,
             albedo: None,
             ..self
@@ -512,6 +524,7 @@ impl EntityLayers<'_> {
     pub fn hand(self, overlay: wgpu::TextureFormat) -> Option<Self> {
         (self.hand.1 == overlay).then_some(Self {
             entities: self.hand.0,
+            hand_scene: None,
             surface: None,
             ..self
         })

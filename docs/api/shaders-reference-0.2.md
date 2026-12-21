@@ -147,6 +147,19 @@ the moving block entities with its own pipeline too (the entity stage doesn't ru
 block entities at rest that the block entity cache keeps store a surface. Without the key (the default) nothing
 changes: `set_surface` isn't in the entity prelude and entities read as not `present`.
 
+## `[entity] hand`
+
+Where the first-person hand and what it holds are drawn: `"overlay"` (the default) draws them over the finished
+frame after the post stages, with their own depth, so post effects, `[tonemap]` and `scene_depth` don't see them.
+Under `hand = "scene"` Horizon draws them into the world picture before the post stages, with their own projection
+and a dedicated depth buffer so `scene_depth` stays the world's depth; post effects and `[tonemap]` run over them,
+including under HDR output and `[frame] blend = "linear"`. When Horizon's TAA or frame generation runs, the hand
+falls back to the overlay to keep it out of the world's history. A pack with `[[post]]` replaces Horizon's TAA,
+so it still gets the scene hand. Raster and compute `[[post]]` passes also get `hand_mask` (a `texture_2d<f32>`
+at binding 64, `R8Unorm`): `1.0` where the hand drew and `0.0` elsewhere, so temporal passes can leave it out of
+history while it has no motion vectors. Under `[entity] hand = "scene"` and `[entity] surface = true`, the hand
+still writes no surface target. Without the key nothing changes: `hand_mask` isn't in any prelude.
+
 ## `[material] surface_material`
 
 `surface_material = true` packs the surface target's 128 bits: x the normal as two `snorm16` values, y `smoothness`,
@@ -792,11 +805,15 @@ burning entity, a guardian's beam, a lead's rope, name tags and text. Some draws
 beams, the beams of End crystals, End portals and gateways, breaking cracks, energy swirls, lightning and other
 additive glows (a resource pack's glowing particles, the dragon's death rays).
 
-The first-person hand is drawn where Horizon draws it, over the finished frame after the post stages, with its own
-projection and a depth of its own: `scene_depth` and the post stages don't see it, and temporal passes and upscaling
-leave it alone. What it holds has its item's `entity_material`, the arm 0. Where that frame isn't in the world's
-format and gamma (`[frame] blend = "linear"`), and with HDR output or frame generation, Horizon lights the hand
-itself, as without the stage.
+By default (`[entity] hand = "overlay"`), the first-person hand is drawn where Horizon draws it, over the finished
+frame after the post stages, with its own projection and a depth of its own: `scene_depth` and the post stages don't
+see it, and temporal passes and upscaling leave it alone. With `[entity] hand = "scene"`, it is drawn into the
+world picture before the post stages (with its own projection and dedicated depth, leaving `scene_depth` intact),
+and `hand_mask` marks its pixels for raster and compute `[[post]]` passes. When Horizon runs TAA or frame generation,
+it draws the hand over the finished frame instead.
+What it holds has its item's `entity_material`, the arm 0. Under `hand = "overlay"`, where the frame isn't in the
+world's format and gamma (`[frame] blend = "linear"`), and with HDR output or frame generation, Horizon lights the
+hand itself, as without the stage.
 
 An item an entity holds or wears as its model (a sword in a hand, a block on a head) reaches the stage with the
 entity, unless its texture has see-through pixels (stained glass, ice, a slime block): that one is drawn with the

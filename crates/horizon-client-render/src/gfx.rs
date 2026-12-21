@@ -58,6 +58,12 @@ fn taa_allowed(title: bool, shaders_pack: bool, executor: Option<external::Capab
     !title && !shaders_pack && executor.is_none_or(|c| c.engine_resolve)
 }
 
+/// Engine TAA and frame generation reproject the world with its depth, which the hand
+/// leaves untouched. Keep the hand in the overlay when either resolves this frame.
+fn scene_hand_allowed(taa_allowed: bool, taa_enabled: bool, frame_generation: bool) -> bool {
+    !(frame_generation || (taa_allowed && taa_enabled))
+}
+
 /// What TAA's history is drawn under this frame: a native pack's world frame (`pack`) is lit
 /// for the display its `Frame` describes; any other frame keys as without a pack.
 fn taa_light_key(
@@ -12114,7 +12120,15 @@ impl Renderer {
                 .and_then(|n| n.entity_layers())
                 .and_then(|l| l.hand(self.output.frame.overlay_format))
                 .is_some();
-        if stage_hand {
+        let scene_hand = frame.hand.len() >= 4
+            && !pack_draws_hand
+            && scene_hand_allowed(taa, self.world_post.taa, fg)
+            && scaled.is_some()
+            && (self.external.as_deref())
+                .filter(|_| !frame.title)
+                .and_then(|n| n.entity_layers())
+                .is_some_and(|l| l.hand_scene.is_some());
+        if stage_hand || scene_hand {
             self.entity_batch.stage_hand(&self.hand_materials);
         }
         self.entity_batch.append_shadow_only(frame.shadow_only);
@@ -15341,6 +15355,81 @@ impl Renderer {
                 self.draw_hand(&mut pass, hand_quads, world_quads + additive_quads);
             }
         }
+        // `[entity] hand = "scene"`: draw the first-person hand into the world target with its
+        // own projection and dedicated depth (leaving `scene_depth` intact), and mark its pixels
+        // in `hand_mask`. Clear the mask on frames without a scene hand.
+        let mut scene_hand_drawn = false;
+        if let Some((color, _)) = &scaled
+            && native_post
+            && let Some(layers) = self.external.as_deref().and_then(|n| n.entity_layers())
+            && let Some(hand) = layers.hand_scene
+        {
+            let size = color.texture().size();
+            let fits = hand.mask.texture().size() == size && hand.depth.texture().size() == size;
+            if scene_hand && fits {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("First-person hand (scene)"),
+                    color_attachments: &[
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: color,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: hand.mask,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                    ],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: hand.depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                pass.set_pipeline(hand.pipeline);
+                pass.set_bind_group(horizon_shader_api::stages::GROUP, layers.frame, &[]);
+                if layers.materials
+                    && let Some(quads) = self.entity_quads.group()
+                {
+                    pass.set_bind_group(native_entity::QUADS_GROUP, quads, &[]);
+                }
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+                self.draw_hand_runs(
+                    &mut pass,
+                    hand_quads,
+                    ((world_quads + additive_quads) * 4) as i32,
+                );
+                scene_hand_drawn = true;
+            } else {
+                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("First-person hand mask clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: hand.mask,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
+        }
         if let Some((color, depth)) = &scaled
             && pack_post
             && let Some((dimension, Some(mut post))) = self.pack_post.take()
@@ -15766,8 +15855,9 @@ impl Renderer {
             }
         }
         let overlay = Overlay {
-            hand_quads: hand_quads * u32::from(!pack_draws_hand && !hand_in_world),
-            stage_hand: stage_hand && !hand_in_world,
+            hand_quads: hand_quads
+                * u32::from(!pack_draws_hand && !hand_in_world && !scene_hand_drawn),
+            stage_hand: stage_hand && !hand_in_world && !scene_hand_drawn,
             first_hand_vertex: match fg_made && frame_gen::generated_only() && self.hdr.is_some() {
                 true => made_hand_vertex,
                 false => ((world_quads + additive_quads) * 4) as i32,

@@ -2216,6 +2216,9 @@ pub const POST_OPAQUE_COLOR_BINDING: u32 = 15;
 /// The solid terrain's albedo in post and compute stages under `[material] surface_albedo`.
 pub const POST_ALBEDO_BINDING: u32 = 12;
 
+/// Where the first-person hand drew in post and compute stages under `[entity] hand = "scene"`.
+pub const POST_HAND_MASK_BINDING: u32 = 64;
+
 /// The motion guide's declarations, at `MOTION_BINDING`. The raw texture holds the engine's
 /// objects (`frame_gen/motion.wgsl`): z 1 a matched one with xy its delta, w 1 one with nothing
 /// to match. At depth 0 the engine writes the sky's camera motion from its unposed view (no bob
@@ -2848,6 +2851,11 @@ pub(crate) fn compose_traced(
         if m.surface_albedo {
             prelude += &format!(
                 "@group({GROUP}) @binding({POST_ALBEDO_BINDING}) var scene_albedo: texture_2d<u32>;\n"
+            );
+        }
+        if m.entity_hand == crate::manifest::Hand::Scene {
+            prelude += &format!(
+                "@group({GROUP}) @binding({POST_HAND_MASK_BINDING}) var hand_mask: texture_2d<f32>;\n"
             );
         }
         // `horizon_` is reserved. Unchanged stages that don't use the helper keep the old WGSL.

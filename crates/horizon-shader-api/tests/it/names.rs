@@ -568,6 +568,51 @@ fn surface_albedo_brings_the_material_its_setter_and_post_its_reader() {
     }
 }
 
+/// `[entity] hand = "scene"` brings `hand_mask` to post and compute stages only
+/// (`post_hand_mask.txt`); without the key `hand_mask` stays free for packs.
+#[test]
+fn entity_hand_scene_brings_hand_mask_to_post_and_compute_only() {
+    let with_hand = |replaced: Option<(&str, &str)>| {
+        let mut files = pack_with("", replaced).files;
+        let manifest = files.get_mut(MANIFEST).unwrap();
+        let at = String::from_utf8_lossy(manifest)
+            .find("[entity]\n")
+            .map(|i| i + "[entity]\n".len())
+            .unwrap();
+        manifest.splice(at..at, "hand = \"scene\"\n".bytes());
+        Pack::from_files(files).unwrap()
+    };
+    let scene = with_hand(None);
+    for kind in StageKind::ALL {
+        let composed = compose(&scene, kind, &format!("{}.wgsl", kind.name()));
+        let mut want = listed_names(kind).0;
+        if kind == StageKind::Post {
+            want.extend(listed("post_hand_mask"));
+        }
+        assert_eq!(prelude_names(&composed, kind), want, "{kind:?}");
+    }
+    let kind = StageKind::Compute;
+    let composed = compose(&scene, kind, &format!("{}.wgsl", kind.name()));
+    let mut want = listed_names(kind).0;
+    want.extend(listed("post_hand_mask"));
+    assert_eq!(prelude_names(&composed, kind), want, "{kind:?}");
+    check(&scene).unwrap();
+    let post = (
+        "post.wgsl",
+        r#"fn post(input: PostInput) -> vec4<f32> {
+    let m = textureLoad(hand_mask, vec2<i32>(input.pixel), 0).r;
+    return select(input.color, vec4<f32>(1.0), m > 0.5);
+}
+"#,
+    );
+    check(&with_hand(Some(post))).unwrap();
+    let problems = messages(check(&pack(Some(post))));
+    assert!(
+        problems.iter().any(|p| p.contains("hand_mask")),
+        "{problems:#?}"
+    );
+}
+
 /// `[[resource]]` brings the frame's epochs and the reasons' constants to every stage of the pack
 /// that keeps resources, and to no other pack.
 #[test]

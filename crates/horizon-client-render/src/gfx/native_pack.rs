@@ -940,6 +940,14 @@ impl NativePack {
             [1, 1]
         };
         self.frame.fit_albedo(device, size);
+        let hand_size = if self.entity.as_ref().is_some_and(|e| e.scene_hand) {
+            [depth.width(), depth.height()]
+        } else {
+            [1, 1]
+        };
+        if self.frame.fit_hand_targets(device, hand_size) {
+            self.post.refresh_hand_mask(&self.frame);
+        }
     }
 
     /// The rain and snow through the pack's weather stage, in the world pass after translucent

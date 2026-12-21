@@ -1107,6 +1107,40 @@ fn the_entity_surface_key_is_read() {
     assert!(surface("surface = true\n"));
 }
 
+/// `[entity] hand`: overlay unless the entity stage sets scene; refused elsewhere or unknown.
+#[test]
+fn the_entity_hand_key_is_read_and_checked() {
+    use horizon_shader_api::Hand;
+    let hand = |keys: &str| {
+        let text = format!("{SMALLEST}[entity]\nfile = \"e.wgsl\"\n{keys}");
+        Manifest::parse(&text).unwrap().entity_hand
+    };
+    assert_eq!(
+        Manifest::parse(SMALLEST).unwrap().entity_hand,
+        Hand::Overlay
+    );
+    assert_eq!(hand(""), Hand::Overlay);
+    assert_eq!(hand("hand = \"overlay\"\n"), Hand::Overlay);
+    assert_eq!(hand("hand = \"scene\"\n"), Hand::Scene);
+    assert!(
+        refused(&format!(
+            "{SMALLEST}[entity]\nfile = \"e.wgsl\"\nhand = \"world\"\n"
+        ))
+        .contains("entity.hand")
+    );
+    assert!(
+        refused(&SMALLEST.replace("[[post]]\n", "[[post]]\nhand = \"scene\"\n"))
+            .contains("`hand` is a key of [entity] only")
+    );
+    assert!(
+        refused(&format!(
+            "{SMALLEST}[entity]\nfile = \"e.wgsl\"\nhand = \"scene\"\n\
+         [[textures]]\nid = \"hand_mask\"\nfile = \"m.png\"\n"
+        ))
+        .contains("texture id \"hand_mask\"")
+    );
+}
+
 #[test]
 fn the_frame_tonemap_and_entity_keys_are_checked() {
     let cases = [

@@ -160,6 +160,22 @@ fn taa_runs_without_a_pack_and_under_a_pack_the_renderer_resolves() {
     assert!(!taa_allowed(true, false, Some(resolved)));
 }
 
+#[test]
+fn a_scene_hand_stays_out_of_engine_history_but_reaches_the_packs_post_chain() {
+    use super::{external::Capabilities, scene_hand_allowed, taa_allowed};
+    let engine = Capabilities {
+        engine_resolve: true,
+        ..Capabilities::default()
+    };
+    let resolves = taa_allowed(false, false, Some(engine));
+    assert!(scene_hand_allowed(resolves, false, false));
+    assert!(!scene_hand_allowed(resolves, true, false));
+    // A pack's post chain owns the resolve even when the player's TAA setting is on.
+    let chain = taa_allowed(false, false, Some(Capabilities::default()));
+    assert!(scene_hand_allowed(chain, true, false));
+    assert!(!scene_hand_allowed(chain, true, true));
+}
+
 /// TAA's history is dropped when the light it holds changes meaning (rule 6 of
 /// docs/hdr-passes.md): a pack's frame keys on the display its `Frame` describes, which any
 /// pack may read, and never as a frame without a pack; a frame without a pack keys as before.

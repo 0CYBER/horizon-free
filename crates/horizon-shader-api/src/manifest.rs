@@ -54,6 +54,31 @@ impl Coverage {
     }
 }
 
+/// `[entity] hand`: where the first-person hand and what it holds are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hand {
+    /// Over the finished frame, after the post stages, with its own depth: post effects,
+    /// `[tonemap]` and `scene_depth` do not see it.
+    #[default]
+    Overlay,
+    /// Into the world picture before the post stages, with its own projection and dedicated
+    /// depth (leaving `scene_depth` intact): post effects and `[tonemap]` run over it, and
+    /// `hand_mask` marks its pixels so temporal passes can leave it out of history.
+    /// Engine TAA and frame generation fall back to the overlay.
+    Scene,
+}
+
+impl Hand {
+    /// The `hand` key of `[entity]` in the manifest.
+    fn parse(stage: Option<&Stage>) -> Result<Self, String> {
+        match stage.and_then(|s| s.hand.as_deref()) {
+            None | Some("overlay") => Ok(Hand::Overlay),
+            Some("scene") => Ok(Hand::Scene),
+            Some(h) => Err(format!("entity.hand {h:?}: overlay or scene")),
+        }
+    }
+}
+
 /// `[frame] fog`: who fogs what the pack's stages draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Fog {
@@ -264,6 +289,9 @@ pub struct Manifest {
     pub material_coverage: Coverage,
     /// `[entity] coverage`.
     pub entity_coverage: Coverage,
+    /// 0.2, `[entity] hand`: where the first-person hand and what it holds are drawn (`overlay`
+    /// by default; `scene` draws into the world picture before post stages and binds `hand_mask`).
+    pub entity_hand: Hand,
     /// 0.2, `[entity] surface`: the entity stage gets `set_surface` and writes the post stage's
     /// `scene_surface` where an entity shows, as the material stage does for solid terrain.
     pub entity_surface: bool,
@@ -666,6 +694,10 @@ pub struct Stage {
     /// `Manifest::material_coverage` and `Manifest::entity_coverage`.
     #[serde(default)]
     pub coverage: Option<String>,
+    /// 0.2, the entity stage only: `"overlay"` (when absent) or `"scene"`,
+    /// `Manifest::entity_hand`.
+    #[serde(default)]
+    pub hand: Option<String>,
     /// 0.2, the entity stage only: whether it gets `set_surface` and writes the post stage's
     /// `scene_surface` where an entity shows (false when absent), `Manifest::entity_surface`.
     #[serde(default)]
@@ -930,6 +962,7 @@ pub(crate) fn taken(
     motion: bool,
     surface_material: bool,
     surface_albedo: bool,
+    hand_mask: bool,
 ) -> bool {
     // The post prelude's functions `[ray_tracing]` brings.
     let traced = [
@@ -973,6 +1006,7 @@ pub(crate) fn taken(
                 "scene_albedo",
             ]
             .contains(&name))
+        || (hand_mask && name == "hand_mask")
         || naga::keywords::wgsl::RESERVED.contains(&name)
 }
 
@@ -999,6 +1033,7 @@ fn check_post_targets(
     motion: bool,
     surface_material: bool,
     surface_albedo: bool,
+    hand_mask: bool,
     kept: &[crate::kept::Resource],
 ) -> Result<(), String> {
     let kept_targets = crate::kept::kept_targets(post, kept)?;
@@ -1026,7 +1061,15 @@ fn check_post_targets(
         if kept.iter().any(|r| r.name == *name) {
             continue;
         }
-        if !target_name(name) || taken(name, ray_tracing, motion, surface_material, surface_albedo)
+        if !target_name(name)
+            || taken(
+                name,
+                ray_tracing,
+                motion,
+                surface_material,
+                surface_albedo,
+                hand_mask,
+            )
         {
             return Err(format!(
                 "{}: output {name:?} is not a free WGSL name ([a-z][a-z0-9_]*, at most 32)",
@@ -1117,6 +1160,8 @@ impl Manifest {
         };
         let material_coverage = Coverage::parse(raw.material.as_ref(), "material").map_err(err)?;
         let entity_coverage = Coverage::parse(raw.entity.as_ref(), "entity").map_err(err)?;
+        let entity_hand = Hand::parse(raw.entity.as_ref()).map_err(err)?;
+        let hand_mask = entity_hand == Hand::Scene;
         let fog = match raw.frame.as_ref().and_then(|f| f.fog.as_deref()) {
             None | Some("engine") => Fog::Engine,
             Some("pack") => Fog::Pack,
@@ -1185,6 +1230,19 @@ impl Manifest {
             return Err(err(
                 "`coverage` is a key of [material] and [entity] only".into()
             ));
+        }
+        if raw
+            .sky
+            .iter()
+            .chain(&raw.material)
+            .chain(&raw.vertex)
+            .chain(&raw.weather)
+            .chain(&raw.post)
+            .chain(&raw.tonemap)
+            .chain(&raw.before_world)
+            .any(|s| s.hand.is_some())
+        {
+            return Err(err("`hand` is a key of [entity] only".into()));
         }
         if raw
             .sky
@@ -1305,6 +1363,7 @@ impl Manifest {
             moving,
             surface_material,
             surface_albedo,
+            hand_mask,
             resets,
         )
         .map_err(err)?;
@@ -1319,6 +1378,7 @@ impl Manifest {
             moving,
             surface_material,
             surface_albedo,
+            hand_mask,
             &kept.resources,
         )
         .map_err(err)?;
@@ -1540,6 +1600,7 @@ impl Manifest {
                 raw.motion.is_some(),
                 surface_material,
                 surface_albedo,
+                hand_mask,
             );
             if !pack_identifier(&t.id)
                 || reserved
@@ -1934,6 +1995,7 @@ impl Manifest {
             primaries,
             material_coverage,
             entity_coverage,
+            entity_hand,
             entity_surface,
             entity_maps,
             surface_material,

@@ -1,4 +1,4 @@
-use super::{EntityKind, EntityRuns, kind_bits, shader_source, surfaced};
+use super::{EntityKind, EntityRuns, kind_bits, shader_source, surfaced, with_hand_scene};
 use crate::mesher::Vertex;
 
 /// Vanilla's own as a pack writes it (docs/api/shaders-reference-0.2.md): the flash over the
@@ -122,6 +122,44 @@ fn the_packs_entity_shader_validates() {
             "horizon_entity_fs",
         ] {
             assert!(entries.contains(&entry), "{entry} in {entries:?}");
+        }
+    }
+}
+
+/// `[entity] hand = "scene"` adds `horizon_entity_fs_hand_scene` and keeps the other entries
+/// valid, with or without `[entity] surface = true`.
+#[test]
+fn the_scene_hand_entity_shader_validates() {
+    for surface in [false, true] {
+        let more = if surface {
+            "surface = true\nhand = \"scene\"\n"
+        } else {
+            "hand = \"scene\"\n"
+        };
+        let mut source = shader_with(VANILLA, more);
+        if surface {
+            source = surfaced(&source, false, false);
+        }
+        let source = with_hand_scene(&source, surface);
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        let entries: Vec<_> = module.entry_points.iter().map(|e| &*e.name).collect();
+        for entry in [
+            "horizon_entity_vs",
+            "horizon_entity_vs_static",
+            "horizon_entity_fs",
+            "horizon_entity_fs_hand_scene",
+        ] {
+            assert!(entries.contains(&entry), "{entry} in {entries:?}");
+        }
+        if surface {
+            assert!(entries.contains(&"horizon_entity_fs_colour"));
         }
     }
 }
