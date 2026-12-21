@@ -166,6 +166,14 @@ impl Game<'_> {
         save_without_metadata(&self.world, (pos[0], pos[1], pos[2]), entity, block)
     }
 
+    /// Read the current block entity at `pos` as saved data without identity metadata.
+    /// A position with no loaded block entity, including a chunk that is not loaded, reads None.
+    pub(super) fn block_entity_data_at(&self, pos: [i32; 3]) -> Option<Compound> {
+        let [x, y, z] = pos;
+        let block = &self.pack.assets.registry.state(self.world.block(x, y, z))?.name;
+        block_entity_data_at(&self.world, block, pos)
+    }
+
     /// The saved data of `entity` at `key` without identity or position metadata, with its
     /// `CustomName`, for a block `block`: what a handle to it reads.
     pub(in crate::game) fn saved_block_entity_data(
@@ -787,6 +795,15 @@ fn mod_item_slots(
     Ok(slots)
 }
 
+pub(super) fn block_entity_data_at(
+    world: &World,
+    block: &str,
+    pos: [i32; 3],
+) -> Option<Compound> {
+    let entity = loaded_block_entity(world, pos)?;
+    save_without_metadata(world, (pos[0], pos[1], pos[2]), entity, block)
+}
+
 fn loaded_block_entity(world: &World, [x, y, z]: [i32; 3]) -> Option<&BlockEntity> {
     if !world.loaded(x, z) {
         return None;
@@ -995,6 +1012,38 @@ mod tests {
             assert_eq!(listed(game, [0, -100, 0], [16, -64, 16]), None, "below");
             assert!(listed(game, [0, 0, 0], [128, 1, 128]).is_some(), "8 by 8");
             assert_eq!(listed(game, [0, 0, 0], [129, 1, 128]), None, "9 by 8");
+        });
+    }
+
+    /// `LevelHost::block_entity_data_at` reads the current loaded block entity at a position
+    /// through the game and level views, and reads None where there is none.
+    #[test]
+    #[ignore = "daily"]
+    fn reads_a_loaded_block_entity_by_position_from_level_views() {
+        use super::super::native_entity_refs::tests::with_game;
+        use mod_api::LevelHost;
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let chest = game.pack.assets.registry.default_state("minecraft:chest").unwrap();
+            game.world.set(1, 64, 1, chest).unwrap();
+            let mut items = vec![None; 27];
+            items[0] = Some(horizon_items::items::ItemStack::new("minecraft:diamond", 3));
+            game.world.block_entities.insert((1, 64, 1), BlockEntity::Chest(items));
+            game.world.block_entities.insert((40, 64, 1), BlockEntity::DaylightDetector);
+            let level = game.level("minecraft:overworld").unwrap();
+            let chest_ref = game.block_entity(level, [1, 64, 1]).unwrap();
+            let data = game.block_entity_data(chest_ref).unwrap();
+
+            assert_eq!(game.block_entity_data_at([1, 64, 1]), Some(data.clone()));
+            assert_eq!(game.block_entity_data_at([0, 64, 0]), None, "no block entity");
+            assert_eq!(game.block_entity_data_at([40, 64, 1]), None, "unloaded chunk");
+            assert_eq!(
+                game.with_level(|_, level, _| LevelHost::block_entity_data_at(level, [1, 64, 1])),
+                Some(data)
+            );
         });
     }
 

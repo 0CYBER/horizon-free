@@ -520,6 +520,7 @@ mod tests {
                         .block_entity_data(chest_ref)
                         .expect("resident chest data");
                     assert!(data.contains_key(&"Items".into()), "{data:?}");
+                    assert_eq!(view.block_entity_data_at([1, 64, 1]), Some(data));
                 }
                 assert_eq!(
                     mob_view.block_entity_data(chest_ref),

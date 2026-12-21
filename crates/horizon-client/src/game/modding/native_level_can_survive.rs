@@ -203,6 +203,17 @@ impl LevelHost for SurvivalView<'_, '_> {
         self.track(x, y, z);
         self.game.block_entity_data(entity)
     }
+    fn block_entity_data_at(&self, [x, y, z]: [i32; 3]) -> Option<mod_api::Compound> {
+        self.track(x, y, z);
+        let block = &self
+            .game
+            .pack
+            .assets
+            .registry
+            .state(self.world.block(x, y, z))?
+            .name;
+        super::native_block_entity_refs::block_entity_data_at(self.world, block, [x, y, z])
+    }
     fn block_state(&self, [x, y, z]: [i32; 3]) -> Option<mod_api::BlockState> {
         self.track(x, y, z);
         self.world.block(x, y, z).try_into_api().ok()

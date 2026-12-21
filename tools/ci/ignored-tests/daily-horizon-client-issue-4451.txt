@@ -1120,6 +1120,7 @@ horizon-client game::native_block_entity_refs::tests::a_level_hook_set_block_rep
 horizon-client game::native_block_entity_refs::tests::an_abort_puts_back_the_lock_and_the_loot_table_roll lib daily resources
 horizon-client game::native_block_entity_refs::tests::block_entities_in_a_box_are_listed_by_position lib daily resources
 horizon-client game::native_block_entity_refs::tests::player_opens_provider_and_refuses_non_provider lib daily resources
+horizon-client game::native_block_entity_refs::tests::reads_a_loaded_block_entity_by_position_from_level_views lib daily resources
 horizon-client game::native_block_entity_refs::tests::removing_a_block_entity_keeps_its_block lib daily resources
 horizon-client game::native_block_entity_refs::tests::retained_handles_reject_replacements_and_rollback_restores_identity lib daily resources
 horizon-client game::native_block_entity_refs::tests::viewers_follow_open_menus_per_level_and_leave_out_fake_players lib daily resources
