@@ -116,6 +116,10 @@ impl Game<'_> {
             remote.session.cancel_far_terrain();
         }
         self.lod = None;
+        if let Some(request) = self.lod_request.take() {
+            // The server may already have published edits for the next level.
+            drop(horizon_client::lan::handoff::take_changed(request.dim.id()));
+        }
         self.lod_source_attempted = false;
         self.lod_observe.clear();
         self.far_beacons.clear();
@@ -142,7 +146,7 @@ impl Game<'_> {
         let in_world = self.renderer.is_some() && self.player.is_some() && self.title.is_none();
         let enabled = in_world && self.far_terrain_choice().0 > 0;
         if !enabled {
-            if self.lod.is_some() || self.lod_source_attempted {
+            if self.lod.is_some() || self.lod_source_attempted || self.lod_request.is_some() {
                 // Turning far terrain off drops its tiles here, not through
                 // `Lod::removed`: that drop is the unload the pending
                 // release waits to go quiet after (#19332).
@@ -177,12 +181,15 @@ impl Game<'_> {
         {
             return;
         }
-        self.lod_source_attempted = true;
-        let arm_first_load = std::mem::take(&mut self.lod_first_load);
         self.lod_level = None;
         let dim = self.dim;
         let source = match (&self.integrated, self.server_far_terrain(), &self.remote) {
-            (Some(server), ..) => server.call(move |game| game.lod_source_in(dim)).flatten(),
+            (Some(server), ..) => {
+                let Some(source) = server.poll_lod_source(dim, &mut self.lod_request) else {
+                    return;
+                };
+                Some(source)
+            }
             (None, Some(offer), Some(remote)) => {
                 let states = self.res.facts().states.len() as u32;
                 let biomes = self.res.biomes().index.clone();
@@ -245,6 +252,8 @@ impl Game<'_> {
             }),
             _ => Some(self.streaming.lod_source()),
         };
+        self.lod_source_attempted = true;
+        let arm_first_load = std::mem::take(&mut self.lod_first_load);
         if let Some(source) = source {
             let mut lod = horizon_client::lod::Lod::new(source, self.worker_context());
             if arm_first_load {
@@ -323,12 +332,14 @@ impl Game<'_> {
     }
     /// The integrated handoff: the columns the single-player server changed
     /// in bulk without sending them, which far terrain still drew as this
-    /// window last saw them, summarized again. Taken every tick on a remote
-    /// client, far terrain on or off, so none waits. Client presentation of
-    /// a server-side edit; the server itself never reads the handoff.
+    /// window last saw them, summarized again. Keep the latest edits in the
+    /// bounded handoff while waiting for the source. These columns aren't
+    /// resident, so the initial replay of loaded chunks can't recover them.
     fn apply_handoff_lod_edits(&mut self) {
-        if self.remote.is_some() {
-            let changed = horizon_client::lan::handoff::take_changed();
+        // Only the owner has the integrated server. A split-screen guest
+        // updates in the same process while the owner's lookup is pending.
+        if self.integrated.is_some() && self.remote.is_some() && self.lod_request.is_none() {
+            let changed = horizon_client::lan::handoff::take_changed(self.dim.id());
             if let Some(lod) = &mut self.lod {
                 for chunk in changed {
                     let column = (chunk.x, chunk.z);

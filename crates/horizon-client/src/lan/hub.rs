@@ -4657,6 +4657,9 @@ impl Hub {
                         g.far_sent_chunks.extend(far_keys.clone());
                     }
                 }
+                if self.singleplayer_owner == Some(g.uuid) {
+                    super::handoff::sent(g.dimension, near_keys.clone().chain(far_keys.clone()));
+                }
                 g.sent_chunks.extend(near_keys.chain(far_keys));
                 g.far_cursor -= far.partition_point(|&idx| idx < g.far_cursor);
                 if let Some(index) = &mut g.far_retry {

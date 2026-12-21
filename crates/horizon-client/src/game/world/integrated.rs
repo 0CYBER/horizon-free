@@ -33,7 +33,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU32, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel, sync_channel},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -186,6 +186,52 @@ impl Drop for Finished {
 /// Work the window hands its server thread (`MinecraftServer.execute`).
 type Task = Box<dyn FnOnce(&mut Game<'_>) + Send>;
 
+type FarSource = Arc<dyn horizon_client::streaming::LodSource>;
+
+/// A single lookup for this visit to a level. A busy server may answer
+/// after CALL_TIMEOUT. Keep the receiver until it answers or we leave.
+pub(super) struct LodRequest {
+    pub(super) dim: Dim,
+    reply: Receiver<Option<FarSource>>,
+    retry_at: Instant,
+}
+
+impl LodRequest {
+    fn poll(
+        slot: &mut Option<Self>,
+        dim: Dim,
+        now: Instant,
+        ask: impl FnOnce(Sender<Option<FarSource>>),
+    ) -> Option<FarSource> {
+        if let Some(pending) = slot
+            && pending.dim == dim
+        {
+            match pending.reply.try_recv() {
+                Ok(Some(source)) => {
+                    *slot = None;
+                    return Some(source);
+                }
+                Err(TryRecvError::Empty) => return None,
+                // The level might not be installed yet. Limit retries only
+                // after a miss, never replace a request still in flight.
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    if now < pending.retry_at {
+                        return None;
+                    }
+                }
+            }
+        }
+        let (tx, reply) = channel();
+        *slot = Some(Self {
+            dim,
+            reply,
+            retry_at: now + Duration::from_millis(250),
+        });
+        ask(tx);
+        None
+    }
+}
+
 /// The window's handle on its server thread.
 pub(super) struct Integrated {
     flags: Arc<Flags>,
@@ -198,6 +244,22 @@ pub(super) struct Integrated {
     pub rule_registry: Arc<horizon_client::gamerules::RuleRegistry>,
 }
 impl Integrated {
+    pub(super) fn poll_lod_source(
+        &self,
+        dim: Dim,
+        pending: &mut Option<LodRequest>,
+    ) -> Option<FarSource> {
+        if self.stopped() {
+            *pending = None;
+            return None;
+        }
+        LodRequest::poll(pending, dim, Instant::now(), |tx| {
+            self.post(move |game| {
+                let _ = tx.send(game.lod_source_in(dim));
+            });
+        })
+    }
+
     /// Queue every change, even if the currently published tree still has the requested state:
     /// an earlier update may be waiting for a busy server thread.
     fn queue_pregen_option(&self, enabled: bool) {
@@ -1778,6 +1840,76 @@ pub(super) fn with_export_clock(test: impl FnOnce(&Integrated)) {
 pub(super) mod tests {
     use super::*;
     use mod_api::prelude::*;
+
+    #[test]
+    fn a_late_lod_source_is_used_without_queuing_another_lookup() {
+        struct Source;
+        impl horizon_client::streaming::LodSource for Source {
+            fn sampler(self: Arc<Self>) -> Box<dyn horizon_client::streaming::LodSampler> {
+                unreachable!()
+            }
+        }
+        let mut pending = None;
+        let now = Instant::now();
+        let later = now + CALL_TIMEOUT + Duration::from_secs(1);
+        let mut reply = None;
+        let dim = Dim::Overworld;
+        assert!(LodRequest::poll(&mut pending, dim, now, |tx| reply = Some(tx)).is_none());
+        assert!(
+            LodRequest::poll(&mut pending, dim, later, |_| panic!("duplicate lookup")).is_none()
+        );
+        let source: FarSource = Arc::new(Source);
+        reply.unwrap().send(Some(source.clone())).unwrap();
+        let received =
+            LodRequest::poll(&mut pending, dim, later, |_| panic!("lost reply")).unwrap();
+        assert!(Arc::ptr_eq(&received, &source));
+        assert!(pending.is_none());
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_split_guest_cannot_drain_edits_while_the_owner_waits_for_its_lod_source() {
+        use horizon_client::{chunk::Chunk, lan::handoff};
+        use horizon_core::LevelName;
+
+        super::super::native_entity_refs::tests::with_client_game(|guest| {
+            let _pipe = super::super::native_client_session::tests::logged_client(guest);
+            guest.options.split_guest = true;
+            let dim = Dim::Overworld;
+            let mut pending = None;
+            let mut reply = None;
+            let now = Instant::now();
+            assert!(LodRequest::poll(&mut pending, dim, now, |tx| reply = Some(tx)).is_none());
+            let edit = Arc::new(Chunk::empty(31, 19));
+            handoff::changed(LevelName::OVERWORLD, &edit);
+            guest.update_world();
+            assert!(guest.remote.is_some());
+            reply
+                .unwrap()
+                .send(Some(guest.streaming.lod_source()))
+                .unwrap();
+            assert!(LodRequest::poll(&mut pending, dim, now, |_| panic!("lost reply")).is_some());
+            let edits = handoff::take_changed(dim.id());
+            assert!(edits.iter().any(|chunk| Arc::ptr_eq(chunk, &edit)));
+        });
+    }
+
+    #[test]
+    fn a_missing_lod_level_is_retried_and_old_replies_are_retired() {
+        let mut pending = None;
+        let now = Instant::now();
+        let dim = Dim::Overworld;
+        assert!(LodRequest::poll(&mut pending, dim, now, |tx| tx.send(None).unwrap()).is_none());
+        assert!(LodRequest::poll(&mut pending, dim, now, |_| panic!("immediate retry")).is_none());
+        let later = now + Duration::from_secs(1);
+        let mut old = None;
+        assert!(LodRequest::poll(&mut pending, dim, later, |tx| old = Some(tx)).is_none());
+        let mut end = None;
+        assert!(LodRequest::poll(&mut pending, Dim::End, later, |tx| end = Some(tx)).is_none());
+        assert!(old.unwrap().send(None).is_err());
+        drop(pending);
+        assert!(end.unwrap().send(None).is_err());
+    }
 
     fn jail() -> mod_api::PermissionNode {
         mod_api::PermissionNode::new("test.jail", mod_api::PermissionValueType::Boolean)

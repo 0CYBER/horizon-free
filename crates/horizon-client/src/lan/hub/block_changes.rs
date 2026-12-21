@@ -135,13 +135,14 @@ impl Hub {
                 !self.terrain_protected(g.conn, &g.dimension)
                     && self.here(g)
                     && g.address == crate::lan::conn::MEMORY_ADDRESS
+                    && self.singleplayer_owner == Some(g.uuid)
                     && !g.sent_chunks.contains(key)
             };
             for key in &bulk {
                 if let Some(chunk) = world.chunks.get(key)
-                    && self.guests.iter().any(|g| unsent(g, key))
+                    && let Some(owner) = self.guests.iter().find(|g| unsent(g, key))
                 {
-                    crate::lan::handoff::changed(chunk);
+                    crate::lan::handoff::changed(owner.dimension, chunk);
                 }
             }
             let recording = self.recording();
