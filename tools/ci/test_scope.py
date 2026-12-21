@@ -69,6 +69,8 @@ READERS = {
         "crates/horizon-client/assets/horizon/lang", "crates/horizon-client/assets/horizon/textures/gui",
         "crates/horizon-shader-api/packs/horizon_hdr",
     ],
+    # The pad cursor's PNG is packed into the glyph atlas.
+    "horizon-controllers": ["crates/horizon-client/assets/horizon/textures/gui/controller/crosshair_inv.png"],
     # The daily Character comparator reads the original public-JDK API helper.
     "horizon-core": ["tools/JavaCharacterTables.java"],
     # The generated-reference test reads the reference; launch reads the research lock.

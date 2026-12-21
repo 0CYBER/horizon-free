@@ -590,6 +590,30 @@ mod tests {
         assert!(!names.values().any(|base| base == animated));
         assert!(!names.values().any(|base| base == cursor));
     }
+
+    #[test]
+    fn the_cursor_is_a_crosshair_centred_on_its_point() {
+        let (_, w, h, px) = super::images()
+            .find(|i| i.0 == crate::pad_cursor::SPRITE)
+            .expect("the cursor is packed");
+        assert_eq!(
+            (w as f32, h as f32),
+            (
+                crate::pad_cursor::DRAWN * 2.0,
+                crate::pad_cursor::DRAWN * 2.0
+            )
+        );
+        let alpha = |x: u32, y: u32| px[((y * w + x) * 4 + 3) as usize];
+        let middle = (w / 2 - 1)..=(w / 2);
+        assert!(
+            middle
+                .clone()
+                .any(|x| middle.clone().any(|y| alpha(x, y) > 0)),
+            "the clicked point sits on the crosshair"
+        );
+        assert_eq!(alpha(0, 0), 0, "corners are clear: a plus, not a square");
+        assert_eq!(crate::pad_cursor::origin((100.0, 50.0)), (92.0, 42.0));
+    }
     use super::*;
 
     fn atlas() -> HudAtlas {

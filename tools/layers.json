@@ -26,6 +26,7 @@
     "horizon-client": "engine",
     "horizon-client-core": "engine",
     "horizon-client-input": "engine",
+    "horizon-controllers": "engine",
     "horizon-client-lib": "engine",
     "horizon-client-gameplay": "engine",
     "horizon-client-render": "engine",

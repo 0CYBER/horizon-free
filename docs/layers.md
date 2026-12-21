@@ -120,7 +120,8 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
 
 - **Controllers:** the pad backend (gilrs), bindings, deadzones and the look curve, button glyphs, the pad's menu
   navigation and cursor, the controller settings, DualSense, Xbox One and DualShock 4 output. Today in
-  `horizon-client-input/src/gamepad.rs`, `game/pad.rs`, `game/pad_*.rs` and `game/pad/`, `pad_cursor.rs`,
+  `horizon-client-input/src/gamepad.rs`, `game/pad.rs`, `game/pad_*.rs` and `game/pad/`,
+  `horizon-controllers` (`pad_cursor.rs`, re-exported as `horizon_client_render::pad_cursor`),
   `pad_glyph.rs`, `controller_ui.rs`, and `horizon-dualsense`. The engine's hooks:
   - **Actions.** Every input the game reads is an `Action`, vanilla's key mappings (`horizon-client-input/src/actions.rs`),
     and code asks whether an action is held (`held.rs`), never a key. A pad presses and holds actions like a
