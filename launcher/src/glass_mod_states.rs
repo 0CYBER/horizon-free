@@ -23,7 +23,7 @@ pub(super) struct Preview {
     pub(super) left_out: Vec<nm::LeftOut>,
 }
 
-// Values: `mod-step-<key>`, `mod-error-<key>`, `mod-worlds[-many|-unbuilt]`, `mod-update-<all-fit|some|world|worlds>`,
+// Values: `mod-step-<key>`, `mod-error-<key>`, `mod-worlds[-many|-unbuilt|-startup]`, `mod-update-<all-fit|some|world|worlds>`,
 // `mod-fit`, `mod-left-out`, `mod-trust[-generic|-registry]`, `mod-log[-failed]` (keys: see `step` and `error`).
 
 /// Builds as `sdk_cache::shown` names them to players: as the Versions page does, no commit.
@@ -302,6 +302,11 @@ impl Launcher {
                 let stake = stake(worlds, unbuilt);
                 self.native_error = Some(stake.text.clone());
                 self.keep_stop(&stake);
+                // `mod-worlds-startup`: on the tab Home starts on, as right after startup, rather
+                // than on Installed mods (#25695).
+                if key == "startup" {
+                    self.home_tab = home_tabs::HomeTab::Overview;
+                }
             }
             ("update", key) => {
                 let to = "nightly-2026-11-13".to_owned();

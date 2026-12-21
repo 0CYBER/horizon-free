@@ -9,6 +9,16 @@ use horizon_theme::glass::ink;
 /// The tabbed panel's body is at least this tall (`min-h-[340px]`).
 const BODY: f32 = 340.;
 
+/// The tab the glass strip has open among the `shown` tabs: `wanted` when the strip shows it,
+/// else Installed mods. The glass look has no Overview, the tab Home starts on, so right after
+/// startup this is Installed mods.
+pub(super) fn open_tab(shown: impl IntoIterator<Item = HomeTab>, wanted: HomeTab) -> HomeTab {
+    (shown.into_iter())
+        .filter(|tab| *tab != HomeTab::Overview)
+        .find(|tab| *tab == wanted)
+        .unwrap_or(HomeTab::Mods)
+}
+
 impl Launcher {
     /// The tabbed panel: the strip, then the open tab.
     pub(super) fn glass_home_tabs(&mut self, cx: &mut Context<Self>) -> Div {
@@ -18,11 +28,7 @@ impl Launcher {
             .into_iter()
             .filter(|(tab, _)| *tab != HomeTab::Overview)
             .collect();
-        let open = tabs
-            .iter()
-            .map(|(tab, _)| *tab)
-            .find(|tab| *tab == self.home_tab)
-            .unwrap_or(HomeTab::Mods);
+        let open = open_tab(tabs.iter().map(|(tab, _)| *tab), self.home_tab);
         // Icons beside the names only where every tab still has the room for both.
         let icons = self.window_width >= crate::glass_home::SIDE_BY_SIDE + 160.;
         let active = tabs.iter().position(|(tab, _)| *tab == open).unwrap_or(0);
@@ -200,6 +206,28 @@ fn strip_refs(item: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Right after startup Home asks for Overview, which the glass strip doesn't show: Installed
+    /// mods is open, so the build notice above the tabs, which shows only while it is not, stays
+    /// away instead of drawing the tab's card a second time (#25695).
+    #[test]
+    fn the_glass_strip_opens_installed_mods_for_a_tab_it_does_not_show() {
+        use HomeTab::*;
+        let shown = [
+            Overview,
+            Mods,
+            Worlds,
+            Multiplayer,
+            Packs,
+            Shaders,
+            Screenshots,
+            Console,
+        ];
+        assert_eq!(open_tab(shown, Overview), Mods, "startup");
+        assert_eq!(open_tab(shown, Worlds), Worlds);
+        assert_eq!(open_tab(shown, Console), Console);
+        assert_eq!(open_tab([Overview, Console], Worlds), Mods, "a tab gone");
+    }
 
     #[test]
     fn player_notes_win_over_the_technical_list() {
