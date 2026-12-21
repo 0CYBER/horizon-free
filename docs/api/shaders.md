@@ -53,7 +53,7 @@ shared = ["common.wgsl"]   # optional: WGSL put before every stage's file, in or
 
 [sky]                      # each stage is optional, but a pack has at least one
 file = "sky.wgsl"
-clouds = true              # optional: false when the pack draws its own clouds
+clouds = true              # optional: false, an option id (on while non-zero), or { option = "clouds", values = [1] }
 sun = true                 # optional: false when the pack draws its own sun
 moon = true                # optional: false when the pack draws its own moon
 stars = true               # optional: false when the pack draws its own stars
@@ -335,6 +335,10 @@ An overlay showing what each pass draws (F3 already shows what each costs).
 
 ## Changelog
 
+- 2026-12-19: API 0.2 (addition): `[sky] clouds` now also accepts an option id (`clouds = "<option>"`,
+  keeping Minecraft's clouds while the option is non-zero) or a table (`clouds = { option = "<option>", values = [1] }`,
+  keeping them when an `int` or `choice` option matches one of the listed values) (#25321). Boolean `true` and
+  `false` keep their existing behavior, and an option referenced only by `[sky] clouds` needs no `override`.
 - 2026-12-19: API 0.2 (change, experimental; an older 0.2 build refuses a pack past 16 `[[resource]]` entries, 4
   `[[before_world]]` entries or 32 MiB of buffers): a pack may declare 32 `[[resource]]` entries (was 16), still from
   binding 96 of group 3, two bindings each, now up to 159; 8 `[[before_world]]` entries (was 4), as many as compute

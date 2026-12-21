@@ -15,7 +15,7 @@ pub use check::{Problem, Report, check};
 pub use inputs::{Frame, OptionalFrameFields};
 pub use manifest::{
     API, Blend, Coverage, Fog, Jitter, LightColor, MANIFEST, Manifest, Material, OptionKind,
-    OptionPage, PackOption, PackTexture, PageItem, Primaries, SCHEMA, SpriteTag, Stage,
+    OptionPage, PackOption, PackTexture, PageItem, Primaries, SCHEMA, SkyClouds, SpriteTag, Stage,
 };
 pub use package::{Declared, EXTENSION, Pack};
 pub use stages::{Composed, StageKind, compose, compose_scene};

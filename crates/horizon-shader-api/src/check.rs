@@ -550,11 +550,16 @@ pub fn check(pack: &Pack) -> Result<Report, Vec<Problem>> {
         .chain(m.kept.before_world.iter().filter_map(|s| s.option.as_ref()))
         .chain(m.kept.resources.iter().filter_map(|r| r.option.as_ref()))
         .collect();
+    let cloud_option = m
+        .sky
+        .as_ref()
+        .and_then(|s| s.clouds.as_ref())
+        .and_then(crate::SkyClouds::option_id);
     if problems.is_empty() {
         for option in m
             .options
             .iter()
-            .filter(|o| !renderer_options.contains(&&o.id))
+            .filter(|o| !renderer_options.contains(&&o.id) && cloud_option != Some(o.id.as_str()))
         {
             let used = checked.iter().any(|c| {
                 c.module

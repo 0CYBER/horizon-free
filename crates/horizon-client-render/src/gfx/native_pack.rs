@@ -649,7 +649,11 @@ impl NativePack {
         let keeps = |key: fn(&horizon_shader_api::Stage) -> Option<bool>| {
             report.sky.as_ref().and_then(key).unwrap_or(true)
         };
-        let vanilla_clouds = keeps(|s| s.clouds);
+        let vanilla_clouds = report
+            .sky
+            .as_ref()
+            .and_then(|s| s.clouds.as_ref())
+            .is_none_or(|c| c.shows(&report.manifest.options, constants));
         let vanilla_sun = keeps(|s| s.sun);
         let vanilla_moon = keeps(|s| s.moon);
         let vanilla_stars = keeps(|s| s.stars);
@@ -1712,6 +1716,57 @@ reads = ["hits"]
         };
         assert_eq!(drawn("moon = false\n"), (true, 0..6));
         assert_eq!(drawn(""), (false, 0..12));
+    }
+
+    /// `[sky] clouds = "<option>"` and `{ option = "<option>", values = [...] }` drive
+    /// `Capabilities::hides_clouds` from the active option constants.
+    #[test]
+    fn a_pack_sky_can_toggle_minecrafts_clouds_with_an_option() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
+        let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+            &adapter,
+            &wgpu::DeviceDescriptor {
+                required_limits: adapter.limits(),
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        let (globals, empty) = terrain_layouts(&device);
+        let hides = |stages: &str, constants: &[(String, f64)]| {
+            let shape = terrain_shape(&globals, &empty);
+            let built = NativePack::new(
+                &device,
+                &queue,
+                &shape,
+                pack(stages),
+                constants,
+                Default::default(),
+            );
+            built
+                .expect("the pack builds")
+                .0
+                .capabilities()
+                .hides_clouds
+        };
+        let bool_pack = "clouds = \"vanilla_clouds\"\n\
+                         [[options]]\nid = \"vanilla_clouds\"\nname = \"Vanilla\"\n\
+                         type = \"bool\"\ndefault = false\n";
+        assert!(hides(bool_pack, &[]));
+        assert!(hides(bool_pack, &[("vanilla_clouds".into(), 0.0)]));
+        assert!(!hides(bool_pack, &[("vanilla_clouds".into(), 1.0)]));
+
+        let choice_pack = "clouds = { option = \"clouds\", values = [1] }\n\
+                           [[options]]\nid = \"clouds\"\nname = \"Clouds\"\n\
+                           type = \"choice\"\nvalues = [\"Off\", \"Vanilla\", \"Volumetric\"]\n\
+                           default = \"Volumetric\"\n";
+        assert!(hides(choice_pack, &[]));
+        assert!(hides(choice_pack, &[("clouds".into(), 0.0)]));
+        assert!(!hides(choice_pack, &[("clouds".into(), 1.0)]));
+        assert!(hides(choice_pack, &[("clouds".into(), 2.0)]));
     }
 
     /// An entity stage that reads the shared atlas's LabPBR maps builds, the material stage
