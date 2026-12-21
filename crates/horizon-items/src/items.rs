@@ -859,6 +859,30 @@ pub fn load_tag_definitions_with(
             log::warn!("Horizon: tag {id} from {source} skipped: {e}");
         }
     };
+    // Vanilla 26.4's `#jukebox_containers`: the pinned 26.3 data has no such
+    // tag, so seed the blocks a jukebox plays a playlist from before any file
+    // loads: data and packs extend, replace or remove it like any vanilla tag.
+    if kind == "block" && !overlay.hides("minecraft", "tags/block/jukebox_containers.json") {
+        let values = [
+            "minecraft:chest",
+            "minecraft:trapped_chest",
+            "minecraft:copper_chest",
+            "minecraft:exposed_copper_chest",
+            "minecraft:weathered_copper_chest",
+            "minecraft:oxidized_copper_chest",
+            "minecraft:waxed_copper_chest",
+            "minecraft:waxed_exposed_copper_chest",
+            "minecraft:waxed_weathered_copper_chest",
+            "minecraft:waxed_oxidized_copper_chest",
+        ];
+        apply(
+            "minecraft:jukebox_containers",
+            serde_json::json!({ "values": values })
+                .to_string()
+                .as_bytes(),
+            "minecraft",
+        );
+    }
     for namespace in namespaces {
         let dir = root.join("data").join(namespace).join(&folder);
         let files = match horizon_world::json_folder::read(&dir) {
@@ -4736,6 +4760,57 @@ mod tests {
             );
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn jukebox_container_defaults_respect_filters_and_higher_packs() {
+        let root = std::env::temp_dir().join(format!("horizon-jukebox-tag-{}", std::process::id()));
+        let tag = "minecraft:jukebox_containers";
+        let defaults = load_tag_lists(&root, "block", &PackOverlay::NONE).unwrap();
+        assert!(defaults[tag].iter().any(|id| id == "minecraft:chest"));
+        let hidden = [horizon_world::pack_filter::PackFilter::from_meta(
+            "file/test",
+            &json!({"filter":{"block":[{"namespace":"minecraft","path":"^tags/block/jukebox_containers[.]json$"}]}}),
+        ).unwrap()];
+        let filtered = PackOverlay {
+            hidden: &hidden,
+            ..PackOverlay::NONE
+        };
+        assert!(
+            !load_tag_lists(&root, "block", &filtered)
+                .unwrap()
+                .contains_key(tag)
+        );
+        let files = [(
+            "tags/minecraft:block/jukebox_containers".to_owned(),
+            vec![
+                json!({"values":["minecraft:barrel"]})
+                    .to_string()
+                    .into_bytes(),
+            ],
+        )];
+        let higher = PackOverlay {
+            files: &files,
+            ..filtered
+        };
+        assert_eq!(
+            load_tag_lists(&root, "block", &higher).unwrap()[tag],
+            ["minecraft:barrel"]
+        );
+        let files = [(
+            "tags/minecraft:block/jukebox_containers".to_owned(),
+            vec![json!({"replace":true,"values":[]}).to_string().into_bytes()],
+        )];
+        let removed = PackOverlay {
+            files: &files,
+            ..PackOverlay::NONE
+        };
+        assert!(
+            load_tag_lists(&root, "block", &removed)
+                .unwrap()
+                .get(tag)
+                .is_none_or(|values| values.is_empty())
+        );
     }
 
     /// A pack's `filter` hides the root's own tag file: only the pack's

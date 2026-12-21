@@ -42,7 +42,9 @@ fn jukebox_playable(
         return None;
     }
     match data.and_then(|d| d.other("minecraft:jukebox_playable")) {
-        Some(horizon_core::nbt::Tag::String(song)) => Some(Some(song.to_string_lossy())),
+        Some(horizon_core::nbt::Tag::String(song)) => Some(Some(
+            horizon_core::identifier::parse_or_keep(&song.to_string_lossy()),
+        )),
         Some(_) => Some(None),
         None => Some(Some(items.get(&record.item)?.jukebox_song.clone()?)),
     }
@@ -56,12 +58,82 @@ pub(in crate::game) fn song_of_record(
     jukebox_playable(record, items).flatten()
 }
 
+/// Vanilla 26.4's `#jukebox_containers` block tag: the single chest-family
+/// blocks directly above a jukebox whose music discs it plays in turn.
+const PLAYLIST_CONTAINERS_TAG: &str = "minecraft:jukebox_containers";
+
+/// Resolve the next playable record before touching either inventory. A held
+/// record may loop in place, but cannot participate in a swap.
+fn next_playlist_disc(
+    chest: &[Option<ItemStack>],
+    current: Option<&ItemStack>,
+    after: Option<usize>,
+    items: &horizon_client::items::Items,
+    held: impl Fn(&ItemStack) -> bool,
+) -> Option<(usize, String)> {
+    if chest.is_empty() || current.is_some_and(&held) {
+        return None;
+    }
+    let start = after.map_or(0, |slot| (slot + 1) % chest.len());
+    (0..chest.len()).find_map(|offset| {
+        let slot = (start + offset) % chest.len();
+        let stack = chest[slot].as_ref()?;
+        let song = song_of_record(stack, items)?;
+        if !items.songs.contains_key(&song) || held(stack) {
+            return None;
+        }
+        Some((slot, song))
+    })
+}
+
+/// A ContentsChanged callback can replace the record or the whole block.
+fn playlist_still_playing(jukebox: Option<&Jukebox>, slot: usize, disc: &ItemStack) -> bool {
+    jukebox.is_some_and(|j| j.playing && j.playlist_slot == Some(slot) && j.record() == Some(disc))
+}
+
 impl Game<'_> {
     fn jukebox(&self, pos: [i32; 3]) -> Option<&Jukebox> {
         match self.world.block_entities.get(&(pos[0], pos[1], pos[2])) {
             Some(BlockEntity::Jukebox(j)) => Some(j),
             _ => None,
         }
+    }
+    /// The single playlist container directly above the jukebox at `pos`
+    /// (`#jukebox_containers`, not a double chest), if any.
+    fn playlist_chest(&self, pos: [i32; 3]) -> Option<[i32; 3]> {
+        let above = [pos[0], pos[1] + 1, pos[2]];
+        let state = self.world.block(above[0], above[1], above[2]);
+        let name = &*self.res.facts().get(state).name;
+        if !self.items().block_in_tag(PLAYLIST_CONTAINERS_TAG, name) {
+            return None;
+        }
+        let paired = self
+            .pack
+            .assets
+            .registry
+            .state(state)
+            .and_then(|s| s.properties.get("type"))
+            .is_some_and(|kind| kind != "single");
+        if paired {
+            return None;
+        }
+        match self
+            .world
+            .block_entities
+            .get(&(above[0], above[1], above[2]))
+        {
+            Some(BlockEntity::Chest(items)) if !items.is_empty() => Some(above),
+            _ => None,
+        }
+    }
+    /// `sendBlockUpdated` of a block entity: the clients load its new update tag.
+    fn jukebox_entity_updated(&mut self, key: (i32, i32, i32)) {
+        self.world
+            .path_type_block_updated(BlockPos::new(key.0, key.1, key.2));
+        if let Some(log) = self.world.block_log.as_mut() {
+            log.push(key);
+        }
+        self.world.mark_dirty((key.0 >> 4, key.2 >> 4));
     }
     fn set_has_record(&mut self, pos: [i32; 3], has: bool) -> bool {
         self.set_has_record_notify(pos, has, true)
@@ -149,6 +221,7 @@ impl Game<'_> {
             j.song_clock_present = true;
             j.loaded_clock = false;
             j.ticks = 0;
+            j.playlist_slot = None;
         }
         self.jukebox_record_changed(pos, true);
         self.start_song(pos, &song);
@@ -175,6 +248,7 @@ impl Game<'_> {
             j.song_clock_present = false;
             j.loaded_clock = false;
             j.ticks = 0;
+            j.playlist_slot = None;
         }
         // `setTheItem(EMPTY)` first tells the block, then stops the song.
         self.jukebox_record_changed(pos, false);
@@ -200,6 +274,7 @@ impl Game<'_> {
         j.song_clock_present = song.is_some();
         j.loaded_clock = false;
         j.ticks = 0;
+        j.playlist_slot = None;
         self.jukebox_record_changed(pos, has_record);
         match song {
             Some(song) => self.start_song(pos, &song),
@@ -249,7 +324,7 @@ impl Game<'_> {
         let Some(stack) = held else {
             return Some(Answer::TryWithEmptyHand);
         };
-        let Some(song) = jukebox_playable(stack, self.res.items()) else {
+        let Some(song) = jukebox_playable(stack, self.items()) else {
             return Some(Answer::TryWithEmptyHand);
         };
         let record = self.one_from_hand(stack);
@@ -267,6 +342,7 @@ impl Game<'_> {
                 playing: true,
                 song_clock_present: true,
                 loaded_clock: false,
+                playlist_slot: None,
             }),
         );
         self.jukebox_record_changed(pos, true);
@@ -293,7 +369,7 @@ impl Game<'_> {
             return false;
         }
         self.jukebox_has_record(pos)
-            || held.is_some_and(|stack| jukebox_playable(stack, self.res.items()).is_some())
+            || held.is_some_and(|stack| jukebox_playable(stack, self.items()).is_some())
     }
     /// Start a local record and send its registry name to guests.
     fn start_song(&mut self, pos: [i32; 3], song: &str) {
@@ -435,17 +511,18 @@ impl Game<'_> {
     /// whatever the state says.
     fn eject_record(&mut self, pos: [i32; 3]) {
         let key = (pos[0], pos[1], pos[2]);
-        let (record, was_playing) = match self.world.block_entities.get_mut(&key) {
+        let (record, was_playing, cursor) = match self.world.block_entities.get_mut(&key) {
             Some(BlockEntity::Jukebox(j)) => {
                 if j.items[0].is_none() {
                     return;
                 }
                 let was_playing = j.playing;
+                let cursor = j.playlist_slot;
                 j.playing = false;
                 j.song_clock_present = false;
                 j.loaded_clock = false;
                 j.ticks = 0;
-                (j.items[0].take(), was_playing)
+                (j.items[0].take(), was_playing, cursor)
             }
             _ => return,
         };
@@ -468,40 +545,136 @@ impl Game<'_> {
             );
             self.spawn_item_own(record, at, 10);
         }
-        self.jukebox_changed(pos);
+        // Ejection may have invoked callbacks that removed or refilled the jukebox.
+        if !self.advance_playlist(pos, cursor, None) && self.jukebox(pos).is_some() {
+            self.jukebox_changed(pos);
+        }
     }
     /// A broken jukebox stops its song (its disc drops with the contents).
     pub(super) fn jukebox_removed(&mut self, pos: [i32; 3]) {
         self.stop_song(pos);
     }
-    /// `JukeboxSongPlayer.tick` of the jukebox at `key`, while it plays.
+    /// Start an empty slot, skip after ejection, or advance a finished song.
+    /// Only a finished song can loop when no transferable disc remains.
+    fn advance_playlist(
+        &mut self,
+        pos: [i32; 3],
+        after: Option<usize>,
+        finished: Option<&str>,
+    ) -> bool {
+        let Some(chest_pos) = self.playlist_chest(pos) else {
+            return false;
+        };
+        let key = (pos[0], pos[1], pos[2]);
+        let chest_key = (chest_pos[0], chest_pos[1], chest_pos[2]);
+        let Some(j) = self.jukebox(pos) else {
+            return false;
+        };
+        if j.record().is_some() != finished.is_some() || j.playing != finished.is_some() {
+            return false;
+        }
+        let Some(BlockEntity::Chest(chest)) = self.world.block_entities.get(&chest_key) else {
+            return false;
+        };
+        let next = next_playlist_disc(chest, j.record(), after, self.items(), |s| {
+            self.quarantine_holds(s)
+        });
+        let Some((slot, song)) = next else {
+            let Some(song) = finished else {
+                return false;
+            };
+            if let Some(BlockEntity::Jukebox(j)) = self.world.block_entities.get_mut(&key) {
+                j.ticks = 0;
+                self.start_song(pos, song);
+            }
+            return true;
+        };
+
+        // Both slots were checked above. No callbacks run until both writes finish.
+        let generation = self.world.block_entities.generation(&key);
+        let mut record = j.record().cloned();
+        let Some(BlockEntity::Chest(chest)) = self.world.block_entities.get_mut(&chest_key) else {
+            unreachable!()
+        };
+        std::mem::swap(&mut chest[slot], &mut record);
+        let Some(BlockEntity::Jukebox(j)) = self.world.block_entities.get_mut(&key) else {
+            unreachable!()
+        };
+        j.items[0] = record.clone();
+        j.ticks = 0;
+        j.playing = true;
+        j.song_clock_present = true;
+        j.loaded_clock = false;
+        j.playlist_slot = Some(slot);
+        if finished.is_none() {
+            self.jukebox_record_changed(pos, true);
+        }
+        self.container_changed(chest_key);
+        self.jukebox_entity_updated(chest_key);
+        if self.world.block_entities.generation(&key) != generation || self.jukebox(pos).is_none() {
+            return true;
+        }
+        self.jukebox_changed(pos);
+        // ContentsChanged and neighbour updates may remove, replace or stop the
+        // jukebox. Never publish the old overlay, parrot or LAN start event.
+        if self.world.block_entities.generation(&key) == generation
+            && self.jukebox_has_record(pos)
+            && let Some(disc) = record.as_ref()
+            && playlist_still_playing(self.jukebox(pos), slot, disc)
+            && self.items().songs.contains_key(&song)
+        {
+            self.start_song(pos, &song);
+        }
+        true
+    }
+    /// `JukeboxSongPlayer.tick` of the jukebox at `key`, while it plays; an
+    /// empty jukebox under a playlist container starts its first disc.
     pub(super) fn tick_jukebox(&mut self, key: (i32, i32, i32)) {
+        let pos = [key.0, key.1, key.2];
+        let (playing, has_record) = match self.world.block_entities.get(&key) {
+            Some(BlockEntity::Jukebox(j)) => (j.playing, j.record().is_some()),
+            _ => return,
+        };
+        if !playing {
+            if !has_record {
+                self.advance_playlist(pos, None, None);
+            }
+            return;
+        }
         let playing = match self.world.block_entities.get(&key) {
             Some(BlockEntity::Jukebox(j)) if j.playing => j.record().and_then(|r| {
                 let song = song_of_record(r, self.items())?;
-                Some((song, j.ticks, j.loaded_clock))
+                Some((song, j.ticks, j.loaded_clock, j.playlist_slot))
             }),
             _ => None,
         };
-        let Some((song, ticks, loaded)) = playing else {
+        let Some((song, ticks, loaded, cursor)) = playing else {
             return;
         };
-        let pos = [key.0, key.1, key.2];
         let Some(s) = self.items().songs.get(&song).cloned() else {
             return;
         };
         if s.finished(ticks) {
+            if loaded {
+                // `setSongWithoutPlaying` never adopted a clock past its song's
+                // end: loading such a jukebox is silent, while a song that ends
+                // here stops out loud.
+                if let Some(BlockEntity::Jukebox(j)) = self.world.block_entities.get_mut(&key) {
+                    j.playing = false;
+                    j.song_clock_present = false;
+                    j.loaded_clock = false;
+                    j.ticks = 0;
+                }
+                return;
+            }
+            if self.advance_playlist(pos, cursor, Some(&song)) {
+                return;
+            }
             if let Some(BlockEntity::Jukebox(j)) = self.world.block_entities.get_mut(&key) {
                 j.playing = false;
                 j.song_clock_present = false;
                 j.loaded_clock = false;
                 j.ticks = 0;
-            }
-            // `setSongWithoutPlaying` never adopted a clock past its song's
-            // end: loading such a jukebox is silent, while a song that ends
-            // here stops out loud.
-            if loaded {
-                return;
             }
             self.stop_song_heard(pos);
             self.jukebox_changed(pos);
@@ -891,6 +1064,7 @@ mod jukebox_component_tests {
                 song_clock_present: true,
                 playing: true,
                 loaded_clock: false,
+                playlist_slot: None,
             }),
         );
         jukebox_signals(

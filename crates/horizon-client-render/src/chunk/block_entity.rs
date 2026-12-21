@@ -299,6 +299,10 @@ pub struct Jukebox {
     /// A clock a save brought back, not playing yet: `setSongWithoutPlaying`
     /// keeps the song and its clock without the sound's level event 1010.
     pub loaded_clock: bool,
+    /// The slot in the playlist container above the last queued disc came
+    /// from (26.4 jukebox playlists). Not saved: a reload starts from the
+    /// container's first slot.
+    pub playlist_slot: Option<usize>,
 }
 impl Jukebox {
     /// `JukeboxBlockEntity.getTheItem`: the disc it holds.

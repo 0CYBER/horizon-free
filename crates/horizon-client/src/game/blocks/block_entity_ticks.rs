@@ -764,13 +764,9 @@ impl Game<'_> {
                             .is_some_and(|v| v == "dry");
                         if dry { Ticking::Idle } else { Ticking::Yes }
                     }
-                    "minecraft:jukebox" => {
-                        let record = registry
-                            .state(state)
-                            .and_then(|s| s.properties.get("has_record"))
-                            .is_some_and(|v| v == "true");
-                        if record { Ticking::Yes } else { Ticking::Idle }
-                    }
+                    // Every state ticks: a 26.4 playlist jukebox starts an
+                    // empty jukebox under a container of discs too.
+                    "minecraft:jukebox" => Ticking::Yes,
                     n if FurnaceKind::from_block(n).is_some() => Ticking::Yes,
                     _ if !name.starts_with("minecraft:") && self.native_ticks(name) => Ticking::Yes,
                     _ => Ticking::No,

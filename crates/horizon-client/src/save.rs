@@ -1242,6 +1242,7 @@ pub fn decode_block_entity(tag: &Tag) -> Option<((i32, i32, i32), crate::contain
                 song_clock_present: clocked,
                 playing: clocked,
                 loaded_clock: clocked,
+                playlist_slot: None,
             }),
         ));
     }
