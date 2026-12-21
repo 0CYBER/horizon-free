@@ -100,7 +100,12 @@ impl<'de> Deserialize<'de> for Properties {
                 while let Some((Shared(k), Shared(v))) = map.next_entry()? {
                     pairs.push((k, v));
                 }
-                Ok(Properties(BlockProperties::from_shared(pairs)))
+                Ok(Properties(STRINGS.with(
+                    |s| match s.borrow_mut().as_mut() {
+                        Some(strings) => BlockProperties::from_shared_list(pairs, strings),
+                        None => BlockProperties::from_shared(pairs),
+                    },
+                )))
             }
         }
         deserializer.deserialize_map(PropertiesVisitor)

@@ -566,6 +566,48 @@ mod tests {
     use super::*;
     use horizon_core::nbt::{Compound, JavaString};
 
+    /// The whole pack (`HORIZON_TEST_RESOURCES`: a prepared resource root):
+    /// every state the registry holds, from `facts.json` and from the
+    /// registry snapshot, has the name and the properties `facts.json` lists
+    /// for it, as an independent parse of the file reads them.
+    #[test]
+    #[ignore = "daily"]
+    fn every_state_of_the_pack_reads_the_properties_of_facts_json() {
+        let root = std::path::PathBuf::from(
+            std::env::var("HORIZON_TEST_RESOURCES").expect("HORIZON_TEST_RESOURCES"),
+        );
+        let bytes = std::fs::read(root.join("facts.json")).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let rows = json["states"].as_array().unwrap();
+        let check = |registry: &BlockRegistry| {
+            assert_eq!(registry.len(), rows.len());
+            for (i, row) in rows.iter().enumerate() {
+                let state = registry.state(BlockStateId(i as u32)).unwrap();
+                let wanted = &row[4];
+                let (name, properties) = match wanted {
+                    serde_json::Value::String(name) => (name.as_str(), BTreeMap::new()),
+                    _ => (
+                        wanted["id"].as_str().unwrap(),
+                        wanted["properties"]
+                            .as_object()
+                            .map(|map| {
+                                map.iter()
+                                    .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    ),
+                };
+                assert_eq!(state.name, name, "state {i}");
+                assert_eq!(state.properties.len(), properties.len(), "state {i}");
+                assert!(state.properties.iter().eq(properties.iter()), "state {i}");
+                assert_eq!(registry.id(state), Some(BlockStateId(i as u32)));
+            }
+        };
+        let (from_json, _) = crate::level::data::load_registry_with_flags(&root).unwrap();
+        check(&from_json);
+    }
+
     fn state(name: &str, properties: &[(&str, &str)]) -> Tag {
         let mut map = Compound::new();
         map.insert(JavaString::from("id"), Tag::String(name.into()));

@@ -53,11 +53,47 @@ type Interned = horizon_core::fast_hash::FxHashMap<&'static str, &'static String
 /// names and values only (a few hundred), never a player's.
 static INTERNED: Mutex<Option<Interned>> = Mutex::new(None);
 
+/// A list of shared pairs by the addresses of its strings.
+type ListKey = Vec<(usize, usize)>;
+type Lists = horizon_core::fast_hash::FxHashMap<ListKey, &'static [(Text, Text)]>;
+/// Every list of pairs the registries' states share, for the process.
+static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
+
 /// The strings one registry's states share ([`BlockProperties::share`]):
-/// the process's, with the ones already met at hand.
+/// the process's, with the ones already met at hand; and the lists of pairs.
 #[derive(Default)]
-pub struct SharedStrings(Interned);
+pub struct SharedStrings(Interned, Lists, ListKey);
 impl SharedStrings {
+    /// The one list equal to `pairs`, whose texts are all shared: the states
+    /// of a registry that have the same properties (a stair's 40 states of one
+    /// wood and every other wood's) hold the same slice.
+    fn list(&mut self, pairs: Vec<(Text, Text)>) -> &'static [(Text, Text)] {
+        if pairs.is_empty() {
+            return &[];
+        }
+        let address = |text: &Text| match text {
+            Text::Shared(shared) => std::ptr::from_ref::<String>(shared) as usize,
+            Text::Owned(_) => unreachable!("a list is of shared texts"),
+        };
+        self.2.clear();
+        self.2
+            .extend(pairs.iter().map(|(k, v)| (address(k), address(v))));
+        if let Some(list) = self.1.get(&self.2) {
+            return list;
+        }
+        let mut lists = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+        let lists = lists.get_or_insert_with(Lists::default);
+        let list = match lists.get(&self.2) {
+            Some(list) => *list,
+            None => {
+                let list: &'static [(Text, Text)] = Box::leak(pairs.into_boxed_slice());
+                lists.insert(self.2.clone(), list);
+                list
+            }
+        };
+        self.1.insert(self.2.clone(), list);
+        list
+    }
     pub fn get(&mut self, text: &str) -> &'static String {
         if let Some(shared) = self.0.get(text) {
             return shared;
@@ -77,9 +113,51 @@ impl SharedStrings {
     }
 }
 
+/// A block state's pairs: its own, or a list a registry's states with the
+/// same properties share (a registry of a million states holds only a few
+/// ten thousand distinct lists; shared ones are never freed, like the strings).
+#[derive(Clone)]
+enum Pairs {
+    Owned(Box<[(Text, Text)]>),
+    Shared(&'static [(Text, Text)]),
+}
+impl Default for Pairs {
+    fn default() -> Self {
+        Self::Shared(&[])
+    }
+}
+impl Deref for Pairs {
+    type Target = [(Text, Text)];
+    #[inline]
+    fn deref(&self) -> &[(Text, Text)] {
+        match self {
+            Self::Owned(pairs) => pairs,
+            Self::Shared(pairs) => pairs,
+        }
+    }
+}
+impl Pairs {
+    /// The pairs to change: a shared list is copied into this state's own first.
+    fn make_mut(&mut self) -> &mut [(Text, Text)] {
+        if let Self::Shared(pairs) = self {
+            *self = Self::Owned(pairs.to_vec().into_boxed_slice());
+        }
+        match self {
+            Self::Owned(pairs) => pairs,
+            Self::Shared(_) => unreachable!(),
+        }
+    }
+    fn into_vec(self) -> Vec<(Text, Text)> {
+        match self {
+            Self::Owned(pairs) => pairs.into_vec(),
+            Self::Shared(pairs) => pairs.to_vec(),
+        }
+    }
+}
+
 /// A block state's properties by name, in name order.
 #[derive(Clone, Default)]
-pub struct BlockProperties(Box<[(Text, Text)]>);
+pub struct BlockProperties(Pairs);
 
 impl BlockProperties {
     pub fn new() -> Self {
@@ -102,7 +180,7 @@ impl BlockProperties {
         String: Borrow<Q>,
     {
         let i = self.position(key).ok()?;
-        Some(self.0[i].1.to_mut())
+        Some(self.0.make_mut()[i].1.to_mut())
     }
     pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where
@@ -113,11 +191,13 @@ impl BlockProperties {
     /// Sets `key` to `value`; the value it had, if any.
     pub fn insert(&mut self, key: String, value: String) -> Option<String> {
         match self.position(key.as_str()) {
-            Ok(i) => Some(std::mem::replace(&mut self.0[i].1, Text::Owned(value)).into_string()),
+            Ok(i) => Some(
+                std::mem::replace(&mut self.0.make_mut()[i].1, Text::Owned(value)).into_string(),
+            ),
             Err(i) => {
                 let mut pairs = std::mem::take(&mut self.0).into_vec();
                 pairs.insert(i, (Text::Owned(key), Text::Owned(value)));
-                self.0 = pairs.into_boxed_slice();
+                self.0 = Pairs::Owned(pairs.into_boxed_slice());
                 None
             }
         }
@@ -129,7 +209,7 @@ impl BlockProperties {
         let i = self.position(key).ok()?;
         let mut pairs = std::mem::take(&mut self.0).into_vec();
         let (_, value) = pairs.remove(i);
-        self.0 = pairs.into_boxed_slice();
+        self.0 = Pairs::Owned(pairs.into_boxed_slice());
         Some(value.into_string())
     }
     pub fn len(&self) -> usize {
@@ -150,14 +230,30 @@ impl BlockProperties {
     /// These properties over the strings `strings` holds, which other states
     /// share (a registry's states, built once). Strings already shared stay.
     pub fn share(&mut self, strings: &mut SharedStrings) {
-        for text in self.0.iter_mut().flat_map(|(k, v)| [k, v]) {
+        if matches!(self.0, Pairs::Shared(_)) {
+            return;
+        }
+        let mut pairs = std::mem::take(&mut self.0).into_vec();
+        for text in pairs.iter_mut().flat_map(|(k, v)| [k, v]) {
             if let Text::Owned(owned) = text {
                 *text = Text::Shared(strings.get(owned));
             }
         }
+        self.0 = Pairs::Shared(strings.list(pairs));
     }
     /// Shared names and values, collected as a `BTreeMap` collects them.
-    pub fn from_shared(mut pairs: Vec<(&'static String, &'static String)>) -> Self {
+    pub fn from_shared(pairs: Vec<(&'static String, &'static String)>) -> Self {
+        Self(Pairs::Owned(Self::kept(pairs).into_boxed_slice()))
+    }
+    /// As [`Self::from_shared`], over the list the registry's other states with
+    /// these very properties share too.
+    pub fn from_shared_list(
+        pairs: Vec<(&'static String, &'static String)>,
+        strings: &mut SharedStrings,
+    ) -> Self {
+        Self(Pairs::Shared(strings.list(Self::kept(pairs))))
+    }
+    fn kept(mut pairs: Vec<(&'static String, &'static String)>) -> Vec<(Text, Text)> {
         pairs.sort_by(|a, b| a.0.cmp(b.0));
         let mut kept: Vec<(Text, Text)> = Vec::with_capacity(pairs.len());
         for (k, v) in pairs {
@@ -166,7 +262,7 @@ impl BlockProperties {
                 _ => kept.push((Text::Shared(k), Text::Shared(v))),
             }
         }
-        Self(kept.into_boxed_slice())
+        kept
     }
 }
 
@@ -226,7 +322,7 @@ impl FromIterator<(String, String)> for BlockProperties {
                 _ => kept.push((Text::Owned(k), Text::Owned(v))),
             }
         }
-        Self(kept.into_boxed_slice())
+        Self(Pairs::Owned(kept.into_boxed_slice()))
     }
 }
 impl Extend<(String, String)> for BlockProperties {
@@ -243,11 +339,11 @@ impl<const N: usize> From<[(String, String); N]> for BlockProperties {
 }
 impl From<BTreeMap<String, String>> for BlockProperties {
     fn from(map: BTreeMap<String, String>) -> Self {
-        Self(
+        Self(Pairs::Owned(
             map.into_iter()
                 .map(|(k, v)| (Text::Owned(k), Text::Owned(v)))
                 .collect(),
-        )
+        ))
     }
 }
 impl From<BlockProperties> for BTreeMap<String, String> {
