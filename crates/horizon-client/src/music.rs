@@ -571,16 +571,24 @@ impl MusicManager {
             self.set_current(None, sounds);
         }
         let (id, result) = sounds.play_instance(instance, true);
-        self.set_current(Some(id), sounds);
-        self.forced = only.is_some();
         match result {
             PlayResult::Started => {
                 self.toast_requests.push(true);
                 self.toast_shown = true;
+                self.set_current(Some(id), sounds);
             }
-            PlayResult::StartedSilently => self.toast_shown = false,
-            PlayResult::NotStarted => {}
+            PlayResult::StartedSilently => {
+                self.toast_shown = false;
+                self.set_current(Some(id), sounds);
+            }
+            // Vanilla hides the toast and keeps no current music.
+            PlayResult::NotStarted => {
+                self.toast_requests.push(false);
+                sounds.release(id);
+                self.set_current(None, sounds);
+            }
         }
+        self.forced = only.is_some() && self.current.is_some();
         self.next_song_delay = i32::MAX;
         true
     }
