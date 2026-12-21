@@ -237,6 +237,145 @@ fn hiz_downsample(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 ";
 
+/// Multi-mip shared-memory SPD (Single-Pass Downsampler) for conservative reversed-Z
+/// min-depth Hi-Z pyramid construction: downsamples 2..=5 mips per dispatch using a
+/// 16x16 workgroup (32x32 tile of mip 0, reducing through shared memory down to 2x2).
+const HIZ_SPD_SHADER: &str = "
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst0: texture_storage_2d<r32float, write>;
+@group(0) @binding(2) var dst1: texture_storage_2d<r32float, write>;
+@group(0) @binding(3) var dst2: texture_storage_2d<r32float, write>;
+@group(0) @binding(4) var dst3: texture_storage_2d<r32float, write>;
+@group(0) @binding(5) var dst4: texture_storage_2d<r32float, write>;
+@group(0) @binding(6) var<uniform> spd_params: vec4<u32>;
+
+var<workgroup> spd_tile: array<f32, 256>;
+var<workgroup> spd_tile_b: array<f32, 64>;
+
+fn spd_sample_src(coord: vec2<i32>, max_coord: vec2<i32>, odd_x: bool, odd_y: bool) -> f32 {
+    let base = coord * 2;
+    let x0 = min(base.x, max_coord.x);
+    let x1 = min(base.x + 1, max_coord.x);
+    let y0 = min(base.y, max_coord.y);
+    let y1 = min(base.y + 1, max_coord.y);
+    var d = min(
+        min(
+            textureLoad(src, vec2<i32>(x0, y0), 0).r,
+            textureLoad(src, vec2<i32>(x1, y0), 0).r,
+        ),
+        min(
+            textureLoad(src, vec2<i32>(x0, y1), 0).r,
+            textureLoad(src, vec2<i32>(x1, y1), 0).r,
+        ),
+    );
+    if odd_x {
+        let x2 = min(base.x + 2, max_coord.x);
+        d = min(
+            d,
+            min(
+                textureLoad(src, vec2<i32>(x2, y0), 0).r,
+                textureLoad(src, vec2<i32>(x2, y1), 0).r,
+            ),
+        );
+    }
+    if odd_y {
+        let y2 = min(base.y + 2, max_coord.y);
+        d = min(
+            d,
+            min(
+                textureLoad(src, vec2<i32>(x0, y2), 0).r,
+                textureLoad(src, vec2<i32>(x1, y2), 0).r,
+            ),
+        );
+        if odd_x {
+            let x2 = min(base.x + 2, max_coord.x);
+            d = min(d, textureLoad(src, vec2<i32>(x2, y2), 0).r);
+        }
+    }
+    return d;
+}
+
+@compute @workgroup_size(16, 16)
+fn hiz_spd(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let src_size = textureDimensions(src);
+    let max_coord = vec2<i32>(src_size) - vec2<i32>(1);
+    let odd_x = src_size.x > 1u && (src_size.x & 1u) != 0u;
+    let odd_y = src_size.y > 1u && (src_size.y & 1u) != 0u;
+
+    let dst0_size = vec2<i32>(textureDimensions(dst0));
+    let base0 = vec2<i32>(wid.xy * 32u + lid.xy * 2u);
+    let d00 = spd_sample_src(base0, max_coord, odd_x, odd_y);
+    let d10 = spd_sample_src(base0 + vec2<i32>(1, 0), max_coord, odd_x, odd_y);
+    let d01 = spd_sample_src(base0 + vec2<i32>(0, 1), max_coord, odd_x, odd_y);
+    let d11 = spd_sample_src(base0 + vec2<i32>(1, 1), max_coord, odd_x, odd_y);
+
+    if base0.x < dst0_size.x && base0.y < dst0_size.y {
+        textureStore(dst0, base0, vec4<f32>(d00, 0.0, 0.0, 0.0));
+    }
+    if base0.x + 1 < dst0_size.x && base0.y < dst0_size.y {
+        textureStore(dst0, base0 + vec2<i32>(1, 0), vec4<f32>(d10, 0.0, 0.0, 0.0));
+    }
+    if base0.x < dst0_size.x && base0.y + 1 < dst0_size.y {
+        textureStore(dst0, base0 + vec2<i32>(0, 1), vec4<f32>(d01, 0.0, 0.0, 0.0));
+    }
+    if base0.x + 1 < dst0_size.x && base0.y + 1 < dst0_size.y {
+        textureStore(dst0, base0 + vec2<i32>(1, 1), vec4<f32>(d11, 0.0, 0.0, 0.0));
+    }
+
+    let d1 = min(min(d00, d10), min(d01, d11));
+    let c1 = vec2<i32>(wid.xy * 16u + lid.xy);
+    let dst1_size = vec2<i32>(textureDimensions(dst1));
+    if c1.x < dst1_size.x && c1.y < dst1_size.y {
+        textureStore(dst1, c1, vec4<f32>(d1, 0.0, 0.0, 0.0));
+    }
+    spd_tile[lid.y * 16u + lid.x] = d1;
+    workgroupBarrier();
+
+    if spd_params.x >= 3u && lid.x < 8u && lid.y < 8u {
+        let i = (lid.y * 2u) * 16u + (lid.x * 2u);
+        let d2 = min(
+            min(spd_tile[i], spd_tile[i + 1u]),
+            min(spd_tile[i + 16u], spd_tile[i + 17u]),
+        );
+        let c2 = vec2<i32>(wid.xy * 8u + lid.xy);
+        let dst2_size = vec2<i32>(textureDimensions(dst2));
+        if c2.x < dst2_size.x && c2.y < dst2_size.y {
+            textureStore(dst2, c2, vec4<f32>(d2, 0.0, 0.0, 0.0));
+        }
+        spd_tile_b[lid.y * 8u + lid.x] = d2;
+    }
+    workgroupBarrier();
+
+    if spd_params.x >= 4u && lid.x < 4u && lid.y < 4u {
+        let i = (lid.y * 2u) * 8u + (lid.x * 2u);
+        let d3 = min(
+            min(spd_tile_b[i], spd_tile_b[i + 1u]),
+            min(spd_tile_b[i + 8u], spd_tile_b[i + 9u]),
+        );
+        let c3 = vec2<i32>(wid.xy * 4u + lid.xy);
+        let dst3_size = vec2<i32>(textureDimensions(dst3));
+        if c3.x < dst3_size.x && c3.y < dst3_size.y {
+            textureStore(dst3, c3, vec4<f32>(d3, 0.0, 0.0, 0.0));
+        }
+        spd_tile[lid.y * 16u + lid.x] = d3;
+    }
+    workgroupBarrier();
+
+    if spd_params.x >= 5u && lid.x < 2u && lid.y < 2u {
+        let i = (lid.y * 2u) * 16u + (lid.x * 2u);
+        let d4 = min(
+            min(spd_tile[i], spd_tile[i + 1u]),
+            min(spd_tile[i + 16u], spd_tile[i + 17u]),
+        );
+        let c4 = vec2<i32>(wid.xy * 2u + lid.xy);
+        let dst4_size = vec2<i32>(textureDimensions(dst4));
+        if c4.x < dst4_size.x && c4.y < dst4_size.y {
+            textureStore(dst4, c4, vec4<f32>(d4, 0.0, 0.0, 0.0));
+        }
+    }
+}
+";
+
 /// Compute Hi-Z box occlusion test appended to `cull.wgsl` when `DepthTest::Compute`
 /// is active: 1 thread per box (8 `mat4 * vec4` transforms instead of 324, zero
 /// full-resolution fragment overdraw). `depth` at group 1 binding 0 holds the full
@@ -360,13 +499,24 @@ pub(crate) fn hiz_mip_dimensions(depth_size: [u32; 2]) -> Vec<[u32; 2]> {
     dims
 }
 
+enum DownsampleStep {
+    Single {
+        group: wgpu::BindGroup,
+        workgroups: [u32; 2],
+    },
+    Spd {
+        group: wgpu::BindGroup,
+        workgroups: [u32; 2],
+        mip_count: usize,
+    },
+}
+
 /// One allocated reversed-Z min-depth Hi-Z pyramid matching a depth texture size.
 struct HizPyramid {
     depth_size: [u32; 2],
-    mip_sizes: Vec<[u32; 2]>,
     depth_view: wgpu::TextureView,
     level_views: Vec<wgpu::TextureView>,
-    downsample_groups: Vec<wgpu::BindGroup>,
+    steps: Vec<DownsampleStep>,
     read_group: wgpu::BindGroup,
 }
 
@@ -385,9 +535,19 @@ struct HizOomBackoff {
     next_wait: u32,
 }
 
+struct HizSpd {
+    pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
+    /// Uniform buffers for mip counts 2, 3, 4, 5 (`params[mip_count - 2]`).
+    params: [wgpu::Buffer; 4],
+    /// Distinct 1x1 dummy storage views for unused `dst` bindings when `mip_count < 5`.
+    dummy_views: [wgpu::TextureView; 3],
+}
+
 struct Hiz {
     downsample_pipeline: wgpu::ComputePipeline,
     downsample_layout: wgpu::BindGroupLayout,
+    spd: Option<HizSpd>,
     read_layout: wgpu::BindGroupLayout,
     /// 1x1 zero-cleared `R32Float` fallback read group used if the full pyramid
     /// cannot be allocated under video-memory exhaustion (#13624): depth 0.0 is the
@@ -414,6 +574,55 @@ fn make_downsample_group(
             wgpu::BindGroupEntry {
                 binding: 1,
                 resource: wgpu::BindingResource::TextureView(dst),
+            },
+        ],
+    })
+}
+
+fn make_spd_group(
+    device: &wgpu::Device,
+    spd: &HizSpd,
+    src: &wgpu::TextureView,
+    dsts: &[wgpu::TextureView],
+) -> wgpu::BindGroup {
+    let mip_count = dsts.len();
+    debug_assert!((2..=5).contains(&mip_count));
+    let v0 = &dsts[0];
+    let v1 = &dsts[1];
+    let v2 = dsts.get(2).unwrap_or(&spd.dummy_views[0]);
+    let v3 = dsts.get(3).unwrap_or(&spd.dummy_views[1]);
+    let v4 = dsts.get(4).unwrap_or(&spd.dummy_views[2]);
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Hi-Z SPD downsample"),
+        layout: &spd.layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(src),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(v0),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(v1),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(v2),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(v3),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(v4),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: spd.params[mip_count - 2].as_entire_binding(),
             },
         ],
     })
@@ -498,6 +707,110 @@ impl Hiz {
                 resource: wgpu::BindingResource::TextureView(&fallback),
             }],
         });
+        let limits = device.limits();
+        let spd = if limits.max_storage_textures_per_shader_stage >= 5
+            && limits.max_compute_invocations_per_workgroup >= 256
+            && limits.max_compute_workgroup_size_x >= 16
+            && limits.max_compute_workgroup_size_y >= 16
+        {
+            use wgpu::util::DeviceExt as _;
+            let spd_validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let spd_internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let spd_memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let storage_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: compute,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::R32Float,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                },
+                count: None,
+            };
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Hi-Z SPD downsample"),
+                entries: &[
+                    tex_entry,
+                    storage_entry(1),
+                    storage_entry(2),
+                    storage_entry(3),
+                    storage_entry(4),
+                    storage_entry(5),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 6,
+                        visibility: compute,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(16),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+            let spd_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Hi-Z SPD downsample"),
+                source: wgpu::ShaderSource::Wgsl(HIZ_SPD_SHADER.into()),
+            });
+            let spd_pipeline_layout =
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Hi-Z SPD downsample"),
+                    bind_group_layouts: &[Some(&layout)],
+                    ..Default::default()
+                });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Hi-Z SPD downsample"),
+                layout: Some(&spd_pipeline_layout),
+                module: &spd_module,
+                entry_point: Some("hiz_spd"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let make_param = |mips: u32| {
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Hi-Z SPD params"),
+                    contents: bytemuck::bytes_of(&[mips, 0u32, 0, 0]),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                })
+            };
+            let params = [make_param(2), make_param(3), make_param(4), make_param(5)];
+            let make_dummy = || {
+                device
+                    .create_texture(&wgpu::TextureDescriptor {
+                        label: Some("Hi-Z SPD dummy"),
+                        size: wgpu::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::R32Float,
+                        usage: wgpu::TextureUsages::STORAGE_BINDING,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    })
+                    .create_view(&Default::default())
+            };
+            let dummy_views = [make_dummy(), make_dummy(), make_dummy()];
+            let spd_memory = pollster::block_on(spd_memory.pop());
+            let spd_internal = pollster::block_on(spd_internal.pop());
+            let spd_validation = pollster::block_on(spd_validation.pop());
+            if let Some(e) = spd_memory.or(spd_internal).or(spd_validation) {
+                log::warn!("Hi-Z SPD setup failed, falling back to per-mip downsample: {e}");
+                None
+            } else {
+                Some(HizSpd {
+                    pipeline,
+                    layout,
+                    params,
+                    dummy_views,
+                })
+            }
+        } else {
+            None
+        };
         let memory = pollster::block_on(memory.pop()).map(|e| e.to_string());
         let internal = pollster::block_on(internal.pop()).map(|e| e.to_string());
         let validation = pollster::block_on(validation.pop()).map(|e| e.to_string());
@@ -513,6 +826,7 @@ impl Hiz {
         Ok(Self {
             downsample_pipeline,
             downsample_layout,
+            spd,
             read_layout,
             fallback_read_group,
             pyramid: None,
@@ -555,17 +869,28 @@ impl Hiz {
                 // Scope same-size depth rebind under OOM/validation and cache the
                 // bind group only on success; on failure fall back to zero depth so
                 // subsequent frames never reuse a failed or stale binding.
-                if let Some(group) =
+                let group =
                     super::frame_targets::made(device, super::frame_targets::Kind::Buffers, || {
-                        make_downsample_group(
-                            device,
-                            &self.downsample_layout,
-                            depth,
-                            &p.level_views[0],
-                        )
-                    })
-                {
-                    p.downsample_groups[0] = group;
+                        match &p.steps[0] {
+                            DownsampleStep::Spd { mip_count, .. } => make_spd_group(
+                                device,
+                                self.spd.as_ref().expect("spd built with step"),
+                                depth,
+                                &p.level_views[..*mip_count],
+                            ),
+                            DownsampleStep::Single { .. } => make_downsample_group(
+                                device,
+                                &self.downsample_layout,
+                                depth,
+                                &p.level_views[0],
+                            ),
+                        }
+                    });
+                if let Some(group) = group {
+                    match &mut p.steps[0] {
+                        DownsampleStep::Spd { group: g, .. }
+                        | DownsampleStep::Single { group: g, .. } => *g = group,
+                    }
                     p.depth_view = depth.clone();
                     return;
                 }
@@ -596,6 +921,7 @@ impl Hiz {
         self.pyramid = None;
         let mip_sizes = hiz_mip_dimensions(depth_size);
         let downsample_layout = &self.downsample_layout;
+        let spd = &self.spd;
         let read_layout = &self.read_layout;
         self.pyramid =
             super::frame_targets::made(device, super::frame_targets::Kind::Buffers, || {
@@ -625,12 +951,44 @@ impl Hiz {
                         })
                     })
                     .collect();
-                let downsample_groups: Vec<wgpu::BindGroup> = (0..level_views.len())
-                    .map(|i| {
-                        let src = if i == 0 { depth } else { &level_views[i - 1] };
-                        make_downsample_group(device, downsample_layout, src, &level_views[i])
-                    })
-                    .collect();
+                let mut steps = Vec::with_capacity(level_views.len());
+                let mut i = 0;
+                while i < level_views.len() {
+                    let src = if i == 0 { depth } else { &level_views[i - 1] };
+                    if let Some(spd) = spd
+                        && i + 1 < level_views.len()
+                        && (mip_sizes[i][0] & 1) == 0
+                        && (mip_sizes[i][1] & 1) == 0
+                    {
+                        let mut count = 2usize;
+                        while count < 5 && i + count < level_views.len() {
+                            let [w, h] = mip_sizes[i + count - 1];
+                            if (w & 1) != 0 || (h & 1) != 0 {
+                                break;
+                            }
+                            count += 1;
+                        }
+                        let [w, h] = mip_sizes[i];
+                        steps.push(DownsampleStep::Spd {
+                            group: make_spd_group(device, spd, src, &level_views[i..i + count]),
+                            workgroups: [w.div_ceil(32), h.div_ceil(32)],
+                            mip_count: count,
+                        });
+                        i += count;
+                    } else {
+                        let [w, h] = mip_sizes[i];
+                        steps.push(DownsampleStep::Single {
+                            group: make_downsample_group(
+                                device,
+                                downsample_layout,
+                                src,
+                                &level_views[i],
+                            ),
+                            workgroups: [w.div_ceil(WORKGROUP_2D), h.div_ceil(WORKGROUP_2D)],
+                        });
+                        i += 1;
+                    }
+                }
                 let read_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("Hi-Z pyramid read"),
                     layout: read_layout,
@@ -641,10 +999,9 @@ impl Hiz {
                 });
                 HizPyramid {
                     depth_size,
-                    mip_sizes,
                     depth_view: depth.clone(),
                     level_views,
-                    downsample_groups,
+                    steps,
                     read_group,
                 }
             });
@@ -659,10 +1016,34 @@ impl Hiz {
         let Some(p) = &self.pyramid else {
             return;
         };
-        pass.set_pipeline(&self.downsample_pipeline);
-        for (group, &[w, h]) in p.downsample_groups.iter().zip(&p.mip_sizes) {
-            pass.set_bind_group(0, group, &[]);
-            pass.dispatch_workgroups(w.div_ceil(WORKGROUP_2D), h.div_ceil(WORKGROUP_2D), 1);
+        let mut active_spd: Option<bool> = None;
+        for step in &p.steps {
+            match step {
+                DownsampleStep::Spd {
+                    group,
+                    workgroups: [wx, wy],
+                    ..
+                } => {
+                    let spd = self.spd.as_ref().expect("spd built with step");
+                    if active_spd != Some(true) {
+                        pass.set_pipeline(&spd.pipeline);
+                        active_spd = Some(true);
+                    }
+                    pass.set_bind_group(0, group, &[]);
+                    pass.dispatch_workgroups(*wx, *wy, 1);
+                }
+                DownsampleStep::Single {
+                    group,
+                    workgroups: [wx, wy],
+                } => {
+                    if active_spd != Some(false) {
+                        pass.set_pipeline(&self.downsample_pipeline);
+                        active_spd = Some(false);
+                    }
+                    pass.set_bind_group(0, group, &[]);
+                    pass.dispatch_workgroups(*wx, *wy, 1);
+                }
+            }
         }
     }
 
@@ -1719,6 +2100,11 @@ mod tests {
             "hiz_downsample",
             naga::valid::Capabilities::empty(),
         );
+        translate_compute_entry(
+            HIZ_SPD_SHADER,
+            "hiz_spd",
+            naga::valid::Capabilities::empty(),
+        );
         translate_compute_entry(&source(DepthTest::Compute), "cs_box_test", no_early);
     }
 
@@ -2696,5 +3082,233 @@ struct Rect {
         assert_eq!(cull.tests.size(), 2 * TEST_BYTES);
         assert_eq!(cull.results.size(), 2 * 4);
         assert!(cull.group.is_some(), "the next world binds its origins");
+    }
+
+    #[test]
+    fn compute_hiz_spd_gpu_verdicts_exercise_multi_mip_downsample() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
+        if !crate::gfx::test_gpu::supports_depth_load(&adapter) {
+            return;
+        }
+        let limits = adapter.limits();
+        if limits.max_storage_textures_per_shader_stage < 5
+            || limits.max_compute_invocations_per_workgroup < 256
+            || limits.max_compute_workgroup_size_x < 16
+            || limits.max_compute_workgroup_size_y < 16
+        {
+            eprintln!("skipped: adapter lacks Hi-Z SPD compute limits");
+            return;
+        }
+        let features = (adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE)
+            | Cull::features(&adapter);
+        if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
+            eprintln!("skipped: adapter lacks INDIRECT_FIRST_INSTANCE");
+            return;
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: features,
+            required_limits: limits,
+            ..Default::default()
+        }))
+        .expect("GPU test device creation failed");
+        if !compute_hiz_supported(&adapter, &device) {
+            eprintln!("skipped: adapter lacks compute Hi-Z support");
+            return;
+        }
+        let mut cull = Cull::try_new(&device, wgpu::TextureFormat::Rgba8Unorm, DepthTest::Compute)
+            .expect("Cull::try_new(Compute) failed");
+        assert!(
+            cull.hiz.as_ref().is_some_and(|h| h.spd.is_some()),
+            "HizSpd must be active when max_storage_textures_per_shader_stage >= 5"
+        );
+        cull.always = true;
+
+        let rect_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("spd depth rect"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let rect_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("spd depth rect"),
+            source: wgpu::ShaderSource::Wgsl(DEPTH_RECT_SHADER.into()),
+        });
+        let rect_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("spd depth rect"),
+            bind_group_layouts: &[Some(&rect_layout)],
+            ..Default::default()
+        });
+        let rect_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("spd depth rect"),
+            layout: Some(&rect_pl),
+            vertex: wgpu::VertexState {
+                module: &rect_module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let make_depth = |w: u32, h: u32, clear: f32, rect: DepthRect| -> wgpu::TextureView {
+            use wgpu::util::DeviceExt as _;
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("spd test depth"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = tex.create_view(&Default::default());
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("spd test depth fill"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("spd depth rect"),
+                    contents: bytemuck::bytes_of(&rect),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("spd depth rect"),
+                    layout: &rect_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: buf.as_entire_binding(),
+                    }],
+                });
+                pass.set_pipeline(&rect_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..6, 0..1);
+            }
+            queue.submit([encoder.finish()]);
+            view
+        };
+
+        let mut uploads = super::super::upload::Uploads::new(&device);
+        let unit = [[-2.0; 3], [2.0; 3]];
+        let small = [[-1.0; 3], [1.0; 3]];
+        for (w, h) in [(128u32, 64u32), (64u32, 36u32)] {
+            let depth = make_depth(
+                w,
+                h,
+                0.0,
+                DepthRect {
+                    bounds: [0.0, -1.0, 1.0, 1.0],
+                    depth: 0.002,
+                    pad: [0.0; 3],
+                },
+            );
+            let proj =
+                glam::Mat4::perspective_rh(70f32.to_radians(), w as f32 / h as f32, 256.0, 0.05);
+            let boxes = [
+                ([24.0, 0.0, -50.0], unit),
+                ([4.0, 0.0, -10.0], small),
+                ([-16.0, 0.0, -50.0], unit),
+                ([0.0, 0.0, 0.0], small),
+                ([5.0, 0.0, -1.0], unit),
+                ([200.0, 0.0, -50.0], unit),
+            ];
+            assert!(cull.begin(&device));
+            let stamp = cull.stamp;
+            let origins_data: Vec<[f32; 4]> = boxes
+                .iter()
+                .map(|([x, y, z], _)| [*x, *y, *z, 0.0])
+                .collect();
+            let origins = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spd test origins"),
+                size: (origins_data.len() * 16) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&origins, 0, bytemuck::cast_slice(&origins_data));
+            let globals = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("spd test globals"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&globals, 0, bytemuck::bytes_of(&proj.to_cols_array()));
+
+            let mut phase2 = Vec::with_capacity(boxes.len());
+            for (i, &(_, bounds)) in boxes.iter().enumerate() {
+                let test = cull
+                    .deferred(i, i as u32, 1, 6, bounds)
+                    .expect("deferred test");
+                cull.place(test, 0, i as u32, 1);
+                phase2.push([6, 0, 0, 0, i as u32]);
+            }
+            cull.bind_depth(&device, &depth);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            cull.upload(
+                &device,
+                &mut uploads,
+                &mut encoder,
+                &phase2,
+                &origins,
+                &globals,
+            );
+            cull.test_pass(&mut encoder, None);
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+            assert!(
+                cull.hiz
+                    .as_ref()
+                    .and_then(|h| h.pyramid.as_ref())
+                    .is_some_and(|p| p
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, DownsampleStep::Spd { .. }))),
+                "expected at least one DownsampleStep::Spd for {w}x{h}"
+            );
+            let results = read_u32_buffer(&device, &queue, &cull.results, boxes.len());
+            let verdicts: Vec<bool> = results.iter().map(|&r| r == stamp).collect();
+            assert_eq!(
+                verdicts,
+                vec![false, true, true, true, true, false],
+                "{w}x{h}"
+            );
+        }
     }
 }

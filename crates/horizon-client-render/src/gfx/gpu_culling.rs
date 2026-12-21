@@ -974,6 +974,99 @@ struct BoxTest {
     phase2: [wgpu::ComputePipeline; 3],
 }
 
+fn with_subgroups(source: &str, subgroups: bool) -> String {
+    if !subgroups {
+        return source.to_owned();
+    }
+    const SUBGROUP_SCAN: &str = r#"fn wg_reduce_sum(vals: vec4<u32>, lane: u32, sg_lane: u32, sg_size: u32) -> vec4<u32> {
+    let sg_id = lane / sg_size;
+    let num_sg = (256u + sg_size - 1u) / sg_size;
+    let sg_sum = subgroupAdd(vals);
+    if sg_lane == 0u {
+        partial[sg_id] = sg_sum;
+    }
+    workgroupBarrier();
+    if sg_id == 0u {
+        var acc = vec4<u32>(0u);
+        for (var base = 0u; base < num_sg; base += sg_size) {
+            let idx = base + sg_lane;
+            let v = select(vec4<u32>(0u), partial[idx], idx < num_sg);
+            acc += subgroupAdd(v);
+        }
+        if sg_lane == 0u {
+            partial[0] = acc;
+        }
+    }
+    workgroupBarrier();
+    let res = partial[0];
+    workgroupBarrier();
+    return res;
+}
+
+fn wg_exclusive_scan(vals: vec4<u32>, lane: u32, sg_lane: u32, sg_size: u32) -> ScanOut {
+    let sg_id = lane / sg_size;
+    let num_sg = (256u + sg_size - 1u) / sg_size;
+    let excl_sub = subgroupExclusiveAdd(vals);
+    let sg_sum = subgroupAdd(vals);
+    if sg_lane == 0u {
+        partial[sg_id] = sg_sum;
+    }
+    workgroupBarrier();
+    if sg_id == 0u {
+        var acc = vec4<u32>(0u);
+        for (var base = 0u; base < num_sg; base += sg_size) {
+            let idx = base + sg_lane;
+            let v = select(vec4<u32>(0u), partial[idx], idx < num_sg);
+            let excl_v = subgroupExclusiveAdd(v);
+            if idx < num_sg {
+                partial[idx] = acc + excl_v;
+            }
+            acc += subgroupAdd(v);
+        }
+        if sg_lane == 0u {
+            partial[255] = acc;
+        }
+    }
+    workgroupBarrier();
+    let excl = partial[sg_id] + excl_sub;
+    let total = partial[255];
+    workgroupBarrier();
+    return ScanOut(excl, total);
+}"#;
+    let start = source
+        .find("// SUBGROUP_SCAN_START")
+        .expect("SUBGROUP_SCAN_START marker");
+    let end = source
+        .find("// SUBGROUP_SCAN_END")
+        .expect("SUBGROUP_SCAN_END marker")
+        + "// SUBGROUP_SCAN_END".len();
+    let mut out = String::with_capacity(source.len() + 256);
+    out.push_str(&source[..start]);
+    out.push_str(SUBGROUP_SCAN);
+    out.push_str(&source[end..]);
+    out
+        .replace(
+            "fn scan(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {\n    scan_page(group.x, lane, 0u, 0u, 1u);\n}",
+            "fn scan(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32, @builtin(subgroup_invocation_id) sg_lane: u32, @builtin(subgroup_size) sg_size: u32) {\n    scan_page(group.x, lane, 0u, sg_lane, sg_size);\n}",
+        )
+        .replace(
+            "fn scan2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {\n    scan_page(group.x, lane, 1u, 0u, 1u);\n}",
+            "fn scan2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32, @builtin(subgroup_invocation_id) sg_lane: u32, @builtin(subgroup_size) sg_size: u32) {\n    scan_page(group.x, lane, 1u, sg_lane, sg_size);\n}",
+        )
+        .replace(
+            "fn tally_add(quads: u32, hidden_one: u32, hidden_quads: u32, sg_lane: u32) {\n    if quads > 0u {\n        atomicAdd(&tally[0], quads);\n    }\n    if hidden_one > 0u {\n        atomicAdd(&tally[1], hidden_one);\n    }\n    if hidden_quads > 0u {\n        atomicAdd(&tally[2], hidden_quads);\n    }\n}",
+            "fn tally_add(quads: u32, hidden_one: u32, hidden_quads: u32, sg_lane: u32) {\n    let sq = subgroupAdd(quads);\n    let sh = subgroupAdd(hidden_one);\n    let shq = subgroupAdd(hidden_quads);\n    if sg_lane == 0u {\n        if sq > 0u { atomicAdd(&tally[0], sq); }\n        if sh > 0u { atomicAdd(&tally[1], sh); }\n        if shq > 0u { atomicAdd(&tally[2], shq); }\n    }\n}",
+        )
+        .replace(
+            "fn count2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {",
+            "fn count2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32, @builtin(subgroup_invocation_id) sg_lane: u32) {",
+        )
+        .replace(
+            "tally_add(quads, hidden_one, hidden_quads, 0u);",
+            "tally_add(quads, hidden_one, hidden_quads, sg_lane);",
+        )
+}
+
 impl BoxTest {
     /// `occlusion`: either the world pass's colour format (`Early` raster fallback)
     /// or `Cull`'s Hi-Z read layout (`Compute` Hi-Z). `None` when the device fails
@@ -1016,11 +1109,14 @@ impl BoxTest {
                         entry(12, S::COMPUTE, storage(true)),
                     ],
                 });
-                let source = [
-                    include_str!("gpu_culling.wgsl"),
-                    include_str!("gpu_occlusion.wgsl"),
-                ]
-                .concat();
+                let source = with_subgroups(
+                    &[
+                        include_str!("gpu_culling.wgsl"),
+                        include_str!("gpu_occlusion.wgsl"),
+                    ]
+                    .concat(),
+                    device.features().contains(wgpu::Features::SUBGROUP),
+                );
                 let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("GPU culling Hi-Z test"),
                     source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -1059,12 +1155,20 @@ impl BoxTest {
                         entry(12, S::VERTEX, storage(true)),
                     ],
                 });
-                let source = [
+                let base_source = [
                     include_str!("gpu_culling.wgsl"),
                     include_str!("gpu_occlusion.wgsl"),
                     EARLY_FS_BOX,
                 ]
                 .concat();
+                let box_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("GPU culling occlusion test boxes"),
+                    source: wgpu::ShaderSource::Wgsl(base_source.as_str().into()),
+                });
+                let source = with_subgroups(
+                    &base_source,
+                    device.features().contains(wgpu::Features::SUBGROUP),
+                );
                 let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("GPU culling occlusion test"),
                     source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -1081,7 +1185,7 @@ impl BoxTest {
                     label: Some("GPU culling occlusion test"),
                     layout: Some(&box_layout),
                     vertex: wgpu::VertexState {
-                        module: &module,
+                        module: &box_module,
                         entry_point: Some("vs_box"),
                         compilation_options: Default::default(),
                         buffers: &[],
@@ -1099,7 +1203,7 @@ impl BoxTest {
                     }),
                     multisample: Default::default(),
                     fragment: Some(wgpu::FragmentState {
-                        module: &module,
+                        module: &box_module,
                         entry_point: Some("fs_box"),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
@@ -1274,9 +1378,13 @@ impl GpuCulling {
                 storage(8, true),
             ],
         });
+        let source = with_subgroups(
+            include_str!("gpu_culling.wgsl"),
+            device.features().contains(wgpu::Features::SUBGROUP),
+        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("GPU culling"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("gpu_culling.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("GPU culling"),
@@ -4168,5 +4276,105 @@ struct Quad {
             // The next world's sections take ids from the start again.
             assert_eq!(gpu.records.insert(Record::new((0, 0, 0), 0, 0, 4, 0)), 0);
         });
+    }
+
+    #[test]
+    fn non_subgroup_fallback_shader_validates() {
+        for src in [
+            with_subgroups(include_str!("gpu_culling.wgsl"), false),
+            with_subgroups(
+                &[
+                    include_str!("gpu_culling.wgsl"),
+                    include_str!("gpu_occlusion.wgsl"),
+                ]
+                .concat(),
+                false,
+            ),
+        ] {
+            let module = naga::front::wgsl::parse_str(&src)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+        }
+    }
+
+    #[test]
+    fn subgroup_shader_validates() {
+        for src in [
+            with_subgroups(include_str!("gpu_culling.wgsl"), true),
+            with_subgroups(
+                &[
+                    include_str!("gpu_culling.wgsl"),
+                    include_str!("gpu_occlusion.wgsl"),
+                ]
+                .concat(),
+                true,
+            ),
+        ] {
+            let module = naga::front::wgsl::parse_str(&src)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+            let info = naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::SUBGROUP,
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
+
+            for ep in module
+                .entry_points
+                .iter()
+                .filter(|ep| ep.stage == naga::ShaderStage::Compute)
+            {
+                let stage = ep.stage;
+                let entry_name = &ep.name;
+
+                let mut hlsl = String::new();
+                naga::back::hlsl::Writer::new(
+                    &mut hlsl,
+                    &naga::back::hlsl::Options {
+                        shader_model: naga::back::hlsl::ShaderModel::V6_0,
+                        ..Default::default()
+                    },
+                    &naga::back::hlsl::PipelineOptions {
+                        entry_point: Some((stage, entry_name.clone())),
+                        multisampled: false,
+                    },
+                )
+                .write(&module, &info, None)
+                .unwrap_or_else(|e| panic!("{entry_name} HLSL: {e}"));
+                assert!(!hlsl.is_empty());
+
+                let (msl, _) = naga::back::msl::write_string(
+                    &module,
+                    &info,
+                    &naga::back::msl::Options {
+                        fake_missing_bindings: true,
+                        ..Default::default()
+                    },
+                    &naga::back::msl::PipelineOptions {
+                        entry_point: Some((stage, entry_name.clone())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap_or_else(|e| panic!("{entry_name} MSL: {e}"));
+                assert!(!msl.is_empty());
+
+                let spv = naga::back::spv::write_vec(
+                    &module,
+                    &info,
+                    &naga::back::spv::Options::default(),
+                    Some(&naga::back::spv::PipelineOptions {
+                        shader_stage: stage,
+                        entry_point: entry_name.clone(),
+                    }),
+                )
+                .unwrap_or_else(|e| panic!("{entry_name} SPIR-V: {e}"));
+                assert!(!spv.is_empty());
+            }
+        }
     }
 }

@@ -140,6 +140,18 @@ fn test_boxes(
 
 var<workgroup> tally: array<atomic<u32>, 3>;
 
+fn tally_add(quads: u32, hidden_one: u32, hidden_quads: u32, sg_lane: u32) {
+    if quads > 0u {
+        atomicAdd(&tally[0], quads);
+    }
+    if hidden_one > 0u {
+        atomicAdd(&tally[1], hidden_one);
+    }
+    if hidden_quads > 0u {
+        atomicAdd(&tally[2], hidden_quads);
+    }
+}
+
 // After the test, one workgroup per block of ids: the quads of the sections
 // with runs, the tested boxes not seen and their quads, and per (page, band)
 // each block's draws that phase 2 makes (`drawn_in`'s condition).
@@ -154,20 +166,21 @@ fn count2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     workgroupBarrier();
     let block = group.y * ROW + group.x;
     let id = block * BLOCK + lane;
+    var quads = 0u;
+    var hidden_one = 0u;
+    var hidden_quads = 0u;
     if id < params.ids {
         let at = id * RUN_WORDS;
         let w = runs[at];
         let n = w & 7u;
         if n > 0u {
-            var quads = 0u;
             for (var k = 0u; k < n; k++) {
                 quads += runs[at + 2u + 2u * k];
             }
-            atomicAdd(&tally[0], quads);
             let saw = runs[at + SEEN_WORD] == params.occl.x;
             if (w & TESTED) != 0u && !saw {
-                atomicAdd(&tally[1], 1u);
-                atomicAdd(&tally[2], quads);
+                hidden_one = 1u;
+                hidden_quads = quads;
             }
             if (w & PHASE2) != 0u && saw {
                 let page = w >> PAGE_SHIFT;
@@ -180,6 +193,7 @@ fn count2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
             }
         }
     }
+    tally_add(quads, hidden_one, hidden_quads, 0u);
     workgroupBarrier();
     if lane == 0u {
         let q = atomicLoad(&tally[0]);
@@ -208,7 +222,7 @@ fn count2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
 
 @compute @workgroup_size(256)
 fn scan2(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
-    scan_page(group.x, lane, 1u);
+    scan_page(group.x, lane, 1u, 0u, 1u);
 }
 
 @compute @workgroup_size(64)
