@@ -48,6 +48,69 @@ pub mod tests {
     }
 
     #[test]
+    pub(crate) fn nested_setting_keys_refuse_a_leaf_prefix_collision() {
+        let mut registrar = super::PartRegistrar::new("first");
+        let toggle = |key: &str| SettingSpec::toggle(key, "first.label", true);
+        assert_eq!(registrar.register_setting(toggle("render.fog.enabled")), Ok(()));
+        assert_eq!(registrar.register_setting(toggle("render.fog.color")), Ok(()));
+        assert_eq!(
+            registrar.register_setting(toggle("render")),
+            Err(SettingError::InvalidKey("render".into()))
+        );
+        assert_eq!(
+            registrar.register_setting(toggle("render.fog")),
+            Err(SettingError::InvalidKey("render.fog".into()))
+        );
+        assert_eq!(
+            registrar.register_setting(toggle("render.fog.enabled.deep")),
+            Err(SettingError::InvalidKey("render.fog.enabled.deep".into()))
+        );
+        assert_eq!(registrar.register_setting(toggle("render2.x")), Ok(()));
+        assert_eq!(
+            registrar.register_setting(toggle("render.foggy.enabled")),
+            Ok(())
+        );
+        let keys: Vec<_> = registrar
+            .parts
+            .settings
+            .iter()
+            .map(|(_, s)| s.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "render.fog.enabled",
+                "render.fog.color",
+                "render2.x",
+                "render.foggy.enabled"
+            ]
+        );
+
+        let mut other = super::PartRegistrar::new("second");
+        assert_eq!(
+            other.register_setting(SettingSpec::toggle("render", "second.label", true)),
+            Ok(())
+        );
+        assert_eq!(
+            other.register_setting(SettingSpec::toggle("render.fog", "second.label", true)),
+            Err(SettingError::InvalidKey("render.fog".into()))
+        );
+        let keys: Vec<_> = other
+            .parts
+            .settings
+            .iter()
+            .map(|(_, s)| s.key.as_str())
+            .collect();
+        assert_eq!(keys, ["render"]);
+
+        registrar.mod_id = "second";
+        assert_eq!(
+            registrar.register_setting(SettingSpec::toggle("render.fog", "second.label", true)),
+            Ok(())
+        );
+    }
+
+    #[test]
     pub(crate) fn categories_are_owned_and_unknown_or_empty_ones_are_refused() {
         let mut registrar = super::PartRegistrar::new("first");
         registrar
@@ -215,6 +278,22 @@ impl SettingsRegistrar for PartRegistrar {
             .any(|(owner, prior)| *owner == self.mod_id && prior.key == setting.key)
         {
             return Err(crate::SettingError::Duplicate(setting.key));
+        }
+        let collision = self.parts.settings.iter().any(|(owner, prior)| {
+            if *owner != self.mod_id {
+                return false;
+            }
+            let prior_key = prior.key.as_str();
+            let new_key = setting.key.as_str();
+            prior_key
+                .strip_prefix(new_key)
+                .is_some_and(|rest| rest.starts_with('.'))
+                || new_key
+                    .strip_prefix(prior_key)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        });
+        if collision {
+            return Err(crate::SettingError::InvalidKey(setting.key));
         }
         self.parts.settings.push((self.mod_id, setting));
         Ok(())

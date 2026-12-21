@@ -96,8 +96,8 @@ loading (including `serverconfig/`) or the separate settings service.
 ## Settings
 
 Register each setting from `Hooks::register` with `Registrar::register_setting(SettingSpec { … })`: a key
-(`a-z`, `0-9`, `_`, `-` and `.`, not starting with `.`), translation keys for its label and tooltip, and its kind
-with the default. A setting the spec check refuses, or a key you registered already, comes back as the error.
+(`a-z`, `0-9`, `_`, `-` and `.`, each dotted segment non-empty: no leading or trailing dot, no empty segment), translation keys for its label and tooltip, and its kind
+with the default. A leaf key cannot also be the dotted prefix of another of your keys (`render` plus `render.fog` is refused). A setting the spec check refuses, or a key you registered already, comes back as the error.
 Settings are client settings and appear on your mod's page in **Options > Mods**, opened from its **Config**
 button. To group settings under a heading on that page, call
 `Registrar::categorize_setting(key, category)` after registering the key, with the heading's translation key

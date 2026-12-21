@@ -62,7 +62,8 @@ pub enum SettingValue {
 #[derive(horizon_mod_api_macros::Wire)]
 pub struct SettingSpec {
     /// The setting's key within its mod (`zoom_speed`): `a-z`, `0-9`, `_`, `-` and `.`, at most
-    /// [`SETTING_KEY_MAX`] bytes, not starting with `.`.
+    /// [`SETTING_KEY_MAX`] bytes, dotted segments each non-empty (no leading dot, trailing dot or
+    /// empty segment such as `render..fog`).
     pub key: String,
     /// The translation key of the label its row shows.
     pub label: String,
@@ -77,8 +78,9 @@ pub struct SettingSpec {
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum SettingError {
-    /// The key is empty, too long, starts with `.` or holds another character than `a-z`,
-    /// `0-9`, `_`, `-` and `.`.
+    /// The key is empty, too long, starts with `.`, has an empty segment or trailing dot, is
+    /// also a dotted prefix of another of the mod's keys (or the reverse), or holds another
+    /// character than `a-z`, `0-9`, `_`, `-` and `.`.
     InvalidKey(String),
     /// The mod registered a setting with this key already.
     Duplicate(String),
@@ -240,7 +242,7 @@ impl SettingSpec {
     pub fn check(&self) -> Result<(), SettingError> {
         let key_ok = !self.key.is_empty()
             && self.key.len() <= SETTING_KEY_MAX
-            && !self.key.starts_with('.')
+            && self.key.split('.').all(|segment| !segment.is_empty())
             && self
                 .key
                 .bytes()
@@ -406,6 +408,10 @@ mod tests {
         for key in [
             "",
             ".hidden",
+            "render..fog",
+            "render.fog.",
+            "..",
+            "render.",
             "../up",
             "Zoom",
             "a/b",
@@ -420,6 +426,10 @@ mod tests {
         }
         assert_eq!(
             SettingSpec::toggle("zoom_speed-2.x", "l", true).check(),
+            Ok(())
+        );
+        assert_eq!(
+            SettingSpec::toggle("render.fog.enabled", "l", true).check(),
             Ok(())
         );
     }

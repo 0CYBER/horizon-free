@@ -42,7 +42,9 @@ pub trait SettingsRegistrar {
     /// Register a setting shown on the calling mod's page in Options > Mods (NeoForge's
     /// `ModConfigSpec` entries). Called from `Hooks::register`; client settings only. A setting
     /// [`SettingSpec::check`](crate::SettingSpec::check) refuses, or a key the mod registered
-    /// already, is not registered and comes back as the error.
+    /// already, is not registered and comes back as the error. A key that is a leaf and also a
+    /// dotted prefix of another of the mod's keys (or the reverse) is refused as `InvalidKey`,
+    /// so `render` and `render.fog` cannot both register.
     fn register_setting(&mut self, setting: crate::SettingSpec) -> Result<(), crate::SettingError>;
     /// Give a setting the mod registered already a section on its page in Options > Mods:
     /// settings sharing a category are drawn under one heading, in registration order.
