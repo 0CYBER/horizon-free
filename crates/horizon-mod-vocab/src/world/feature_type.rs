@@ -162,6 +162,14 @@ pub trait FeatureContext {
     fn can_attach_to(&mut self, _pos: [i32; 3], _face: crate::BlockFace) -> Option<bool> {
         None
     }
+    /// `BlockState.canOcclude()` of the block at `pos` (the block property `noOcclusion` turns
+    /// off: stone, slabs and stairs occlude, glass, leaves, doors and plants do not; it is not
+    /// `isSolidRender`, which also needs a full cube). `None` where this world cannot answer (no
+    /// occlusion data); a `pos` outside the region the feature may read ends the feature, as a
+    /// read of `block` does.
+    fn can_occlude(&mut self, _pos: [i32; 3]) -> Option<bool> {
+        None
+    }
 }
 
 /// A registered feature type.

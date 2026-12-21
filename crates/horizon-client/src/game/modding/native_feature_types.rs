@@ -217,6 +217,9 @@ impl FeatureContext for Placing<'_> {
         self.world
             .face_sturdy(pos, block_face_direction(face), support)
     }
+    fn can_occlude(&mut self, pos: [i32; 3]) -> Option<bool> {
+        self.world.can_occlude(pos)
+    }
     fn can_attach_to(&mut self, pos: [i32; 3], face: BlockFace) -> Option<bool> {
         self.world.can_attach_to(pos, block_face_direction(face))
     }

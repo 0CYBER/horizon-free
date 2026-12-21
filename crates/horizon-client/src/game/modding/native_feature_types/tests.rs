@@ -71,6 +71,8 @@ struct World {
     /// The face-support and vine-attachment questions the mod asked, in order.
     sturdy_asks: Vec<([i32; 3], horizon_core::geometry::Direction, FaceSupport)>,
     attach_asks: Vec<([i32; 3], horizon_core::geometry::Direction)>,
+    /// The occlusion questions the mod asked, in order.
+    occlude_asks: Vec<[i32; 3]>,
 }
 impl World {
     fn new(registry: &'static BlockRegistry) -> Self {
@@ -85,6 +87,7 @@ impl World {
             flags: Vec::new(),
             sturdy_asks: Vec::new(),
             attach_asks: Vec::new(),
+            occlude_asks: Vec::new(),
         }
     }
     fn with_biome(mut self, biome: &'static str) -> Self {
@@ -93,6 +96,10 @@ impl World {
     }
 }
 impl ModFeatureWorld for World {
+    fn can_occlude(&mut self, position: [i32; 3]) -> Option<bool> {
+        self.occlude_asks.push(position);
+        Some(position[1] == 70)
+    }
     fn face_sturdy(
         &mut self,
         position: [i32; 3],
@@ -505,6 +512,48 @@ fn a_features_face_sturdy_and_attach_questions_reach_the_world() {
         world.attach_asks,
         [(at, Direction::West), (at, Direction::East)]
     );
+}
+
+/// `{"type": "test:occlude"}`: asks whether the block at the origin and the one above occlude.
+struct OccludeProbe {
+    answers: Arc<std::sync::Mutex<Vec<Option<bool>>>>,
+}
+impl FeatureType for OccludeProbe {
+    fn place(&self, context: &mut dyn FeatureContext, pos: [i32; 3]) -> Result<bool, FeatureError> {
+        let answers = vec![
+            context.can_occlude(pos),
+            context.can_occlude([pos[0], pos[1] + 1, pos[2]]),
+        ];
+        *self.answers.lock().unwrap() = answers;
+        Ok(true)
+    }
+}
+
+/// A mod features question reaches the engines world with the position asked,
+/// and its answer comes back.
+#[test]
+fn a_features_can_occlude_question_reaches_the_world() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let registry = registry();
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let probe = TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:occlude",
+        },
+        config: Arc::new([]),
+        feature_type: Arc::new(OccludeProbe {
+            answers: answers.clone(),
+        }),
+    };
+    let feature = probe.decode(r#"{"type":"test:occlude"}"#).unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        feature.place(&mut world, &mut Fixed(0), [4, 70, 5]),
+        Ok(true)
+    );
+    assert_eq!(*answers.lock().unwrap(), [Some(true), Some(false)]);
+    assert_eq!(world.occlude_asks, [[4, 70, 5], [4, 71, 5]]);
 }
 
 /// Each type a mod may not register is refused at startup, naming the mod.

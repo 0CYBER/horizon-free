@@ -1,0 +1,3 @@
+ids = ["method:FeatureContext::can_occlude"]
+why = "A mod feature that sets a block state from the block above (Let us Do Vinery jungle grape vines: the vine `up` flag is `above.canOcclude()`) could not read whether a block occludes, so it had to guess from the block name."
+migrate = "Additive: a default body answers `None` (the world cannot say), so existing feature types and other FeatureContext implementors are unaffected. In `place`, call `context.can_occlude(pos)`; treat `None` as not occluding."

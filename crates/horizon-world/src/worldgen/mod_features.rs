@@ -76,6 +76,11 @@ pub trait ModFeatureWorld {
     ) -> Option<bool> {
         None
     }
+    /// `BlockState.canOcclude()` of the block at `position`; `None` where the world cannot answer.
+    /// A position outside the region the feature may read ends the feature, as `block` does.
+    fn can_occlude(&mut self, _position: [i32; 3]) -> Option<bool> {
+        None
+    }
     /// `MultifaceBlock.canAttachTo` for a block at `position` with a side on `direction`
     /// (the neighbour in that direction is read); `None` where the world cannot answer.
     fn can_attach_to(
@@ -330,6 +335,14 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
             FaceSupport::Full => self.world.face_sturdy(position, direction),
             FaceSupport::Center => self.world.center_sturdy(position, direction),
         };
+        self.optional(result)
+    }
+    fn can_occlude(&mut self, position: [i32; 3]) -> Option<bool> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let state = self.block(position)?;
+        let result = self.world.can_occlude(state);
         self.optional(result)
     }
     fn can_attach_to(
@@ -968,6 +981,62 @@ mod tests {
         ) -> Result<bool, PlacementQueryError> {
             Ok(direction == horizon_core::geometry::Direction::West)
         }
+        fn can_occlude(&mut self, state: BlockStateId) -> Result<bool, PlacementQueryError> {
+            Ok(state == BlockStateId(0))
+        }
+    }
+
+    /// Writes a stone at x + 0 when the block at the origin occludes, x + 1 when not, x + 2
+    /// when the world cannot say.
+    struct AsksOcclude;
+    impl ModFeature for AsksOcclude {
+        fn place(
+            &self,
+            world: &mut dyn ModFeatureWorld,
+            _: &mut dyn ModFeatureRandom,
+            [x, y, z]: [i32; 3],
+        ) -> Result<bool, String> {
+            let stone = world
+                .registry()
+                .and_then(|r| r.default_state("minecraft:stone"));
+            let stone = stone.ok_or("no stone")?;
+            let dx = match world.can_occlude([x, y, z]) {
+                Some(true) => 0,
+                Some(false) => 1,
+                None => 2,
+            };
+            world.set_block([x + dx, y, z], stone, 3);
+            Ok(true)
+        }
+    }
+
+    /// A mod feature reads `BlockState.canOcclude()` of a block through the placement context;
+    /// a world that cannot answer gives no answer and the feature goes on.
+    #[test]
+    fn a_mod_feature_asks_whether_a_block_occludes() {
+        let feature = ModFeatureDefinition {
+            id: "testmod:occ".into(),
+            feature: Arc::new(AsksOcclude),
+        };
+        let fresh = || World {
+            registry: registry(),
+            writes: Vec::new(),
+            fails_at_y: i32::MAX,
+        };
+        let mut world = Supporting(fresh());
+        assert!(
+            feature
+                .place(&mut world, &mut LegacyRandom::new(5), [10, 70, 0])
+                .unwrap()
+        );
+        assert_eq!(world.0.writes[0].0, [10, 70, 0]); // air is the fake world's occluding block
+        let mut world = fresh();
+        assert!(
+            feature
+                .place(&mut world, &mut LegacyRandom::new(5), [10, 70, 0])
+                .unwrap()
+        );
+        assert_eq!(world.writes[0].0, [12, 70, 0]);
     }
 
     /// A mod feature reads whether a neighbour's face is sturdy (full or centre support) and
