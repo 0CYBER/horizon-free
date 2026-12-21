@@ -15,6 +15,7 @@ use std::{cell::Cell, sync::Arc};
 struct NativeCriterion<'a> {
     conditions: &'a Value,
     world: &'a dyn adv::World,
+    defaults: Arc<std::collections::HashMap<String, horizon_core::nbt::Compound>>,
 }
 
 impl CriterionContext for NativeCriterion<'_> {
@@ -32,7 +33,11 @@ impl CriterionContext for NativeCriterion<'_> {
         let Ok(stack) = super::api_values::stack_value(stack) else {
             return false;
         };
-        adv::item(&self.conditions[key], &item_view(&stack), self.world)
+        adv::item(
+            &self.conditions[key],
+            &item_view(&stack, &self.defaults),
+            self.world,
+        )
     }
 }
 
@@ -158,12 +163,13 @@ impl Game<'_> {
         test: &dyn CriterionTest,
     ) -> Result<(), TriggerCriterionError> {
         let me = self.player_entity_for(trigger);
+        let defaults = self.items().component_defaults.clone();
         let refused = Cell::new(None);
         self.trigger(trigger, |conditions, world| {
             if refused.get().is_some() {
                 return false;
             }
-            match passes(conditions, &me, world, test) {
+            match passes(conditions, &me, world, &defaults, test) {
                 Ok(pass) => pass,
                 Err(error) => {
                     refused.set(Some(error));
@@ -184,6 +190,7 @@ fn passes(
     conditions: &Value,
     me: &EntityView,
     world: &dyn adv::World,
+    defaults: &Arc<std::collections::HashMap<String, horizon_core::nbt::Compound>>,
     test: &dyn CriterionTest,
 ) -> Result<bool, CriterionTestError> {
     let player = adv::Entities {
@@ -192,7 +199,11 @@ fn passes(
         tool: None,
         block_pos: None,
     };
-    Ok(test.test(&NativeCriterion { conditions, world })?
+    Ok(test.test(&NativeCriterion {
+        conditions,
+        world,
+        defaults: defaults.clone(),
+    })?
         && adv::conditions(&conditions["player"], &player, world))
 }
 
@@ -289,9 +300,9 @@ mod tests {
             stack: stack.clone(),
         };
         let c = criterion();
-        assert_eq!(passes(&c, &burning, &Plains, &pipe(&copper)), Ok(true));
+        assert_eq!(passes(&c, &burning, &Plains, &Arc::new(std::collections::HashMap::new()), &pipe(&copper)), Ok(true));
         assert_eq!(
-            passes(&c, &calm, &Plains, &pipe(&copper)),
+            passes(&c, &calm, &Plains, &Arc::new(std::collections::HashMap::new()), &pipe(&copper)),
             Ok(false),
             "the player predicate"
         );
@@ -301,7 +312,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            passes(&c, &burning, &Plains, &pipe(&one)),
+            passes(&c, &burning, &Plains, &Arc::new(std::collections::HashMap::new()), &pipe(&one)),
             Ok(false),
             "the item's count"
         );
@@ -311,7 +322,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            passes(&c, &burning, &Plains, &pipe(&iron)),
+            passes(&c, &burning, &Plains, &Arc::new(std::collections::HashMap::new()), &pipe(&iron)),
             Ok(false),
             "the tag"
         );
@@ -320,11 +331,12 @@ mod tests {
             key: "filter",
             stack: iron,
         };
-        assert_eq!(passes(&c, &burning, &Plains, &any), Ok(true));
-        assert_eq!(passes(&Value::Null, &calm, &Plains, &any), Ok(true));
+        assert_eq!(passes(&c, &burning, &Plains, &Arc::new(std::collections::HashMap::new()), &any), Ok(true));
+        assert_eq!(passes(&Value::Null, &calm, &Plains, &Arc::new(std::collections::HashMap::new()), &any), Ok(true));
         let context = NativeCriterion {
             conditions: &c,
             world: &Plains,
+            defaults: Default::default(),
         };
         assert_eq!(
             serde_json::from_str::<Value>(&context.conditions_json()).unwrap(),
@@ -333,7 +345,8 @@ mod tests {
         assert_eq!(
             NativeCriterion {
                 conditions: &Value::Null,
-                world: &Plains
+                world: &Plains,
+                defaults: Default::default()
             }
             .conditions_json(),
             "null"
@@ -349,7 +362,13 @@ mod tests {
             }
         }
         assert_eq!(
-            passes(&criterion(), &EntityView::default(), &Plains, &Unavailable),
+            passes(
+                &criterion(),
+                &EntityView::default(),
+                &Plains,
+                &Arc::new(std::collections::HashMap::new()),
+                &Unavailable,
+            ),
             Err(CriterionTestError::Unavailable)
         );
     }
