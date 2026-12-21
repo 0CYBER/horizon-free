@@ -996,10 +996,6 @@ impl MeshSectionStore {
         }
     }
 
-    pub fn has_gpu_page(&self, page: u32) -> bool {
-        self.gpu_pages.contains_key(&page)
-    }
-
     pub fn clear(&mut self) {
         self.table.clear();
         self.gpu_pages.clear();
