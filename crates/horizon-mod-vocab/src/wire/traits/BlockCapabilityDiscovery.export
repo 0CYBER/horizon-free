@@ -1,0 +1,2 @@
+A block or block entity registers this callback alongside its capability provider.
+The game asks whether the provider offers a handler before acquiring one.

@@ -560,6 +560,27 @@ class CompareTests(unittest.TestCase):
             "held-Existing::stop#cd", "held-Existing::stop#ef")
         self.assertEqual(self.run_compare(base, head, allow_added=True)[0], 1)
 
+    def test_missing_handler_for_an_existing_parameter_needs_its_export_and_an_unchanged_call(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        role = root / "crates/horizon-mod-vocab/src/wire/traits/SkinProcessor.export"
+        role.parent.mkdir(parents=True)
+        call = ('fn register(&mut self, p0: std::sync::Arc<dyn crate :: SkinProcessor>) { let r = '
+                'host_import!("SkinProcessors::register#ab", 5u32, w); }\n')
+        base = {"wire_guest_generated.rs": call + self.guest_dispatch((857, 858, 862, 861))}
+        wire = (call + self.handler_view("SkinProcessor") + self.held_handler_impl("SkinProcessor")
+                + self.guest_dispatch((857, 859, 863, 862), self.handler_arm("SkinProcessor")))
+
+        def compare(text):
+            return self.run_compare(base, {"wire_guest_generated.rs": text}, allow_added=True, head_root=root)
+
+        self.assertEqual(compare(wire)[0], 1)
+        role.write_text("Callback for a registered skin processor.\n", encoding="utf-8")
+        status, message = compare(wire)
+        self.assertEqual(status, 0, message)
+        self.assertEqual(compare(wire.replace("register#ab", "register#cd"))[0], 1)
+        self.assertEqual(compare(wire.replace("p0:", "p1:"))[0], 1)
+
     def test_a_newly_registered_handler_trait_without_a_call_passes(self):
         # A new capability's handler (a Create-style kinetic one): no host call takes it, but the
         # vocabulary registers it with handler!, which explains its view line, held impl and arm.

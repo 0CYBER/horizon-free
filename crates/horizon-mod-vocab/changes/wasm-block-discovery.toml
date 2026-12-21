@@ -1,0 +1,3 @@
+ids = ["trait:BlockCapabilityDiscovery"]
+why = "The Wasm guest could not encode the discovery callback that block and block entity capability registration already accepted. Exporting offers lets the game query the provider without acquiring a handler."
+migrate = "Rebuild affected Wasm mods with the updated SDK and use a game that supports BlockCapabilityDiscovery::offers. The Rust call signature is unchanged."
