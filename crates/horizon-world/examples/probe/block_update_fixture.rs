@@ -444,13 +444,18 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = writeln!(result, "S {} {}", p(*pos), sound);
                 }
                 LevelEvent::DropResources { state, .. } => {
-                    let name = behaviours.table.name(*state);
-                    let short = name.strip_prefix("minecraft:").unwrap_or(name);
-                    // `Blocks.wallVariant` reuses the standing block's loot table.
-                    let short = short.replacen("_wall_", "_", 1);
-                    let short = short.strip_prefix("wall_").unwrap_or(&short);
-                    let short = short.replacen("wall_", "", 1);
-                    let _ = writeln!(result, "D minecraft:blocks/{short}");
+                    // `BlockBehaviour.getDrops` returns an empty list before
+                    // asking the loot-table registry when `drops` is empty
+                    // (`noLootTable()`): no `D` line matches vanilla.
+                    if !behaviours.data(*state).no_loot {
+                        let name = behaviours.table.name(*state);
+                        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+                        // `Blocks.wallVariant` reuses the standing block's loot table.
+                        let short = short.replacen("_wall_", "_", 1);
+                        let short = short.strip_prefix("wall_").unwrap_or(&short);
+                        let short = short.replacen("wall_", "", 1);
+                        let _ = writeln!(result, "D minecraft:blocks/{short}");
+                    }
                 }
                 // Block updates place no templates.
                 LevelEvent::ContainerLootTable { .. } => {}

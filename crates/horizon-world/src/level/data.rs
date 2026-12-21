@@ -242,6 +242,10 @@ pub struct BlockData {
     pub sounds: Arc<Sounds>,
     pub item: Arc<str>,
     pub dynamic_shape: bool,
+    /// `BlockBehaviour.Properties.noLootTable()` (26.3: `BlockBehaviour.drops`
+    /// is `Optional.empty()`): destroying or dropping the block asks for no
+    /// loot table and drops nothing.
+    pub no_loot: bool,
 }
 impl BlockData {
     pub fn is(&self, class: Class) -> bool {
@@ -250,6 +254,37 @@ impl BlockData {
     pub fn implements(&self, interface: Interface) -> bool {
         self.interfaces & interface.mask() != 0
     }
+}
+
+/// Vanilla 26.3 blocks built with `BlockBehaviour.Properties.noLootTable()`:
+/// their `BlockBehaviour.drops` is `Optional.empty()`, so `BlockBehaviour.getDrops`
+/// returns an empty list without consulting the loot-table registry.
+fn is_no_loot_block(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:air"
+            | "minecraft:bedrock"
+            | "minecraft:water"
+            | "minecraft:lava"
+            | "minecraft:piston_head"
+            | "minecraft:moving_piston"
+            | "minecraft:end_portal"
+            | "minecraft:end_portal_frame"
+            | "minecraft:command_block"
+            | "minecraft:barrier"
+            | "minecraft:light"
+            | "minecraft:end_gateway"
+            | "minecraft:repeating_command_block"
+            | "minecraft:chain_command_block"
+            | "minecraft:structure_void"
+            | "minecraft:void_air"
+            | "minecraft:cave_air"
+            | "minecraft:bubble_column"
+            | "minecraft:structure_block"
+            | "minecraft:jigsaw"
+            | "minecraft:test_block"
+            | "minecraft:test_instance_block"
+    )
 }
 
 /// Item-to-block placement bindings (BlockItem and its subclasses).
@@ -1197,6 +1232,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
                 json["item"].as_str().unwrap_or("minecraft:air"),
             ),
             dynamic_shape: json["dynamic_shape"].as_bool().unwrap_or(false),
+            no_loot: is_no_loot_block(name),
         });
     }
 

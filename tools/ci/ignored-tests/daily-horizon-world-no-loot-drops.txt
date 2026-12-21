@@ -1,0 +1,2 @@
+# Blocks built with no loot table do not query the loot-table registry.
+horizon-world level::tests::destroying_a_no_loot_block_still_reports_drop_resources lib daily resources
