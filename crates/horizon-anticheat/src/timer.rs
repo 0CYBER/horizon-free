@@ -30,8 +30,24 @@ impl Default for Balance {
 impl Balance {
     /// The start of a server tick that came `elapsed_ms` after the previous one.
     pub fn elapse(&mut self, elapsed_ms: f64, config: &TimerConfig) {
-        self.ms = self.ms.min(config.max_lag_ms) + elapsed_ms;
-        self.window_ms = (self.window_ms + elapsed_ms).min(FLAG_WINDOW_MS);
+        if !self.ms.is_finite() {
+            self.ms = 0.0;
+        }
+        if !self.window_ms.is_finite() {
+            self.window_ms = FLAG_WINDOW_MS;
+        }
+        let elapsed = if elapsed_ms.is_finite() && elapsed_ms > 0.0 {
+            elapsed_ms
+        } else {
+            0.0
+        };
+        let max_lag = if config.max_lag_ms.is_finite() && config.max_lag_ms >= 0.0 {
+            config.max_lag_ms
+        } else {
+            0.0
+        };
+        self.ms = self.ms.min(max_lag) + elapsed;
+        self.window_ms = (self.window_ms + elapsed).min(FLAG_WINDOW_MS);
     }
 
     /// Consumes the 10-second flag window if ready, returning whether this flag should count.
@@ -204,5 +220,15 @@ mod tests {
         }
         let flagged = (0..60).any(|_| b.tick_end(20.0, &c).is_some());
         assert!(flagged);
+    }
+
+    #[test]
+    fn non_finite_or_negative_elapsed_never_poisons_balance() {
+        let (mut b, c) = (Balance::default(), TimerConfig::default());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -100.0] {
+            b.elapse(bad, &c);
+            assert!(b.ms.is_finite());
+        }
+        assert_eq!(b.tick_end(20.0, &c), None);
     }
 }

@@ -3245,6 +3245,7 @@ impl Hub {
     /// ServerGamePacketListenerImpl.teleport: move the client and wait for its confirmation.
     pub fn teleport(&mut self, i: usize, position: Option<[f64; 3]>) {
         self.reset_flying_ticks(i);
+        self.anticheat_grace(i, horizon_anticheat::GraceReason::Teleport);
         self.teleport_relative(i, position, 0);
     }
 
@@ -3271,6 +3272,7 @@ impl Hub {
     /// (`Relative.DELTA` and `Relative.ROTATION`: an End gateway's).
     pub fn teleport_keeping_motion(&mut self, i: usize, position: [f64; 3]) {
         self.reset_flying_ticks(i);
+        self.anticheat_grace(i, horizon_anticheat::GraceReason::Teleport);
         use play::relative::{DELTA_X, DELTA_Y, DELTA_Z, ROTATE_DELTA, X_ROT, Y_ROT};
         let relatives = Y_ROT | X_ROT | DELTA_X | DELTA_Y | DELTA_Z | ROTATE_DELTA;
         self.teleport_relative(i, Some(position), relatives);
@@ -3293,6 +3295,7 @@ impl Hub {
             relatives |= DELTA_Z;
         }
         self.reset_flying_ticks(i);
+        self.anticheat_grace(i, horizon_anticheat::GraceReason::Teleport);
         self.teleport_relative(i, Some(position), relatives);
     }
 
@@ -3303,6 +3306,7 @@ impl Hub {
     /// (`Relative.DELTA`).
     pub fn teleport_rider(&mut self, i: usize, position: [f64; 3]) {
         self.reset_flying_ticks(i);
+        self.anticheat_grace(i, horizon_anticheat::GraceReason::Teleport);
         use play::relative::{DELTA_X, DELTA_Y, DELTA_Z};
         self.teleport_relative(i, Some(position), DELTA_X | DELTA_Y | DELTA_Z);
     }
@@ -8002,6 +8006,7 @@ impl Hub {
         send_tree: bool,
     ) {
         let info = self.spawn_info(i, 0, ctx.sea_level);
+        self.anticheat_grace(i, horizon_anticheat::GraceReason::Respawn);
         let credits = self.guests[i].credits_pending;
         if !credits {
             self.prepare_respawn(i);

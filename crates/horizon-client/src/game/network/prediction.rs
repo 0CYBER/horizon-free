@@ -87,23 +87,36 @@ impl Game<'_> {
             host.hub.anticheat_note_budget_skip();
             return;
         }
-        let (tolerance, blatant_speed) =
+        let jitter_ms = host.hub.guest(conn).map_or(0, |g| g.jitter_ms);
+        let (tolerance, blatant_speed, skip_jitter) =
             host.hub
                 .anticheat
                 .as_deref()
-                .map_or((f64::INFINITY, f64::INFINITY), |ac| {
+                .map_or((f64::INFINITY, f64::INFINITY, false), |ac| {
+                    let skip = ac.config.jitter.should_skip(jitter_ms);
                     let tol = if ac.config.runs(horizon_anticheat::Check::Prediction) {
-                        ac.config.prediction.tolerance
+                        let base = ac.config.prediction.tolerance
+                            + (f64::from(jitter_ms) / 100.0)
+                                * ac.config.prediction.jitter_tolerance_blocks;
+                        base * ac.config.jitter.tolerance_scale(jitter_ms)
                     } else {
                         f64::INFINITY
                     };
                     let speed = if ac.config.runs(horizon_anticheat::Check::Blatant) {
-                        ac.config.blatant.speed
+                        ac.config.blatant.speed * ac.config.jitter.tolerance_scale(jitter_ms)
                     } else {
                         f64::INFINITY
                     };
-                    (tol, speed)
+                    (tol, speed, skip)
                 });
+        let (tolerance, blatant_speed) = if skip_jitter {
+            if let Some(ac) = host.hub.anticheat.as_deref_mut() {
+                ac.skips.unstable_jitter = ac.skips.unstable_jitter.saturating_add(1);
+            }
+            (f64::INFINITY, f64::INFINITY)
+        } else {
+            (tolerance, blatant_speed)
+        };
         // What the log says of it: the item and the server's ticks of the use.
         let mut using = host
             .play
