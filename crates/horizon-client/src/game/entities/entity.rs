@@ -1224,6 +1224,17 @@ macro_rules! define_entity_handles {
         }
 
 
+        impl super::resident_state::ResidentEntities {
+            /// Fallback when the resident table cannot place an ID. Search only
+            /// the supplied level's lists, in the shared walk's storage order.
+            pub(super) fn walk_handle(lists: EntityLists<'_>, id: u32) -> Option<EntityHandle> {
+                $(if let Some(i) = lists.$field.iter().position(|e| e.id() == id) {
+                    return Some(EntityHandle::$kind(i));
+                })*
+                None
+            }
+        }
+
         impl EntityLists<'_> {
             /// Visits every entity once, in the order they joined, whatever the
             /// kind: a merge of the lists, each already in join order, by a
@@ -3446,6 +3457,7 @@ mod join_order_tests {
         Vec3::new(0.5, 100.0, 0.5)
     }
 
+    #[derive(Default)]
     struct Lists {
         stands: JoinList<ArmorStand>,
         tridents: JoinList<ThrownTrident>,
@@ -3479,12 +3491,7 @@ mod join_order_tests {
 
     /// Joins five kinds' entities interleaved, the way a level gets them.
     fn mixed() -> (Lists, Vec<EntityHandle>) {
-        let mut l = Lists {
-            stands: JoinList::default(),
-            tridents: JoinList::default(),
-            rockets: JoinList::default(),
-            boats: JoinList::default(),
-        };
+        let mut l = Lists::default();
         l.trident(1);
         l.rocket(2);
         l.stand(3);
@@ -3518,6 +3525,30 @@ mod join_order_tests {
         fn boat(&mut self, id: u32) {
             self.boats.push(Boat::new(id, "oak".into(), at(), 0.0));
         }
+    }
+
+    #[test]
+    fn walk_handle_tracks_removal_and_transfer_between_level_lists() {
+        let find = |level: &Lists, id| {
+            crate::game::resident_state::ResidentEntities::walk_handle(level.view(), id)
+        };
+        let mut source = Lists::default();
+        let mut destination = Lists::default();
+        source.boat(10);
+        source.boat(11);
+        source.rocket(12);
+        assert_eq!(find(&source, 11), Some(EntityHandle::Boat(1)));
+        assert_eq!(find(&source, 12), Some(EntityHandle::Rocket(0)));
+
+        source.boats.remove(0);
+        assert_eq!(find(&source, 10), None);
+        assert_eq!(find(&source, 11), Some(EntityHandle::Boat(0)));
+
+        destination.boat(13);
+        destination.boats.push(source.boats.remove(0));
+        assert_eq!(find(&source, 11), None);
+        assert_eq!(find(&destination, 11), Some(EntityHandle::Boat(1)));
+        assert_eq!(find(&destination, 12), None);
     }
 
     /// The walk visits entities in the order they joined, not list by list.

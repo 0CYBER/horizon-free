@@ -98,55 +98,12 @@ impl Game<'_> {
     /// the dragon and its parts, hooks, players) answer None: their own
     /// passes and the player walk read the list for them.
     pub(in crate::game) fn blast_handle(&self, id: u32) -> Option<EntityHandle> {
-        // The resident table names the list and the join search finds the place, so a blast that lists
-        // thousands of entities does not scan the storages for each of them. The table's answer is one the scan
-        // below would give (ids are unique), and a table that cannot say falls through to it.
-        if let Some(handle) = self.indexed_walk_entity(id) {
-            return Some(handle);
-        }
-        if let Some(i) = self.mobs.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Mob(i));
-        }
-        if let Some(i) = self.dropped.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Item(i));
-        }
-        if let Some(i) = self.boats.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Boat(i));
-        }
-        if let Some(i) = self.carts.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Cart(i));
-        }
-        if let Some(i) = self.armor_stands.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::ArmorStand(i));
-        }
-        if let Some(i) = self.tnts.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Tnt(i));
-        }
-        if let Some(i) = self.falling.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Falling(i));
-        }
-        if let Some(i) = self.orbs.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Orb(i));
-        }
-        if let Some(i) = self.creatures.projectiles.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Projectile(i));
-        }
-        if let Some(i) = self.rockets.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Rocket(i));
-        }
-        if let Some(i) = self.tridents.iter().position(|m| m.id == id) {
-            return Some(EntityHandle::Trident(i));
-        }
-        if let Some(i) = self
-            .resident_entities
-            .general
-            .rows
-            .iter()
-            .position(|m| m.id == id)
-        {
-            return Some(EntityHandle::General(i));
-        }
-        None
+        self.indexed_walk_entity(id).or_else(|| {
+            super::resident_state::ResidentEntities::walk_handle(
+                super::entity::entity_lists_of!(self),
+                id,
+            )
+        })
     }
 }
 
