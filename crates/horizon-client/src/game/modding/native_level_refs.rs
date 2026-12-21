@@ -847,7 +847,9 @@ impl Game<'_> {
             }
         }
         for ticket in loaded {
-            self.streaming.set_mod_forced(ticket, true);
+            let footprint = TicketController::from_slot(ticket.controller)
+                .map_or(mod_api::TicketFootprint::Vanilla, TicketController::footprint);
+            self.streaming.set_mod_forced(ticket, footprint, true);
         }
     }
     /// The chunk ticket of `controller` for `owner` on `chunk`
@@ -882,8 +884,9 @@ impl Game<'_> {
             chunk: (x, z),
             natural_spawning,
         };
+        let footprint = controller.footprint();
         self.mod_ticket_streaming(chunk, controller)
-            .is_some_and(|streaming| streaming.set_mod_forced(ticket, forced))
+            .is_some_and(|streaming| streaming.set_mod_forced(ticket, footprint, forced))
     }
     /// A runtime-only ticket of `controller` for `operation` on `chunk`, as
     /// `chunk_set_mod_forced` holds a saved one, with the same refusals. Kept
@@ -904,8 +907,9 @@ impl Game<'_> {
             chunk: (x, z),
             natural_spawning,
         };
+        let footprint = controller.footprint();
         self.mod_ticket_streaming(chunk, controller)
-            .is_some_and(|streaming| streaming.set_transient_forced(ticket, forced))
+            .is_some_and(|streaming| streaming.set_transient_forced(ticket, footprint, forced))
     }
     /// The streaming of `chunk`'s level for a ticket of `controller`: None
     /// outside the calling mod's own controller, for a chunk outside the
@@ -3768,6 +3772,98 @@ mod tests {
             game.validate_mod_chunk_tickets(game.dim);
             assert!(!game.streaming.forced.contains(&(7, 7)), "saved one pruned");
             assert!(game.streaming.forced.contains(&(6, 6)), "fresh one kept");
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn compact_ticket_footprints_control_exact_ticking_area() {
+        struct Loaders;
+        #[mod_api::__subscriptions]
+        impl Hooks for Loaders {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.register_ticket_controller_with_footprint(
+                    "single",
+                    false,
+                    mod_api::TicketFootprint::Compact1x1,
+                );
+                r.register_ticket_controller_with_footprint(
+                    "grid3",
+                    false,
+                    mod_api::TicketFootprint::Compact3x3,
+                );
+            }
+        }
+        let mods: mod_api::Mods = vec![ModEntry::new("loaders", Box::new(Loaders))].into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                let single = controller("loaders:single");
+                let grid3 = controller("loaders:grid3");
+                let level = game.level(game.dim.id()).unwrap();
+                let c1 = game.level_chunk_ref(level, [50, 0]).unwrap();
+                let c3 = game.level_chunk_ref(level, [80, 0]).unwrap();
+
+                {
+                    let _guard = in_mod("loaders");
+                    assert!(c1.set_transient_forced(game, single, 1, true, false));
+                    assert!(c3.set_mod_forced(
+                        game,
+                        grid3,
+                        TicketOwner::Block([1280, 64, 0]),
+                        true,
+                        false
+                    ));
+                }
+                game.update_chunk_tickets();
+
+                // Compact1x1 at (50, 0): center entity-ticks, ±1 is FULL (not block-ticking), ±2 is unloaded.
+                let levels = game.tickets.levels();
+                assert!(levels.entity_ticking(50, 0));
+                assert!(!levels.block_ticking(51, 0) && !levels.entity_ticking(51, 0));
+                assert_eq!(
+                    game.tickets.loading_level(51, 0),
+                    horizon_client::ticket_levels::FULL
+                );
+                assert_eq!(
+                    game.tickets.loading_level(52, 0),
+                    horizon_client::ticket_levels::UNLOADED
+                );
+
+                // Compact3x3 at (80, 0): ±1 entity-ticks, ±2 is FULL (not block-ticking), ±3 is unloaded.
+                assert!(levels.entity_ticking(80, 0));
+                assert!(levels.entity_ticking(81, -1));
+                assert!(!levels.block_ticking(82, 0) && !levels.entity_ticking(82, 0));
+                assert_eq!(
+                    game.tickets.loading_level(82, 0),
+                    horizon_client::ticket_levels::FULL
+                );
+                assert_eq!(
+                    game.tickets.loading_level(83, 0),
+                    horizon_client::ticket_levels::UNLOADED
+                );
+
+                // Overlapping /forceload on (50, 0) adds vanilla BLOCK_TICKING at ±1 without losing compact state.
+                game.streaming.set_forced(50, 0, true);
+                game.update_chunk_tickets();
+                assert!(game.tickets.levels().block_ticking(51, 0));
+                game.streaming.set_forced(50, 0, false);
+                game.update_chunk_tickets();
+                assert!(game.tickets.levels().entity_ticking(50, 0));
+                assert!(!game.tickets.levels().block_ticking(51, 0));
+
+                // Reloading a saved compact ticket restores its compact footprint.
+                let saved_c3 = vec![saved("loaders:grid3", [1280, 64, 0], (100, 0))];
+                game.streaming.load_forced(Default::default(), saved_c3);
+                game.validate_mod_chunk_tickets(game.dim);
+                game.update_chunk_tickets();
+                let reloaded = game.tickets.levels();
+                assert!(reloaded.entity_ticking(101, 1));
+                assert!(!reloaded.block_ticking(102, 0));
+                assert_eq!(
+                    game.tickets.loading_level(102, 0),
+                    horizon_client::ticket_levels::FULL
+                );
+            });
         });
     }
 

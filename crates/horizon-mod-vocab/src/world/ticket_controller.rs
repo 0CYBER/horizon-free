@@ -2,6 +2,24 @@
 //! mod registers each controller once at startup, from [`Hooks::register`](crate::Hooks::register),
 //! and holds the [`TicketController`] it gets back to hold chunks with.
 
+/// How a [`TicketController`]'s forced chunks propagate loading and ticking levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+// exhaustive: bounded to footprints that fit within Streaming's FORCED_FULL_RING (radius 2)
+pub enum TicketFootprint {
+    /// Vanilla `/forceload` (`FORCED` ticket, level 31 on the chunk):
+    /// 1×1 `ENTITY_TICKING`, 3×3 `BLOCK_TICKING`, 5×5 `FULL`.
+    #[default]
+    Vanilla,
+    /// Compact 1×1 loader on each forced chunk:
+    /// 1×1 (`±0`) `ENTITY_TICKING` and 3×3 (`±1`) `FULL` (loaded only),
+    /// skipping the `BLOCK_TICKING` ring.
+    Compact1x1,
+    /// Compact 3×3 loader centered on each forced chunk:
+    /// 3×3 (`±1`) `ENTITY_TICKING` and 5×5 (`±2`) `FULL` (loaded only),
+    /// skipping the 5×5 `BLOCK_TICKING` ring.
+    Compact3x3,
+}
+
 /// What the game knows about a registered controller.
 pub(crate) struct ControllerInfo {
     /// The namespaced id, `mymod:quarry`, which the tickets are saved under.
@@ -10,6 +28,8 @@ pub(crate) struct ControllerInfo {
     pub(crate) mod_id: &'static str,
     /// Whether it validates its saved tickets (NeoForge's `LoadingValidationCallback`).
     pub(crate) validates: bool,
+    /// Loading and ticking footprint for this controller's forced chunks.
+    pub(crate) footprint: TicketFootprint,
 }
 
 /// A ticket controller a mod registered with
@@ -87,6 +107,13 @@ impl TicketController {
     #[doc(hidden)]
     pub fn validates(self) -> bool {
         self.info().is_some_and(|info| info.validates)
+    }
+    /// Loading and ticking footprint for this controller's forced chunks. For the game.
+    // hidden: a game-side helper, not part of the mod surface
+    #[doc(hidden)]
+    pub fn footprint(self) -> TicketFootprint {
+        self.info()
+            .map_or(TicketFootprint::Vanilla, |info| info.footprint)
     }
     fn info(self) -> Option<&'static ControllerInfo> {
         controllers().get(self.slot as usize)

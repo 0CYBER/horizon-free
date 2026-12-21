@@ -3812,13 +3812,37 @@ impl Game<'_> {
         // must not take the headless fixtures' tick-everywhere case below.
         let any_player = !players.is_empty();
         let sources = (!self.options.execution_role.is_client() || any_player).then(|| {
+            let mut forced = Vec::with_capacity(self.streaming.forced.len());
+            let mut compact = Vec::with_capacity(self.streaming.compact_forced.len());
+            for &c in &self.streaming.forced {
+                if let Some(&cf) = self.streaming.compact_forced.get(&c) {
+                    if cf.also_vanilla {
+                        forced.push(c);
+                    }
+                    if cf.compact_1x1 {
+                        compact.push(horizon_client::ticket_levels::CompactTicket {
+                            center: c,
+                            radius: 0,
+                        });
+                    }
+                    if cf.compact_3x3 {
+                        compact.push(horizon_client::ticket_levels::CompactTicket {
+                            center: c,
+                            radius: 1,
+                        });
+                    }
+                } else {
+                    forced.push(c);
+                }
+            }
             horizon_client::ticket_levels::Sources {
                 players: players
                     .into_iter()
                     .filter(|&(_, spectator)| game_mode::loads_chunks(rule, spectator))
                     .map(|(chunk, _)| chunk)
                     .collect(),
-                forced: self.streaming.forced.iter().copied().collect(),
+                forced,
+                compact,
                 // Filled from the `PORTAL` tickets by `update`.
                 portal: Vec::new(),
                 // EnderDragonFight.tick: while a player watches the fight, the arena holds a

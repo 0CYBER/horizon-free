@@ -605,6 +605,7 @@ impl Spares {
         game.bosses.clear_transient();
         game.streaming.extra.clear();
         game.streaming.forced.clear();
+        game.streaming.compact_forced.clear();
         game.world.block_log_held.clear();
         game.sculk.swap_level(&mut Default::default());
         game.clear_client_particles();
@@ -2259,7 +2260,7 @@ impl Game<'_> {
             w.refill_entity_ids(&pool);
             // The chunks kept loaded whatever the distance (`/forceload`, a mod's ticket) in the sections this
             // region owns are its streamer's to keep.
-            sync_region_forced(&self.streaming.forced, &set.shared, slot.uid, w);
+            sync_region_forced(&self.streaming, &set.shared, slot.uid, w);
             if let (Some(shell), Some(host)) = (w.lan.as_mut(), self.lan.as_ref()) {
                 shell.hub.copy_region_settings(&host.hub);
             }
@@ -2280,7 +2281,7 @@ impl Game<'_> {
             if let Some(w) = slot.game.as_deref_mut() {
                 w.copy_tick_settings_from(self);
                 w.take_save_ask(save);
-                sync_region_forced(&self.streaming.forced, &set.shared, slot.uid, w);
+                sync_region_forced(&self.streaming, &set.shared, slot.uid, w);
             }
             slot.fresh = false;
             slot.save_sent = save.0;
@@ -3643,6 +3644,15 @@ impl Game<'_> {
         self.streaming
             .forced
             .retain(|&c| layout.of_chunk(c).is_none());
+        dest.streaming.compact_forced.clear();
+        self.streaming.compact_forced.retain(|c, footprint| {
+            if dest.streaming.forced.contains(c) {
+                dest.streaming.compact_forced.insert(*c, *footprint);
+                false
+            } else {
+                true
+            }
+        });
         dest.regions.topology_seen = None;
         let born_link = RegionLink { id, ..link.clone() };
         dest.own_region_streaming(&born_link);
@@ -3670,6 +3680,7 @@ impl Game<'_> {
             *have = (*have).max(kind);
         }
         self.streaming.forced.extend(b.streaming.forced.drain());
+        self.streaming.compact_forced.extend(b.streaming.compact_forced.drain());
         // Its sections on their way out are this game's now (the map reassigns them), and leave from here.
         let left: Vec<_> = b
             .regions
@@ -3798,12 +3809,16 @@ impl Game<'_> {
 
 /// Copies the forced chunks whose centre section `uid` actively owns into worker region `w`.
 fn sync_region_forced(
-    server_forced: &std::collections::HashSet<(i32, i32)>,
+    server: &horizon_client::streaming::Streaming,
     shared: &SetShared,
     uid: RegionId,
     w: &mut Game<'_>,
 ) {
-    if server_forced.is_empty() && w.streaming.forced.is_empty() {
+    let server_forced = &server.forced;
+    if server_forced.is_empty()
+        && w.streaming.forced.is_empty()
+        && w.streaming.compact_forced.is_empty()
+    {
         return;
     }
     let mine: std::collections::HashSet<(i32, i32)> = server_forced
@@ -3816,6 +3831,16 @@ fn sync_region_forced(
                     .contains_key(&(c.0 >> SECTION_SHIFT, c.1 >> SECTION_SHIFT))
         })
         .collect();
+    // Footprints can change even if the same centre remains forced.
+    w.streaming.compact_forced.clear();
+    w.streaming
+        .compact_forced
+        .extend(mine.iter().filter_map(|c| {
+            server
+                .compact_forced
+                .get(c)
+                .map(|&footprint| (*c, footprint))
+        }));
     if w.streaming.forced != mine {
         w.streaming.forced = mine;
     }

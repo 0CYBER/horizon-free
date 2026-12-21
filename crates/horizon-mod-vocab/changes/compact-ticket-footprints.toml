@@ -1,0 +1,9 @@
+ids = [
+    "method:TicketsRegistrar::register_ticket_controller_with_footprint",
+    "type:TicketFootprint",
+    "type:TicketFootprint.Vanilla",
+    "type:TicketFootprint.Compact1x1",
+    "type:TicketFootprint.Compact3x3",
+]
+why = "Additive: mods can register a ticket controller with an explicit TicketFootprint (Vanilla, Compact1x1, or Compact3x3) via Registrar::register_ticket_controller_with_footprint so chunk loaders can keep an exact 1x1 or 3x3 ENTITY_TICKING area with a 1-chunk FULL loaded-only border and no outer BLOCK_TICKING ring, without changing TicketController's wire layout or saved ticket format."
+migrate = "No changes are needed for existing mods. Register a controller with Registrar::register_ticket_controller_with_footprint to opt into a compact footprint."

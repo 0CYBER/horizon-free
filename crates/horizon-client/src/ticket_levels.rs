@@ -76,6 +76,9 @@ const ARENA_LEVEL: i32 = FULL as i32 - ARENA_RADIUS;
 pub struct Sources {
     pub players: Vec<(i32, i32)>,
     pub forced: Vec<(i32, i32)>,
+    /// Compact mod chunk-loader tickets: exact `ENTITY_TICKING` square plus a
+    /// 1-chunk `FULL` loaded-only border, skipping the `BLOCK_TICKING` ring.
+    pub compact: Vec<CompactTicket>,
     /// Each `PORTAL` and `ENDER_PEARL` ticket's chunk and level.
     pub portal: Vec<((i32, i32), i32)>,
     /// The arena the dragon fight holds a `TicketType.DRAGON` ticket on while
@@ -86,6 +89,29 @@ pub struct Sources {
     pub viewed: Vec<ViewedTicket>,
     pub view_distance: i32,
     pub simulation_distance: i32,
+}
+
+/// A compact mod chunk-loader ticket: `ENTITY_TICKING` within `radius` chunks (Chebyshev)
+/// of `center` (`radius = 0` for 1×1, `radius = 1` for 3×3) and `FULL` (loaded only,
+/// skipping `BLOCK_TICKING`) on the outer ring at `radius + 1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CompactTicket {
+    pub center: (i32, i32),
+    pub radius: u8,
+}
+
+impl CompactTicket {
+    fn reach(&self) -> i32 {
+        i32::from(self.radius) + 1
+    }
+    #[cfg(test)]
+    fn level(&self, d: i32) -> (i32, i32) {
+        if d <= i32::from(self.radius) {
+            (i32::from(ENTITY_TICKING), i32::from(ENTITY_TICKING))
+        } else {
+            (i32::from(FULL), i32::from(UNLOADED))
+        }
+    }
 }
 
 /// A viewed area's ticket: the chunks within `radius` of `center`, loaded only, or ticking.
@@ -423,6 +449,9 @@ impl Tiled {
                 i32::from(ENTITY_TICKING),
             );
         }
+        for t in &s.compact {
+            map.add_with(t.center, t.reach(), |d| t.level(d));
+        }
         for &(p, level) in &s.portal {
             map.add(p, ticket_radius(level, recording), level, 0, level);
         }
@@ -633,6 +662,7 @@ impl ChunkTickets {
             && next.simulation_distance == old.simulation_distance
             && next.players == old.players
             && next.forced == old.forced
+            && next.compact == old.compact
             && next.dragon == old.dragon
             && next.viewed == old.viewed
             && self.portal_matches(old)
@@ -643,6 +673,8 @@ impl ChunkTickets {
             s.players.sort_unstable();
             s.players.dedup();
             s.forced.sort_unstable();
+            s.compact.sort_unstable();
+            s.compact.dedup();
             s.viewed.sort_unstable();
             s.portal = self
                 .timed()
@@ -949,6 +981,7 @@ fn random_bounds(s: &Sources) -> Option<(i32, i32, i32, i32)> {
         .iter()
         .map(|&p| (p, sim))
         .chain(s.forced.iter().map(|&f| (f, 0)))
+        .chain(s.compact.iter().map(|t| (t.center, i32::from(t.radius))))
         .chain(
             s.portal
                 .iter()
@@ -999,6 +1032,7 @@ fn source_box(s: &Sources, recording: bool) -> Option<(i64, i64, i64, i64)> {
         .iter()
         .map(|&p| (p, reach))
         .chain(s.forced.iter().map(|&f| (f, 1 + i32::from(recording))))
+        .chain(s.compact.iter().map(|t| (t.center, t.reach())))
         .chain(
             s.portal
                 .iter()
@@ -1060,6 +1094,15 @@ fn compute(s: &Sources, recording: bool) -> Map {
             for dx in -(1 + i32::from(recording))..=1 + i32::from(recording) {
                 let level = i32::from(ENTITY_TICKING) + dx.abs().max(dz.abs());
                 lower(fx + dx, fz + dz, level, level);
+            }
+        }
+    }
+    for t in &s.compact {
+        let ((cx, cz), r) = (t.center, t.reach());
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let (loading, sim) = t.level(dx.abs().max(dz.abs()));
+                lower(cx + dx, cz + dz, loading, sim);
             }
         }
     }
@@ -1127,6 +1170,15 @@ fn compute_sparse(s: &Sources) -> FxHashMap<(i32, i32), (u8, u8)> {
             for dx in -(1 + i32::from(recording))..=1 + i32::from(recording) {
                 let level = i32::from(ENTITY_TICKING) + dx.abs().max(dz.abs());
                 lower((fx + dx, fz + dz), level, level);
+            }
+        }
+    }
+    for t in &s.compact {
+        let ((cx, cz), r) = (t.center, t.reach());
+        for dz in -r..=r {
+            for dx in -r..=r {
+                let (loading, sim) = t.level(dx.abs().max(dz.abs()));
+                lower((cx + dx, cz + dz), loading, sim);
             }
         }
     }
@@ -1262,6 +1314,7 @@ mod tests {
                         },
                         dragon: (combo >= 3).then_some((50, 50)),
                         viewed: Vec::new(),
+                        compact: Vec::new(),
                         view_distance: view,
                         simulation_distance: sim,
                     };
@@ -1299,6 +1352,7 @@ mod tests {
             portal: Vec::new(),
             dragon: None,
             viewed: Vec::new(),
+            compact: Vec::new(),
             view_distance: view,
             simulation_distance: sim,
         }));
@@ -1383,6 +1437,99 @@ mod tests {
         }
     }
 
+    /// A compact ticket entity-ticks its exact square (`±radius`) and keeps only a 1-chunk
+    /// `FULL` border around it, with no `BLOCK_TICKING` ring. Grid, sparse, and tiled agree.
+    #[test]
+    fn compact_tickets_entity_tick_their_square_with_full_border_only() {
+        let s = Sources {
+            compact: vec![
+                CompactTicket {
+                    center: (0, 0),
+                    radius: 0,
+                },
+                CompactTicket {
+                    center: (20, 0),
+                    radius: 1,
+                },
+            ],
+            ..Sources::default()
+        };
+        let mut t = ChunkTickets::default();
+        t.record_changes(true);
+        t.update(Some(s.clone()));
+        let l = t.levels();
+
+        // Compact 1x1 at (0, 0): center is ENTITY_TICKING, ±1 is FULL (no BLOCK_TICKING), ±2 is UNLOADED.
+        assert_eq!(l.get(0, 0), Some((ENTITY_TICKING, ENTITY_TICKING)));
+        assert!(l.entity_ticking(0, 0) && l.random_ticking(0, 0));
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if (dx, dz) != (0, 0) {
+                    assert_eq!(l.get(dx, dz), Some((FULL, UNLOADED)), "({dx}, {dz})");
+                    assert!(!l.block_ticking(dx, dz) && !l.entity_ticking(dx, dz));
+                }
+            }
+        }
+        assert_eq!(l.get(2, 0), Some(NONE));
+        assert_eq!(l.get(0, -2), Some(NONE));
+
+        // Compact 3x3 at (20, 0): ±1 is ENTITY_TICKING, ±2 is FULL (25 chunks total), ±3 is UNLOADED.
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                assert_eq!(
+                    l.get(20 + dx, dz),
+                    Some((ENTITY_TICKING, ENTITY_TICKING)),
+                    "({x}, {dz})",
+                    x = 20 + dx
+                );
+                assert!(l.entity_ticking(20 + dx, dz) && l.random_ticking(20 + dx, dz));
+            }
+        }
+        for dz in -2i32..=2 {
+            for dx in -2i32..=2 {
+                if dx.abs() == 2 || dz.abs() == 2 {
+                    assert_eq!(
+                        l.get(20 + dx, dz),
+                        Some((FULL, UNLOADED)),
+                        "({x}, {dz})",
+                        x = 20 + dx
+                    );
+                    assert!(!l.block_ticking(20 + dx, dz));
+                }
+            }
+        }
+        assert_eq!(l.get(23, 0), Some(NONE));
+        assert_eq!(l.get(17, 0), Some(NONE));
+
+        // Random-tick bounds and sorted list cover exactly the 1 + 9 entity-ticking chunks.
+        let mut random = Vec::new();
+        assert!(l.random_ticking_sorted(&mut random));
+        assert_eq!(random.len(), 10);
+        assert_eq!(l.random_tick_bounds(), Some((0, -1, 21, 1)));
+
+        // Grid, sparse, and tiled all agree both with and without change recording.
+        let sparse = Map::Sparse(compute_sparse(&s));
+        for recording in [false, true] {
+            let tiled = Map::Tiled(Tiled::new(&s, recording));
+            let grid = compute(&s, recording);
+            for z in -4..=4 {
+                for x in -4..=24 {
+                    assert_eq!(tiled.get(x, z), grid.get(x, z), "{x} {z} {recording}");
+                    if recording {
+                        assert_eq!(grid.get(x, z), sparse.get(x, z), "{x} {z}");
+                    }
+                }
+            }
+        }
+
+        // Removing the compact tickets unloads every chunk cleanly.
+        let _ = t.take_changes();
+        t.update(Some(Sources::default()));
+        let unloaded = t.take_changes();
+        assert_eq!(unloaded.len(), 9 + 25);
+        assert!(unloaded.iter().all(|c| c.new == UNLOADED));
+    }
+
     #[test]
     fn simulation_distance_inside_the_view() {
         // view 8, simulation 4: entities and random ticks out to 4 chunks,
@@ -1448,6 +1595,7 @@ mod tests {
                 portal: Vec::new(),
                 dragon,
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: 12,
                 simulation_distance: 2,
             })
@@ -1481,6 +1629,7 @@ mod tests {
                 portal: Vec::new(),
                 dragon: None,
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: 2,
                 simulation_distance: 2,
             })
@@ -1524,6 +1673,7 @@ mod tests {
                 // Tiled maps hold the arena too.
                 dragon: (case % 3 == 0).then(|| (next(spread), next(spread))),
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: 2 + next(12).abs(),
                 simulation_distance: 2 + next(12).abs(),
             };
@@ -1574,6 +1724,7 @@ mod tests {
                 portal: Vec::new(),
                 dragon: Some((0, 0)),
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: 4,
                 simulation_distance: 12,
             })
@@ -1626,6 +1777,7 @@ mod tests {
                 portal: Vec::new(),
                 dragon: (next(4) == 0).then(|| at(&mut next)),
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: next(12) + 2,
                 simulation_distance: next(12) + 2,
             };
@@ -1807,6 +1959,7 @@ mod tests {
             portal: Vec::new(),
             dragon: None,
             viewed: Vec::new(),
+            compact: Vec::new(),
             view_distance: view,
             simulation_distance: simulation,
         })
@@ -1926,6 +2079,7 @@ mod tests {
             portal: Vec::new(),
             dragon: None,
             viewed: Vec::new(),
+            compact: Vec::new(),
             view_distance: 2,
             simulation_distance: 2,
         }));
@@ -1969,6 +2123,7 @@ mod tests {
                     .collect(),
                 dragon: (case % 4 == 0).then(|| (next(spread), next(spread))),
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: 2 + next(8).abs(),
                 simulation_distance: 2 + next(8).abs(),
             };
@@ -2023,7 +2178,7 @@ mod tests {
             let (mut grids, mut tiles) = (0, 0);
             for step in 0..600 {
                 let near = |next: &mut dyn FnMut(i32) -> i32| (next(81) - 40, next(81) - 40);
-                match next(16) {
+                match next(18) {
                     0..=4 if !s.players.is_empty() => {
                         let i = next(s.players.len() as i32) as usize;
                         let (dx, dz) = (next(7) - 3, next(7) - 3);
@@ -2062,6 +2217,13 @@ mod tests {
                     }),
                     14 if !s.viewed.is_empty() => {
                         s.viewed.swap_remove(next(s.viewed.len() as i32) as usize);
+                    }
+                    15 => s.compact.push(CompactTicket {
+                        center: near(&mut next),
+                        radius: next(2) as u8,
+                    }),
+                    16 if !s.compact.is_empty() => {
+                        s.compact.swap_remove(next(s.compact.len() as i32) as usize);
                     }
                     _ if next(3) == 0 => {
                         s.view_distance = next(13);
@@ -2102,7 +2264,8 @@ mod tests {
                             .map(|&(p, l)| (p, ticket_radius(l, true))),
                     )
                     .chain(held.dragon.map(|a| (a, ARENA_RADIUS)))
-                    .chain(held.viewed.iter().map(|v| (v.center, v.reach(true))));
+                    .chain(held.viewed.iter().map(|v| (v.center, v.reach(true))))
+                    .chain(held.compact.iter().map(|c| (c.center, c.reach())));
                 for ((cx, cz), r) in around {
                     for z in cz - r - 2..=cz + r + 2 {
                         for x in cx - r - 2..=cx + r + 2 {
@@ -2166,6 +2329,7 @@ mod tests {
                 portal: Vec::new(),
                 dragon: None,
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: distance,
                 simulation_distance: distance,
             };
@@ -2262,6 +2426,7 @@ mod tiled_tests {
                     .collect(),
                 dragon: (case % 4 == 0).then(|| (next(100), next(100))),
                 viewed: Vec::new(),
+                compact: Vec::new(),
                 view_distance: [0, 2, 10, 32][case % 4],
                 simulation_distance: [32, 10, 2, 0][(case / 4) % 4],
             };

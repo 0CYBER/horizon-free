@@ -50,15 +50,21 @@ struct Cell {
     strength: [u8; 2],
     /// Each field's strongest source on this chunk itself.
     source: [u8; 2],
-    /// How many viewed `Loaded` areas cover it.
+    /// How many viewed `Loaded` areas or compact-loader border rings cover it.
     loaded: u16,
+    /// How many compact loaders cover it as `ENTITY_TICKING` without
+    /// propagating a `BLOCK_TICKING` ring beyond their square.
+    entity_ticking: u16,
     /// Changed in this update: its levels before are in `Propagated::touched`.
     touched: bool,
 }
 
 impl Cell {
     fn live(&self) -> bool {
-        self.strength != [0; 2] || self.source != [0; 2] || self.loaded != 0
+        self.strength != [0; 2]
+            || self.source != [0; 2]
+            || self.loaded != 0
+            || self.entity_ticking != 0
     }
 }
 
@@ -163,6 +169,10 @@ impl Params {
             let level = i32::from(UNLOADED) - i32::from(c.strength[OTHER]);
             loading = loading.min(level);
             sim = sim.min(level);
+        }
+        if c.entity_ticking > 0 {
+            loading = loading.min(i32::from(ENTITY_TICKING));
+            sim = sim.min(i32::from(ENTITY_TICKING));
         }
         if c.loaded > 0 {
             loading = loading.min(i32::from(FULL));
@@ -420,6 +430,29 @@ impl Propagated {
         }
     }
 
+    fn compact(&mut self, t: super::CompactTicket, added: bool) {
+        let ((cx, cz), r) = (t.center, i32::from(t.radius));
+        let full = t.reach();
+        for dz in -full..=full {
+            for dx in -full..=full {
+                let pos = (cx.wrapping_add(dx), cz.wrapping_add(dz));
+                if dx.abs() <= r && dz.abs() <= r {
+                    self.edit(pos, |c| {
+                        c.entity_ticking = if added {
+                            c.entity_ticking + 1
+                        } else {
+                            c.entity_ticking - 1
+                        };
+                    });
+                } else {
+                    self.edit(pos, |c| {
+                        c.loaded = if added { c.loaded + 1 } else { c.loaded - 1 };
+                    });
+                }
+            }
+        }
+    }
+
     /// Turns the change from `old` tickets to `new` ones into sources added and removed. The
     /// two share their distances; `Sources::default()` as `old` adds every ticket of `new`.
     pub(super) fn apply(&mut self, old: &Sources, new: &Sources) {
@@ -429,6 +462,9 @@ impl Propagated {
         });
         diff(&old.forced, &new.forced, |p, added| {
             self.source(OTHER, p, ENTITY_TICKING_STRENGTH, added)
+        });
+        diff(&old.compact, &new.compact, |t, added| {
+            self.compact(t, added)
         });
         diff(&old.portal, &new.portal, |(p, level), added| {
             if let Some(s) = strength(level) {

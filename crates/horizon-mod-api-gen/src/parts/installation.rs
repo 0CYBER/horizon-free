@@ -258,7 +258,7 @@ impl Schema {
                         path.path.segments[0].ident.to_string().as_str(),
                         "bool" | "char" | "usize" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" |
                         "i8" | "i16" | "i32" | "i64" | "i128" | "f32" | "f64" | "HandlerThread" | "PayloadProtocol" | "PayloadDirection" |
-                        "VanillaStages"
+                        "VanillaStages" | "TicketFootprint"
                     ));
                 reverse.push(if copied {
                     quote!(#field_name: input.#field_name)

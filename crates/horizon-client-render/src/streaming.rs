@@ -1193,6 +1193,11 @@ pub struct Streaming {
     /// those a mod holds a ticket for. Changed only through `set_forced_area`,
     /// `clear_forced`, `set_mod_forced` and `load_forced`, through `settle`.
     pub forced: HashSet<(i32, i32)>,
+    /// Subset of `forced` held by at least one compact-footprint mod ticket
+    /// (`TicketFootprint::Compact1x1` or `Compact3x3`), recording whether a
+    /// vanilla `/forceload` or vanilla mod ticket also holds the chunk.
+    /// Kept in `forced` too so `FORCED_FULL_RING = 2` keeps the border resident.
+    pub compact_forced: FxHashMap<(i32, i32), crate::mod_chunk_tickets::CompactForced>,
     /// The `/forceload`ed chunks, the ones saved in `chunk_tickets.dat`.
     commanded: HashSet<(i32, i32)>,
     mod_tickets: ModTickets,
@@ -1930,6 +1935,7 @@ impl Streaming {
             center: (0, 0),
             radius: 8,
             forced: HashSet::new(),
+            compact_forced: FxHashMap::default(),
             commanded: HashSet::new(),
             mod_tickets: ModTickets::default(),
             unknown_tickets: UnknownTickets::default(),
@@ -4157,6 +4163,7 @@ impl Streaming {
         self.mod_tickets = ModTickets::from_saved(tickets);
         self.commanded = commanded;
         self.forced.clear();
+        self.compact_forced.clear();
         let held: Vec<_> = self.commanded.iter().copied().collect();
         for chunk in held {
             self.settle(chunk);
@@ -4179,10 +4186,15 @@ impl Streaming {
     /// Hold or release a mod's ticket: true when the ticket set changed. A
     /// chunk stays forced while `/forceload` or any ticket holds it; one
     /// newly forced is ranked for decoration as `/forceload add` does.
-    pub fn set_mod_forced(&mut self, ticket: ModTicket, forced: bool) -> bool {
+    pub fn set_mod_forced(
+        &mut self,
+        ticket: ModTicket,
+        footprint: crate::mod_chunk_tickets::TicketFootprint,
+        forced: bool,
+    ) -> bool {
         let chunk = ticket.chunk;
         let changed = if forced {
-            self.mod_tickets.insert(ticket)
+            self.mod_tickets.insert_with_footprint(ticket, footprint)
         } else {
             self.mod_tickets.remove(&ticket)
         };
@@ -4196,11 +4208,13 @@ impl Streaming {
     pub fn set_transient_forced(
         &mut self,
         ticket: crate::mod_chunk_tickets::TransientTicket,
+        footprint: crate::mod_chunk_tickets::TicketFootprint,
         forced: bool,
     ) -> bool {
         let chunk = ticket.chunk;
         let changed = if forced {
-            self.mod_tickets.insert_transient(ticket)
+            self.mod_tickets
+                .insert_transient_with_footprint(ticket, footprint)
         } else {
             self.mod_tickets.remove_transient(&ticket)
         };
@@ -4209,10 +4223,17 @@ impl Streaming {
         }
         changed
     }
-    /// Bring `forced` in line with who holds `chunk`: true when it just
-    /// became forced. The one writer of `forced`.
+    /// Bring `forced` and `compact_forced` in line with who holds `chunk`: true
+    /// when it just became forced. The one writer of both sets.
     fn settle(&mut self, chunk: (i32, i32)) -> bool {
-        if self.commanded.contains(&chunk) || self.mod_tickets.holds(chunk) {
+        let commanded = self.commanded.contains(&chunk);
+        if let Some(mut compact) = self.mod_tickets.compact_at(chunk) {
+            compact.also_vanilla |= commanded;
+            self.compact_forced.insert(chunk, compact);
+        } else {
+            self.compact_forced.remove(&chunk);
+        }
+        if commanded || self.mod_tickets.holds(chunk) {
             self.forced.insert(chunk)
         } else {
             self.forced.remove(&chunk);

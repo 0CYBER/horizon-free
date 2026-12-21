@@ -159,7 +159,7 @@ impl Game<'_> {
             let chunk_ref = mod_api::__private::game::chunk_ref(level, pos);
             request.held = self
                 .mod_ticket_streaming(chunk_ref, controller)?
-                .set_transient_forced(ticket, true);
+                .set_transient_forced(ticket, controller.footprint(), true);
         }
         REQUESTS.with(|r| r.borrow_mut().insert(id, request));
         Some(ChunkRequestTicket::new(level, id))
@@ -213,7 +213,11 @@ impl Game<'_> {
                 [request.chunk.0, request.chunk.1],
             );
             if let Some(streaming) = self.mod_ticket_streaming(chunk, request.controller) {
-                streaming.set_transient_forced(request.ticket(), false);
+                streaming.set_transient_forced(
+                    request.ticket(),
+                    request.controller.footprint(),
+                    false,
+                );
             }
         }
         true

@@ -44,11 +44,28 @@ pub mod tests {
     fn installed_ticket_controllers_read_the_installed_table() {
         let mut registrar = PartRegistrar::new("first");
         registrar.register_ticket_controller("quarry", true);
+        registrar.register_ticket_controller_with_footprint(
+            "compact_one",
+            false,
+            TicketFootprint::Compact1x1,
+        );
+        registrar.register_ticket_controller_with_footprint(
+            "compact_three",
+            true,
+            TicketFootprint::Compact3x3,
+        );
         install_registrar(registrar, &crate::parts::tests::rule_schema()).unwrap();
         let controllers = mod_vocab::__private::parts_installation::testing_controllers();
-        assert_eq!(controllers.len(), 1);
+        assert_eq!(controllers.len(), 3);
         assert_eq!(&*controllers[0].id, "first:quarry");
         assert!(controllers[0].validates);
+        assert_eq!(controllers[0].footprint, TicketFootprint::Vanilla);
+        assert_eq!(&*controllers[1].id, "first:compact_one");
+        assert!(!controllers[1].validates);
+        assert_eq!(controllers[1].footprint, TicketFootprint::Compact1x1);
+        assert_eq!(&*controllers[2].id, "first:compact_three");
+        assert!(controllers[2].validates);
+        assert_eq!(controllers[2].footprint, TicketFootprint::Compact3x3);
     }
 
     #[test]
@@ -77,6 +94,23 @@ impl TicketsRegistrar for PartRegistrar {
             self.mod_id,
             name,
             validates,
+            TicketFootprint::Vanilla,
+        )
+    }
+
+    fn register_ticket_controller_with_footprint(
+        &mut self,
+        name: &str,
+        validates: bool,
+        footprint: TicketFootprint,
+    ) -> TicketController {
+        register(
+            &mut self.controllers,
+            &mut self.refused,
+            self.mod_id,
+            name,
+            validates,
+            footprint,
         )
     }
 }
@@ -89,6 +123,7 @@ pub(crate) fn register(
     mod_id: &'static str,
     name: &str,
     validates: bool,
+    footprint: TicketFootprint,
 ) -> TicketController {
     let id = match owned_declaration_id(mod_id, name) {
         Ok(id) => id,
@@ -111,6 +146,7 @@ pub(crate) fn register(
         id: id.into(),
         mod_id,
         validates,
+        footprint,
     });
     mod_vocab::__private::parts_installation::ticket_controller((table.len() - 1) as u32)
 }

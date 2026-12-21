@@ -1226,11 +1226,13 @@ fn out_of_scan_projections_keep_their_fields_both_ways() {
             id: "example:quarry".into(),
             mod_id: "example",
             validates: false,
+            footprint: TicketFootprint::Vanilla,
         },
         ControllerInfo {
             id: "example:pump".into(),
             mod_id: "example",
             validates: true,
+            footprint: TicketFootprint::Compact3x3,
         },
     ]));
     let before = TEST_CONTROLLERS.replace(Some(table));
