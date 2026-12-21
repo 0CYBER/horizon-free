@@ -142,7 +142,8 @@ if [ ! -f "$prepared/.entries" ]; then
   echo "Preparing resources with this checkout's horizon-prepare ($key)"
   rm -rf "$prepared" && mkdir -p "$prepared"
   # Links to another preparation's outputs go first, so what this one writes shows up as new entries.
-  for entry in .local/*; do
+  # The preparer's lock is named: `*` skips dotfiles, and a finished job leaves its link dangling.
+  for entry in .local/* .local/.horizon-prepare.lock; do
     if [ -L "$entry" ] && [[ "$(readlink "$entry")" == "$shared/prepared/"* || "$(readlink "$entry")" == "$shared/job/"* ]]; then rm "$entry"; fi
   done
   before=$(ls -1A .local | LC_ALL=C sort)

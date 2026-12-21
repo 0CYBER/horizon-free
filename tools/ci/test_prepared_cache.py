@@ -63,6 +63,7 @@ class PreparedCacheTest(unittest.TestCase):
             prepare = target / "horizon-prepare"
             prepare.write_text('''#!/bin/sh
 mkdir -p .local/horizon-client/26.3 .local/datagen
+: > .local/.horizon-prepare.lock || exit 1
 printf new > .local/horizon-client/26.3/generated
 printf "{}" > .local/horizon-client/26.3/horizon-resources.json
 if [ "$1" = sounds ]; then
@@ -89,6 +90,9 @@ fi
             def run():
                 return subprocess.run(["bash", SCRIPT], cwd=work, env=env, text=True,
                                       capture_output=True, check=True).stdout
+            # An earlier job's lock link, left dangling when its private copy was deleted.
+            (work / ".local").mkdir()
+            (work / ".local/.horizon-prepare.lock").symlink_to(cache / "job/.horizon-prepare.lock")
             self.assertIn("prepared key fixture stale", run())
             self.assertFalse((work / ".local/horizon-client/26.3/extra").exists())
             self.assertFalse((work / ".local/horizon-client/26.3/horizon-data.bin").exists())
