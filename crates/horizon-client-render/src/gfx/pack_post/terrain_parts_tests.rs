@@ -71,6 +71,22 @@ fn strips_with_origin(
     alphas: [u8; 4],
     origin: Option<f32>,
 ) -> Option<([Option<[u8; 3]>; 3], Option<Vec<String>>)> {
+    let (strips, undrawn, _, _) = strips_with_options(programs, alphas, origin, false)?;
+    Some((strips, undrawn))
+}
+
+#[allow(clippy::type_complexity)]
+fn strips_with_options(
+    programs: Vec<(String, String)>,
+    alphas: [u8; 4],
+    origin: Option<f32>,
+    split_terrain_parts: bool,
+) -> Option<(
+    [Option<[u8; 3]>; 3],
+    Option<Vec<String>>,
+    Vec<String>,
+    Vec<TerrainList>,
+)> {
     let Some(gpu) = Gpu::new() else {
         eprintln!("TERRAIN_PARTS_NO_ADAPTER");
         return None;
@@ -106,8 +122,9 @@ fn strips_with_origin(
             ),
         );
     }
-    let inputs =
+    let mut inputs =
         super::super::pack_atlas::game_terrain(Some(terrain), &[LAVA, LAVA + 1], origin.is_some());
+    inputs.split_terrain_parts = split_terrain_parts;
     const ATTRS: [wgpu::VertexAttribute; 3] =
         wgpu::vertex_attr_array![0=>Float32x3,2=>Uint32,3=>Unorm8x4];
     let layouts = [Some(wgpu::VertexBufferLayout {
@@ -166,6 +183,7 @@ fn strips_with_origin(
     let undrawn = (!post.has_terrain()).then(|| post.notes.clone());
     let hud = HudBatch::scratch(SIZE);
     let frame = fixture_frame(&hud);
+    let mut seen = Vec::new();
     let pixels = gpu.render(
         &mut post,
         &color,
@@ -174,6 +192,7 @@ fn strips_with_origin(
         &mut |rp, list, _, _, _| {
             // Every solid quad to each part's program, which leaves out the other part's.
             if list.solid() {
+                seen.push(list);
                 rp.set_vertex_buffer(0, buffer.slice(..));
                 rp.draw(0..18, 0..1);
             }
@@ -193,7 +212,7 @@ fn strips_with_origin(
         }
         first
     });
-    Some((strips, undrawn))
+    Some((strips, undrawn, post.recorded_solid_terrain_passes, seen))
 }
 
 #[test]
@@ -473,4 +492,418 @@ fn state_layer_lava_routing_keeps_defaults_for_distant_tiles_only() {
         assert!(notes.is_none(), "{notes:?}");
         assert_eq!(pixels, expected, "{name}: origin.w={origin}");
     }
+}
+
+/// With `split_terrain_parts` (Apple's tiled GPUs), a one-pass `gbuffers_terrain` pack produces
+/// identical pixels and `alphaTestRef` values to the combined pass while drawing both parts
+/// inside one shared render pass.
+#[test]
+fn one_pass_split_matches_combined_terrain_semantics_on_gpu() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let files = program("gbuffers_terrain", RED, 0.25).to_vec();
+    let Some((combined, notes_c, combined_passes, combined_seen)) =
+        strips_with_options(files.clone(), [255; 4], None, false)
+    else {
+        return;
+    };
+    let Some((split, notes_s, split_passes, split_seen)) =
+        strips_with_options(files, [255; 4], None, true)
+    else {
+        return;
+    };
+    assert!(notes_c.is_none(), "{notes_c:?}");
+    assert!(notes_s.is_none(), "{notes_s:?}");
+    assert_eq!(split, combined);
+    assert_eq!(split, [Some(RED), None, Some(RED)]);
+    assert_eq!(combined_passes, ["gbuffers_terrain"]);
+    assert_eq!(combined_seen, [TerrainList::Solid]);
+    assert_eq!(split_passes, ["gbuffers_terrain"]);
+    assert_eq!(
+        split_seen,
+        [TerrainList::SolidOpaque, TerrainList::SolidCutout]
+    );
+
+    let ref_files = vec![
+        (
+            "gbuffers_terrain.vsh".to_owned(),
+            "#version 120\nuniform float alphaTestRef;\nvarying float ref;\n\
+             void main(){ref=alphaTestRef;gl_Position=vec4(gl_Vertex.xy,0.0,1.0);}"
+                .to_owned(),
+        ),
+        (
+            "gbuffers_terrain.fsh".to_owned(),
+            "#version 120\nvarying float ref;\n/* DRAWBUFFERS:0 */\n\
+             void main(){gl_FragData[0]=vec4(1.0,ref*2.0,0.0,1.0);}"
+                .to_owned(),
+        ),
+    ];
+    let Some((ref_combined, _, _, _)) =
+        strips_with_options(ref_files.clone(), [255; 4], None, false)
+    else {
+        return;
+    };
+    let Some((ref_split, _, ref_split_passes, ref_split_seen)) =
+        strips_with_options(ref_files, [255; 4], None, true)
+    else {
+        return;
+    };
+    assert_eq!(ref_split, ref_combined);
+    assert_eq!(ref_split, [Some(RED), Some([255, 255, 0]), Some(RED)]);
+    assert_eq!(ref_split_passes, ["gbuffers_terrain"]);
+    assert_eq!(
+        ref_split_seen,
+        [TerrainList::SolidOpaque, TerrainList::SolidCutout]
+    );
+}
+
+/// Split solid and cutout programs that write different `DRAWBUFFERS` cannot share one render
+/// pass (`can_share_terrain_pass` returns false) and must fall back cleanly to separate passes.
+#[test]
+fn split_programs_with_different_drawbuffers_fall_back_to_separate_passes() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let files = vec![
+        (
+            "gbuffers_terrain_solid.vsh".to_owned(),
+            "#version 120\nvoid main(){gl_Position=vec4(gl_Vertex.xy,0.0,1.0);}".to_owned(),
+        ),
+        (
+            "gbuffers_terrain_solid.fsh".to_owned(),
+            "#version 120\n/* DRAWBUFFERS:01 */\n\
+             void main(){gl_FragData[0]=vec4(0.0,1.0,0.0,1.0);gl_FragData[1]=vec4(1.0);}"
+                .to_owned(),
+        ),
+        (
+            "gbuffers_terrain_cutout.vsh".to_owned(),
+            "#version 120\nvoid main(){gl_Position=vec4(gl_Vertex.xy,0.0,1.0);}".to_owned(),
+        ),
+        (
+            "gbuffers_terrain_cutout.fsh".to_owned(),
+            "#version 120\n/* DRAWBUFFERS:0 */\n\
+             void main(){gl_FragData[0]=vec4(0.0,0.0,1.0,1.0);}"
+                .to_owned(),
+        ),
+    ];
+    let Some((got, notes, passes, seen)) = strips_with_options(files, [255; 4], None, true) else {
+        return;
+    };
+    assert!(notes.is_none(), "{notes:?}");
+    assert_eq!(got, [Some(GREEN), Some(BLUE), Some(GREEN)]);
+    assert_eq!(
+        passes,
+        ["gbuffers_terrain_solid", "gbuffers_terrain_cutout"]
+    );
+    assert_eq!(seen, [TerrainList::SolidOpaque, TerrainList::SolidCutout]);
+}
+
+/// Production-style list routing and pass sharing:
+/// - Synthetic one-pass splits draw `SolidOpaque` and `SolidCutout` inside one shared render pass
+///   labelled `gbuffers_terrain` (including empty-opaque and empty-cutout frames).
+/// - Authored split packs with a storage image keep upstream per-part routing (`SolidOpaque`,
+///   `SolidCutout`) while falling back to two separate render passes.
+/// - Authored split packs with blending keep upstream per-part routing and share one render pass
+///   labelled `gbuffers_terrain_solid+gbuffers_terrain_cutout` when outputs match.
+#[test]
+fn shared_terrain_pass_routes_opaque_and_cutout_lists_independently() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(gpu) = Gpu::new() else {
+        return;
+    };
+    let files = vec![
+        ("final.vsh".to_owned(), VERTEX.to_owned()),
+        (
+            "final.fsh".to_owned(),
+            "#version 120\nuniform sampler2D colortex0;varying vec2 uv;\
+             const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 1.0);\
+             void main(){gl_FragColor=vec4(texture2D(colortex0,uv).rgb,1.0);}"
+                .to_owned(),
+        ),
+        (
+            "gbuffers_terrain.vsh".to_owned(),
+            "#version 120\nvarying vec4 col;\n\
+             void main(){gl_Position=vec4(gl_Vertex.xy,0.0,1.0);col=gl_Color;}"
+                .to_owned(),
+        ),
+        (
+            "gbuffers_terrain.fsh".to_owned(),
+            "#version 120\nvarying vec4 col;\n\
+             /* DRAWBUFFERS:0 */\nvoid main(){gl_FragData[0]=col;}"
+                .to_owned(),
+        ),
+    ];
+    let terrain = horizon_shaders::GbuffersInputs {
+        declarations: "layout(location=0)in vec3 fixture_position;\n\
+                       layout(location=2)in uint hz_v_layer;\n\
+                       layout(location=3)in vec4 hz_v_color;\n"
+            .into(),
+        body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=hz_v_color;hz_MultiTexCoord0=vec4(0.0);\
+               hz_MultiTexCoord1=vec4(240.0);hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n"
+            .into(),
+        ..Default::default()
+    };
+    let mut inputs = super::super::pack_atlas::game_terrain(Some(terrain.clone()), &[LAVA], false);
+    inputs.split_terrain_parts = true;
+    const ATTRS: [wgpu::VertexAttribute; 3] =
+        wgpu::vertex_attr_array![0=>Float32x3,2=>Uint32,3=>Unorm8x4];
+    let layouts = [Some(wgpu::VertexBufferLayout {
+        array_stride: 20,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRS,
+    })];
+    let color = gpu.texture(T::Rgba8Unorm);
+    let depth = gpu.texture(T::Depth32Float);
+    let world = || World {
+        atlas: None,
+        material_maps: None,
+        lightmap: color.clone(),
+        terrain: Some(Geometry {
+            buffers: &layouts,
+            table: None,
+            depth_write: true,
+            atlas: None,
+            material_maps: false,
+            ids: None,
+            cull: false,
+        }),
+        block_ids: &[],
+        sprite_rects: &[],
+        celestial: None,
+        gui_size: SIZE,
+        clouds: None,
+        weather: false,
+        hand: false,
+    };
+    let mut post = gpu.load(files, world(), inputs);
+    assert!(post.split_terrain());
+    let opaque = u32::from(crate::mesher::OPAQUE_LAYER);
+    let mut vertices: Vec<u32> = Vec::new();
+    // Strip 0: opaque layer, RED with alpha ~0.25 (kept by SolidOpaque without cutout discard).
+    // Strip 1: cutout layer, GREEN with alpha ~0.75 (drawn by SolidCutout, passing > 0.5).
+    // Strip 2: cutout layer, BLUE with alpha ~0.25 (discarded by SolidCutout's > 0.5 test).
+    let strips = [
+        (opaque | 1, u32::from_le_bytes([255, 0, 0, 64])),
+        (2, u32::from_le_bytes([0, 255, 0, 191])),
+        (2, u32::from_le_bytes([0, 0, 255, 64])),
+    ];
+    for (i, (layer, rgba)) in strips.into_iter().enumerate() {
+        let (x0, x1) = (
+            -1.0 + i as f32 * 2.0 / 3.0,
+            -1.0 + (i + 1) as f32 * 2.0 / 3.0,
+        );
+        let corners = [[x0, -1.0], [x1, -1.0], [x1, 1.0], [x0, 1.0]];
+        for corner in [0, 1, 2, 0, 2, 3] {
+            let [x, y] = corners[corner];
+            vertices.extend([x.to_bits(), f32::to_bits(y), 0f32.to_bits(), layer, rgba]);
+        }
+    }
+    let buffer = gpu
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Routed terrain fixture"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+    let hud = HudBatch::scratch(SIZE);
+    let frame = fixture_frame(&hud);
+    let mut seen = Vec::new();
+    let pixels = gpu.render(
+        &mut post,
+        &color,
+        &depth,
+        &frame,
+        &mut |rp, list, _, _, _| {
+            if list.solid() {
+                seen.push(list);
+                rp.set_vertex_buffer(0, buffer.slice(..));
+                match list {
+                    TerrainList::SolidOpaque => rp.draw(0..6, 0..1),
+                    TerrainList::SolidCutout => rp.draw(6..18, 0..1),
+                    _ => {}
+                }
+            }
+        },
+    );
+    assert_eq!(seen, [TerrainList::SolidOpaque, TerrainList::SolidCutout]);
+    assert_eq!(post.recorded_solid_terrain_passes, ["gbuffers_terrain"]);
+    let colour = |pixels: &[[u8; 4]], x: usize| {
+        let [r, g, b, _] = pixels[x];
+        Some([r, g, b]).filter(|&c| c != [0, 0, 0])
+    };
+    assert_eq!(
+        [colour(&pixels, 2), colour(&pixels, 8), colour(&pixels, 13)],
+        [Some(RED), Some(GREEN), None]
+    );
+
+    // Empty SolidOpaque list (only cutout vertices submitted): visible cutout strip 1 still draws
+    // while sub-threshold cutout strip 2 is discarded.
+    let pixels = gpu.render(
+        &mut post,
+        &color,
+        &depth,
+        &frame,
+        &mut |rp, list, _, _, _| {
+            if list == TerrainList::SolidCutout {
+                rp.set_vertex_buffer(0, buffer.slice(..));
+                rp.draw(6..18, 0..1);
+            }
+        },
+    );
+    assert_eq!(post.recorded_solid_terrain_passes, ["gbuffers_terrain"]);
+    assert_eq!(
+        [colour(&pixels, 2), colour(&pixels, 8), colour(&pixels, 13)],
+        [None, Some(GREEN), None]
+    );
+
+    // Empty SolidCutout list (only opaque strip 0 submitted).
+    let pixels = gpu.render(
+        &mut post,
+        &color,
+        &depth,
+        &frame,
+        &mut |rp, list, _, _, _| {
+            if list == TerrainList::SolidOpaque {
+                rp.set_vertex_buffer(0, buffer.slice(..));
+                rp.draw(0..6, 0..1);
+            }
+        },
+    );
+    assert_eq!(post.recorded_solid_terrain_passes, ["gbuffers_terrain"]);
+    assert_eq!(
+        [colour(&pixels, 2), colour(&pixels, 8), colour(&pixels, 13)],
+        [Some(RED), None, None]
+    );
+
+    // Authored split pack with a storage image keeps per-part routing (`SolidOpaque`,
+    // `SolidCutout`) and falls back to two separate render passes (not shared). Skip only on
+    // adapters without fragment storage textures.
+    let caps = super::Gpu::of(&gpu.adapter, gpu.device.features());
+    if caps.fragment_storage
+        && gpu.device.limits().max_storage_textures_per_shader_stage > 0
+        && caps.storable(&gpu.adapter, T::Rgba8Unorm, gpu.device.features())
+    {
+        let mut storage_files = vec![
+            ("final.vsh".to_owned(), VERTEX.to_owned()),
+            (
+                "final.fsh".to_owned(),
+                "#version 120\nuniform sampler2D colortex0;varying vec2 uv;\
+                 const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 1.0);\
+                 void main(){gl_FragColor=vec4(texture2D(colortex0,uv).rgb,1.0);}"
+                    .to_owned(),
+            ),
+            (
+                "gbuffers_terrain_solid.vsh".to_owned(),
+                "#version 430\nvoid main(){gl_Position=vec4(gl_Vertex.xy,0.0,1.0);}".to_owned(),
+            ),
+            (
+                "gbuffers_terrain_solid.fsh".to_owned(),
+                "#version 430\nlayout(rgba8) uniform writeonly image2D colorimg1;\n\
+                 /* DRAWBUFFERS:0 */\n\
+                 void main(){imageStore(colorimg1,ivec2(0),vec4(1.0));gl_FragData[0]=vec4(1.0);}"
+                    .to_owned(),
+            ),
+        ];
+        storage_files.extend(program("gbuffers_terrain_cutout", GREEN, 1.0));
+        let storage_inputs =
+            super::super::pack_atlas::game_terrain(Some(terrain.clone()), &[LAVA], false);
+        let mut storage_post = gpu.load(storage_files, world(), storage_inputs);
+        assert!(
+            storage_post
+                .terrain
+                .as_ref()
+                .is_some_and(|p| !p.images.is_empty()),
+            "solid storage pipeline must build with its image binding"
+        );
+        assert!(storage_post.terrain_cutout.is_some());
+        assert!(storage_post.split_terrain());
+        let mut storage_seen = Vec::new();
+        let storage_pixels = gpu.render(
+            &mut storage_post,
+            &color,
+            &depth,
+            &frame,
+            &mut |rp, list, _, _, _| {
+                if list.solid() {
+                    storage_seen.push(list);
+                    rp.set_vertex_buffer(0, buffer.slice(..));
+                    match list {
+                        TerrainList::SolidOpaque => rp.draw(0..6, 0..1),
+                        TerrainList::SolidCutout => rp.draw(6..12, 0..1),
+                        _ => {}
+                    }
+                }
+            },
+        );
+        assert_eq!(
+            storage_seen,
+            [TerrainList::SolidOpaque, TerrainList::SolidCutout]
+        );
+        assert_eq!(
+            storage_post.recorded_solid_terrain_passes,
+            ["gbuffers_terrain_solid", "gbuffers_terrain_cutout"]
+        );
+        assert_eq!(
+            [
+                colour(&storage_pixels, 2),
+                colour(&storage_pixels, 8),
+                colour(&storage_pixels, 13),
+            ],
+            [Some([255, 255, 255]), Some(GREEN), None]
+        );
+    }
+
+    // Authored split pack with blending keeps per-part routing and shares one render pass
+    // labelled `gbuffers_terrain_solid+gbuffers_terrain_cutout` when outputs match.
+    let mut blended_files = vec![
+        ("final.vsh".to_owned(), VERTEX.to_owned()),
+        (
+            "final.fsh".to_owned(),
+            "#version 120\nuniform sampler2D colortex0;varying vec2 uv;\n\
+             const vec4 colortex0ClearColor = vec4(0.0, 0.0, 0.0, 1.0);\n\
+             void main(){gl_FragColor=vec4(texture2D(colortex0,uv).rgb,1.0);}"
+                .to_owned(),
+        ),
+        (
+            "shaders.properties".to_owned(),
+            "blend.gbuffers_terrain_solid = SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ZERO\n".to_owned(),
+        ),
+    ];
+    blended_files.extend(program("gbuffers_terrain_solid", RED, 0.5));
+    blended_files.extend(program("gbuffers_terrain_cutout", GREEN, 1.0));
+    let blended_inputs = super::super::pack_atlas::game_terrain(Some(terrain), &[LAVA], false);
+    let mut blended_post = gpu.load(blended_files, world(), blended_inputs);
+    assert!(blended_post.terrain.is_some());
+    assert!(blended_post.terrain_cutout.is_some());
+    assert!(blended_post.split_terrain());
+    let mut blended_seen = Vec::new();
+    let blended_pixels = gpu.render(
+        &mut blended_post,
+        &color,
+        &depth,
+        &frame,
+        &mut |rp, list, _, _, _| {
+            if list.solid() {
+                blended_seen.push(list);
+                rp.set_vertex_buffer(0, buffer.slice(..));
+                match list {
+                    TerrainList::SolidOpaque => rp.draw(0..6, 0..1),
+                    TerrainList::SolidCutout => rp.draw(6..12, 0..1),
+                    _ => {}
+                }
+            }
+        },
+    );
+    assert_eq!(
+        blended_seen,
+        [TerrainList::SolidOpaque, TerrainList::SolidCutout]
+    );
+    assert_eq!(
+        blended_post.recorded_solid_terrain_passes,
+        ["gbuffers_terrain_solid+gbuffers_terrain_cutout"]
+    );
+    let [r0, g0, b0, _] = blended_pixels[2];
+    assert!(
+        (126..=129).contains(&r0) && g0 == 0 && b0 == 0,
+        "solid strip should blend 50% RED over black clear (not unblended 255), got [{r0}, {g0}, {b0}]"
+    );
+    assert_eq!(colour(&blended_pixels, 8), Some(GREEN));
+    assert_eq!(colour(&blended_pixels, 13), None);
 }

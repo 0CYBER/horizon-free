@@ -9144,6 +9144,7 @@ impl Renderer {
                 }
             });
         horizon_shaders::GameInputs {
+            split_terrain_parts: tiled_solid_gpu(&self.info),
             terrain_geometry,
             entity_geometry: Some(pack_entities::geometry_inputs()),
             sky: Some(pack_sky::inputs()),

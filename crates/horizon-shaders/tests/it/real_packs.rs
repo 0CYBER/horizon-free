@@ -196,6 +196,7 @@ fn real_packs_read() {
                     }),
                     ..terrain.clone()
                 }),
+                split_terrain_parts: false,
                 terrain_geometry: Some(horizon_shaders::GeometryInputs {
                     inputs: horizon_shaders::GbuffersInputs {
                         declarations: format!(
