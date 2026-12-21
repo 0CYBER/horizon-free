@@ -19,6 +19,11 @@ pub fn block_capability_dependency(name: &str) -> Option<&'static str> {
     crate::item::storage::default_source(name)
 }
 
+/// An energy capability's 32-bit or 64-bit twin, which its lookup falls back to.
+pub fn energy_twin(name: &str) -> Option<&'static str> {
+    crate::item::long_energy_capability::energy_twin(name)
+}
+
 /// Whether the game's block entity type accepts this block, from the normal type owner.
 pub fn block_entity_covers(kind: &str, block: &str) -> bool {
     crate::world::phase::block_entity_covers(kind, block)

@@ -26,7 +26,7 @@ This registration corresponds to NeoForge's `RegisterCapabilitiesEvent`.
 | `r.is_block_capability_registered(&KEY, &block)` | Whether any game or mod provider registered so far covers this block type. |
 | `r.is_entity_capability_registered(&KEY, &entity_type)` | The same type-coverage query for an `EntityTypeKey`, obtained with `r.entity_type_key("minecraft:pig")`. |
 | `r.is_item_capability_registered(&KEY, &item)` | The same query for an `ItemKey`, obtained with `r.item_key("minecraft:stick")`. |
-| `ITEM_ENERGY.covers(host, item)` | After startup, on either side and with a read-only `Host`: whether an enabled mod's provider, or the game's own by item type, answers the item capability for this item type. A menu slot rule (`menu_slot_rules`) uses it on the client, where no place or transaction exists; a provider may still give nothing for one stack. |
+| `ITEM_ENERGY.covers(host, item)` | After startup, on either side and with a read-only `Host`: whether an enabled mod's provider, or the game's own by item type, answers the item capability for this item type. A menu slot rule (`menu_slot_rules`) uses it on the client, where no place or transaction exists; a provider may still give nothing for one stack. An item energy key counts its 32-bit or 64-bit twin's providers too. |
 
 A block provider can expose a trash can that voids items or forward a multiblock port to its controller.
 A block with a block entity can have both kinds of provider.
@@ -38,6 +38,8 @@ Lookup uses this order:
    including slots declared with `r.block_container(&block, container)` (`ModContainer`)
    and a composter's state-backed ports.
 3. Other registered providers.
+4. For an energy key only, its 32-bit or 64-bit twin's providers and game provider, adapted
+   ([64-bit energy](capabilities/block-energy.md#64-bit-energy)).
 
 Within each mod-provider group, block and block entity type providers form one list in registration
 order. The first `Some` wins; handlers are not merged. Use `_before_game` when you need priority over
@@ -49,7 +51,8 @@ Registration queries see the game's coverage, earlier mods in registration order
 added by the current mod; they do not see later registrations. For example, `ITEMS` covers
 `minecraft:chest` without a mod provider. Use these queries to add a fallback only when no provider
 covers the type. This is type coverage, not a promise that a lookup at a particular position, side,
-entity or item place will return a handler.
+entity or item place will return a handler. An energy key's coverage includes its 32-bit or 64-bit
+twin's, which its lookup falls back to.
 Declarations made in a later phase, such as `register_cauldron_fluid_content` after registry resolution,
 are not visible yet; these queries never run future registration callbacks.
 The same registrar owns default storage declarations: `block_container(&block, ModContainer)`,

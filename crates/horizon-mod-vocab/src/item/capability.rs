@@ -18,6 +18,9 @@ pub struct CapabilityKey<T: ?Sized + 'static> {
     /// The name.
     pub name: &'static str,
     pub(crate) default: Option<fn(&mut dyn ServerHost, BlockSide) -> Option<Box<T>>>,
+    /// Asked only when neither a provider nor the game answered: another key's answer, adapted
+    /// to this one (the 32-bit and 64-bit energy keys' views of each other).
+    pub(crate) fallback: Option<fn(&mut dyn ServerHost, BlockSide) -> Option<Capability<T>>>,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
 }
 
@@ -134,6 +137,7 @@ impl<T: ?Sized + 'static> CapabilityKey<T> {
         Self {
             name,
             default: None,
+            fallback: None,
             handler: PhantomData,
         }
     }
@@ -160,6 +164,7 @@ pub const ITEMS: CapabilityKey<dyn ResourceHandler<ItemResource>> = CapabilityKe
             .container_size(at)
             .map(|_| Box::new(GameItems(at)) as Box<dyn ResourceHandler<ItemResource>>)
     }),
+    fallback: None,
     handler: PhantomData,
 };
 
@@ -241,7 +246,8 @@ impl LevelRef {
     /// `before_game` for the block or for the type of the block entity there, the game's own,
     /// and the mods' others, each group in registration order across both kinds. Against the
     /// game's own and against another mod's at the same priority, a mod should not count on its
-    /// place: one that must be asked first registers `before_game`. None
+    /// place: one that must be asked first registers `before_game`. Where none answers an energy
+    /// key, its 32-bit or 64-bit twin's answer, adapted ([`ENERGY_LONG`](crate::ENERGY_LONG)). None
     /// for a stale handle, and for a level not in place ([`LevelRef::in_place`]), whose block
     /// entities the game doesn't write: no provider is asked for one. Disabled mods' providers
     /// are skipped; re-enabling a mod makes its registrations available to the next lookup.
@@ -290,6 +296,7 @@ impl LevelRef {
             )
         };
         crate::answered(answer, game)
+            .or_else(|| key.fallback.and_then(|fallback| fallback(host, at)))
     }
 }
 

@@ -1,0 +1,25 @@
+ids = [
+    "call:CapabilityProviders::block_provider",
+    "call:CapabilityProviders::item_provider",
+    "call:CapabilityProviders::entity_provider",
+    "call:CapabilityProviders::entity_family_provider",
+    "call:Registrar::provide_block_capability",
+    "call:Registrar::provide_block_entity_capability",
+    "call:Registrar::discoverable_block_capability",
+    "call:Registrar::discoverable_block_entity_capability",
+    "call:Registrar::provide_item_capability",
+    "call:Registrar::provide_entity_capability",
+    "core:wire",
+    "type:BlockProviderOf",
+    "type:ItemProviderOf",
+    "type:EntityProviderOf",
+    "trait:LongEnergyHandler",
+    "type:WideningEnergyHandler",
+    "type:ClampingEnergyHandler",
+    "type:InfiniteLongEnergyHandler",
+    "type:VoidingLongEnergyHandler",
+    "type:LimitingLongEnergyHandler",
+    "fn:move_long_energy",
+]
+why = "Additive (#25222): 64-bit energy amounts, as Team Reborn Energy and NeoForge's getAmountAsLong/getCapacityAsLong carry them. LongEnergyHandler is EnergyHandler in u64, answered through three new capabilities, ENERGY_LONG (horizon:energy_long), ITEM_ENERGY_LONG (horizon:item_energy_long) and ENTITY_ENERGY_LONG (horizon:entity_energy_long). Each 32-bit key and its 64-bit twin answer for each other: a lookup no provider and no game default answers falls back to the twin's own providers and default, adapted, so a mod that answers either key is reached through both. WideningEnergyHandler reads a 32-bit handler exactly and moves at most u32::MAX a call; ClampingEnergyHandler reads a 64-bit one saturated at u32::MAX; its moves are exact for an honest handler, an over-answer to a u32::MAX request is rolled back and reads as 0, and any other over-answer reaches the caller's Overanswered check. Registering the new handler's providers changes the compiled layouts of the CapabilityProviders and Registrar provider calls and the wire core (the exhaustive BlockProviderOf, ItemProviderOf and EntityProviderOf enums gain a LongEnergyHandler case), so wasm mods rebuild. EnergyHandler, ENERGY, ITEM_ENERGY, ENTITY_ENERGY and ModEnergyBuffer keep their signatures and save format."
+migrate = "Additive. Existing EnergyHandler mods are unaffected and are reached through the 64-bit keys too. A mod whose buffers can hold more than u32::MAX implements LongEnergyHandler and registers it on ENERGY_LONG, ITEM_ENERGY_LONG or ENTITY_ENERGY_LONG; 32-bit readers see it saturated. ModEnergyBuffer stays 32-bit: implement LongEnergyHandler for more than 2^31."

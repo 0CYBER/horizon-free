@@ -588,6 +588,30 @@ class CompareTests(unittest.TestCase):
         status, text = self.run_compare(base, head, allow_added=True, base_root=root, head_root=root)
         self.assertEqual(status, 0, text)
 
+    def test_a_newly_registered_handler_traits_block_item_and_entity_providers_go_with_it(self):
+        # A new energy-style handler is answered for blocks, items and entities: no host call takes
+        # the provider of each, generic over it, so its lines are explained by the trait's handler!.
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        vocab = root / "crates/horizon-mod-vocab/src/wire/wire_handlers.rs"
+        vocab.parent.mkdir(parents=True)
+        vocab.write_text('handler!(dyn SkinProcessor, "SkinProcessor");\n', encoding="utf-8")
+        existing = (self.handler_view("Existing") + self.handler_load("Existing", "Box")
+                    + self.handler_load("Existing", "std::sync::Arc") + self.held_handler_impl("Existing"))
+        providers = ("BlockCapabilityProvider < dyn crate :: SkinProcessor >",
+                     "ItemCapabilityProvider < dyn crate :: SkinProcessor >",
+                     "EntityCapabilityProvider < dyn crate :: SkinProcessor , Option < crate :: Direction > >")
+        added = "".join(self.handler_view(name) + self.handler_load(name, "Box") + self.held_handler_impl(name)
+                        for name in ("SkinProcessor", *providers))
+        arms = self.handler_arm("SkinProcessor") + "".join(
+            self.handler_arm(name).replace("877632237", str(877632238 + index))
+            for index, name in enumerate(providers))
+        base = {"wire_guest_generated.rs": existing + self.guest_dispatch((857, 858, 862, 861))}
+        head = {"wire_guest_generated.rs": existing + added + self.guest_dispatch((857, 859, 863, 862), arms)}
+        status, text = self.run_compare(base, head, allow_added=True, head_root=root)
+        self.assertEqual(status, 0, text)
+        self.assertIn("Handler traits added with them (accepted): SkinProcessor", text)
+
     def test_an_added_handler_trait_with_the_call_that_takes_it_passes(self):
         # register_skin_processors: SkinProcessors::register takes an `Arc<dyn SkinProcessor>`, which brings the
         # trait's view line and its method's dispatch arm.

@@ -312,6 +312,9 @@ pub struct ItemCapabilityKey<T: ?Sized + 'static> {
     /// The capability's name.
     pub name: &'static str,
     pub(crate) default: Option<fn(&mut dyn ServerHost, &ItemPlace, &ItemStack) -> Option<Box<T>>>,
+    /// Asked only when neither a provider nor the game answered: another key's answer, adapted
+    /// to this one (the 32-bit and 64-bit item energy keys' views of each other).
+    pub(crate) fallback: Option<fn(&mut dyn ServerHost, &ItemPlace) -> Option<Capability<T>>>,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
 }
 
@@ -321,6 +324,7 @@ impl<T: ?Sized + 'static> ItemCapabilityKey<T> {
         Self {
             name,
             default: None,
+            fallback: None,
             handler: PhantomData,
         }
     }
@@ -330,15 +334,23 @@ impl<T: ?Sized + 'static> ItemCapabilityKey<T> {
     /// on the client alike) when it needs no place, stack or transaction, as NeoForge's
     /// `ItemCapability` registration is by item. It answers for the type: a provider may still
     /// give nothing for one stack. A game default that reads the stack itself ([`ITEM_ITEMS`]'s
-    /// container slots) is not counted.
+    /// container slots) is not counted. An item energy key counts its 32-bit or 64-bit twin's
+    /// coverage too, as its lookup falls back to the twin.
     pub fn covers(&self, host: &dyn crate::Host, item: crate::ItemKey) -> bool {
-        host.capability_providers()
-            .item_provider(self.name, item, &mut 0)
-            .is_some()
-            || crate::content::registry_keys::item_id(item).is_some_and(|id| {
-                crate::parts::installation::builtin_item_capability_registered(self.name, id)
-            })
+        item_capability_covers(host, self.name, item)
+            || crate::item::long_energy_capability::energy_twin(self.name)
+                .is_some_and(|twin| item_capability_covers(host, twin, item))
     }
+}
+
+/// [`ItemCapabilityKey::covers`] for the capability named `name`, without its twin.
+fn item_capability_covers(host: &dyn crate::Host, name: &str, item: crate::ItemKey) -> bool {
+    host.capability_providers()
+        .item_provider(name, item, &mut 0)
+        .is_some()
+        || crate::content::registry_keys::item_id(item).is_some_and(|id| {
+            crate::parts::installation::builtin_item_capability_registered(name, id)
+        })
 }
 
 /// Items held by an item, as NeoForge 26.3's `Capabilities.Item.ITEM`: a handler for the item at
@@ -355,6 +367,7 @@ pub const ITEM_ITEMS: ItemCapabilityKey<dyn ResourceHandler<ItemResource>> = Ite
             Some(Box::new(BundleItems::new(place.clone())))
         }
     }),
+    fallback: None,
     handler: PhantomData,
 };
 
@@ -933,8 +946,9 @@ fn one_of(
 impl ItemPlace {
     /// `key`'s handler for the item here (`ItemAccess.getCapability`): the first provider to
     /// answer, of those mods registered for its item `before_game`, the game's own, and the
-    /// mods' others, each in registration order. Disabled mods' providers are skipped until
-    /// their mod is re-enabled.
+    /// mods' others, each in registration order. Where none answers an energy key, its 32-bit
+    /// or 64-bit twin's answer, adapted ([`ITEM_ENERGY_LONG`](crate::ITEM_ENERGY_LONG)). Disabled
+    /// mods' providers are skipped until their mod is re-enabled.
     pub fn capability<T: ?Sized + 'static>(
         &self,
         host: &mut dyn ServerHost,
@@ -961,6 +975,7 @@ impl ItemPlace {
             ),
             game,
         )
+        .or_else(|| key.fallback.and_then(|fallback| fallback(host, self)))
     }
 }
 

@@ -38,7 +38,15 @@ impl PartRegistrar {
         true
     }
 
+    /// Whether `name`'s own providers or the game's cover block `id`, or, for an energy
+    /// capability, its 32-bit or 64-bit twin's, which a lookup of it falls back to.
     fn block_capability_covers(&self, name: &str, id: &str) -> bool {
+        self.block_capability_covers_itself(name, id)
+            || mod_vocab::__private::parts_installation::energy_twin(name)
+                .is_some_and(|twin| self.block_capability_covers_itself(twin, id))
+    }
+
+    fn block_capability_covers_itself(&self, name: &str, id: &str) -> bool {
         let declared_default = if name == crate::ITEMS.name {
             self.parts.default_block_containers.contains_key(id)
         } else if name == crate::FLUIDS.name {
@@ -73,6 +81,62 @@ impl PartRegistrar {
             })
             || mod_vocab::__private::parts_installation::block_capability_dependency(name)
                 .is_some_and(|source| self.block_capability_covers(source, id))
+    }
+
+    /// Whether `name`'s own providers or the game's cover entity type `id`, or, for an energy
+    /// capability, its twin's.
+    fn entity_capability_covers(&self, name: &str, id: &str) -> bool {
+        self.entity_capability_covers_itself(name, id)
+            || mod_vocab::__private::parts_installation::energy_twin(name)
+                .is_some_and(|twin| self.entity_capability_covers_itself(twin, id))
+    }
+
+    fn entity_capability_covers_itself(&self, name: &str, id: &str) -> bool {
+        self.parts
+            .entity_capabilities
+            .get(name)
+            .and_then(|types| types.get(id))
+            .is_some_and(|providers| !providers.is_empty())
+            || self
+                .parts
+                .entity_all_capabilities
+                .get(name)
+                .is_some_and(|providers| !providers.is_empty())
+            || (self
+                .parts
+                .entity_living_capabilities
+                .get(name)
+                .is_some_and(|providers| !providers.is_empty())
+                && (mod_vocab::__private::parts_installation::game_entity_type_is_living(id)
+                    || self.entity_attributes.iter().any(|decl| decl.id == id)))
+            || mod_vocab::__private::parts_installation::game_capability_registered(
+                ProvidedBy::Entity,
+                name,
+                id,
+            )
+    }
+
+    /// Whether `name`'s own providers or the game's cover item `id`, or, for an energy
+    /// capability, its twin's.
+    fn item_capability_covers(&self, name: &str, id: &str) -> bool {
+        self.item_capability_covers_itself(name, id)
+            || mod_vocab::__private::parts_installation::energy_twin(name)
+                .is_some_and(|twin| self.item_capability_covers_itself(twin, id))
+    }
+
+    fn item_capability_covers_itself(&self, name: &str, id: &str) -> bool {
+        self.parts
+            .item_capabilities
+            .get(name)
+            .and_then(|types| types.get(id))
+            .is_some_and(|providers| !providers.is_empty())
+            || mod_vocab::__private::parts_installation::game_capability_registered(
+                ProvidedBy::Item,
+                name,
+                id,
+            )
+            || (name == crate::ITEM_ITEMS.name
+                && self.parts.default_item_containers.contains_key(id))
     }
 }
 
@@ -121,28 +185,7 @@ impl CapabilityRegistrationRegistrar for PartRegistrar {
         else {
             return false;
         };
-        self.parts
-            .entity_capabilities
-            .get(name)
-            .and_then(|types| types.get(id))
-            .is_some_and(|providers| !providers.is_empty())
-            || self
-                .parts
-                .entity_all_capabilities
-                .get(name)
-                .is_some_and(|providers| !providers.is_empty())
-            || (self
-                .parts
-                .entity_living_capabilities
-                .get(name)
-                .is_some_and(|providers| !providers.is_empty())
-                && (mod_vocab::__private::parts_installation::game_entity_type_is_living(id)
-                    || self.entity_attributes.iter().any(|decl| decl.id == id)))
-            || mod_vocab::__private::parts_installation::game_capability_registered(
-                ProvidedBy::Entity,
-                name,
-                id,
-            )
+        self.entity_capability_covers(name, id)
     }
 
     fn item_capability_registered(&self, name: &str, item: &crate::ItemKey) -> bool {
@@ -155,18 +198,7 @@ impl CapabilityRegistrationRegistrar for PartRegistrar {
         else {
             return false;
         };
-        self.parts
-            .item_capabilities
-            .get(name)
-            .and_then(|types| types.get(id))
-            .is_some_and(|providers| !providers.is_empty())
-            || mod_vocab::__private::parts_installation::game_capability_registered(
-                ProvidedBy::Item,
-                name,
-                id,
-            )
-            || (name == crate::ITEM_ITEMS.name
-                && self.parts.default_item_containers.contains_key(id))
+        self.item_capability_covers(name, id)
     }
 
     fn set_block_capability_proxyable(

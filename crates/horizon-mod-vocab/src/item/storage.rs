@@ -223,6 +223,7 @@ pub const STORAGE: CapabilityKey<dyn ItemStorage> = CapabilityKey {
             Some(_) => Box::new(Slots(slots)),
         })
     }),
+    fallback: None,
     handler: PhantomData,
 };
 

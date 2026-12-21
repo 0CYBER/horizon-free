@@ -84,6 +84,7 @@ handler!(
     "ResourceHandler<FluidResource>"
 );
 handler!(dyn EnergyHandler, "EnergyHandler");
+handler!(dyn LongEnergyHandler, "LongEnergyHandler");
 handler!(dyn KineticHandler, "KineticHandler");
 handler!(dyn ItemStorage, "ItemStorage");
 handler!(
@@ -97,6 +98,10 @@ handler!(
 handler!(
     dyn BlockCapabilityProvider<dyn EnergyHandler>,
     "BlockCapabilityProvider<dyn EnergyHandler>"
+);
+handler!(
+    dyn BlockCapabilityProvider<dyn LongEnergyHandler>,
+    "BlockCapabilityProvider<dyn LongEnergyHandler>"
 );
 handler!(
     dyn BlockCapabilityProvider<dyn KineticHandler>,
@@ -119,6 +124,10 @@ handler!(
     "ItemCapabilityProvider<dyn EnergyHandler>"
 );
 handler!(
+    dyn ItemCapabilityProvider<dyn LongEnergyHandler>,
+    "ItemCapabilityProvider<dyn LongEnergyHandler>"
+);
+handler!(
     dyn EntityCapabilityProvider<dyn ResourceHandler<ItemResource>, ()>,
     "EntityCapabilityProvider<dyn ResourceHandler<ItemResource>, ()>"
 );
@@ -133,5 +142,9 @@ handler!(
 handler!(
     dyn EntityCapabilityProvider<dyn EnergyHandler, Option<Direction>>,
     "EntityCapabilityProvider<dyn EnergyHandler, Option<Direction>>"
+);
+handler!(
+    dyn EntityCapabilityProvider<dyn LongEnergyHandler, Option<Direction>>,
+    "EntityCapabilityProvider<dyn LongEnergyHandler, Option<Direction>>"
 );
 arc_handler!(dyn std::any::Any + Send + Sync, "Any");
