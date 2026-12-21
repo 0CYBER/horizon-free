@@ -115,8 +115,8 @@ pub(super) struct CellState {
 
 /// What the watchdog found of a region.
 pub(super) enum Watch {
-    /// It ticks, or waits for its next tick.
-    Fine,
+    /// How long the current tick has run in ms if it has passed the last tick's duration.
+    Fine(Option<f32>),
     /// Its last tick failed (a panic): its game, as the tick left it.
     Failed(String, Option<Box<Game<'static>>>),
     /// It has been in one tick for this long, past the limit.
@@ -355,10 +355,15 @@ impl RegionCell {
         if let Some(e) = st.failed.clone() {
             return Watch::Failed(e, st.game.take());
         }
-        match st.ticking {
-            Some(since) if since.elapsed() >= hang_limit() => Watch::Hung(since.elapsed()),
-            _ => Watch::Fine,
+        let Some(since) = st.ticking else {
+            return Watch::Fine(None);
+        };
+        let elapsed = since.elapsed();
+        if elapsed >= hang_limit() {
+            return Watch::Hung(elapsed);
         }
+        let ms = elapsed.as_secs_f32() * 1000.0;
+        Watch::Fine((ms > st.took).then_some(ms))
     }
 
     /// The region's own TPS over the last five seconds (at most its tick rate), its tick count and how long its
@@ -367,11 +372,14 @@ impl RegionCell {
         let st = self.lock();
         let now = Instant::now();
         let window = Duration::from_secs(5);
-        let n = st
+        // Tick ends are chronological and trimmed on every completion. Only
+        // the oldest entries can have aged out since the last tick.
+        let expired = st
             .ends
             .iter()
-            .filter(|t| now.duration_since(**t) <= window)
+            .take_while(|t| now.duration_since(**t) > window)
             .count();
+        let n = st.ends.len() - expired;
         let span = st
             .ends
             .front()

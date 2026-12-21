@@ -2308,10 +2308,9 @@ impl Game<'_> {
                 continue;
             }
             match set.games[k].cell.watch() {
-                Watch::Fine => {
+                Watch::Fine(late_ms) => {
                     let slot = &mut set.games[k];
-                    let (_, _, ms, late) = slot.cell.health(20.0);
-                    if late
+                    if let Some(ms) = late_ms
                         && ms >= 5000.0
                         && slot
                             .told
