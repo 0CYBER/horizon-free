@@ -659,3 +659,4 @@ horizon_client::game::permission_service::check_default  kind=fn  #25480
 horizon_polytone::creative_tabs::Addition  kind=struct  #15370
 horizon_polytone::creative_tabs::ItemPredicate  kind=enum  #15370
 horizon_polytone::creative_tabs::TabModifier  kind=struct  #15370
+horizon_client_lib::multiplayer::valid_icon  kind=fn  #18759

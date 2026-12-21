@@ -374,15 +374,17 @@ fn servers_file_of(player: Option<&Path>, saves: &Path) -> PathBuf {
 }
 /// `ServerData.validateIcon`: any PNG up to 1024x1024 is kept in
 /// servers.dat. Drawing still needs 64x64 (`FaviconTexture.upload`).
-fn valid_icon(png: &[u8]) -> bool {
-    crate::hud::decode_bytes(png).is_ok_and(|(w, h, _)| w <= 1024 && h <= 1024)
+fn decode_icon(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    // Check the server's dimensions before the PNG reader sizes its pixel buffer.
+    let (w, h) = crate::hud::png_bytes_size(png)?;
+    if w > 1024 || h > 1024 {
+        return None;
+    }
+    crate::hud::decode_bytes(png).ok()
 }
-/// `FaviconTexture.upload`: a PNG of exactly 64x64 pixels, else no icon.
-fn icon_pixels(png: &[u8]) -> Option<Arc<Vec<u8>>> {
-    crate::hud::decode_bytes(png)
-        .ok()
-        .filter(|(w, h, _)| *w == 64 && *h == 64)
-        .map(|(_, _, p)| Arc::new(p))
+/// `FaviconTexture.upload`: only a 64x64 icon is drawn.
+fn icon_pixels((w, h, pixels): (u32, u32, Vec<u8>)) -> Option<Arc<Vec<u8>>> {
+    (w == 64 && h == 64).then(|| Arc::new(pixels))
 }
 /// `ServerStatus.Favicon.CODEC`: a base64 PNG behind the data URL prefix.
 fn favicon_bytes(json: &serde_json::Value) -> Option<Vec<u8>> {
@@ -400,7 +402,8 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path) 
         if let Some(pixels) = saved
             .as_deref()
             .and_then(crate::skins::base64_decode)
-            .and_then(|png| icon_pixels(&png))
+            .and_then(|png| decode_icon(&png))
+            .and_then(icon_pixels)
         {
             icons.lock().unwrap().insert(address.clone(), pixels);
         }
@@ -434,15 +437,12 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path) 
                         // A new favicon replaces the saved one (an invalid one
                         // clears it) and servers.dat is saved again.
                         if let Some(png) = favicon_bytes(&json) {
-                            let encoded = crate::lan::base64(&png);
-                            let pixels = icon_pixels(&png);
-                            match &pixels {
-                                Some(p) => icons.lock().unwrap().insert(address.clone(), p.clone()),
+                            let decoded = decode_icon(&png);
+                            let icon = decoded.as_ref().map(|_| crate::lan::base64(&png));
+                            match decoded.and_then(icon_pixels) {
+                                Some(p) => icons.lock().unwrap().insert(address.clone(), p),
                                 None => icons.lock().unwrap().remove(&address),
                             };
-                            // ServerData.validateIcon: up to 1024x1024 is kept,
-                            // though only a 64x64 icon is drawn.
-                            let icon = valid_icon(&png).then_some(encoded);
                             if icon != saved {
                                 save_icon(&file, &address, icon);
                             }
@@ -539,9 +539,10 @@ pub fn save_server_icon(
     server_name: Option<&str>,
     png: Option<&[u8]>,
 ) {
-    let Some(icon) = png.and_then(|png| valid_icon(png).then(|| crate::lan::base64(png))) else {
+    let Some(png) = png.filter(|png| decode_icon(png).is_some()) else {
         return;
     };
+    let icon = crate::lan::base64(png);
     let file = servers_file(saves);
     let _guard = servers::lock();
     let (mut shown, mut hidden) = servers::load_all(&file);
@@ -2941,13 +2942,13 @@ mod tests {
         );
     }
 
-    fn png(size: u32) -> Vec<u8> {
+    fn png(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
-        let mut encoder = png::Encoder::new(&mut out, size, size);
+        let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(png::ColorType::Rgba);
         let mut writer = encoder.write_header().unwrap();
         writer
-            .write_image_data(&vec![200; (size * size * 4) as usize])
+            .write_image_data(&vec![200; (width * height * 4) as usize])
             .unwrap();
         writer.finish().unwrap();
         out
@@ -2980,7 +2981,7 @@ mod tests {
             ..ServerEntry::new("Minecraft Server", "direct.example")
         }];
         servers::save_all(&file, &shown, &hidden).unwrap();
-        let icon = png(64);
+        let icon = png(64, 64);
         save_server_icon(&saves, "example.org", Some("Second"), Some(&icon));
         let (shown, hidden) = servers::load_all(&file);
         let encoded = crate::lan::base64(&icon);
@@ -3022,23 +3023,30 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn an_icon_up_to_1024_square_is_kept() {
-        assert!(valid_icon(&png(64)));
-        assert!(valid_icon(&png(128)));
-        assert!(valid_icon(&png(1024)));
-        assert!(!valid_icon(&png(1025)));
-        assert!(!valid_icon(b"not a png"));
+        assert!(decode_icon(&png(64, 64)).is_some());
+        assert!(decode_icon(&png(128, 128)).is_some());
+        assert!(decode_icon(&png(1024, 1024)).is_some());
+        assert!(decode_icon(&png(1025, 1025)).is_none());
+        assert!(decode_icon(b"not a png").is_none());
     }
     #[test]
     fn favicons_are_64_pixel_pngs_behind_the_data_url() {
-        let icon = png(64);
+        let icon = png(64, 64);
         let encoded = crate::lan::base64(&icon);
         let (a, b) = encoded.split_at(10);
         let json = serde_json::json!({ "favicon": format!("data:image/png;base64,{a}\n{b}") });
         let bytes = favicon_bytes(&json).unwrap();
         assert_eq!(bytes, icon);
-        assert_eq!(icon_pixels(&bytes).unwrap().len(), 64 * 64 * 4);
+        assert_eq!(
+            decode_icon(&bytes).and_then(icon_pixels).unwrap().len(),
+            64 * 64 * 4
+        );
+        assert!(decode_icon(&png(1025, 1)).is_none());
+        assert!(decode_icon(&png(1, 1025)).is_none());
+        // A matching IHDR alone does not make a truncated icon fit for servers.dat.
+        assert!(decode_icon(&bytes[..24]).is_none());
         // FaviconTexture refuses other sizes; other formats are not icons.
-        assert!(icon_pixels(&png(32)).is_none());
+        assert!(icon_pixels(decode_icon(&png(32, 32)).unwrap()).is_none());
         assert!(favicon_bytes(&serde_json::json!({ "favicon": encoded })).is_none());
     }
 
