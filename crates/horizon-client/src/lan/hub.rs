@@ -3614,7 +3614,10 @@ impl Hub {
                 self.kick(conn, translatable("disconnect.timeout", &[]));
             }
         }
-        events.push(HostEvent::InputCredits(credits));
+        // The event only releases the credits: with none to release there is nothing to send.
+        if !credits.is_empty() {
+            events.push(HostEvent::InputCredits(credits));
+        }
         events
     }
 
@@ -4411,7 +4414,10 @@ impl Hub {
         for (event, credit) in std::mem::take(&mut self.replay) {
             self.handle_net_event(event, credit, ctx, &mut events, &mut credits);
         }
-        events.push(HostEvent::InputCredits(credits));
+        // The event only releases the credits: with none to release there is nothing to send.
+        if !credits.is_empty() {
+            events.push(HostEvent::InputCredits(credits));
+        }
         events
     }
 
