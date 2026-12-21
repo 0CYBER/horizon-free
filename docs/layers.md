@@ -659,7 +659,7 @@ hook dispatch. A change keeps them, or only adds to them.
 the base (the merge base with `origin/main`, in a temporary worktree) and on your tree, and compares what it wrote. It
 fails when:
 
-- `loops.json` differs at all;
+- `loops.json` removes, reorders or changes an entry, changes another top-level field, or adds an entry without `--allow-added`;
 - `internals.json` loses an entry `tools/mod_api_removed_internals.txt` does not list, or that file lists an entry the
   tree still has. Becoming `shape_only`, or losing a `cfg` variant, counts as a removal;
 - a path a native mod could declare without a kind gains a second kind (a method beside a field of the same name): its

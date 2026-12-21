@@ -682,39 +682,25 @@ impl Game<'_> {
     /// the side effects of each (a shrieker summoning a warden, drops, game
     /// events) happen before the next tick runs, as they do inline in vanilla.
     pub(super) fn tick_scheduled(&mut self) -> Result<()> {
-        for fluids in [false, true] {
-            let mut laps = horizon_client::spans::laps();
-            let name = if fluids { "tb_fluids" } else { "tb_scheduled" };
-            // An empty collection would build three level views (begin, step,
-            // finish), each listing the players. Keep the normal path if
-            // flushing pending work could run callbacks. Recheck fluids
-            // after block ticks, which may have scheduled them for this tick.
-            let queue = if fluids {
-                &self.block_ticks.fluids
-            } else {
-                &self.block_ticks.blocks
-            };
-            if queue.can_skip_tick(self.world.game_time)
-                && self.level_events.is_empty()
-                && self.spill.is_empty()
-                && self.creatures.lan_particles.is_empty()
-                && self.creatures.lan_sounds.is_empty()
-            {
-                self.skip_level_call();
-                laps.lap(name);
-                continue;
-            }
-            if !self.with_level(|b, level, ticks| b.scheduled_begin(level, ticks, fluids)) {
-                laps.lap(name);
-                continue;
-            }
+        let mut laps = horizon_client::spans::laps();
+        // An empty collection would build three level views (begin, step,
+        // finish), each listing the players. Keep the normal path if
+        // flushing pending work could run callbacks.
+        if self.block_ticks.blocks.can_skip_tick(self.world.game_time)
+            && self.level_events.is_empty()
+            && self.spill.is_empty()
+            && self.creatures.lan_particles.is_empty()
+            && self.creatures.lan_sounds.is_empty()
+        {
+            self.skip_level_call();
+        } else if self.with_level(|b, level, ticks| b.scheduled_begin(level, ticks, false)) {
             loop {
                 // Due ticks run against one level while each leaves nothing for
                 // the game to apply (level events, spilled items or orbs): the
                 // next one would see the same level built again.
                 let more = self.with_level(|b, level, ticks| {
                     loop {
-                        let more = b.scheduled_step(level, ticks, fluids);
+                        let more = b.scheduled_step(level, ticks, false);
                         if !more || !level.events.is_empty() || !level.spill.is_empty() {
                             break more;
                         }
@@ -727,9 +713,11 @@ impl Game<'_> {
                     break;
                 }
             }
-            self.with_level(|b, _, ticks| b.scheduled_finish(ticks, fluids));
-            laps.lap(name);
+            self.with_level(|b, _, ticks| b.scheduled_finish(ticks, false));
         }
+        laps.lap("tb_scheduled");
+        self.tick_scheduled_fluids()?;
+        laps.lap("tb_fluids");
         self.sync_dirty_tick_chunks();
         Ok(())
     }

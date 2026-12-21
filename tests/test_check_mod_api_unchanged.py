@@ -1013,6 +1013,21 @@ class CompareTests(unittest.TestCase):
         status, _ = self.run_compare({"loops.json": NO_LOOPS}, {"loops.json": json.dumps({"loops": [], "x": 1})}, allow_added=True)
         self.assertEqual(status, 1)
 
+    def test_loops_json_allows_only_purely_additive_entries_with_the_flag(self):
+        a = {"name": "block_entities.tick", "entry": "a", "generic": "a_with", "slot": "A", "side": "server"}
+        b = {"name": "fluids.tick", "entry": "b", "generic": "b_with", "slot": "B", "side": "server"}
+        base = {"loops": [a]}
+        added = {"loops": [a, b]}
+        status, text = self.run_compare({"loops.json": json.dumps(base)}, {"loops.json": json.dumps(added)}, allow_added=True)
+        self.assertEqual(status, 0, text)
+        self.assertIn("Published loops added (accepted): fluids.tick", text)
+        self.assertEqual(self.run_compare({"loops.json": json.dumps(base)}, {"loops.json": json.dumps(added)}, allow_added=False)[0], 1)
+        changed = {"loops": [{**a, "side": "client"}, b]}
+        self.assertEqual(self.run_compare({"loops.json": json.dumps(base)}, {"loops.json": json.dumps(changed)}, allow_added=True)[0], 1)
+        self.assertEqual(self.run_compare({"loops.json": json.dumps(added)}, {"loops.json": json.dumps(base)}, allow_added=True)[0], 1)
+        reordered = {"loops": [b, a]}
+        self.assertEqual(self.run_compare({"loops.json": json.dumps(added)}, {"loops.json": json.dumps(reordered)}, allow_added=True)[0], 1)
+
     def test_a_strict_file_only_the_head_wrote_is_not_compared(self):
         status, text = self.run_compare(None, {"loops.json": "{}"})
         self.assertEqual(status, 0)

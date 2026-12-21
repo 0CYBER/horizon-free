@@ -1,0 +1,4 @@
+# Published fluids.tick loop: default slot runs vanilla flow, custom slot overrides it.
+horizon-client game::fluid_ticks::tests::default_slot_runs_vanilla_fluid_tick lib daily resources
+horizon-client game::fluid_ticks::tests::custom_slot_receives_state_and_overrides_flow lib daily resources
+horizon-client game::fluid_ticks::tests::a_slot_s_panic_leaves_the_unreached_ticks_due lib daily resources

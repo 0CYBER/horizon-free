@@ -340,22 +340,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
     }
 
-    /// A due fluid tick from the queue.
-    fn run_due_fluid_tick(&mut self, tick: ScheduledTick) {
-        let state = self.state(tick.pos);
-        horizon_threads::work::set_chunk(tick.pos.x >> 4, tick.pos.z >> 4);
-        horizon_threads::work::set_block(self.b.block(state).0);
-        if TickTypeId(self.b.fluid(state).kind().tick_type_id()) == tick.kind {
-            let deferred = super::change_cause::scope(
-                || super::change_cause::ChangeCause::Fluid,
-                || self.fluid_tick(tick.pos),
-            );
-            if deferred {
-                self.ticks.fluids.defer(tick);
-            }
-        }
-    }
-
     /// `BlockState.randomTick` followed by the fluid's random tick.
     pub fn random_tick_at(&mut self, pos: BlockPos) {
         if super::change_cause::active() {
@@ -2033,7 +2017,9 @@ impl Behaviours {
             }
         }
         while let Ok(Some(tick)) = ticks.fluids.next_tick() {
-            self.sim(level, ticks).run_due_fluid_tick(tick);
+            self.dispatch_due_fluid_tick(level, ticks, tick, |b, level, ticks, pos, _| {
+                b.sim(level, ticks).fluid_tick(pos)
+            });
         }
         let _ = ticks.fluids.finish_tick();
     }
@@ -2074,7 +2060,9 @@ impl Behaviours {
             let Ok(Some(tick)) = ticks.fluids.next_tick() else {
                 return false;
             };
-            self.sim(level, ticks).run_due_fluid_tick(tick);
+            self.dispatch_due_fluid_tick(level, ticks, tick, |b, level, ticks, pos, _| {
+                b.sim(level, ticks).fluid_tick(pos)
+            });
         } else {
             let Ok(Some(tick)) = ticks.blocks.next_tick() else {
                 return false;
@@ -2083,10 +2071,11 @@ impl Behaviours {
         }
         true
     }
-    /// End a `scheduled_begin` phase.
+    /// End a `scheduled_begin` phase. Fluid ticks a published loop's slot stopped before stay due
+    /// for the next one.
     pub fn scheduled_finish(&self, ticks: &mut Ticks, fluids: bool) {
         let _ = if fluids {
-            ticks.fluids.finish_tick()
+            ticks.fluids.stop_tick()
         } else {
             ticks.blocks.finish_tick()
         };
@@ -2252,6 +2241,44 @@ impl Behaviours {
         let state = sim.state(pos);
         sim.tick_block(state, pos);
     }
+    /// Run the next due fluid tick through `run` when its block still holds the
+    /// scheduled fluid; returns `false` when no due fluid tick is left. When
+    /// `run` returns `true`, the tick is deferred (e.g. suppressed by an off
+    /// mod).
+    pub fn scheduled_fluid_step_with<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        run: impl FnOnce(&Behaviours, &mut L, &mut Ticks, BlockPos, crate::fluid::FluidState) -> bool,
+    ) -> bool {
+        let Ok(Some(tick)) = ticks.fluids.next_tick() else {
+            return false;
+        };
+        self.dispatch_due_fluid_tick(level, ticks, tick, run);
+        true
+    }
+    /// Execute a dequeued fluid tick if its block still holds the scheduled fluid.
+    fn dispatch_due_fluid_tick<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        tick: ScheduledTick,
+        run: impl FnOnce(&Behaviours, &mut L, &mut Ticks, BlockPos, crate::fluid::FluidState) -> bool,
+    ) {
+        let state = level.block_state(tick.pos);
+        horizon_threads::work::set_chunk(tick.pos.x >> 4, tick.pos.z >> 4);
+        horizon_threads::work::set_block(self.block(state).0);
+        let fluid = self.fluid(state);
+        if TickTypeId(fluid.kind().tick_type_id()) == tick.kind {
+            let deferred = super::change_cause::scope(
+                || super::change_cause::ChangeCause::Fluid,
+                || run(self, level, ticks, tick.pos, fluid),
+            );
+            if deferred {
+                ticks.fluids.defer(tick);
+            }
+        }
+    }
     /// Run one scheduled fluid tick at `pos` immediately.
     pub fn scheduled_fluid_tick<L: LevelAccess + ?Sized>(
         &self,
@@ -2260,6 +2287,16 @@ impl Behaviours {
         pos: BlockPos,
     ) {
         let _ = self.sim(level, ticks).fluid_tick(pos);
+    }
+    /// Run one due scheduled fluid tick at `pos`, returning `true` when it was
+    /// suppressed by an off mod and should be deferred.
+    pub fn run_fluid_tick<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+    ) -> bool {
+        self.sim(level, ticks).fluid_tick(pos)
     }
 }
 
