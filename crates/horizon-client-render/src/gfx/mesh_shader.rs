@@ -4,7 +4,6 @@
 //! 2D indirect dispatch safety, 4-band front-to-back compaction, and two-phase conservative
 //! reversed-Z Hi-Z meshlet occlusion culling.
 
-#[allow(unused_imports)]
 pub use crate::mesher::meshlet::{GpuMeshlet, MeshletDesc};
 
 /// The mesh shader feature in wgpu.
@@ -12,11 +11,8 @@ pub(in crate::gfx) const MESH_SHADER: wgpu::Features = wgpu::Features::EXPERIMEN
 
 /// Default quads emitted per mesh shader workgroup (1 lane per quad, 16 quads = 64 verts, 32 prims,
 /// halving LDS usage for ~2x higher RDNA2 CU occupancy).
+#[cfg(test)]
 pub const MESH_SLICE_QUADS: u32 = 16;
-
-/// Default workgroup size used by the direct mesh shader (1 lane per quad).
-#[allow(dead_code)]
-pub const MESH_WORKGROUP_SIZE: u32 = MESH_SLICE_QUADS;
 
 /// Pass filter selecting only opaque, non-fading quads (`fs_opaque` / `ms_vis_opaque`).
 pub const PASS_OPAQUE: u32 = 1;
@@ -43,6 +39,7 @@ const CUTOUT_SCAN_SUMS_INDIRECT_OFFSET: u64 = 96;
 const CULL_MIN_STORAGE_BUFFERS: u32 = 10;
 
 /// Margin matching `mesher/sides.rs` when testing eye-to-bucket plane orientation.
+#[cfg(test)]
 const MESHLET_MARGIN: f32 = 1.0 / 16.0;
 
 /// Distance squared (blocks^2) beyond which a single-frame camera move is treated as a teleport
@@ -191,7 +188,6 @@ pub(in crate::gfx) fn mesh_frame_allowed(inputs: &MeshGateInputs) -> bool {
 }
 
 /// Whether `device` was opened with mesh shaders.
-#[allow(dead_code)]
 pub(in crate::gfx) fn on(device: &wgpu::Device) -> bool {
     device.features().contains(MESH_SHADER)
 }
@@ -271,7 +267,7 @@ pub(in crate::gfx) fn resolve_with(
 }
 
 /// Resolves the switch from an optional `HORIZON_MESH_SHADER` value alone (setting = `Mdi`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub(in crate::gfx) fn resolve(var: Option<&std::ffi::OsStr>) -> Switch {
     resolve_with(var, crate::graphics::TerrainPipelineMode::Mdi)
 }
@@ -383,7 +379,7 @@ pub(in crate::gfx) fn shader_with(cfg: MeshShaderConfig) -> String {
 }
 
 /// Assembled terrain + direct mesh shader WGSL source (`MeshShaderConfig::default()`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub(in crate::gfx) fn shader() -> String {
     shader_with(MeshShaderConfig::default())
 }
@@ -394,7 +390,7 @@ pub(in crate::gfx) fn vis_shader_with(cfg: MeshShaderConfig) -> String {
 }
 
 /// Assembled terrain + Visbuffer direct mesh shader WGSL source (`MeshShaderConfig::default()`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub(in crate::gfx) fn vis_shader() -> String {
     vis_shader_with(MeshShaderConfig::default())
 }
@@ -402,12 +398,6 @@ pub(in crate::gfx) fn vis_shader() -> String {
 /// GPU-side meshlet culling + compaction + Hi-Z compute shader WGSL source for `cfg`.
 pub(in crate::gfx) fn cull_shader_with(cfg: MeshShaderConfig) -> String {
     expand_mesh_wgsl(include_str!("../terrain_mesh_cull.wgsl"), cfg)
-}
-
-/// GPU-side meshlet culling + compaction + Hi-Z compute shader WGSL source.
-#[allow(dead_code)]
-pub(in crate::gfx) fn cull_shader() -> String {
-    cull_shader_with(MeshShaderConfig::default())
 }
 
 /// Computes safe 2D indirect workgroup dimensions `(wg_x, wg_y, 1)` for `total` workgroups
@@ -431,7 +421,7 @@ pub fn seen_bitset_words(resident_count: usize) -> usize {
 }
 
 /// Front-to-back distance band (`0..4` opaque, `4` cutout) matching `terrain_mesh_cull.wgsl::band_for`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn band_for_distance_sq(is_cutout: bool, dist_sq: f32) -> u32 {
     if is_cutout {
         4
@@ -447,7 +437,7 @@ pub fn band_for_distance_sq(is_cutout: bool, dist_sq: f32) -> u32 {
 }
 
 /// Number of mesh workgroup slices (`<= slice_quads` quads each) needed for `quad_count`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn meshlet_slices_for(quad_count: u8, slice_quads: u32) -> u32 {
     if quad_count == 0 {
         0
@@ -457,7 +447,7 @@ pub fn meshlet_slices_for(quad_count: u8, slice_quads: u32) -> u32 {
 }
 
 /// CPU reference matching `terrain_mesh_cull.wgsl::meshlet_facing`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn meshlet_facing(desc: &MeshletDesc, rel_eye: [f32; 3], rel_low: f32) -> bool {
     if desc.is_unbounded() {
         return true;
@@ -476,7 +466,7 @@ pub fn meshlet_facing(desc: &MeshletDesc, rel_eye: [f32; 3], rel_low: f32) -> bo
 }
 
 /// CPU reference matching `terrain_mesh_cull.wgsl::meshlet_in_frustum`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn meshlet_in_frustum(desc: &MeshletDesc, origin: [f32; 3], planes: &[[f32; 4]; 6]) -> bool {
     if desc.is_unbounded() {
         return true;
@@ -604,7 +594,7 @@ pub(in crate::gfx) fn terrain_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
 }
 
 /// Mesh-stage-compatible `@group(0)` layout.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(in crate::gfx) fn group0_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Terrain mesh group 0"),
@@ -613,7 +603,6 @@ pub(in crate::gfx) fn group0_layout(device: &wgpu::Device) -> wgpu::BindGroupLay
 }
 
 /// Mesh-stage-compatible `@group(1)` layout for an arena page.
-#[allow(dead_code)]
 pub(in crate::gfx) fn group1_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
         binding,
