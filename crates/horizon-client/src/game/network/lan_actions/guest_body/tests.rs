@@ -9,6 +9,8 @@ use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
 #[path = "tests/fall_reset.rs"]
 mod fall_reset;
+#[path = "tests/sounds.rs"]
+mod sounds;
 #[path = "tests/travel_marks_saved.rs"]
 mod travel_marks_saved;
 
