@@ -531,6 +531,54 @@ enum SkullType {
     Piglin,
     Player,
 }
+/// What every block state renders as, a row per distinct kind: nearly every
+/// state is [`Kind::None`], so a `Kind` (a few dozen bytes) per state was a
+/// table of mostly nothing.
+#[derive(Default)]
+struct Kinds {
+    /// Row 0 is `Kind::None` once there is any state.
+    rows: Vec<Kind>,
+    index: Vec<u32>,
+}
+impl Kinds {
+    fn len(&self) -> usize {
+        self.index.len()
+    }
+    fn get(&self, state: usize) -> Option<&Kind> {
+        Some(&self.rows[*self.index.get(state)? as usize])
+    }
+    fn set(&mut self, state: usize, kind: Kind) {
+        if matches!(kind, Kind::None) {
+            self.index[state] = 0;
+        } else {
+            self.rows.push(kind);
+            self.index[state] = (self.rows.len() - 1) as u32;
+        }
+    }
+}
+impl FromIterator<Kind> for Kinds {
+    fn from_iter<I: IntoIterator<Item = Kind>>(kinds: I) -> Self {
+        let mut table = Kinds {
+            rows: vec![Kind::None],
+            index: Vec::new(),
+        };
+        for kind in kinds {
+            if matches!(kind, Kind::None) {
+                table.index.push(0);
+            } else {
+                table.rows.push(kind);
+                table.index.push((table.rows.len() - 1) as u32);
+            }
+        }
+        table.rows.shrink_to_fit();
+        table
+    }
+}
+impl From<Vec<Kind>> for Kinds {
+    fn from(kinds: Vec<Kind>) -> Self {
+        kinds.into_iter().collect()
+    }
+}
 #[derive(Clone, Debug)]
 enum Kind {
     None,
@@ -1297,7 +1345,7 @@ pub struct BlockEntityRenderer {
     vanilla: Arc<BlockEntityShapes>,
     /// What draws: `vanilla`, or the packs' custom entity models over it.
     shapes: RwLock<Arc<BlockEntityShapes>>,
-    kinds: Vec<Kind>,
+    kinds: Kinds,
     /// Item id to its `PROVIDES_POTTERY_PATTERN` side texture (`Sheets.DECORATED_POT_MAPPER`).
     pot_patterns: std::sync::RwLock<HashMap<String, String>>,
     /// `Block.shouldRenderFace` for End gateway faces (its occlusion pair cache needs a lock).
@@ -1988,11 +2036,11 @@ impl BlockEntityRenderer {
     }
     /// A mod's signs, known by class where vanilla's go by name (`classify`).
     pub fn add_mod_signs(&mut self, facts: &crate::blocks::BlockFacts, registry: &BlockRegistry) {
-        for (id, kind) in self.kinds.iter_mut().enumerate() {
+        for id in 0..self.kinds.len() {
             let state = BlockStateId(id as u32);
             if let (Some(form), Some(s)) = (facts.get(state).sign_form(), registry.state(state)) {
                 let prop = |k: &str| s.properties.get(k).cloned();
-                *kind = sign(form.hanging, form.wall, &prop);
+                self.kinds.set(id, sign(form.hanging, form.wall, &prop));
             }
         }
     }
@@ -5311,7 +5359,8 @@ mod tests {
                     wall: true,
                     angle: 90.0,
                 },
-            ],
+            ]
+            .into(),
             pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
@@ -5616,7 +5665,7 @@ mod tests {
         let renderer = BlockEntityRenderer {
             shapes: RwLock::new(vanilla.clone()),
             vanilla,
-            kinds: Vec::new(),
+            kinds: Default::default(),
             pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
@@ -5735,7 +5784,7 @@ mod tests {
         let plain = BlockEntityRenderer {
             shapes: RwLock::new(renderer.vanilla.clone()),
             vanilla: renderer.vanilla.clone(),
-            kinds: Vec::new(),
+            kinds: Default::default(),
             pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),
@@ -5798,7 +5847,7 @@ mod tests {
         let renderer = BlockEntityRenderer {
             shapes: RwLock::new(vanilla.clone()),
             vanilla,
-            kinds: Vec::new(),
+            kinds: Default::default(),
             pot_patterns: RwLock::new(HashMap::new()),
             visibility: None,
             sign_texts: Mutex::default(),
@@ -5934,7 +5983,8 @@ mod tests {
                     angle: 0.0,
                 },
                 Kind::EndGateway { state: 3 },
-            ],
+            ]
+            .into(),
             pot_patterns: Default::default(),
             visibility: None,
             sign_texts: Mutex::default(),

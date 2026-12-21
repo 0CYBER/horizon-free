@@ -59,7 +59,7 @@ fn renderer_with_shapes(
     BlockEntityRenderer {
         vanilla: vanilla.clone(),
         shapes: std::sync::RwLock::new(vanilla),
-        kinds,
+        kinds: kinds.into(),
         pot_patterns: pot_patterns.into(),
         ..Default::default()
     }
@@ -652,7 +652,8 @@ fn sign_text_cache_can_be_disabled_and_reenabled_without_changing_output() {
             hanging: false,
             wall: false,
             angle: 0.0,
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     let world = World::new(BlockStateId(0), 1);
@@ -1629,7 +1630,8 @@ fn a_scoping_first_person_camera_outlines_glowing_sign_text_from_afar() {
             hanging: false,
             wall: false,
             angle: 180.0,
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     let world = World::new(BlockStateId(0), 1);
@@ -2386,7 +2388,8 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
             hanging: false,
             wall: false,
             angle: 180.0,
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     let mut world = World::new(BlockStateId(0), 1);
