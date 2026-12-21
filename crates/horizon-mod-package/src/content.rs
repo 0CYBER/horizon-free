@@ -101,6 +101,20 @@ pub(crate) fn check_namespace(name: &str, manifest: &Manifest) -> Result<(), Str
     // tags and atlases, and to the convention tags mods share.
     let shared = matches!(namespace, "minecraft" | "c");
     let atlas = top == "assets" && namespace == "minecraft" && rest.starts_with("atlases/");
+    // A vanilla item's model definition (`assets/minecraft/items/<item>.json`, one flat file per item): the
+    // way to change how a vanilla item is drawn (use and eating animations, per-state models). The models
+    // and textures it names may be the mod's own or vanilla's; the check does not restrict them.
+    let item_definition = top == "assets"
+        && namespace == "minecraft"
+        && rest
+            .strip_prefix("items/")
+            .and_then(|file| file.strip_suffix(".json"))
+            .is_some_and(|item| {
+                !item.is_empty()
+                    && item
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            });
     // The blocks each job's villagers also work at, which the villager brain reads: one
     // `<job>.json` per job, nothing deeper; the rest of the `horizon` namespace stays the game's.
     let villager_poi = top == "data"
@@ -119,11 +133,12 @@ pub(crate) fn check_namespace(name: &str, manifest: &Manifest) -> Result<(), Str
     let allowed = owned
         || (top == "data" && shared && rest.starts_with("tags/"))
         || atlas
+        || item_definition
         || villager_poi
         || golem_heads;
     if !allowed {
         return Err(format!(
-            "{name}: a mod adds files in its own namespaces ({top}/{id}/ and those listed in namespaces), to vanilla and convention (c) tags, to the villagers' work-block tags (data/horizon/tags/block/villager_secondary_poi/<job>.json, <job> of [a-z0-9_]), to the golem-head tag (data/horizon/tags/block/golem_heads.json), or to vanilla's atlases"
+            "{name}: a mod adds files in its own namespaces ({top}/{id}/ and those listed in namespaces), to vanilla and convention (c) tags, to the villagers' work-block tags (data/horizon/tags/block/villager_secondary_poi/<job>.json, <job> of [a-z0-9_]), to the golem-head tag (data/horizon/tags/block/golem_heads.json), to vanilla's atlases, or to a vanilla item's model definition (assets/minecraft/items/<item>.json)"
         ));
     }
 
@@ -3181,9 +3196,10 @@ capabilities = ["registries"]
             ("data/c/tags/item/gems/ruby.json", b"{}"),
             ("assets/ruby/textures/block/ruby_block.png", b"png"),
             ("assets/minecraft/atlases/blocks.json", b"{}"),
+            ("assets/minecraft/items/apple.json", b"{}"),
         ];
         let content = hmod("ok", MANIFEST_TEXT, files).unwrap();
-        assert_eq!(content.files.len(), 7);
+        assert_eq!(content.files.len(), 8);
         assert_eq!(
             content.blocks,
             [Block {
@@ -5116,6 +5132,18 @@ capabilities = ["registries"]
         refused(
             "vanilla-asset",
             &[("assets/minecraft/textures/block/stone.png", b"x")],
+        );
+        refused(
+            "nested-item-definition",
+            &[("assets/minecraft/items/sub/apple.json", b"{}")],
+        );
+        refused(
+            "item-definition-wrong-ext",
+            &[("assets/minecraft/items/apple.png", b"x")],
+        );
+        refused(
+            "item-definition-uppercase",
+            &[("assets/minecraft/items/Apple.json", b"{}")],
         );
         refused(
             "vanilla-recipe",
