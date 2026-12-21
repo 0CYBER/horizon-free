@@ -23,6 +23,8 @@ struct Library {
 
 fn verify(folder: &Path, libraries: &[Library]) -> Result<(), String> {
     for library in libraries {
+        // A platform serves its event loop between libraries (Android's UI thread waits).
+        horizon_client::spans::startup::tick("mods.verify");
         if library.identity.split_whitespace().next() != Some(GAME_BUILD_ID)
             || library.identity.split_whitespace().last() != Some(RUSTC_VERSION)
         {
@@ -80,6 +82,7 @@ fn load(folder: &Path) -> Result<Vec<&'static mod_api::__private::native::Native
     verify(folder, &record.libraries)?;
     let mut loaded = Vec::new();
     for row in &record.libraries {
+        horizon_client::spans::startup::tick("mods.open");
         let path = folder.join(&row.file);
         // SAFETY: loading native code is an explicit trust boundary. Keep every handle forever,
         // including on refusal, so returned Rust references and function pointers never dangle.
@@ -155,10 +158,12 @@ pub fn main() {
         // generated `main` did: a factory may call a patched function, and a refused install stops
         // the start before any mod code beyond the installs has run.
         for library in &libraries {
+            horizon_client::spans::startup::tick("mods.installs");
             installs.extend((library.installs)());
         }
         horizon_client::entry::installed(&installs);
         for library in libraries {
+            horizon_client::spans::startup::tick("mods.entries");
             entries.extend((library.entries)());
             slots.extend((library.slots)());
             built.extend_from_slice(library.built);
