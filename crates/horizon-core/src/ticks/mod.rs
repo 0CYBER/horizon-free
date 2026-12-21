@@ -153,7 +153,7 @@ impl ChunkTicks {
     /// loaded. Shrinking keeps the queue's order.
     fn trim(&mut self) {
         // The position set also holds the saved and deferred ticks not unpacked/woken yet.
-        if self.pending.as_ref().is_some_and(|p| !p.is_empty()) || !self.deferred.is_empty() {
+        if self.has_pending() || !self.deferred.is_empty() {
             return;
         }
         let len = self.queue.values.len();
@@ -195,6 +195,9 @@ impl ChunkTicks {
     }
     pub fn has_scheduled(&self, pos: BlockPos, kind: TickTypeId) -> bool {
         self.positions.contains(&(kind, pos))
+    }
+    pub fn has_pending(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p| !p.is_empty())
     }
     pub fn count(&self) -> usize {
         self.queue.values.len() + self.pending.as_ref().map_or(0, Vec::len) + self.deferred.len()
@@ -936,6 +939,61 @@ mod tests {
         level.tick(30, 10, |_| true, |_, _| ran += 1).unwrap();
         assert_eq!(ran, 2);
     }
+
+    #[test]
+    fn has_pending_tracks_unpacked_saved_ticks() {
+        let pos = ChunkPos::new(0, 0);
+        let block = BlockPos::new(3, 64, 5);
+        let saved = SavedTick {
+            kind: TickTypeId(7),
+            pos: block,
+            delay: 2,
+            priority: TickPriority::Normal,
+        };
+
+        assert!(!ChunkTicks::default().has_pending());
+        assert!(!ChunkTicks::from_saved(Vec::new()).has_pending());
+
+        let mut chunk = ChunkTicks::from_saved(vec![saved]);
+        assert!(chunk.has_pending());
+        chunk.unpack(10);
+        assert!(!chunk.has_pending());
+
+        let mut level = LevelTicks::default();
+        assert!(!level.has_pending(pos));
+        level
+            .add_chunk(pos, ChunkTicks::from_saved(vec![saved]))
+            .unwrap();
+        assert!(level.has_pending(pos));
+        assert_eq!(
+            level.schedule(ScheduledTick {
+                kind: saved.kind,
+                pos: block,
+                trigger_tick: 15,
+                priority: TickPriority::Normal,
+                sub_tick_order: 1,
+            }),
+            ScheduleResult::Duplicate
+        );
+
+        level.unpack_chunk(pos, 10);
+        assert!(!level.has_pending(pos));
+        let mut ran = Vec::new();
+        level
+            .tick(12, 10, |_| true, |_, t| ran.push((t.pos, t.trigger_tick)))
+            .unwrap();
+        assert_eq!(ran, vec![(block, 12)]);
+        assert_eq!(
+            level.schedule(ScheduledTick {
+                kind: saved.kind,
+                pos: block,
+                trigger_tick: 15,
+                priority: TickPriority::Normal,
+                sub_tick_order: 2,
+            }),
+            ScheduleResult::Added
+        );
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1055,6 +1113,11 @@ impl LevelTicks {
     }
     pub fn chunk(&self, pos: ChunkPos) -> Option<&ChunkTicks> {
         self.chunks.get(&pos.pack())
+    }
+    pub fn has_pending(&self, pos: ChunkPos) -> bool {
+        self.chunks
+            .get(&pos.pack())
+            .is_some_and(ChunkTicks::has_pending)
     }
     pub fn unpack_chunk(&mut self, pos: ChunkPos, game_time: i64) {
         if let Some(chunk) = self.chunks.get_mut(&pos.pack()) {

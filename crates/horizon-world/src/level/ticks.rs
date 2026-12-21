@@ -428,6 +428,10 @@ impl Ticks {
         self.blocks
             .has_scheduled(pos, TickTypeId(u32::from(block.0)))
     }
+    /// Whether the stored chunk `pos` still holds unpacked saved block or fluid ticks.
+    pub fn has_pending(&self, pos: ChunkPos) -> bool {
+        self.blocks.has_pending(pos) || self.fluids.has_pending(pos)
+    }
     pub fn will_block_tick_this_tick(&mut self, pos: BlockPos, block: BlockId) -> bool {
         let pos = self.stored(pos);
         self.blocks
@@ -804,5 +808,69 @@ mod region_tests {
                 .blocks
                 .has_scheduled(BlockPos::new(642, 64, 2), TickTypeId(6))
         );
+    }
+
+    #[test]
+    fn has_pending_tracks_block_and_fluid_ticks_across_lend_and_unpack() {
+        use crate::fluid::FluidKind;
+        use horizon_core::{
+            position::ChunkPos,
+            ticks::{ChunkTicks, SavedTick, TickTypeId},
+        };
+        let block_chunk = ChunkPos::new(1, 0);
+        let fluid_chunk = ChunkPos::new(2, 0);
+        let empty_chunk = ChunkPos::new(3, 0);
+        let saved_block = SavedTick {
+            kind: TickTypeId(4),
+            pos: BlockPos::new(17, 64, 2),
+            delay: 1,
+            priority: TickPriority::Normal,
+        };
+        let saved_fluid = SavedTick {
+            kind: TickTypeId(FluidKind::Water.tick_type_id()),
+            pos: BlockPos::new(34, 64, 2),
+            delay: 2,
+            priority: TickPriority::Normal,
+        };
+
+        let mut ticks = Ticks::new(0);
+        ticks
+            .add_chunk(
+                block_chunk,
+                ChunkTicks::from_saved(vec![saved_block]),
+                ChunkTicks::default(),
+            )
+            .unwrap();
+        ticks
+            .add_chunk(
+                fluid_chunk,
+                ChunkTicks::default(),
+                ChunkTicks::from_saved(vec![saved_fluid]),
+            )
+            .unwrap();
+        ticks.add_empty_chunk(empty_chunk).unwrap();
+
+        assert!(ticks.has_pending(block_chunk));
+        assert!(ticks.has_pending(fluid_chunk));
+        assert!(!ticks.has_pending(empty_chunk));
+
+        let region_chunks = vec![vec![block_chunk, fluid_chunk, empty_chunk]];
+        let mut lent = ticks.lend(&region_chunks, &[1], 0);
+        assert!(!ticks.has_pending(block_chunk));
+        assert!(!ticks.has_pending(fluid_chunk));
+        assert!(lent[0].has_pending(block_chunk));
+        assert!(lent[0].has_pending(fluid_chunk));
+        assert!(!lent[0].has_pending(empty_chunk));
+
+        lent[0].blocks.unpack_chunk(block_chunk, 10);
+        assert!(!lent[0].has_pending(block_chunk));
+        assert!(lent[0].has_pending(fluid_chunk));
+
+        ticks.take_back(lent.remove(0), &region_chunks[0]);
+        assert!(!ticks.has_pending(block_chunk));
+        assert!(ticks.has_pending(fluid_chunk));
+
+        ticks.fluids.unpack_chunk(fluid_chunk, 20);
+        assert!(!ticks.has_pending(fluid_chunk));
     }
 }

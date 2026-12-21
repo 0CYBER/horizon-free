@@ -1460,6 +1460,12 @@ impl Game<'_> {
         part.world.dirty_light.extend(unlit);
         w.world = part.world;
         w.block_ticks = part.ticks;
+        w.tick_chunks.clear();
+        for &key in w.world.chunks.keys() {
+            if w.block_ticks.has_pending(ChunkPos::new(key.0, key.1)) {
+                w.tick_chunks.wait(key);
+            }
+        }
         w.random_tick_sections = part.sections;
         w.rand_sequences = part.sequences;
         w.mobs.extend(part.mobs);
@@ -1687,6 +1693,12 @@ impl Game<'_> {
                 std::panic::resume_unwind(e);
             }
         });
+        w.tick_chunks.clear();
+        for &pos in chunks {
+            if self.block_ticks.has_pending(pos) {
+                self.tick_chunks.wait((pos.x, pos.z));
+            }
+        }
         // The chunks are this game's streamer's now, as they were its lender's before.
         let unlit = w
             .streaming
@@ -8641,6 +8653,211 @@ pub(super) mod tests {
                     a.block_ticks.comparator_outputs.get(&comp_pos),
                     Some(&12),
                     "live comparator output must not be overwritten by stale saved NBT"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn pending_chunk_ticks_unpack_after_region_lend_and_take_back() {
+        use horizon_core::position::BlockPos;
+        use horizon_core::ticks::{SavedTick, ScheduleResult, TickPriority, TickTypeId};
+        use horizon_world::level::BlockId;
+
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, spare, _shared, spares| {
+                spares.give(spare);
+
+                // Ensure both (300, 0) and (301, 0) are surrounded (3x3 neighbours loaded) inside
+                // the far player's region, while starting unlit (FULL, not yet ticking).
+                for dz in -1..=1 {
+                    let key = (302, dz);
+                    a.world
+                        .chunks
+                        .insert(key, Arc::new(horizon_client::chunk::Chunk::empty(302, dz)));
+                }
+
+                let lend_key = (300, 0);
+                let return_key = (301, 0);
+                let lend_chunk = ChunkPos::new(lend_key.0, lend_key.1);
+                let return_chunk = ChunkPos::new(return_key.0, return_key.1);
+                let lend_block = BlockPos::new(lend_key.0 * 16 + 3, 64, 5);
+                let return_block = BlockPos::new(return_key.0 * 16 + 4, 64, 6);
+                let tick_block_id = BlockId(1);
+                let saved_lend = SavedTick {
+                    kind: TickTypeId(u32::from(tick_block_id.0)),
+                    pos: lend_block,
+                    delay: 1,
+                    priority: TickPriority::Normal,
+                };
+                let saved_return = SavedTick {
+                    kind: TickTypeId(u32::from(tick_block_id.0)),
+                    pos: return_block,
+                    delay: 1,
+                    priority: TickPriority::Normal,
+                };
+
+                for (key, saved) in [(lend_key, saved_lend), (return_key, saved_return)] {
+                    a.world.chunks.mutate_chunk(key, |c| {
+                        let c = Arc::make_mut(c);
+                        c.lit = false;
+                        c.saved = Some(Arc::new(horizon_client::chunk::ChunkExtras {
+                            block_ticks: vec![saved],
+                            ..Default::default()
+                        }));
+                    });
+                }
+
+                // Register at FULL (not yet ticking): saved ticks move into ChunkTicks.pending and
+                // saved.block_ticks is consumed.
+                a.sync_tick_chunks();
+                a.start_ticking_chunks();
+                assert!(a.block_ticks.has_pending(lend_chunk));
+                assert!(a.block_ticks.has_pending(return_chunk));
+                assert!(
+                    a.world.chunks[&lend_key]
+                        .saved
+                        .as_ref()
+                        .unwrap()
+                        .block_ticks
+                        .is_empty()
+                );
+                assert_eq!(
+                    a.block_ticks.schedule_block(
+                        10,
+                        lend_block,
+                        tick_block_id,
+                        2,
+                        TickPriority::Normal,
+                    ),
+                    ScheduleResult::Duplicate,
+                    "unpacked pending tick must still block duplicate schedules before unpack"
+                );
+
+                // Transfer the far region into a worker via region_topology (carve_into -> lend_region).
+                let mut born = a.region_topology().born.into_iter().next().unwrap();
+                let chunks = chunks_of(&born.game);
+                assert!(chunks.contains(&lend_chunk));
+                assert!(chunks.contains(&return_chunk));
+
+                // Server observes departure before landing.
+                a.sync_tick_chunks();
+                assert!(a.block_ticks.blocks.chunk(lend_chunk).is_none());
+                assert!(a.block_ticks.blocks.chunk(return_chunk).is_none());
+
+                // On the worker while both chunks remain FULL (unlit), pending ticks stay unpacked.
+                born.game.world.game_time = 100;
+                born.game.update_chunk_tickets();
+                born.game.sync_tick_chunks();
+                born.game.start_ticking_chunks();
+                assert!(born.game.block_ticks.has_pending(lend_chunk));
+                assert!(born.game.block_ticks.has_pending(return_chunk));
+
+                // Promote only lend_key to ticking on the worker: its pending tick must unpack,
+                // run, and free the position for future schedules.
+                born.game.world.chunks.mutate_chunk(lend_key, |c| {
+                    Arc::make_mut(c).lit = true;
+                });
+                assert!(crate::game::ticking_chunk(
+                    &born.game.world,
+                    lend_key.0,
+                    lend_key.1
+                ));
+                assert!(
+                    born.game
+                        .tickets
+                        .levels()
+                        .loaded_ticking(lend_key.0, lend_key.1)
+                );
+                born.game.sync_tick_chunks();
+                born.game.start_ticking_chunks();
+                assert!(
+                    !born.game.block_ticks.has_pending(lend_chunk),
+                    "lend_region must preserve waiting registration so pending ticks unpack"
+                );
+                assert!(
+                    born.game.block_ticks.has_pending(return_chunk),
+                    "non-ticking chunk must stay unpacked until it becomes ticking"
+                );
+
+                let mut ran = Vec::new();
+                born.game
+                    .block_ticks
+                    .blocks
+                    .tick(100, 100, |_| true, |_, t| ran.push((t.pos, t.trigger_tick)))
+                    .unwrap();
+                assert_eq!(ran, vec![(lend_block, 100)]);
+                assert_eq!(
+                    born.game.block_ticks.schedule_block(
+                        101,
+                        lend_block,
+                        tick_block_id,
+                        2,
+                        TickPriority::Normal,
+                    ),
+                    ScheduleResult::Added,
+                    "scheduling at the unpacked position must succeed instead of returning Duplicate"
+                );
+                let mut ran_rescheduled = Vec::new();
+                born.game
+                    .block_ticks
+                    .blocks
+                    .tick(103, 100, |_| true, |_, t| {
+                        ran_rescheduled.push((t.pos, t.trigger_tick));
+                    })
+                    .unwrap();
+                assert_eq!(ran_rescheduled, vec![(lend_block, 103)]);
+
+                // Return the worker's chunks back via take_region_back with return_chunk still
+                // holding unpacked pending ticks.
+                a.take_region_back(&mut born.game, &chunks);
+                assert!(a.block_ticks.has_pending(return_chunk));
+
+                // Still unlit on the server: must remain unpacked across sync + start_ticking.
+                a.world.game_time = 200;
+                a.sync_tick_chunks();
+                a.start_ticking_chunks();
+                assert!(a.block_ticks.has_pending(return_chunk));
+
+                // Now promote return_key to ticking on the server: its pending tick must unpack,
+                // run, and allow subsequent schedules at the same position.
+                a.world.chunks.mutate_chunk(return_key, |c| {
+                    Arc::make_mut(c).lit = true;
+                });
+                assert!(a.streaming.set_forced(return_key.0, return_key.1, true));
+                a.update_chunk_tickets();
+                assert!(crate::game::ticking_chunk(
+                    &a.world,
+                    return_key.0,
+                    return_key.1
+                ));
+                assert!(a.tickets.levels().loaded_ticking(return_key.0, return_key.1));
+                a.sync_tick_chunks();
+                a.start_ticking_chunks();
+                assert!(
+                    !a.block_ticks.has_pending(return_chunk),
+                    "take_region_back must preserve waiting registration so pending ticks unpack"
+                );
+
+                let mut ran_back = Vec::new();
+                a.block_ticks
+                    .blocks
+                    .tick(200, 100, |_| true, |_, t| {
+                        ran_back.push((t.pos, t.trigger_tick));
+                    })
+                    .unwrap();
+                assert_eq!(ran_back, vec![(return_block, 200)]);
+                assert_eq!(
+                    a.block_ticks.schedule_block(
+                        201,
+                        return_block,
+                        tick_block_id,
+                        2,
+                        TickPriority::Normal,
+                    ),
+                    ScheduleResult::Added,
+                    "scheduling after take_region_back unpack must succeed instead of returning Duplicate"
                 );
             });
         });
