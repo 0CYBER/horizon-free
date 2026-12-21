@@ -43,12 +43,15 @@ thread_local! {
 }
 
 /// Whether metadata waits until after the snapshot pass.
+/// Metadata is always built serially on the owning thread (because `Mob` contains non-`Sync`
+/// interior-mutable state), so deferring in production only allocates an extra `Vec<Waiting>`
+/// and walks the mob list a second time.
 fn deferring() -> bool {
     #[cfg(test)]
     if let Some(defer) = DEFER.with(std::cell::Cell::get) {
         return defer;
     }
-    horizon_client::parallel::lanes() > 1
+    false
 }
 
 /// What a waiting mob needs besides the mob: (its slot in the states, its index in the mobs, the

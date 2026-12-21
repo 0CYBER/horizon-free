@@ -171,6 +171,22 @@ pub(super) struct SculkState {
     /// first active tick primes instead of replaying what happened while
     /// nothing could hear it.
     trackers_primed: bool,
+    /// Reusable per-tick scratch buffers to avoid reallocating every tick in
+    /// `sculk_step_on` and `tick_mob_sculk_events`.
+    standing_scratch: Vec<Standing>,
+    mob_snapshot_scratch: Vec<(
+        u32,
+        [f64; 3],
+        bool,
+        bool,
+        Species,
+        u64,
+        Option<u32>,
+        u32,
+        bool,
+    )>,
+    mob_slots_scratch: Option<MobSlots>,
+    alive_scratch: FxHashSet<u32>,
 }
 
 /// The player who set a shrieker off, as far as their warden spawn tracker
@@ -1914,7 +1930,8 @@ impl Game<'_> {
             return;
         }
         self.sculk_step_on_player();
-        let mut standing: Vec<Standing> = Vec::new();
+        let mut standing = std::mem::take(&mut self.sculk.standing_scratch);
+        standing.clear();
         for m in &self.mobs {
             if m.alive() && m.on_ground {
                 standing.push(Standing::of(Who::Mob(m.id).into(), m.position));
@@ -1961,6 +1978,8 @@ impl Game<'_> {
             standing.push(Standing::of(EventSource::Entity(a.id), a.position));
         }
         self.sculk_stand_on(&standing);
+        standing.clear();
+        self.sculk.standing_scratch = standing;
     }
     /// `stepOn` for the player in place: the host, or a guest swapped in
     /// (`guest_server_tick`), as a server has no player of its own.
@@ -3136,50 +3155,45 @@ impl Game<'_> {
     }
 
     pub(in crate::game) fn tick_mob_sculk_events(&mut self) {
-        let snapshot: Vec<(
-            u32,
-            [f64; 3],
-            bool,
-            bool,
-            Species,
-            u64,
-            Option<u32>,
-            u32,
-            bool,
-        )> = self
-            .mobs
-            .iter()
-            .filter(|m| m.alive())
-            .map(|m| {
-                (
-                    m.id,
-                    [m.position.x, m.position.y, m.position.z],
-                    m.on_ground,
-                    m.fluids.in_water,
-                    m.species(),
-                    m.combat.damage_count(),
-                    m.extra.mount,
-                    m.age,
-                    m.species() == Species::Bat && horizon_client::mobs::bat::resting(m),
-                )
-            })
-            .collect();
-        let mut by_id = FxHashMap::default();
+        let mut snapshot = std::mem::take(&mut self.sculk.mob_snapshot_scratch);
+        snapshot.clear();
+        snapshot.extend(self.mobs.iter().filter(|m| m.alive()).map(|m| {
+            (
+                m.id,
+                [m.position.x, m.position.y, m.position.z],
+                m.on_ground,
+                m.fluids.in_water,
+                m.species(),
+                m.combat.damage_count(),
+                m.extra.mount,
+                m.age,
+                m.species() == Species::Bat && horizon_client::mobs::bat::resting(m),
+            )
+        }));
+        let mut slots = self
+            .sculk
+            .mob_slots_scratch
+            .take()
+            .unwrap_or_else(|| MobSlots {
+                by_id: FxHashMap::default(),
+                listeners: Vec::new(),
+                next_entity: 0,
+            });
+        slots.by_id.clear();
+        slots.by_id.reserve(self.mobs.len());
         for (i, m) in self.mobs.iter().enumerate() {
-            by_id.entry(m.id).or_insert(i);
+            slots.by_id.entry(m.id).or_insert(i);
         }
-        let listeners = self
-            .mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| matches!(m.species(), Species::Warden | Species::Allay))
-            .map(|(i, m)| (i, m.id))
-            .collect();
-        self.sculk.mob_slots = Some(MobSlots {
-            by_id,
-            listeners,
-            next_entity: self.next_entity,
-        });
+        slots.listeners.clear();
+        slots.listeners.extend(
+            self.mobs
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| matches!(m.species(), Species::Warden | Species::Allay))
+                .map(|(i, m)| (i, m.id)),
+        );
+        slots.next_entity = self.next_entity;
+        self.sculk.mob_slots = Some(slots);
         self.sculk.teleported.clear();
         // Steps, landings, splashes, flaps and stepping on redstone ore come
         // from the mob's own tick (Entity.move, LivingEntity.aiStep's
@@ -3189,8 +3203,17 @@ impl Game<'_> {
         // mobs tick). Damage and mounting are raised by `hurt` and
         // `startRiding`, ticking or not.
         let ticking = self.entity_ticking_area();
-        for (id, mut at, mut on_ground, mut in_water, species, mut damaged, mut vehicle, age, resting) in
-            snapshot
+        for &(
+            id,
+            mut at,
+            mut on_ground,
+            mut in_water,
+            species,
+            mut damaged,
+            mut vehicle,
+            age,
+            resting,
+        ) in &snapshot
         {
             // A mob a hook moved after the snapshot ticks from where it is
             // now: `last` was reset there, so no step is walked. Its mount
@@ -3265,8 +3288,12 @@ impl Game<'_> {
                 }
             }
         }
-        self.sculk.mob_slots = None;
-        let alive: FxHashSet<u32> = self.mobs.iter().map(|m| m.id).collect();
+        snapshot.clear();
+        self.sculk.mob_snapshot_scratch = snapshot;
+        self.sculk.mob_slots_scratch = self.sculk.mob_slots.take();
+        let mut alive = std::mem::take(&mut self.sculk.alive_scratch);
+        alive.clear();
+        alive.extend(self.mobs.iter().map(|m| m.id));
         self.sculk.damaged.retain(|id, _| alive.contains(id));
         self.sculk.steps.retain(|who, _| match who {
             Who::Player => true,
@@ -3276,6 +3303,8 @@ impl Game<'_> {
             Who::Player => true,
             Who::Mob(id) => alive.contains(id),
         });
+        alive.clear();
+        self.sculk.alive_scratch = alive;
     }
     /// Where the vehicle `id` stands: a mob, boat, minecart or cushion.
     fn vehicle_position(&mut self, id: u32) -> Option<[f64; 3]> {

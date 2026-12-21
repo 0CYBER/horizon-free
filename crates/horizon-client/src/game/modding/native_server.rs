@@ -946,7 +946,8 @@ impl Game<'_> {
         };
         // Construct from the online records, not the live-body resolver: outer
         // players remain connected while their bodies are displaced by a turn.
-        host.hub
+        let mut players: Vec<PlayerRef> = host
+            .hub
             .online_players()
             .map(|g| {
                 mod_api::__private::game::player_ref(
@@ -954,14 +955,15 @@ impl Game<'_> {
                     g.uuid,
                 )
             })
-            // The players other regions hold, and with regions on the server's own when this is a region.
-            .chain(host.hub.far_players().into_iter().map(|player| {
-                mod_api::__private::game::player_ref(
-                    mod_api::EntityRef::new(epoch, player.entity_id),
-                    player.uuid,
-                )
-            }))
-            .collect()
+            .collect();
+        // The players other regions hold, and with regions on the server's own when this is a region.
+        host.hub.for_each_far_player_id(|entity_id, uuid| {
+            players.push(mod_api::__private::game::player_ref(
+                mod_api::EntityRef::new(epoch, entity_id),
+                uuid,
+            ));
+        });
+        players
     }
 
     /// Find a connected player by their account name, case-insensitively.

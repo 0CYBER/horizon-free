@@ -1208,6 +1208,15 @@ impl Shared {
             .map(FarPlayer::of)
             .collect()
     }
+    /// Visit `(entity_id, uuid)` of every player of the other hubs, without cloning
+    /// [`FarPlayer`] names, places or senders.
+    pub fn roster_far_ids(&self, own: impl Fn(u32) -> bool, mut visit: impl FnMut(u32, u128)) {
+        for e in self.roster.lock().unwrap().iter() {
+            if !own(e.conn) {
+                visit(e.entity_id, e.uuid);
+            }
+        }
+    }
     /// The far-terrain seat of `conn` if they are in the roster for `dimension` (or have no
     /// recorded place yet), so a terrain-view change on another hub can unsettle it at once.
     pub fn roster_far_seat(&self, conn: u32, dimension: &str) -> Option<Arc<crate::lod_net::Seat>> {

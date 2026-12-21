@@ -379,8 +379,12 @@ impl Game<'_> {
         // distinct vehicle on it, instead of hashing every entity. That
         // wins while mounts are few; crowded vehicles keep the maps.
         if mounted <= 32 {
-            let mut mob_cache: HashMap<u32, Option<(Vec3, Option<u32>, bool)>> = HashMap::new();
-            let mut vehicle_cache: HashMap<u32, Option<(Vec3, bool)>> = HashMap::new();
+            let mut mob_cache: horizon_client::fast_hash::FxHashMap<
+                u32,
+                Option<(Vec3, Option<u32>, bool)>,
+            > = horizon_client::fast_hash::FxHashMap::default();
+            let mut vehicle_cache: horizon_client::fast_hash::FxHashMap<u32, Option<(Vec3, bool)>> =
+                horizon_client::fast_hash::FxHashMap::default();
             // The full maps below keep, per id, the last mob, cart and boat
             // and the first of every other carrier kind (boats over carts);
             // these scans keep that precedence while touching only the
@@ -468,13 +472,17 @@ impl Game<'_> {
             }
         } else {
             // Resident mob vehicles by id: (position, mount, removed).
-            let mobs: HashMap<u32, (Vec3, Option<u32>, bool)> = self
-                .mobs
-                .iter()
-                .map(|m| (m.id, (m.position, m.extra.mount, m.removed)))
-                .collect();
+            let mut mobs: horizon_client::fast_hash::FxHashMap<u32, (Vec3, Option<u32>, bool)> =
+                horizon_client::fast_hash::FxHashMap::with_capacity_and_hasher(
+                    self.mobs.len(),
+                    Default::default(),
+                );
+            for m in &self.mobs {
+                mobs.insert(m.id, (m.position, m.extra.mount, m.removed));
+            }
             // Resident non-mob vehicles by id: (position, ticked this tick).
-            let mut vehicles: HashMap<u32, (Vec3, bool)> = HashMap::new();
+            let mut vehicles: horizon_client::fast_hash::FxHashMap<u32, (Vec3, bool)> =
+                horizon_client::fast_hash::FxHashMap::default();
             for c in &self.carts {
                 vehicles.insert(c.id, (c.position, c.last_tick == Some(self.ticks)));
             }
@@ -520,8 +528,8 @@ impl Game<'_> {
     fn passenger_chain_ticks(
         &self,
         start: u32,
-        mobs: &HashMap<u32, (Vec3, Option<u32>, bool)>,
-        vehicles: &HashMap<u32, (Vec3, bool)>,
+        mobs: &horizon_client::fast_hash::FxHashMap<u32, (Vec3, Option<u32>, bool)>,
+        vehicles: &horizon_client::fast_hash::FxHashMap<u32, (Vec3, bool)>,
         ticking: &impl Fn(i32, i32) -> bool,
         just_ticked: &horizon_client::fast_hash::FxHashSet<u32>,
     ) -> bool {
