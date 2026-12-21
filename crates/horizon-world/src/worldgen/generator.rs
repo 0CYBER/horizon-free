@@ -577,53 +577,28 @@ impl BiomeCache {
     }
 }
 
-struct LatticeCache(Box<[RwLock<FxHashMap<(i32, i32), Arc<Vec<LatticeSamples>>>>]>);
-impl LatticeCache {
+type LatticeCache = PositionCache<Arc<Vec<LatticeSamples>>, LATTICE_CACHE_LIMIT>;
+type CarverCache = PositionCache<BiomeId, CARVER_CACHE_LIMIT>;
+
+struct PositionCache<V, const LIMIT: usize>(Box<[RwLock<FxHashMap<(i32, i32), V>>]>);
+impl<V: Clone, const LIMIT: usize> PositionCache<V, LIMIT> {
     fn new() -> Self {
         Self((0..CACHE_SHARDS).map(|_| RwLock::default()).collect())
     }
-    fn get(&self, key: &(i32, i32)) -> Option<Arc<Vec<LatticeSamples>>> {
+    fn get(&self, key: &(i32, i32)) -> Option<V> {
         self.0[shard_of(*key, CACHE_SHARDS)]
             .read()
             .unwrap()
             .get(key)
             .cloned()
     }
-    fn insert(&self, key: (i32, i32), value: Arc<Vec<LatticeSamples>>) {
+    fn insert(&self, key: (i32, i32), value: V) {
         let mut shard = self.0[shard_of(key, CACHE_SHARDS)].write().unwrap();
-        if shard.len() >= (LATTICE_CACHE_LIMIT / CACHE_SHARDS).max(1) {
-            shard.clear();
-        }
-        shard.insert(key, value);
-    }
-    fn clear(&self) {
-        let mut dropped = Vec::with_capacity(CACHE_SHARDS);
-        for shard in &self.0 {
-            let old = std::mem::take(&mut *shard.write().unwrap());
-            dropped.push(old);
-        }
-        drop(dropped);
-    }
-}
-
-struct CarverCache(Box<[RwLock<FxHashMap<(i32, i32), BiomeId>>]>);
-impl CarverCache {
-    fn new() -> Self {
-        Self((0..CACHE_SHARDS).map(|_| RwLock::default()).collect())
-    }
-    fn get(&self, key: &(i32, i32)) -> Option<BiomeId> {
-        self.0[shard_of(*key, CACHE_SHARDS)]
-            .read()
-            .unwrap()
-            .get(key)
-            .copied()
-    }
-    fn insert(&self, key: (i32, i32), value: BiomeId) {
-        let mut shard = self.0[shard_of(key, CACHE_SHARDS)].write().unwrap();
-        if shard.len() >= (CARVER_CACHE_LIMIT / CACHE_SHARDS).max(1) {
-            shard.clear();
-        }
-        shard.insert(key, value);
+        let evicted =
+            (shard.len() >= (LIMIT / CACHE_SHARDS).max(1)).then(|| std::mem::take(&mut *shard));
+        let replaced = shard.insert(key, value);
+        drop(shard);
+        drop((evicted, replaced));
     }
     fn clear(&self) {
         let mut dropped = Vec::with_capacity(CACHE_SHARDS);
