@@ -571,9 +571,20 @@ struct Pass {
     /// `scale.<program>` (scale, offset x, offset y): the pass draws only that part of its
     /// buffers and keeps the rest.
     viewport: Option<[f32; 3]>,
+    /// Bitmask of `@location(k)` outputs (`k < 32`) statically proven to overwrite every pixel
+    /// without blending when `viewport.is_none()` (4-channel targets with `ColorWrites::ALL`, or
+    /// non-storage float/normalized 3-channel RGB targets with `ColorWrites::COLOR` whose alpha
+    /// stays `1.0` via `LoadOp::Clear(wgpu::Color::BLACK)`).
+    overwrite_locations: u32,
 }
 
 impl Pass {
+    fn can_overwrite(&self, location: u32) -> bool {
+        self.viewport.is_none()
+            && location < 32
+            && (self.overwrite_locations & (1u32 << location)) != 0
+    }
+
     /// Back to the uniform values the pass was made with, and no bind groups.
     fn reset_history(&mut self) {
         self.block.clone_from(&self.initial_block);
@@ -805,6 +816,9 @@ pub struct PackPost {
     /// Labels of render passes opened for solid terrain (`TerrainList::Solid*`) in the last draw.
     #[cfg(test)]
     recorded_solid_terrain_passes: Vec<String>,
+    /// Actual attachment load ops recorded during `run()` for post passes.
+    #[cfg(test)]
+    recorded_post_loads: Vec<(String, u32, wgpu::LoadOp<wgpu::Color>)>,
     /// `depthtex0` at the screen's centre, read back for `centerDepthSmooth`.
     center_depth: Option<super::pack_center_depth::CenterDepth>,
     export_depth_since: Option<std::time::Instant>,
@@ -2249,6 +2263,29 @@ fn build_pass(
     } else {
         (written & !kept) ^ mask(&p.flips)
     };
+    let overwrite_locations = if geometry.is_none() && !final_pass && !sink {
+        let proven = horizon_shaders::post_overwrite_locations(&program.vertex, &program.fragment);
+        writes
+            .iter()
+            .filter(|&&(location, buffer)| {
+                location < 32
+                    && proven.contains(&location)
+                    && targets
+                        .get(location as usize)
+                        .and_then(|t| t.as_ref())
+                        .is_some_and(|t| {
+                            t.blend.is_none()
+                                && (t.write_mask == wgpu::ColorWrites::ALL
+                                    || (!p.group.shadow()
+                                        && pack.rgb & 1 << buffer != 0
+                                        && holds_floats(t.format)
+                                        && t.write_mask == wgpu::ColorWrites::COLOR))
+                        })
+            })
+            .fold(0u32, |mask, &(location, _)| mask | (1u32 << location))
+    } else {
+        0
+    };
     let created = checked(device, || {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some(&p.name),
@@ -2491,6 +2528,7 @@ fn build_pass(
         sink,
         geometry: p.geometry_triangles,
         viewport: (!final_pass && p.scale != [1.0, 0.0, 0.0]).then_some(p.scale),
+        overwrite_locations,
         image_copies,
         snapshots: 0,
     })
@@ -2639,6 +2677,7 @@ fn build_compute(
         image_copies,
         snapshots,
         viewport: None,
+        overwrite_locations: 0,
     })
 }
 
@@ -2678,6 +2717,39 @@ impl Refused {
 }
 
 impl PackPost {
+    #[cfg(test)]
+    fn find_post_pass(&self, name: &str) -> Option<&Pass> {
+        self.passes
+            .iter()
+            .chain(self.shadow_comp.iter())
+            .find(|pass| pass.name == name)
+    }
+
+    #[cfg(test)]
+    pub(super) fn pass_overwrite_state(&self, name: &str) -> Option<(u32, bool)> {
+        self.find_post_pass(name)
+            .map(|pass| (pass.overwrite_locations, pass.viewport.is_none()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn can_overwrite_location(&self, name: &str, location: u32) -> Option<bool> {
+        self.find_post_pass(name)
+            .map(|pass| pass.can_overwrite(location))
+    }
+
+    #[cfg(test)]
+    pub(super) fn recorded_post_load(
+        &self,
+        name: &str,
+        location: u32,
+    ) -> Option<wgpu::LoadOp<wgpu::Color>> {
+        self.recorded_post_loads
+            .iter()
+            .rev()
+            .find(|(pass, loc, _)| pass == name && *loc == location)
+            .map(|(_, _, load)| *load)
+    }
+
     /// The shared atlas's normal and specular paged maps (`paged_maps.rs`), which the programs
     /// drawing its geometry read as `normals` and `specular`; set before the first frame (a pass's
     /// bind groups are kept once made). A missing one reads as the dummy (flat, no specular).
@@ -3716,6 +3788,23 @@ impl PackPost {
             }),
             _ => None,
         };
+        // Three-channel RGB buffers keep alpha = 1 via `ColorWrites::COLOR`, so a full-screen
+        // overwrite clears them with `Color::BLACK` (alpha = 1) instead of loading DRAM tiles,
+        // unless a storage image (`colorimgN`) can write arbitrary alpha into an RGBA-backed texture.
+        let mut passes = passes;
+        let rgb_storage = rgb & storage;
+        if rgb_storage != 0 {
+            for pass in &mut passes {
+                for &(location, buffer) in &pass.writes {
+                    if location < 32
+                        && rgb_storage & 1 << buffer != 0
+                        && formats[buffer] != wgpu::TextureFormat::Rg11b10Ufloat
+                    {
+                        pass.overwrite_locations &= !(1u32 << location);
+                    }
+                }
+            }
+        }
         let built = Self {
             notes,
             setup_pending: true,
@@ -3763,6 +3852,8 @@ impl PackPost {
             timing: None,
             #[cfg(test)]
             recorded_solid_terrain_passes: Vec::new(),
+            #[cfg(test)]
+            recorded_post_loads: Vec::new(),
             center_depth: None,
             export_depth_since: None,
             custom,
@@ -3923,6 +4014,8 @@ impl PackPost {
         self.export_depth_since = None;
         self.targets = None;
         self.main = 0;
+        #[cfg(test)]
+        self.recorded_post_loads.clear();
         self.mips_valid = 0;
         self.rgb_unset = true;
         self.final_target = None;
@@ -5538,26 +5631,36 @@ impl PackPost {
             }
             let group = self.bind(device, queue, encoder, pass, size);
             let t = self.shadow_targets.as_ref().expect("shadow pass");
+            // Proven full-screen overwrites clear instead of loading stale tile contents.
+            let overwrite = wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            };
             let mut attachments: SmallVec<[Option<wgpu::RenderPassColorAttachment>; BUFFERS]> =
                 SmallVec::new();
+            #[cfg(test)]
+            let mut pass_loads = Vec::new();
             for &(location, buffer) in &pass.writes {
                 let l = location as usize;
                 if attachments.len() <= l {
                     attachments.resize(l + 1, None);
                 }
-                // A shadowcomp shader can leave part of its destination untouched.
-                let ops = wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
+                let ops = if pass.can_overwrite(location) {
+                    overwrite
+                } else {
+                    super::pack_shadow::load()
                 };
+                #[cfg(test)]
+                pass_loads.push((pass.name.clone(), location, ops.load));
                 attachments[l] = t.color(buffer, true).and_then(|v| attach(v, ops));
             }
             if pass.sink {
-                attachments.push(
-                    t.sink
-                        .as_ref()
-                        .and_then(|view| attach(view, super::pack_shadow::load())),
-                );
+                let sink_ops = if pass.viewport.is_none() {
+                    overwrite
+                } else {
+                    super::pack_shadow::load()
+                };
+                attachments.push(t.sink.as_ref().and_then(|view| attach(view, sink_ops)));
             }
             {
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -5576,6 +5679,8 @@ impl PackPost {
                 rp.draw(0..6, 0..1);
             }
             drop(attachments);
+            #[cfg(test)]
+            self.recorded_post_loads.extend(pass_loads);
             if let Some(t) = &mut self.shadow_targets {
                 t.main ^= pass.flip;
             }
@@ -5796,6 +5901,8 @@ impl PackPost {
             }
         }
         self.main = 0;
+        #[cfg(test)]
+        self.recorded_post_loads.clear();
         let main = |m: u16, i: usize| usize::from(m & 1 << i != 0);
         let view = |m: u16, i: usize, alt: bool| {
             targets.color[i]
@@ -6054,27 +6161,46 @@ impl PackPost {
             };
             let mut attachments: SmallVec<[Option<wgpu::RenderPassColorAttachment>; BUFFERS]> =
                 SmallVec::new();
-            // Vertex coverage and fragment discard can leave alternate pixels untouched.
-            // The unused sink can still skip loading its old contents.
-            let ops = if !pass.sink || pass.viewport.is_some() {
-                wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                }
-            } else {
-                overwrite
+            // Proven full-screen overwrites clear instead of loading stale tile contents
+            // (`Color::BLACK` for 3-channel RGB targets to preserve alpha = 1, `Color::TRANSPARENT`
+            // for 4-channel targets); blended/partial/discard/viewport passes keep LoadOp::Load.
+            let load = wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
             };
+            let rgb_overwrite = wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            };
+            #[cfg(test)]
+            let mut pass_loads = Vec::new();
             if final_pass {
                 attachments.push(attach(final_view.as_ref().unwrap_or(screen), overwrite));
                 shown = true;
             } else if pass.sink {
-                attachments.push(attach(&targets.sink, ops));
+                let sink_ops = if pass.viewport.is_none() {
+                    overwrite
+                } else {
+                    load
+                };
+                attachments.push(attach(&targets.sink, sink_ops));
             } else {
                 for &(location, buffer) in &pass.writes {
                     let l = location as usize;
                     if attachments.len() <= l {
                         attachments.resize(l + 1, None);
                     }
+                    let ops = if pass.can_overwrite(location) {
+                        if self.rgb & 1 << buffer != 0 {
+                            rgb_overwrite
+                        } else {
+                            overwrite
+                        }
+                    } else {
+                        load
+                    };
+                    #[cfg(test)]
+                    pass_loads.push((pass.name.clone(), location, ops.load));
                     attachments[l] = view(buffer).and_then(|v| attach(v, ops));
                 }
             }
@@ -6098,6 +6224,9 @@ impl PackPost {
                 }
                 rp.draw(0..6, 0..1);
             }
+            drop(attachments);
+            #[cfg(test)]
+            self.recorded_post_loads.extend(pass_loads);
             self.main ^= pass.flip;
             self.mips_valid &= !pass.written;
         }
@@ -7259,3 +7388,6 @@ mod no_room_tests;
 
 #[cfg(test)]
 mod atlas_size_tests;
+
+#[cfg(test)]
+mod overwrite_load_tests;

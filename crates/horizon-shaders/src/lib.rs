@@ -28,6 +28,7 @@ mod macros;
 mod options;
 mod pack;
 mod post;
+mod post_coverage;
 mod preprocess;
 mod properties;
 mod screens;
@@ -63,6 +64,7 @@ pub use post::{
     ImageSize, IndirectDispatch, Post, PostProgram, STARS_BLEND, ShadowCulling, TRANSLUCENT_BLEND,
     dimension_folder, dimension_folder_named, load_post,
 };
+pub use post_coverage::post_overwrite_locations;
 pub use preprocess::{Diagnostic, Origin, Preprocessed, preprocess};
 pub use properties::{Entry, Note, Properties};
 pub use screens::{Item as ScreenItem, Screens};
