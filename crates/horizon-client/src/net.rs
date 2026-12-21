@@ -158,6 +158,8 @@ pub enum Event {
     /// The server sent us back to configuration (`ClientboundStartConfigurationPacket`):
     /// the game shows `ServerReconfigScreen` until the server logs it in again.
     Reconfiguring,
+    /// Discard the chat saved when leaving Play.
+    ResetChat,
     /// The server sent us back to configuration and finished it again.
     Reconfigured(u64, Arc<Dynamic>),
     /// ClientboundResourcePackPushPacket, in configuration or in play.
@@ -229,6 +231,7 @@ impl Event {
             Self::QuietCommands
             | Self::CustomBooks
             | Self::Reconfiguring
+            | Self::ResetChat
             | Self::ClearDialog
             | Self::PackPop(_) => 0,
             Self::FarTerrain(crate::lod_net::Offer {
@@ -905,7 +908,8 @@ impl Session {
     /// ServerboundAcceptCodeOfConductPacket, sent in configuration.
     pub fn accept_code_of_conduct(&self) {
         let mut writer = self.writer.lock().unwrap();
-        if let Some(w) = writer.as_mut()
+        if self.configuring.load(Ordering::Relaxed)
+            && let Some(w) = writer.as_mut()
             && w.send(&cfg::Serverbound::AcceptCodeOfConduct(Empty).encode())
                 .is_err()
         {
@@ -2702,6 +2706,7 @@ fn configure(
 ) -> Result<Dynamic, Reason> {
     let mut registries = Dynamic::default();
     let mut content_verified = false;
+    let mut reset_chat = false;
     payloads.begin_configuration();
     let mut negotiation =
         horizon_protocol::payload_negotiation::Negotiation::new(payloads.local.manifest.clone());
@@ -2866,6 +2871,8 @@ fn configure(
                     .map_err(|detail| Reason::peer_limit(lang, detail))?;
             }
             cfg::Clientbound::UpdateTags(t) => registries.add_tags(&t),
+            // handleResetChat drops the previous Play listener's saved chat.
+            cfg::Clientbound::ResetChat(_) => reset_chat = !initial,
             cfg::Clientbound::CodeOfConduct(c) => {
                 let _ = send.send(Event::CodeOfConduct(c.text));
             }
@@ -2955,9 +2962,16 @@ fn configure(
                         Ok(())
                     })
                     .map_err(|text| lost.take().unwrap_or_else(|| Reason::plain(text)))?;
+                // Apply the cookie when Play resumes. Waiting for queue space
+                // earlier would block keepalives behind Reconfiguring.
+                if reset_chat {
+                    deliver(send, lang, Event::ResetChat)?;
+                }
                 // Configuration succeeded: the renderers draw each mob variant
                 // with its entry's textures and model.
-                crate::mobs::pack_variants::install_synced_looks(&registries);
+                if initial || !registries.registries.is_empty() {
+                    crate::mobs::pack_variants::install_synced_looks(&registries);
+                }
                 return Ok(registries);
             }
             _ => {}
@@ -5226,6 +5240,9 @@ mod tests {
             "configuring never turned after the acknowledgement"
         );
         play.server
+            .send(&cfg::Clientbound::ResetChat(Empty).encode())
+            .unwrap();
+        play.server
             .send(&cfg::Clientbound::KeepAlive(cfg::KeepAlive { id: 5 }).encode())
             .unwrap();
         assert_eq!(
@@ -5372,6 +5389,12 @@ mod tests {
         );
         // The game thread still ticks the old level: nothing of it goes out.
         session.send(tick_end.clone());
+        session.accept_code_of_conduct();
+        let (id, body) = server.recv().unwrap();
+        assert_eq!(
+            cfg::Serverbound::decode(id, &body).unwrap(),
+            cfg::Serverbound::AcceptCodeOfConduct(Empty)
+        );
         server
             .send(&cfg::Clientbound::FinishConfiguration(Empty).encode())
             .unwrap();
@@ -5381,6 +5404,8 @@ mod tests {
             cfg::Serverbound::FinishConfiguration(Empty)
         );
         // Before the game thread processes Event::Reconfigured, stale-epoch sends are still dropped.
+        // A delayed answer to the configuration screen must also stay off the wire.
+        session.accept_code_of_conduct();
         session.send(tick_end.clone());
         let deadline = std::time::Instant::now() + WAIT;
         let mut reconfigured_epoch = None;

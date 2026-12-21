@@ -168,6 +168,10 @@ impl Game<'_> {
                 // new LocalPlayer (slot 0, no effects, riding nothing: the server
                 // pairs a vehicle again with ClientboundSetPassengersPacket).
                 self.selected = 0;
+                self.cooldowns = Default::default();
+                self.shield_cooldown = 0;
+                self.stats = Default::default();
+                self.mining = None;
                 self.potions.effects.clear();
                 self.riding = None;
                 if let Some(player) = self.player.as_mut() {
@@ -175,6 +179,14 @@ impl Game<'_> {
                 }
                 if let Some(r) = self.remote.as_mut() {
                     r.carried.set(Some(0));
+                    r.destroying = None;
+                    r.destroying_item = None;
+                    r.is_destroying = false;
+                    r.destroy_delay = 0;
+                    r.stop_mining = false;
+                    r.input = Default::default();
+                    r.pending_keys.clear();
+                    r.flash_on_set_health = false;
                     // handleLogin makes a new ClientLevel: its predictions count from 0.
                     r.sequence = 0;
                     // handleLogin: the new LocalPlayer starts at tickCount 0.

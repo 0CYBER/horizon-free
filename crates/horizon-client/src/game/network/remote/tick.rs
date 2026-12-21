@@ -81,6 +81,17 @@ impl Game<'_> {
 
     /// One client tick while connected (Minecraft.tick with a ClientLevel).
     pub(super) fn tick_remote_body(&mut self) -> Result<()> {
+        // ServerReconfigScreen still counts down to its disconnect button.
+        // There is no ClientLevel or game mode to tick until Login, even
+        // after the connection has switched back to the Play protocol.
+        if self
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.reconfiguring.is_some())
+        {
+            self.ticks += 1;
+            return Ok(());
+        }
         self.tick_remote_level()?;
         // Its rockets tick after the player (even waiting for chunks), then ParticleEngine.tick.
         self.tick_own_rockets();
