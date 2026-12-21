@@ -59,7 +59,7 @@ pub(super) const HELP: &[&str] = &[
     "drop [all]                     drop one of the held item (all: the stack)",
     "open-inventory                 open the inventory screen",
     "click-button LABEL             click a button of the open screen or menu by its label",
-    "click-at X Y [right]           click at GUI pixel X Y of the window",
+    "click-at X Y [right|middle]    click at GUI pixel X Y of the window",
     "drag-at [right] X Y X Y...     press at the first GUI point, move through the others, release",
     "scroll-at X Y STEPS            turn the wheel at GUI pixel X Y (positive scrolls up)",
     "command TEXT                   run a /command",
@@ -189,6 +189,23 @@ fn add(a: [i32; 3], b: [i32; 3]) -> [i32; 3] {
 }
 fn whole(v: &str) -> bool {
     !v.contains(['.', 'e', 'E'])
+}
+/// `click-at X Y [right|middle]`: the button its third word names, left without one. Any other
+/// word or option (`--middle`) is refused rather than taken for a left click.
+fn click_at_button(a: &Args) -> Result<MouseButton> {
+    if let Some(flag) = a.flags.keys().next() {
+        return Err(format!(
+            "click-at: no option --{flag} (the button is a word: right or middle)"
+        )
+        .into());
+    }
+    match a.pos.get(2..).unwrap_or_default() {
+        [] => Ok(MouseButton::Left),
+        ["right"] => Ok(MouseButton::Right),
+        ["middle"] => Ok(MouseButton::Middle),
+        [word] => Err(format!("click-at: no button {word:?} (right or middle)").into()),
+        [..] => Err("click-at: X Y and at most one button word".into()),
+    }
 }
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
@@ -749,7 +766,18 @@ impl Game<'_> {
                 json!({ "mode": "missing-biome-regions", "folder": world.folder, "name": world.name, "missing": missing.iter().map(|(owner, region)| json!({ "mod": owner, "region": region })).collect::<Vec<_>>() })
             }
             Mode::MissingMods { world, missing } => {
-                json!({ "mode": "missing-mods", "folder": world.folder, "name": world.name, "missing": missing.iter().map(|m| json!({ "mod": m.id, "saved_version": m.saved_version, "code": m.code, "content": m.content, "blocks": m.blocks })).collect::<Vec<_>>() })
+                // The version loaded now: a changed mod's, and a still-loaded mod's whose saved block
+                // namespace nothing registers; null only for a mod that is gone.
+                let loaded = horizon_client::save::level_mods::Loaded::now().mods();
+                let current = |m: &horizon_client::save::level_mods::MissingMod| {
+                    m.current_version.clone().or_else(|| {
+                        loaded
+                            .iter()
+                            .find(|r| r.id == m.id)
+                            .map(|r| r.version.clone())
+                    })
+                };
+                json!({ "mode": "missing-mods", "folder": world.folder, "name": world.name, "missing": missing.iter().map(|m| json!({ "mod": m.id, "saved_version": m.saved_version, "current_version": current(m), "code": m.code, "content": m.content, "blocks": m.blocks })).collect::<Vec<_>>() })
             }
             Mode::Recover { world, issues } => {
                 let issue = |i: &Option<horizon_client::save::DatIssue>| match i {
@@ -1661,11 +1689,7 @@ impl Game<'_> {
             }
             "click-at" => {
                 let (x, y) = (a.f64(0, "X")? as f32, a.f64(1, "Y")? as f32);
-                let button = if a.pos.get(2) == Some(&"right") {
-                    MouseButton::Right
-                } else {
-                    MouseButton::Left
-                };
+                let button = click_at_button(&a)?;
                 self.synth_click(event_loop, x, y, button)?;
                 ok(json!({ "ok": true, "screen": self.screen_label() }))
             }
@@ -2367,6 +2391,23 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn click_at_names_left_right_and_middle() {
+        let button = |line: &[&str]| click_at_button(&parse_args(line));
+        assert_eq!(button(&["10", "20"]).unwrap(), MouseButton::Left);
+        assert_eq!(button(&["10", "20", "right"]).unwrap(), MouseButton::Right);
+        assert_eq!(
+            button(&["10", "20", "middle"]).unwrap(),
+            MouseButton::Middle
+        );
+        assert!(button(&["10", "20", "shift"]).is_err());
+        assert!(
+            button(&["10", "20", "--middle"]).is_err(),
+            "an option is no button"
+        );
+        assert!(button(&["10", "20", "right", "middle"]).is_err());
+    }
 
     #[test]
     #[ignore = "daily"]

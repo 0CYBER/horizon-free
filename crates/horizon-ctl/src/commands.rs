@@ -555,8 +555,8 @@ pub const COMMANDS: &[Cmd] = &[
         "Case-insensitive; a unique part of the label is enough. screen lists the buttons.",
         ["horizon-ctl click-button Singleplayer", "horizon-ctl click-button \"Create New World\"", "horizon-ctl click-button respawn"],
         &[p("label", Ty::Rest, "button label")], mcp: true, local: false),
-    cmd!("click-at", Screens, "click-at X Y [right]", "click at GUI pixel X Y of the window (screen gives button rectangles)", "",
-        ["horizon-ctl click-at 200 120"], &[p("x", Ty::Num, "GUI x"), p("y", Ty::Num, "GUI y"), opt("right", Ty::Bool, "right-click")], mcp: true, local: false),
+    cmd!("click-at", Screens, "click-at X Y [right|middle]", "click at GUI pixel X Y of the window (screen gives button rectangles)", "",
+        ["horizon-ctl click-at 200 120", "horizon-ctl click-at 200 120 middle"], &[p("x", Ty::Num, "GUI x"), p("y", Ty::Num, "GUI y"), opt("right", Ty::Bool, "right-click"), opt("middle", Ty::Bool, "middle-click (a creative clone, a mod's sort key)")], mcp: true, local: false),
     cmd!("drag-at", Screens, "drag-at [right] X Y X Y...", "press at the first GUI point, move through the others, release at the last", "",
         ["horizon-ctl drag-at 130 100 148 100 166 100", "horizon-ctl drag-at right 130 100 148 100"], &[p("points", Ty::Rest, "right, then GUI x y pairs")], mcp: true, local: false),
     cmd!("scroll-at", Screens, "scroll-at X Y STEPS", "turn the mouse wheel at GUI pixel X Y (positive scrolls up)", "",
@@ -984,6 +984,9 @@ pub fn line_for(c: &Cmd, args: &Value) -> Result<Vec<String>, String> {
             }
         };
         match p.ty {
+            // A boolean word is sent only for `true` (above): `"middle": "right"` must not
+            // send `right`.
+            Ty::Bool => return Err(format!("{} must be a boolean, not {text}", p.name)),
             Ty::Int if text.parse::<i64>().is_err() => {
                 return Err(format!("{} must be an integer, not {text}", p.name));
             }
@@ -1220,6 +1223,16 @@ mod tests {
         assert_eq!(
             line_for(slot, &json!({ "slot": 200, "shift": true })).unwrap(),
             ["click-slot", "200", "shift"]
+        );
+        let at = find("click-at").unwrap();
+        assert_eq!(
+            line_for(at, &json!({ "x": 200, "y": 120, "middle": true })).unwrap(),
+            ["click-at", "200", "120", "middle"]
+        );
+        assert!(
+            line_for(at, &json!({ "x": 200, "y": 120, "middle": "right" }))
+                .unwrap_err()
+                .contains("boolean")
         );
         let open = find("open").unwrap();
         assert!(
