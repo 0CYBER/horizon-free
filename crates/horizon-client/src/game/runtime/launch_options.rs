@@ -21,6 +21,9 @@ pub(crate) struct Options {
     pub(super) test_terrain: bool,
     /// `--pregen`: enable the command even when the saved Extras switch is off.
     pub(super) pregen: bool,
+    /// `--no-experimental-warning`: worlds with experimental settings open without the
+    /// unsupported-settings question and its backup prompt.
+    pub(super) no_experimental_warning: bool,
     /// `--warm-cache`: load what a start loads, write its cache files and quit.
     pub(super) prepare_caches: bool,
     pub(super) frames: Option<u64>,
@@ -122,6 +125,9 @@ impl Options {
     /// The command line, then what it asks of the process: the game folder, the account.
     /// A bad command line is a [`launch_api::UsageError`] (exit code 2, no crash report).
     pub(super) fn read(mut o: Self) -> Result<Self> {
+        if o.no_experimental_warning {
+            horizon_client::title::set_skip_experimental_warning(true);
+        }
         if o.pregen {
             horizon_client::command::vanilla::set_horizon_commands(true);
         }
@@ -212,6 +218,7 @@ impl Options {
             creative: false,
             test_terrain: false,
             pregen: false,
+            no_experimental_warning: false,
             prepare_caches: false,
             frames: None,
             paced_by_split: false,
@@ -263,7 +270,7 @@ impl Options {
                 Argument::Switch(arg) => match arg.as_str() {
                     "--help" | "-h" => {
                         println!(
-                            "Horizon — Minecraft Java Edition {} in Rust\n\n  --resources PATH        Prepared resources (horizon-prepare)\n  --render-distance N     Chunks, 2..128 (default 12)\n  --world NAME            World folder under saves/ (default \"New World\")\n  --seed N                World seed for new worlds (default random)\n  --width N, --height N   Window size (default 1280 x 720)\n  --creative              Creative mode (default survival)\n  --test-terrain          Simple test terrain instead of vanilla generation\n  --game-tests            Enable test-only mod content (or HORIZON_GAME_TESTS=1/true)\n  --frames N              Exit after N frames (testing)\n  --world-frames N        Exit after N frames drawn in the world (testing)\n  --smoke-report PATH     Write a JSON report on exit\n  --benchmark SCENARIO    Run a benchmark (standard, village, forest, ocean, mountain, travel, ab:SWITCH), write its report to benchmarks/ and quit\n  --profile               With --benchmark: also write a performance capture that embeds the report\n  --benchmark-set S=V     With --benchmark travel: set gpu-culling, section-cull, section-sides or section-draws\n  --control               Accept horizon-ctl commands on a local socket\n  --control-socket PATH   Control socket path (default $XDG_RUNTIME_DIR/horizon-control.sock)\n  --server HOST[:PORT]    Join a multiplayer server (offline mode) at start\n  --quickPlaySingleplayer WORLD  Open this world of saves/ at start, only if it exists (vanilla's)\n  --quickPlayMultiplayer HOST[:PORT]  The same as --server (vanilla's name)\n  --name NAME             Player name for multiplayer (default: generated once, kept in horizon-player.txt)\n  --session-file PATH     Signed-in account from the launcher (read once, then deleted)\n  --session-stdin         The same account as JSON on standard input\n  --game-dir DIR          Game folder: saves, options.txt, packs, mods (default: the working directory)\n  --home DIR              Logs and crash reports (default $HORIZON_HOME, else the platform data folder)\n  --player-dir DIR        This player's own files when several play in one game folder: options.txt, logs, horizon-player.txt, servers.dat, screenshots\n  --fullscreen            Open the window fullscreen\n  --launch-api            Print the Launch API version and options as JSON (docs/api/launch.md)\n  --gpu-diag              Print GPU/backend diagnostics as JSON and exit\n  --dev-mod PATH          A content mod (.hmod or folder) to develop: always on\n  --pregen                Add Horizon's /pregen command (docs/pregeneration.md)\n  --warm-cache        Write the startup caches in the game folder (.horizon-cache) and quit\n\nSubcommands:\n  convert WORLD --into native|anvil [--resources DIR] [--verify] [--keep-staging]\n                          Experimental: convert a closed world between Anvil and native chunk storage\n\nControls: mouse look, WASD move, Space jump, Left Shift sneak, Left Ctrl sprint,\nleft click break, right click place/use, 1-9/scroll hotbar, E inventory,\nQ drop, F3 debug, Esc pause.",
+                            "Horizon — Minecraft Java Edition {} in Rust\n\n  --resources PATH        Prepared resources (horizon-prepare)\n  --render-distance N     Chunks, 2..128 (default 12)\n  --world NAME            World folder under saves/ (default \"New World\")\n  --seed N                World seed for new worlds (default random)\n  --width N, --height N   Window size (default 1280 x 720)\n  --creative              Creative mode (default survival)\n  --test-terrain          Simple test terrain instead of vanilla generation\n  --game-tests            Enable test-only mod content (or HORIZON_GAME_TESTS=1/true)\n  --frames N              Exit after N frames (testing)\n  --world-frames N        Exit after N frames drawn in the world (testing)\n  --smoke-report PATH     Write a JSON report on exit\n  --benchmark SCENARIO    Run a benchmark (standard, village, forest, ocean, mountain, travel, ab:SWITCH), write its report to benchmarks/ and quit\n  --profile               With --benchmark: also write a performance capture that embeds the report\n  --benchmark-set S=V     With --benchmark travel: set gpu-culling, section-cull, section-sides or section-draws\n  --control               Accept horizon-ctl commands on a local socket\n  --control-socket PATH   Control socket path (default $XDG_RUNTIME_DIR/horizon-control.sock)\n  --server HOST[:PORT]    Join a multiplayer server (offline mode) at start\n  --quickPlaySingleplayer WORLD  Open this world of saves/ at start, only if it exists (vanilla's)\n  --quickPlayMultiplayer HOST[:PORT]  The same as --server (vanilla's name)\n  --name NAME             Player name for multiplayer (default: generated once, kept in horizon-player.txt)\n  --session-file PATH     Signed-in account from the launcher (read once, then deleted)\n  --session-stdin         The same account as JSON on standard input\n  --game-dir DIR          Game folder: saves, options.txt, packs, mods (default: the working directory)\n  --home DIR              Logs and crash reports (default $HORIZON_HOME, else the platform data folder)\n  --player-dir DIR        This player's own files when several play in one game folder: options.txt, logs, horizon-player.txt, servers.dat, screenshots\n  --fullscreen            Open the window fullscreen\n  --launch-api            Print the Launch API version and options as JSON (docs/api/launch.md)\n  --gpu-diag              Print GPU/backend diagnostics as JSON and exit\n  --dev-mod PATH          A content mod (.hmod or folder) to develop: always on\n  --pregen                Add Horizon's /pregen command (docs/pregeneration.md)\n  --no-experimental-warning  Open worlds with experimental settings without the unsupported-settings warning and its backup prompt\n  --warm-cache        Write the startup caches in the game folder (.horizon-cache) and quit\n\nSubcommands:\n  convert WORLD --into native|anvil [--resources DIR] [--verify] [--keep-staging]\n                          Experimental: convert a closed world between Anvil and native chunk storage\n\nControls: mouse look, WASD move, Space jump, Left Shift sneak, Left Ctrl sprint,\nleft click break, right click place/use, 1-9/scroll hotbar, E inventory,\nQ drop, F3 debug, Esc pause.",
                             horizon_core::VANILLA_VERSION
                         );
                         return Ok(None);
@@ -299,6 +306,9 @@ impl Options {
                     "--pregen" => {
                         o.pregen = true;
                     }
+                    // Worlds with experimental settings open without the unsupported-settings
+                    // question and its backup prompt (off by default, as on vanilla).
+                    "--no-experimental-warning" => o.no_experimental_warning = true,
                     // The launcher's, after an install or an update: no window, no account.
                     "--warm-cache" => {
                         o.prepare_caches = true;
@@ -602,5 +612,18 @@ mod tests {
         };
         assert_eq!(parse_seed(&["--world", "fresh"]), None);
         assert_eq!(parse_seed(&["--world", "fresh", "--seed", "0"]), Some(0));
+    }
+
+    #[test]
+    fn no_experimental_warning_is_a_switch_that_takes_no_value() {
+        let parse = |args: &[&str]| {
+            Options::parse(args.iter().map(|arg| arg.to_string()))
+                .unwrap()
+                .unwrap()
+        };
+        assert!(!parse(&["--world", "w"]).no_experimental_warning);
+        let o = parse(&["--no-experimental-warning", "--world", "w"]);
+        assert!(o.no_experimental_warning);
+        assert_eq!(o.world.as_deref(), Some("w"));
     }
 }

@@ -221,6 +221,21 @@ pub enum StemIssue {
     Experimental,
 }
 
+static SKIP_EXPERIMENTAL_WARNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `--no-experimental-warning`: opening a world with experimental settings skips both the
+/// "not supported" question and its backup prompt. Off by default (vanilla behaviour); a
+/// title built after this call follows it. Customized worlds, file fixes and downgrades
+/// still ask.
+pub fn set_skip_experimental_warning(skip: bool) {
+    SKIP_EXPERIMENTAL_WARNING.store(skip, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn skip_experimental_warning() -> bool {
+    SKIP_EXPERIMENTAL_WARNING.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldEntry {
     pub folder: String,
@@ -571,6 +586,10 @@ pub struct Title {
     ban_queue: std::collections::VecDeque<crate::ban_notice::Notice>,
     /// A ban notice's three buttons as last drawn (`ConfirmLinkScreen`'s row).
     ban_buttons: Cell<[(f32, f32); 3]>,
+    /// `--no-experimental-warning`: a world with experimental settings opens without the
+    /// "Worlds using Experimental Settings are not supported" question and its backup prompt.
+    /// Read from the process-wide switch when the title is built.
+    skip_experimental_warning: bool,
     backup: Option<mpsc::Receiver<Result<(PathBuf, u64), String>>>,
     backup_shown: Cell<bool>,
     /// The backup a `BackupBeforeUpgrade` asked for opens its world when done; whether it
@@ -1271,6 +1290,7 @@ impl Title {
             multiplayer_disabled: "title.multiplayer.disabled",
             ban_queue: Default::default(),
             ban_buttons: Cell::new([(0.0, 0.0); 3]),
+            skip_experimental_warning: skip_experimental_warning(),
             backup: None,
             backup_shown: Cell::new(false),
             backup_then_open: None,
@@ -2267,7 +2287,7 @@ impl Title {
         if !stem_asked {
             let issue = if crate::save::is_old_customized_world(&dir) {
                 Some(StemIssue::Customized)
-            } else if crate::save::world_gen_unstable(&dir) {
+            } else if !self.skip_experimental_warning && crate::save::world_gen_unstable(&dir) {
                 Some(StemIssue::Experimental)
             } else {
                 None
