@@ -984,10 +984,17 @@ impl AwayInbox {
             let Some(queue) = inbox.get_mut(conn) else {
                 continue;
             };
+            // An emptied queue stays: the connection's next event reuses its buffer instead of growing a new one
+            // every tick. `take_all` (the player leaving the regions) removes it, and so does the end of the
+            // connection here: nothing more comes for it.
+            let mut ended = false;
             while queue.front().is_some_and(|(e, _)| handles(e)) {
-                out.extend(queue.pop_front());
+                if let Some(held) = queue.pop_front() {
+                    ended |= matches!(held.0, NetEvent::Left(..) | NetEvent::Kicked { .. });
+                    out.push(held);
+                }
             }
-            if queue.is_empty() {
+            if ended && queue.is_empty() {
                 inbox.remove(conn);
             }
         }
