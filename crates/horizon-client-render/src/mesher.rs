@@ -2313,9 +2313,10 @@ impl<'a> Tints<'a> {
     /// Colormap `index`'s colour at block `(x, y, z)` (section-local), `None` where its pixel
     /// is transparent.
     fn colormap(&mut self, index: u16, x: i32, y: i32, z: i32) -> Option<u32> {
-        let colormap = self.colormaps.get(usize::from(index))?.clone();
+        let biome_blend = self.colormaps.get(usize::from(index))?.biome_blend;
+        let column = self.colormaps[usize::from(index)].column;
         // A colormap that ignores the height, over one biome: one colour per column.
-        let y = if colormap.column && self.uniform_biome().is_some() {
+        let y = if column && self.uniform_biome().is_some() {
             0
         } else {
             y
@@ -2325,12 +2326,12 @@ impl<'a> Tints<'a> {
         }
         // ClientLevel.calculateBlockTint: the mean of the (2r+1)^2 colours around the block, each
         // channel summed and divided. A transparent pixel in the square leaves the block's own.
-        let r = if colormap.biome_blend { self.radius } else { 0 };
+        let r = if biome_blend { self.radius } else { 0 };
         let mut sum = [0u32; 3];
         let mut blended = true;
         'square: for dz in -r..=r {
             for dx in -r..=r {
-                let Some(c) = self.colormap_cell(&colormap, index, [x + dx, y, z + dz]) else {
+                let Some(c) = self.colormap_cell(index, [x + dx, y, z + dz]) else {
                     blended = false;
                     break 'square;
                 };
@@ -2345,19 +2346,14 @@ impl<'a> Tints<'a> {
             let n = ((2 * r + 1) * (2 * r + 1)) as u32;
             Some((sum[0] / n) << 16 | (sum[1] / n) << 8 | (sum[2] / n))
         } else {
-            self.colormap_cell(&colormap, index, [x, y, z])
+            self.colormap_cell(index, [x, y, z])
         };
         self.sampled.insert((index, [x, y, z]), colour);
         colour
     }
     /// Colormap `index`'s own colour at block `at` (section-local, x and z may reach into the
     /// neighbours), before any blend.
-    fn colormap_cell(
-        &mut self,
-        colormap: &crate::environment::Colormap,
-        index: u16,
-        at: [i32; 3],
-    ) -> Option<u32> {
+    fn colormap_cell(&mut self, index: u16, at: [i32; 3]) -> Option<u32> {
         if let Some(&known) = self.cells.get(&(index, at)) {
             return known;
         }
@@ -2376,7 +2372,9 @@ impl<'a> Tints<'a> {
         let [cx, cz, base_y] = self.origin;
         let block = [cx * 16 + at[0], base_y + at[1], cz * 16 + at[2]];
         let mut host = crate::environment::BlockHost::new(block, self.biomes.get(id));
-        let colour = colormap.sample(&mut host).map(|c| c & 0xFF_FFFF);
+        let colour = self.colormaps[usize::from(index)]
+            .sample(&mut host)
+            .map(|c| c & 0xFF_FFFF);
         self.cells.insert((index, at), colour);
         colour
     }
@@ -2567,8 +2565,99 @@ impl<'a> Tints<'a> {
         let first_z = (bz - r).wrapping_sub(2) >> 2;
         let span = dim / 4 + 2;
         let (mut red, mut green, mut blue) = (0u32, 0u32, 0u32);
-        if cells.is_empty() {
+        let was_empty = cells.is_empty();
+        if was_empty {
             cells.resize(dim * dim, UNSET);
+        }
+        if r > 0 && r <= 7 && !was_empty && !matches!(resolver, Resolver::Mod(_)) {
+            let diam = (2 * r + 1) as usize;
+            let n = (diam * diam) as u32;
+            let mut horiz = [[0u32; 3]; 30 * 16];
+            for rz in 0..dim {
+                let row = rz * dim;
+                let wz = bz + rz as i32 - r;
+                for rx in 0..dim {
+                    let cell = row + rx;
+                    if cells[cell] == UNSET {
+                        let wx = bx + rx as i32 - r;
+                        let mut biome = layer.zoomed[cell];
+                        if biome == NO_BIOME && self.blocks {
+                            biome =
+                                Self::block_biome(self.region, self.plains, [cx, cz], [wx, by, wz]);
+                            layer.zoomed[cell] = biome;
+                        }
+                        if biome == NO_BIOME {
+                            let block = BlockPos::new(wx, by, wz);
+                            let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
+                            let at =
+                                (base[2] - first_z) as usize * span + (base[0] - first_x) as usize;
+                            if layer.jitter.is_empty() {
+                                layer.jitter.resize(span * span, None);
+                            }
+                            let jitter = layer.jitter[at]
+                                .get_or_insert_with(|| self.zoom.corner_jitter(base));
+                            let corner = BiomeZoom::select_corner(block, jitter);
+                            let q = [
+                                base[0].wrapping_add((corner >> 2 & 1) as i32),
+                                base[1].wrapping_add((corner >> 1 & 1) as i32),
+                                base[2].wrapping_add((corner & 1) as i32),
+                            ];
+                            biome = Self::quart_biome(self.region, self.plains, [cx, cz], q);
+                            layer.zoomed[cell] = biome;
+                        }
+                        cells[cell] = match resolver {
+                            Resolver::Grass => {
+                                self.biomes.grass(biome, f64::from(wx), f64::from(wz))
+                            }
+                            Resolver::Foliage => self.biomes.get(biome).foliage,
+                            Resolver::Dry => self.biomes.get(biome).dry_foliage,
+                            Resolver::Water => self.biomes.get(biome).water,
+                            Resolver::Mod(index) => mod_tint::resolve(
+                                index,
+                                self.biomes.get(biome),
+                                f64::from(wx),
+                                f64::from(wz),
+                            ),
+                        };
+                    }
+                }
+                let mut sum = [0u32; 3];
+                for dx in 0..diam {
+                    let c = cells[row + dx];
+                    sum[0] += c >> 16 & 255;
+                    sum[1] += c >> 8 & 255;
+                    sum[2] += c & 255;
+                }
+                horiz[rz * 16] = sum;
+                for x_col in 1..16 {
+                    let drop = cells[row + x_col - 1];
+                    let add = cells[row + x_col + diam - 1];
+                    sum[0] = sum[0] + (add >> 16 & 255) - (drop >> 16 & 255);
+                    sum[1] = sum[1] + (add >> 8 & 255) - (drop >> 8 & 255);
+                    sum[2] = sum[2] + (add & 255) - (drop & 255);
+                    horiz[rz * 16 + x_col] = sum;
+                }
+            }
+            for x_col in 0..16 {
+                let mut sum = [0u32; 3];
+                for dz in 0..diam {
+                    let h = horiz[dz * 16 + x_col];
+                    sum[0] += h[0];
+                    sum[1] += h[1];
+                    sum[2] += h[2];
+                }
+                colors[x_col] = (sum[0] / n) << 16 | (sum[1] / n) << 8 | (sum[2] / n);
+                for z_row in 1..16 {
+                    let drop = horiz[(z_row - 1) * 16 + x_col];
+                    let add = horiz[(z_row + diam - 1) * 16 + x_col];
+                    sum[0] = sum[0] + add[0] - drop[0];
+                    sum[1] = sum[1] + add[1] - drop[1];
+                    sum[2] = sum[2] + add[2] - drop[2];
+                    colors[z_row * 16 + x_col] =
+                        (sum[0] / n) << 16 | (sum[1] / n) << 8 | (sum[2] / n);
+                }
+            }
+            return colors[slot];
         }
         for dz in -r..=r {
             let row = ((z + dz + r) as usize) * dim;
