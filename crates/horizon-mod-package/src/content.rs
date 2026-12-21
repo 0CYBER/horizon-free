@@ -794,6 +794,14 @@ pub struct Block {
     pub suspicious_stew_effects: Vec<SuspiciousStewEffect>,
 }
 
+impl Block {
+    /// Whether the block collides as scaffolding: declared so, or copied from vanilla's
+    /// scaffolding, whose collision depends on who touches it and so has no other rule.
+    pub fn collides_as_scaffolding(&self) -> bool {
+        self.scaffolding_collision || self.template == "minecraft:scaffolding"
+    }
+}
+
 /// The paired blocks and vertical direction of a content growing plant.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

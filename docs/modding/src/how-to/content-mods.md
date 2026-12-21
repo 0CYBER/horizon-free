@@ -476,7 +476,8 @@ of the block the collision of vanilla's supported scaffolding: a full top face t
 entity is above it and not sneaking down, and nothing inside, so entities pass through and can descend.
 The flagged states are also climbable, like scaffolding, without adding the block to
 `#minecraft:climbable`. For movement, the flag takes the place of `collision_shapes`; the outline,
-rendering and lighting are unchanged.
+rendering and lighting are unchanged. A block whose template is `minecraft:scaffolding` gets the flag
+without declaring it, since scaffolding's collision depends on who touches it and has no other rule.
 
 `"suspicious_stew_effects"` (native: `suspicious_stew_effects: Vec<SuspiciousStewEffect>` on
 `mod_api::Block`) declares the suspicious stew effects supplied by the block (`SuspiciousEffectHolder`):

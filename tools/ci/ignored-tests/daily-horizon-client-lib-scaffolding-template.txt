@@ -1,0 +1,2 @@
+# A content block on vanilla's scaffolding template collides as scaffolding (#25837).
+horizon-client-lib mod_content::tests::shapes_tests::a_block_on_the_scaffolding_template_collides_as_scaffolding lib daily resources

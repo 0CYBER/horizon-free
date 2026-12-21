@@ -795,3 +795,47 @@ fn placement_definitions_includes_mod_double_plants() {
     assert!(!names.contains(&"planttest:plain_stone"));
     fs::remove_dir_all(&scratch).unwrap();
 }
+
+/// A block on vanilla's scaffolding template collides as scaffolding: scaffolding's collision
+/// depends on who touches it, so the game knows it only by this rule, and without it the first
+/// entity to touch the block stops the game ("unsupported block collision state").
+#[test]
+#[ignore = "daily"]
+fn a_block_on_the_scaffolding_template_collides_as_scaffolding() {
+    use horizon_world::{collision::CachedCollisionRegistry, registry::BlockStateId};
+    let Some(base) = prepared() else {
+        return;
+    };
+    let scratch = std::env::temp_dir().join(format!(
+        "horizon-content-scaffolding-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&scratch);
+    let m = folder_mod(
+        &scratch.join("mod"),
+        &[
+            ("horizon-mod.toml", &manifest("scafftest", "")),
+            (
+                "data/scafftest/horizon/block/frame.json",
+                r#"{"template":"minecraft:scaffolding"}"#,
+            ),
+        ],
+    );
+    let root = resource_root_fixture(&base, Path::new(""), &[m], &scratch.join("cache")).unwrap();
+    let registry = Assets::load(&root).unwrap().registry;
+    let (named, _) = nbt::read_named(
+        &fs::read(root.join("cached-collision.nbt")).unwrap(),
+        nbt::Limits::tables(),
+    )
+    .unwrap();
+    let collision = CachedCollisionRegistry::from_nbt(&named.tag, registry).unwrap();
+    let frames: Vec<BlockStateId> = (0..registry.len())
+        .map(|i| BlockStateId(i as u32))
+        .filter(|id| registry.state(*id).unwrap().name == "scafftest:frame")
+        .collect();
+    assert!(!frames.is_empty());
+    for state in frames {
+        assert!(collision.is_scaffolding_collision(state), "{state:?}");
+    }
+    fs::remove_dir_all(&scratch).unwrap();
+}
