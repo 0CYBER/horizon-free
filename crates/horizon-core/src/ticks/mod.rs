@@ -678,12 +678,13 @@ mod tests {
     #[test]
     fn deadline_bound_tracks_mutations_and_resets_when_emptied() {
         let mut level = level();
-        assert!(!level.deadlines.has_due(i64::MAX));
+        assert!(level.can_skip_tick(i64::MAX));
 
         // Fast-skip still enforces collecting state machine.
         level
             .begin_tick(0, 10, |_| panic!("can_tick called on empty"))
             .unwrap();
+        assert!(!level.can_skip_tick(0));
         assert_eq!(
             level.begin_tick(0, 10, |_| true),
             Err(TickError::AlreadyCollecting)
@@ -696,12 +697,12 @@ mod tests {
             level.schedule(tick(0, 16, 100, 0, 0)),
             ScheduleResult::Added
         );
-        assert!(!level.deadlines.has_due(99));
-        assert!(level.deadlines.has_due(100));
+        assert!(level.can_skip_tick(99));
+        assert!(!level.can_skip_tick(100));
 
         assert_eq!(level.schedule(tick(0, 0, 50, 0, 1)), ScheduleResult::Added);
-        assert!(!level.deadlines.has_due(49));
-        assert!(level.deadlines.has_due(50));
+        assert!(level.can_skip_tick(49));
+        assert!(!level.can_skip_tick(50));
 
         // Unpacking a chunk with an even earlier saved tick lowers the due threshold.
         let saved = SavedTick {
@@ -715,17 +716,17 @@ mod tests {
             .add_chunk(ChunkPos::new(-1, 0), ChunkTicks::from_saved(vec![saved]))
             .unwrap();
         // Still packed, so future ticks before 50 remain skippable.
-        assert!(!level.deadlines.has_due(49));
+        assert!(level.can_skip_tick(49));
         level.unpack_chunk(ChunkPos::new(-1, 0), 10);
-        assert!(!level.deadlines.has_due(29));
-        assert!(level.deadlines.has_due(30));
+        assert!(level.can_skip_tick(29));
+        assert!(!level.can_skip_tick(30));
 
         // Clearing all ticks empties the deadline index so even i64::MAX is skipped.
         level.clear_area(TickArea::new(
             BlockPos::new(-32, 64, 0),
             BlockPos::new(32, 64, 0),
         ));
-        assert!(!level.deadlines.has_due(i64::MAX));
+        assert!(level.can_skip_tick(i64::MAX));
     }
     #[test]
     fn remove_recovers_fast_skip_within_at_most_one_scan() {
@@ -1136,6 +1137,12 @@ impl LevelTicks {
             next: chunk.polled_head,
         });
         chunk.polled_head = head;
+    }
+    /// Whether a new collection can be skipped. The earliest deadline is a
+    /// lower bound, so a queue that might have work still needs the usual
+    /// chunk eligibility checks. Leave active collections to `begin_tick`.
+    pub fn can_skip_tick(&self, game_time: i64) -> bool {
+        !self.collecting && !self.deadlines.has_due(game_time)
     }
     /// Collect due ticks for dispatch by [`Self::next_tick`]. Scheduling
     /// during dispatch affects a later collection, not this batch.
