@@ -37,7 +37,7 @@ use horizon_core::fast_hash::{FxHashMap, FxHashSet};
 use horizon_core::position::ChunkPos;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// A region's game moves to a thread of its own: `Game` has to be `Send` (checked when this compiles).
 const _: fn() = || {
@@ -671,6 +671,8 @@ pub(in crate::game) struct SetShared {
     /// Chunks the server's game still holds in sections a region owns now (it claimed them since): the region's
     /// streamer loads none of them until the server's has unloaded (and saved) it.
     server_held: std::sync::RwLock<FxHashSet<(i32, i32)>>,
+    /// False only while the server holds no columns and no nonempty update is pending.
+    check_server_held: AtomicBool,
     /// Forced chunks of the level as the server's game holds them: worker regions anchor them in
     /// [`Game::region_topology`] even before owning their centre section, so a player's view approaching a
     /// root-owned forced chunk cannot claim part of its footprint without its centre.
@@ -729,22 +731,34 @@ impl SetShared {
 
     /// Whether the server's game still holds chunk `(x, z)` of a region's section.
     pub(super) fn server_holds(&self, chunk: (i32, i32)) -> bool {
+        if !self.check_server_held.load(Ordering::Acquire) {
+            return false;
+        }
         let held = self
             .server_held
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        !held.is_empty() && held.contains(&chunk)
+        held.contains(&chunk)
     }
 
     /// The chunks the server's game holds that are not its own any more (`chunks`: all it holds).
     pub(super) fn set_server_held(&self, chunks: impl Iterator<Item = (i32, i32)>) {
         let held: FxHashSet<(i32, i32)> = chunks.filter(|&c| !self.server_owns(c)).collect();
+        // Only the server thread writes this set. Make readers take the lock before
+        // acquiring it for the first held column, so none bypass a pending write.
+        let empty = held.is_empty();
+        if !empty {
+            self.check_server_held.store(true, Ordering::Release);
+        }
         let mut slot = self
             .server_held
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if *slot != held {
             *slot = held;
+            if empty {
+                self.check_server_held.store(false, Ordering::Release);
+            }
         }
     }
 
@@ -4333,6 +4347,12 @@ mod ownership_tests {
         assert!(
             !is_chunk_owned_elsewhere(Some(&link_a), &empty_leaving, None, (0, 0)),
             "region A may delete its own unloaded chunk"
+        );
+
+        shared.set_server_held(std::iter::empty());
+        assert!(
+            !is_chunk_owned_elsewhere(Some(&link_a), &empty_leaving, None, (1, 1)),
+            "the region may delete the chunk after the server releases it"
         );
 
         let mut leaving = FxHashSet::default();

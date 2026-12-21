@@ -3034,9 +3034,9 @@ impl Streaming {
                 let ranges = self.ranges();
                 for (&(x, z), proto) in &self.protos {
                     if proto.is_none()
+                        || !ranges.in_range(x, z, 1)
                         || world.chunks.contains_key(&(x, z))
                         || self.finishing.contains(&(x, z))
-                        || !ranges.in_range(x, z, 1)
                         || !self.owns(x, z)
                     {
                         continue;
