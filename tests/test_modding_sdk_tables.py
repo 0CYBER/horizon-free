@@ -23,10 +23,11 @@ class SdkTablesTests(unittest.TestCase):
 
     def test_the_hosts_say_which_have_a_server(self):
         legs = (("x86_64-unknown-linux-gnu", ""), ("x86_64-unknown-linux-gnu", "-server"),
-                ("x86_64-pc-windows-gnu", ""), ("aarch64-apple-darwin", ""))
+                ("x86_64-pc-windows-gnu", ""), ("aarch64-apple-darwin", ""), ("x86_64-apple-darwin", ""))
         text = tables.hosts(legs)
         self.assertIn("| Linux, x86-64 | `x86_64-unknown-linux-gnu` | yes | yes |", text)
         self.assertIn("| macOS, Apple silicon | `aarch64-apple-darwin` | yes | no |", text)
+        self.assertIn("| macOS, Intel | `x86_64-apple-darwin` | yes | no |", text)
         with self.assertRaises(ValueError):
             tables.hosts(legs + (("riscv64gc-unknown-linux-gnu", ""),))
 

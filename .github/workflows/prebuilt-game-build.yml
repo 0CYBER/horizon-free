@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       needed: ${{ steps.release.outputs.needed }}
+      intel: ${{ steps.inventory.outputs.intel }}
     steps:
       - id: release
         shell: bash
@@ -41,6 +42,21 @@ jobs:
           else
             echo "$answer"; exit 1
           fi
+      # Use the workflow's own reader, not code from the selected build (which can be a dry-run branch).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.release.outputs.needed == 'true'
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: tools
+          persist-credentials: false
+      - id: inventory
+        if: steps.release.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          intel=$(python3 tools/ci/nightly.py sdk-intel "$COMMIT")
+          echo "intel=$intel" >> "$GITHUB_OUTPUT"
   build:
     needs: fresh
     if: needs.fresh.outputs.needed == 'true'
@@ -67,7 +83,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &sdk-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -136,3 +152,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
           overwrite: true
+  # The compiler host must match the target. Older commits' publishers reject this extra leg.
+  intel:
+    needs: fresh
+    if: needs.fresh.outputs.needed == 'true' && needs.fresh.outputs.intel == 'true'
+    name: build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    # A cold hosted Intel build and pack took 155 minutes.
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps: *sdk-steps
