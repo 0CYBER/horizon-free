@@ -1040,7 +1040,7 @@ impl Hub {
 
     /// What a region's hub reads of the server's each tick: the rules and settings the game set on it.
     pub fn copy_region_settings(&mut self, from: &Hub) {
-        self.ticks = from.ticks;
+        self.ticks = self.ticks.max(from.ticks);
         self.movement_checks = from.movement_checks;
         self.immediate_respawn = from.immediate_respawn;
         self.reduced_debug_info = from.reduced_debug_info;
@@ -1187,6 +1187,7 @@ impl Hub {
     /// A region's hub that is merged into this one: its guests and what its tick left. They were never home,
     /// so unlike [`Hub::take_guests_back`] nothing of the server's roster changes hands.
     pub fn take_peer_guests(&mut self, peer: &mut Hub) {
+        self.ticks = self.ticks.max(peer.ticks);
         for guest in peer.guests.iter() {
             guest.trace_handoff("merge");
         }
@@ -1211,6 +1212,7 @@ impl Hub {
 
     /// A region hub's guests back, with what its tick left for this hub.
     pub fn take_guests_back(&mut self, region: &mut Hub) {
+        self.ticks = self.ticks.max(region.ticks);
         // What the server sent their clients of the scoreboard meanwhile.
         let mut guests = region.guests.take_rows();
         for g in &mut guests {
@@ -5447,6 +5449,7 @@ impl Hub {
     /// held by a recycled region shell without touching shared terrain view definitions or player
     /// assignments.
     pub fn reset_region_shell(&mut self) {
+        self.ticks = 0;
         self.encoder.forget_cache();
         self.clear_terrain_cache();
         self.entities.clear();

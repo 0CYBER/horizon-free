@@ -100,3 +100,66 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
         assert_eq!(level > 0.0, !answers, "answers: {answers}");
     }
 }
+
+#[test]
+fn dimension_passes_ping_once_without_advancing_the_deadline_clock() {
+    use horizon_anticheat::Config;
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.set_anticheat(Config {
+        log: String::new(),
+        ..Config::default()
+    });
+    hub.guests.update(0, |g| {
+        g.loaded = true;
+        g.record = Some(Default::default());
+    });
+    hub.ticks = 50;
+    hub.config.dimension = "minecraft:the_nether".into();
+    hub.anticheat_ping();
+    assert_eq!(hub.guests[0].record.as_ref().unwrap().last_pinged(), None);
+    hub.config.dimension = "minecraft:overworld".into();
+    hub.anticheat_ping();
+    assert_eq!(
+        hub.guests[0].record.as_ref().unwrap().last_pinged(),
+        Some(50)
+    );
+    hub.anticheat_ping();
+    assert_eq!(hub.ticks, 50);
+    assert_eq!(
+        hub.guests[0].record.as_ref().unwrap().last_pinged(),
+        Some(50)
+    );
+
+    let (mut server_hub, _rx2) = hub_with_a_guest();
+    server_hub.set_anticheat(Config {
+        log: String::new(),
+        ..Config::default()
+    });
+    server_hub.ticks = 40;
+    hub.copy_region_settings(&server_hub);
+    assert_eq!(hub.ticks, 50);
+    hub.ticks += 1;
+    hub.anticheat_ping();
+    assert_eq!(
+        hub.guests[0].record.as_ref().unwrap().last_pinged(),
+        Some(51)
+    );
+}
+
+#[test]
+fn a_transferred_record_accepts_an_outstanding_ping_from_a_faster_region() {
+    use horizon_anticheat::Config;
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.set_anticheat(Config {
+        log: String::new(),
+        ..Config::default()
+    });
+    hub.ticks = 40;
+    hub.guests
+        .update(0, |g| g.record.get_or_insert_default().pinged(50));
+    hub.anticheat_pong(0, 51);
+    assert_eq!(hub.guests[0].record.as_ref().unwrap().seen(), None);
+    hub.anticheat_pong(0, 50);
+    assert_eq!(hub.guests[0].record.as_ref().unwrap().seen(), Some(50));
+    assert_eq!(hub.ticks, 40);
+}
