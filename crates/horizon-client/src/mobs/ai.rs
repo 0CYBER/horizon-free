@@ -7684,30 +7684,35 @@ mod in_wall_tests {
 }
 
 #[cfg(test)]
+fn build_with(
+    block: &'static str,
+) -> impl FnOnce(&mut crate::world::World, &horizon_world::registry::BlockRegistry) {
+    use std::sync::Arc;
+
+    move |world, registry| {
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let state = registry.default_state(block).unwrap();
+        for cx in -1..1 {
+            for cz in -1..1 {
+                world
+                    .chunks
+                    .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
+            }
+        }
+        for x in -4..4 {
+            for z in -4..4 {
+                world.set(x, 63, z, stone).unwrap();
+            }
+        }
+        world.set(0, 64, 0, state).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod burn_and_rose_tests {
     use super::*;
     use horizon_world::registry::BlockRegistry;
     use std::sync::Arc;
-
-    fn build_with(block: &'static str) -> impl FnOnce(&mut crate::world::World, &BlockRegistry) {
-        move |world, registry| {
-            let stone = registry.default_state("minecraft:stone").unwrap();
-            let state = registry.default_state(block).unwrap();
-            for cx in -1..1 {
-                for cz in -1..1 {
-                    world
-                        .chunks
-                        .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
-                }
-            }
-            for x in -4..4 {
-                for z in -4..4 {
-                    world.set(x, 63, z, stone).unwrap();
-                }
-            }
-            world.set(0, 64, 0, state).unwrap();
-        }
-    }
 
     fn golem(types: &crate::mobs::MobTypes) -> Mob {
         let kind = Arc::new(types.types["minecraft:iron_golem"].clone());
@@ -8206,28 +8211,7 @@ mod burn_and_rose_tests {
 mod wither_block_slowdown_tests {
     use super::*;
     use crate::mobs::world::with_built_test_world;
-    use horizon_world::registry::BlockRegistry;
     use std::sync::Arc;
-
-    fn build_with(block: &'static str) -> impl FnOnce(&mut crate::world::World, &BlockRegistry) {
-        move |world, registry| {
-            let stone = registry.default_state("minecraft:stone").unwrap();
-            let state = registry.default_state(block).unwrap();
-            for cx in -1..1 {
-                for cz in -1..1 {
-                    world
-                        .chunks
-                        .insert((cx, cz), Arc::new(crate::chunk::Chunk::empty(cx, cz)));
-                }
-            }
-            for x in -4..4 {
-                for z in -4..4 {
-                    world.set(x, 63, z, stone).unwrap();
-                }
-            }
-            world.set(0, 64, 0, state).unwrap();
-        }
-    }
 
     fn mob(types: &crate::mobs::MobTypes, id: &str) -> Mob {
         let kind = Arc::new(types.types[id].clone());
