@@ -1,0 +1,2215 @@
+{
+  "cycles-100-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 6407,
+        "ms_per_tick": 0.6184,
+        "phases_ms": {
+          "setup": 0.0335,
+          "stream": 0.0165,
+          "network": 0.229,
+          "blocks": 0.038,
+          "entities": 0.013,
+          "spawning": 0.175,
+          "mobs": 0.073,
+          "block_entities": 0.0105,
+          "hooks": 0.001,
+          "finish": 0.011,
+          "inbox": 0.001,
+          "handoff": 0.0095,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "worker_wall": {
+        "ticks": 6407,
+        "ms_per_tick": 0.6234,
+        "phases_ms": {
+          "setup": 0.036,
+          "stream": 0.0165,
+          "network": 0.2304,
+          "blocks": 0.038,
+          "entities": 0.014,
+          "spawning": 0.175,
+          "mobs": 0.073,
+          "block_entities": 0.011,
+          "hooks": 0.001,
+          "finish": 0.011,
+          "inbox": 0.001,
+          "handoff": 0.0095,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.2
+      },
+      "worker_detail": {
+        "ticks": 6407,
+        "scheduled": 6407,
+        "missed": 0,
+        "start_lag_ms": 0.0613,
+        "max_start_lag_ms": 2.16,
+        "chunks_scanned": 1061879,
+        "topology_rebuilds": 97
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 6407,
+        "average": 0.6,
+        "p95": 0.8,
+        "p99": 1.6,
+        "max": 34.4
+      }
+    },
+    "region_threads": {
+      "sample_seconds": 32.803,
+      "mean_threads": 21.0,
+      "cpu_cores": 0.2046,
+      "utilization": 0.0097,
+      "voluntary_switches_per_second": 680.86,
+      "involuntary_switches_per_second": 3.93
+    }
+  },
+  "cycles-100-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 6398,
+        "ms_per_tick": 0.6194,
+        "phases_ms": {
+          "setup": 0.0335,
+          "stream": 0.017,
+          "network": 0.2265,
+          "blocks": 0.0375,
+          "entities": 0.013,
+          "spawning": 0.172,
+          "mobs": 0.08,
+          "block_entities": 0.0105,
+          "hooks": 0.001,
+          "finish": 0.011,
+          "inbox": 0.001,
+          "handoff": 0.009,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "worker_wall": {
+        "ticks": 6398,
+        "ms_per_tick": 0.6244,
+        "phases_ms": {
+          "setup": 0.0355,
+          "stream": 0.017,
+          "network": 0.227,
+          "blocks": 0.0375,
+          "entities": 0.013,
+          "spawning": 0.172,
+          "mobs": 0.08,
+          "block_entities": 0.0115,
+          "hooks": 0.001,
+          "finish": 0.011,
+          "inbox": 0.0015,
+          "handoff": 0.009,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.15
+      },
+      "worker_detail": {
+        "ticks": 6398,
+        "scheduled": 6398,
+        "missed": 0,
+        "start_lag_ms": 0.0629,
+        "max_start_lag_ms": 1.802,
+        "chunks_scanned": 1060358,
+        "topology_rebuilds": 95
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 6398,
+        "average": 0.6,
+        "p95": 0.8,
+        "p99": 1.6,
+        "max": 33.1
+      }
+    },
+    "region_threads": {
+      "sample_seconds": 32.753,
+      "mean_threads": 21.0,
+      "cpu_cores": 0.2052,
+      "utilization": 0.0098,
+      "voluntary_switches_per_second": 679.59,
+      "involuntary_switches_per_second": 2.99
+    }
+  },
+  "cycles-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 2913,
+        "ms_per_tick": 0.5138,
+        "phases_ms": {
+          "setup": 0.0129,
+          "stream": 0.0155,
+          "network": 0.1969,
+          "blocks": 0.0305,
+          "entities": 0.0125,
+          "spawning": 0.1395,
+          "mobs": 0.0715,
+          "block_entities": 0.0065,
+          "hooks": 0.001,
+          "finish": 0.0095,
+          "inbox": 0.001,
+          "handoff": 0.009,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "worker_wall": {
+        "ticks": 2913,
+        "ms_per_tick": 0.5143,
+        "phases_ms": {
+          "setup": 0.0139,
+          "stream": 0.016,
+          "network": 0.1969,
+          "blocks": 0.0305,
+          "entities": 0.0125,
+          "spawning": 0.1395,
+          "mobs": 0.0715,
+          "block_entities": 0.0065,
+          "hooks": 0.001,
+          "finish": 0.0095,
+          "inbox": 0.001,
+          "handoff": 0.009,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.05
+      },
+      "worker_detail": {
+        "ticks": 2913,
+        "scheduled": 2913,
+        "missed": 0,
+        "start_lag_ms": 0.0602,
+        "max_start_lag_ms": 0.533,
+        "chunks_scanned": 473670,
+        "topology_rebuilds": 38
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 2913,
+        "average": 0.5,
+        "p95": 0.7,
+        "p99": 1.4,
+        "max": 19.3
+      }
+    },
+    "region_threads": {
+      "sample_seconds": 32.737,
+      "mean_threads": 11.0,
+      "cpu_cores": 0.0871,
+      "utilization": 0.0079,
+      "voluntary_switches_per_second": 335.01,
+      "involuntary_switches_per_second": 0.03
+    }
+  },
+  "cycles-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 2913,
+        "ms_per_tick": 0.5153,
+        "phases_ms": {
+          "setup": 0.0144,
+          "stream": 0.0165,
+          "network": 0.1984,
+          "blocks": 0.0305,
+          "entities": 0.0125,
+          "spawning": 0.1395,
+          "mobs": 0.069,
+          "block_entities": 0.0065,
+          "hooks": 0.001,
+          "finish": 0.01,
+          "inbox": 0.001,
+          "handoff": 0.009,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "worker_wall": {
+        "ticks": 2913,
+        "ms_per_tick": 0.5158,
+        "phases_ms": {
+          "setup": 0.0144,
+          "stream": 0.0165,
+          "network": 0.1984,
+          "blocks": 0.0305,
+          "entities": 0.0125,
+          "spawning": 0.1395,
+          "mobs": 0.069,
+          "block_entities": 0.0065,
+          "hooks": 0.001,
+          "finish": 0.01,
+          "inbox": 0.0015,
+          "handoff": 0.009,
+          "save": 0.0,
+          "topology": 0.003,
+          "report": 0.004
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.05
+      },
+      "worker_detail": {
+        "ticks": 2913,
+        "scheduled": 2913,
+        "missed": 0,
+        "start_lag_ms": 0.0628,
+        "max_start_lag_ms": 0.26,
+        "chunks_scanned": 473670,
+        "topology_rebuilds": 39
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 2913,
+        "average": 0.5,
+        "p95": 0.7,
+        "p99": 1.3,
+        "max": 18.3
+      }
+    },
+    "region_threads": {
+      "sample_seconds": 32.739,
+      "mean_threads": 11.0,
+      "cpu_cores": 0.0871,
+      "utilization": 0.0079,
+      "voluntary_switches_per_second": 335.02,
+      "involuntary_switches_per_second": 0.06
+    }
+  },
+  "entities-25-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 2000,
+        "ms_per_tick": 0.9175,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.013,
+          "network": 0.2605,
+          "blocks": 0.0315,
+          "entities": 0.013,
+          "spawning": 0.189,
+          "mobs": 0.3345,
+          "block_entities": 0.0085,
+          "hooks": 0.001,
+          "finish": 0.061
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 2000,
+        "average": 0.9,
+        "p95": 1.1,
+        "p99": 1.3,
+        "max": 1.8
+      }
+    }
+  },
+  "entities-25-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 2000,
+        "ms_per_tick": 0.926,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.014,
+          "network": 0.263,
+          "blocks": 0.032,
+          "entities": 0.013,
+          "spawning": 0.1835,
+          "mobs": 0.342,
+          "block_entities": 0.009,
+          "hooks": 0.001,
+          "finish": 0.0615
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 2000,
+        "average": 0.9,
+        "p95": 1.1,
+        "p99": 1.3,
+        "max": 1.6
+      }
+    }
+  },
+  "entities-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 1.1495,
+        "phases_ms": {
+          "setup": 0.007,
+          "stream": 0.0165,
+          "network": 0.3255,
+          "blocks": 0.038,
+          "entities": 0.014,
+          "spawning": 0.213,
+          "mobs": 0.4325,
+          "block_entities": 0.012,
+          "hooks": 0.001,
+          "finish": 0.089
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.1,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 1.15,
+        "p95": 1.4,
+        "p99": 1.5,
+        "max": 1.9
+      }
+    }
+  },
+  "entities-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 1.1185,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.015,
+          "network": 0.321,
+          "blocks": 0.038,
+          "entities": 0.014,
+          "spawning": 0.216,
+          "mobs": 0.4145,
+          "block_entities": 0.011,
+          "hooks": 0.001,
+          "finish": 0.083
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.1,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 1.1,
+        "p95": 1.3,
+        "p99": 1.5,
+        "max": 1.9
+      }
+    }
+  },
+  "explore-25-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 2000,
+        "ms_per_tick": 0.9355,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.036,
+          "network": 0.206,
+          "blocks": 0.0765,
+          "entities": 0.0135,
+          "spawning": 0.465,
+          "mobs": 0.087,
+          "block_entities": 0.007,
+          "hooks": 0.001,
+          "finish": 0.0375
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 2000,
+        "average": 0.9,
+        "p95": 1.2,
+        "p99": 1.4,
+        "max": 1.8
+      }
+    }
+  },
+  "explore-25-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 2000,
+        "ms_per_tick": 0.9505,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.036,
+          "network": 0.2095,
+          "blocks": 0.0775,
+          "entities": 0.013,
+          "spawning": 0.4665,
+          "mobs": 0.0955,
+          "block_entities": 0.007,
+          "hooks": 0.001,
+          "finish": 0.038
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 2000,
+        "average": 0.95,
+        "p95": 1.3,
+        "p99": 1.4,
+        "max": 1.8
+      }
+    }
+  },
+  "explore-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 1.3345,
+        "phases_ms": {
+          "setup": 0.0065,
+          "stream": 0.0425,
+          "network": 0.2515,
+          "blocks": 0.118,
+          "entities": 0.015,
+          "spawning": 0.7205,
+          "mobs": 0.1205,
+          "block_entities": 0.009,
+          "hooks": 0.001,
+          "finish": 0.0485
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.05,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 1.35,
+        "p95": 1.8,
+        "p99": 2.0,
+        "max": 3.2
+      }
+    }
+  },
+  "explore-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 1.328,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.042,
+          "network": 0.251,
+          "blocks": 0.119,
+          "entities": 0.016,
+          "spawning": 0.718,
+          "mobs": 0.1185,
+          "block_entities": 0.009,
+          "hooks": 0.001,
+          "finish": 0.0485
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.05,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.05
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 1.35,
+        "p95": 1.8,
+        "p99": 2.1,
+        "max": 3.5
+      }
+    }
+  },
+  "group-100-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 8000,
+        "ms_per_tick": 0.617,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.014,
+          "network": 0.2,
+          "blocks": 0.044,
+          "entities": 0.013,
+          "spawning": 0.2235,
+          "mobs": 0.085,
+          "block_entities": 0.005,
+          "hooks": 0.001,
+          "finish": 0.0255
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.05,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 8000,
+        "average": 0.6,
+        "p95": 0.8,
+        "p99": 1.0,
+        "max": 1.5
+      }
+    }
+  },
+  "group-100-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 8000,
+        "ms_per_tick": 0.6025,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.015,
+          "network": 0.19,
+          "blocks": 0.042,
+          "entities": 0.013,
+          "spawning": 0.2235,
+          "mobs": 0.082,
+          "block_entities": 0.005,
+          "hooks": 0.001,
+          "finish": 0.025
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 8000,
+        "average": 0.6,
+        "p95": 0.7,
+        "p99": 1.1,
+        "max": 2.0
+      }
+    }
+  },
+  "group-200-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 16000,
+        "ms_per_tick": 0.665,
+        "phases_ms": {
+          "setup": 0.007,
+          "stream": 0.017,
+          "network": 0.207,
+          "blocks": 0.054,
+          "entities": 0.0135,
+          "spawning": 0.245,
+          "mobs": 0.088,
+          "block_entities": 0.005,
+          "hooks": 0.001,
+          "finish": 0.027
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 16000,
+        "average": 0.7,
+        "p95": 0.8,
+        "p99": 1.5,
+        "max": 2.3
+      }
+    }
+  },
+  "group-200-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 16000,
+        "ms_per_tick": 0.696,
+        "phases_ms": {
+          "setup": 0.007,
+          "stream": 0.018,
+          "network": 0.214,
+          "blocks": 0.0565,
+          "entities": 0.0135,
+          "spawning": 0.252,
+          "mobs": 0.098,
+          "block_entities": 0.006,
+          "hooks": 0.001,
+          "finish": 0.0285
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 16000,
+        "average": 0.7,
+        "p95": 1.2,
+        "p99": 1.7,
+        "max": 2.8
+      }
+    }
+  },
+  "group-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.394,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.011,
+          "network": 0.1325,
+          "blocks": 0.028,
+          "entities": 0.011,
+          "spawning": 0.1275,
+          "mobs": 0.058,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.017
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.4,
+        "p95": 0.5,
+        "p99": 0.7,
+        "max": 1.1
+      }
+    }
+  },
+  "group-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.3945,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.011,
+          "network": 0.1325,
+          "blocks": 0.028,
+          "entities": 0.011,
+          "spawning": 0.129,
+          "mobs": 0.056,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.017
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.4,
+        "p95": 0.5,
+        "p99": 0.7,
+        "max": 0.9
+      }
+    }
+  },
+  "nospawn-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.1465,
+        "phases_ms": {
+          "setup": 0.004,
+          "stream": 0.0095,
+          "network": 0.053,
+          "blocks": 0.036,
+          "entities": 0.007,
+          "spawning": 0.012,
+          "mobs": 0.013,
+          "block_entities": 0.002,
+          "hooks": 0.001,
+          "finish": 0.0095
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.15,
+        "p95": 0.2,
+        "p99": 0.2,
+        "max": 0.4
+      }
+    }
+  },
+  "nospawn-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.1665,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.011,
+          "network": 0.0605,
+          "blocks": 0.041,
+          "entities": 0.008,
+          "spawning": 0.014,
+          "mobs": 0.015,
+          "block_entities": 0.002,
+          "hooks": 0.001,
+          "finish": 0.01
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.2,
+        "p95": 0.2,
+        "p99": 0.2,
+        "max": 0.6
+      }
+    }
+  },
+  "parallel-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.3815,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.011,
+          "network": 0.082,
+          "blocks": 0.036,
+          "entities": 0.01,
+          "spawning": 0.1615,
+          "mobs": 0.056,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.016
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.4,
+        "p95": 0.5,
+        "p99": 0.5,
+        "max": 1.0
+      }
+    }
+  },
+  "parallel-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.4195,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.0125,
+          "network": 0.0885,
+          "blocks": 0.0395,
+          "entities": 0.0105,
+          "spawning": 0.1815,
+          "mobs": 0.0605,
+          "block_entities": 0.0035,
+          "hooks": 0.001,
+          "finish": 0.0165
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.1,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.4,
+        "p95": 0.5,
+        "p99": 0.6,
+        "max": 1.1
+      }
+    }
+  },
+  "profile-50-1": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.466,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.0195,
+          "network": 0.0975,
+          "blocks": 0.045,
+          "entities": 0.013,
+          "spawning": 0.1945,
+          "mobs": 0.065,
+          "block_entities": 0.004,
+          "hooks": 0.001,
+          "finish": 0.008,
+          "inbox": 0.0015,
+          "handoff": 0.007,
+          "save": 0.0,
+          "topology": 0.002,
+          "report": 0.002
+        }
+      },
+      "worker_wall": {
+        "ticks": 20000,
+        "ms_per_tick": 0.4665,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.0195,
+          "network": 0.0975,
+          "blocks": 0.045,
+          "entities": 0.0135,
+          "spawning": 0.1945,
+          "mobs": 0.065,
+          "block_entities": 0.004,
+          "hooks": 0.001,
+          "finish": 0.008,
+          "inbox": 0.0015,
+          "handoff": 0.007,
+          "save": 0.0,
+          "topology": 0.002,
+          "report": 0.002
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.1,
+        "lan": 0.05,
+        "late": 0.0,
+        "other": 0.15
+      },
+      "worker_detail": {
+        "ticks": 20000,
+        "scheduled": 20000,
+        "missed": 0,
+        "start_lag_ms": 0.0608,
+        "max_start_lag_ms": 0.506,
+        "chunks_scanned": 3380000,
+        "topology_rebuilds": 0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.45,
+        "p95": 0.6,
+        "p99": 0.6,
+        "max": 1.0
+      }
+    },
+    "region_threads": {
+      "sample_seconds": 30.692,
+      "mean_threads": 50.0,
+      "cpu_cores": 0.4692,
+      "utilization": 0.0094,
+      "voluntary_switches_per_second": 2000.37,
+      "involuntary_switches_per_second": 0.39
+    }
+  },
+  "solo-10-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.3375,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.01,
+          "network": 0.0795,
+          "blocks": 0.0285,
+          "entities": 0.011,
+          "spawning": 0.1275,
+          "mobs": 0.0565,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.015
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.3,
+        "p95": 0.4,
+        "p99": 0.6,
+        "max": 0.9
+      }
+    }
+  },
+  "solo-10-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.329,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.01,
+          "network": 0.078,
+          "blocks": 0.028,
+          "entities": 0.011,
+          "spawning": 0.1235,
+          "mobs": 0.056,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.015
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.3,
+        "p95": 0.4,
+        "p99": 0.6,
+        "max": 0.9
+      }
+    }
+  },
+  "solo-100-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 39998,
+        "ms_per_tick": 0.477,
+        "phases_ms": {
+          "setup": 0.0065,
+          "stream": 0.015,
+          "network": 0.0955,
+          "blocks": 0.0475,
+          "entities": 0.0105,
+          "spawning": 0.2145,
+          "mobs": 0.0655,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.0175
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.3
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 39998,
+        "average": 0.5,
+        "p95": 0.6,
+        "p99": 0.6,
+        "max": 1.0
+      }
+    }
+  },
+  "solo-100-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 40000,
+        "ms_per_tick": 0.4695,
+        "phases_ms": {
+          "setup": 0.0065,
+          "stream": 0.0145,
+          "network": 0.0955,
+          "blocks": 0.047,
+          "entities": 0.0105,
+          "spawning": 0.21,
+          "mobs": 0.065,
+          "block_entities": 0.003,
+          "hooks": 0.001,
+          "finish": 0.0175
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.3
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 40000,
+        "average": 0.5,
+        "p95": 0.5,
+        "p99": 0.6,
+        "max": 1.2
+      }
+    }
+  },
+  "solo-200-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 80000,
+        "ms_per_tick": 0.5065,
+        "phases_ms": {
+          "setup": 0.0075,
+          "stream": 0.0165,
+          "network": 0.1005,
+          "blocks": 0.0525,
+          "entities": 0.011,
+          "spawning": 0.2255,
+          "mobs": 0.071,
+          "block_entities": 0.0035,
+          "hooks": 0.001,
+          "finish": 0.0185
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.1,
+        "split": 0.0,
+        "copy": 0.3,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.55
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 80000,
+        "average": 0.5,
+        "p95": 0.6,
+        "p99": 0.6,
+        "max": 1.1
+      }
+    }
+  },
+  "solo-200-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 80000,
+        "ms_per_tick": 0.5095,
+        "phases_ms": {
+          "setup": 0.008,
+          "stream": 0.017,
+          "network": 0.101,
+          "blocks": 0.053,
+          "entities": 0.011,
+          "spawning": 0.2255,
+          "mobs": 0.0705,
+          "block_entities": 0.004,
+          "hooks": 0.001,
+          "finish": 0.019
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.1,
+        "split": 0.0,
+        "copy": 0.2,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.6
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 80000,
+        "average": 0.5,
+        "p95": 0.6,
+        "p99": 0.6,
+        "max": 1.1
+      }
+    }
+  },
+  "solo-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.4175,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.013,
+          "network": 0.088,
+          "blocks": 0.0395,
+          "entities": 0.0105,
+          "spawning": 0.18,
+          "mobs": 0.06,
+          "block_entities": 0.0035,
+          "hooks": 0.001,
+          "finish": 0.0165
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.05,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.4,
+        "p95": 0.5,
+        "p99": 0.6,
+        "max": 1.3
+      }
+    }
+  },
+  "solo-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 20000,
+        "ms_per_tick": 0.4455,
+        "phases_ms": {
+          "setup": 0.0055,
+          "stream": 0.0135,
+          "network": 0.093,
+          "blocks": 0.0435,
+          "entities": 0.0105,
+          "spawning": 0.1955,
+          "mobs": 0.0615,
+          "block_entities": 0.0035,
+          "hooks": 0.001,
+          "finish": 0.0175
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.1,
+        "leftover": 0.05,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 20000,
+        "average": 0.45,
+        "p95": 0.5,
+        "p99": 0.6,
+        "max": 1.1
+      }
+    }
+  },
+  "terrain-10-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.6365,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.021,
+          "network": 0.1165,
+          "blocks": 0.0615,
+          "entities": 0.038,
+          "spawning": 0.2425,
+          "mobs": 0.1125,
+          "block_entities": 0.011,
+          "hooks": 0.001,
+          "finish": 0.0265
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.6,
+        "p95": 0.8,
+        "p99": 1.0,
+        "max": 1.2
+      }
+    }
+  },
+  "terrain-10-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.6215,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.0225,
+          "network": 0.113,
+          "blocks": 0.062,
+          "entities": 0.041,
+          "spawning": 0.2345,
+          "mobs": 0.1055,
+          "block_entities": 0.01,
+          "hooks": 0.001,
+          "finish": 0.026
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.6,
+        "p95": 0.8,
+        "p99": 0.9,
+        "max": 1.1
+      }
+    }
+  },
+  "walk-100-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 8000,
+        "ms_per_tick": 0.831,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.0215,
+          "network": 0.2485,
+          "blocks": 0.0625,
+          "entities": 0.013,
+          "spawning": 0.3325,
+          "mobs": 0.106,
+          "block_entities": 0.006,
+          "hooks": 0.001,
+          "finish": 0.033
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 8000,
+        "average": 0.85,
+        "p95": 1.1,
+        "p99": 1.5,
+        "max": 2.0
+      }
+    }
+  },
+  "walk-100-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 8000,
+        "ms_per_tick": 0.844,
+        "phases_ms": {
+          "setup": 0.006,
+          "stream": 0.021,
+          "network": 0.254,
+          "blocks": 0.0635,
+          "entities": 0.014,
+          "spawning": 0.3385,
+          "mobs": 0.1065,
+          "block_entities": 0.006,
+          "hooks": 0.001,
+          "finish": 0.033
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.1,
+        "lan": 0.1,
+        "late": 0.0,
+        "other": 0.1
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 8000,
+        "average": 0.85,
+        "p95": 1.1,
+        "p99": 1.5,
+        "max": 2.2
+      }
+    }
+  },
+  "walk-50-2": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.6435,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.018,
+          "network": 0.2115,
+          "blocks": 0.044,
+          "entities": 0.013,
+          "spawning": 0.239,
+          "mobs": 0.077,
+          "block_entities": 0.006,
+          "hooks": 0.001,
+          "finish": 0.0295
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.6,
+        "p95": 0.9,
+        "p99": 1.0,
+        "max": 1.2
+      }
+    }
+  },
+  "walk-50-3": {
+    "region_windows": {
+      "windows": 2,
+      "ticks": 400,
+      "split_ticks": 0,
+      "split_share": 0.0,
+      "reasons": {},
+      "worker_cpu": {
+        "ticks": 4000,
+        "ms_per_tick": 0.611,
+        "phases_ms": {
+          "setup": 0.005,
+          "stream": 0.019,
+          "network": 0.2045,
+          "blocks": 0.0415,
+          "entities": 0.013,
+          "spawning": 0.219,
+          "mobs": 0.074,
+          "block_entities": 0.0055,
+          "hooks": 0.001,
+          "finish": 0.0285
+        }
+      },
+      "server_ms_per_tick": {
+        "prelude": 0.0,
+        "stream": 0.0,
+        "stream_update": 0.0,
+        "stream_entities": 0.0,
+        "pre": 0.0,
+        "net": 0.0,
+        "split": 0.0,
+        "copy": 0.0,
+        "leftover": 0.0,
+        "lan": 0.0,
+        "late": 0.0,
+        "other": 0.0
+      },
+      "splits": {
+        "count": 0,
+        "timed": 0
+      },
+      "merges": {
+        "count": 0,
+        "timed": 0
+      },
+      "region_ticks": {
+        "ticks": 4000,
+        "average": 0.6,
+        "p95": 0.8,
+        "p99": 1.0,
+        "max": 1.1
+      }
+    }
+  }
+}

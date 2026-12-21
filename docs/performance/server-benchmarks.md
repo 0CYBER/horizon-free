@@ -221,6 +221,10 @@ vanilla server jar is your own copy from `lab.py prepare`. The benchmark plan is
 
 ## Profiling region ticks
 
+Before investigating a regression, check the [December 2026 region baseline](region-baseline/README.md).
+It includes paired CPU, RSS and tick times, a worker profile and the placement and tick-rate checks
+needed to tell which runs did comparable work.
+
 Start with the existing bot benchmark and a fixed seed. This example runs the same player counts with regions
 off and on, reversing the order in the second round. Use the same release binaries, machine, view distance,
 simulation distance and world for both sides. A fresh copy of a prepared world (`--world DIR`) helps separate
