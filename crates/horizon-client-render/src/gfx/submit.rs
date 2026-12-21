@@ -16,10 +16,24 @@ use std::time::{Duration, Instant};
 /// macOS's Metal it stalled: offscreen at render distance 12, a tenth to a half of the frame rate
 /// with 20-180 ms p99 frames, against the same binary without it. Windows is not measured yet.
 pub fn wanted() -> bool {
-    match std::env::var("HORIZON_SUBMIT_THREAD").as_deref() {
-        Ok("0") => false,
-        Ok("1") => true,
-        _ => cfg!(target_os = "linux"),
+    wanted_for(wgpu::Backend::Vulkan)
+}
+
+/// Whether frames go to the submit thread for `backend`, unless `HORIZON_SUBMIT_THREAD` says
+/// (`0` off, `1` on). Disabled by default on OpenGL because GL contexts are thread-local and
+/// cannot safely submit or present from another thread.
+pub fn wanted_for(backend: wgpu::Backend) -> bool {
+    wanted_for_setting(
+        backend,
+        std::env::var("HORIZON_SUBMIT_THREAD").ok().as_deref(),
+    )
+}
+
+fn wanted_for_setting(backend: wgpu::Backend, setting: Option<&str>) -> bool {
+    match setting {
+        Some("0") => false,
+        Some("1") => true,
+        _ => cfg!(target_os = "linux") && backend != wgpu::Backend::Gl,
     }
 }
 
@@ -281,6 +295,17 @@ mod tests {
             usage,
             mapped_at_creation: false,
         })
+    }
+
+    #[test]
+    fn wanted_for_disables_opengl_by_default() {
+        assert!(!wanted_for_setting(wgpu::Backend::Gl, None));
+        assert!(!wanted_for_setting(wgpu::Backend::Gl, Some("0")));
+        assert!(wanted_for_setting(wgpu::Backend::Gl, Some("1")));
+        assert_eq!(
+            wanted_for_setting(wgpu::Backend::Vulkan, None),
+            cfg!(target_os = "linux")
+        );
     }
 
     #[test]

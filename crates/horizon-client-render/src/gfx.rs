@@ -5596,6 +5596,7 @@ impl Renderer {
         );
         let views = world_views::Kept::new(flipped, translucent_flipped, entity_pipeline_with);
         bound.kept = true;
+        let submit_thread = submit::wanted_for(adapter.get_info().backend);
         Ok(Self {
             world_warp: None,
             msaa,
@@ -5625,7 +5626,7 @@ impl Renderer {
             looks_layout: None,
             device,
             reuse,
-            queue: submit::Queue::new(queue, submit::wanted()),
+            queue: submit::Queue::new(queue, submit_thread),
             deferred: None,
             device_lost,
             config,
