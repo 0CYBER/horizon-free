@@ -481,7 +481,9 @@ pub fn world_packs_digest(dimension: &Path) -> String {
         .map(|world| files_digest(&world.join("datapacks")))
         .unwrap_or_default()
 }
-/// Every file under `root`: its path, size and change time.
+/// Every file under `root`: its path, size and a digest of its content. Not the change time: a
+/// world copied between machines (tar, adb push, a sync) keeps its content and loses its times,
+/// and a folder baked on one machine must be read on the other.
 pub fn files_digest(root: &Path) -> String {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -495,13 +497,21 @@ pub fn files_digest(root: &Path) -> String {
             if meta.is_dir() {
                 stack.push(path);
             } else {
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
+                // Only a regular file is read: a FIFO would block the world's open, and a
+                // link to a device never ends.
+                let bytes = if fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+                    fs::read(&path).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let content: String = Sha256::digest(bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
                 let relative = path.strip_prefix(root).unwrap_or(&path);
-                files.push(format!("{} {} {modified}", relative.display(), meta.len()));
+                // Separators as `/` whichever system wrote the path.
+                let relative = relative.to_string_lossy().replace('\\', "/");
+                files.push(format!("{relative} {} {content}", meta.len()));
             }
         }
     }
@@ -853,6 +863,27 @@ mod tests {
             Some(&one(0)[..])
         );
         drop(bake);
+        fs::remove_dir_all(&world).unwrap();
+    }
+
+    #[test]
+    fn the_packs_digest_follows_content_not_change_times() {
+        let (world, _) = world("digest");
+        let packs = world.join("datapacks").join("one").join("data");
+        fs::create_dir_all(&packs).unwrap();
+        let file = packs.join("a.json");
+        fs::write(&file, "{}").unwrap();
+        let first = files_digest(&world.join("datapacks"));
+        let moved = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(moved)
+            .unwrap();
+        assert_eq!(files_digest(&world.join("datapacks")), first);
+        fs::write(&file, "{ }").unwrap();
+        assert_ne!(files_digest(&world.join("datapacks")), first);
         fs::remove_dir_all(&world).unwrap();
     }
 

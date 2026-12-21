@@ -187,17 +187,31 @@ impl DiskCache {
     }
 }
 
-/// What cached columns depend on: this build (its commit, or for a local
-/// build the executable's own time, so a rebuilt generator starts afresh),
-/// the block states and the biomes.
+/// The variable that names a build, in place of its executable's change time: the caches of a
+/// pack baked on one machine are read by the same build installed on another.
+pub const BUILD_VARIABLE: &str = "HORIZON_LOD_BUILD";
+
+/// What cached columns depend on: this build (its commit, or what `BUILD_VARIABLE` names, or for
+/// a local build the executable's own time, so a rebuilt generator starts afresh), the block
+/// states and the biomes.
 pub fn build_key(states: usize, biomes: usize) -> u64 {
+    key_of(
+        option_env!("HORIZON_COMMIT"),
+        std::env::var(BUILD_VARIABLE).ok().as_deref(),
+        states,
+        biomes,
+    )
+}
+
+fn key_of(commit: Option<&str>, named: Option<&str>, states: usize, biomes: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     FORMAT.hash(&mut hasher);
     env!("CARGO_PKG_VERSION").hash(&mut hasher);
-    match option_env!("HORIZON_COMMIT") {
-        Some(commit) => commit.hash(&mut hasher),
-        None => std::env::current_exe()
+    match (commit, named.filter(|n| !n.is_empty())) {
+        (Some(commit), _) => commit.hash(&mut hasher),
+        (None, Some(named)) => named.hash(&mut hasher),
+        (None, None) => std::env::current_exe()
             .and_then(|exe| exe.metadata()?.modified())
             .ok()
             .hash(&mut hasher),
@@ -355,6 +369,21 @@ mod tests {
         assert!(cache.get(4, -40).is_none());
         assert_eq!(*cache.get(5, -40).unwrap(), columns(3));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_named_build_keys_the_same_wherever_the_executable_is() {
+        let a = key_of(None, Some("pack-1"), 10, 3);
+        assert_eq!(a, key_of(None, Some("pack-1"), 10, 3));
+        assert_ne!(a, key_of(None, Some("pack-2"), 10, 3));
+        assert_ne!(a, key_of(None, Some("pack-1"), 11, 3));
+        assert_ne!(a, key_of(None, Some("pack-1"), 10, 4));
+        // A commit wins over the name; an empty name is none.
+        assert_eq!(
+            key_of(Some("c"), Some("x"), 1, 1),
+            key_of(Some("c"), None, 1, 1)
+        );
+        assert_eq!(key_of(None, Some(""), 1, 1), key_of(None, None, 1, 1));
     }
 
     #[test]
