@@ -1004,7 +1004,7 @@
   "Undo benchmark settings": "التراجع عن إعدادات المعيار",
   "Restore the settings from before the last recommendation was applied.": "استعادة الإعدادات من قبل تطبيق التوصية الأخيرة.",
   "Measuring…": "قياس…",
-  "Settings: %s. Results: average FPS, 1%% low FPS, loading time, and relative score.": "الإعدادات: %s. النتائج: متوسط ​​إطار في الثانية، وإطار منخفض بنسبة 1%%، ووقت التحميل، والنتيجة النسبية.",
+  "Settings: %s. Results: average FPS, 1%% low FPS, loading time, and relative score.": "الإعدادات: %s. النتائج: متوسط إطار في الثانية، وإطار منخفض بنسبة 1%%، ووقت التحميل، والنتيجة النسبية.",
   "Benchmark controls": "الضوابط المرجعية",
   "Trial comparison": "مقارنة المحاكمة",
   "Could not access the local benchmark. Try again.": "تعذر الوصول إلى المعيار المحلي. حاول ثانية.",
