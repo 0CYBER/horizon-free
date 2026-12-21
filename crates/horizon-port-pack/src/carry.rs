@@ -1744,6 +1744,9 @@ pub fn carry(
                 v["state_properties"] = json!(choice.state_properties);
                 v["default_state"] = json!(choice.default_state);
             }
+            for (key, table) in choice.shapes {
+                v[key] = table;
+            }
             if block.item == "minecraft:air" {
                 v["item"] = json!(false);
             } else if block.item != *full {
@@ -4555,6 +4558,80 @@ mod tests {
             .find(|i| i.id == "gem:cabbage_seeds")
             .unwrap();
         assert_eq!(item.block.as_deref(), Some("gem:cabbages"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A block lower than its template is carried with its own boxes, and one that can be walked through
+    /// with none to collide with.
+    #[test]
+    fn blocks_are_carried_with_their_own_shapes() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-port-pack-shapes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("gem-1.0.jar");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
+        zip.start_file(
+            "META-INF/neoforge.mods.toml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"license = \"MIT\"\n[[mods]]\nmodId = \"gem\"\nversion = \"1.0\"\n")
+            .unwrap();
+        zip.finish().unwrap();
+        let info = crate::jar::read(&jar).unwrap();
+        let block = |class: &str, item: &str, outline: &Value, collision: &Value| {
+            json!({"class": [class, "net.minecraft.world.level.block.Block"], "properties": {}, "default": "",
+                "item": item, "explosion_resistance": 3.0, "friction": 0.6, "speed_factor": 1.0,
+                "jump_factor": 1.0, "states": {"": {"hardness": 2.0, "emission": 0, "requires_tool": false,
+                    "map_color_id": 13, "sound": {"break": "wood"}, "outline": outline,
+                    "collision": collision}}})
+        };
+        let item = |b: &str| {
+            json!({"class": "net.minecraft.world.item.BlockItem", "max_stack_size": 64,
+                "rarity": "common", "block": b})
+        };
+        let (cube, low) = (json!([[0, 0, 0, 1, 1, 1]]), json!([[0, 0, 0, 1, 0.5, 1]]));
+        let facts: Facts = serde_json::from_value(json!({
+            "blocks": {
+                "minecraft:oak_planks":
+                    block("net.minecraft.world.level.block.Block", "minecraft:oak_planks", &cube, &cube),
+                "gem:bench": block("gem.Bench", "gem:bench", &low, &low),
+                "gem:curtain": block("gem.Curtain", "gem:curtain", &low, &json!([])),
+                "gem:crate": block("gem.Crate", "gem:crate", &cube, &cube),
+            },
+            "items": {"gem:bench": item("gem:bench"), "gem:curtain": item("gem:curtain"),
+                "gem:crate": item("gem:crate")}
+        }))
+        .unwrap();
+        let pack = Pack {
+            loaded: &|_| true,
+            mods: &|_| false,
+        };
+        let out = dir.join("out");
+        carry(
+            &jar,
+            &info,
+            &out,
+            Some(&facts),
+            &|_| true,
+            &pack,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        // What was written loads as a content mod.
+        let carried = out.join("carry");
+        let package = horizon_mod_package::Package::read(&carried).unwrap();
+        horizon_mod_package::Content::read(&carried, &package.manifest).unwrap();
+        let shapes = |name: &str| {
+            let file = carried.join(format!("data/gem/horizon/block/{name}.json"));
+            let v: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            (v.get("shapes").cloned(), v.get("collision_shapes").cloned())
+        };
+        let only = |boxes: Value| Some(json!({ "default": boxes }));
+        assert_eq!(shapes("bench"), (only(low.clone()), None));
+        assert_eq!(shapes("curtain"), (only(low), only(json!([]))));
+        assert_eq!(shapes("crate"), (None, None));
         fs::remove_dir_all(&dir).unwrap();
     }
 

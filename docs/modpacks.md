@@ -503,8 +503,9 @@ Blocks and items come from the NeoForge oracle when `<work>/oracle/facts.json` e
 every block the mod registers gets the vanilla template of the same vanilla class and states
 whose shapes, sounds, set type and wood type match best, with the mod's own hardness, blast
 resistance, light, tool need, friction, map colour and sounds as overrides. `--resources
-<prepared>` limits templates to blocks Horizon's tables have. `carry-report.json` lists, per
-block, what the template does not reproduce (other shapes, sounds no vanilla block has, a class
+<prepared>` limits templates to blocks Horizon's tables have. Where the block's outline or collision
+isn't the template's, it declares its own per state (`shapes`, `collision_shapes`). `carry-report.json` lists, per
+block, what the template does not reproduce (sounds no vanilla block has, a class
 of its own), and the blocks left out. When no vanilla block of the class has the block's states,
 the one sharing the most of its properties is the template and the block declares the rest
 (`state_properties`, with its defaults in `default_state`): an ore with a `lit` flag, a pillar with a
