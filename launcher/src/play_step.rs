@@ -2,8 +2,9 @@
 //! the assets, updating registry mods, reading the sign-in, a pack's carried mods and the Java
 //! jars can take minutes on a modded instance, and the window said only "Starting".
 use horizon_launcher::backend::{self, Msg};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
 /// Says the start's step: a line on stderr, so a terminal run shows where Play stops (#12179),
@@ -78,6 +79,25 @@ pub(crate) fn send_now(tx: &Sender<Msg>, message: Msg) -> bool {
     sent
 }
 
+/// The Stop of the start under way (one at a time: `Launcher::can_start`).
+static STARTING: Mutex<Weak<AtomicBool>> = Mutex::new(Weak::new());
+
+/// Makes `stop` the Stop that [`stop_on_quit`] sets.
+pub(crate) fn track(stop: &Arc<AtomicBool>) {
+    *STARTING.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(stop);
+}
+
+/// Closing the window stops the start under way: a game whose run folder is still being set up
+/// is not started once the window is gone (`backend::start_game`). One already started, or
+/// being created right then (`backend::stop_start` waits for it), keeps running, as a game does
+/// when the launcher closes.
+pub(crate) fn stop_on_quit() {
+    let starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(stop) = starting.upgrade() {
+        backend::stop_start(&stop);
+    }
+}
+
 /// The step the start in progress said last.
 #[derive(Default)]
 pub(crate) struct PlayStep(Option<String>);
@@ -108,6 +128,19 @@ impl PlayStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// Closing the window sets the Stop of the start under way, which `backend::start_game`
+    /// reads once the run folder is set up; a start that ended (its Stop dropped) is left alone.
+    #[test]
+    fn closing_the_window_stops_the_start_under_way() {
+        let stop = Arc::new(AtomicBool::new(false));
+        track(&stop);
+        stop_on_quit();
+        assert!(stop.load(Ordering::Relaxed));
+        drop(stop);
+        stop_on_quit();
+    }
 
     /// The steps a start's thread says reach the window in their order, each shown as it arrives
     /// and kept for the Console, each timed once it ends, and the step clears when the start
@@ -131,7 +164,7 @@ mod tests {
                 &tx,
                 Msg::JarClient {
                     run: None,
-                    prepared: Box::new(Err("refused".into())),
+                    started: Box::new(Err("refused".into())),
                     found: Box::default(),
                 },
             );

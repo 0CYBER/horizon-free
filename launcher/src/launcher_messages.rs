@@ -122,22 +122,25 @@ impl Launcher {
                 }
                 Msg::Playing(playing) => self.playing = playing,
                 Msg::OfficialPlayers(players) => self.official_players = players,
-                Msg::JavaGame(id, home, cmd) => {
+                // The start's thread set up the run folder and started the game (#17333): the
+                // window only takes it.
+                Msg::JavaGame(id, home, game) => {
                     self.starting_client = None;
                     self.starting_instance = None;
-                    let stop = self.pre_launch_stop.take();
-                    let cmd = horizon_launcher::launch::unless_stopped(cmd, stop.as_deref());
-                    let spawned = cmd.and_then(|(cmd, vars)| {
-                        self.client_vars = vars;
-                        backend::spawn(Job::Client, cmd, self.tx.clone())
-                    });
-                    match spawned {
-                        Ok(r) => {
-                            self.client = Some(r);
+                    let stopped = self.take_pre_launch_stop();
+                    match game {
+                        Ok((launched, vars)) => {
+                            self.client_vars = vars;
+                            self.client = Some(launched.running);
                             self.client_home = Some(home);
                             self.client_run = Some((id, Instant::now()));
                             self.client_error = account::take_unsaved();
-                            self.step_aside(cx);
+                            if stopped {
+                                // Stop was pressed as the game was being created.
+                                self.stop_client();
+                            } else {
+                                self.step_aside(cx);
+                            }
                         }
                         Err(e) => {
                             if e == account::NoOwner::default().to_string() {
@@ -166,7 +169,7 @@ impl Launcher {
                 ),
                 Msg::JarClient {
                     run,
-                    prepared,
+                    started,
                     found,
                 } => {
                     self.perf
@@ -192,22 +195,19 @@ impl Launcher {
                     }
                     self.client_error = notice;
                     self.client_vars = vars;
-                    let stop = self.pre_launch_stop.take();
-                    match horizon_launcher::launch::unless_stopped(*prepared, stop.as_deref()) {
-                        Ok(cmd) => {
-                            self.client_home = cmd.get_current_dir().map(|d| d.to_path_buf());
-                            let spawning = Instant::now();
-                            match backend::spawn(Job::Client, cmd, self.tx.clone()) {
-                                Ok(r) => {
-                                    self.client = Some(r);
-                                    self.play_spawned = Some(spawning);
-                                    self.client_run = run.map(|id| (id, Instant::now()));
-                                    self.step_aside(cx);
-                                }
-                                Err(e) => {
-                                    self.client_error = Some(e);
-                                    account::discard_unread_sessions();
-                                }
+                    let stopped = self.take_pre_launch_stop();
+                    // The start's thread set up the run folder and started the game (#17333).
+                    match *started {
+                        Ok(launched) => {
+                            self.client_home = launched.home;
+                            self.client = Some(launched.running);
+                            self.play_spawned = Some(launched.spawned);
+                            self.client_run = run.map(|id| (id, Instant::now()));
+                            if stopped {
+                                // Stop was pressed as the game was being created.
+                                self.stop_client();
+                            } else {
+                                self.step_aside(cx);
                             }
                         }
                         // A start that does not happen leaves no session file behind.

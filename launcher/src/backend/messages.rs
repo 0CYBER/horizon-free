@@ -79,11 +79,11 @@ pub enum Msg {
     /// How long a step of Play took on the start's thread (`play_step::Steps`): recorded as
     /// `launcher.play.<name>_ms`.
     PlayTime(&'static str, std::time::Duration),
-    /// Play's start thread ended: the game's command or why it can't start, and what the window
-    /// shows and keeps besides.
+    /// Play's start thread ended: the game it started (`start_game`) or why it didn't, and what
+    /// the window shows and keeps besides. The game's own lines and its end come after this.
     JarClient {
         run: Option<String>,
-        prepared: Box<Result<Command, String>>,
+        started: Box<Result<Launched, String>>,
         found: Box<PlayFound>,
     },
     /// A modpack step's line (`modpacks`).
@@ -104,12 +104,12 @@ pub enum Msg {
     Native(Result<String, crate::native_mods::Failed>),
     /// An imported game build is installed (`build_import::import`): its version, or why not.
     Imported(Result<String, String>),
-    /// A Java instance's game is ready to start (`java_game`, wrapped): the instance's id and
-    /// game folder, and the command or why not.
-    /// A Java instance's game ready to start, and its variables for the post-exit command.
+    /// A Java instance's game started from its start's thread (`java_game`, wrapped, then
+    /// `start_game`): the instance's id and game folder, and the game with its variables for the
+    /// post-exit command, or why it didn't start.
     JavaGame(
         String,
         PathBuf,
-        Result<(Command, crate::launch::Vars), String>,
+        Result<(Launched, crate::launch::Vars), String>,
     ),
 }

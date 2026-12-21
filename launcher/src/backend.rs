@@ -9,7 +9,6 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 pub mod prepare_job;
@@ -5298,45 +5297,11 @@ pub fn spawn_attached(cmd: &mut Command) -> std::io::Result<std::process::Child>
     crate::run_leases::spawn(cmd, false)
 }
 
-pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String> {
-    let (mut cmd, mut runtime) = prepare_command(cmd)?;
-    if let Some(warning) = runtime.warning.take() {
-        let _ = tx.send(Msg::Line(job, warning));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    crate::process::hide_console(&mut cmd);
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let direct = job == Job::Client && crate::refusals::runs_horizon_directly(&cmd);
-    let mut child = play_log::spawn(&mut cmd)?;
-    let stdin = child.stdin.take();
-    let out = child
-        .stdout
-        .take()
-        .map(|o| Box::new(o) as Box<dyn Read + Send>);
-    let err = child
-        .stderr
-        .take()
-        .map(|o| Box::new(o) as Box<dyn Read + Send>);
-    let streams: Vec<Box<dyn Read + Send>> = [out, err].into_iter().flatten().collect();
-    let child = Arc::new(Mutex::new(child));
-    let leases_refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    process_output::monitor_process(
-        child.clone(),
-        streams,
-        process_output::MonitorConfig::new(job, direct, leases_refused.clone(), Some(runtime), tx),
-    );
-    Ok(Running {
-        child,
-        stdin,
-        leases_refused,
-    })
-}
+mod game_start;
+pub use game_start::{
+    hand_over, has_started, spawn, stage, start_game, stop_start, stop_unless_started,
+    take_late_stop, Launched, RunFolder, Started,
+};
 
 mod settings;
 pub use settings::{Appearance, Settings, WhilePlaying};

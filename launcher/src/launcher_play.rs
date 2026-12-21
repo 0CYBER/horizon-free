@@ -629,22 +629,42 @@ impl Launcher {
                     vars,
                 ))
             });
-            let _ = tx.send(Msg::JavaGame(instance.id, instance.home, cmd));
+            // Started here, not in the window (#17333): see the Horizon start's thread.
+            let started = cmd.and_then(|(cmd, vars)| {
+                backend::start_game(cmd, &stop, &tx).map(|started| (started, vars))
+            });
+            let (started, vars) = match started {
+                Ok((started, vars)) => (Ok(started), vars),
+                Err(e) => (Err(e), Vec::new()),
+            };
+            backend::hand_over(started, |started| {
+                let game = started.map(|launched| (launched, vars));
+                play_step::send_now(&tx, Msg::JavaGame(instance.id, instance.home, game))
+            });
         });
     }
 
     /// Whether the start under way can be stopped for its instance's pre-launch command, which
-    /// Windows runs to its end before the game.
+    /// Windows runs to its end before the game: until its thread goes on to create the game's
+    /// process (#17333).
     pub(crate) fn pre_launch_stoppable(&self) -> bool {
-        self.pre_launch_stop.is_some()
+        (self.pre_launch_stop.as_ref()).is_some_and(|stop| !backend::has_started(stop))
     }
 
     /// Stops the start under way, its pre-launch command with what it started; once that
-    /// succeeded, the game still does not start.
+    /// succeeded, the game still does not start. Once its thread has gone on to create the
+    /// game's process, the game is stopped as soon as the window takes it
+    /// ([`Self::take_pre_launch_stop`]).
     pub(crate) fn stop_pre_launch(&self) {
         if let Some(stop) = &self.pre_launch_stop {
-            stop.store(true, Ordering::Relaxed);
+            backend::stop_unless_started(stop);
         }
+    }
+
+    /// Lets the start's Stop go as the window takes its result: whether Stop was pressed after
+    /// its thread went on to create the game's process, so the game it took is to be stopped.
+    pub(crate) fn take_pre_launch_stop(&mut self) -> bool {
+        (self.pre_launch_stop.take()).is_some_and(|stop| backend::take_late_stop(&stop))
     }
 
     /// The Stop for a start with `launch`, handed to the start's thread; the window keeps it
@@ -656,6 +676,7 @@ impl Launcher {
         let stop = std::sync::Arc::default();
         self.pre_launch_stop = (cfg!(windows) && !launch.pre_launch.trim().is_empty())
             .then(|| std::sync::Arc::clone(&stop));
+        play_step::track(&stop);
         stop
     }
 
@@ -925,20 +946,39 @@ impl Launcher {
                 let prepared = jar_launch::prepare(cmd, profile, &launch, &stop, &tx, &mut steps);
                 prepared.map(|cmd| (cmd, run))
             });
-            steps.end();
-            let (run, prepared) = match prepared {
-                Ok((cmd, run)) => (run, Ok(cmd)),
-                Err(e) => (None, Err(e)),
+            // The run folder (on Windows a copy of the version, seconds under a virus scanner)
+            // and the process, here rather than in the window, which stayed frozen (#17333).
+            let (run, started) = match prepared {
+                Ok((cmd, run)) => {
+                    steps.say(
+                        "spawn",
+                        "starting the game",
+                        tr("Starting the game…").into(),
+                    );
+                    let started = backend::start_game(cmd, &stop, &tx);
+                    match &started {
+                        Ok(_) => steps.end(),
+                        Err(_) if stop.load(Ordering::Relaxed) => steps.end_with("stopped"),
+                        Err(_) => steps.fail(backend::PlayStepFailure::Failed),
+                    }
+                    (run, started)
+                }
+                Err(e) => {
+                    steps.end();
+                    (None, Err(e))
+                }
             };
-            found.sent = Instant::now();
-            play_step::send_now(
-                &tx,
-                Msg::JarClient {
-                    run,
-                    prepared: Box::new(prepared),
-                    found: Box::new(found),
-                },
-            );
+            backend::hand_over(started, |started| {
+                found.sent = Instant::now();
+                play_step::send_now(
+                    &tx,
+                    Msg::JarClient {
+                        run,
+                        started: Box::new(started),
+                        found: Box::new(found),
+                    },
+                )
+            });
         });
     }
 
