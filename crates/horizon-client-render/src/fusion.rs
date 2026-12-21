@@ -352,7 +352,6 @@ impl FusionTextures {
     /// tint index is `tint`. `neighbour` answers the state at an offset from the block,
     /// `covers` whether a state hides the face of a block beside it; the overlay layout's
     /// pieces, tinted as the quad, go to `overlay`.
-    #[allow(clippy::too_many_arguments)]
     pub fn pick(
         &self,
         rule: NonZeroU16,

@@ -58,7 +58,6 @@ fn strips_with_alphas(
 
 /// `strips_with_alphas` with the pack's terrain programs' `files`, and the built pack's notes
 /// when it draws no terrain itself (`None` when it does).
-#[allow(clippy::type_complexity)]
 fn strips_of(
     programs: Vec<(String, String)>,
     alphas: [u8; 4],
@@ -75,7 +74,6 @@ fn strips_with_origin(
     Some((strips, undrawn))
 }
 
-#[allow(clippy::type_complexity)]
 fn strips_with_options(
     programs: Vec<(String, String)>,
     alphas: [u8; 4],

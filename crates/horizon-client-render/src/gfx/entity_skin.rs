@@ -366,7 +366,6 @@ impl EntitySkin {
     /// from vertex `outline_base` on. Call after the CPU vertices' upload. A job in one
     /// of `kinds`' runs writes its kind into the layer, as `EntityBatch` does into the
     /// CPU copies' (a job is one draw: a run never splits it); the silhouettes take none.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn dispatch(
         &mut self,
         device: &wgpu::Device,
@@ -415,7 +414,6 @@ impl EntitySkin {
 
     /// A standard pack owns the body output; glowing silhouettes keep the ordinary
     /// entity buffer. Both routes use the same model/normal/back-face decoder.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn dispatch_pack(
         &mut self,
         device: &wgpu::Device,
@@ -447,7 +445,6 @@ impl EntitySkin {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn dispatch_jobs(
         &mut self,
         device: &wgpu::Device,

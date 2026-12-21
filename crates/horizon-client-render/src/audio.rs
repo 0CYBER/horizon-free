@@ -2180,7 +2180,6 @@ fn mix_block(
 /// constants `glide` = `[levels, speed]` in seconds), as `mix_channel` mixes a settled one.
 /// Answers where it got to; a glide within `SETTLED` of its target arrives.
 #[cfg_attr(not(feature = "audio"), allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
 fn mix_gliding(
     position: &mut f64,
     state: &mut State,

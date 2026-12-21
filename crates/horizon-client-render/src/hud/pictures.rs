@@ -199,7 +199,6 @@ impl HudBatch {
 
     /// Draw a standalone texture resource (`assets/<namespace>/<path>`) with `innerBlit` UVs.
     /// Absent or undecodable textures draw vanilla's 16x16 missing texture in place.
-    #[allow(clippy::too_many_arguments)]
     pub fn standalone_texture(
         &mut self,
         atlas: &HudAtlas,
@@ -250,7 +249,6 @@ impl HudBatch {
     /// `GuiGraphicsExtractor.blit`: the source rectangle and target size are independent.
     /// The native path uses atlas UVs. A pack's `GUI_TEXTURED` program instead receives
     /// `BlitRenderState`'s one quad with the original texture alone bound as `Sampler0`.
-    #[allow(clippy::too_many_arguments)]
     pub fn pack_blit(
         &mut self,
         atlas: &HudAtlas,

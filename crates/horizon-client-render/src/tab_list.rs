@@ -100,7 +100,6 @@ fn sprite(name: &'static str, x: i32, y: i32, w: i32, h: i32) -> GuiDraw {
 
 /// `PlayerFaceExtractor.extractRenderState`: the skin's face, then its hat
 /// layer, upside down for Dinnerbone and Grumm.
-#[allow(clippy::too_many_arguments)]
 pub fn face(
     out: &mut Vec<GuiDraw>,
     skin: &str,
@@ -773,7 +772,6 @@ impl TabList {
         out
     }
     /// `extractTablistHearts`.
-    #[allow(clippy::too_many_arguments)]
     fn hearts(
         &mut self,
         yo: i32,

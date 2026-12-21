@@ -23,7 +23,6 @@ pub(super) fn move_off_page<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn move_off_page_with_meshlets<'a>(
     arena: &mut arena::Arena,
     encoder: &mut wgpu::CommandEncoder,

@@ -367,7 +367,6 @@ fn fill_block_ids(scratch: &mut Vec<u32>, id: u32, vertices: u64) {
     scratch.resize(count, id);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan(
     draws: &[[u32; 5]],
     pages: &[(u32, Option<u32>)],
@@ -474,7 +473,6 @@ fn plan(
 /// those whose section `keep` turns down by the draw's first instance) as quads, whole, from
 /// index `total` on, after every index `plan` laid out; their ranges a
 /// segment of their own, padded as `plan` pads them. Returns the new total.
-#[allow(clippy::too_many_arguments)]
 fn mirror_plan(
     draws: &[[u32; 5]],
     pages: &[(u32, Option<u32>)],
@@ -749,7 +747,6 @@ impl Flat {
     /// Makes the blocks of `vertices` vertices from `start` of the page keyed `page` name
     /// `id`: a section's other range (its translucent quads, in the translucent arena), or
     /// a range that moved.
-    #[allow(clippy::too_many_arguments)]
     pub fn place(
         &mut self,
         device: &wgpu::Device,
@@ -960,7 +957,6 @@ impl Flat {
     /// draws `skip`, drawn indirectly, are left out. `mirror`: the water mirror draws this
     /// frame, and gets phase 2's draws whole in `mirror_calls`, but those of the sections it
     /// turns down by the draw's first instance (wholly below the water, which it cuts away).
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,

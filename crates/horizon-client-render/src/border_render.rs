@@ -172,7 +172,6 @@ impl BorderRenderer {
         true
     }
     /// `rebuildWorldBorderBuffer`.
-    #[allow(clippy::too_many_arguments)]
     fn rebuild(
         &mut self,
         state: &BorderRenderState,

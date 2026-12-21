@@ -790,7 +790,6 @@ fn draw_ring(
 
 /// The eight tiles: an action on vanilla's switcher slot with its icon, dimmed and slashed when
 /// it can't run, a chip for a toggle's state; an empty slot as a pip.
-#[allow(clippy::too_many_arguments)]
 fn draw_tiles(
     batch: &mut HudBatch,
     atlas: &HudAtlas,

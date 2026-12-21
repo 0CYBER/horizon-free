@@ -1231,7 +1231,6 @@ impl super::ParticleController for Controller {
 
 /// A custom particle at `position` moving at `velocity`, its initializer run (seeded by the
 /// emitter that spawned it); `None` without a sprite set for a visible type.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn make(
     engine: &ParticleEngine,
     registry: &Arc<Registry>,

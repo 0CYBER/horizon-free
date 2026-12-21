@@ -798,7 +798,6 @@ impl Oit {
     /// `LevelRenderer.executeOit` stages 1–3 (`DepthBounds`, depth-only cull,
     /// `Transmittance`, `Accumulate`). The caller then opens the world pass
     /// (coalesced with `World after OIT`) and calls [`Self::draw_composite`].
-    #[allow(clippy::too_many_arguments)]
     pub fn run_stages(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1015,7 +1014,6 @@ impl Oit {
     /// `CloudRenderer.renderOit` for one stage. The bounds stage first copies
     /// the world's depth (after the cull) and draws into it, so the later
     /// stages, which only read it, keep each pixel's nearest cloud face.
-    #[allow(clippy::too_many_arguments)]
     fn render_clouds(
         &self,
         encoder: &mut wgpu::CommandEncoder,

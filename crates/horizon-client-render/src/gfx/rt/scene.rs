@@ -728,7 +728,6 @@ impl RayScene {
     /// entered another chunk column, or every frame with the entity layer (from `stream`).
     /// `translucent` is the arena the sections' translucent quads are in
     /// (`SectionGpu::translucent_at`).
-    #[allow(clippy::too_many_arguments)]
     fn prepare(
         &mut self,
         device: &wgpu::Device,

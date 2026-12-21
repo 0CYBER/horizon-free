@@ -486,7 +486,6 @@ impl Vault {
         }
     }
     /// `VaultState.onTransition`: `from`'s exit, then `to`'s entry.
-    #[allow(clippy::too_many_arguments)]
     fn on_transition<R: RandomSource>(
         &mut self,
         from: VaultState,
@@ -520,7 +519,6 @@ impl Vault {
         }
     }
     /// `VaultBlockEntity.Server.tick`: the next state of the block.
-    #[allow(clippy::too_many_arguments)]
     pub fn server_tick<L: VaultLevel, R: RandomSource>(
         &mut self,
         l: &L,
@@ -550,7 +548,6 @@ impl Vault {
     /// `VaultBlock.useItemOn`: None when the item passes to the empty hand (an
     /// empty hand or a vault that is not active), else how many of `stack`
     /// the vault takes (none from a player with infinite materials).
-    #[allow(clippy::too_many_arguments)]
     pub fn use_item_on<L: VaultLevel, R: RandomSource>(
         &mut self,
         l: &L,
@@ -570,7 +567,6 @@ impl Vault {
     }
     /// `VaultBlockEntity.Server.tryInsertKey`: how many of `stack` the vault
     /// takes.
-    #[allow(clippy::too_many_arguments)]
     fn try_insert_key<L: VaultLevel, R: RandomSource>(
         &mut self,
         l: &L,

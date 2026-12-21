@@ -1704,7 +1704,6 @@ fn owned_buffers(
 
 /// A program's bind group layout (its uniform block, samplers and images) and how each sampler
 /// and image binds. `None` (with a note) for an image the game can't give it.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn bindings(
     features: wgpu::Features,
     interface: &horizon_shaders::Interface,
@@ -2075,7 +2074,6 @@ fn custom_index(custom: &[(String, String)], name: &str, ty: &str) -> Option<usi
 /// wgpu refuses it or it writes nothing. `formats` are its buffers' (for a program of the shadow
 /// buffers, buffer n is shadowcolor n); `shadow` the shadowcolor formats when the shadow pass
 /// runs.
-#[allow(clippy::too_many_arguments)]
 fn build_pass(
     device: &wgpu::Device,
     p: horizon_shaders::PostProgram,
@@ -2521,7 +2519,6 @@ fn image_copies(samplers: &[Binding], images: &[(u32, Image)]) -> u64 {
 
 /// The pass of compute program `c` of a `group` program: `None` (with a note) when wgpu refuses
 /// it or it needs what the game can't give.
-#[allow(clippy::too_many_arguments)]
 fn build_compute(
     device: &wgpu::Device,
     name: String,
@@ -2798,7 +2795,6 @@ impl PackPost {
     }
 
     /// `new`'s work: with `defer`, the pipelines are left to make (the jobs returned).
-    #[allow(clippy::too_many_arguments)]
     fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -5766,7 +5762,6 @@ impl PackPost {
     /// Runs the pack over the world drawn into `world` (colour) and `world_depth`, then draws
     /// the result onto `screen`. `false` where video memory had no room for what the frame
     /// draws into (`targets.rs`): nothing reached `screen`, and the frame is given up.
-    #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,
         device: &wgpu::Device,

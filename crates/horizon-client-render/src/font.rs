@@ -1456,7 +1456,6 @@ impl Font {
     }
     /// Resolve provider files against the game's resources when an overlay lacks them.
     /// Definitions remain the overlay's so pack filters still hide lower definitions.
-    #[allow(clippy::too_many_arguments)]
     pub fn load_over(
         source: &ResourceSource,
         defaults: &ResourceSource,
@@ -1504,7 +1503,6 @@ impl Font {
         };
         Self::load_with(source, &HashMap::new(), &[], (1, 1), (0, 0), white, true)
     }
-    #[allow(clippy::too_many_arguments)]
     fn load_with(
         source: &ResourceSource,
         sprites: &HashMap<String, Rect>,

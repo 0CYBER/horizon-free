@@ -153,7 +153,6 @@ fn decode_faces(files: &[Vec<u8>]) -> Result<(u32, Vec<u8>)> {
 
 /// The first readable panorama face, its resource name, bytes and decoded image.
 /// A missing face reports the resource name and every layer tried.
-#[allow(clippy::type_complexity)]
 fn load_face(
     root: &ResourceSource,
     defaults: &ResourceSource,

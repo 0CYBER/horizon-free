@@ -30,7 +30,6 @@ pub(super) const MEMORY_HINTS: wgpu::MemoryHints = wgpu::MemoryHints::Manual {
 /// are the surface's capabilities on `adapter`. Errs, instead of wgpu's panic, when the surface can't be configured on
 /// this device: a hybrid laptop's discrete GPU under Wayland accepts the surface in
 /// `request_adapter` and fails only here (#13493).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn set_up_surface(
     surface: &wgpu::Surface<'_>,
     adapter: &wgpu::Adapter,

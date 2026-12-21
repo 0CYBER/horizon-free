@@ -99,7 +99,6 @@ struct Part {
 }
 
 impl Part {
-    #[allow(clippy::too_many_arguments)]
     fn new<V: bytemuck::Pod>(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,

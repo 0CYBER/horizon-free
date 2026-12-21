@@ -221,7 +221,6 @@ impl MenuBlur {
     }
     /// Blur `frame` (the swapchain texture) in place through `target`, its
     /// non-sRGB view, by `radius` pixels (`menuBackgroundBlurriness`).
-    #[allow(clippy::too_many_arguments)]
     #[horizon_mod_api_macros::replaceable]
     pub fn apply(
         &mut self,
@@ -260,7 +259,6 @@ impl MenuBlur {
         self.targets[if self.half { 2 } else { 0 }].clone()
     }
     /// Blur what `source` holds into `target`, as `apply` blurs its copy of the frame.
-    #[allow(clippy::too_many_arguments)]
     pub fn blur(
         &mut self,
         device: &wgpu::Device,
@@ -320,7 +318,6 @@ impl MenuBlur {
         }
     }
     /// One `box_blur` pass from `source` into `output` with uniform buffer `slot`.
-    #[allow(clippy::too_many_arguments)]
     fn pass(
         &self,
         device: &wgpu::Device,

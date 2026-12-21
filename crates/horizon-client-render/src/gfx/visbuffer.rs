@@ -553,7 +553,6 @@ impl Visbuffer {
 
     /// Pass 2: shades the solid terrain the IDs show into `target`, the world's colour,
     /// over the sky drawn before. `terrain`: terrain.wgsl's group 0.
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve(
         &mut self,
         device: &wgpu::Device,

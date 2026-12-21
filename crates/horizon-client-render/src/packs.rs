@@ -1414,7 +1414,6 @@ fn build_overlay_uncached(
         .collect();
     /// A zip entry to write: its pack, its name in the zip and where it goes.
     type Extract<'a> = (&'a crate::resource_source::ResourceSource, &'a str, PathBuf);
-    #[allow(clippy::too_many_arguments)]
     fn mirror<'a>(
         rel: &str,
         vanilla: &Path,

@@ -407,7 +407,6 @@ impl FrameGen {
     /// Draw the made frame's world onto `generated`. `peak`: on the float frame, the
     /// display's peak in paper whites (`OpticalFlow::dispatch`). Returns false when there is
     /// no made frame (the first after a reset): `generated` then holds this frame's world.
-    #[allow(clippy::too_many_arguments)]
     pub fn generate(
         &mut self,
         device: &wgpu::Device,

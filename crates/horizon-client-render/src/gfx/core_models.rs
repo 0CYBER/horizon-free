@@ -851,7 +851,6 @@ pub(crate) struct Gui {
 impl Gui {
     /// `Sheets.cutoutItemSheet`: bind the stitched items image, not the GUI texture or an
     /// isolated sprite. Share the current sprite uploads with that sheet for animated icons.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,

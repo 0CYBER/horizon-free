@@ -81,7 +81,6 @@ impl Parameters {
 
     /// CPU reference for fixtures and GPU differential tests. The public random
     /// source helpers below retain their original draw/advancement semantics.
-    #[allow(clippy::too_many_arguments)]
     pub fn column(
         self,
         snow: bool,
@@ -219,7 +218,6 @@ pub fn vertices(
 }
 
 /// `createRainColumnInstance`.
-#[allow(clippy::too_many_arguments)]
 pub fn rain_column(
     random: &mut impl RandomSource,
     ticks: i64,
@@ -252,7 +250,6 @@ pub fn rain_column(
 }
 
 /// `createSnowColumnInstance`: snow drifts sideways and is brightened.
-#[allow(clippy::too_many_arguments)]
 pub fn snow_column(
     random: &mut impl RandomSource,
     ticks: i64,

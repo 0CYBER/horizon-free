@@ -55,7 +55,6 @@ pub struct NativeUpscale<'a> {
 }
 
 impl<'a> NativeUpscale<'a> {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,

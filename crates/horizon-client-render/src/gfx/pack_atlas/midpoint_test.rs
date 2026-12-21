@@ -614,7 +614,6 @@ fn sample_probe(
 }
 
 /// `sample_probe` of the vertex indices `drawn` of an arena page holding `page`.
-#[allow(clippy::too_many_arguments)]
 fn sample_page(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

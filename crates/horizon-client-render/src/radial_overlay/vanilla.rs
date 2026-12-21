@@ -117,7 +117,6 @@ pub fn draw(
 
 /// The eight slots: each a frame with its icon, the picked one gold under the hover glow, one
 /// that can't run dimmed, an empty one faded.
-#[allow(clippy::too_many_arguments)]
 fn draw_cells(
     batch: &mut HudBatch,
     atlas: &HudAtlas,

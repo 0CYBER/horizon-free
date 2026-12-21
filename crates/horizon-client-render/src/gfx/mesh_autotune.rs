@@ -667,7 +667,6 @@ fn resolve_report_decision(
 ///
 /// Returns `None` only when mesh shaders are enabled on `device` and no mesh-shader tuple fits
 /// the opened device's limits (non-mesh devices still resolve `MDI` vs `Flat` cleanly).
-#[allow(clippy::too_many_arguments)]
 pub(in crate::gfx) fn resolve_mesh_tune(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

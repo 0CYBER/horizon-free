@@ -427,7 +427,6 @@ impl PackEntities {
     /// (`drawn`: whether it has `gbuffers_entities`, `gbuffers_block` or their fallbacks), and
     /// Horizon, which draws the rest (`rest`). Uploads the pack's part, and the runs its shadow
     /// programs draw (`shadow`). Runs hidden from the camera only ever cast shadows.
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -682,7 +681,6 @@ impl PackEntities {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn push_draw(
         &mut self,
         span: EntitySpan,

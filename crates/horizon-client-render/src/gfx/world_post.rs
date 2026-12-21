@@ -935,7 +935,6 @@ impl Post {
     /// Resolve `frame` through an installed `native_upscale` backend (via [`UpscalerBackend`])
     /// when not world-warped, falling back to [`TaaResources`] with a history reset on handoff.
     /// Returns `(show_bind_group, handled_by_external, skip_sharpen)`.
-    #[allow(clippy::too_many_arguments)]
     fn resolve_upscaler<'t>(
         &self,
         device: &wgpu::Device,
@@ -962,7 +961,6 @@ impl Post {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn resolve_upscaler_with<'t>(
         &self,
         device: &wgpu::Device,

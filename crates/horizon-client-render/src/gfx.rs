@@ -2895,7 +2895,6 @@ fn filtering_uniform(texture_filtering: u32, sprite_width: u32, mipmaps: u32) ->
     [texture_filtering as f32, size, single, size.max(1.0).log2()]
 }
 /// terrain.wgsl's group 0.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::gfx) fn terrain_group(
     device: &wgpu::Device,
     label: &str,
@@ -8778,7 +8777,6 @@ impl Renderer {
     /// The pack `load_shader_pack` builds, once its thread is done: it runs from now on, as
     /// `set_shader_pack` would run it. Its dimension, label, start and what `set_shader_pack`
     /// returns.
-    #[allow(clippy::type_complexity)]
     pub fn poll_shader_pack(
         &mut self,
     ) -> Option<(
