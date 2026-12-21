@@ -23,6 +23,7 @@ mod config;
 mod custom;
 mod discover;
 mod glsl;
+mod kill_slice;
 mod lang;
 mod macros;
 mod options;
@@ -52,6 +53,7 @@ pub use discover::{Found, discover};
 pub use glsl::{
     GLSL_NESTING_LIMIT, GLSL_PARSE_STACK, on_glsl_stack, parse_glsl, spawn_on_glsl_stack,
 };
+pub use kill_slice::{DepthPrepassShaders, KillSliceStats, build_depth_prepass};
 pub use lang::Lang;
 pub use macros::{MC_VERSION, Macros, RENDER_STAGES, render_stage};
 pub use options::{

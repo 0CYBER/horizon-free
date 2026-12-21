@@ -7,6 +7,8 @@ mod atomic_member_reads;
 mod callable_macro_boundary;
 mod global_constant_division;
 mod glsl_nesting;
+mod kill_slice;
+mod kill_slice_ir;
 mod legacy_texture_size;
 mod length_array_sizes;
 mod local_constants;
