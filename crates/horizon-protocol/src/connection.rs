@@ -810,6 +810,17 @@ impl Framing {
             Self::Network(t) => frame::contents(body, t),
         }
     }
+    /// Prepare contents, clearing and reusing `out`.
+    pub fn contents_into(self, body: &[u8], out: &mut Vec<u8>) -> Result<()> {
+        match self {
+            Self::Memory => {
+                out.clear();
+                out.extend_from_slice(body);
+                Ok(())
+            }
+            Self::Network(t) => frame::contents_into(body, t, out),
+        }
+    }
     /// Prepare contents, retaining ownership when no compression is needed.
     pub fn contents_owned(self, body: Vec<u8>) -> Result<Vec<u8>> {
         match self {
@@ -1040,6 +1051,45 @@ impl ConnWriter {
             return Ok(());
         }
         self.send_contents(&self.contents(body)?)
+    }
+    /// Frame one packet body (VarInt id + payload) into `out` without writing it yet,
+    /// mirroring [`Self::send`] for batched writers.
+    pub fn frame_body_into(
+        &mut self,
+        body: &[u8],
+        scratch: &mut Vec<u8>,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        if !self.for_client_is_plain() {
+            for body in self.for_client(body)? {
+                self.framing().contents_into(&body, scratch)?;
+                self.frame_into(scratch, out);
+            }
+            return Ok(());
+        }
+        if let Some(a) = self.adapter.clone() {
+            if let Some(body) = a.serverbound(body)? {
+                self.framing().contents_into(&body, scratch)?;
+                self.frame_into(scratch, out);
+            }
+            for body in a.take_outgoing() {
+                self.framing().contents_into(&body, scratch)?;
+                self.frame_into(scratch, out);
+            }
+            return Ok(());
+        }
+        self.framing().contents_into(body, scratch)?;
+        self.frame_into(scratch, out);
+        Ok(())
+    }
+    /// Write bytes already framed by [`Self::frame_into`] or [`Self::frame_body_into`].
+    pub fn write_framed(&mut self, framed: &[u8]) -> Result<()> {
+        #[cfg(windows)]
+        if self.write_limit.is_some() {
+            return self.write_frame(&mut [IoSlice::new(framed)]);
+        }
+        self.stream.write_all(framed)?;
+        Ok(())
     }
     /// Send a frame whose contents [`Self::contents`] made for this transport.
     pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {

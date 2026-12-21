@@ -175,11 +175,16 @@ impl QueuedWriter {
         let worker = std::thread::Builder::new()
             .name("horizon-net-write".into())
             .spawn(move || {
-                while let Ok(job) = receiver.recv() {
-                    let disconnect = matches!(&job, WriteJob::Disconnect(_));
+                let mut batch = Vec::with_capacity(4096);
+                let mut scratch = Vec::with_capacity(4096);
+                while let Ok(first) = receiver.recv() {
+                    batch.clear();
+                    let mut disconnect = matches!(&first, WriteJob::Disconnect(_));
+                    #[cfg(any(test, feature = "test-payload-probe"))]
+                    let mut jobs_in_batch = 1usize;
                     #[cfg(any(test, feature = "test-payload-probe"))]
                     {
-                        let bytes = match &job {
+                        let bytes = match &first {
                             WriteJob::Packet(b)
                             | WriteJob::Contents(b)
                             | WriteJob::Disconnect(b) => b.len(),
@@ -188,14 +193,64 @@ impl QueuedWriter {
                         writing[2].store(bytes, Ordering::Relaxed);
                         writing[3].store(1, Ordering::Relaxed);
                     }
-                    let result = match job {
-                        WriteJob::Packet(body) | WriteJob::Disconnect(body) => writer.send(&body),
-                        WriteJob::Contents(contents) => writer.send_contents(&contents),
+                    let mut result = match first {
+                        WriteJob::Packet(body) | WriteJob::Disconnect(body) => {
+                            writer.frame_body_into(&body, &mut scratch, &mut batch)
+                        }
+                        WriteJob::Contents(contents) => {
+                            writer.frame_into(&contents, &mut batch);
+                            Ok(())
+                        }
                     };
+                    if result.is_err() {
+                        batch.clear();
+                    }
+                    while result.is_ok() && !disconnect && batch.len() < 64 * 1024 {
+                        let Ok(next) = receiver.try_recv() else {
+                            break;
+                        };
+                        if matches!(&next, WriteJob::Disconnect(_)) {
+                            disconnect = true;
+                        }
+                        #[cfg(any(test, feature = "test-payload-probe"))]
+                        {
+                            jobs_in_batch += 1;
+                            writing[0].fetch_add(1, Ordering::Relaxed);
+                        }
+                        let batch_end = batch.len();
+                        let next_result = match next {
+                            WriteJob::Packet(body) | WriteJob::Disconnect(body) => {
+                                writer.frame_body_into(&body, &mut scratch, &mut batch)
+                            }
+                            WriteJob::Contents(contents) => {
+                                writer.frame_into(&contents, &mut batch);
+                                Ok(())
+                            }
+                        };
+                        if next_result.is_err() {
+                            batch.truncate(batch_end);
+                            result = next_result;
+                            break;
+                        }
+                    }
+                    if !batch.is_empty() {
+                        let write_result = writer.write_framed(&batch);
+                        if write_result.is_err() {
+                            result = write_result;
+                        }
+                    }
+                    batch.clear();
+                    scratch.clear();
+                    if batch.capacity() > 256 * 1024 {
+                        batch.shrink_to(64 * 1024);
+                    }
+                    if scratch.capacity() > 256 * 1024 {
+                        scratch.shrink_to(64 * 1024);
+                    }
                     #[cfg(any(test, feature = "test-payload-probe"))]
                     {
                         if result.is_ok() {
-                            writing[1].fetch_add(1, Ordering::Relaxed);
+                            writing[1].fetch_add(jobs_in_batch, Ordering::Relaxed);
                         }
                         writing[2].store(0, Ordering::Relaxed);
                         writing[3].store(0, Ordering::Relaxed);
