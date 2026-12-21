@@ -20,6 +20,7 @@ pub(crate) mod payload_schema;
 pub(crate) mod registry_entry;
 pub(crate) mod registry_keys;
 pub(crate) mod resource;
+pub(crate) mod resource_wrappers;
 
 pub(crate) mod professions;
 pub(crate) mod villager_types;

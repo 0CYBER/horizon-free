@@ -1,0 +1,7 @@
+ids = [
+    "type:InsertionOnly",
+    "type:ExtractionOnly",
+    "type:SingleIndex",
+]
+why = "ResourceHandler adapters InsertionOnly, ExtractionOnly and SingleIndex restrict a handler to one direction or one index and delegate reads and the allowed direction exactly, with Box<H> implementing ResourceHandler so wrappers compose over any handler, including a boxed one."
+migrate = "Additive. Wrap an existing handler in InsertionOnly, ExtractionOnly or SingleIndex; delegation and amounts are unchanged."
