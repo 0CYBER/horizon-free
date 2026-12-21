@@ -310,7 +310,9 @@ fn windows_cores() -> Option<u16> {
 pub fn ram_bytes() -> Option<u64> {
     static RAM_BYTES: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *RAM_BYTES.get_or_init(|| {
-        if cfg!(target_os = "linux") {
+        // Android is `target_os = "android"` and has the same /proc/meminfo: without it a phone
+        // counted as a machine of unknown memory, and every RAM-tiered cache took its desktop size.
+        if cfg!(any(target_os = "linux", target_os = "android")) {
             let kib = read("/proc/meminfo").and_then(|t| field(&t, "MemTotal"))?;
             kib.split_whitespace()
                 .next()?
