@@ -1160,7 +1160,7 @@ impl Game<'_> {
                 let Some(Arg::GameMode(m)) = ctx.get("gamemode") else {
                     return Ok(0);
                 };
-                self.set_default_game_mode(match m {
+                let count = self.set_default_game_mode_counting(match m {
                     horizon_client::command::args::GameMode::Survival => 0,
                     horizon_client::command::args::GameMode::Creative => 1,
                     horizon_client::command::args::GameMode::Adventure => 2,
@@ -1170,7 +1170,7 @@ impl Game<'_> {
                     "commands.defaultgamemode.success",
                     &[Text::translate(&format!("gameMode.{}", m.name()), &[])],
                 ));
-                Ok(0)
+                Ok(count)
             }
             "give" => self.cmd_give(ctx),
             "teleport.location"

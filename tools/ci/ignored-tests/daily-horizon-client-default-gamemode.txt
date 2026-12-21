@@ -1,0 +1,9 @@
+# The daily tests of horizon-client: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
+# where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
+horizon-client game::integrated::default_gamemode_tests::default_gamemode_does_not_force_a_hardcore_world lib daily resources
+horizon-client game::integrated::default_gamemode_tests::default_gamemode_forces_the_guests_of_a_published_world lib daily resources
+horizon-client game::integrated::default_gamemode_tests::default_gamemode_forces_the_player_who_ran_it lib daily resources
+horizon-client game::integrated::default_gamemode_tests::default_gamemode_leaves_players_alone_until_the_world_is_published lib daily resources
+horizon-client game::integrated::default_gamemode_tests::default_gamemode_reports_the_players_it_switched lib daily resources
+horizon-client game::integrated::default_gamemode_tests::gamemode_accepts_a_guest_source lib daily resources
+horizon-client game::integrated::default_gamemode_tests::gamemode_needs_a_player_source lib daily resources
