@@ -217,7 +217,7 @@ impl Game<'_> {
                     }),
                 };
                 let mut empty_template_ran = false;
-                let (result, branch) = if let Some(result) = item_result {
+                let (mut result, branch) = if let Some(result) = item_result {
                     (result, UseBranch::ItemOn)
                 } else if self.hand == Hand::Main {
                     let mut empty_answer = None;
@@ -269,6 +269,18 @@ impl Game<'_> {
                 } else {
                     (InteractionResult::Pass, UseBranch::ItemOn)
                 };
+                // A content block declaring a mod menu opens it on use,
+                // whatever its template: `BaseEntityBlock.useWithoutItem`
+                // opens the container's menu for any block that has one.
+                if result == InteractionResult::Pass
+                    && empty_template_ran
+                    && branch == UseBranch::WithoutItem
+                    && self.hand == Hand::Main
+                    && self.mod_menu_at((hit.pos[0], hit.pos[1], hit.pos[2])).is_some()
+                {
+                    self.open_block_effect_menu(hit.pos);
+                    result = InteractionResult::Success;
+                }
                 self.process_level_events()?;
                 // CakeBlock.useItemOn: the candle is used up and counted.
                 if block_answer.is_none()

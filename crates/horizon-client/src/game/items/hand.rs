@@ -1266,7 +1266,13 @@ impl Game<'_> {
             // A templated barrel, hopper, furnace and kin: stock container
             // behaviour from its declared vanilla template.
             _ if horizon_client::containers::default_name_key(id).is_some() => true,
-            _ => horizon_client::containers::is_shulker_block(id),
+            // A content block declaring a mod menu opens it on use, whatever
+            // its template: `BaseEntityBlock.useWithoutItem` opens the
+            // container's menu for any block that has one.
+            _ => self
+                .mod_menu_at((pos[0], pos[1], pos[2]))
+                .is_some()
+                || horizon_client::containers::is_shulker_block(id),
         }
     }
     /// `Attributes.ATTACK_SPEED` with the main-hand item's modifier and the

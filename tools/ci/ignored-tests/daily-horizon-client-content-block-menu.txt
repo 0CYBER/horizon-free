@@ -1,0 +1,2 @@
+# Content block menus opened by ordinary use or spectator interaction.
+horizon-client game::storage::tests::a_content_block_menu_opens_on_use_and_matches_the_spectator_prompt lib daily resources

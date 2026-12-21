@@ -107,6 +107,28 @@ impl Game<'_> {
                 self.world.block_entities.get_or_insert_with(key, || {
                     BlockEntity::for_block(&name).unwrap_or(BlockEntity::Chest(Vec::new()))
                 });
+            } else if self.mod_menu_at(key).is_some() {
+                // A content block's mod menu opens like the use's: the slots
+                // grown to the menu's, no statistic. As the stock containers
+                // below, a spectator opens none that still has a loot table
+                // to unpack.
+                let pending = self
+                    .world
+                    .chunks
+                    .get(&(key.0 >> 4, key.2 >> 4))
+                    .and_then(|c| c.saved.as_ref())
+                    .is_some_and(|s| s.pending_loot.contains_key(&key));
+                if pending {
+                    self.send_overlay_message(
+                        Text::translate("container.spectatorCantOpen", &[])
+                            .with_color(horizon_client::text::RED),
+                    );
+                    return;
+                }
+                if !self.open_mod_menu(key) {
+                    return;
+                }
+                self.container = Some(key);
             } else if !self.open_station(pos, &name, false) {
                 return;
             }
@@ -891,6 +913,59 @@ mod tests {
         place(&mut game, (10, 64, 12), "minecraft:stone");
         game.spectator_open_menu([10, 64, 12]);
         assert!(nothing_open(&game), "stone opened");
+    }
+
+    /// #21584: a content block declaring a mod menu on a non-container
+    /// template opens it on use, and the spectator's prompt agrees.
+    #[test]
+    #[ignore = "daily"]
+    fn a_content_block_menu_opens_on_use_and_matches_the_spectator_prompt() {
+        let mut resources = None;
+        let mut game = super::super::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        let state = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        let pos = (8, 64, 8);
+        game.world.set(pos.0, pos.1, pos.2, state).unwrap();
+        game.world.block_entities.set_mod_containers(
+            [(
+                state.0,
+                std::sync::Arc::new(horizon_client::containers::ModContainer {
+                    slots: 27,
+                    menu: Some("minecraft:generic_9x3".to_owned()),
+                    ..Default::default()
+                }),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        assert_eq!(game.mod_menu_at(pos), Some("minecraft:generic_9x3"));
+
+        // The ordinary right-click: the use path opens the menu, not a
+        // direct open call.
+        let hit = crate::game::Hit {
+            pos: [pos.0, pos.1, pos.2],
+            inside: false,
+            face: [0, 1, 0],
+            point: [
+                f64::from(pos.0) + 0.5,
+                f64::from(pos.1) + 1.0,
+                f64::from(pos.2) + 0.5,
+            ],
+        };
+        game.forced_hit = Some(hit);
+        assert!(game.use_hand(Some(&hit)).unwrap(), "the click was used");
+        game.forced_hit = None;
+        assert_eq!(game.container, Some(pos), "the mod menu opened on use");
+
+        // The spectator's prompt agrees: the same block opens for a spectator.
+        game.container = None;
+        game.spectator_open_menu([pos.0, pos.1, pos.2]);
+        assert_eq!(game.container, Some(pos), "the spectator opened it too");
     }
 
     #[test]
