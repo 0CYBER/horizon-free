@@ -615,14 +615,16 @@ impl Game<'_> {
         Ok(reply["value"].clone())
     }
 
-    /// `MinecraftServerSettingsServiceImpl.isAutoSave`: read the game's live save flag.
-    /// `MinecraftServerSettingsServiceImpl.setAutoSave`: update that flag and return its new value.
-    fn autosave(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/autosave" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/autosave/set");
-            request["value"] = json!(value);
-        }
+    fn setting(
+        &self,
+        client: u32,
+        method: &str,
+        value: Option<impl serde::Serialize>,
+    ) -> Result<Value, Failure> {
+        let request = match value {
+            Some(value) => json!({ "method": format!("{method}/set"), "value": value }),
+            None => json!({ "method": method }),
+        };
         let reply = self.ask(&format!("management {client} {request}"))?;
         if let Some(error) = reply["error"].as_str() {
             return Err((INTERNAL_ERROR, Some(error.to_owned())));
@@ -630,17 +632,15 @@ impl Game<'_> {
         Ok(reply["value"].clone())
     }
 
+    /// `MinecraftServerSettingsServiceImpl.isAutoSave`: read the game's live save flag.
+    /// `MinecraftServerSettingsServiceImpl.setAutoSave`: update that flag and return its new value.
+    fn autosave(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
+        self.setting(client, "serversettings/autosave", value)
+    }
+
     /// `MinecraftServerSettingsServiceImpl.getPauseWhenEmptySeconds` and `setPauseWhenEmptySeconds`.
     fn pause_when_empty_seconds(&self, client: u32, value: Option<i32>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/pause_when_empty_seconds" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/pause_when_empty_seconds/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/pause_when_empty_seconds", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -650,20 +650,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.forceGameMode` and `setForceGameMode`.
     fn force_game_mode(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/force_game_mode" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/force_game_mode/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/force_game_mode", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -673,20 +665,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getSpawnProtectionRadius` and `setSpawnProtectionRadius`.
     fn spawn_protection_radius(&self, client: u32, value: Option<i32>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/spawn_protection_radius" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/spawn_protection_radius/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/spawn_protection_radius", value)?;
         if let Some(value) = value {
             crate::config::update(
                 &self.shared.dir,
@@ -696,20 +680,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.allowFlight` and `setAllowFlight`.
     fn allow_flight(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/allow_flight" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/allow_flight/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/allow_flight", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -719,20 +695,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.hidesOnlinePlayers` and `setHidesOnlinePlayers`.
     fn hide_online_players(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/hide_online_players" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/hide_online_players/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/hide_online_players", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -742,20 +710,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.repliesToStatus` and `setRepliesToStatus`.
     fn status_replies(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/status_replies" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/status_replies/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/status_replies", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -765,20 +725,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.acceptsTransfers` and `setAcceptsTransfers`.
     fn accepts_transfers(&self, client: u32, value: Option<bool>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/accept_transfers" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/accept_transfers/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/accept_transfers", value)?;
         if let Some(value) = value {
             crate::config::update(
                 &self.shared.dir,
@@ -788,20 +740,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getPlayerIdleTimeout` and `setPlayerIdleTimeout`.
     fn player_idle_timeout(&self, client: u32, value: Option<i32>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/player_idle_timeout" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/player_idle_timeout/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/player_idle_timeout", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -811,20 +755,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getMaxPlayers` and `setMaxPlayers`.
     fn max_players(&self, client: u32, value: Option<usize>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/max_players" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/max_players/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/max_players", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -834,20 +770,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getGameMode` and `setGameMode`.
     fn game_mode(&self, client: u32, value: Option<&str>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/game_mode" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/game_mode/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/game_mode", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -857,7 +785,7 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getOperatorUserPermissions` and
@@ -867,19 +795,13 @@ impl Game<'_> {
         client: u32,
         value: Option<i32>,
     ) -> Result<Value, Failure> {
-        let mut request = json!({
-            "method": "serversettings/operator_user_permission_level"
-        });
+        let reply = self.setting(
+            client,
+            "serversettings/operator_user_permission_level",
+            value,
+        )?;
         if let Some(value) = value {
-            request["method"] = json!("serversettings/operator_user_permission_level/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
-        if let Some(value) = value {
-            let value = reply["value"].as_i64().unwrap_or(i64::from(value));
+            let value = reply.as_i64().unwrap_or(i64::from(value));
             config::update(
                 &self.shared.dir,
                 "properties",
@@ -888,20 +810,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getMotd` and `setMotd`: the live server-list message.
     fn motd(&self, client: u32, value: Option<&str>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/motd" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/motd/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/motd", value)?;
         // server.toml's `motd` writes server.properties' at each start: keep the new one there too.
         if let Some(value) = value {
             config::update(
@@ -912,20 +826,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getDifficulty` and `setDifficulty`.
     fn difficulty(&self, client: u32, value: Option<&str>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/difficulty" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/difficulty/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/difficulty", value)?;
         if let Some(value) = value {
             config::update(
                 &self.shared.dir,
@@ -935,20 +841,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getViewDistance` and `setViewDistance`.
     fn view_distance(&self, client: u32, value: Option<i32>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/view_distance" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/view_distance/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/view_distance", value)?;
         if let Some(value) = value {
             crate::config::update(
                 &self.shared.dir,
@@ -958,20 +856,12 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getSimulationDistance` and `setSimulationDistance`.
     fn simulation_distance(&self, client: u32, value: Option<i32>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/simulation_distance" });
-        if let Some(value) = value {
-            request["method"] = json!("serversettings/simulation_distance/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
+        let reply = self.setting(client, "serversettings/simulation_distance", value)?;
         if let Some(value) = value {
             crate::config::update(
                 &self.shared.dir,
@@ -981,23 +871,15 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     /// `MinecraftServerSettingsServiceImpl.getEntityBroadcastRangePercentage` and
     /// `setEntityBroadcastRangePercentage`.
     fn entity_broadcast_range(&self, client: u32, value: Option<i32>) -> Result<Value, Failure> {
-        let mut request = json!({ "method": "serversettings/entity_broadcast_range" });
+        let reply = self.setting(client, "serversettings/entity_broadcast_range", value)?;
         if let Some(value) = value {
-            request["method"] = json!("serversettings/entity_broadcast_range/set");
-            request["value"] = json!(value);
-        }
-        let reply = self.ask(&format!("management {client} {request}"))?;
-        if let Some(error) = reply["error"].as_str() {
-            return Err((INTERNAL_ERROR, Some(error.to_owned())));
-        }
-        if let Some(value) = value {
-            let value = reply["value"].as_i64().unwrap_or(i64::from(value));
+            let value = reply.as_i64().unwrap_or(i64::from(value));
             crate::config::update(
                 &self.shared.dir,
                 "properties",
@@ -1006,7 +888,7 @@ impl Game<'_> {
             )
             .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
-        Ok(reply["value"].clone())
+        Ok(reply)
     }
 
     fn running(&self) -> bool {
