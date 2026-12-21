@@ -48,7 +48,7 @@ pub mod protocol {
         Error, PROTOCOL_VERSION, buf, connection, crypto, ids, login_client, login_server, packets,
         places, rsa,
     };
-    pub use horizon_protocol::{resolve_server_addresses, server_redirect};
+    pub use horizon_protocol::{resolve_server_addresses, server_redirect, server_status};
 }
 
 /// The preparer: the game's files from the player's own Minecraft install.
