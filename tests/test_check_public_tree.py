@@ -3,7 +3,6 @@ import importlib.util
 import io
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -253,7 +252,8 @@ class BlobLessCloneTests(unittest.TestCase):
             clone = self.clones(directory)
             blob = subprocess.run(["git", "-C", str(clone), "rev-parse", "origin/feature:hidden.json"],
                                   check=True, capture_output=True, text=True).stdout.strip()
-            shutil.rmtree(Path(directory) / "source")
+            # Leave read-only Git objects to TemporaryDirectory's Windows cleanup.
+            git(clone, "remote", "set-url", "origin", (Path(directory) / "missing").as_uri())
             cwd = os.getcwd()
             os.chdir(clone)
             try:
