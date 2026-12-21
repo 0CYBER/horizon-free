@@ -653,3 +653,9 @@ horizon_client::game::permission_service::PermissionService::register_node  kind
 horizon_client::game::permission_service::PermissionService::set_level_source  kind=method  #25480
 horizon_client::game::permission_service::PermissionService::unanswered  kind=method  #25480
 horizon_client::game::permission_service::check_default  kind=fn  #25480
+
+# Creative now stores pack_hooks::TabModifier trait objects. The Polytone layouts
+# behind that hook are no longer reachable from the game's internals.
+horizon_polytone::creative_tabs::Addition  kind=struct  #15370
+horizon_polytone::creative_tabs::ItemPredicate  kind=enum  #15370
+horizon_polytone::creative_tabs::TabModifier  kind=struct  #15370

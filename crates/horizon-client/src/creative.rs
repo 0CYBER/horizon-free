@@ -259,8 +259,8 @@ pub struct Creative {
     /// lines the game supplied from its normal creative tooltip (mod edits
     /// included), which replace the exported/localized lines outright.
     lines_cache: Mutex<Option<(u64, bool, Arc<[Vec<String>]>)>>,
-    /// The packs' Polytone creative tab modifiers, applied by `rebuild`.
-    pack: Vec<crate::polytone_creative_tabs::TabModifier>,
+    /// The packs' creative tab modifiers, applied by `rebuild`.
+    pack: Vec<Box<dyn crate::pack_hooks::TabModifier>>,
     /// Suspicious stew holders and item registry order, used by `rebuild` to
     /// regenerate `minecraft:food_and_drinks` suspicious stew variants.
     stew_holders: Option<(horizon_items::flowers::SuspiciousStewHolders, Vec<Arc<str>>)>,
@@ -889,9 +889,8 @@ impl Creative {
             search_index,
         }
     }
-    /// The packs' Polytone creative tab modifiers (wiki "Creative Tab Modifiers"): the tabs are
-    /// built again with them.
-    pub fn set_pack_modifiers(&mut self, pack: Vec<crate::polytone_creative_tabs::TabModifier>) {
+    /// Rebuild the tabs with the loaded pack modifiers.
+    pub fn set_pack_modifiers(&mut self, pack: Vec<Box<dyn crate::pack_hooks::TabModifier>>) {
         if pack.is_empty() && self.pack.is_empty() {
             return;
         }
@@ -912,10 +911,7 @@ impl Creative {
     }
     /// A tab after the modifiers aimed at it: its items, icon and name.
     fn apply_pack(&self, tab: &mut Tab) {
-        let aimed = self
-            .pack
-            .iter()
-            .filter(|m| m.targets.matches(&tab.id, |_| false));
+        let aimed = self.pack.iter().filter(|m| m.aims_at(&tab.id));
         for m in aimed {
             let in_tag = |item: &str, tag: &str| {
                 let (namespace, path) = split_id(tag);
@@ -933,10 +929,10 @@ impl Creative {
                     None => ItemStack::new(&id, 1),
                 })
                 .collect();
-            if let Some(icon) = &m.icon {
+            if let Some(icon) = m.icon() {
                 tab.icon = ItemStack::new(icon, 1);
             }
-            if let Some(name) = &m.name {
+            if let Some(name) = m.name() {
                 tab.name = Some(component_text(name));
             }
         }

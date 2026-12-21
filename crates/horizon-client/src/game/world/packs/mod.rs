@@ -822,7 +822,7 @@ pub(super) fn stage_pack(
     let frame_models = super::frames::bake_frames(&source);
     let mut creative = Creative::load(&root)?;
     creative
-        .set_pack_modifiers(horizon_client::polytone_creative_tabs::TabModifier::read_all(&root));
+        .set_pack_modifiers(horizon_client::pack_hooks::formats().creative_tab_modifiers(&root));
     progress.set(3);
     Ok(StagedPack {
         root,
