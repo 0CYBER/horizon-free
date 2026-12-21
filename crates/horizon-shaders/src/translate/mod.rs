@@ -1528,7 +1528,6 @@ struct ConstantSize<'w, 'c> {
 const MAX_CONST_DEPTH: usize = 64;
 
 impl<'w, 'c> ConstantSize<'w, 'c> {
-    #[allow(clippy::too_many_arguments)]
     fn eval_with(
         words: &[&'c str],
         consts: &BTreeMap<&'c str, IntConst<'c>>,

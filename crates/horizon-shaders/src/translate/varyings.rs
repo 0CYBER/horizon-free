@@ -154,7 +154,6 @@ pub(super) fn varying_parts(decl: &str) -> Option<(String, Vec<(String, String)>
 /// nested structs and arrays, packed four components at a time by base type. Each part: its
 /// declaration and, per member, the swizzle of the part and how to reach the member (`.a[1].b`).
 /// `None` for a member that can't travel (`bool`, an unknown type, a size that is not a number).
-#[allow(clippy::type_complexity)]
 pub(super) fn struct_parts(
     decl: &str,
     structs: &std::collections::HashMap<String, Vec<(String, String)>>,

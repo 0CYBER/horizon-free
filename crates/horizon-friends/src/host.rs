@@ -705,7 +705,6 @@ fn register(shared: &Arc<Shared>, relay_url: &str) -> io::Result<()> {
 
 /// One guest through the relay: attach, agree on the key from the short
 /// code, settle on a direct or relayed stream, carry it.
-#[allow(clippy::too_many_arguments)]
 fn serve_relayed(
     shared: &Arc<Shared>,
     reserved: Reserved,

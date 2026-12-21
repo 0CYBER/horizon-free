@@ -231,7 +231,6 @@ fn preserve_failed_stage(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn stage_dimension(
     root: &Path,
     world: &Path,

@@ -1548,7 +1548,6 @@ fn run_campaign(
 
 /// The power goes: the filesystem a crash leaves, the store opened on it (through
 /// faults, when the campaign says so), and everything it returns checked.
-#[allow(clippy::too_many_arguments)]
 fn recover(
     run: &mut Run<'_>,
     factory: Factory,

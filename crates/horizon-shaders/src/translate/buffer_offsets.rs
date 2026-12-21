@@ -931,7 +931,6 @@ fn apply_array_dims(
     Some(elem)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn advance_declarators_with_padding(
     tokens: &[&str],
     parsed: &MemberDecl<'_>,
@@ -1006,7 +1005,6 @@ fn advance_declarators_with_padding(
     Some((std_pos, naga_pos))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn type_layout<'a>(
     tokens: &[&'a str],
     spec: &TypeSpec,
@@ -1057,7 +1055,6 @@ fn type_layout<'a>(
     apply_array_dims(base, dims, layout)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn struct_body_layout<'a>(
     tokens: &[&'a str],
     members: &[(usize, usize)],

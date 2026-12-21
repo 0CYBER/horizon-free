@@ -238,7 +238,6 @@ pub struct HudStatusFacts {
 }
 impl HudStatusFacts {
     /// Build the frame facts at the game boundary.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         can_hurt_player: bool,
         riding: bool,

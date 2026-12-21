@@ -426,7 +426,6 @@ mod reference {
         ref_simplex_get3_f64(table, x, y, z) as f32
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn ref_add_to_volume(
         table: &GradientTable,
         buffer: &mut [f32],

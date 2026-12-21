@@ -805,7 +805,6 @@ pub mod game {
 
     pub trait ClientReloadListenersOrder {
         fn new() -> Self;
-        #[allow(clippy::type_complexity)]
         fn finish(
             self,
         ) -> Result<

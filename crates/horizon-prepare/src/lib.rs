@@ -520,7 +520,6 @@ impl Run<'_> {
 
     /// `java -Xmx<heap> -cp <classes>:<classpath> dev.horizonlab.parity.<main> <args>`, or the
     /// same task on exporter JVM `worker`.
-    #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         side: usize,
@@ -564,7 +563,6 @@ impl Run<'_> {
 
     /// Runs each exporter from the verified shared bundle, with output in
     /// the log at `log`: the shape of every exporter step.
-    #[allow(clippy::too_many_arguments)]
     fn export(
         &self,
         side: usize,
@@ -580,7 +578,6 @@ impl Run<'_> {
     }
 
     /// `export`, on exporter JVM `worker`.
-    #[allow(clippy::too_many_arguments)]
     fn export_on(
         &self,
         side: usize,

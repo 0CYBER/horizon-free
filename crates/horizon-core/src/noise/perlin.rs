@@ -448,7 +448,6 @@ impl PerlinNoise {
     }
 
     /// `BATCH` = false evaluates one Y at a time: the reference the batched loop is tested against.
-    #[allow(clippy::too_many_arguments)]
     fn add_volume<const BATCH: bool>(
         &self,
         buffer: &mut [f32],
@@ -478,7 +477,6 @@ impl PerlinNoise {
 
     /// Evaluates [`Self::add_volume`] explicitly specialized for `isa` (used by FFTW3-style CPU
     /// wisdom calibration and cross-ISA bit-exact parity tests).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_volume_with_isa<const BATCH: bool>(
         &self,
         buffer: &mut [f32],
@@ -1921,7 +1919,6 @@ horizon_simd::kernel! {
     /// when `accumulate` is true, or stores `out[i] = noise.get3(xs[i], ys[i], zs[i])` directly
     /// when `accumulate` is false (preserving `-0.0` and leaving unpaired `out` slots untouched).
     /// Uses hardware LUT16 SIMD on AVX-512F / AVX2 / NEON and scalar `get3` on emulated-LUT ISAs.
-    #[allow(clippy::too_many_arguments)]
     fn add_points_kernel<'a, S: Simd>(
         s: S,
         noise: &'a PerlinNoise,
@@ -2348,7 +2345,6 @@ fn add_four_same(
 /// Adds four Y samples from arbitrary tabulated cells, lane by lane.
 /// Each lane executes the one-at-a-time loop's FP operations in the exact same order.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 fn add_four_mixed(
     out: &mut [f32],
     offsets: &[f32],

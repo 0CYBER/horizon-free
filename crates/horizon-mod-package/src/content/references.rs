@@ -765,7 +765,6 @@ fn walk_item_model_node(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_recipe(
     file: &str,
     val: &Value,
@@ -881,7 +880,6 @@ fn check_recipe(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn walk_ingredient(
     file: &str,
     field: &str,
@@ -1079,7 +1077,6 @@ fn walk_ingredient(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_tag(
     file: &str,
     tag_rest: &str,
@@ -1165,7 +1162,6 @@ fn check_tag(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_loot_table(
     file: &str,
     val: &Value,
@@ -1243,7 +1239,6 @@ fn check_loot_table(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn walk_loot_entry(
     file: &str,
     prefix: &str,
@@ -1405,7 +1400,6 @@ fn walk_loot_condition(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_tag_file_ref(
     file: &str,
     field: &str,
@@ -1436,7 +1430,6 @@ fn check_tag_file_ref(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_declared_id(
     file: &str,
     field: &str,

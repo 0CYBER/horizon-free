@@ -148,7 +148,6 @@ impl PrimedTnt {
     /// snow and cobwebs it went through make it stuck, a bubble column lifts or
     /// drags it, and slime it stands on slows it, first. Returns the columns it
     /// is at the top of, which send their surface particles.
-    #[allow(clippy::too_many_arguments)]
     pub fn apply_effects_from_blocks(
         &mut self,
         world: &horizon_client::world::World,
@@ -246,7 +245,6 @@ impl PrimedTnt {
     /// [`Self::tick`], its move also stopped by `entities`: the boxes of the
     /// entities that `canBeCollidedWith` it (`EntityGetter.getEntityCollisions`).
     /// Also gives the fall it landed with, if it landed after one.
-    #[allow(clippy::too_many_arguments)]
     pub fn tick_among(
         &mut self,
         world: &horizon_client::world::World,

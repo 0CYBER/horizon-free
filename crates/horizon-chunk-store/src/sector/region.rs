@@ -340,7 +340,6 @@ impl Region {
         .expect("an empty region has no extents")
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn build(
         rx: i32,
         rz: i32,

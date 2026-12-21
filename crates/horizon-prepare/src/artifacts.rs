@@ -1325,7 +1325,6 @@ pub fn import(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn write_import_metadata(
     root: &Path,
     lock: &Lock,

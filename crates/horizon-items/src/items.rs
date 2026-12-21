@@ -2351,7 +2351,6 @@ impl Items {
         )
     }
     /// Command drops with a live entity predicate context.
-    #[allow(clippy::too_many_arguments)]
     pub fn entity_drops_with_target<R: RandomSource>(
         &self,
         entity: &str,
@@ -2373,7 +2372,6 @@ impl Items {
         )
     }
     /// Command drops with a live target and an answer at each enchanted-level read.
-    #[allow(clippy::too_many_arguments)]
     pub fn entity_drops_asked_with_target<R: RandomSource>(
         &self,
         entity: &str,

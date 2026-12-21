@@ -48,7 +48,6 @@ struct InlineMerger {
 /// Stack-allocated index-only equivalent of [`merge`] for [`VoxelShape::join_is_not_empty`].
 /// Returns `Ok(None)` when the merged axis exceeds `INLINE_MERGER_CAP` cells so the caller
 /// falls back to the general heap-backed [`merge`].
-#[allow(clippy::too_many_arguments)]
 fn merge_inline(
     multiplier: usize,
     a: &[f64],
@@ -450,7 +449,7 @@ fn single_axis_and_overlaps(a: [f64; 2], b: [f64; 2], a_cube: bool, b_cube: bool
     )
 }
 
-#[allow(clippy::too_many_arguments)] // Mirrors the coordinate-merger selection inputs.
+// Mirrors the coordinate-merger selection inputs.
 fn merge(
     multiplier: usize,
     a: &[f64],

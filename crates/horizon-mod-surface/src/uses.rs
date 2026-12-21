@@ -614,7 +614,6 @@ fn file_facts<'t>(file: &str, text: &'t str) -> Result<FileFacts<'t>, ScanError>
 
 /// Every `use` statement's imports, which tokens lie in one, and whether one holds a
 /// metavariable; a `use` nested deeper than [`MAX_USE_NESTING`] cannot be judged.
-#[allow(clippy::type_complexity)]
 fn use_statements<'t>(file: &str, tokens: &Tokens<'t>) -> Result<UseStatements<'t>, ScanError> {
     let mut in_use = vec![false; tokens.len()];
     let mut imports = Vec::new();
@@ -706,7 +705,6 @@ fn impl_order(syntax: &Syntax<'_>) -> Vec<(usize, Option<usize>)> {
 
 /// What macro bodies write, which the parser leaves as tokens: paths, the structs, enums and
 /// unions they define, and `type` aliases.
-#[allow(clippy::type_complexity)]
 fn macro_bodies<'t>(
     tokens: &Tokens<'t>,
     in_macro: &[bool],
@@ -796,7 +794,6 @@ fn macro_bodies<'t>(
 
 /// Every macro call (its path, or `["$"]` for one named by a metavariable), every attribute's
 /// token range, and every `macro_rules!` name.
-#[allow(clippy::type_complexity)]
 fn calls<'t>(
     tokens: &Tokens<'t>,
     path_starts: &[usize],

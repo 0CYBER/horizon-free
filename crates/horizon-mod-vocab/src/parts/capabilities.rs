@@ -299,7 +299,6 @@ pub(crate) fn ask_block_providers_ref<T: ?Sized + 'static>(
 /// Providers are asked in [`LevelRef::capability`]'s exact order (`before_game`, then `builtin`,
 /// then regular). Each provider runs under its owning mod's crash mark inside a recovery scope;
 /// a panicking provider registration is disabled for the session and lookup continues.
-#[allow(clippy::too_many_arguments)]
 pub fn has_block_capability<T: ?Sized + 'static>(
     key: &CapabilityKey<T>,
     level: &dyn crate::LevelHost,

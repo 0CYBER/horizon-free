@@ -172,7 +172,6 @@ struct PlannedDimension {
     action: DimensionAction,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn convert_world_inner(
     world_root: &Path,
     into: Format,

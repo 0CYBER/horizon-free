@@ -1979,7 +1979,6 @@ impl StageKind {
     /// functions, `names_lights`) the light sources are there. With `step` (the pack has
     /// `[ray_tracing] step = true` and the stage's files name one of `STEP_NAMES`, `names_step`)
     /// so is `trace_step` with its names.
-    #[allow(clippy::too_many_arguments)]
     fn prelude_rays(
         self,
         tracing: Tracing,
