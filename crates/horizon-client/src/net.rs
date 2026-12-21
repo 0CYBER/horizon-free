@@ -6687,39 +6687,24 @@ mod tests {
         let (mut reader, writer) = Connection::local(client).split();
         let shared_writer = Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap())));
         let recorder: RecorderSlot = Arc::new(Mutex::new(None));
-        let (send, recv) = event_channel();
+        let (send, recv) = event_channel_with_capacity(ping_charge());
         let (mut server_reader, mut server_writer) = Connection::local(server).split();
+        server_reader.set_read_timeout(Some(WAIT)).unwrap();
 
-        let make_filler = || {
-            Event::Packet(Box::new(play::Clientbound::KeepAlive(cfg::KeepAlive {
-                id: 1,
-            })))
-        };
-        // Fill ingress so `wait_for_room` enters `poll_for_room`.
-        while let Ok(p) = send.prepare(make_filler()) {
-            let _ = p.publish();
+        // One ping fills the queue. Keep the consumer alive until the waiting ping is published.
+        assert!(send.send_waiting(Event::Packet(Box::new(ping(1)))).is_ok());
+        for packet in [
+            play::Clientbound::BundleDelimiter(Empty),
+            keepalive(77),
+            ping(99),
+            play::Clientbound::BundleDelimiter(Empty),
+            keepalive(88),
+        ] {
+            server_writer.send(&packet.encode()).unwrap();
         }
 
-        let t = std::thread::spawn(move || {
+        let waiter = std::thread::spawn(move || {
             let mut lookahead = KeepAliveLookahead::new();
-            // 1. Open bundle, then KeepAlive(77), then Ping(99), then close bundle.
-            let delim = play::Clientbound::BundleDelimiter(Empty).encode();
-            server_writer.send(&delim).unwrap();
-            server_writer
-                .send(&play::Clientbound::KeepAlive(cfg::KeepAlive { id: 77 }).encode())
-                .unwrap();
-            server_writer
-                .send(&play::Clientbound::Ping(cfg::Ping { id: 99 }).encode())
-                .unwrap();
-            server_writer.send(&delim).unwrap();
-
-            // Drain one slot after a short pause so `wait_for_room` reads the bundle packets.
-            let recv_clone = recv;
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(50));
-                let _ = recv_clone.take_turn();
-            });
-
             let lang = Language::default();
             assert!(
                 lookahead
@@ -6729,36 +6714,40 @@ mod tests {
                         &recorder,
                         &send,
                         &lang,
-                        make_filler(),
+                        Event::Packet(Box::new(ping(2))),
                         |r| refusal(r, &lang),
                     )
                     .is_ok()
             );
-
-            // Because `BundleDelimiter` opened a bundle, KeepAlive(77) MUST be deferred (not answered out-of-band).
-            let mut ids = Vec::new();
-            while let Some((id, _payload, answered)) = lookahead.pop_front() {
-                ids.push((id, answered));
-            }
-            assert_eq!(
-                ids,
-                vec![
-                    (
-                        horizon_protocol::ids::play::clientbound::BUNDLE_DELIMITER,
-                        false
-                    ),
-                    (horizon_protocol::ids::play::clientbound::KEEP_ALIVE, false),
-                    (horizon_protocol::ids::play::clientbound::PING, false),
-                    (
-                        horizon_protocol::ids::play::clientbound::BUNDLE_DELIMITER,
-                        false
-                    ),
-                ]
-            );
-            // Server should NOT have received KeepAlive(77) out-of-band.
-            let _ = server_reader.set_read_timeout(Some(Duration::from_millis(40)));
-            assert!(server_reader.recv().is_err());
+            lookahead
         });
-        t.join().unwrap();
+
+        // Only the KeepAlive after the closing delimiter may be answered. Its reply also
+        // proves the whole bundle was read under pressure, so it is safe to release credit.
+        let (id, body) = server_reader.recv().expect("no reply outside the bundle");
+        assert_eq!(
+            play::Serverbound::decode(id, &body).unwrap(),
+            play::Serverbound::KeepAlive(cfg::KeepAlive { id: 88 })
+        );
+        assert_eq!(recv.take_turn().len(), 1);
+        let mut lookahead = waiter.join().unwrap();
+        assert_eq!(recv.take_turn().len(), 1);
+
+        use horizon_protocol::ids::play::clientbound::{BUNDLE_DELIMITER, KEEP_ALIVE, PING};
+        let mut ids = Vec::new();
+        while let Some((id, _, answered)) = lookahead.pop_front() {
+            ids.push((id, answered));
+        }
+        assert_eq!(
+            ids,
+            [
+                (BUNDLE_DELIMITER, false),
+                (KEEP_ALIVE, false),
+                (PING, false),
+                (BUNDLE_DELIMITER, false),
+                (KEEP_ALIVE, true),
+            ]
+        );
+        assert!(server_reader.recv().is_err(), "unexpected second reply");
     }
 }
