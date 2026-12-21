@@ -1,4 +1,5 @@
 //! The staged internals view (arismoko/horizon#589). Source copies only: the working tree keeps its visibility.
+use crate::source::owner;
 use proc_macro2::Span;
 use quote::{ToTokens, quote};
 use sha2::{Digest, Sha256};
@@ -639,18 +640,6 @@ impl Shapes {
             Ok(BTreeMap::new())
         }
     }
-}
-
-fn owner(ty: &syn::Type) -> String {
-    struct EraseLifetimes;
-    impl syn::visit_mut::VisitMut for EraseLifetimes {
-        fn visit_lifetime_mut(&mut self, lifetime: &mut syn::Lifetime) {
-            *lifetime = syn::Lifetime::new("'_", lifetime.span());
-        }
-    }
-    let mut ty = ty.clone();
-    syn::visit_mut::VisitMut::visit_type_mut(&mut EraseLifetimes, &mut ty);
-    ty.to_token_stream().to_string().replace(' ', "")
 }
 
 fn type_path(module: &str, ident: &syn::Ident, generics: &syn::Generics) -> String {
