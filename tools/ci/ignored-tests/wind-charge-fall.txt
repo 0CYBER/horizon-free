@@ -1,0 +1,1 @@
+horizon-client-lib motion::tests::a_wind_charge_burst_at_jump_touchdown_spares_the_landing lib daily resources

@@ -2267,6 +2267,46 @@ fn a_clients_own_fall_does_not_hurt_it() {
         }
     }
 }
+/// Jump, then burst a wind charge at touchdown: the server copy's travel
+/// landing must not end the impulse context before the real landing, which
+/// measures from the burst height and takes no fall damage (#25258).
+#[test]
+#[ignore = "daily"]
+fn a_wind_charge_burst_at_jump_touchdown_spares_the_landing() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let (assets, render, binding, resources) = (&v.assets, &v.render, &v.collision, &v.motion);
+    let mut scene = World::test_scene(assets, render, 2).unwrap();
+    let mut player = PlayerMotion::new(resources, Vec3::new(20.5, 4.0, 20.5)).unwrap();
+    player.velocity = Vec3::new(0.0, -1.0, 0.0);
+    player.fall_distance = 6.5;
+    player
+        .impulse
+        .set_ignore_fall_damage(true, Some(Vec3::new(20.5, 4.0, 20.5)));
+    let mut w = MotionWorld {
+        tag_items: None,
+        block_registries: None,
+        loop_context: crate::test_resources::server_loop_context(),
+        damage_hooks: &crate::health::DamageHooks::NONE,
+        entities: &[],
+        player: &mut player,
+        scene: &mut scene,
+        assets,
+        collision_binding: binding,
+        resources,
+        health: &resources.health,
+    };
+    w.server_travel().unwrap();
+    assert!(
+        w.player.impulse.ignores_fall_damage(),
+        "the server copy's landing keeps the impulse context"
+    );
+    let pos = BlockPos::new(20, 3, 20);
+    let state = w.block(pos);
+    w.check_fall_damage(-6.5, true, state, pos).unwrap();
+    assert_eq!(w.player.health.health(), 20.0);
+}
 #[test]
 #[ignore = "daily"]
 fn slow_falling_clears_the_fall_distance_so_landing_does_not_hurt() {

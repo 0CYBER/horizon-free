@@ -257,6 +257,89 @@ mod tests {
         assert!(impulse.ignores_fall_damage());
     }
 
+    struct WindLanding {
+        impulse: ImpulseContext,
+        y: f64,
+        damage: f32,
+    }
+    impl LivingFallWorld for WindLanding {
+        type Error = ();
+        type Sound = bool;
+        fn impact_position(&self) -> Option<Vec3> {
+            self.impulse.impact_position
+        }
+        fn y(&self) -> f64 {
+            self.y
+        }
+        fn reset_impulse(&mut self) -> Result<(), ()> {
+            self.impulse.reset();
+            Ok(())
+        }
+        fn try_reset_impulse(&mut self) -> Result<(), ()> {
+            self.impulse.try_reset();
+            Ok(())
+        }
+        fn immune_to_fall_damage(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn propagate_fall_to_passengers(&mut self, _: f64, _: f32) -> Result<(), ()> {
+            Ok(())
+        }
+        fn safe_fall_distance(&mut self) -> Result<f64, ()> {
+            Ok(3.0)
+        }
+        fn fall_damage_multiplier(&mut self) -> Result<f64, ()> {
+            Ok(1.0)
+        }
+        fn fall_sound(&mut self, big: bool) -> Result<bool, ()> {
+            Ok(big)
+        }
+        fn play_fall_sound(&mut self, _: bool) -> Result<(), ()> {
+            Ok(())
+        }
+        fn play_block_fall_sound(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        fn hurt(&mut self, damage: f32) -> Result<(), ()> {
+            self.damage = damage;
+            Ok(())
+        }
+    }
+
+    /// Jump, burst a wind charge at the feet, launch, and land back at the
+    /// burst height: the accumulated fall is clamped to the impact height,
+    /// so no damage. The controls pin the ordinary fall and a landing
+    /// below the burst.
+    #[test]
+    fn a_wind_charge_launch_landing_at_the_burst_height_takes_no_fall_damage() {
+        let mut impulse = ImpulseContext::default();
+        impulse.set_ignore_fall_damage(true, Some(Vec3::new(0.5, 64.0, 0.5)));
+        let mut launched = WindLanding {
+            impulse,
+            y: 64.0,
+            damage: 0.0,
+        };
+        assert_eq!(cause_living_fall_damage(&mut launched, 6.5, 1.0), Ok(false));
+        assert_eq!(launched.damage, 0.0);
+        assert!(!launched.impulse.ignores_fall_damage());
+
+        let mut ordinary = WindLanding {
+            impulse: ImpulseContext::default(),
+            y: 64.0,
+            damage: 0.0,
+        };
+        assert_eq!(cause_living_fall_damage(&mut ordinary, 6.5, 1.0), Ok(true));
+        assert_eq!(ordinary.damage, 3.0);
+
+        let mut below = WindLanding {
+            impulse,
+            y: 60.0,
+            damage: 0.0,
+        };
+        assert_eq!(cause_living_fall_damage(&mut below, 10.5, 1.0), Ok(true));
+        assert_eq!(below.damage, 1.0);
+    }
+
     #[test]
     fn the_grace_time_defers_the_liquid_reset() {
         let mut impulse = ImpulseContext::default();
