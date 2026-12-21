@@ -2872,7 +2872,6 @@ fn clock_total(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_hub_clocks(
     active: &str,
     day_time: i64,

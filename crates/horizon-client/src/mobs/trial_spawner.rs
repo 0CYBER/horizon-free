@@ -559,7 +559,6 @@ pub trait TrialSpawnerExt: Sized {
         pos: [i32; 3],
     ) -> Option<[f64; 3]>;
     /// `TrialSpawner.tickServer`: the next state of the block.
-    #[allow(clippy::too_many_arguments)]
     fn server_tick<L: TrialSpawnerLevel, R: RandomSource>(
         &mut self,
         l: &L,
@@ -572,7 +571,6 @@ pub trait TrialSpawnerExt: Sized {
         events: &mut Vec<TrialEvent>,
     ) -> TrialState;
     /// `TrialSpawnerState.tickAndGetNext`.
-    #[allow(clippy::too_many_arguments)]
     fn tick_and_get_next<L: TrialSpawnerLevel, R: RandomSource>(
         &mut self,
         l: &L,
@@ -984,7 +982,6 @@ impl TrialSpawnerExt for TrialSpawner {
         l.no_block_collision(down.map(|v| v.floor() as i32))
             .then_some(down)
     }
-    #[allow(clippy::too_many_arguments)]
     fn server_tick<L: TrialSpawnerLevel, R: RandomSource>(
         &mut self,
         l: &L,
@@ -1011,7 +1008,6 @@ impl TrialSpawnerExt for TrialSpawner {
         }
         self.tick_and_get_next(l, random, pos, state, spawn, eject, events)
     }
-    #[allow(clippy::too_many_arguments)]
     fn tick_and_get_next<L: TrialSpawnerLevel, R: RandomSource>(
         &mut self,
         l: &L,

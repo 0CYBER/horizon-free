@@ -101,7 +101,6 @@ fn inverted(tags: &EntityTags, m: &Mob) -> bool {
 /// owner)`), any other at the cloud's duration scale (`LivingEntity.addEffect`).
 /// Returns whether the cloud hurt it, and the effect it added (and whether it
 /// was new) for the notice told after the loop.
-#[allow(clippy::too_many_arguments)]
 fn affect_mob(
     m: &mut Mob,
     level: &mut DamageLevel<'_>,
@@ -213,7 +212,6 @@ impl Game<'_> {
     /// once a resumed pass has rebuilt the list. What reaches outside the mobs
     /// (`onEffectAdded`) is told after the loop; a mob that died after its own
     /// turn dies now (`dead`).
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn run_cloud_doses(
         &self,
         doses: &mut CloudDoses,

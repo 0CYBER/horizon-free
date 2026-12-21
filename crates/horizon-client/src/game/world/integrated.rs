@@ -1569,7 +1569,6 @@ impl Game<'_> {
 }
 
 /// The server thread: a game of its own over the shared resources.
-#[allow(clippy::too_many_arguments)]
 fn serve(
     res: &Arc<Resources>,
     pack: PackResources,

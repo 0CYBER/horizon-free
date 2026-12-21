@@ -1030,7 +1030,6 @@ impl Dragon {
     }
     /// `hurt_part_from` with `apply_killing_blow` deferred to `Game` when running
     /// `LivingEntity.die` hooks (`living_death`, `mob_died`, `living_death_post`).
-    #[allow(clippy::too_many_arguments)]
     fn hurt_part_with(
         &mut self,
         level: &mut DamageLevel<'_>,
@@ -1123,7 +1122,6 @@ impl Dragon {
             });
         }
     }
-    #[allow(clippy::too_many_arguments)]
     fn hurt_from_with(
         &mut self,
         level: &mut DamageLevel<'_>,

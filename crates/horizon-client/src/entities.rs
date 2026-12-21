@@ -1408,7 +1408,6 @@ impl ExperienceOrb {
     /// [`Self::tick`], its move also stopped by `entities`: the boxes of the
     /// entities that `canBeCollidedWith` it (`EntityGetter.getEntityCollisions`).
     /// Also gives the move it made, whose fall bookkeeping the caller finishes.
-    #[allow(clippy::too_many_arguments)]
     pub fn tick_among(
         &mut self,
         world: &World,
@@ -1443,7 +1442,6 @@ impl ExperienceOrb {
 
     /// `ExperienceOrb.tick` as in `tick_among`, consulting the hook at
     /// each actual hurt. A silent orb has no sound callback or pitch draw.
-    #[allow(clippy::too_many_arguments)]
     pub fn tick_among_with_hook(
         &mut self,
         mut world: &mut World,
@@ -1477,7 +1475,6 @@ impl ExperienceOrb {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn tick_among_inner<W: std::ops::Deref<Target = World>>(
         &mut self,
         world: &mut W,
@@ -3278,7 +3275,6 @@ impl ArmorStand {
     /// [`ArmorStand::tick_move`], with `after_move` run where `Entity.move` calls
     /// `checkFallDamage`: after the move, before a collided axis loses its speed (and before
     /// the travel's drag and gravity), so a current it adds is treated as the mob's is.
-    #[allow(clippy::too_many_arguments)]
     pub fn tick_move_looking(
         &mut self,
         scene: &mut crate::collisions::SceneCollisions,

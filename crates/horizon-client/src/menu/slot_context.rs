@@ -99,7 +99,6 @@ impl Menu {
 /// Apply the scoped rule to a slot's own answers, then enforce its item cap. The rules are asked
 /// here, while the click plans, and only for a menu type a part answers; with none lent the
 /// slot's answers stand.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_menu_slot_rules(
     rules: Option<&dyn SlotRules>,
     menu: &str,

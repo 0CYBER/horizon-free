@@ -521,7 +521,6 @@ impl Hub {
     /// lookup by `menu_kind`, whose id may collide with a mod menu type.
     /// `extra`, for a mod menu type, goes first in a `horizon:menu_extra`
     /// payload with the window and `pos` (`openMenu` with an extra-data writer).
-    #[allow(clippy::too_many_arguments)]
     pub fn open_container(
         &mut self,
         conn: u32,
@@ -560,7 +559,6 @@ impl Hub {
     /// `asks_still_valid` answer and its data-slot count key off it alone.
     /// A [`Slots::Native`] menu's items are the guest's `native_menu`, as
     /// `open_native_menu` keeps.
-    #[allow(clippy::too_many_arguments)]
     pub fn open_menu_window(
         &mut self,
         conn: u32,

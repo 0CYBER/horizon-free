@@ -888,7 +888,6 @@ impl Game<'_> {
     }
     /// Whether orb `into` takes orb `from` (0: a spawning orb of `from_value`),
     /// given vanilla's `canMerge` answer: the mods may flip it, then cancel the merge.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn orb_merges(
         &mut self,
         into: u32,

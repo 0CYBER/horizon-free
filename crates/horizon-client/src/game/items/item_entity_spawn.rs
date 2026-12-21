@@ -68,7 +68,6 @@ impl Game<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_item_entity_into(
     dropped: &mut horizon_client::join_seq::JoinList<ItemEntity>,
     uuids: &mut super::persist::EntityUuids,

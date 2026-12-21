@@ -424,7 +424,6 @@ impl Game<'_> {
     /// The static `StructureBlockEntity.saveStructure`: `getOrCreate`, then
     /// `fillFromWorld`, which leaves a template alone when a side of the area
     /// is empty; `ignore_air` is `ignoreBlocks = [AIR]`.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn save_structure_area(
         &mut self,
         name: &str,

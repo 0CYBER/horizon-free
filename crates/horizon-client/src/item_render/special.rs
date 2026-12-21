@@ -107,7 +107,6 @@ fn part_matrix(parent: Mat4, p: &[f32; 9]) -> Mat4 {
         * Mat4::from_scale(Vec3::new(p[6], p[7], p[8]))
 }
 /// `ModelPart.render` of `part` (named `name`) as item quads.
-#[allow(clippy::too_many_arguments)]
 fn draw(
     part: &ModelPart,
     name: &str,
@@ -481,7 +480,6 @@ pub(super) fn submit_book(
 }
 
 /// `SpecialModelRenderer.submit`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn submit(
     renderer: &ItemRenderer,
     model: &SpecialModel,

@@ -290,7 +290,6 @@ pub(super) fn loading_frame(hud: &HudBatch) -> Frame<'_> {
 /// options, packs, mods, control socket, benchmark and world selection the
 /// old `run` did after loading. `None` means a harness or dedicated run
 /// finished here instead.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn start_game<'a>(
     res: &'a Arc<Resources>,
     pack: PackResources,

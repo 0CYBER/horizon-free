@@ -280,7 +280,6 @@ impl PackResources {
     /// separate workers. Without `draws` (a dedicated server) the packs'
     /// Polytone particles and post effects, which only a client's frames and
     /// particle spawns read, are left unread.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
         root: &horizon_assets::resource_source::ResourceRoot,
         assets: Arc<Assets>,

@@ -502,7 +502,6 @@ mod tests {
     /// The test resources, a save in a fresh folder named `name`, and a
     /// chunk at 0 0 of stone at y 60, with a tower up to y 199 at 3 5 when
     /// `tower`.
-    #[allow(clippy::type_complexity)]
     fn fixture(
         name: &str,
     ) -> Option<(

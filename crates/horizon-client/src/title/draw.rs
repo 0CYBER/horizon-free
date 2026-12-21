@@ -335,7 +335,6 @@ impl Title {
     }
     /// [`Title::draw`] with the item models, which draw the item icons of the
     /// Superflat screens the way `GuiGraphicsExtractor.item` does.
-    #[allow(clippy::too_many_arguments)]
     pub fn draw_with_items(
         &self,
         atlas: &HudAtlas,

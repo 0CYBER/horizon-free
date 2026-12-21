@@ -591,7 +591,6 @@ fn a_vetoed_report_is_counted_before_the_hook_and_adds_no_violation() {
 }
 
 /// The `player_move_packet` events of `events`: `(conn, to, to_rotation, flags)`.
-#[allow(clippy::type_complexity)]
 fn packets(events: &[HostEvent]) -> Vec<(u32, [f64; 3], [f32; 2], (bool, bool, bool))> {
     events
         .iter()

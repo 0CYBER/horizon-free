@@ -1768,7 +1768,6 @@ fn species_scale(m: &Mob, alpha: f32) -> glam::Mat4 {
     }
 }
 /// Draw a part tree with a pose map, texture rect, colour and light.
-#[allow(clippy::too_many_arguments)]
 pub fn draw(
     part: &Part,
     base: glam::Mat4,
@@ -1784,7 +1783,6 @@ pub fn draw(
 /// `draw` for a texture that scrolls: the vertex's U is moved by the offset
 /// and wraps inside the texture, as the texture matrix of
 /// `RenderTypes.breezeWind` does.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_scrolled(
     part: &Part,
     base: glam::Mat4,
@@ -1809,7 +1807,6 @@ pub fn draw_scrolled(
         out,
     );
 }
-#[allow(clippy::too_many_arguments)]
 fn draw_normals(
     part: &Part,
     base: glam::Mat4,
@@ -1907,7 +1904,6 @@ pub(super) fn posed_rotated(
 }
 /// `draw_scrolled` through the GPU path when the mob takes it (`skin`), on
 /// the CPU otherwise.
-#[allow(clippy::too_many_arguments)]
 pub fn put(
     skin: &mut Option<&mut super::skin::Skin>,
     part: &std::sync::Arc<Part>,
@@ -1960,7 +1956,6 @@ pub fn render(
 /// the armour model's parts copy the body's): (model, texture rect, colour,
 /// overlay: 0 or `ARMOR_GLINT`, as `EquipmentLayerRenderer` never tints them).
 /// `worn` is the mob's [`WornArmor`].
-#[allow(clippy::too_many_arguments)]
 pub fn render_with(
     m: &Mob,
     alpha: f32,
@@ -1991,7 +1986,6 @@ pub fn render_with(
 /// every part. `parts`, given while the mods' post hooks want them, gets the humanoid parts as the
 /// body was drawn ([`PosedParts`](mod_api::PosedParts)); it stays None for a mob that isn't a
 /// humanoid or isn't drawn.
-#[allow(clippy::too_many_arguments)]
 pub fn render_with_hidden(
     m: &Mob,
     alpha: f32,
@@ -2145,7 +2139,6 @@ impl Drop for PooledLayers {
 /// `render` with the model's ordinary draws posed on the GPU when the mob
 /// allows it (`super::skin`): the same picture, no vertices on the CPU.
 /// `hidden` and `parts` as for [`render_with_hidden`].
-#[allow(clippy::too_many_arguments)]
 pub fn render_skinned(
     m: &Mob,
     alpha: f32,
@@ -2179,7 +2172,6 @@ impl HeldTransforms {
 /// [`render_skinned`] reusing [`RenderPacks`] acquired once for the frame, and
 /// optionally computing the held-item transforms from the already posed body for
 /// the following item layer.
-#[allow(clippy::too_many_arguments)]
 pub fn render_skinned_with_packs(
     m: &Mob,
     alpha: f32,
@@ -2237,7 +2229,6 @@ pub fn render_skinned_with_packs(
 /// as the player's, its cape turned by `ModelPart.rotateBy` with the cape's
 /// flap and leans. `base` is the player's root transform (moved out over a
 /// chestplate); `uv` the cape texture.
-#[allow(clippy::too_many_arguments)]
 pub fn cape(
     m: &Mob,
     alpha: f32,
@@ -2280,7 +2271,6 @@ pub fn cape(
 /// head carrying two 6x6x1 ears (the model's other cubes are cleared),
 /// drawn with the player's skin as `RenderTypes.entitySolid`. The caller has
 /// checked `showExtraEars`; an invisible avatar draws no ears.
-#[allow(clippy::too_many_arguments)]
 pub fn ears(
     m: &Mob,
     alpha: f32,
@@ -2401,7 +2391,6 @@ fn stuck_placements(
 /// copies of `item` (`ArrowLayer`'s arrow model, `BeeStingerLayer`'s stinger)
 /// stuck in random cubes of the posed body, placed from a random source
 /// seeded by the entity id `id`. `on_surface` is `PlacementStyle.ON_SURFACE`.
-#[allow(clippy::too_many_arguments)]
 pub fn stuck_in_body(
     m: &Mob,
     id: i32,
@@ -2460,7 +2449,6 @@ pub fn stuck_in_body(
 /// avatar's left or right shoulder, in `ParrotModel.Pose.ON_SHOULDER` with
 /// the avatar's walk animation, age and head turn. `base` is the avatar's
 /// root transform; `parrot` the parrot's entity type (its model).
-#[allow(clippy::too_many_arguments)]
 pub fn shoulder_parrot(
     avatar: &Mob,
     parrot: &super::MobType,
@@ -2521,7 +2509,6 @@ fn shoulder_parrot_texture(variant: i32) -> String {
 /// (`HumanoidArmorLayer`: the armour in `extra` and `worn`; the eyes, saddles and the others
 /// [`layers`] keeps on an invisible body). `parts` as for [`render_with_hidden`], posed as the
 /// layers draw over the unseen body.
-#[allow(clippy::too_many_arguments)]
 pub fn render_layers(
     m: &Mob,
     alpha: f32,
@@ -2549,7 +2536,6 @@ pub fn render_layers(
     );
 }
 /// [`render_layers`] with the parts a mod's render hook hid (`mod_render_pre`) left out.
-#[allow(clippy::too_many_arguments)]
 pub fn render_layers_with_hidden(
     m: &Mob,
     alpha: f32,
@@ -2604,7 +2590,6 @@ pub fn render_armor_only(
 /// `LivingEntityRenderer.getRenderType` for a body no one sees (`isBodyVisible` false, invisible
 /// to the viewer) that appears glowing: `RenderTypes.outline(texture)`, the body drawn into the
 /// outline only. The caller hands `out` to the outline pass, not to the frame.
-#[allow(clippy::too_many_arguments)]
 pub fn render_outline_body(
     m: &Mob,
     alpha: f32,
@@ -2763,7 +2748,6 @@ fn resolve_layer<'a>(
 }
 /// Resets `poses` onto `part`, applies vanilla animations, any custom CEM animation, and finally
 /// `living_model_posed` listeners when any mod subscribes.
-#[allow(clippy::too_many_arguments)]
 fn pose_layer(
     model_key: &str,
     part: &std::sync::Arc<Part>,
@@ -3000,7 +2984,6 @@ fn report_unknown_hidden_part(kind: &str, name: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_visible(
     m: &Mob,
     alpha: f32,
@@ -3024,7 +3007,6 @@ fn render_visible(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_visible_with_packs(
     m: &Mob,
     alpha: f32,

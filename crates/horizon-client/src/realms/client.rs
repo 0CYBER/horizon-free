@@ -1708,7 +1708,6 @@ impl RealmsClient {
     /// The reader counts what it hands the socket (`UploadCountingInputStream`) and fails the
     /// read once `cancel` is set; a `Retry-After` answer sends the body again (`MAX_RETRIES`),
     /// counting from zero as `UploadStatus.restart` does.
-    #[allow(clippy::too_many_arguments)]
     pub fn upload_world(
         &self,
         realm_id: i64,

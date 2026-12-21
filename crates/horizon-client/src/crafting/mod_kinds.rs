@@ -378,7 +378,6 @@ impl Recipes {
     }
 
     /// Lookup preserves the dimensions supplied to recipe_for, including rectangles.
-    #[allow(clippy::too_many_arguments)]
     pub fn find_with_dimensions(
         &self,
         context: &LoopContext,

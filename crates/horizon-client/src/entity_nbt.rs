@@ -3259,7 +3259,6 @@ pub fn tnt_power(tag: &Tag) -> f32 {
 /// default, its `explosion_power`, the encoded live block state, and its
 /// `owner` (`EntityReference.store`). With no live owner, a loaded `owner`
 /// stays as the raw compound has it.
-#[allow(clippy::too_many_arguments)]
 pub fn tnt_to_nbt(
     position: Vec3,
     motion: Vec3,
@@ -4162,7 +4161,6 @@ mod hanging;
 pub use hanging::*;
 
 /// `FallingBlockEntity`: BlockState, Time, DropItem, HurtEntities.
-#[allow(clippy::too_many_arguments)]
 pub fn falling_block_to_nbt(
     state: Tag,
     position: Vec3,
@@ -4586,7 +4584,6 @@ pub fn armor_stand_from_nbt(tag: &Tag, id: u32) -> Option<ArmorStand> {
 /// only chest boats own container fields; a pending table replaces `Items`.
 /// Ordinary slots use `ContainerHelper.saveAllItems` through the existing item encoder.
 /// `ground` is the live `OnGround` and `fall_distance` (`Entity.saveWithoutId`).
-#[allow(clippy::too_many_arguments)]
 pub fn boat_to_nbt(
     id: &str,
     position: Vec3,

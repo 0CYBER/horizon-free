@@ -392,7 +392,6 @@ fn merge_node(target: &mut Value, source: &Value) {
 }
 
 /// Commands.fillUsableCommands over the report: the children the source may use.
-#[allow(clippy::too_many_arguments)]
 fn fill(
     source: &Value,
     target: usize,

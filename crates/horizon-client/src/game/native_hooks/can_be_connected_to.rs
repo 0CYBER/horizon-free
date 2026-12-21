@@ -16,7 +16,6 @@ impl GameLevel<'_> {
     /// `LevelAccess::adjust_can_be_connected_to`: on an authoritative server, what the parts
     /// of `state` answer once the connector's vanilla rule answered `vanilla`. A panicking
     /// part is contained with a warning and vanilla's answer is kept.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn can_be_connected_to(
         &self,
         kind: ConnectionKind,

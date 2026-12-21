@@ -42,7 +42,6 @@ fn catch_loot_table<'a>(
 
 /// `FishingHook.retrieve`: the table's named random sequence, or the level
 /// random when a datapack table does not name one.
-#[allow(clippy::too_many_arguments)]
 fn fishing_loot(
     loot: &horizon_world::loot::LootData,
     table: &str,

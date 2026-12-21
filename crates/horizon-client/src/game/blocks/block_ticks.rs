@@ -757,7 +757,6 @@ impl Game<'_> {
 /// the sweeps ask about neighbouring blocks of one entity after another, and
 /// nothing is written between the asks of one sweep, so a memoised chunk
 /// cannot have changed under it.
-#[allow(clippy::too_many_arguments)]
 fn block_may_hold(
     cache: &mut horizon_client::portal_sections::PortalSections,
     chunks: &horizon_client::chunk_map::ChunkMap,

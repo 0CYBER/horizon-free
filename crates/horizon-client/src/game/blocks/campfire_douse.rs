@@ -94,7 +94,6 @@ impl Game<'_> {
 
     /// Shared `BlockState.getToolModifiedState` plumbing (`ToolModifiedState` block part and
     /// `block_tool_modification` hook) for `ability` on `pos` with `stack`.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn hit_tool_modification(
         &self,
         pos: [i32; 3],

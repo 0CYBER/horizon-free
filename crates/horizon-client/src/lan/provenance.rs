@@ -463,7 +463,6 @@ impl Hub {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn provenance_player_after(
         &mut self,
         index: usize,
@@ -487,7 +486,6 @@ impl Hub {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn provenance_player_after_with_destroyed(
         &mut self,
         index: usize,

@@ -359,7 +359,6 @@ impl StructureMobFinalizer {
         let reason = Reason::ChunkGeneration;
         self.finish(data, m, None, biome, &[], random, reason, group)
     }
-    #[allow(clippy::too_many_arguments)]
     fn finish(
         &self,
         data: &Data,

@@ -4770,7 +4770,6 @@ pub(super) fn is_panicking(m: &Mob) -> bool {
 /// The memories other villagers read: the interaction target, the path's
 /// nodes (while it is not done), whether a golem was seen lately and the
 /// last sleep.
-#[allow(clippy::type_complexity)]
 pub fn seen_memories(
     m: &Mob,
 ) -> (

@@ -415,7 +415,6 @@ impl PlayerDraw for DrawPlayer<'_, '_> {
 impl Game<'_> {
     /// What crates draw on player model `m` in the world pass (`creatures.rs`): see
     /// [`DrawPlayer`]. The bounds of what went to the GPU.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn player_layers_geometry(
         &self,
         m: &Mob,
@@ -453,7 +452,6 @@ impl Game<'_> {
 
     /// What crates draw on the window's own model `m`: the world body (`Pass::World`) or
     /// its inventory picture (`Pass::Picture`). `offset` translates all submitted vertices.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn own_layers_geometry(
         &self,
         m: &Mob,

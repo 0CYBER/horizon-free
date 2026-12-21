@@ -1154,7 +1154,6 @@ impl Hub {
         ));
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn flag_with_obs(
         &mut self,
         i: usize,

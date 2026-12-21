@@ -316,7 +316,6 @@ impl Mob {
         let z = self.random.next_int_bound(2 * h + 1).unwrap_or(0) - h;
         [x, y, z]
     }
-    #[allow(clippy::too_many_arguments)]
     fn random_direction_within(
         &mut self,
         min: f64,
@@ -628,7 +627,6 @@ impl Mob {
     /// HoverRandomPos.getPos: a stable spot within the radians of a
     /// direction, raised a random `hover_min..=hover_max` blocks above the
     /// solid ground it is in, out of water and free of path maluses.
-    #[allow(clippy::too_many_arguments)]
     pub fn hover_random_pos(
         &mut self,
         w: &MobWorld,

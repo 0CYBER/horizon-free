@@ -10,7 +10,6 @@ const MIN_MOBS: usize = 1024;
 
 /// One mob's entity data (`meta`, and the `defaults` its entries can go back to); whether its
 /// position is sent precisely.
-#[allow(clippy::too_many_arguments)]
 fn mob_state(
     m: &Mob,
     sync: &SyncData,
@@ -79,7 +78,6 @@ impl Later {
     // `mob_attributes` can initialize `m.extra.live` through a shared read.
     // Its `std::cell::OnceCell` is not `Sync`; neither attributes nor metadata
     // may share `&Mob` with helper threads, even if the live map was built first.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn state(
         &mut self,
         game: &Game<'_>,

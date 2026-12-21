@@ -17,7 +17,6 @@ impl Game<'_> {
     pub(in crate::game) fn activate_projection_frame(&self) -> ProjectionFrame {
         ProjectionFrame(PROJECT_VIEW.replace(self as *const Self as usize))
     }
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn extract_native_camera_frame(
         &mut self,
         world_camera_active: bool,

@@ -649,7 +649,6 @@ impl Game<'_> {
     }
     /// `extractEntityInInventoryFollowsMouse` for a mob: depth-sorted,
     /// back-face-culled quads turned toward the cursor.
-    #[allow(clippy::too_many_arguments)]
     fn draw_mob_preview(
         &self,
         batch: &mut HudBatch,

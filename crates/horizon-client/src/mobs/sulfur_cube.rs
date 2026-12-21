@@ -1464,7 +1464,6 @@ pub fn seed_saved_attributes(
 /// archetype's `powers` (horizontal, vertical) turned by where the blow came from (`from`, the
 /// direct entity: the direction of the knock) and, with the causing entity's `aim` (eye, view
 /// direction), by where it points; the rotation by height uses its feet (`attacker_feet`).
-#[allow(clippy::too_many_arguments)]
 fn launch(
     powers: (f32, f32),
     resistance: f32,

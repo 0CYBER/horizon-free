@@ -181,7 +181,6 @@ fn emit_cit(batch: &mut HudBatch, fans: &[Vec<Point>], cit: CitDraw) {
 
 /// Submit, light, cull, sort and clip one item's quads into `batch` at GUI
 /// position `(x, y)`.
-#[allow(clippy::too_many_arguments)]
 pub fn draw(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
@@ -259,7 +258,6 @@ pub fn is_static(
 /// [`draw`] clipped to `scissor` (`[x0, y0, x1, y1]`) as well as the item's slot:
 /// a list's scissor cuts the item of a half-visible row exactly. Not cached, the
 /// scissor is not part of the cache key.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_scissored(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
@@ -415,7 +413,6 @@ impl DrawnKey {
 }
 
 /// [`draw`] without the cache.
-#[allow(clippy::too_many_arguments)]
 fn draw_now(
     state: &ItemRenderState,
     renderer: &ItemRenderer,

@@ -1430,7 +1430,6 @@ impl ItemRenderer {
     /// resolved layers of each nested stack part. Returns `false` if a nested stack part was
     /// refused (cycle, budget exceeded, or nested refusal); at root depth this replaces the
     /// answer with the missing model.
-    #[allow(clippy::too_many_arguments)]
     fn push_parts(
         &self,
         layers: &mut Vec<LayerRender>,
@@ -1568,7 +1567,6 @@ impl ItemRenderer {
     /// [`Self::resolve`] for a stack OptiFine CIT item rule `rule` (an index
     /// into `cit.rules.rules`) matched: its model layers draw what the rule
     /// swaps them for.
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve_with_rule(
         &self,
         stack: &StackView,
@@ -1582,7 +1580,6 @@ impl ItemRenderer {
         self.resolve_with_rule_into(stack, display, owner, level, seed, env, rule, Vec::new())
     }
     /// [`Self::resolve_with_rule`], reusing the buffer of `layers` (cleared before population).
-    #[allow(clippy::too_many_arguments)]
     pub fn resolve_with_rule_into(
         &self,
         stack: &StackView,
@@ -1597,7 +1594,6 @@ impl ItemRenderer {
         self.resolve_inner(stack, display, owner, level, seed, env, rule, layers)
             .0
     }
-    #[allow(clippy::too_many_arguments)]
     fn resolve_inner(
         &self,
         stack: &StackView,
@@ -1729,7 +1725,6 @@ impl ItemRenderer {
     }
     /// Submit a special model renderer directly (worn skulls of
     /// `CustomHeadLayer`, which draw the skull model, not the item).
-    #[allow(clippy::too_many_arguments)]
     pub fn submit_special(
         &self,
         model: &SpecialModel,

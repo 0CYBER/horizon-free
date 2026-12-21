@@ -409,7 +409,6 @@ impl ServerPerf {
         Some((s.tx.clone(), s.path.clone(), s.origin))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn open(
         &mut self,
         t: f64,

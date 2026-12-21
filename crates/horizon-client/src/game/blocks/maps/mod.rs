@@ -415,7 +415,6 @@ impl MapData {
     /// (a player's turns into an off-map arrow, then nothing past 320 without
     /// unlimited tracking) and removes what the key had. `game_time` is the
     /// level's: without a level the Nether's spinning rotation is not used.
-    #[allow(clippy::too_many_arguments)]
     fn add_decoration(
         &mut self,
         sprite: &'static str,

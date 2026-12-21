@@ -335,7 +335,6 @@ impl Game<'_> {
     /// block it stands in), lit by `light` as the entity pass packs it: true when it drew, and the
     /// type's own drawing is left out. False, with nothing it drew kept, when it fails this frame
     /// and from then until the next resource load resolves it again.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn mod_entity_renderer_geometry(
         &self,
         resolved: &Resolved<dyn EntityRenderer>,
@@ -367,7 +366,6 @@ impl Game<'_> {
     /// a refused or trapped wasm call (an `Err` from the proxy) all drop what it drew this frame,
     /// log once and set `failed`, after which it is asked no more until the next resource load
     /// resolves it again.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn guarded_entity_draw(
         &self,
         failed: &AtomicBool,

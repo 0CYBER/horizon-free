@@ -111,7 +111,6 @@ struct Run {
     half: f64,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run<G: ChunkGenerator>(
     generator: G,
     context: &Arc<WorkerContext>,

@@ -816,7 +816,6 @@ pub(super) fn button_narration(
 
 impl Title {
     /// Everything but the buttons, which `draw` adds after.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_create(
         &self,
         atlas: &HudAtlas,

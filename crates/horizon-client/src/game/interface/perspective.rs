@@ -1125,7 +1125,6 @@ impl Game<'_> {
     /// `extractEntityInInventoryFollowsMouse`: the player in the box
     /// `[x0, x1) x [y0, y1)`, `size` pixels per block, turned toward the
     /// cursor; drawn with a depth buffer and back-face culling.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_player_preview(
         &self,
         batch: &mut HudBatch,
@@ -1482,7 +1481,6 @@ impl Game<'_> {
     /// elytra (`WingsLayer.getPlayerElytraTexture`). `stack` is the worn
     /// stack when known: an OptiFine CIT elytra rule for it replaces the
     /// texture, the cape's too, as OptiFine's `LayerElytra` does.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn wings_geometry(
         &self,
         mob: Option<&Mob>,

@@ -745,7 +745,6 @@ impl Game<'_> {
     /// `text_alpha` in its layer, on the translucent black background
     /// (in `text_layer` like the glyphs, a hair behind) when `background`.
     /// Returns the glyph pixels the atlas still needs.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn name_tag_quads(
         &self,
         o: glam::DVec3,
@@ -855,7 +854,6 @@ impl Game<'_> {
     /// [`Self::name_tag_quads`], with Horizon's marks on the last line (the name): the Horizon
     /// player's mark before the text, a name tag style's badge after it and its line under the
     /// background.
-    #[allow(clippy::too_many_arguments)]
     fn styled_name_tag_quads_into(
         &self,
         o: glam::DVec3,

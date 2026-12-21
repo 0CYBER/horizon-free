@@ -135,7 +135,6 @@ impl ClientPerf {
     }
 
     /// [`ClientPerf::frame`], where `gpu` is asked for the pass timings only when this frame ends the capture's window.
-    #[allow(clippy::too_many_arguments)]
     pub fn frame_with_gpu(
         &mut self,
         t: f64,

@@ -152,7 +152,6 @@ impl DebugKeys {
     /// Returns whether the key goes on to the game's key mappings
     /// (`KeyMapping.set(key, true)` and `click`): only without a screen and
     /// when it ran no debug action.
-    #[allow(clippy::too_many_arguments)]
     pub fn key_press(
         &mut self,
         host: &mut impl DebugHost,

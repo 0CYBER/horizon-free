@@ -631,7 +631,6 @@ impl Game<'_> {
         }
     }
     /// `AdvancementWidget.extractHover`, in GUI pixels.
-    #[allow(clippy::too_many_arguments)]
     fn adv_draw_hover(
         &mut self,
         batch: &mut HudBatch,

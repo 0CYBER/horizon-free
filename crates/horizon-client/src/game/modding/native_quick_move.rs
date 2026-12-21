@@ -73,7 +73,6 @@ fn owner_menu_slot(game_slot: usize, size: usize, equipment: bool) -> Option<usi
 /// mods wrote there, and their other changes to the block's items stay;
 /// otherwise the block's items are as they were before the call (`before`),
 /// so nothing a mod moved without taking the click is kept twice.
-#[allow(clippy::too_many_arguments)]
 fn settle(
     at: MenuSlot,
     handled: bool,

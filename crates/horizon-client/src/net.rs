@@ -1377,7 +1377,6 @@ fn wait_out_rate_limit(
 /// over a local pipe, which cannot be reopened, the join is retried in place.
 /// A LAN entry that goes on after a failed join keeps doing so at once, rate
 /// limit included. `Ok(None)`: joined, or going on without it.
-#[allow(clippy::too_many_arguments)]
 fn join_server_waiting(
     auth: Option<&AuthSession>,
     hash: &str,
@@ -2012,7 +2011,6 @@ impl KeepAliveLookahead {
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn poll_for_room(
         &mut self,
         reader: &mut ConnReader,
@@ -2100,7 +2098,6 @@ impl KeepAliveLookahead {
 
 /// Route one event the game must not lose: into the open bundle, or waiting
 /// for room outside one, as `deliver` does (#18380).
-#[allow(clippy::too_many_arguments)]
 fn emit_waiting(
     lookahead: &mut KeepAliveLookahead,
     reader: &mut ConnReader,

@@ -11,7 +11,6 @@ use crate::mesher::Vertex;
 /// 654311423, `ARGB.multiply`ed with `getModelTint` (`body_color`), and its
 /// layers draw as on any invisible body: the ones that check `state.isInvisible`
 /// stay hidden ([`super::layers`]).
-#[allow(clippy::too_many_arguments)]
 pub fn render_seen_invisible(
     m: &Mob,
     alpha: f32,

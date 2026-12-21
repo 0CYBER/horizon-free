@@ -318,7 +318,6 @@ fn neighbour_pos(pos: [i32; 3], direction: horizon_assets::model::Direction) -> 
     ])
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_block_model_faces<'a>(
     quads: &mut Vec<SceneQuad>,
     block_pos: [i32; 3],

@@ -34,7 +34,6 @@ fn toggle_slot(key: KeyCode) -> Option<usize> {
 
 /// Update held-key and toggle state for a translated gameplay key.
 /// Returns `true` when the press should continue to `key_pressed`.
-#[allow(clippy::too_many_arguments)]
 fn apply_mapped_key_state(
     key: KeyCode,
     pressed: bool,

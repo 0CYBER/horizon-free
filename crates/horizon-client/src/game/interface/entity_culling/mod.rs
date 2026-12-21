@@ -311,7 +311,6 @@ impl Game<'_> {
     /// `entity_sight`'s camera for an entity whose box stands on its position,
     /// `width` wide and `height` tall, interpolated by `alpha` and grown by
     /// `grow` (a renderer's getBoundingBoxForCulling).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn standing_entity_in_view(
         &self,
         camera: glam::DVec3,
@@ -331,7 +330,6 @@ impl Game<'_> {
 
     /// `standing_entity_in_view`, and whether the ray scene's entity layer reaches the entity
     /// (`entity_sight`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn standing_entity_sight(
         &self,
         camera: glam::DVec3,

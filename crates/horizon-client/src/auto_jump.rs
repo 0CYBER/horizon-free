@@ -40,7 +40,6 @@ pub trait AutoJumpWorld {
 
 /// `LocalPlayer.canAutoJump`. `staying_on_surface` is
 /// `isStayingOnGroundSurface()` (the shift key).
-#[allow(clippy::too_many_arguments)]
 pub fn can_auto_jump(
     enabled: bool,
     auto_jump_time: i32,

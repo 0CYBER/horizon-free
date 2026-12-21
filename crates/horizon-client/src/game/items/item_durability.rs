@@ -7,7 +7,6 @@ use horizon_client::motion::MotionEvent;
 impl Game<'_> {
     /// Run equipment continuations with the acting player installed on the real host.
     /// The source ID belongs to the world's damage catalog throughout the hit.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn hurt_player_equipment(
         &mut self,
         source: horizon_world::damage_source::DamageTypeId,

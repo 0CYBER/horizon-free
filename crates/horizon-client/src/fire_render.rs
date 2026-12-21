@@ -43,7 +43,6 @@ fn bounds(origin: glam::Vec3, width: f32, height: f32) -> Option<(glam::Vec3, gl
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn flames(
     position: [f64; 3],
     width: f32,

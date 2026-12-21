@@ -107,7 +107,6 @@ impl Game<'_> {
     }
     /// Shared body for `entity_play_bound_sound` and
     /// `entity_play_seeded_bound_sound`.
-    #[allow(clippy::too_many_arguments)]
     fn native_bound_sound(
         &mut self,
         entity: EntityRef,
@@ -161,7 +160,6 @@ impl Game<'_> {
     /// `ServerLevel.playSeededSound(except, entity, sound, source, volume, pitch, seed)`:
     /// plays sound event `sound` bound to the entity with an explicit `seed`,
     /// leaving out `except` if given. Does not advance the sound-seed stream.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn entity_play_seeded_bound_sound(
         &mut self,
         entity: EntityRef,

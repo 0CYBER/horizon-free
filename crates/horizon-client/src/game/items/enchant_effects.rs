@@ -736,7 +736,6 @@ impl Game<'_> {
     /// Dispatches custom `minecraft:post_attack` enchantment entries on
     /// `weapon` for a landed melee hit (`attacker` -> `victim`) judged against
     /// `damage_type`.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn dispatch_weapon_post_attack(
         &mut self,
         weapon: &ItemStack,

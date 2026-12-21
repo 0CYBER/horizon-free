@@ -2386,7 +2386,6 @@ impl Game<'_> {
     /// `block_model_vertices` with each face multiplied by `tint` of its
     /// tint index (RGB, `None` for untinted faces) and lit by `light` of
     /// each quad.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn tinted_block_model_vertices(
         &self,
         state: BlockStateId,
