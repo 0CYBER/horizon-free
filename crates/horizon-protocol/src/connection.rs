@@ -48,6 +48,13 @@ impl Stream {
             Self::Detached => Ok(()),
         }
     }
+    fn read_timeout(&self) -> std::io::Result<Option<Duration>> {
+        match self {
+            Self::Tcp(s) => s.read_timeout(),
+            Self::Memory(p) => Ok(*p.timeout.lock().unwrap()),
+            Self::Detached => Ok(None),
+        }
+    }
     fn set_write_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         match self {
             Self::Tcp(s) => s.set_write_timeout(timeout),
@@ -770,6 +777,9 @@ impl ConnReader {
     }
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> Result<()> {
         Ok(self.stream.set_read_timeout(timeout)?)
+    }
+    pub fn read_timeout(&self) -> Result<Option<Duration>> {
+        Ok(self.stream.read_timeout()?)
     }
     /// Reads give up at `deadline`, however slowly the bytes come: each read of the socket waits
     /// no longer than what is left of it (nor than `read`, the timeout outside it), and one that
