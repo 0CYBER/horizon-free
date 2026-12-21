@@ -1013,11 +1013,13 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
             // `bundle[!bundle_contents]` must not act as a bundle, a removed
             // `tooltip_style` must not fall back to the item's default, and
             // `golden_sword[!minecraft:tool]` must not pose an aggressive
-            // piglin as holding a melee weapon.
+            // piglin as holding a melee weapon. A disc without
+            // `jukebox_playable` must not show its default song.
             if matches!(
                 *id,
                 component::DEATH_PROTECTION
                     | component::BUNDLE_CONTENTS
+                    | component::JUKEBOX_PLAYABLE
                     | component::TOOLTIP_STYLE
                     | component::EQUIPPABLE
                     | component::TOOL
@@ -3723,6 +3725,52 @@ mod tests {
             back.data()
                 .is_some_and(|d| d.other("!minecraft:max_stack_size").is_some())
         );
+    }
+
+    #[test]
+    fn a_network_disc_without_jukebox_playable_omits_the_song_tooltip() {
+        use crate::item_tooltip::{jukebox_line, name_line, tooltip_display};
+        use horizon_protocol::item::Slot;
+
+        let builtin = Builtin {
+            registries: [
+                (
+                    "minecraft:item".into(),
+                    Ids::from_names(vec![
+                        "minecraft:air".into(),
+                        "minecraft:music_disc_13".into(),
+                    ]),
+                ),
+                (
+                    "minecraft:data_component_type".into(),
+                    Ids::from_names(component::NAMES.iter().map(|s| s.to_string()).collect()),
+                ),
+            ]
+            .into(),
+        };
+        let disc = crate::items::ItemInfo {
+            jukebox_song: Some("minecraft:13".into()),
+            ..Default::default()
+        };
+        let song = |wire: Stack| {
+            let mut w = Writer::new();
+            Slot::write(&Some(wire), &mut w);
+            let received = Slot::read(&mut Reader::new(&w.data)).unwrap().unwrap();
+            let stack = from_network(&received, &builtin, &Dynamic::default());
+            assert_eq!(name_line(&stack, &|_| None), "Test");
+            jukebox_line(&stack, Some(&disc), &tooltip_display(&stack), &|_| None)
+        };
+        let mut wire = Stack::new(1, 1);
+        wire.added.push((
+            component::ITEM_NAME,
+            Component::Text(Tag::String("Test".into())),
+        ));
+        assert_eq!(
+            song(wire.clone()).as_deref(),
+            Some("jukebox_song.minecraft.13")
+        );
+        wire.removed.push(component::JUKEBOX_PLAYABLE);
+        assert_eq!(song(wire), None);
     }
 
     /// A server-sent `golden_sword[!minecraft:tool]` patch decodes to a
