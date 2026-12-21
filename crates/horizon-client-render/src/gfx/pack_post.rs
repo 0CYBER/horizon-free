@@ -21,6 +21,7 @@ use glam::{DMat4, DVec3};
 use horizon_shaders::{BUFFERS, Format, Group, Kind, Post, SHADOW_COLORS};
 use smallvec::SmallVec;
 
+use super::native_pack::checked;
 use super::pack_draw::DrawUniforms;
 use super::pack_entities::{PROGRAMS, PackEntities};
 use super::pack_images;
@@ -1156,33 +1157,6 @@ fn atlas_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static>
         mipmap_filter: wgpu::MipmapFilterMode::Linear,
         anisotropy_clamp: anisotropy,
         ..Default::default()
-    }
-}
-
-/// Runs `create` and returns its validation error, if any, or the backend's (a shader the
-/// driver's compiler refuses is an internal error). A panic while it runs is an error too:
-/// naga's backends turn a module they cannot write into a panic as the driver gets the pipeline
-/// (#3525), which a pack's program must not turn into a crash.
-fn checked<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Result<T, String> {
-    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-    let value = crate::crash::contain(create);
-    let internal = pollster::block_on(internal.pop());
-    match pollster::block_on(validation.pop()).or(internal) {
-        Some(e) => {
-            // The details are in the error's description or its sources.
-            let mut message = match &e {
-                wgpu::Error::Validation { source, .. } => format!("{source:?}"),
-                e => e.to_string(),
-            };
-            let mut source = std::error::Error::source(&e);
-            while let Some(s) = source {
-                message = format!("{message}: {s}");
-                source = s.source();
-            }
-            Err(message)
-        }
-        None => value.map_err(|panic| format!("the shader compiler failed: {panic}")),
     }
 }
 
