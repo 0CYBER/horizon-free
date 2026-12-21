@@ -83,8 +83,8 @@ Naga's rules for when `Expression`s are evaluated are as follows:
     is executed.
 
 -   Similarly, an [`AtomicResult`] expression that is the `result` of an
-    [`Atomic`] statement, representing the result of the atomic operation, is
-    evaluated when the `Atomic` statement is executed.
+    [`Atomic`] or [`Statement::ImageAtomic`] statement is evaluated when
+    the statement is executed.
 
 -   A [`RayQueryProceedResult`] expression, which is a boolean
     indicating if the ray query is finished, is evaluated when the
@@ -1905,9 +1905,8 @@ pub enum Expression {
     /// Result of an atomic operation.
     ///
     /// This expression must be referred to by the [`result`] field of exactly one
-    /// [`Atomic`][stmt] statement somewhere in the same function. Let `T` be the
-    /// scalar type contained by the [`Atomic`][type] value that the statement
-    /// operates on.
+    /// [`Atomic`][stmt] or [`Statement::ImageAtomic`] statement in the same
+    /// function. Let `T` be the scalar type of the [`Atomic`][type] or texel.
     ///
     /// If `comparison` is `false`, then `ty` must be the scalar type `T`.
     ///
@@ -2386,6 +2385,10 @@ pub enum Statement {
 
         /// The value with which to perform the atomic operation.
         value: Handle<Expression>,
+
+        /// The [`Expression::AtomicResult`] holding the previous texel value, if needed.
+        #[cfg_attr(feature = "deserialize", serde(default))]
+        result: Option<Handle<Expression>>,
     },
     /// Load uniformly from a uniform pointer in the workgroup address space.
     ///

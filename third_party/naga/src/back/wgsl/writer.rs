@@ -919,7 +919,12 @@ impl<W: Write> Writer<W> {
                 array_index,
                 ref fun,
                 value,
+                result,
             } => {
+                // WGSL texture atomics are statements without a return value.
+                if result.is_some_and(|expr| func_ctx.info[expr].ref_count != 0) {
+                    return Err(Error::unsupported("image atomic result", fun));
+                }
                 write!(self.out, "{level}")?;
                 let fun_str = fun.to_wgsl();
                 write!(self.out, "textureAtomic{fun_str}(")?;

@@ -122,6 +122,9 @@ The SPIR-V and MSL backends leave out the counter and exit they add to every loo
 (`force_loop_bounding`) where `back/bounded_loop.rs`, a module of Horizon's, proves that the loop
 ends by itself: a local integer counter that only the loop's own step changes, compared with a
 bound it cannot wrap past.
+The SPIR-V backend preserves unordered float inequality and switch fall-through past shared case
+labels. GLSL image atomics carry the previous texel value through the IR so writers can use the
+atomic result.
 
 ## DirectX Shader Compiler
 

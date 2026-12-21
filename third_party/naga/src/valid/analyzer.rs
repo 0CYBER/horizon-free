@@ -1130,8 +1130,8 @@ impl FunctionInfo {
                     image,
                     coordinate,
                     array_index,
-                    fun: _,
                     value,
+                    ..
                 } => {
                     let _ = self.add_ref_impl(image, GlobalUse::ATOMIC);
                     let _ = self.add_ref(coordinate);

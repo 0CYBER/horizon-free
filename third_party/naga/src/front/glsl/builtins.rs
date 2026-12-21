@@ -2593,26 +2593,16 @@ impl MacroCall {
                     AtomicKind::CompSwap => (Some(args[2]), args[3]),
                     _ => (None, args[2]),
                 };
-                // Naga's image atomics give no result: the old value is the texel loaded just
-                // before (exact unless another invocation writes it in between).
-                let old = ctx.add_expression(
-                    Expression::ImageLoad {
-                        image: args[0],
-                        coordinate: comps.coordinate,
-                        array_index: comps.array_index,
-                        sample: None,
-                        level: None,
+                // A separate imageLoad can race with another invocation's update.
+                ctx.emit_end();
+                let ty = ctx.resolve_type_handle(value, meta)?;
+                let result = ctx.add_expression(
+                    Expression::AtomicResult {
+                        ty,
+                        comparison: false,
                     },
                     meta,
                 )?;
-                let old = ctx.add_expression(
-                    Expression::AccessIndex {
-                        base: old,
-                        index: 0,
-                    },
-                    meta,
-                )?;
-                ctx.emit_restart();
                 ctx.body.push(
                     crate::Statement::ImageAtomic {
                         image: args[0],
@@ -2620,10 +2610,12 @@ impl MacroCall {
                         array_index: comps.array_index,
                         fun: kind.function(compare),
                         value,
+                        result: Some(result),
                     },
                     meta,
                 );
-                old
+                ctx.emit_start();
+                result
             }
             MacroCall::SubgroupBallot => {
                 ctx.emit_end();

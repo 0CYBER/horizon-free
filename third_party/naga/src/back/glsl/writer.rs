@@ -2149,15 +2149,21 @@ impl<'a, W: Write> Writer<'a, W> {
                     }
                 }
             }
-            // Stores a value into an image.
             Statement::ImageAtomic {
                 image,
                 coordinate,
                 array_index,
                 fun,
                 value,
+                result,
             } => {
                 write!(self.out, "{level}")?;
+                if let Some(result) = result {
+                    let name = Baked(result).to_string();
+                    self.write_type(ctx.info[result].ty.handle().unwrap())?;
+                    write!(self.out, " {name} = ")?;
+                    self.named_expressions.insert(result, name);
+                }
                 self.write_image_atomic(ctx, image, coordinate, array_index, fun, value)?
             }
             Statement::RayQuery { .. } => unreachable!(),

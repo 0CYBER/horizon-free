@@ -1665,9 +1665,13 @@ impl<W: Write> Writer<W> {
         address: &TexelAddress,
         fun: crate::AtomicFunction,
         value: Handle<crate::Expression>,
+        result: Option<Handle<crate::Expression>>,
         context: &StatementContext,
     ) -> BackendResult {
         write!(self.out, "{level}")?;
+        if let Some(result) = result {
+            self.write_result_assignment(result, &context.expression)?;
+        }
         self.put_expression(image, &context.expression, false)?;
         let op = if context.expression.resolve_type(value).scalar_width() == Some(8) {
             fun.to_msl_64_bit()?
@@ -1679,7 +1683,11 @@ impl<W: Write> Writer<W> {
         self.put_cast_to_uint_scalar_or_vector(address.coordinate, &context.expression)?;
         write!(self.out, ", ")?;
         self.put_expression(value, &context.expression, true)?;
-        writeln!(self.out, ");")?;
+        if result.is_some() {
+            writeln!(self.out, ").x;")?;
+        } else {
+            writeln!(self.out, ");")?;
+        }
 
         // Workaround for Apple Metal TBDR driver bug: fragment shader atomic
         // texture writes randomly drop unless followed by a standard texture
@@ -4560,6 +4568,7 @@ impl<W: Write> Writer<W> {
                     array_index,
                     fun,
                     value,
+                    result,
                 } => {
                     let address = TexelAddress {
                         coordinate,
@@ -4567,7 +4576,9 @@ impl<W: Write> Writer<W> {
                         sample: None,
                         level: None,
                     };
-                    self.put_image_atomic(level, image, &address, fun, value, context)?
+                    let result =
+                        result.filter(|&expr| context.expression.info[expr].ref_count != 0);
+                    self.put_image_atomic(level, image, &address, fun, value, result, context)?
                 }
                 crate::Statement::WorkGroupUniformLoad { pointer, result } => {
                     self.write_barrier(crate::Barrier::WORK_GROUP, level)?;

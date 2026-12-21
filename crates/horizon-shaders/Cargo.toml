@@ -16,6 +16,7 @@ zip = { version = "9.1.3", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 # real_packs hands every translated program to the backends wgpu uses on each platform.
 naga = { version = "31.0.1", features = ["glsl-in", "wgsl-in", "spv-out", "hlsl-out", "glsl-out", "msl-out"] }
+spirv = "0.4"
 
 [lints]
 workspace = true

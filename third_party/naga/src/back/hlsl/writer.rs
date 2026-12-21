@@ -3064,8 +3064,15 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 array_index,
                 fun,
                 value,
+                result,
             } => {
                 write!(self.out, "{level}")?;
+                if let Some(result) = result {
+                    let name = Baked(result).to_string();
+                    self.write_type(module, func_ctx.info[result].ty.handle().unwrap())?;
+                    write!(self.out, " {name}; ")?;
+                    self.named_expressions.insert(result, name);
+                }
 
                 let fun_str = fun.to_hlsl_suffix();
                 write!(self.out, "Interlocked{fun_str}(")?;
@@ -3082,6 +3089,9 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 write!(self.out, "],")?;
 
                 self.write_expr(module, value, func_ctx)?;
+                if let Some(result) = result {
+                    write!(self.out, ", {}", self.named_expressions[&result])?;
+                }
                 writeln!(self.out, ");")?;
             }
             Statement::WorkGroupUniformLoad { pointer, result } => {

@@ -191,6 +191,58 @@ impl Access for Load {
     }
 }
 
+struct ImageAtomic {
+    op: spirv::Op,
+    image_var_id: Word,
+    pointer_type_id: Word,
+    sample_id: Word,
+    result_type_id: Word,
+    scope_id: Word,
+    semantics_id: Word,
+    value_id: Word,
+}
+
+impl Access for ImageAtomic {
+    type Output = Word;
+
+    fn generate(
+        &self,
+        id_gen: &mut IdGenerator,
+        coordinates_id: Word,
+        _level_id: Option<Word>,
+        _sample_id: Option<Word>,
+        block: &mut Block,
+    ) -> Word {
+        let pointer_id = id_gen.next();
+        block.body.push(Instruction::image_texel_pointer(
+            self.pointer_type_id,
+            pointer_id,
+            self.image_var_id,
+            coordinates_id,
+            self.sample_id,
+        ));
+        let result_id = id_gen.next();
+        block.body.push(Instruction::image_atomic(
+            self.op,
+            self.result_type_id,
+            result_id,
+            pointer_id,
+            self.scope_id,
+            self.semantics_id,
+            self.value_id,
+        ));
+        result_id
+    }
+
+    fn result_type(&self) -> Word {
+        self.result_type_id
+    }
+
+    fn out_of_bounds_value(&self, ctx: &mut BlockContext<'_>) -> Word {
+        ctx.writer.get_constant_null(self.result_type_id)
+    }
+}
+
 /// Texel access information for a [`Store`] statement.
 ///
 /// [`Store`]: crate::Statement::Store
@@ -716,6 +768,46 @@ impl BlockContext<'_> {
         Ok(selection.finish(self, texel_id))
     }
 
+    fn write_checked_image_access<A: Access>(
+        &mut self,
+        image_id: Word,
+        coordinates: ImageCoordinates,
+        level_id: Option<Word>,
+        sample_id: Option<Word>,
+        block: &mut Block,
+        access: &A,
+    ) -> Result<A::Output, Error> {
+        // Perform the access, according to the bounds check policy.
+        Ok(match self.writer.bounds_check_policies.image_load {
+            crate::proc::BoundsCheckPolicy::Restrict => {
+                let (coords, level_id, sample_id) = self.write_restricted_coordinates(
+                    image_id,
+                    coordinates,
+                    level_id,
+                    sample_id,
+                    block,
+                )?;
+                access.generate(&mut self.writer.id_gen, coords, level_id, sample_id, block)
+            }
+            crate::proc::BoundsCheckPolicy::ReadZeroSkipWrite => self
+                .write_conditional_image_access(
+                    image_id,
+                    coordinates,
+                    level_id,
+                    sample_id,
+                    block,
+                    access,
+                )?,
+            crate::proc::BoundsCheckPolicy::Unchecked => access.generate(
+                &mut self.writer.id_gen,
+                coordinates.value_id,
+                level_id,
+                sample_id,
+                block,
+            ),
+        })
+    }
+
     /// Generate code for an `ImageLoad` expression.
     ///
     /// The arguments are the components of an `Expression::ImageLoad` variant.
@@ -743,35 +835,14 @@ impl BlockContext<'_> {
         let level_id = level.map(|expr| self.cached[expr]);
         let sample_id = sample.map(|expr| self.cached[expr]);
 
-        // Perform the access, according to the bounds check policy.
-        let access_id = match self.writer.bounds_check_policies.image_load {
-            crate::proc::BoundsCheckPolicy::Restrict => {
-                let (coords, level_id, sample_id) = self.write_restricted_coordinates(
-                    image_id,
-                    coordinates,
-                    level_id,
-                    sample_id,
-                    block,
-                )?;
-                access.generate(&mut self.writer.id_gen, coords, level_id, sample_id, block)
-            }
-            crate::proc::BoundsCheckPolicy::ReadZeroSkipWrite => self
-                .write_conditional_image_access(
-                    image_id,
-                    coordinates,
-                    level_id,
-                    sample_id,
-                    block,
-                    &access,
-                )?,
-            crate::proc::BoundsCheckPolicy::Unchecked => access.generate(
-                &mut self.writer.id_gen,
-                coordinates.value_id,
-                level_id,
-                sample_id,
-                block,
-            ),
-        };
+        let access_id = self.write_checked_image_access(
+            image_id,
+            coordinates,
+            level_id,
+            sample_id,
+            block,
+            &access,
+        )?;
 
         // For depth images, `ImageLoad` expressions produce a single f32,
         // whereas the SPIR-V instructions always produce a vec4. So we may have
@@ -1341,6 +1412,7 @@ impl BlockContext<'_> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_image_atomic(
         &mut self,
         image: Handle<crate::Expression>,
@@ -1348,8 +1420,9 @@ impl BlockContext<'_> {
         array_index: Option<Handle<crate::Expression>>,
         fun: crate::AtomicFunction,
         value: Handle<crate::Expression>,
+        has_result: bool,
         block: &mut Block,
-    ) -> Result<(), Error> {
+    ) -> Result<Word, Error> {
         let image_id = match self.ir_function.originating_global(image) {
             Some(handle) => self.writer.global_variables[handle].var_id,
             _ => return Err(Error::Validation("Unexpected image type")),
@@ -1370,17 +1443,7 @@ impl BlockContext<'_> {
             self.writer
                 .require_any("64 bit image atomics", &[spirv::Capability::Int64Atomics])?;
         }
-        let pointer_id = self.gen_id();
         let coordinates = self.write_image_coordinates(coordinate, array_index, block)?;
-        let sample_id = self.writer.get_constant_scalar(crate::Literal::U32(0));
-        block.body.push(Instruction::image_texel_pointer(
-            pointer_type_id,
-            pointer_id,
-            image_id,
-            coordinates.value_id,
-            sample_id,
-        ));
-
         let op = match fun {
             crate::AtomicFunction::Add => spirv::Op::AtomicIAdd,
             crate::AtomicFunction::Subtract => spirv::Op::AtomicISub,
@@ -1395,24 +1458,31 @@ impl BlockContext<'_> {
                 return Err(Error::Validation("Exchange atomics are not supported yet"))
             }
         };
-        let result_type_id = self.get_expression_type_id(&self.fun_info[value].ty);
-        let id = self.gen_id();
-        let space = crate::AddressSpace::Handle;
-        let (semantics, scope) = space.to_spirv_semantics_and_scope();
-        let scope_constant_id = self.get_scope_constant(scope as u32);
-        let semantics_id = self.get_index_constant(semantics.bits());
-        let value_id = self.cached[value];
-
-        block.body.push(Instruction::image_atomic(
+        let (semantics, scope) = crate::AddressSpace::Handle.to_spirv_semantics_and_scope();
+        let access = ImageAtomic {
             op,
-            result_type_id,
-            id,
-            pointer_id,
-            scope_constant_id,
-            semantics_id,
-            value_id,
-        ));
+            image_var_id: image_id,
+            pointer_type_id,
+            sample_id: self.writer.get_constant_scalar(crate::Literal::U32(0)),
+            result_type_id: self.get_expression_type_id(&self.fun_info[value].ty),
+            scope_id: self.get_scope_constant(scope as u32),
+            semantics_id: self.get_index_constant(semantics.bits()),
+            value_id: self.cached[value],
+        };
 
-        Ok(())
+        // Like stores, resultless atomics rely on discarded out-of-bounds writes.
+        if !has_result {
+            return Ok(access.generate(
+                &mut self.writer.id_gen,
+                coordinates.value_id,
+                None,
+                None,
+                block,
+            ));
+        }
+
+        // Size queries need the loaded image, while OpImageTexelPointer needs its variable.
+        let handle_id = self.get_handle_id(image);
+        self.write_checked_image_access(handle_id, coordinates, None, None, block, &access)
     }
 }

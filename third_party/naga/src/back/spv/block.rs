@@ -1307,7 +1307,8 @@ impl BlockContext<'_> {
                             Some(crate::ScalarKind::Sint | crate::ScalarKind::Uint) => {
                                 spirv::Op::INotEqual
                             }
-                            Some(crate::ScalarKind::Float) => spirv::Op::FOrdNotEqual,
+                            // Unlike ordered comparisons, != is true if either operand is NaN.
+                            Some(crate::ScalarKind::Float) => spirv::Op::FUnordNotEqual,
                             Some(crate::ScalarKind::Bool) => spirv::Op::LogicalNotEqual,
                             _ => unimplemented!(),
                         },
@@ -3756,12 +3757,11 @@ impl BlockContext<'_> {
                         ..loop_context
                     };
 
-                    for (i, (case, label_id)) in cases
-                        .iter()
-                        .zip(case_ids.iter())
-                        .filter(|&(case, _)| !(case.fall_through && case.body.is_empty()))
-                        .enumerate()
-                    {
+                    for (i, case) in cases.iter().enumerate() {
+                        // Shared labels still occupy a slot in case_ids.
+                        if case.fall_through && case.body.is_empty() {
+                            continue;
+                        }
                         let case_finish_id = if case.fall_through {
                             case_ids[i + 1]
                         } else {
@@ -3776,7 +3776,7 @@ impl BlockContext<'_> {
                         // - the `OpSelectionMerge`, if it's the switch's overall merge
                         //   block because there's no fall-through.
                         let _ = self.write_block(
-                            *label_id,
+                            case_ids[i],
                             &case.body,
                             BlockExit::Branch {
                                 target: case_finish_id,
@@ -4241,15 +4241,20 @@ impl BlockContext<'_> {
                     array_index,
                     fun,
                     value,
+                    result,
                 } => {
-                    self.write_image_atomic(
+                    let id = self.write_image_atomic(
                         image,
                         coordinate,
                         array_index,
                         fun,
                         value,
+                        result.is_some(),
                         &mut block,
                     )?;
+                    if let Some(result) = result {
+                        self.cached[result] = id;
+                    }
                 }
                 Statement::WorkGroupUniformLoad { pointer, result } => {
                     self.writer
