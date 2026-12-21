@@ -6,6 +6,9 @@ type Flips = [bool; 4];
 
 /// Every Linux row in gilrs 0.11.2's copy of the database with a `~` on a stick axis, by the
 /// id a row starts with.
+pub(super) const JOYCON_LEFT_LINUX_SDL: &str = "050000007e0500000620000001800000";
+pub(super) const JOYCON_RIGHT_LINUX_SDL: &str = "050000007e0500000720000001800000";
+
 const FLIPPED_ROWS: [(&str, Flips); 9] = [
     // Cyber Gadget GameCube Controller
     (
@@ -33,15 +36,9 @@ const FLIPPED_ROWS: [(&str, Flips); 9] = [
         [false, true, false, true],
     ),
     // Nintendo Switch Left Joy-Con
-    (
-        "050000007e0500000620000001800000",
-        [false, true, false, false],
-    ),
+    (JOYCON_LEFT_LINUX_SDL, [false, true, false, false]),
     // Nintendo Switch Right Joy-Con
-    (
-        "050000007e0500000720000001800000",
-        [true, false, false, false],
-    ),
+    (JOYCON_RIGHT_LINUX_SDL, [true, false, false, false]),
     // NSO GameCube Controller
     (
         "030000007e0500007320000011010000",
@@ -53,6 +50,30 @@ const FLIPPED_ROWS: [(&str, Flips); 9] = [
         [false, false, true, false],
     ),
 ];
+
+/// Whether `pad` is using one of gilrs' bundled sideways Linux SDL rows for a single Joy-Con,
+/// and has not been overridden via `SDL_GAMECONTROLLERCONFIG`.
+pub(super) fn uses_sideways_joycon_row(pad: &Gamepad) -> bool {
+    if !cfg!(target_os = "linux") || pad.mapping_source() != MappingSource::SdlMappings {
+        return false;
+    }
+    let id: String = pad
+        .uuid()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !matches!(id.as_str(), JOYCON_LEFT_LINUX_SDL | JOYCON_RIGHT_LINUX_SDL) {
+        return false;
+    }
+    !sdl_config_overrides_uuid(
+        &id,
+        std::env::var("SDL_GAMECONTROLLERCONFIG").ok().as_deref(),
+    )
+}
+
+fn sdl_config_overrides_uuid(uuid_hex: &str, config: Option<&str>) -> bool {
+    config.is_some_and(|raw| raw.to_ascii_lowercase().contains(uuid_hex))
+}
 
 /// The sticks as the row meant them.
 pub(super) fn sticks(pad: &Gamepad, left: [f32; 2], right: [f32; 2]) -> ([f32; 2], [f32; 2]) {
@@ -103,5 +124,18 @@ mod tests {
             apply(flips, [0.5, -1.0], [0.25, 1.0]),
             ([0.5, -1.0], [0.25, 1.0])
         );
+    }
+
+    #[test]
+    fn sdl_gamecontrollerconfig_override_is_detected_by_uuid() {
+        assert!(!sdl_config_overrides_uuid(JOYCON_LEFT_LINUX_SDL, None));
+        assert!(!sdl_config_overrides_uuid(
+            JOYCON_LEFT_LINUX_SDL,
+            Some("050000007e0500000720000001800000,Right,a:b0")
+        ));
+        assert!(sdl_config_overrides_uuid(
+            JOYCON_LEFT_LINUX_SDL,
+            Some("050000007E0500000620000001800000,Left Upright,a:b0")
+        ));
     }
 }
