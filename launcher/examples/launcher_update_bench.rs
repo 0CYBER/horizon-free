@@ -608,7 +608,7 @@ fn mods_fixture(rng: &mut Rng, n: usize) -> ModsFixture {
             } else {
                 commit.clone()
             },
-            asset: None,
+            assets: Vec::new(),
         });
     }
     ModsFixture {

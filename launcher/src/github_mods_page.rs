@@ -109,8 +109,8 @@ fn installed_message(found: &Resolved, done: &[Origin], plan: &GithubPlan) -> St
 }
 
 /// Resolves what `chosen` requires and installs it with its plan, or hands the plan back for
-/// approval when it installs or turns on anything beyond the chosen mods. On a plan the chosen
-/// mods stay in `found`'s scratch folder until the player chooses.
+/// approval when it installs or turns on anything beyond the chosen mods. The chosen packages
+/// keep their files alive while the player reviews the plan.
 fn planned_or_installed(
     home: &Path,
     found: &Resolved,
@@ -176,11 +176,6 @@ impl Launcher {
         if self.github.busy() {
             return;
         }
-        // A new request replaces the waiting approval: release its download instead of
-        // leaving it behind with no Cancel action.
-        if let Stage::Plan(found, ..) = &self.github.stage {
-            github_mods::discard(found);
-        }
         self.github.message = None;
         self.github.stage = Stage::Working(trf(
             "Asking GitHub about {owner}/{repo}…",
@@ -213,7 +208,7 @@ impl Launcher {
         let tx = self.github.tx.clone();
         let home = self.mods.home();
         std::thread::spawn(move || {
-            let fetched = github_mods::fetch(&found);
+            let fetched = github_mods::fetch(&found, only.as_deref());
             let event = match fetched {
                 Ok(mods) if mods.len() == 1 || only.is_some() => {
                     match github_mods::choose(&mods, only.as_deref(), false) {
@@ -227,9 +222,6 @@ impl Launcher {
                 }
                 other => Event::Fetched(found.clone(), other),
             };
-            if !matches!(event, Event::Fetched(..) | Event::Planned(..)) {
-                github_mods::discard(&found);
-            }
             let _ = tx.send(event);
         });
     }
@@ -247,9 +239,6 @@ impl Launcher {
                 }
                 Err(e) => Event::Installed(Err(e)),
             };
-            if !matches!(event, Event::Planned(..)) {
-                github_mods::discard(&found);
-            }
             let _ = tx.send(event);
         });
     }
@@ -266,7 +255,6 @@ impl Launcher {
         // The plan names exact versions for the instance it was built for: approving it in
         // another instance would install into one and describe the other.
         if plan_home != self.mods.home() {
-            github_mods::discard(&found);
             self.github.stage = Stage::Idle;
             self.github.message = Some(Err(tr(
                 "The instance changed since this plan was made. Start again.",
@@ -279,7 +267,6 @@ impl Launcher {
         let tx = self.github.tx.clone();
         std::thread::spawn(move || {
             let done = github_mods::install_planned(&home, &found, &chosen, &plan, &|_, _| {});
-            github_mods::discard(&found);
             let event = Event::Installed(
                 done.map(|installed| installed_message(&found, &installed, &plan)),
             );
@@ -399,15 +386,41 @@ impl Launcher {
     /// The warning, the exact source, and the only way forward: saying they trust it.
     fn github_review(&self, found: &Resolved, only: Option<String>, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let what = match &found.asset {
-            Some(asset) => trf(
-                "The release file {file} ({source}).",
-                &[("file", &asset.name), ("source", &found.label())],
-            ),
-            None => trf(
+        let what = match (found.assets.as_slice(), only.as_deref()) {
+            ([], _) => trf(
                 "The source at commit {commit}.",
                 &[("commit", &found.commit)],
             ),
+            ([asset], _) => trf(
+                "The release file {file} ({source}).",
+                &[("file", &asset.name), ("source", &found.label())],
+            ),
+            (assets, Some(id)) if assets.len() > 3 => trf(
+                "Check {count} release files from {source} for a native mod matching {id}.",
+                &[
+                    ("source", &found.label()),
+                    ("count", &assets.len().to_string()),
+                    ("id", id),
+                ],
+            ),
+            (assets, _) if assets.len() > 3 => trf(
+                "Check {count} release files from {source} and install the first native mod.",
+                &[
+                    ("source", &found.label()),
+                    ("count", &assets.len().to_string()),
+                ],
+            ),
+            (assets, _) => {
+                let files = assets
+                    .iter()
+                    .map(|asset| asset.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                trf(
+                    "Release files to check for a native mod: {files} ({source}).",
+                    &[("source", &found.label()), ("files", &files)],
+                )
+            }
         };
         let (url, open) = (found.source_url(), found.source_url());
         let install = found.clone();
@@ -521,7 +534,6 @@ impl Launcher {
             plan.clone(),
             home.to_owned(),
         );
-        let cancel_found = found.clone();
         plate(&t)
             .flex()
             .flex_col()
@@ -559,7 +571,6 @@ impl Launcher {
                     .child(
                         button("github-plan-cancel", "Cancel", Kind::Ghost, &t).on_click(
                             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                github_mods::discard(&cancel_found);
                                 this.github.stage = Stage::Idle;
                                 cx.notify();
                             }),
@@ -585,7 +596,7 @@ impl Launcher {
                 let (latest, only) = (latest.clone(), id.clone());
                 button(
                     SharedString::from(format!("github-update-{id}")),
-                    trf("Update to {version}", &[("version", &latest.label())]),
+                    trf("Review {version}", &[("version", &latest.label())]),
                     Kind::Primary,
                     &t,
                 )
