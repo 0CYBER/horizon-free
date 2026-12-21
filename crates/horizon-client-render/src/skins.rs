@@ -1137,6 +1137,32 @@ pub fn process_cape(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(img)
 }
 
+/// Largest side allowed when decoding capes, resource-pack skin patches, or skins handled by a
+/// mod's skin processor before `decode_bytes` allocates a pixel buffer.
+const MAX_SKIN_IMAGE_SIDE: u32 = 2048;
+
+fn has_skin_processors() -> bool {
+    PROCESSORS.get().is_some_and(|p| !p.is_empty())
+}
+
+fn png_shape_allowed(bytes: &[u8], exact_skin: bool) -> bool {
+    let Some((w, h)) = crate::hud::png_bytes_size(bytes) else {
+        return false;
+    };
+    if exact_skin {
+        matches!((w, h), (64, 32) | (64, 64))
+    } else {
+        w > 0 && h > 0 && w <= MAX_SKIN_IMAGE_SIDE && h <= MAX_SKIN_IMAGE_SIDE
+    }
+}
+
+fn decode_checked(bytes: &[u8], exact_skin: bool) -> Result<(u32, u32, Vec<u8>), String> {
+    if !png_shape_allowed(bytes, exact_skin) {
+        return Err("skin or cape PNG dimensions are not allowed".into());
+    }
+    crate::hud::decode_bytes(bytes).map_err(|e| e.to_string())
+}
+
 /// The cape the launcher gives an offline name (`HORIZON_OFFLINE_CAPE`, a
 /// PNG's path; launcher/src/skins.rs), read once as `process_cape` lays it out.
 pub fn offline_cape() -> Option<&'static [u8]> {
@@ -1145,7 +1171,7 @@ pub fn offline_cape() -> Option<&'static [u8]> {
         let path = std::env::var_os("HORIZON_OFFLINE_CAPE").filter(|p| !p.is_empty())?;
         let image = std::fs::read(&path)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| crate::hud::decode_bytes(&bytes).map_err(|e| e.to_string()))
+            .and_then(|bytes| decode_checked(&bytes, false))
             .and_then(|(w, h, rgba)| process_cape(w, h, &rgba).ok_or("not an image".into()));
         image
             .inspect_err(|e| eprintln!("Horizon: no offline cape ({}): {e}", path.display()))
@@ -1173,7 +1199,7 @@ pub fn offline_skin() -> Option<&'static (Vec<u8>, bool)> {
 pub const OFFLINE_SKIN_LOCATION: &str = "horizon/offline_skin";
 fn read_offline_skin(path: &std::path::Path, model: &str) -> Result<(Vec<u8>, bool), String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (w, h, rgba) = crate::hud::decode_bytes(&bytes).map_err(|e| e.to_string())?;
+    let (w, h, rgba) = decode_checked(&bytes, true)?;
     let skin = process_legacy_skin(w, h, &rgba).ok_or("not a 64x64 or 64x32 skin")?;
     Ok((skin, model == "slim"))
 }
@@ -1566,7 +1592,7 @@ impl Downloader {
             .resource_root
             .read(&format!("assets/{namespace}/textures/{path}.png"))
             .ok()
-            .and_then(|b| crate::hud::decode_bytes(&b).ok())
+            .and_then(|b| decode_checked(&b, false).ok())
             .and_then(|(w, h, rgba)| resample_64(w, h, &rgba));
         let state = match image {
             Some(rgba) => {
@@ -1665,7 +1691,7 @@ impl Downloader {
             key: Some(key),
         };
         // A mod's skin processor may be a wasm guest, which only a guest-sized stack may enter.
-        let guest = kind == Kind::Skin && PROCESSORS.get().is_some_and(|p| !p.is_empty());
+        let guest = kind == Kind::Skin && has_skin_processors();
         let thread = if guest {
             horizon_guest_stack::builder()
         } else {
@@ -1693,7 +1719,8 @@ impl Downloader {
             .join(if digest.len() > 2 { &digest[..2] } else { "xx" })
             .join(digest);
         let decode = |bytes: &[u8]| -> Option<Vec<u8>> {
-            let (w, h, rgba) = crate::hud::decode_bytes(bytes).ok()?;
+            let exact_skin = kind == Kind::Skin && !has_skin_processors();
+            let (w, h, rgba) = decode_checked(bytes, exact_skin).ok()?;
             match kind {
                 Kind::Skin => process_skin(w, h, &rgba),
                 Kind::Cape => process_cape(w, h, &rgba),
@@ -1756,7 +1783,8 @@ impl Downloader {
                 .root
                 .join(if digest.len() > 2 { &digest[..2] } else { "xx" })
                 .join(digest);
-            let (w, h, rgba) = crate::hud::decode_bytes(&std::fs::read(&file).ok()?).ok()?;
+            let exact_skin = kind == Kind::Skin && !has_skin_processors();
+            let (w, h, rgba) = decode_checked(&std::fs::read(&file).ok()?, exact_skin).ok()?;
             process(w, h, &rgba)
         });
         let Some(image) = image else {
@@ -3646,5 +3674,56 @@ mod processor_tests {
         assert_eq!(panicked.load(Ordering::Relaxed), 1);
         // a vanilla-sized skin never reaches them
         assert!(process_skin(64, 64, &vec![0u8; 64 * 64 * 4]).is_some());
+    }
+
+    #[test]
+    fn oversized_skin_and_cape_headers_are_rejected_before_decoding() {
+        let huge = crate::hud::claimed_size_png(16_384, 16_384);
+        assert!(!png_shape_allowed(&huge, true));
+        assert!(!png_shape_allowed(&huge, false));
+        assert!(decode_checked(&huge, true).is_err());
+        assert!(decode_checked(&huge, false).is_err());
+        assert!(!png_shape_allowed(
+            &crate::hud::claimed_size_png(65, 64),
+            true
+        ));
+        assert!(!png_shape_allowed(
+            &crate::hud::claimed_size_png(MAX_SKIN_IMAGE_SIDE + 1, 64),
+            false
+        ));
+        assert!(png_shape_allowed(
+            &crate::hud::claimed_size_png(64, 32),
+            true
+        ));
+        assert!(png_shape_allowed(
+            &crate::hud::claimed_size_png(64, 64),
+            true
+        ));
+        assert!(png_shape_allowed(
+            &crate::hud::claimed_size_png(22, 17),
+            false
+        ));
+        assert!(png_shape_allowed(
+            &crate::hud::claimed_size_png(MAX_SKIN_IMAGE_SIDE, MAX_SKIN_IMAGE_SIDE),
+            false
+        ));
+        let root =
+            std::env::temp_dir().join(format!("horizon-oversized-skin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let file = root.join("huge.png");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&file, &huge).unwrap();
+        assert!(read_offline_skin(&file, "classic").is_err());
+        assert!(
+            Downloader::load_texture(
+                &root,
+                Kind::Cape,
+                "abcdef",
+                "https://example/cape.png",
+                |_| Some(huge.clone()),
+            )
+            .is_none()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

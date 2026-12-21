@@ -2332,3 +2332,26 @@ fn a_wide_unihex_override_draws_capped_columns_but_keeps_its_advance() {
     let rect = a.rect.expect("the glyph is in the atlas");
     assert_eq!(rect.texels((4096, 1024)), (32, 16));
 }
+
+#[test]
+fn bitmap_strip_pixels_checks_bounds_and_overflow_before_allocating() {
+    // 2x2 RGBA image: row 0 = [1, 2], row 1 = [3, 4] (tag in red channel).
+    let rgba: Vec<u8> = [1u8, 2, 3, 4]
+        .into_iter()
+        .flat_map(|r| [r, 0, 0, 255])
+        .collect();
+    // Valid full row.
+    assert_eq!(
+        strip_pixels(&rgba, 2, 0, 1, 2, 1, true).as_ref(),
+        &rgba[8..16]
+    );
+    // Valid right column strip across both rows.
+    let col = strip_pixels(&rgba, 2, 1, 0, 1, 2, false);
+    assert_eq!(col.as_ref(), &[2, 0, 0, 255, 4, 0, 0, 255]);
+    // Strip past the sheet's width or overflowing coordinates returns empty without allocating.
+    assert!(strip_pixels(&rgba, 2, 1, 0, 2, 2, false).is_empty());
+    assert!(strip_pixels(&rgba, 2, 0, u32::MAX, 1, 2, false).is_empty());
+    assert!(strip_pixels(&rgba, 2, 0, u32::MAX, 2, 2, true).is_empty());
+    assert!(strip_pixels(&rgba, 2, 0, 0, u32::MAX, 1, false).is_empty());
+    assert!(strip_pixels(&rgba, 2, 0, 0, 1, u32::MAX, false).is_empty());
+}

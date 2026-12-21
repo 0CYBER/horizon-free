@@ -11664,13 +11664,18 @@ fn load_clouds(root: &horizon_assets::resource_source::ResourceSource) -> (u32, 
         })
         .unwrap_or((1, 1, vec![false]))
 }
-/// misc/forcefield.png for the world border wall (square, power of two).
+/// misc/forcefield.png for the world border wall (square, power of two, capped before decode and
+/// mip-chain generation).
 fn load_forcefield(root: &horizon_assets::resource_source::ResourceSource) -> (u32, u32, Vec<u8>) {
+    const MAX_FORCEFIELD_SIDE: u32 = 4096;
+    let allowed = |w: u32, h: u32| w == h && w.is_power_of_two() && w <= MAX_FORCEFIELD_SIDE;
     root.read("assets/minecraft/textures/misc/forcefield.png")
-        .map_err(Into::into)
-        .and_then(|bytes| horizon_client::hud::decode_bytes(&bytes))
         .ok()
-        .filter(|(w, h, _)| w == h && w.is_power_of_two())
+        .filter(|bytes| {
+            horizon_client::hud::png_bytes_size(bytes).is_some_and(|(w, h)| allowed(w, h))
+        })
+        .and_then(|bytes| horizon_client::hud::decode_bytes(&bytes).ok())
+        .filter(|(w, h, _)| allowed(*w, *h))
         .unwrap_or((1, 1, vec![0; 4]))
 }
 impl<'a> Game<'a> {

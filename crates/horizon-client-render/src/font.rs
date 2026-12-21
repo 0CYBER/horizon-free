@@ -972,26 +972,15 @@ fn load_bitmap(
                         let chunk_end_col = (chunk_start_col + chunk_cols).min(row.len());
                         let chunk_x = chunk_start_col as u32 * cell_w;
                         let chunk_stride = (chunk_end_col - chunk_start_col) as u32 * cell_w;
-                        let raw = if chunk_start_col == 0 && chunk_stride == *stride {
-                            let start = (y as usize) * (*stride as usize) * 4;
-                            let end = ((y + cell_h) as usize) * (*stride as usize) * 4;
-                            Cow::Borrowed(rgba.get(start..end).unwrap_or_default())
-                        } else {
-                            let row_bytes = chunk_stride as usize * 4;
-                            let mut buf = Vec::with_capacity(row_bytes * cell_h as usize);
-                            for dy in 0..cell_h {
-                                let src = (((y + dy) as usize) * (*stride as usize)
-                                    + chunk_x as usize)
-                                    * 4;
-                                if let Some(line) = src
-                                    .checked_add(row_bytes)
-                                    .and_then(|end| rgba.get(src..end))
-                                {
-                                    buf.extend_from_slice(line);
-                                }
-                            }
-                            Cow::Owned(buf)
-                        };
+                        let raw = strip_pixels(
+                            rgba,
+                            *stride,
+                            chunk_x,
+                            y,
+                            chunk_stride,
+                            cell_h,
+                            chunk_start_col == 0 && chunk_stride == *stride,
+                        );
                         let active_cells = row[chunk_start_col..chunk_end_col]
                             .iter()
                             .filter(|&&cell_ch| cell_ch != '\0')
@@ -1018,6 +1007,64 @@ fn load_bitmap(
         }
     }
     out
+}
+/// Extract a horizontal strip of bitmap-font cells without overflowing offsets or sizing a buffer
+/// larger than `rgba` can back.
+fn strip_pixels(
+    rgba: &[u8],
+    stride: u32,
+    chunk_x: u32,
+    y: u32,
+    chunk_stride: u32,
+    cell_h: u32,
+    full_row: bool,
+) -> Cow<'_, [u8]> {
+    if full_row {
+        let start = (y as usize)
+            .checked_mul(stride as usize)
+            .and_then(|n| n.checked_mul(4));
+        let end = y
+            .checked_add(cell_h)
+            .and_then(|row_end| (row_end as usize).checked_mul(stride as usize))
+            .and_then(|n| n.checked_mul(4));
+        let slice = match (start, end) {
+            (Some(start), Some(end)) => rgba.get(start..end).unwrap_or_default(),
+            _ => &[],
+        };
+        return Cow::Borrowed(slice);
+    }
+    let Some(row_stride) = (stride as usize).checked_mul(4).filter(|&n| n > 0) else {
+        return Cow::Owned(Vec::new());
+    };
+    let Some(row_bytes) = (chunk_stride as usize).checked_mul(4) else {
+        return Cow::Owned(Vec::new());
+    };
+    let total_rows = rgba.len() / row_stride;
+    if chunk_x
+        .checked_add(chunk_stride)
+        .is_none_or(|end| end > stride)
+        || y.checked_add(cell_h)
+            .is_none_or(|end| (end as usize) > total_rows)
+    {
+        return Cow::Owned(Vec::new());
+    }
+    let capacity = row_bytes
+        .checked_mul(cell_h as usize)
+        .map_or(0, |bytes| bytes.min(rgba.len()));
+    let mut buf = Vec::with_capacity(capacity);
+    for dy in 0..cell_h {
+        if let Some(src) = (y as usize)
+            .checked_add(dy as usize)
+            .and_then(|row| row.checked_mul(row_stride))
+            .and_then(|off| off.checked_add((chunk_x as usize).checked_mul(4)?))
+            && let Some(line) = src
+                .checked_add(row_bytes)
+                .and_then(|end| rgba.get(src..end))
+        {
+            buf.extend_from_slice(line);
+        }
+    }
+    Cow::Owned(buf)
 }
 /// `TrueTypeGlyphProviderDefinition.load`: a TrueType file (not CFF) under
 /// `font/`, its Unicode characters but the `skip` ones.

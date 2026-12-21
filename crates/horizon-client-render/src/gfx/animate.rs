@@ -189,11 +189,14 @@ impl SpriteAnimator {
         let mut counts: Vec<usize> = Vec::new();
         let mut sprites = Vec::with_capacity(animations.len());
         let mut opaque_alpha_layers: Vec<u32> = Vec::new();
+        let total_limit = u64::from(crate::hud::MAX_ATLAS_SIZE).pow(2) * 4;
+        let mut used_bytes: u64 = 0;
         for animation in animations {
-            // Charged before anything is built: the frames at the chains' edge, and their mips.
+            // Charged before anything is built: the frames at the chains' edge, and their mips,
+            // against both the single-buffer limit and the cross-layer total budget.
             let edge = chain_edge(settings, animation.layer, size);
             let count = animation.frame_count();
-            if chain_budget(edge, count, limit).is_none() {
+            if animation_chain_budget(edge, count, limit, total_limit, used_bytes).is_none() {
                 log::warn!(
                     "Horizon: layer {}'s animation ({count} frames at {edge} px) does not fit in a storage buffer or the sprite budget; it stays still",
                     animation.layer
@@ -204,13 +207,14 @@ impl SpriteAnimator {
             let pixels: Vec<&[u8]> = at_edge.iter().map(Vec::as_slice).collect();
             let (chains, edge) = source_chains(&pixels, size, settings, animation.layer);
             let bytes: u64 = chains.iter().map(|chain| chain.len() as u64).sum();
-            if bytes > limit {
+            if bytes > limit.min(total_limit.saturating_sub(used_bytes)) {
                 log::warn!(
-                    "Horizon: layer {}'s animation ({bytes} bytes) does not fit in a storage buffer; it stays still",
+                    "Horizon: layer {}'s animation ({bytes} bytes) does not fit in a storage buffer or the sprite budget; it stays still",
                     animation.layer
                 );
                 continue;
             }
+            used_bytes = used_bytes.saturating_add(bytes);
             if frames
                 .last()
                 .is_none_or(|data| data.len() as u64 + bytes > limit)
@@ -657,6 +661,22 @@ fn chain_budget(edge: u32, count: usize, limit: u64) -> Option<u64> {
     (bytes <= limit).then_some(bytes)
 }
 
+/// Charge `count` frames' chains at `edge` against both the single-buffer `buffer_limit` and the
+/// remaining cross-layer budget (`total_limit - used`).
+fn animation_chain_budget(
+    edge: u32,
+    count: usize,
+    buffer_limit: u64,
+    total_limit: u64,
+    used: u64,
+) -> Option<u64> {
+    chain_budget(
+        edge,
+        count,
+        buffer_limit.min(total_limit.saturating_sub(used)),
+    )
+}
+
 /// The mip chain a frame's layer is made of, and its first level's edge.
 /// `mipmap::generate` makes a sprite scaled up by whole pixels to the
 /// array's size from its own size's chain, its first level repeated into the
@@ -827,6 +847,20 @@ mod tests {
         // 65 frames at a 2048 px edge pass a full atlas.
         assert_eq!(chain_budget(2048, 65, u64::MAX), None);
         assert!(chain_budget(2048, 64, u64::MAX).is_some());
+        // Separate layers each under the per-buffer limit still stop at the shared total.
+        let one = chain_budget(16, 16, u64::MAX).unwrap();
+        assert_eq!(
+            animation_chain_budget(16, 16, one * 2, one * 2, 0),
+            Some(one)
+        );
+        assert_eq!(
+            animation_chain_budget(16, 16, one * 2, one * 2, one),
+            Some(one)
+        );
+        assert_eq!(
+            animation_chain_budget(16, 16, one * 2, one * 2, one + 1),
+            None
+        );
     }
 
     #[test]

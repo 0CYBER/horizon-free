@@ -62,7 +62,7 @@ impl Faces {
         let mut files = Vec::with_capacity(FACE_ORDER.len());
         let mut texels = Vec::new();
         for face in FACE_ORDER {
-            let (path, file, (w, h, data)) = load_face(root, defaults, face)?;
+            let (path, file, (w, h, data)) = load_face(root, defaults, face, size)?;
             if w == 0 || w > MAX_PANORAMA_FACE_SIDE {
                 return Err(format!(
                     "{path}: panorama face {w}x{h} exceeds {MAX_PANORAMA_FACE_SIDE}px limit"
@@ -130,8 +130,18 @@ fn decode_faces(files: &[Vec<u8>]) -> Result<(u32, Vec<u8>)> {
             .into());
         }
         if size == 0 {
+            if w == 0 || w > MAX_PANORAMA_FACE_SIDE {
+                return Err(format!(
+                    "panorama_{face}.png: panorama face {w}x{h} exceeds {MAX_PANORAMA_FACE_SIDE}px limit"
+                )
+                .into());
+            }
             size = w;
-            texels.reserve_exact((w * w * 4) as usize * files.len());
+            let bytes = usize::try_from(u64::from(w) * u64::from(w) * 4)
+                .ok()
+                .and_then(|face_bytes| face_bytes.checked_mul(files.len()))
+                .ok_or("panorama cube size overflows memory")?;
+            texels.reserve_exact(bytes);
         }
         // CubeMapTexture copies each original image with flipY=true. Keep every texel.
         for row in data.chunks_exact((w * 4) as usize).rev() {
@@ -148,6 +158,7 @@ fn load_face(
     root: &ResourceSource,
     defaults: &ResourceSource,
     face: u8,
+    expected_size: u32,
 ) -> Result<(String, Vec<u8>, (u32, u32, Vec<u8>))> {
     let name = format!("{BACKGROUND}/panorama_{face}.png");
     let mut tried = Vec::new();
@@ -156,6 +167,16 @@ fn load_face(
             .read(&name)
             .map_err(|e| e.to_string())
             .and_then(|file| {
+                if let Some((w, h)) = crate::hud::png_bytes_size(&file) {
+                    if w == 0 || w > MAX_PANORAMA_FACE_SIDE {
+                        return Err(format!(
+                            "panorama face {w}x{h} exceeds {MAX_PANORAMA_FACE_SIDE}px limit"
+                        ));
+                    }
+                    if w != h || (expected_size != 0 && w != expected_size) {
+                        return Err("panorama faces must be equally sized squares".into());
+                    }
+                }
                 let image = decode_cached(&file).map_err(|e| e.to_string())?;
                 Ok((file, image))
             });
@@ -681,5 +702,22 @@ mod tests {
         assert!(cube_extent_within_limit(1024, 8192));
         assert!(cube_extent_within_limit(2048, 2048));
         assert!(!cube_extent_within_limit(4096, 2048));
+    }
+
+    #[test]
+    fn oversized_panorama_header_is_rejected_before_decoding() {
+        let f = Fixture::new(1);
+        fs::write(
+            f.background().join("panorama_1.png"),
+            crate::hud::claimed_size_png(MAX_PANORAMA_FACE_SIDE + 1, MAX_PANORAMA_FACE_SIDE + 1),
+        )
+        .unwrap();
+        let error = Faces::try_load(
+            &ResourceSource::directory(f.0.clone()),
+            &ResourceSource::directory(f.0.clone()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("exceeds"), "{error}");
     }
 }

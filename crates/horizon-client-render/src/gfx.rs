@@ -4306,7 +4306,12 @@ impl Renderer {
         // vanilla's `GlintSampler`: enchanted_glint_item as its own texture,
         // repeated per pixel (`clamp: false`), linear without mipmaps
         // (`blur: true`).
-        let (glint_pixels, glint_width, glint_height) = glint;
+        let (glint_pixels, glint_width, glint_height) =
+            if texture_within_limit("Enchanted glint", glint.1, glint.2, limit) {
+                glint
+            } else {
+                (FALLBACK_TEXEL, 1, 1)
+            };
         let glint_texture = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
@@ -4338,7 +4343,12 @@ impl Renderer {
         });
         // ARMOR_ENTITY_GLINT_TEXTURING's sampler is vanilla's GlintSampler: the
         // same repeat and linear filtering as the item glint.
-        let (glint_armor_pixels, glint_armor_width, glint_armor_height) = glint_armor;
+        let (glint_armor_pixels, glint_armor_width, glint_armor_height) =
+            if texture_within_limit("Enchanted armor glint", glint_armor.1, glint_armor.2, limit) {
+                glint_armor
+            } else {
+                (FALLBACK_TEXEL, 1, 1)
+            };
         let glint_armor_texture = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
@@ -4972,8 +4982,13 @@ impl Renderer {
         drop(entity_step);
         // WorldBorderRenderer: misc/forcefield.png as a MipmappedTexture
         // (repeat, linear minification with mipmaps, nearest magnification).
-        let forcefield_size = forcefield.1;
         let (forcefield_mips, forcefield_levels) = prepared.forcefield;
+        let (forcefield_size, forcefield_levels, forcefield_data): (u32, u32, &[u8]) =
+            if texture_within_limit("Forcefield", forcefield.1, forcefield.1, limit) {
+                (forcefield.1, forcefield_levels, &forcefield_mips)
+            } else {
+                (1, 1, FALLBACK_TEXEL)
+            };
         let forcefield_texture = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
@@ -4992,7 +5007,7 @@ impl Renderer {
                 texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &forcefield_mips,
+            forcefield_data,
         );
         let forcefield_view = forcefield_texture.create_view(&Default::default());
         let forcefield_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -16787,6 +16802,20 @@ fn resize_needs_reconfigure(
     current != next || surface_unconfigured || !has_target
 }
 
+/// 1x1 transparent RGBA8 texel used when an optional texture exceeds the device limit.
+const FALLBACK_TEXEL: &[u8] = &[0; 4];
+
+fn texture_within_limit(label: &str, width: u32, height: u32, limit: u32) -> bool {
+    if width > 0 && height > 0 && width <= limit && height <= limit {
+        true
+    } else {
+        log::warn!(
+            "Horizon: {label} texture {width}x{height} exceeds device limit {limit}px or is empty; using 1x1 fallback"
+        );
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -16798,6 +16827,16 @@ mod tests {
         assert!(!want_packed_layout(true, true, false, true));
         assert!(!want_packed_layout(false, false, false, true));
         assert!(!want_packed_layout(true, false, false, false));
+    }
+
+    #[test]
+    fn texture_limit_rejects_empty_and_oversized_textures() {
+        assert!(!texture_within_limit("test", 0, 16, 8192));
+        assert!(!texture_within_limit("test", 16, 0, 8192));
+        assert!(texture_within_limit("test", 16, 16, 8192));
+        assert!(texture_within_limit("test", 8192, 8192, 8192));
+        assert!(!texture_within_limit("test", 8193, 16, 8192));
+        assert!(!texture_within_limit("test", 16, 8193, 8192));
     }
     /// #16769: a graphics driver that never answers the device search must end the
     /// start with a message, not hold it on the boot screen forever.
