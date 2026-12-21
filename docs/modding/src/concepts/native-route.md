@@ -36,6 +36,8 @@ the game's own types, such as `Game` and its fields, and these change between bu
 - A change elsewhere in a target's body is not reported. Reread the functions you target on each new build.
 - Read the game's source at your `horizon` commit on [GitHub](https://github.com/horizon-rust/horizon). Every
   target path, field and type on these pages comes from it.
+- The mod API changes that break a 26.3-era mod on 26.4.1 are listed in
+  [Migrating a native mod from 26.3 to 26.4.1](../how-to/native-mods/16-migrating-to-26.4.1.md).
 - This code runs with the player's rights. It is not sandboxed.
 
 ## The `[native]` table
