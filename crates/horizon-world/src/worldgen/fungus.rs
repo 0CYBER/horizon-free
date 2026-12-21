@@ -228,7 +228,6 @@ impl HugeFungusFeature {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn hat_block<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         world: &mut W,

@@ -592,7 +592,6 @@ impl<R: RandomSource> Placer<'_, R> {
             }
         }
     }
-    #[allow(clippy::too_many_arguments)]
     fn outer_walls(
         &mut self,
         data: &mut Placement,

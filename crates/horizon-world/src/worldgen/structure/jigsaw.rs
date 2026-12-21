@@ -745,7 +745,6 @@ impl PoolPiece {
         self.bounding_box = self.bounding_box.moved([0, dy, 0]);
     }
     /// PoolElementStructurePiece.postProcess.
-    #[allow(clippy::too_many_arguments)]
     pub fn place<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         world: &mut W,
@@ -774,7 +773,6 @@ impl PoolPiece {
 static GRAVITY: OnceLock<Processor> = OnceLock::new();
 static IGNORE_STRUCTURE_BLOCK: OnceLock<Processor> = OnceLock::new();
 static IGNORE_STRUCTURE_AND_AIR: OnceLock<Processor> = OnceLock::new();
-#[allow(clippy::too_many_arguments)]
 fn place_element<W: FeatureWorld + PlacementContext, R: RandomSource>(
     element: &PoolElement,
     world: &mut W,
@@ -1085,7 +1083,6 @@ pub fn assemble(
 }
 
 /// [`assemble`] with the given draws.
-#[allow(clippy::too_many_arguments)]
 pub fn assemble_drawing(
     draws: Draws,
     config: &JigsawConfig<'_>,
@@ -1116,7 +1113,6 @@ pub struct PlacedStart {
 /// The first half of [`assemble_drawing`]: the start piece drawn, rotated, projected to the
 /// heightmap and checked against the height limits. None when the start is invalid. The
 /// draws it makes come first in `random`, as in `assemble_drawing`.
-#[allow(clippy::too_many_arguments)]
 pub fn place_start(
     draws: Draws,
     config: &JigsawConfig<'_>,
@@ -1204,7 +1200,6 @@ pub fn place_start(
 
 /// The second half of [`assemble_drawing`]: the children of a [`place_start`]ed start laid out
 /// to `config.max_depth`, with the same `random`. Returns the start position and every piece.
-#[allow(clippy::too_many_arguments)]
 pub fn lay_out_children(
     draws: Draws,
     start: PlacedStart,
@@ -1246,7 +1241,6 @@ pub fn lay_out_children(
 /// `pieces[0]`, a start piece already placed, to `config.max_depth`,
 /// within `container` (inclusive) less the start's box. A structure with
 /// its own start (Formations' pieced one) reaches the jigsaw layout here.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn add_children(
     config: &JigsawConfig<'_>,
     context: &mut impl JigsawContext,
@@ -1270,7 +1264,6 @@ pub(super) fn add_children(
         container,
     );
 }
-#[allow(clippy::too_many_arguments)]
 fn add_children_drawing(
     draws: Draws,
     counts: HashMap<Arc<str>, i32>,

@@ -196,7 +196,6 @@ fn int(r: &mut impl RandomSource, bound: i32) -> i32 {
     r.next_int_bound(bound).unwrap_or(0)
 }
 /// BoundingBox.orientBox.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn orient_box(
     [x, y, z]: [i32; 3],
     [ox, oy, oz]: [i32; 3],

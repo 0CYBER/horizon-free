@@ -235,7 +235,6 @@ impl OreFeature {
         }
         Ok(false)
     }
-    #[allow(clippy::too_many_arguments)]
     fn do_place<W: FeatureWorld + PlacementContext>(
         &self,
         world: &mut W,

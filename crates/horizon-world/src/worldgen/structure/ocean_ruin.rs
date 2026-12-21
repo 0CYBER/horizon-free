@@ -93,7 +93,6 @@ pub(super) fn processors(
         bindings,
     )?))
 }
-#[allow(clippy::too_many_arguments)]
 fn piece(
     resources: &StructureResources,
     bindings: &FeatureBlockBindings<'_>,
@@ -123,7 +122,6 @@ fn piece(
         },
     ))
 }
-#[allow(clippy::too_many_arguments)]
 fn add_piece(
     out: &mut Vec<TemplatePiece>,
     resources: &StructureResources,

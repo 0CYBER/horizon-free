@@ -206,7 +206,6 @@ where
 
 /// Evaluate the pending dirt repair, creating the top-material worker on
 /// first use.
-#[allow(clippy::too_many_arguments)]
 fn evaluate_repairs<R, S, B>(
     chunk: &mut TerrainChunk<'_, B>,
     blocks: &CarvingBlocks,

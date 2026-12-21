@@ -388,7 +388,6 @@ enum Feature {
     Graph(Box<FeatureDefinition>),
     Placed(Box<PlacedFeatureDefinition>),
 }
-#[allow(clippy::too_many_arguments)]
 fn fixture<R: RandomSource>(
     f: &Value,
     mut random: R,

@@ -185,7 +185,6 @@ impl Behaviours {
     /// `flags` are the `setBlock` flags. Returns whether the template placed
     /// and the entities it carried (their NBT, for the caller to spawn);
     /// `None` when the level has no structure resources.
-    #[allow(clippy::too_many_arguments)]
     pub fn place_template<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,

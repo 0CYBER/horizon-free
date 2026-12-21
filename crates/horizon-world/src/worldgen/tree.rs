@@ -367,7 +367,6 @@ impl RootPlacer {
         }
         Ok(true)
     }
-    #[allow(clippy::too_many_arguments)]
     fn simulate<W: FeatureWorld, R: RandomSource>(
         &self,
         run: &mut Run<'_, W, R>,

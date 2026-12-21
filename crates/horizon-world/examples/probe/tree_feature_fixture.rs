@@ -408,7 +408,6 @@ impl<W: Write> PlacementContext for World<'_, '_, W> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fixture<R: RandomSource>(
     f: &Value,
     mut random: R,

@@ -247,7 +247,6 @@ impl FoliagePlacer {
         };
         self.skip(random, mx, y, mz, r, double)
     }
-    #[allow(clippy::too_many_arguments)]
     fn leaves_row<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         run: &mut Run<'_, W, R>,
@@ -271,7 +270,6 @@ impl FoliagePlacer {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn leaves_row_with_hanging<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         run: &mut Run<'_, W, R>,

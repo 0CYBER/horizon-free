@@ -165,7 +165,6 @@ impl IcebergFeature {
         }
         Ok(true)
     }
-    #[allow(clippy::too_many_arguments)]
     fn cut_out<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         world: &mut W,
@@ -214,7 +213,6 @@ impl IcebergFeature {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn carve<W: FeatureWorld>(
         &self,
         world: &mut W,
@@ -250,7 +248,6 @@ impl IcebergFeature {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn generate_block<W: FeatureWorld, R: RandomSource>(
         &self,
         world: &mut W,

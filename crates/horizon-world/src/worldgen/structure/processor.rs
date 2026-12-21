@@ -1027,7 +1027,6 @@ fn blackstone(name: &str) -> Option<&'static str> {
 }
 type ProcessResult = Result<Option<BlockInfo>, PlacementQueryError>;
 /// The processors of a list in turn, until one removes the block.
-#[allow(clippy::too_many_arguments)]
 fn process_list<W: PlacementContext>(
     list: &ProcessorList,
     world: &mut W,
@@ -1051,7 +1050,6 @@ fn process_list<W: PlacementContext>(
 }
 /// StructureProcessor.processBlock: `position` is the piece's, `reference`
 /// the structure's pivot and `relative` the block's in the template.
-#[allow(clippy::too_many_arguments)]
 fn process_block<W: PlacementContext>(
     processor: &Processor,
     world: &mut W,
@@ -1487,7 +1485,6 @@ fn process_infos<W: PlacementContext>(
 
 /// StructureTemplate.placeInWorld. Returns false for a template with no
 /// palette, with no blocks and no entities to place, or with a side below 1.
-#[allow(clippy::too_many_arguments)]
 pub fn place_in_world<W: FeatureWorld + PlacementContext>(
     world: &mut W,
     resources: &StructureResources,

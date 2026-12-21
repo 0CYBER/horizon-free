@@ -387,7 +387,6 @@ fn build_repeater_comparator(b: &Behaviours, ids: &Ids, _cfg: &Config, w: &mut W
         .push(ids.block_input(pos(9, 64, 10), ids.power_block, ids.air, false));
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_comparator_row(
     b: &Behaviours,
     ids: &Ids,

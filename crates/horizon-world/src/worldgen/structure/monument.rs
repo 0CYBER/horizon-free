@@ -404,7 +404,6 @@ impl W<'_, '_> {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn bx(
         &mut self,
         x0: i32,
@@ -447,7 +446,6 @@ impl W<'_, '_> {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn fill_only(
         &mut self,
         x0: i32,

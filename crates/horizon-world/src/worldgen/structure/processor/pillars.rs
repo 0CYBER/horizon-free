@@ -211,7 +211,6 @@ fn nested(
 /// Runs a pillar's processor list on one of its blocks, as the mods do:
 /// the block's template position is its offset from the trigger plus the
 /// piece's position, and it stands for the piece's and pivot's too.
-#[allow(clippy::too_many_arguments)]
 fn run_nested<W: PlacementContext>(
     list: Option<&ProcessorList>,
     world: &mut W,

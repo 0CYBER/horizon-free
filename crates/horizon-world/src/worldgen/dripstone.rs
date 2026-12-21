@@ -126,7 +126,6 @@ impl Speleothem {
         self.blocks.with(state, "thickness", thickness)
     }
     /// SpeleothemUtils.growSpeleothem.
-    #[allow(clippy::too_many_arguments)]
     fn grow<W: FeatureWorld + PlacementContext>(
         &self,
         world: &mut W,
@@ -389,7 +388,6 @@ impl SpeleothemClusterFeature {
         }
         Ok(true)
     }
-    #[allow(clippy::too_many_arguments)]
     fn column<W: FeatureWorld + PlacementContext, R: RandomSource>(
         &self,
         world: &mut W,

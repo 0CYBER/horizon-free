@@ -862,7 +862,6 @@ impl<B: TerrainBlockStates, F: FnMut([i32; 3]) -> bool> MaterialColumn
 /// material rule, carving and the surface extensions per column. Writes go
 /// to the sections directly; no worldgen heightmap is updated. The rule is
 /// evaluated for every solid in-bounds cell, carved or not.
-#[allow(clippy::too_many_arguments)]
 pub fn build_terrain_fused<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStates>(
     chunk: &mut TerrainChunk<'_, B>,
     rule: &MaterialRule,

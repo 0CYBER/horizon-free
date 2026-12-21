@@ -526,7 +526,6 @@ fn count_named(f: &Fixture, level: &Cells, short: &str) -> usize {
 
 /// Cells with block `short` inside an inclusive box, so each site's outcome
 /// is checked at that site and cannot be satisfied by another site's result.
-#[allow(clippy::too_many_arguments)]
 fn count_named_in(
     f: &Fixture,
     level: &Cells,

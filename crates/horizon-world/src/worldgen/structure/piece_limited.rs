@@ -211,7 +211,6 @@ impl Counts {
 /// PieceLimitedJigsawManager.assembleJigsawStructure and the structure's
 /// postLayoutAdjustments: the start's center and the pieces, or None when
 /// nothing starts. `start` is the chunk's corner at the sampled start height.
-#[allow(clippy::too_many_arguments)]
 pub fn assemble(
     config: &JigsawConfig<'_>,
     limits: &Config,

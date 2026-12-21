@@ -117,7 +117,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         state
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn update_shape_class(
         &mut self,
         class: Class,

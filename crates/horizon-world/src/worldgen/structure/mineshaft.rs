@@ -524,7 +524,6 @@ impl MineshaftPiece {
         }
         Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
     fn corridor(
         &self,
         c: &mut PieceContext<'_>,

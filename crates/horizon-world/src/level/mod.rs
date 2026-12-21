@@ -1833,7 +1833,6 @@ impl Behaviours {
     /// steps: `will_destroy` is the state they hand on to `Block.playerWillDestroy` (the original
     /// tripwire that shears disarmed in the world, a decorated pot cracked), which its particles
     /// and `block_destroy` game event carry instead of the block now in the world.
-    #[allow(clippy::too_many_arguments)]
     pub fn player_destroy_block_as<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,
@@ -1942,7 +1941,6 @@ impl Behaviours {
     /// `BlockState.updateShape(level, ticks, pos, direction, neighbourPos,
     /// neighbourState, random)`: the state `state` at `pos` would take after its
     /// neighbour in `direction` became `neighbour` (ticks it requests are queued).
-    #[allow(clippy::too_many_arguments)]
     pub fn update_shape<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,

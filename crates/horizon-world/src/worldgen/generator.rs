@@ -730,7 +730,6 @@ where
         )
     }
     /// [`Self::new`] for a level whose noises read at `coordinate_map`'s columns.
-    #[allow(clippy::too_many_arguments)]
     fn new_mapped(
         data: Arc<GeneratorData>,
         seed: i64,
