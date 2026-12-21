@@ -141,12 +141,21 @@ impl MobWorld<'_> {
         state: BlockStateId,
         resolved: &[ResolvedState],
     ) -> PathType {
+        if self.mob_hooks.is_none() {
+            return resolved
+                .get(state.0 as usize)
+                .map_or_else(|| self.data.path_type(state), ResolvedState::path_type);
+        }
         self.world
             .cached_path_type(BlockPos::new(pos[0], pos[1], pos[2]), || {
                 self.classify_state_resolved(state, pos, resolved)
             })
     }
+    #[inline]
     pub fn path_type_from_state(&self, x: i32, y: i32, z: i32) -> PathType {
+        if self.mob_hooks.is_none() {
+            return self.data.path_type(self.world.block(x, y, z));
+        }
         self.world.cached_path_type(BlockPos::new(x, y, z), || {
             let state = self.world.block(x, y, z);
             self.mob_hooks
@@ -185,6 +194,7 @@ impl MobWorld<'_> {
         given: Option<BlockStateId>,
     ) -> PathType {
         let t = match given {
+            Some(state) if self.mob_hooks.is_none() => self.data.path_type(state),
             Some(state) => self.world.cached_path_type(BlockPos::new(x, y, z), || {
                 self.mob_hooks
                     .and_then(|hooks| hooks.block_path_type(state, [x, y, z]))
@@ -2933,6 +2943,12 @@ mod tests {
                         .cached_path_type(BlockPos::new(7, 64, 7), || PathType::Open),
                     PathType::Water,
                     "the entry is still there"
+                );
+                let air = w.world.block(7, 64, 7);
+                assert_eq!(
+                    w.path_type_static(7, 64, 7),
+                    w.path_type_static_with_state(7, 64, 7, air),
+                    "both static entry points agree with no mob hooks"
                 );
                 // (8, 65, 8) has (7, 64, 7) among its neighbours and nothing else of note.
                 assert_eq!(
