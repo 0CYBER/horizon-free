@@ -1148,6 +1148,15 @@ impl Environment {
         *LEVELS.write().unwrap_or_else(|e| e.into_inner()) = table;
     }
 
+    /// The dimension types [`set_level_attributes`](Self::set_level_attributes) holds, by level.
+    pub fn level_types() -> Vec<(String, &'static Json)> {
+        let table = LEVELS.read().unwrap_or_else(|e| e.into_inner());
+        table
+            .iter()
+            .map(|(id, entry)| (id.clone(), &entry.0))
+            .collect()
+    }
+
     /// `base` with the attributes a level's dimension type set over it, for a level a mod or a
     /// data pack added; `base` itself for any other, or when the attributes are refused.
     pub fn for_level<'a>(level: &str, base: &'a Environment) -> &'a Environment {

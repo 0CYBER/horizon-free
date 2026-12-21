@@ -1041,6 +1041,7 @@ mod pitch_preservation_controls {
             !game.anchor_works_at([10, 100, 10]),
             "the same place in the overworld: anchors explode there"
         );
+        let _levels = crate::game::world_loading::dimension_facts_test_lock();
         // A data pack that permits anchors in the Overworld publishes its
         // dimension type through the level table (`set_level_types`): sampling
         // the environment through `for_level` picks its

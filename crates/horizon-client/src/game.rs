@@ -3491,7 +3491,12 @@ impl Game<'_> {
                 .test_timelines
                 .get(&self.dim)
                 .map(|(_, env)| env)
-                .or_else(|| self.world_tables.as_ref()?.bound.environment(type_id)),
+                .or_else(|| {
+                    self.world_tables
+                        .as_ref()?
+                        .bound
+                        .environment(self.dim.id(), type_id)
+                }),
         }
         .unwrap_or_else(|| match self.dim {
             Dim::Overworld => self.res.environment(),

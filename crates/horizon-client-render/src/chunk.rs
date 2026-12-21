@@ -150,12 +150,33 @@ impl LevelShapes {
             "minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end"
         ) || self.extra.iter().any(|level| level.id == id)
     }
-    /// The dimension type of the level `id`: a vanilla level's is its own name.
+    /// The dimension type of the level `id`: a vanilla level's is its own name, unless its stem
+    /// names another.
     pub fn dimension_type<'a>(&self, id: &'a str) -> &'a str {
-        self.extra
-            .iter()
-            .find(|level| level.id == id)
-            .map_or(id, |level| level.dimension_type)
+        self.dimension_type_over(id, |level| {
+            horizon_world::dimension_type::DimensionFacts::of_level(level)
+                .id
+                .as_str()
+        })
+    }
+    fn dimension_type_over<'a>(
+        &self,
+        id: &'a str,
+        built_in: impl FnOnce(horizon_core::LevelKey) -> &'static str,
+    ) -> &'a str {
+        match id {
+            "minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end" => {
+                match horizon_core::LevelKey::parse(id) {
+                    Ok(level) => built_in(level),
+                    Err(_) => id,
+                }
+            }
+            _ => self
+                .extra
+                .iter()
+                .find(|level| level.id == id)
+                .map_or(id, |level| level.dimension_type),
+        }
     }
     pub fn get_mut(&mut self, id: &str) -> &mut LevelShape {
         match id {
@@ -1729,6 +1750,18 @@ pub struct ChunkExtras {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_built_in_level_goes_by_the_type_its_stem_names() {
+        let levels = super::LevelShapes::VANILLA;
+        let named = |id| levels.dimension_type_over(id, |_| "test:high");
+        assert_eq!(named("minecraft:overworld"), "test:high");
+        assert_eq!(named("test:pocket"), "test:pocket", "only built-in levels");
+        assert_eq!(
+            levels.dimension_type("minecraft:the_end"),
+            "minecraft:the_end"
+        );
+    }
+
     #[test]
     fn a_worlds_extra_levels_keep_their_shape_and_type() {
         let shape = super::LevelShape::new(-128, 448, 448, true, false).unwrap();

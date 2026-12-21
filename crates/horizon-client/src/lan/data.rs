@@ -1385,7 +1385,10 @@ impl SyncData {
                     .zip(&e.from_pack)
                     .map(|((name, data), &from_pack)| {
                         let changed = (key == "minecraft:dimension_type")
-                            .then(|| changed_dimension_type(name, data, levels))
+                            .then(|| {
+                                let own = written_out_type(name, levels);
+                                changed_dimension_type(name, data, levels, own)
+                            })
                             .flatten();
                         RegistryEntry {
                             id: name.clone(),
@@ -1584,9 +1587,28 @@ impl SyncData {
     }
 }
 
-/// The vanilla dimension type `name` (its NBT `data`) with the shape the
-/// world gives the level of that name, if its data packs changed it.
-fn changed_dimension_type(name: &str, data: &Tag, levels: &LevelShapes) -> Option<Tag> {
+/// The type the stem of the built-in level `name` writes out, which has no id of its own to be sent
+/// under and goes by the level's. None when the stem names a type.
+fn written_out_type(name: &str, levels: &LevelShapes) -> Option<&'static Value> {
+    if levels.dimension_type(name) != name {
+        return None;
+    }
+    let types = crate::environment::Environment::level_types();
+    types
+        .into_iter()
+        .find(|(level, _)| level == name)
+        .map(|(_, json)| json)
+}
+
+/// The vanilla dimension type `name` (its NBT `data`) as the level of that
+/// name has it, if the world's data packs changed it: its own type `own`
+/// (`written_out_type`) and the level's shape.
+fn changed_dimension_type(
+    name: &str,
+    data: &Tag,
+    levels: &LevelShapes,
+    own: Option<&Value>,
+) -> Option<Tag> {
     if !matches!(
         name,
         "minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end"
@@ -1594,10 +1616,11 @@ fn changed_dimension_type(name: &str, data: &Tag, levels: &LevelShapes) -> Optio
         return None;
     }
     let shape = levels.get(name);
-    if shape == LevelShapes::VANILLA.get(name) {
+    let own = own.map(json_to_nbt).filter(|own| own != data);
+    if own.is_none() && shape == LevelShapes::VANILLA.get(name) {
         return None;
     }
-    let mut data = data.clone();
+    let mut data = own.unwrap_or_else(|| data.clone());
     let Tag::Compound(fields) = &mut data else {
         return None;
     };
@@ -2593,11 +2616,11 @@ mod tests {
         let vanilla = json_to_nbt(&vanilla);
         let mut levels = LevelShapes::VANILLA;
         assert_eq!(
-            changed_dimension_type("minecraft:overworld", &vanilla, &levels),
+            changed_dimension_type("minecraft:overworld", &vanilla, &levels, None),
             None
         );
         levels.overworld = crate::chunk::LevelShape::new(-64, 2096, 2096, true, true).unwrap();
-        let sent = changed_dimension_type("minecraft:overworld", &vanilla, &levels).unwrap();
+        let sent = changed_dimension_type("minecraft:overworld", &vanilla, &levels, None).unwrap();
         assert_eq!(
             (sent.get("min_y"), sent.get("height")),
             (Some(&Tag::Int(-64)), Some(&Tag::Int(2096)))
@@ -2609,13 +2632,36 @@ mod tests {
             "the rest of the type is kept"
         );
         assert_eq!(
-            changed_dimension_type("minecraft:the_nether", &vanilla, &levels),
+            changed_dimension_type("minecraft:the_nether", &vanilla, &levels, None),
             None
         );
         assert_eq!(
-            changed_dimension_type("minecraft:overworld_caves", &vanilla, &levels),
+            changed_dimension_type("minecraft:overworld_caves", &vanilla, &levels, None),
             None
         );
+    }
+
+    /// A built-in level whose stem writes its type out: the client gets that type's attributes under
+    /// the level's name.
+    #[test]
+    fn a_built_in_levels_written_out_type_is_sent() {
+        let json = |height: f32| serde_json::json!({"attributes": {"minecraft:visual/cloud_height": height}});
+        let vanilla = json_to_nbt(&json(192.33));
+        let sent = |own: &Value| {
+            changed_dimension_type(
+                "minecraft:overworld",
+                &vanilla,
+                &LevelShapes::VANILLA,
+                Some(own),
+            )
+        };
+        assert_eq!(sent(&json(192.33)), None, "the type every client has");
+        let sent = sent(&json(480.0)).unwrap();
+        assert_eq!(
+            sent.get("attributes"),
+            json_to_nbt(&json(480.0)).get("attributes")
+        );
+        assert_eq!(sent.get("min_y"), Some(&Tag::Int(-64)));
     }
 
     #[test]
