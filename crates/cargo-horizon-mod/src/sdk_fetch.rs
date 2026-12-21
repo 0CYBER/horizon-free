@@ -23,6 +23,7 @@ use horizon_release_sign::{
 };
 use mod_surface::Surface;
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -136,14 +137,23 @@ pub(crate) fn ensure_slices_from(
     side: sdk::Side,
 ) -> Result<PrebuiltSdk, String> {
     let meta_dir = cache_root.join("meta").join(build);
-    let index = match kept(trust, build, &meta_dir, false) {
-        Some((index, _surface)) => index,
+    let (trust, index) = match kept(trust, build, &meta_dir, false) {
+        Some((index, _surface)) => (Cow::Borrowed(trust), index),
         None => {
-            fresh(base, trust, build, &meta_dir, false)
-                .map_err(String::from)?
-                .0
+            let trust = trust.refreshed_if_missing(base, build)?;
+            let index = if matches!(trust, Cow::Owned(_))
+                && let Some((index, _surface)) = kept(&trust, build, &meta_dir, false)
+            {
+                index
+            } else {
+                fresh(base, &trust, build, &meta_dir, false)
+                    .map_err(String::from)?
+                    .0
+            };
+            (trust, index)
         }
     };
+    let trust = trust.as_ref();
     let index_bytes = fs::read(meta_dir.join(sdk::INDEX))
         .map_err(|e| format!("{}: {e}", meta_dir.join(sdk::INDEX).display()))?;
     let suffix = if side == sdk::Side::Server {
@@ -529,6 +539,7 @@ fn sdk_starting(releases: &[String], prefix: &str) -> Result<String, String> {
 
 /// What SDK releases are checked against, from one reading of Horizon's signed lists: a listed SDK
 /// by the list's pins, any other by its `SHA256SUMS` signed with the current roles' release keys.
+#[derive(Clone)]
 pub(crate) struct Trust {
     /// The current roles' release keys while their releases list is current: what a new download
     /// is checked by.
@@ -538,6 +549,10 @@ pub(crate) struct Trust {
     kept_keys: Vec<PublicKey>,
     /// The current releases list, when there is one.
     list: Option<Releases>,
+    /// Whether this reading has already refreshed Horizon's signed lists from the network.
+    refreshed: bool,
+    /// The trust anchor used when refreshing Horizon's signed lists.
+    anchor: Anchor<'static>,
 }
 
 impl Trust {
@@ -546,20 +561,52 @@ impl Trust {
     /// roles epoch superseded. A `HORIZON_SDK_BASE` override reads only what is stored. A damaged
     /// releases record refuses every download until it is repaired.
     pub(crate) fn read(base: &Base, refresh: bool) -> Result<Self, String> {
+        Self::read_with(base, Anchor::built_in(), refresh)
+    }
+
+    fn read_with(base: &Base, anchor: Anchor<'static>, refresh: bool) -> Result<Self, String> {
         let records = records_of(base);
-        let anchor = Anchor::built_in();
         dist_store::private_dir(&records, &anchor)?;
         let mut snapshot = dist_store::snapshot(&records, &anchor)?;
+        let mut refreshed = false;
         if let Base::Dist { bases, .. } = base
             && (refresh || snapshot.releases().is_err())
         {
             let fetch = |url: &str, cap: usize| get(url, cap as u64);
             snapshot = dist_store::refresh(&records, &anchor, bases, fetch)?.snapshot;
+            refreshed = true;
         }
         if let Some(dist::Record::Damaged(_)) = snapshot.releases {
             return Err(snapshot.releases().expect_err("a damaged record"));
         }
-        Ok(Self::from_snapshot(&snapshot))
+        let mut trust = Self::from_snapshot(&snapshot);
+        trust.refreshed = refreshed;
+        trust.anchor = anchor;
+        Ok(trust)
+    }
+
+    /// Refreshes Horizon's signed lists once when `base` is Horizon's hosts, this reading has not
+    /// already refreshed, and the stored releases list does not list `sdk-<build>`.
+    fn refreshed_if_missing<'a>(
+        &'a self,
+        base: &Base,
+        build: &str,
+    ) -> Result<Cow<'a, Self>, String> {
+        let tag = format!("sdk-{build}");
+        if self.refreshed
+            || !matches!(base, Base::Dist { .. })
+            || self
+                .list
+                .as_ref()
+                .is_some_and(|list| list.tag(&tag).is_some())
+        {
+            return Ok(Cow::Borrowed(self));
+        }
+        Ok(Cow::Owned(Self::read_with(
+            base,
+            self.anchor.clone(),
+            true,
+        )?))
     }
 
     /// From the records already stored for Horizon's hosts, without creating directories,
@@ -595,6 +642,19 @@ impl Trust {
             keys,
             kept_keys,
             list,
+            refreshed: true,
+            anchor: Anchor::built_in(),
+        }
+    }
+
+    #[cfg(test)]
+    fn empty() -> Self {
+        Self {
+            keys: Vec::new(),
+            kept_keys: Vec::new(),
+            list: None,
+            refreshed: true,
+            anchor: Anchor::built_in(),
         }
     }
 }
@@ -650,6 +710,9 @@ impl Base {
             Self::Dist { bases, .. } => trust
                 .list
                 .as_ref()
+                // Tests only: a signed list takes https bases alone, so a test with a local
+                // http server signs an empty list and keeps its own bases.
+                .filter(|list| !(cfg!(test) && list.bases.is_empty()))
                 .map_or(bases, |list| &list.bases)
                 .iter()
                 .map(|base| Host::Template(base))
@@ -930,7 +993,13 @@ pub(crate) fn fetch(
     if let Some((index, surface)) = kept(trust, build, dir, api) {
         return Ok(pinned(&index, dir, surface));
     }
-    let (index, surface) = fresh(base, trust, build, dir, api)?;
+    let trust = trust.refreshed_if_missing(base, build)?;
+    if matches!(trust, Cow::Owned(_))
+        && let Some((index, surface)) = kept(&trust, build, dir, api)
+    {
+        return Ok(pinned(&index, dir, surface));
+    }
+    let (index, surface) = fresh(base, &trust, build, dir, api)?;
     Ok(pinned(&index, dir, surface))
 }
 
@@ -1182,7 +1251,10 @@ pub(crate) fn build_data(project: &Path, build: &str) -> Result<PathBuf, String>
     let base = Base::from_env();
     let trust = Trust::read(&base, false)?;
     build_data_from(&base, &trust, project, build).map_err(|error| match error {
-        BuildDataError::MovedOn(why) => moved_on(&base, &trust, build, why),
+        BuildDataError::MovedOn(why) => {
+            let trust = Trust::read_stored(&base).unwrap_or(trust);
+            moved_on(&base, &trust, build, why)
+        }
         BuildDataError::Other(why) => why,
     })
 }
@@ -1287,10 +1359,21 @@ fn build_data_from(
     // A cached `sdk.json` authorizes no new download by itself: it is used only while the entry
     // checks under today's roles or releases list ([`kept`]). Otherwise the SDK is fetched again,
     // as any miss is, and the index that fetch verified is the one used.
-    let index = match kept(trust, build, &dir, false) {
-        Some((index, _surface)) => index,
-        None => fresh(base, trust, build, &dir, false).map_err(refused)?.0,
+    let (trust, index) = match kept(trust, build, &dir, false) {
+        Some((index, _surface)) => (Cow::Borrowed(trust), index),
+        None => {
+            let trust = trust.refreshed_if_missing(base, build)?;
+            let index = if matches!(trust, Cow::Owned(_))
+                && let Some((index, _surface)) = kept(&trust, build, &dir, false)
+            {
+                index
+            } else {
+                fresh(base, &trust, build, &dir, false).map_err(refused)?.0
+            };
+            (trust, index)
+        }
     };
+    let trust = trust.as_ref();
     agrees(
         trust
             .list

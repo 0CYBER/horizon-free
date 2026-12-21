@@ -41,9 +41,8 @@ fn a_nightly_finds_its_listed_sdk_when_the_index_names_no_nightly() {
     release_in(base.path(), BUILD, None);
     let tags = ["nightly-2026-12-06-0123456", &format!("sdk-{BUILD}")];
     let trust = Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
         list: Some(listing(base.path(), &tags)),
+        ..Trust::empty()
     };
     let source = Base::Folder(base.path().to_owned());
     assert_eq!(resolve(&source, &trust, "nightly").unwrap(), BUILD);
@@ -57,9 +56,8 @@ fn a_listed_sdk_is_checked_against_the_lists_pins() {
     let folder = base.path().join(format!("sdk-{BUILD}"));
     fs::remove_file(folder.join(horizon_release_sign::SIGNATURE)).unwrap();
     let trust = Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
         list: Some(listing(base.path(), &[&format!("sdk-{BUILD}")])),
+        ..Trust::empty()
     };
     let project = tempfile::tempdir().unwrap();
     let source = Base::Folder(base.path().to_owned());
@@ -95,9 +93,8 @@ fn a_nightly_is_the_listed_sdk_that_says_it_is_that_nightly() {
         "sdk-0123456",
     ];
     let trust = Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
         list: Some(listing(base.path(), &tags)),
+        ..Trust::empty()
     };
     let source = Base::Folder(base.path().to_owned());
     assert_eq!(resolve(&source, &trust, "nightly").unwrap(), BUILD);
@@ -217,11 +214,7 @@ fn the_hosts_are_the_lists_bases_once_there_is_one() {
             .map(|host| host.url("t", "f"))
             .collect()
     };
-    let mut trust = Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
-        list: None,
-    };
+    let mut trust = Trust::empty();
     assert_eq!(urls(&trust), ["https://built.in/t/f"]);
     let mut list = listing(Path::new("nowhere"), &[]);
     list.bases = vec!["https://moved.to/{tag}/{file}".into()];
@@ -282,9 +275,8 @@ fn unpacked_build_data_is_checked_again_before_use() {
     let tag = format!("sdk-{BUILD}");
     let listed = || listing(base.path(), &[&tag]);
     let trust = |list| Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
         list: Some(list),
+        ..Trust::empty()
     };
     assert_eq!(
         build_data_from(&gone, &trust(listed()), project.path(), BUILD).unwrap(),
@@ -317,9 +309,8 @@ fn a_listed_sdk_file_must_be_the_one_the_list_pins() {
             .unwrap();
         pin.sha256 = "00".repeat(32);
         let trust = Trust {
-            keys: Vec::new(),
-            kept_keys: Vec::new(),
             list: Some(list),
+            ..Trust::empty()
         };
         let project = tempfile::tempdir().unwrap();
         let error = if name == build_data::ARCHIVE {
@@ -344,11 +335,7 @@ fn a_nightly_needs_the_signed_list_on_horizons_hosts() {
         bases: vec!["http://127.0.0.1:9/{tag}/{file}".into()],
         records: PathBuf::new(),
     };
-    let trust = Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
-        list: None,
-    };
+    let trust = Trust::empty();
     for text in ["nightly", "nightly-2026-12-06"] {
         let error = resolve(&base, &trust, text).unwrap_err();
         assert!(
@@ -367,9 +354,8 @@ fn a_cached_listed_sdk_is_checked_against_todays_list() {
     let tag = format!("sdk-{BUILD}");
     let list = listing(base.path(), &[&tag]);
     let trust = |list: Releases| Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
         list: Some(list),
+        ..Trust::empty()
     };
     let project = tempfile::tempdir().unwrap();
     let dir = project.path().join(CACHE).join(BUILD);
@@ -630,9 +616,8 @@ fn a_kept_sdk_is_used_only_while_it_still_checks() {
                 .for_each(|f| f.sha256 = "00".repeat(32));
         }
         Trust {
-            keys: Vec::new(),
-            kept_keys: Vec::new(),
             list: Some(list),
+            ..Trust::empty()
         }
     };
     assert_eq!(reuse(&listed(None)).unwrap(), BUILD);
@@ -739,6 +724,7 @@ fn unstamped_build_data_is_unpacked_again_or_refused() {
         keys: vec![key],
         kept_keys: vec![key],
         list: Some(listing(hosts.path(), &tags)),
+        ..Trust::empty()
     };
     let moved = Base::Folder(hosts.path().to_owned());
     let BuildDataError::MovedOn(why) =
@@ -991,4 +977,271 @@ fn only_a_release_every_host_lacks_has_moved_on() {
     let error = read(&Base::Folder(empty.path().to_owned()), &trusting(key)).unwrap_err();
     assert!(matches!(error, BuildDataError::MovedOn(_)), "{error:?}");
     assert!(into.join("deps/a.rmeta").is_file());
+}
+
+struct TestChain {
+    root: horizon_release_sign::SigningKey,
+    releases: horizon_release_sign::SigningKey,
+}
+
+impl TestChain {
+    fn new() -> Self {
+        Self {
+            root: horizon_release_sign::SigningKey::generate().unwrap().0,
+            releases: horizon_release_sign::SigningKey::generate().unwrap().0,
+        }
+    }
+
+    fn anchor(&self) -> Anchor<'static> {
+        use horizon_release_sign::dist::{Envelope, Kind, Root};
+        let body = serde_json::json!({
+            "root": {"keys": [self.root.public_base64()], "threshold": 1},
+            "releases": [self.releases.public_base64()],
+            "launcher": [],
+            "registry": [],
+            "floors": {"releases": 0, "registry": 0},
+        });
+        let payload =
+            dist::make_payload(Kind::Roles, 1, 0, "2026-12-10", body.to_string().as_bytes())
+                .unwrap();
+        let mut envelope = Envelope::new(&payload);
+        envelope.sign(Kind::Roles, &self.root).unwrap();
+        let bytes: &'static [u8] = Box::leak(envelope.to_bytes().into_boxed_slice());
+        let chain: &'static [&'static [u8]] = Box::leak(vec![bytes].into_boxed_slice());
+        Anchor {
+            root: Root::new(vec![self.root.public()], 1).unwrap(),
+            chain,
+        }
+    }
+
+    fn signed_releases(
+        &self,
+        epoch: u64,
+        seq: u64,
+        base: &Path,
+        tags: &[&str],
+        bases: &[&str],
+        signer: &horizon_release_sign::SigningKey,
+    ) -> Vec<u8> {
+        use horizon_release_sign::dist::{Envelope, Kind};
+        let list = listing(base, tags);
+        let tags_json: Vec<_> = list
+            .tags
+            .iter()
+            .map(|t| {
+                let files: Vec<_> = t
+                    .files
+                    .iter()
+                    .map(|f| {
+                        serde_json::json!({
+                            "name": f.name,
+                            "sha256": f.sha256,
+                            "size": f.size,
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "tag": t.tag,
+                    "title": t.title,
+                    "sums": "0".repeat(64),
+                    "files": files,
+                })
+            })
+            .collect();
+        let body = serde_json::json!({
+            "tags": tags_json,
+            "bases": bases,
+        });
+        let payload = dist::make_payload(
+            Kind::Releases,
+            epoch,
+            seq,
+            "2026-12-13",
+            body.to_string().as_bytes(),
+        )
+        .unwrap();
+        let mut envelope = Envelope::new(&payload);
+        envelope.sign(Kind::Releases, signer).unwrap();
+        envelope.to_bytes()
+    }
+
+    fn seed_releases(records: &Path, anchor: &Anchor<'static>, bytes: &[u8]) {
+        dist_store::private_dir(records, anchor).unwrap();
+        let state = dist_store::state_dir(records, anchor);
+        fs::write(state.join(".lock"), "").unwrap();
+        fs::write(state.join("releases.json"), bytes).unwrap();
+    }
+}
+
+/// As [`serve`], incrementing `releases_hits` on every request for `dist/releases.json`.
+fn serve_counting(
+    roots: Vec<PathBuf>,
+    releases_hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> u16 {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::Ordering;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let mut header = String::new();
+            while reader.read_line(&mut header).unwrap() > 2 {
+                header.clear();
+            }
+            let path = line.split(' ').nth(1).unwrap_or_default();
+            if path.ends_with("/dist/releases.json") {
+                releases_hits.fetch_add(1, Ordering::SeqCst);
+            }
+            let body = path
+                .trim_start_matches('/')
+                .split_once('/')
+                .and_then(|(i, rest)| fs::read(roots[i.parse::<usize>().ok()?].join(rest)).ok());
+            let _ = match body {
+                Some(body) => write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .and_then(|()| stream.write_all(&body)),
+                None => stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ),
+            };
+        }
+    });
+    port
+}
+
+/// A valid cached releases list from before an SDK was published refreshes once when that SDK tag
+/// is missing, instead of falling straight through to `by_name` against the releases-list role key.
+#[test]
+fn a_stale_releases_list_refreshes_once_on_missing_sdk_tag() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let chain = TestChain::new();
+    let anchor = chain.anchor();
+    let host_dir = tempfile::tempdir().unwrap();
+    // Signed with a separate release signing key, not the releases-list role key.
+    let _release_key = release_in(host_dir.path(), BUILD, None);
+    let hits = std::sync::Arc::new(AtomicUsize::new(0));
+    let port = serve_counting(vec![host_dir.path().to_owned()], hits.clone());
+    let base_url = format!("http://127.0.0.1:{port}/0/{{tag}}/{{file}}");
+
+    let tag = format!("sdk-{BUILD}");
+    let old_list = chain.signed_releases(1, 1, host_dir.path(), &[], &[], &chain.releases);
+    let new_list = chain.signed_releases(1, 2, host_dir.path(), &[&tag], &[], &chain.releases);
+    fs::create_dir_all(host_dir.path().join("dist")).unwrap();
+    fs::write(host_dir.path().join("dist/releases.json"), &new_list).unwrap();
+
+    let home = tempfile::tempdir().unwrap();
+    let records = home.path().join("dist");
+    TestChain::seed_releases(&records, &anchor, &old_list);
+    let base = Base::Dist {
+        bases: vec![base_url.clone()],
+        records: records.clone(),
+    };
+
+    let trust = Trust::read_with(&base, anchor.clone(), false).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert!(trust.list.as_ref().unwrap().tag(&tag).is_none());
+
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path().join(DIR);
+    fetch(&base, &trust, BUILD, &dir, true).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(dir.join("api/deps/a.rmeta").is_file());
+
+    // The refreshed list is now stored on disk: a subsequent read + fetch does not refresh again.
+    let trust_again = Trust::read_with(&base, anchor.clone(), false).unwrap();
+    assert!(trust_again.list.as_ref().unwrap().tag(&tag).is_some());
+    fetch(
+        &base,
+        &trust_again,
+        BUILD,
+        &project.path().join("other"),
+        false,
+    )
+    .unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+    // `build_data_from` also refreshes once on a missing tag and uses the refreshed pins.
+    let home2 = tempfile::tempdir().unwrap();
+    let records2 = home2.path().join("dist");
+    TestChain::seed_releases(&records2, &anchor, &old_list);
+    let base2 = Base::Dist {
+        bases: vec![base_url],
+        records: records2,
+    };
+    let trust2 = Trust::read_with(&base2, anchor, false).unwrap();
+    let project2 = tempfile::tempdir().unwrap();
+    let into = build_data_from(&base2, &trust2, project2.path(), BUILD).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert!(into.join("deps/a.rmeta").is_file());
+}
+
+/// Refreshing on a missing SDK tag preserves signature verification, rollback protection, and the
+/// once-per-read refresh bound before falling back to `by_name`.
+#[test]
+fn a_missing_sdk_tag_refresh_preserves_signature_and_rollback_checks() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let chain = TestChain::new();
+    let anchor = chain.anchor();
+    let host_dir = tempfile::tempdir().unwrap();
+    let _release_key = release_in(host_dir.path(), BUILD, None);
+    let hits = std::sync::Arc::new(AtomicUsize::new(0));
+    let port = serve_counting(vec![host_dir.path().to_owned()], hits.clone());
+    let base_url = format!("http://127.0.0.1:{port}/0/{{tag}}/{{file}}");
+
+    let tag = format!("sdk-{BUILD}");
+    let stored_list = chain.signed_releases(1, 2, host_dir.path(), &[], &[], &chain.releases);
+    fs::create_dir_all(host_dir.path().join("dist")).unwrap();
+
+    let home = tempfile::tempdir().unwrap();
+    let records = home.path().join("dist");
+    TestChain::seed_releases(&records, &anchor, &stored_list);
+    let base = Base::Dist {
+        bases: vec![base_url.clone()],
+        records: records.clone(),
+    };
+    let project = tempfile::tempdir().unwrap();
+
+    // A forged releases list (signed by an untrusted key) is refused; fallback checks signatures.
+    let untrusted = horizon_release_sign::SigningKey::generate().unwrap().0;
+    let forged = chain.signed_releases(1, 3, host_dir.path(), &[&tag], &[], &untrusted);
+    fs::write(host_dir.path().join("dist/releases.json"), &forged).unwrap();
+    let trust = Trust::read_with(&base, anchor.clone(), false).unwrap();
+    let err = fetch(&base, &trust, BUILD, &project.path().join("forged"), false).unwrap_err();
+    assert!(err.contains("signature doesn't match"), "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let snap = dist_store::snapshot(&records, &anchor).unwrap();
+    assert_eq!(snap.list(dist::Kind::Releases).unwrap().seq, 2);
+
+    // A rolled-back releases list (seq 1 < stored seq 2) is refused even when validly signed.
+    let rollback = chain.signed_releases(1, 1, host_dir.path(), &[&tag], &[], &chain.releases);
+    fs::write(host_dir.path().join("dist/releases.json"), &rollback).unwrap();
+    let trust = Trust::read_with(&base, anchor.clone(), false).unwrap();
+    let err = fetch(
+        &base,
+        &trust,
+        BUILD,
+        &project.path().join("rollback"),
+        false,
+    )
+    .unwrap_err();
+    assert!(err.contains("signature doesn't match"), "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    let snap = dist_store::snapshot(&records, &anchor).unwrap();
+    assert_eq!(snap.list(dist::Kind::Releases).unwrap().seq, 2);
+
+    // A reading that already refreshed does not refresh a second time when the tag is still absent.
+    let still_missing = chain.signed_releases(1, 3, host_dir.path(), &[], &[], &chain.releases);
+    fs::write(host_dir.path().join("dist/releases.json"), &still_missing).unwrap();
+    let trust = Trust::read_with(&base, anchor, true).unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    let err = fetch(&base, &trust, BUILD, &project.path().join("missing"), false).unwrap_err();
+    assert!(err.contains("signature doesn't match"), "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
 }

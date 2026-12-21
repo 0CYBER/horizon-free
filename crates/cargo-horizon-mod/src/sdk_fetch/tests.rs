@@ -55,7 +55,7 @@ fn trusting(key: PublicKey) -> Trust {
     Trust {
         keys: vec![key],
         kept_keys: vec![key],
-        list: None,
+        ..Trust::empty()
     }
 }
 
@@ -210,81 +210,23 @@ fn a_build_is_named_by_sha_short_sha_or_nightly() {
     )
     .unwrap();
     let base = Base::Folder(base.path().to_owned());
+    assert_eq!(resolve(&base, &Trust::empty(), BUILD).unwrap(), BUILD);
+    assert_eq!(resolve(&base, &Trust::empty(), "0123456").unwrap(), BUILD);
     assert_eq!(
-        resolve(
-            &base,
-            &Trust {
-                keys: Vec::new(),
-                kept_keys: Vec::new(),
-                list: None
-            },
-            BUILD
-        )
-        .unwrap(),
+        resolve(&base, &Trust::empty(), "nightly-2026-11-13").unwrap(),
         BUILD
     );
-    assert_eq!(
-        resolve(
-            &base,
-            &Trust {
-                keys: Vec::new(),
-                kept_keys: Vec::new(),
-                list: None
-            },
-            "0123456"
-        )
-        .unwrap(),
-        BUILD
-    );
-    assert_eq!(
-        resolve(
-            &base,
-            &Trust {
-                keys: Vec::new(),
-                kept_keys: Vec::new(),
-                list: None
-            },
-            "nightly-2026-11-13"
-        )
-        .unwrap(),
-        BUILD
-    );
-    let error = resolve(
-        &base,
-        &Trust {
-            keys: Vec::new(),
-            kept_keys: Vec::new(),
-            list: None,
-        },
-        "nightly",
-    )
-    .unwrap_err();
+    let error = resolve(&base, &Trust::empty(), "nightly").unwrap_err();
     assert!(error.starts_with("Nightly nightly has no SDK"), "{error}");
     assert!(
-        resolve(
-            &base,
-            &Trust {
-                keys: Vec::new(),
-                kept_keys: Vec::new(),
-                list: None
-            },
-            "89abcde"
-        )
-        .unwrap_err()
-        .contains("no SDK release")
+        resolve(&base, &Trust::empty(), "89abcde")
+            .unwrap_err()
+            .contains("no SDK release")
     );
     assert!(
-        resolve(
-            &base,
-            &Trust {
-                keys: Vec::new(),
-                kept_keys: Vec::new(),
-                list: None
-            },
-            "main"
-        )
-        .unwrap_err()
-        .contains("is not a build")
+        resolve(&base, &Trust::empty(), "main")
+            .unwrap_err()
+            .contains("is not a build")
     );
 }
 
@@ -309,16 +251,7 @@ fn a_nightly_name_is_only_nightly_or_a_dated_one() {
         "nightly-2026-11-130",
         "nightly-",
     ] {
-        let error = resolve(
-            &base,
-            &Trust {
-                keys: Vec::new(),
-                kept_keys: Vec::new(),
-                list: None,
-            },
-            text,
-        )
-        .unwrap_err();
+        let error = resolve(&base, &Trust::empty(), text).unwrap_err();
         assert!(error.contains("is not a build"), "{text}: {error}");
     }
 }
@@ -555,11 +488,7 @@ fn prepared_sdk_refuses_missing_stale_corrupt_or_linked_sdk_without_writing() {
     // Missing .horizon/sdk: fails naming preparation command and creates nothing.
     let missing = tempfile::tempdir().unwrap();
     write_pinned_manifest(missing.path(), BUILD);
-    let empty_trust = Trust {
-        keys: Vec::new(),
-        kept_keys: Vec::new(),
-        list: None,
-    };
+    let empty_trust = Trust::empty();
     let err = prepared_sdk_with(&empty_trust, missing.path()).unwrap_err();
     assert!(err.contains("cargo horizon-mod check"), "{err}");
     assert!(!missing.path().join(".horizon").exists());
