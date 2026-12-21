@@ -71,7 +71,7 @@ Vanilla Minecraft: Java Edition 26.3, and nothing else.
   the renderer takes vanilla's path and the compositor does nothing, so the engine still plays 1:1 vanilla.
   Splitscreen, the feature that uses it, is platform (below).
 - **Examples:** `horizon-world` (`worldgen/`, `level/redstone.rs`), `horizon-protocol` (`packets/`),
-  `horizon-items`, `horizon-command`, `horizon-core`, `game/creatures.rs`, `game/integrated.rs`, `gfx.rs`,
+  `horizon-items`, `horizon-command`, `horizon-core`, `game/mobs/creatures/`, `game/world/integrated.rs`, `gfx.rs`,
   `mesher.rs`, `streaming.rs`, `lan/`.
 - **Never:** a mod hook's implementation, a shader or pack format vanilla doesn't read, a setting or screen vanilla
   doesn't have, a network address vanilla doesn't contact, Horizon branding.
@@ -107,7 +107,7 @@ public API that mods, desktop-class ports and the Horizon layer build on.
   Horizon feature builds on them instead of editing or copying engine code.
 - **Examples:** `horizon-shader-api`, `horizon-shaders`, `horizon-optifine` (`cem/`), `horizon-polytone`, `horizon-pack-formats`,
   `horizon-hdr`, `horizon-dualsense`, `horizon-mods`, `horizon-anticheat`, `horizon-mcp`,
-  `horizon-theme`. Still in engine crates today: `game/mod_api_host.rs`, `game/native_*.rs`, `shader_ui.rs`,
+  `horizon-theme`. Still in engine crates today: `game/modding/mod_api_host.rs`, `game/modding/native_*.rs`, `shader_ui.rs`,
   `hdr_calibration.rs`.
 - **Never:** a built-in address (every address comes from the player, a file or a setting), anything that names
   a Horizon crate, cosmetics, the shop, official or partner servers, uploads to playhorizon.dev.
@@ -120,14 +120,14 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
 
 - **Controllers:** the pad backend (gilrs), bindings, deadzones and the look curve, button glyphs, the pad's menu
   navigation and cursor, the controller settings, DualSense, Xbox One and DualShock 4 output. Today in
-  `horizon-client-input/src/gamepad.rs`, `game/pad.rs`, `game/pad_*.rs` and `game/pad/`,
+  `horizon-client-input/src/gamepad.rs`, `game/interface/pad/`, `game/interface/pad_*.rs` and `game/interface/pad_menu/`,
   `horizon-controllers` (`pad_cursor.rs`, re-exported as `horizon_client_render::pad_cursor`),
   `pad_glyph.rs`, `controller_ui.rs`, and `horizon-dualsense`. The engine's hooks:
   - **Actions.** Every input the game reads is an `Action`, vanilla's key mappings (`horizon-client-input/src/actions.rs`),
     and code asks whether an action is held (`held.rs`), never a key. A pad presses and holds actions like a
     keyboard does. This hook exists today.
   - **Movement and look.** An analog move vector and a look delta that the player's movement reads instead of
-    keys (today `game/pad.rs` calls `gamepad::move_vector` and `Game::look_turn` itself).
+    keys (today `game/interface/pad/mod.rs` calls `gamepad::move_vector` and `Game::look_turn` itself).
   - **Menu focus.** Screens say which widget has focus and take "move focus" and "press" (today the pad's
     cursor drives vanilla's screens through mouse events).
   - **Glyphs.** Engine widgets, `hud_kit` hints, the settings shell and the on-screen keyboard ask a
@@ -139,8 +139,8 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
   The last two become a registered input source, a trait in the engine that the platform's pad code implements,
   in M6. Until then the pad code stays in its own modules, so that move is a pure file move.
 - **Splitscreen:** more local players, each its own `Game` joined to P1's server thread through memory; which
-  device drives which player; the setup screen, window layouts and profiles. Today in `game/split.rs` and
-  `game/split/`, `split_profiles.rs`, `split_ui.rs`, and `horizon-splitscreen` (`split_layout.rs`,
+  device drives which player; the setup screen, window layouts and profiles. Today in
+  `game/runtime/split/`, `split_profiles.rs`, `split_ui.rs`, and `horizon-splitscreen` (`split_layout.rs`,
   `split_map.rs`, still under the engine crates until the rest moves). It draws through the
   engine's compositor (see [Engine](#engine)), and its input comes through the input hooks above, one input
   source per player.
@@ -159,7 +159,7 @@ exposes. Ports to consoles and handhelds need them, and other projects can build
   the GUI layer, take input and focus. The platform gives the page API stable types (as #1608 does for the mod
   API). Horizon Settings, the controller pages and the PvP & HUD page all become clients of it.
 - **PvP & HUD:** the HUD widget framework (placing, sizing and toggling HUD elements: `hud_kit.rs` and `hud_kit/`,
-  `extras_hud.rs`, `game/hud_room.rs`, `game/hud_editor.rs`) is platform. `hud_layout.rs` is vanilla's `Hud` as draw
+  `extras_hud.rs`, `game/interface/hud_room.rs`, `game/interface/hud_editor.rs`) is platform. `hud_layout.rs` is vanilla's `Hud` as draw
   calls, which the parity fixture compares with the vanilla client: engine, like `hud_overlays.rs`. The PvP presets
   and Horizon's own widgets (keystrokes, CPS, reach readout, `pvp.rs`) are Horizon extras, and candidates to become
   native mods. The widgets' model (`pvp_hud.rs`: their lines, sizes, keys and places) is in `horizon-pvp-hud`,
@@ -176,7 +176,7 @@ Horizon's own extras and its product, and every built-in address of an outside s
 - **Examples:** `horizon-addresses`, `horizon-cosmetics`, `horizon-friends`, `horizon-relay`, `horizon-telemetry`,
   `horizon-perf-share`, `horizon-release-sign`, `horizon-server`, `horizon-mod-registry`, `horizon-heartbeat`,
   `horizon-official`, `horizon-official-servers`, `horizon-discord`, `launcher/`. Still in engine crates today:
-  `game/cosmetics.rs`, `game/cosmetics/emotes.rs`, `game/extras.rs` and `game/extras/`, `extras_ui.rs`, `pvp.rs`.
+  `game/interface/cosmetics/`, `game/interface/extras.rs` and `game/interface/extras/`, `extras_ui.rs`, `pvp.rs`.
 - **Rules:**
   - It uses the platform's public API only, never the engine.
   - Until it moves, every Horizon feature in the game sits behind the `horizon-extras` feature
@@ -364,7 +364,7 @@ hook (#14081), `seat()` (#14096).
   no allocation, no draw call and no file. A vanilla build (horizon-client, horizon-plain) is unchanged.
 - Visible text is a translation key the registrant ships in its lang files ([Lang files](#lang-files-horizon_platformlang)),
   never English in code. Values a player typed (a name, a path) are the exception.
-- Splitscreen players are one process, one thread, each `Game` in turn (`game/split.rs`), so a crate's statics
+- Splitscreen players are one process, one thread, each `Game` in turn (`game/runtime/split/`), so a crate's statics
   are shared by them. Every call (stores, pages, layers, hooks) happens on one player's turn, and
   `horizon_platform::hooks::seat()` (0 for P1) says whose: a crate keeps per-player state indexed by it.
 - The enums are `#[non_exhaustive]`: a new row, act or place is an addition, not a break.
@@ -481,7 +481,7 @@ pub trait Layer: Sync {
 }
 ```
 
-- Layers draw in the HUD pass where the extras do (`game/extras.rs`, `draw_extras`, beside the native mods' HUD
+- Layers draw in the HUD pass where the extras do (`game/interface/extras.rs`, `draw_extras`, beside the native mods' HUD
   boxes), in the order they registered. They are hidden with F1, and a corner the debug screen covers is
   `None`, as for mods' boxes.
 - With no layer registered the engine builds no canvas.
@@ -529,7 +529,7 @@ pub fn update(change: impl FnOnce(&mut Look));  // the player whose turn it is (
 ```
 
 - Pushed, not asked: a crate changes its own fields when its settings load or change (several crates share the
-  look, each keeping to its fields), and the engine reads it where it draws (`game/look.rs`, the only reader).
+  look, each keeping to its fields), and the engine reads it where it draws (`game/interface/look.rs`, the only reader).
   Nothing is called per frame, and a seat nothing changed sees vanilla's.
 - A knob is named by what it changes in the picture or the sound, never by the feature that uses it. A new knob
   is a field added with vanilla's value as its default.
@@ -741,7 +741,7 @@ Vanilla's endpoints (engine, the same as Java Edition):
 | `discovery.minecraftservices.com`, `api.minecraftservices.com` | services discovery, profile keys, player certificates | `auth.rs`, `horizon-server-files/src/profiles.rs` |
 | `textures.minecraft.net` | skins and capes | `skins.rs` |
 | `pc.realms.minecraft.net`, `java.frontend.realms.minecraft-services.net` | Realms | `realms/client.rs` |
-| `aka.ms/…`, `bugs.mojang.com/…` | vanilla's help links (accessibility, moderation, EULA, Realms terms) and the `bad_respawn_point` death message's bug tracker link, opened only on a click | `game/options.rs`, `game/screens.rs`, `game/combat.rs`, `ban_notice.rs`, `realms.rs`, `eula.rs` |
+| `aka.ms/…`, `bugs.mojang.com/…` | vanilla's help links (accessibility, moderation, EULA, Realms terms) and the `bad_respawn_point` death message's bug tracker link, opened only on a click | `game/interface/options.rs`, `game/interface/screens.rs`, `game/items/combat.rs`, `ban_notice.rs`, `realms.rs`, `eula.rs` |
 | `libraries.minecraft.net`, `piston-meta.mojang.com`, `resources.download.minecraft.net` | the vanilla jars, libraries and assets | `horizon-prepare`, launcher |
 
 Horizon's own and third-party addresses (Horizon layer):

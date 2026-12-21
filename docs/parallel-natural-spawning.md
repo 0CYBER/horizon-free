@@ -58,7 +58,7 @@ and the state it proposes against do not depend on the lane that takes it, and t
 
 ## The level a lane reads
 
-`GameLevel` (`game/natural_spawning.rs`) is `Level<'g, H>`: `H` is the `&Game` of the serial pass (it answers the mods
+`GameLevel` (`game/mobs/natural_spawning.rs`) is `Level<'g, H>`: `H` is the `&Game` of the serial pass (it answers the mods
 and the scan of the mobs) or `NoGame` in a lane. What a level reads of the game besides its `MobWorld` is in
 `SpawnHost`, plain shared borrows. A lane's level has its own `pending` boxes and lazy caches; the grid of the mobs
 and of the players is built once for all lanes. The `MobWorld` of a lane comes from the same recipe the mob islands use

@@ -176,7 +176,7 @@ Limits, checked by `Item::parse` with the item's own (vertices, parts, texture):
 `Emote::pose_body` poses the six bones at a time and weight (the blend), `Emote::pose_props` the
 props; `Playing` is an emote someone plays (its start, its cancel) and gives its time and weight.
 
-### Playing an emote (`game/cosmetics/emotes.rs`, `game/cosmetics/emote_wheel.rs`)
+### Playing an emote (`game/interface/cosmetics/emotes.rs`, `game/interface/cosmetics/emote_wheel.rs`)
 
 - **The wheel**: *Emote Wheel* (`key.emote`, **B** by default: no vanilla key uses it; Controls
   rebinds it, kept as `emoteKey` in `horizon-extras.txt` so `options.txt` stays vanilla's, and so
@@ -313,7 +313,7 @@ same cached `/v1/worn` answers as what they wear (no request of its own, nothing
     player's own model by the signed-in account's UUID, as on an online server; *My cosmetics*
     decides, with no setting of its own. Only the own model: on an offline server anyone can take
     any name, so other players are still asked by the UUID the server gives them.
-- **Name tag styles** (`game/names.rs`): the badge, 8 text pixels square, after the name and a
+- **Name tag styles** (`game/interface/names.rs`): the badge, 8 text pixels square, after the name and a
   one-pixel line in the style's colour under the name's background, in the name tag's own pass
   (the badge is in the atlas like the other items' textures). Horizon's mark goes before the name.
 - **Over tall items** (`names::cosmetic_lift`, Horizon only): a player wearing an item whose
@@ -323,12 +323,12 @@ same cached `/v1/worn` answers as what they wear (no request of its own, nothing
   tag stays at vanilla's height, as does the tag of anyone whose items aren't drawn (others'
   cosmetics on *Name tags only* or *Hidden*, *My cosmetics* hidden, a helmet over a hat). Cost:
   one max over the worn items per tag drawn, inside the look the mark already does.
-- **Drawing** (`game/cosmetics.rs`): an item's texture takes one of the skin atlas's 64×64 slots
+- **Drawing** (`game/interface/cosmetics/mod.rs`): an item's texture takes one of the skin atlas's 64×64 slots
   and its boxes are posed on the wearer's bone each frame, through the same GPU skin path as the
   player model (the CPU path where that is off), lit and culled with the player. A helmet hides a
   head item, an elytra or cape a back item. The third person view and the
   inventory's player preview show your own.
-- **Companions, trails and auras** (`game/cosmetics/fx.rs`), drawn only by the game, never sent to
+- **Companions, trails and auras** (`game/interface/cosmetics/fx.rs`), drawn only by the game, never sent to
   a server, never an entity: nothing collides with them or can be hit through them.
   - A *companion* is posed on no bone. Each frame its place moves toward the anchor (in the
     wearer's model space, turned with the body) by `follow::Follow::step`, a lag of `lag` ticks

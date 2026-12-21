@@ -198,14 +198,14 @@ Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python 
 | Resource packs | L: `packs.rs` + `packs/`, `pack_screen.rs`, `atlas_sources.rs`, `sprites.rs`, `mipmap.rs`, `model_library.rs`, `font.rs`, `mobs/cem.rs` + `mobs/cem_anim.rs` (OptiFine/EMF entity models and their animations); `horizon-client-core/src/lang.rs`; crates `horizon-assets`, `horizon-optifine`; G: `packs.rs` |
 | Agent control | L: `control.rs` (socket), `crates/horizon-ctl/`; G: `runtime/control.rs`, `agent.rs`, `events.rs`, `runtime/ui_control.rs` ([agent-control.md](agent-control.md)) |
 | Mods | crate `horizon-mod-package`; G: `runtime/hot_paths/mods.rs`; L: `mod_content.rs`, `mod_list.rs` |
-| Horizon extras, settings | L: `extras.rs`, `graphics.rs`, `settings.rs`, `minimap.rs`; G: `interface/extras.rs` + `extras/` (each extra's glue: `interface/extras/mouse_tweaks.rs`, `interface/extras/sorting.rs`, `entities/pvp.rs`, `interface/extras/reconnect.rs`), `interface/options.rs` |
+| Horizon extras, settings | L: `extras.rs`, `graphics.rs`, `settings.rs`, `minimap.rs`; G: `interface/extras.rs` + `extras/` (each extra's glue: `entities/pvp.rs`, `interface/extras/reconnect.rs`); Mouse Tweaks and sorting are the built-in `extras/mods/inventory` mod, `interface/options.rs` |
 
 ## How `Game` is organised
 
 - `struct Game` (`game.rs`) holds everything. `game.rs` keeps the core (tick, render, input, inventory, world open/close) and each `game/<feature>.rs` adds an `impl Game<'_>` block for one feature, with its own state types. Fields stay private to the gameplay module and its descendants.
 - Find a feature's code: `grep -rn "fn tick_<thing>\|fn <verb>_<thing>" crates/horizon-client/src/game*`; the file is usually `game/<thing>s.rs`. Who calls it: grep the name in `game.rs`'s `fn tick` / `fn tick_world`.
 - Fields that say which mode runs: `remote` (this window is a client of a server: multiplayer, LAN guest, or single player on its server thread), `lan` (`LanHost`: this world is open to the network), `integrated` (the window's own server thread), `serving` (this `Game` *is* that server thread), `options.dedicated`. `fn tick` returns `tick_remote()` when `remote` is set; a server ticks its levels (`fn tick_world`).
-- A server's players run through the shared gameplay code: `as_guest` swaps the guest's state (position, inventory, mode, mining, item use) into `Game` for one call (`game/lan_actions.rs`), and `levels.rs` swaps whole dimensions in the same way. Changes reach clients through the block log, level events and the entity tracker (`lan/tracking.rs`, `game/network/lan_entities.rs`).
+- A server's players run through the shared gameplay code: `as_guest` swaps the guest's state (position, inventory, mode, mining, item use) into `Game` for one call (`game/network/lan_actions/turns.rs`), and `levels.rs` swaps whole dimensions in the same way. Changes reach clients through the block log, level events and the entity tracker (`lan/tracking.rs`, `game/network/lan_entities.rs`).
 - Shared read-only data: `Resources` (`res`: blocks, items, recipes, mob types, biomes) and `PackResources` (`pack`), both in `game.rs`, their methods in `game/runtime/resource_tables.rs`.
 
 ## Single player runs on a server thread
