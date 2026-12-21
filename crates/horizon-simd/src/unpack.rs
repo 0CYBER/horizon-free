@@ -347,6 +347,233 @@ pub fn unpack_u8_to_u16_with_isa(words: &[u64], out: &mut [u16], isa: Isa) {
     unpack_u8_to_u16_scalar(words, out);
 }
 
+/// Scans one 256-entry 4-bit packed plane (`16` `u64` words = `256` nibbles, low nibble first),
+/// maps each nibble through `lut`, ANDs with `rem[col]`, stores `hits_out[col] = lut[nib] & rem[col]`,
+/// and returns a 256-bit bitmask (`[u64; 4]`) of columns where `hits_out[col] != 0`, using the
+/// cached runtime-detected ISA (honoring `HORIZON_SIMD`).
+///
+/// Bit `col & 63` of `return[col >> 6]` is `1` iff `(lut[nib(col)] & rem[col]) != 0`.
+#[inline]
+pub fn scan_u4_plane_hits(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    scan_u4_plane_hits_with_isa(words, lut, rem, hits_out, Isa::detect())
+}
+
+/// Scans one 256-entry 4-bit packed plane through `lut`, ANDs with `rem`, stores `hits_out`, and
+/// returns the 256-bit non-zero hit bitmask (`[u64; 4]`) using the requested `isa` (falling back
+/// to scalar if `isa` is unsupported on this CPU or on big-endian targets).
+#[inline]
+#[allow(clippy::match_single_binding)]
+pub fn scan_u4_plane_hits_with_isa(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+    isa: Isa,
+) -> [u64; 4] {
+    #[cfg(target_endian = "little")]
+    match isa {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx512F if Avx512FToken::try_new().is_some() => {
+            // SAFETY: `Avx512FToken::try_new()` proves AVX2 support (AVX-512F implies AVX2 in
+            // `Avx512FToken`); fixed-size array references guarantee exact buffer bounds.
+            return unsafe { scan_u4_plane_hits_avx2(words, lut, rem, hits_out) };
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx2 if Avx2Token::try_new().is_some() => {
+            // SAFETY: `Avx2Token::try_new()` proves AVX2 support; fixed-size array references
+            // guarantee exact buffer bounds.
+            return unsafe { scan_u4_plane_hits_avx2(words, lut, rem, hits_out) };
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Sse41 if Sse41Token::try_new().is_some() => {
+            // SAFETY: `Sse41Token::try_new()` proves SSE4.1 (and SSSE3) support; fixed-size array
+            // references guarantee exact buffer bounds.
+            return unsafe { scan_u4_plane_hits_sse41(words, lut, rem, hits_out) };
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon if NeonToken::try_new().is_some() => {
+            // SAFETY: `NeonToken::try_new()` proves NEON support; fixed-size array references
+            // guarantee exact buffer bounds.
+            return unsafe { scan_u4_plane_hits_neon(words, lut, rem, hits_out) };
+        }
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        Isa::Wasm128 if Wasm128Token::try_new().is_some() => {
+            return scan_u4_plane_hits_wasm128(words, lut, rem, hits_out);
+        }
+        _ => {}
+    }
+
+    #[cfg(not(target_endian = "little"))]
+    let _ = isa;
+
+    scan_u4_plane_hits_scalar(words, lut, rem, hits_out)
+}
+
+/// Scans descending Y-planes (`y = 15..0`) of a 4-bit packed 16×16×16 section (`256` `u64` words
+/// in `(y << 8) | (z << 4) | x` order) inside a single SIMD dispatch, mapping nibbles through
+/// `lut`, updating `rem`, `heights`, and `remaining_per_map`, and stopping early once all
+/// `map_count` maps have `remaining_per_map[m] == 0`.
+///
+/// Uses the cached runtime-detected ISA (honoring `HORIZON_SIMD`).
+///
+/// # Panics
+/// Panics if `map_count > 7`.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn scan_u4_section_heights(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) {
+    scan_u4_section_heights_with_isa(
+        words,
+        lut,
+        base_rel_height,
+        map_count,
+        rem,
+        heights,
+        remaining_per_map,
+        Isa::detect(),
+    );
+}
+
+/// Same as [`scan_u4_section_heights`], using the requested `isa` (falling back to scalar if
+/// unsupported on this CPU or on big-endian targets).
+///
+/// Dispatches once per section so `lut` stays in SIMD registers across all 16 Y-planes with zero
+/// per-plane feature checks and zero inter-plane `vzeroupper` transitions.
+///
+/// # Panics
+/// Panics if `map_count > 7`.
+#[inline]
+#[allow(clippy::match_single_binding, clippy::too_many_arguments)]
+pub fn scan_u4_section_heights_with_isa(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+    isa: Isa,
+) {
+    assert!(
+        map_count <= 7,
+        "scan_u4_section_heights: map_count ({map_count}) > 7"
+    );
+    if map_count == 0 {
+        return;
+    }
+
+    #[cfg(target_endian = "little")]
+    match isa {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx512F if Avx512FToken::try_new().is_some() => {
+            // SAFETY: `Avx512FToken::try_new()` proves AVX2 support; fixed-size array references
+            // guarantee exact buffer bounds and `map_count <= 7` is asserted above.
+            unsafe {
+                scan_u4_section_heights_avx2(
+                    words,
+                    lut,
+                    base_rel_height,
+                    map_count,
+                    rem,
+                    heights,
+                    remaining_per_map,
+                );
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx2 if Avx2Token::try_new().is_some() => {
+            // SAFETY: `Avx2Token::try_new()` proves AVX2 support; fixed-size array references
+            // guarantee exact buffer bounds and `map_count <= 7` is asserted above.
+            unsafe {
+                scan_u4_section_heights_avx2(
+                    words,
+                    lut,
+                    base_rel_height,
+                    map_count,
+                    rem,
+                    heights,
+                    remaining_per_map,
+                );
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Sse41 if Sse41Token::try_new().is_some() => {
+            // SAFETY: `Sse41Token::try_new()` proves SSE4.1 (and SSSE3) support; fixed-size array
+            // references guarantee exact buffer bounds and `map_count <= 7` is asserted above.
+            unsafe {
+                scan_u4_section_heights_sse41(
+                    words,
+                    lut,
+                    base_rel_height,
+                    map_count,
+                    rem,
+                    heights,
+                    remaining_per_map,
+                );
+            }
+            return;
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon if NeonToken::try_new().is_some() => {
+            // SAFETY: `NeonToken::try_new()` proves NEON support; fixed-size array references
+            // guarantee exact buffer bounds and `map_count <= 7` is asserted above.
+            unsafe {
+                scan_u4_section_heights_neon(
+                    words,
+                    lut,
+                    base_rel_height,
+                    map_count,
+                    rem,
+                    heights,
+                    remaining_per_map,
+                );
+            }
+            return;
+        }
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        Isa::Wasm128 if Wasm128Token::try_new().is_some() => {
+            scan_u4_section_heights_wasm128(
+                words,
+                lut,
+                base_rel_height,
+                map_count,
+                rem,
+                heights,
+                remaining_per_map,
+            );
+            return;
+        }
+        _ => {}
+    }
+
+    #[cfg(not(target_endian = "little"))]
+    let _ = isa;
+
+    scan_u4_section_heights_scalar(
+        words,
+        lut,
+        base_rel_height,
+        map_count,
+        rem,
+        heights,
+        remaining_per_map,
+    );
+}
+
 // ============================================================================
 // Scalar Reference Implementations
 // ============================================================================
@@ -413,6 +640,106 @@ fn unpack_u8_to_u16_scalar(words: &[u64], out: &mut [u16]) {
         for cell in tail {
             *cell = (w & 0xFF) as u16;
             w >>= 8;
+        }
+    }
+}
+
+#[inline(always)]
+fn apply_u4_plane_hits(
+    hit_bits: [u64; 4],
+    hits: &[u8; 256],
+    rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) -> bool {
+    let mut any_resolved = false;
+    for (word_idx, mut bits) in hit_bits.into_iter().enumerate() {
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let col = (word_idx << 6) | bit;
+            let mut h = hits[col];
+            rem[col] &= !h;
+            while h != 0 {
+                let m = h.trailing_zeros() as usize;
+                h &= h - 1;
+                if m < map_count {
+                    heights[m][col] = rel_height;
+                    remaining_per_map[m] -= 1;
+                }
+            }
+            any_resolved = true;
+        }
+    }
+    if !any_resolved {
+        return false;
+    }
+    for &left in &remaining_per_map[..map_count] {
+        if left > 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline]
+fn scan_u4_plane_hits_scalar(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    let mut out_bits = [0u64; 4];
+    for (group_idx, out_word) in out_bits.iter_mut().enumerate() {
+        let mut mask = 0u64;
+        for w_off in 0..4 {
+            let mut w = words[group_idx * 4 + w_off];
+            let base = group_idx * 64 + w_off * 16;
+            // Accumulate a 16-bit mask with constant lane shifts (zero stack spills).
+            let mut word_mask = 0u16;
+            for lane in 0..16 {
+                let col = base + lane;
+                let h = lut[(w & 0xF) as usize] & rem[col];
+                hits_out[col] = h;
+                if h != 0 {
+                    word_mask |= 1u16 << lane;
+                }
+                w >>= 4;
+            }
+            mask |= u64::from(word_mask) << (w_off * 16);
+        }
+        *out_word = mask;
+    }
+    out_bits
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn scan_u4_section_heights_scalar(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) {
+    let mut plane_hits = [0u8; 256];
+    let planes = words.as_chunks::<16>().0;
+    for y in (0..16usize).rev() {
+        let hit_bits = scan_u4_plane_hits_scalar(&planes[y], lut, rem, &mut plane_hits);
+        if apply_u4_plane_hits(
+            hit_bits,
+            &plane_hits,
+            base_rel_height + y as u16,
+            map_count,
+            rem,
+            heights,
+            remaining_per_map,
+        ) {
+            break;
         }
     }
 }
@@ -859,6 +1186,247 @@ unsafe fn unpack_u4_mapped_u32_avx512f<const CHECKED: bool>(
     }
 }
 
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[inline(always)]
+unsafe fn scan_u4_plane_hits_sse41_inline(
+    words: &[u64; 16],
+    lut128: __m128i,
+    mask0f: __m128i,
+    zero: __m128i,
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    let mut out_bits = [0u64; 4];
+
+    for (group_idx, out_word) in out_bits.iter_mut().enumerate() {
+        let w_base = group_idx * 4;
+        let col_base = group_idx * 64;
+        // SAFETY: `group_idx < 4`, so `words[w_base..w_base + 4]` (32 bytes) and
+        // `rem`/`hits_out[col_base..col_base + 64]` (64 bytes) are in bounds; all loads/stores are
+        // unaligned and caller has `sse4.1` (implying SSSE3 `pshufb`) enabled.
+        unsafe {
+            let raw0 = _mm_loadu_si128(words.as_ptr().add(w_base).cast());
+            let lo0 = _mm_and_si128(raw0, mask0f);
+            let hi0 = _mm_and_si128(_mm_srli_epi16::<4>(raw0), mask0f);
+            let n0 = _mm_unpacklo_epi8(lo0, hi0);
+            let n1 = _mm_unpackhi_epi8(lo0, hi0);
+
+            let h0 = _mm_and_si128(
+                _mm_shuffle_epi8(lut128, n0),
+                _mm_loadu_si128(rem.as_ptr().add(col_base).cast()),
+            );
+            let h1 = _mm_and_si128(
+                _mm_shuffle_epi8(lut128, n1),
+                _mm_loadu_si128(rem.as_ptr().add(col_base + 16).cast()),
+            );
+            _mm_storeu_si128(hits_out.as_mut_ptr().add(col_base).cast(), h0);
+            _mm_storeu_si128(hits_out.as_mut_ptr().add(col_base + 16).cast(), h1);
+            let m0 = !(_mm_movemask_epi8(_mm_cmpeq_epi8(h0, zero)) as u16);
+            let m1 = !(_mm_movemask_epi8(_mm_cmpeq_epi8(h1, zero)) as u16);
+
+            let raw1 = _mm_loadu_si128(words.as_ptr().add(w_base + 2).cast());
+            let lo1 = _mm_and_si128(raw1, mask0f);
+            let hi1 = _mm_and_si128(_mm_srli_epi16::<4>(raw1), mask0f);
+            let n2 = _mm_unpacklo_epi8(lo1, hi1);
+            let n3 = _mm_unpackhi_epi8(lo1, hi1);
+
+            let h2 = _mm_and_si128(
+                _mm_shuffle_epi8(lut128, n2),
+                _mm_loadu_si128(rem.as_ptr().add(col_base + 32).cast()),
+            );
+            let h3 = _mm_and_si128(
+                _mm_shuffle_epi8(lut128, n3),
+                _mm_loadu_si128(rem.as_ptr().add(col_base + 48).cast()),
+            );
+            _mm_storeu_si128(hits_out.as_mut_ptr().add(col_base + 32).cast(), h2);
+            _mm_storeu_si128(hits_out.as_mut_ptr().add(col_base + 48).cast(), h3);
+            let m2 = !(_mm_movemask_epi8(_mm_cmpeq_epi8(h2, zero)) as u16);
+            let m3 = !(_mm_movemask_epi8(_mm_cmpeq_epi8(h3, zero)) as u16);
+
+            *out_word = u64::from(m0)
+                | (u64::from(m1) << 16)
+                | (u64::from(m2) << 32)
+                | (u64::from(m3) << 48);
+        }
+    }
+
+    out_bits
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "sse4.1")]
+unsafe fn scan_u4_plane_hits_sse41(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    // SAFETY: `lut` has 16 bytes; `_mm_loadu_si128` is unaligned and `sse4.1` is enabled.
+    let lut128 = unsafe { _mm_loadu_si128(lut.as_ptr().cast()) };
+    let mask0f = _mm_set1_epi8(0x0F);
+    let zero = _mm_setzero_si128();
+    // SAFETY: `sse4.1` is enabled by this function's `#[target_feature]`.
+    unsafe { scan_u4_plane_hits_sse41_inline(words, lut128, mask0f, zero, rem, hits_out) }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "sse4.1")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn scan_u4_section_heights_sse41(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) {
+    // SAFETY: `lut` has 16 bytes; `_mm_loadu_si128` is unaligned and `sse4.1` is enabled.
+    let lut128 = unsafe { _mm_loadu_si128(lut.as_ptr().cast()) };
+    let mask0f = _mm_set1_epi8(0x0F);
+    let zero = _mm_setzero_si128();
+    let mut plane_hits = [0u8; 256];
+    let planes = words.as_chunks::<16>().0;
+    for y in (0..16usize).rev() {
+        // SAFETY: `sse4.1` is enabled by this function's `#[target_feature]`.
+        let hit_bits = unsafe {
+            scan_u4_plane_hits_sse41_inline(&planes[y], lut128, mask0f, zero, rem, &mut plane_hits)
+        };
+        if apply_u4_plane_hits(
+            hit_bits,
+            &plane_hits,
+            base_rel_height + y as u16,
+            map_count,
+            rem,
+            heights,
+            remaining_per_map,
+        ) {
+            break;
+        }
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[inline(always)]
+unsafe fn scan_u4_plane_hits_avx2_inline(
+    words: &[u64; 16],
+    lut256: __m256i,
+    mask0f: __m256i,
+    zero: __m256i,
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    let mut out_bits = [0u64; 4];
+
+    for (group_idx, out_word) in out_bits.iter_mut().enumerate() {
+        let w_base = group_idx * 4;
+        let col_base = group_idx * 64;
+        // SAFETY: `group_idx < 4`, so `words[w_base..w_base + 4]` (32 bytes) and
+        // `rem`/`hits_out[col_base..col_base + 64]` (64 bytes) are in bounds; all loads/stores are
+        // unaligned and `avx2` is enabled.
+        unsafe {
+            let raw = _mm256_loadu_si256(words.as_ptr().add(w_base).cast());
+            let even = _mm256_and_si256(raw, mask0f);
+            let odd = _mm256_and_si256(_mm256_srli_epi16::<4>(raw), mask0f);
+            // In-lane unpack: `lo_nibs` holds [0..16 | 32..48], `hi_nibs` holds [16..32 | 48..64].
+            // `lut256` is duplicated across both 128-bit lanes, so `vpshufb` runs before permuting.
+            let lo_masks = _mm256_shuffle_epi8(lut256, _mm256_unpacklo_epi8(even, odd));
+            let hi_masks = _mm256_shuffle_epi8(lut256, _mm256_unpackhi_epi8(even, odd));
+
+            let masks0 = _mm256_permute2x128_si256::<0x20>(lo_masks, hi_masks);
+            let masks1 = _mm256_permute2x128_si256::<0x31>(lo_masks, hi_masks);
+
+            let h0 = _mm256_and_si256(
+                masks0,
+                _mm256_loadu_si256(rem.as_ptr().add(col_base).cast()),
+            );
+            let h1 = _mm256_and_si256(
+                masks1,
+                _mm256_loadu_si256(rem.as_ptr().add(col_base + 32).cast()),
+            );
+            _mm256_storeu_si256(hits_out.as_mut_ptr().add(col_base).cast(), h0);
+            _mm256_storeu_si256(hits_out.as_mut_ptr().add(col_base + 32).cast(), h1);
+
+            let m0 = !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(h0, zero)) as u32);
+            let m1 = !(_mm256_movemask_epi8(_mm256_cmpeq_epi8(h1, zero)) as u32);
+            *out_word = u64::from(m0) | (u64::from(m1) << 32);
+        }
+    }
+
+    out_bits
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "avx2")]
+unsafe fn scan_u4_plane_hits_avx2(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    // SAFETY: `lut` has 16 bytes; `_mm_loadu_si128` is unaligned and `avx2` is enabled.
+    let lut256 = unsafe { _mm256_broadcastsi128_si256(_mm_loadu_si128(lut.as_ptr().cast())) };
+    let mask0f = _mm256_set1_epi8(0x0F);
+    let zero = _mm256_setzero_si256();
+    // SAFETY: `avx2` is enabled by this function's `#[target_feature]`.
+    unsafe { scan_u4_plane_hits_avx2_inline(words, lut256, mask0f, zero, rem, hits_out) }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn scan_u4_section_heights_avx2(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) {
+    // SAFETY: `lut` has 16 bytes; `_mm_loadu_si128` is unaligned and `avx2` is enabled.
+    let lut256 = unsafe { _mm256_broadcastsi128_si256(_mm_loadu_si128(lut.as_ptr().cast())) };
+    let mask0f = _mm256_set1_epi8(0x0F);
+    let zero = _mm256_setzero_si256();
+    let mut plane_hits = [0u8; 256];
+    let planes = words.as_chunks::<16>().0;
+    for y in (0..16usize).rev() {
+        // SAFETY: `avx2` is enabled by this function's `#[target_feature]`.
+        let hit_bits = unsafe {
+            scan_u4_plane_hits_avx2_inline(&planes[y], lut256, mask0f, zero, rem, &mut plane_hits)
+        };
+        if apply_u4_plane_hits(
+            hit_bits,
+            &plane_hits,
+            base_rel_height + y as u16,
+            map_count,
+            rem,
+            heights,
+            remaining_per_map,
+        ) {
+            break;
+        }
+    }
+}
+
 // ============================================================================
 // ARM64 NEON Backend (Little-Endian)
 // ============================================================================
@@ -1024,6 +1592,132 @@ unsafe fn unpack_u4_mapped_u32_neon<const CHECKED: bool>(
     }
 }
 
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(always)]
+unsafe fn scan_u4_plane_hits_neon_inline(
+    words: &[u64; 16],
+    lut128: uint8x16_t,
+    weights: uint8x16_t,
+    mask0f: uint8x16_t,
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    let mut out_bits = [0u64; 4];
+
+    for (group_idx, out_word) in out_bits.iter_mut().enumerate() {
+        let w_base = group_idx * 4;
+        let col_base = group_idx * 64;
+        // SAFETY: `group_idx < 4`, so `words[w_base..w_base + 4]` (32 bytes) and
+        // `rem`/`hits_out[col_base..col_base + 64]` (64 bytes) are in bounds; all loads/stores are
+        // unaligned and `neon` is enabled.
+        unsafe {
+            let raw0 = vld1q_u8(words.as_ptr().add(w_base).cast());
+            let lo0 = vandq_u8(raw0, mask0f);
+            let hi0 = vshrq_n_u8::<4>(raw0);
+            let n0 = vzip1q_u8(lo0, hi0);
+            let n1 = vzip2q_u8(lo0, hi0);
+
+            let h0 = vandq_u8(vqtbl1q_u8(lut128, n0), vld1q_u8(rem.as_ptr().add(col_base)));
+            let h1 = vandq_u8(
+                vqtbl1q_u8(lut128, n1),
+                vld1q_u8(rem.as_ptr().add(col_base + 16)),
+            );
+            vst1q_u8(hits_out.as_mut_ptr().add(col_base), h0);
+            vst1q_u8(hits_out.as_mut_ptr().add(col_base + 16), h1);
+
+            let raw1 = vld1q_u8(words.as_ptr().add(w_base + 2).cast());
+            let lo1 = vandq_u8(raw1, mask0f);
+            let hi1 = vshrq_n_u8::<4>(raw1);
+            let n2 = vzip1q_u8(lo1, hi1);
+            let n3 = vzip2q_u8(lo1, hi1);
+
+            let h2 = vandq_u8(
+                vqtbl1q_u8(lut128, n2),
+                vld1q_u8(rem.as_ptr().add(col_base + 32)),
+            );
+            let h3 = vandq_u8(
+                vqtbl1q_u8(lut128, n3),
+                vld1q_u8(rem.as_ptr().add(col_base + 48)),
+            );
+            vst1q_u8(hits_out.as_mut_ptr().add(col_base + 32), h2);
+            vst1q_u8(hits_out.as_mut_ptr().add(col_base + 48), h3);
+
+            // Pack 64 non-zero byte masks into one little-endian u64 via pairwise additions.
+            let w0 = vandq_u8(vmvnq_u8(vceqzq_u8(h0)), weights);
+            let w1 = vandq_u8(vmvnq_u8(vceqzq_u8(h1)), weights);
+            let w2 = vandq_u8(vmvnq_u8(vceqzq_u8(h2)), weights);
+            let w3 = vandq_u8(vmvnq_u8(vceqzq_u8(h3)), weights);
+            let p01 = vpaddq_u8(w0, w1);
+            let p23 = vpaddq_u8(w2, w3);
+            let q = vpaddq_u8(p01, p23);
+            let packed = vpaddq_u8(q, q);
+            *out_word = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(packed));
+        }
+    }
+
+    out_bits
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+unsafe fn scan_u4_plane_hits_neon(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    const BIT_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    // SAFETY: `lut` and `BIT_WEIGHTS` each have 16 readable bytes and `neon` is enabled.
+    let (lut128, weights) = unsafe { (vld1q_u8(lut.as_ptr()), vld1q_u8(BIT_WEIGHTS.as_ptr())) };
+    let mask0f = vdupq_n_u8(0x0F);
+    // SAFETY: `neon` is enabled by this function's `#[target_feature]`.
+    unsafe { scan_u4_plane_hits_neon_inline(words, lut128, weights, mask0f, rem, hits_out) }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn scan_u4_section_heights_neon(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) {
+    const BIT_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    // SAFETY: `lut` and `BIT_WEIGHTS` each have 16 readable bytes and `neon` is enabled.
+    let (lut128, weights) = unsafe { (vld1q_u8(lut.as_ptr()), vld1q_u8(BIT_WEIGHTS.as_ptr())) };
+    let mask0f = vdupq_n_u8(0x0F);
+    let mut plane_hits = [0u8; 256];
+    let planes = words.as_chunks::<16>().0;
+    for y in (0..16usize).rev() {
+        // SAFETY: `neon` is enabled by this function's `#[target_feature]`.
+        let hit_bits = unsafe {
+            scan_u4_plane_hits_neon_inline(
+                &planes[y],
+                lut128,
+                weights,
+                mask0f,
+                rem,
+                &mut plane_hits,
+            )
+        };
+        if apply_u4_plane_hits(
+            hit_bits,
+            &plane_hits,
+            base_rel_height + y as u16,
+            map_count,
+            rem,
+            heights,
+            remaining_per_map,
+        ) {
+            break;
+        }
+    }
+}
+
 // ============================================================================
 // WebAssembly SIMD128 Backend (Little-Endian)
 // ============================================================================
@@ -1091,6 +1785,145 @@ fn unpack_u8_to_u16_wasm128(words: &[u64], out: &mut [u16]) {
 
     if !out_tail.is_empty() {
         unpack_u8_to_u16_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    target_endian = "little"
+))]
+#[inline(always)]
+fn scan_u4_plane_hits_wasm128_inline(
+    words: &[u64; 16],
+    lut128: v128,
+    mask0f: v128,
+    zero: v128,
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    let mut out_bits = [0u64; 4];
+
+    for (group_idx, out_word) in out_bits.iter_mut().enumerate() {
+        let w_base = group_idx * 4;
+        let col_base = group_idx * 64;
+        // SAFETY: `group_idx < 4`, so `words[w_base..w_base + 4]` (32 bytes) and
+        // `rem`/`hits_out[col_base..col_base + 64]` (64 bytes) are in bounds; `v128_load` and
+        // `v128_store` are unaligned.
+        unsafe {
+            let raw0 = v128_load(words.as_ptr().add(w_base).cast());
+            let lo0 = v128_and(raw0, mask0f);
+            let hi0 = u8x16_shr(raw0, 4);
+            let n0 =
+                u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(lo0, hi0);
+            let n1 = u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(
+                lo0, hi0,
+            );
+
+            let h0 = v128_and(
+                u8x16_swizzle(lut128, n0),
+                v128_load(rem.as_ptr().add(col_base).cast()),
+            );
+            let h1 = v128_and(
+                u8x16_swizzle(lut128, n1),
+                v128_load(rem.as_ptr().add(col_base + 16).cast()),
+            );
+            v128_store(hits_out.as_mut_ptr().add(col_base).cast(), h0);
+            v128_store(hits_out.as_mut_ptr().add(col_base + 16).cast(), h1);
+            let m0 = !(u8x16_bitmask(u8x16_eq(h0, zero)) as u16);
+            let m1 = !(u8x16_bitmask(u8x16_eq(h1, zero)) as u16);
+
+            let raw1 = v128_load(words.as_ptr().add(w_base + 2).cast());
+            let lo1 = v128_and(raw1, mask0f);
+            let hi1 = u8x16_shr(raw1, 4);
+            let n2 =
+                u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(lo1, hi1);
+            let n3 = u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(
+                lo1, hi1,
+            );
+
+            let h2 = v128_and(
+                u8x16_swizzle(lut128, n2),
+                v128_load(rem.as_ptr().add(col_base + 32).cast()),
+            );
+            let h3 = v128_and(
+                u8x16_swizzle(lut128, n3),
+                v128_load(rem.as_ptr().add(col_base + 48).cast()),
+            );
+            v128_store(hits_out.as_mut_ptr().add(col_base + 32).cast(), h2);
+            v128_store(hits_out.as_mut_ptr().add(col_base + 48).cast(), h3);
+            let m2 = !(u8x16_bitmask(u8x16_eq(h2, zero)) as u16);
+            let m3 = !(u8x16_bitmask(u8x16_eq(h3, zero)) as u16);
+
+            *out_word = u64::from(m0)
+                | (u64::from(m1) << 16)
+                | (u64::from(m2) << 32)
+                | (u64::from(m3) << 48);
+        }
+    }
+
+    out_bits
+}
+
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    target_endian = "little"
+))]
+fn scan_u4_plane_hits_wasm128(
+    words: &[u64; 16],
+    lut: &[u8; 16],
+    rem: &[u8; 256],
+    hits_out: &mut [u8; 256],
+) -> [u64; 4] {
+    // SAFETY: `lut` has 16 readable bytes and `v128_load` is unaligned.
+    let lut128 = unsafe { v128_load(lut.as_ptr().cast()) };
+    let mask0f = u8x16_splat(0x0F);
+    let zero = u8x16_splat(0);
+    scan_u4_plane_hits_wasm128_inline(words, lut128, mask0f, zero, rem, hits_out)
+}
+
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    target_endian = "little"
+))]
+#[allow(clippy::too_many_arguments)]
+fn scan_u4_section_heights_wasm128(
+    words: &[u64; 256],
+    lut: &[u8; 16],
+    base_rel_height: u16,
+    map_count: usize,
+    rem: &mut [u8; 256],
+    heights: &mut [[u16; 256]; 7],
+    remaining_per_map: &mut [u16; 7],
+) {
+    // SAFETY: `lut` has 16 readable bytes and `v128_load` is unaligned.
+    let lut128 = unsafe { v128_load(lut.as_ptr().cast()) };
+    let mask0f = u8x16_splat(0x0F);
+    let zero = u8x16_splat(0);
+    let mut plane_hits = [0u8; 256];
+    let planes = words.as_chunks::<16>().0;
+    for y in (0..16usize).rev() {
+        let hit_bits = scan_u4_plane_hits_wasm128_inline(
+            &planes[y],
+            lut128,
+            mask0f,
+            zero,
+            rem,
+            &mut plane_hits,
+        );
+        if apply_u4_plane_hits(
+            hit_bits,
+            &plane_hits,
+            base_rel_height + y as u16,
+            map_count,
+            rem,
+            heights,
+            remaining_per_map,
+        ) {
+            break;
+        }
     }
 }
 
@@ -1279,6 +2112,169 @@ mod tests {
                     panic_msg(isa),
                     scalar_msg,
                     "panic message mismatch on {isa:?} for len={len} bad_idx={bad_idx} map_len={map_len}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scan_u4_plane_hits_all_isas_bit_exact() {
+        let lut: [u8; 16] = [
+            0x00, 0x3F, 0x01, 0x02, 0x0C, 0x15, 0x2A, 0x7F, 0x80, 0xFF, 0x04, 0x08, 0x10, 0x20,
+            0x40, 0x55,
+        ];
+        // Dense random, all-zero rem, single-column rem, and alternating partial rem patterns.
+        let random_words: [u64; 16] = make_u4_words(256, 16, 0x4242_CAFE_1337_BEEF)
+            .try_into()
+            .unwrap();
+        let all_zero_words = [0u64; 16];
+        let all_f_words = [u64::MAX; 16];
+
+        let mut sparse_rem = [0u8; 256];
+        for col in [
+            0usize, 1, 15, 16, 31, 32, 63, 64, 127, 128, 191, 192, 254, 255,
+        ] {
+            sparse_rem[col] = 0x3F;
+        }
+        let mut mixed_rem = [0u8; 256];
+        for (i, slot) in mixed_rem.iter_mut().enumerate() {
+            *slot = if i % 5 == 0 {
+                0
+            } else {
+                ((i as u8).wrapping_mul(37) ^ 0x5A) & 0x7F
+            };
+        }
+
+        let cases: &[(&str, [u64; 16], [u8; 256])] = &[
+            ("dense_full_rem", random_words, [0x3F; 256]),
+            ("dense_all_zero_rem", random_words, [0x00; 256]),
+            ("dense_sparse_rem", random_words, sparse_rem),
+            ("dense_mixed_rem", random_words, mixed_rem),
+            ("all_air_full_rem", all_zero_words, [0xFF; 256]),
+            ("all_opaque_mixed_rem", all_f_words, mixed_rem),
+        ];
+
+        for &(label, words, rem) in cases {
+            let mut expected_hits = [0xAAu8; 256];
+            let expected_bits =
+                scan_u4_plane_hits_with_isa(&words, &lut, &rem, &mut expected_hits, Isa::Scalar);
+
+            // Verify bitmask consistency with hits_out.
+            for (col, &h) in expected_hits.iter().enumerate() {
+                let bit = (expected_bits[col >> 6] >> (col & 63)) & 1;
+                assert_eq!(
+                    bit != 0,
+                    h != 0,
+                    "{label}: scalar bitmask inconsistency at col={col}"
+                );
+            }
+
+            for isa in Isa::supported_list() {
+                let mut got_hits = [0x55u8; 256];
+                let got_bits = scan_u4_plane_hits_with_isa(&words, &lut, &rem, &mut got_hits, isa);
+                assert_eq!(
+                    got_bits, expected_bits,
+                    "{label}: hit bitmask mismatch on {isa:?}"
+                );
+                assert_eq!(
+                    got_hits, expected_hits,
+                    "{label}: hits_out mismatch on {isa:?}"
+                );
+            }
+        }
+
+        // Single-column impulse sweep across every column 0..256 and nibble 0..16.
+        for col in 0..256usize {
+            let mut words = [0u64; 16];
+            let nib = ((col % 15) + 1) as u64; // non-zero lut entry
+            words[col / 16] = nib << ((col % 16) * 4);
+            let mut rem = [0u8; 256];
+            rem[col] = 0xFF;
+            let mut expected_hits = [0u8; 256];
+            let expected_bits =
+                scan_u4_plane_hits_with_isa(&words, &lut, &rem, &mut expected_hits, Isa::Scalar);
+            assert_eq!(expected_bits[col >> 6], 1u64 << (col & 63));
+            for isa in Isa::supported_list() {
+                let mut got_hits = [0xFFu8; 256];
+                let got_bits = scan_u4_plane_hits_with_isa(&words, &lut, &rem, &mut got_hits, isa);
+                assert_eq!(got_bits, expected_bits, "impulse col={col} on {isa:?}");
+                assert_eq!(got_hits, expected_hits, "impulse hits col={col} on {isa:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn scan_u4_section_heights_all_isas_bit_exact() {
+        let words: [u64; 256] = make_u4_words(4096, 16, 0x7777_8888_9999_AAAA)
+            .try_into()
+            .unwrap();
+        let lut: [u8; 16] = [
+            0x00, 0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x3F, 0x15, 0x2A, 0x03, 0x0C, 0x30,
+            0x07, 0x7F,
+        ];
+        for map_count in [1usize, 4, 6, 7] {
+            let full_mask = ((1u16 << map_count) - 1) as u8;
+            let mut init_rem = [full_mask; 256];
+            // Leave some columns partially resolved before entering the section.
+            for (i, slot) in init_rem.iter_mut().enumerate() {
+                if i % 11 == 0 {
+                    *slot = 0;
+                } else if i % 7 == 0 {
+                    *slot &= 0x55;
+                }
+            }
+            let mut init_remaining = [0u16; 7];
+            for &r in &init_rem {
+                for m in 0..map_count {
+                    if (r & (1u8 << m)) != 0 {
+                        init_remaining[m] += 1;
+                    }
+                }
+            }
+            let mut masked_lut = lut;
+            for entry in &mut masked_lut {
+                *entry &= full_mask;
+            }
+
+            let mut ref_rem = init_rem;
+            let mut ref_heights = [[u16::MAX; 256]; 7];
+            let mut ref_remaining = init_remaining;
+            scan_u4_section_heights_with_isa(
+                &words,
+                &masked_lut,
+                129,
+                map_count,
+                &mut ref_rem,
+                &mut ref_heights,
+                &mut ref_remaining,
+                Isa::Scalar,
+            );
+
+            for isa in Isa::supported_list() {
+                let mut rem = init_rem;
+                let mut heights = [[u16::MAX; 256]; 7];
+                let mut remaining = init_remaining;
+                scan_u4_section_heights_with_isa(
+                    &words,
+                    &masked_lut,
+                    129,
+                    map_count,
+                    &mut rem,
+                    &mut heights,
+                    &mut remaining,
+                    isa,
+                );
+                assert_eq!(
+                    rem, ref_rem,
+                    "rem mismatch on {isa:?} map_count={map_count}"
+                );
+                assert_eq!(
+                    heights, ref_heights,
+                    "heights mismatch on {isa:?} map_count={map_count}"
+                );
+                assert_eq!(
+                    remaining, ref_remaining,
+                    "remaining mismatch on {isa:?} map_count={map_count}"
                 );
             }
         }

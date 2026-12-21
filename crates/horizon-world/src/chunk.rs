@@ -921,6 +921,13 @@ impl<'r> BlockSection<'r> {
     pub(crate) fn uniform_state(&self) -> Option<BlockStateId> {
         self.storage.is_none().then(|| self.palette[0])
     }
+    /// Raw packed storage (`bits`, `words`) plus palette and live counts for a
+    /// non-uniform section, or `None` when the section is uniform.
+    #[inline]
+    pub(crate) fn packed_palette(&self) -> Option<(u8, &[u64], &[BlockStateId], &[u16])> {
+        let storage = self.storage.as_deref()?;
+        Some((storage.bits(), storage.words(), &self.palette, &self.counts))
+    }
     // Keep the 16 KiB scratch buffer off the common single-block write path.
     #[inline(never)]
     fn widen(storage: &PackedStorage, bits: u8) -> io::Result<PackedStorage> {

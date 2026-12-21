@@ -927,32 +927,54 @@ where
         // NoiseChunk's constructor: every column's top index, Z-major,
         // scanning down to the first cell whose substance is not air.
         let mut column_tops = [-1i32; 256];
+        // Above `air_above`, every `!(value > 0.0)` cell (including `<= 0.0` and `NaN`) is air
+        // and skips the aquifer. Scan all 256 columns' `[air_start..sy]` ranges in one SIMD batch
+        // (dispatched once per chunk with `Wisdom`, sequential in X-outermost memory order).
+        let air_start = match air_above {
+            Some(limit) => (i64::from(limit) - i64::from(by0) + 1).clamp(0, sy as i64) as usize,
+            None => sy,
+        };
+        let mut top_above = [-1i32; 256];
+        if air_start < sy {
+            super::density_scan::find_columns_last_gt_zero(
+                &density[..size],
+                sy,
+                air_start,
+                &mut top_above,
+            );
+        }
         for z in 0..sz {
             for x in 0..sx {
+                let col_idx = x + z * 16;
+                let found = top_above[col_idx];
                 let mut top = -1i32;
-                for i in (0..sy).rev() {
-                    let y = by0.wrapping_add(i as i32);
-                    let value = density[index(x, i, z)];
-                    if value > 0.0 {
+                if found >= 0 {
+                    aquifer.note_skipped();
+                    top = found;
+                } else {
+                    if air_start < sy {
                         aquifer.note_skipped();
-                        top = i as i32;
-                        break;
                     }
-                    if air_above.is_some_and(|limit| y > limit) {
-                        aquifer.note_skipped();
-                        continue;
-                    }
-                    let substance = aquifer.compute_substance(
-                        density_context,
-                        [bx0.wrapping_add(x as i32), y, bz0.wrapping_add(z as i32)],
-                        f64::from(value),
-                    )?;
-                    if substance != Some(air) {
-                        top = i as i32;
-                        break;
+                    for i in (0..air_start).rev() {
+                        let y = by0.wrapping_add(i as i32);
+                        let value = density[index(x, i, z)];
+                        if value > 0.0 {
+                            aquifer.note_skipped();
+                            top = i as i32;
+                            break;
+                        }
+                        let substance = aquifer.compute_substance(
+                            density_context,
+                            [bx0.wrapping_add(x as i32), y, bz0.wrapping_add(z as i32)],
+                            f64::from(value),
+                        )?;
+                        if substance != Some(air) {
+                            top = i as i32;
+                            break;
+                        }
                     }
                 }
-                column_tops[x + z * 16] = top;
+                column_tops[col_idx] = top;
             }
         }
         // Material-rule worker over the full noise volume, sharing the
@@ -1069,6 +1091,11 @@ where
                                 found_surface &= carved_at(y, &mut filter);
                             }
                             NoiseCellView::Solid => {
+                                // Kept scalar: `cells` is an L1-resident 8-byte enum slice
+                                // mutated per column (e.g. eroded badlands), and this ceiling
+                                // search runs only at solid-layer boundaries (~1–3 short scans
+                                // per column), where SIMD dispatch or parallel bitset maintenance
+                                // adds overhead on sparse columns.
                                 if i <= ceiling {
                                     let mut below = i - 1;
                                     ceiling = WAY_BELOW_MIN_Y;

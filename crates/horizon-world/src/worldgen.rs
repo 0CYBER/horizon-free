@@ -31,6 +31,7 @@ pub mod decoration;
 pub mod decoration_order;
 pub mod delta;
 pub mod density;
+pub mod density_scan;
 pub mod disk;
 pub mod dripstone;
 pub mod end_gateway;
