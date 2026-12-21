@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.phys.*;
 import net.minecraft.world.damagesource.*;
 import net.minecraft.sounds.SoundEvent;
-import net.minecraft.tags.TagKey;
 
 public final class VanillaWetFireOracle {
     static MinecraftServer SERVER;

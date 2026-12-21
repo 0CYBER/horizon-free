@@ -31,7 +31,6 @@ import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.OutgoingChatMessage;
 import net.minecraft.network.chat.Style;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.MinecraftServer;

@@ -14,7 +14,6 @@ import net.minecraft.world.item.component.BrewingFuel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BrewingStandBlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.loot.LootContext;
 
 /** Calls native stack lookup, slot predicates, provider records and serverTick without a server. */

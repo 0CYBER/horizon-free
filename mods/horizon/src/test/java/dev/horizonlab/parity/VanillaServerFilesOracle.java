@@ -1,6 +1,5 @@
 package dev.horizonlab.parity;
 
-import java.io.File;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

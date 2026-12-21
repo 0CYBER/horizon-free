@@ -3,7 +3,6 @@ package dev.horizonlab.parity;
 import com.google.gson.*;
 import java.lang.reflect.*;
 import java.nio.file.*;
-import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.particles.*;
 import net.minecraft.world.effect.*;

@@ -5,7 +5,6 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.resources.model.cuboid.*;
-import net.minecraft.client.resources.model.sprite.TextureSlots;
 import net.minecraft.world.item.ItemDisplayContext;
 import org.joml.Vector3fc;
 

@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
 import net.minecraft.world.level.levelgen.placement.*;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.WorldGenLevel;

@@ -2,8 +2,6 @@ package dev.horizonlab.parity;
 
 import com.google.gson.*;
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.vertex.QuadInstance;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.serialization.JsonOps;
 import java.io.*;
 import java.nio.charset.StandardCharsets;

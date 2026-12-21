@@ -7,7 +7,6 @@ import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
 import javax.sound.sampled.AudioFormat;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;

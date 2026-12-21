@@ -4,7 +4,6 @@ import java.nio.file.*;
 import java.io.PrintWriter;
 import java.util.*;
 import net.minecraft.core.*;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.*;
 import net.minecraft.world.effect.*;
 import net.minecraft.world.entity.*;

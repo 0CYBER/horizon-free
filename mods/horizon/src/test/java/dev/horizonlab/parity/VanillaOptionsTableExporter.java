@@ -9,7 +9,6 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
 import net.minecraft.client.*;
-import net.minecraft.util.datafix.DataFixers;
 
 /**
  * Dumps Options.processOptions as a table: key, kind and default in processing
