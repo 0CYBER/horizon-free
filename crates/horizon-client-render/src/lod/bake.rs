@@ -19,7 +19,6 @@
 //! kept.
 use super::{Column, Span, Surface};
 use crate::{chunk::LevelShape, fast_hash::FxHashMap};
-use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use horizon_world::registry::BlockStateId;
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,7 +31,7 @@ use std::{
     },
 };
 
-const FORMAT: &str = "horizon-lod-bake 3";
+const FORMAT: &str = "horizon-lod-bake 4";
 const FOLDER: &str = "horizon_lod";
 const FINGERPRINT: &str = "fingerprint.txt";
 /// Tiles per bucket file side.
@@ -104,7 +103,14 @@ impl Key {
     }
 }
 
-/// One append-only file of records: `[u32 length][key][zlib columns]`.
+/// Truncated SHA-256 tag prepended to each LZ4-compressed bake record so bit flips in valid
+/// fields (e.g. `Span::light`) are rejected the same way zlib's Adler-32 checksum rejected them.
+fn record_tag(payload: &[u8]) -> [u8; 4] {
+    let digest = Sha256::digest(payload);
+    [digest[0], digest[1], digest[2], digest[3]]
+}
+
+/// One append-only file of records: `[u32 length][key][4-byte tag][lz4 columns]`.
 struct Bucket {
     file: fs::File,
     /// Each record's compressed columns: offset and length.
@@ -193,7 +199,7 @@ const SWEEP_TO: u64 = 90;
 pub struct LodBake {
     dir: PathBuf,
     /// Open buckets by file name; `None` for one that failed to open.
-    buckets: Mutex<FxHashMap<String, Option<Bucket>>>,
+    buckets: Mutex<FxHashMap<String, Arc<Mutex<Option<Option<Bucket>>>>>>,
     /// Bytes of bucket files in the folder, and what it is held to.
     size: AtomicU64,
     limit: AtomicU64,
@@ -283,46 +289,73 @@ impl LodBake {
         let mut files = bucket_files(&self.dir);
         files.sort_by_key(|(modified, ..)| *modified);
         let mut size: u64 = files.iter().map(|(_, _, len)| len).sum();
+        let mut removed: u64 = 0;
         let target = limit / 100 * SWEEP_TO;
         for (_, name, len) in files.iter().take(files.len().saturating_sub(1)) {
             if size <= target {
                 break;
             }
+            if buckets
+                .get(name)
+                .is_some_and(|slot| Arc::strong_count(slot) > 1)
+            {
+                continue;
+            }
             // Its handle first (a file can't go while it is open on some systems).
             buckets.remove(name);
             match fs::remove_file(self.dir.join(name)) {
-                Ok(()) => size -= len,
+                Ok(()) => {
+                    size -= len;
+                    removed += len;
+                }
                 Err(e) => log::warn!("Horizon: baked far terrain {name}: {e}"),
             }
         }
-        self.size.store(size, Ordering::Relaxed);
+        if removed > 0 {
+            let mut cur = self.size.load(Ordering::Relaxed);
+            while let Err(next) = self.size.compare_exchange_weak(
+                cur,
+                cur.saturating_sub(removed),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                cur = next;
+            }
+        }
     }
     fn with_bucket<T>(&self, key: Key, f: impl FnOnce(&mut Bucket) -> Option<T>) -> Option<T> {
         let name = key.file();
-        let mut buckets = self.buckets.lock().unwrap();
-        let bucket = buckets
-            .entry(name)
-            .or_insert_with_key(|name| match Bucket::open(&self.dir.join(name)) {
-                Ok(bucket) => Some(bucket),
-                Err(e) => {
-                    log::warn!("Horizon: baked far terrain {name}: {e}");
-                    None
-                }
-            })
-            .as_mut()?;
+        let lock = {
+            let mut buckets = self.buckets.lock().unwrap();
+            buckets
+                .entry(name.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(None)))
+                .clone()
+        };
+        let mut guard = lock.lock().unwrap();
+        let slot = guard.get_or_insert_with(|| match Bucket::open(&self.dir.join(&name)) {
+            Ok(bucket) => Some(bucket),
+            Err(e) => {
+                log::warn!("Horizon: baked far terrain {name}: {e}");
+                None
+            }
+        });
+        let bucket = slot.as_mut()?;
         f(bucket)
     }
     fn get(&self, key: Key, count: usize) -> Option<Vec<Column>> {
+        const MAX_BAKE_RAW: usize = 64 << 20;
         let (offset, length, body) = self.with_bucket(key, |bucket| bucket.read(key))?;
-        let mut raw = Vec::new();
-        let columns = ZlibDecoder::new(&body[..])
-            .read_to_end(&mut raw)
-            .ok()
-            .and_then(|_| decode(&raw, count));
+        let columns = body
+            .split_first_chunk::<4>()
+            .filter(|(tag, lz4)| record_tag(lz4) == **tag)
+            .and_then(|(_, lz4)| lz4_flex::block::uncompressed_size(lz4).ok())
+            .filter(|(size, _)| *size <= MAX_BAKE_RAW)
+            .and_then(|(size, payload)| lz4_flex::block::decompress(payload, size).ok())
+            .and_then(|raw| decode(&raw, count));
         if columns.is_none() {
-            // Damaged (the deflate stream's own checksum is what tells): sampled again, and the new
-            // sample is kept in its place. Only the record that was read is forgotten, so a
-            // fresher sample kept meanwhile stays.
+            // Damaged or oversized: sampled again, and the new sample is kept in its place.
+            // Only the record that was read is forgotten, so a fresher sample kept meanwhile stays.
             self.with_bucket(key, |bucket| {
                 bucket.forget_if(key, offset, length);
                 Some(())
@@ -334,9 +367,10 @@ impl LodBake {
         if self.with_bucket(key, |bucket| Some(bucket.index.contains_key(&key))) != Some(false) {
             return;
         }
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-        let _ = encoder.write_all(&encode(columns));
-        let Ok(body) = encoder.finish() else { return };
+        let lz4 = lz4_flex::compress_prepend_size(&encode(columns));
+        let mut body = Vec::with_capacity(4 + lz4.len());
+        body.extend_from_slice(&record_tag(&lz4));
+        body.extend_from_slice(&lz4);
         self.with_bucket(key, |bucket| {
             if !bucket.index.contains_key(&key) {
                 match bucket.append(key, &body) {

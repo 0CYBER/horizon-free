@@ -7,24 +7,24 @@ use crate::fast_hash::FxHashMap;
 use horizon_world::registry::BlockStateId;
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{BufReader, Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 const MAGIC: &[u8; 4] = b"HLOD";
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const HEADER: u64 = 16;
-/// A record: chunk x and z, then the deflated columns' length.
+/// A record: chunk x and z, then the compressed columns' length.
 const RECORD: u64 = 12;
-/// Columns of a chunk are a few kilobytes deflated; anything larger is damage.
+/// Columns of a chunk are a few kilobytes compressed; anything larger is damage.
 const MAX_RECORD: u32 = 1 << 22;
 
 type Columns = Arc<[Column; 256]>;
 
 struct Region {
     file: File,
-    /// Each chunk's latest record: the offset of its deflated columns, and
+    /// Each chunk's latest record: the offset of its compressed columns, and
     /// their length.
     index: FxHashMap<(i32, i32), (u64, u32)>,
 }
@@ -32,9 +32,7 @@ struct Region {
 pub struct DiskCache {
     dir: PathBuf,
     key: u64,
-    // ponytail: one lock for every region, with file reads under it; per-region
-    // locks if the sampling threads ever wait on it.
-    regions: Mutex<FxHashMap<(i32, i32), Option<Region>>>,
+    regions: Mutex<FxHashMap<(i32, i32), Arc<Mutex<Option<Option<Region>>>>>>,
 }
 
 impl DiskCache {
@@ -48,22 +46,45 @@ impl DiskCache {
         }
     }
 
-    pub fn get(&self, x: i32, z: i32) -> Option<Columns> {
+    fn region_lock(&self, x: i32, z: i32) -> Option<Arc<Mutex<Option<Option<Region>>>>> {
+        let at = (x >> 5, z >> 5);
         let mut regions = self.regions.lock().ok()?;
-        let region = self.region(&mut regions, x, z, false)?;
+        Some(
+            regions
+                .entry(at)
+                .or_insert_with(|| Arc::new(Mutex::new(None)))
+                .clone(),
+        )
+    }
+
+    pub fn get(&self, x: i32, z: i32) -> Option<Columns> {
+        let lock = self.region_lock(x, z)?;
+        let mut guard = lock.lock().ok()?;
+        if guard.is_none() {
+            *guard = Some(self.open((x >> 5, z >> 5), false));
+        }
+        let region = guard.as_mut()?.as_mut()?;
         let &(offset, len) = region.index.get(&(x, z))?;
         let mut bytes = vec![0; len as usize];
         region.file.seek(SeekFrom::Start(offset)).ok()?;
         region.file.read_exact(&mut bytes).ok()?;
-        drop(regions);
+        drop(guard);
         decode(&bytes).map(Arc::new)
     }
 
     fn contains(&self, x: i32, z: i32) -> bool {
-        let Ok(mut regions) = self.regions.lock() else {
+        let Some(lock) = self.region_lock(x, z) else {
             return false;
         };
-        self.region(&mut regions, x, z, false)
+        let Ok(mut guard) = lock.lock() else {
+            return false;
+        };
+        if guard.is_none() {
+            *guard = Some(self.open((x >> 5, z >> 5), false));
+        }
+        guard
+            .as_ref()
+            .and_then(Option::as_ref)
             .is_some_and(|region| region.index.contains_key(&(x, z)))
     }
 
@@ -76,10 +97,16 @@ impl DiskCache {
             return;
         }
         let bytes = encode(columns);
-        let Ok(mut regions) = self.regions.lock() else {
+        let Some(lock) = self.region_lock(x, z) else {
             return;
         };
-        let Some(region) = self.region(&mut regions, x, z, true) else {
+        let Ok(mut guard) = lock.lock() else {
+            return;
+        };
+        if matches!(*guard, None | Some(None)) {
+            *guard = Some(self.open((x >> 5, z >> 5), true));
+        }
+        let Some(region) = guard.as_mut().and_then(Option::as_mut) else {
             return;
         };
         // Another sampler's thread may have written it while this one encoded.
@@ -101,23 +128,6 @@ impl DiskCache {
                 .index
                 .insert((x, z), (end + RECORD, bytes.len() as u32));
         }
-    }
-
-    fn region<'a>(
-        &self,
-        regions: &'a mut FxHashMap<(i32, i32), Option<Region>>,
-        x: i32,
-        z: i32,
-        create: bool,
-    ) -> Option<&'a mut Region> {
-        let at = (x >> 5, z >> 5);
-        if create && matches!(regions.get(&at), Some(None)) {
-            regions.remove(&at);
-        }
-        regions
-            .entry(at)
-            .or_insert_with(|| self.open(at, create))
-            .as_mut()
     }
 
     fn open(&self, (rx, rz): (i32, i32), create: bool) -> Option<Region> {
@@ -143,17 +153,22 @@ impl DiskCache {
         let mut index = FxHashMap::default();
         if current {
             let size = file.metadata().ok()?.len();
+            let mut reader = BufReader::with_capacity(64 * 1024, &file);
             let mut at = HEADER;
             let mut record = [0; RECORD as usize];
             while at + RECORD <= size {
-                file.seek(SeekFrom::Start(at)).ok()?;
-                file.read_exact(&mut record).ok()?;
+                if reader.read_exact(&mut record).is_err() {
+                    return None;
+                }
                 let field = |i: usize| u32::from_le_bytes(record[i..i + 4].try_into().unwrap());
                 let len = field(8);
                 if len > MAX_RECORD || at + RECORD + u64::from(len) > size {
                     break;
                 }
                 index.insert((field(0) as i32, field(4) as i32), (at + RECORD, len));
+                if reader.seek_relative(i64::from(len)).is_err() {
+                    return None;
+                }
                 at += RECORD + u64::from(len);
             }
             if at < size {
@@ -217,19 +232,15 @@ fn encode(columns: &[Column; 256]) -> Vec<u8> {
             out.extend_from_slice(&span.light.to_le_bytes());
         }
     }
-    let mut deflate =
-        flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-    // Writing to a Vec cannot fail.
-    deflate.write_all(&out).unwrap();
-    deflate.finish().unwrap()
+    lz4_flex::compress_prepend_size(&out)
 }
 
 fn decode(bytes: &[u8]) -> Option<[Column; 256]> {
-    let mut raw = Vec::new();
-    flate2::read::DeflateDecoder::new(bytes)
-        .take(u64::from(MAX_RECORD) * 8)
-        .read_to_end(&mut raw)
-        .ok()?;
+    let (size, payload) = lz4_flex::block::uncompressed_size(bytes).ok()?;
+    if size > (MAX_RECORD as usize) * 8 {
+        return None;
+    }
+    let raw = lz4_flex::block::decompress(payload, size).ok()?;
     let mut at = 0;
     let mut take = |n: usize| {
         let field = raw.get(at..at + n)?;
