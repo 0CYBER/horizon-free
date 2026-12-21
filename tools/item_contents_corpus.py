@@ -60,7 +60,7 @@ def item_contents(provider_empty_control=False):
         ('/item fill block 0 100 0 {type:"limit_slots",limit:1,slot_source:'+container+'} with minecraft:gold_ingot',1),
         ('/item replace block 2 100 0 container.* from block 0 100 0 '+container,6),
         # Leading-colon source types and component names use the default namespace.
-        ('/item modify block 0 100 0 {type:":contents",component:":container",slot_source:{type:":slot_range",slots:"container.0"}} {type:"minecraft:set_count",count:8}',2),
+        ('/item modify block 0 100 0 {type:":contents",component:":container",slot_source:{type:":slot_range",slots:"container.0"}} {type:"minecraft:set_count",count:8}',6),
         ('/item modify block 0 100 0 {type:":limit_slots",limit:1,slot_source:{type:":contents",component:":container",slot_source:{type:":slot_range",slots:"container.0"}}} {type:"minecraft:set_count",count:10}',1),
     ]
     if provider_empty_control:
