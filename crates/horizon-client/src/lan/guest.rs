@@ -515,6 +515,8 @@ pub struct Guest {
     pub changes: std::sync::Mutex<Vec<(Change, Option<Worn>)>>,
     /// The pings sent to it that its client has not answered (`player_pong` hears only those).
     pub pings: std::sync::Mutex<super::ping_ledger::PingLedger>,
+    /// A Login or Respawn went out since the anticheat's `packets` last looked: the client's player is new.
+    pub new_player: std::sync::atomic::AtomicBool,
     /// It accepted a move since the last entity range checks
     /// (ServerChunkCache.move), which then check all of its pairs again.
     pub moved: bool,
@@ -1149,6 +1151,7 @@ impl Guest {
             heard_use: None,
             changes: Default::default(),
             pings: Default::default(),
+            new_player: Default::default(),
             moved: false,
             tab_hidden: Default::default(),
             loaded: false,
@@ -1325,6 +1328,8 @@ impl Guest {
             play::Clientbound::Respawn(_) | play::Clientbound::Login(_)
         ) {
             self.sender.level_changing();
+            self.new_player
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         if let play::Clientbound::Ping(p) = packet {
             self.pings

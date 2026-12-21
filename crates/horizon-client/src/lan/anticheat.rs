@@ -634,6 +634,233 @@ impl Hub {
         )
     }
 
+    /// `packets`: every serverbound packet guest `i` sent, before the hub acts on it.
+    pub(super) fn anticheat_packets_heard(
+        &mut self,
+        i: usize,
+        packet: &horizon_protocol::packets::play::Serverbound,
+        events: &mut Vec<HostEvent>,
+    ) {
+        use horizon_anticheat::packets::Move;
+        use horizon_protocol::packets::play::Serverbound as S;
+        let Some(ac) = self.anticheat.as_deref() else {
+            return;
+        };
+        if !ac.config.runs(Check::Packets) {
+            return;
+        }
+        let riding = self.riding.vehicle.contains_key(&self.guests[i].entity_id);
+        let fouls = self.guests.update(i, |g| {
+            let own = g.entity_id;
+            // A pitch beyond the range the server set itself is the server's, until the client turns:
+            // not one the client sent (a passenger's turn is stored as sent).
+            let server_pitch = g.pitch.abs() > 90.0 && !g.anticheat.packets.sent_pitch(g.pitch);
+            let reset = g.new_player.swap(false, Ordering::Relaxed);
+            let a = &mut g.anticheat.packets;
+            if reset {
+                a.reset();
+            }
+            let fouls = match packet {
+                S::MovePlayerPos(p) => a.moved(
+                    Move::Pos,
+                    Some([p.x, p.y, p.z]),
+                    None,
+                    p.flags,
+                    server_pitch,
+                    riding,
+                ),
+                S::MovePlayerPosRot(p) => a.moved(
+                    Move::PosRot,
+                    Some([p.x, p.y, p.z]),
+                    Some(p.pitch),
+                    p.flags,
+                    server_pitch,
+                    riding,
+                ),
+                S::MovePlayerRot(p) => a.moved(
+                    Move::Rot,
+                    None,
+                    Some(p.pitch),
+                    p.flags,
+                    server_pitch,
+                    riding,
+                ),
+                S::MovePlayerStatus(p) => {
+                    a.moved(Move::Status, None, None, p.flags, server_pitch, riding)
+                }
+                S::MoveVehicle(p) => a.vehicle(p.position).into_iter().collect(),
+                S::AcceptTeleportation(p) => a.accept_teleport(p.id, g.teleport_counter, p.x, p.z),
+                S::SetCarriedItem(p) => a.carried(p.slot),
+                S::Attack(_) => a.attack(),
+                S::Interact(_) => a.interact(),
+                S::UseItem(p) => a.use_item(p.sequence, p.pitch, server_pitch),
+                S::UseItemOn(p) => a.use_item_on(p.sequence),
+                S::PlayerAction(p) => a.action(p.action, p.pos, p.direction, p.sequence),
+                S::PlayerCommand(p) => a.command(p.id, own, p.action, p.data, riding),
+                S::PlayerInput(p) => a.input(p.flags),
+                S::RenameItem(p) => a.rename(&p.name).into_iter().collect(),
+                S::ClientTickEnd(_) => a.tick_end().into_iter().collect(),
+                S::Pong(p) => {
+                    let (at, forgot) = g
+                        .pings
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .place(p.id, std::time::Instant::now());
+                    horizon_anticheat::packets::pong(p.id, at, forgot)
+                        .into_iter()
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            let sent = match packet {
+                S::MovePlayerPosRot(p) => Some(p.pitch),
+                S::MovePlayerRot(p) => Some(p.pitch),
+                S::UseItem(p) => Some(p.pitch),
+                _ => None,
+            };
+            if let Some(pitch) = sent {
+                g.anticheat.packets.remember_pitch(pitch);
+            }
+            fouls
+        });
+        for foul in fouls {
+            self.packets_foul(i, foul, events);
+        }
+    }
+
+    /// `packets`: a packet a vanilla client cannot send.
+    fn packets_foul(
+        &mut self,
+        i: usize,
+        foul: horizon_anticheat::packets::Foul,
+        events: &mut Vec<HostEvent>,
+    ) {
+        use horizon_anticheat::packets::Foul;
+        let (detail, obs, exp) = match foul {
+            Foul::Pitch(v) => (format!("pitch {v} is beyond 90"), f64::from(v.abs()), 90.0),
+            Foul::UsePitch(v) => (
+                format!("used an item with pitch {v}, beyond 90"),
+                f64::from(v.abs()),
+                90.0,
+            ),
+            Foul::SlotOutOfRange(s) => {
+                (format!("hotbar slot {s} is not 0 to 8"), f64::from(s), 8.0)
+            }
+            Foul::SlotRepeated(s) => (
+                format!("hotbar slot {s} sent again"),
+                f64::from(s),
+                f64::from(s),
+            ),
+            Foul::Position(v) | Foul::VehiclePosition(v) => (
+                format!("position {v} is beyond the world's limit"),
+                v.abs(),
+                30_000_000.0,
+            ),
+            Foul::MoveFlags(f) => (
+                format!("move flags {f:#04x} have bits a client never sets"),
+                f64::from(f),
+                3.0,
+            ),
+            Foul::SprintRepeated(start) => (
+                format!(
+                    "{} sprinting twice in a row",
+                    if start { "started" } else { "stopped" }
+                ),
+                1.0,
+                0.0,
+            ),
+            Foul::InputRepeated(k) => (
+                format!("keys {k:#04x} sent again unchanged"),
+                f64::from(k),
+                0.0,
+            ),
+            Foul::TwoInputs => ("two key packets in one client tick".into(), 2.0, 1.0),
+            Foul::Sequence { got, last } => (
+                format!("block action sequence {got} is not above {last}"),
+                f64::from(got),
+                f64::from(last) + 1.0,
+            ),
+            Foul::SequenceNotZero(s) => (
+                format!("an unpredicted action with sequence {s}"),
+                f64::from(s),
+                0.0,
+            ),
+            Foul::FixedFields => (
+                "a drop, release or swap with a position or direction".into(),
+                1.0,
+                0.0,
+            ),
+            Foul::StopWithoutDig => ("stopped a dig that was not under way".into(), 1.0, 0.0),
+            Foul::DigElsewhere => (
+                "stopped or aborted a dig at another block than the one being dug".into(),
+                1.0,
+                0.0,
+            ),
+            Foul::AfterMove => (
+                "sent a keybind packet after the tick's move".into(),
+                1.0,
+                0.0,
+            ),
+            Foul::AttackAfterUse => ("attacked after using an item in one tick".into(), 1.0, 0.0),
+            Foul::DropAfterUse => (
+                "dropped or swapped after an attack or use in one tick".into(),
+                1.0,
+                0.0,
+            ),
+            Foul::UseAfterRelease => (
+                "used an item right after releasing the use key in one tick".into(),
+                1.0,
+                0.0,
+            ),
+            Foul::GlideWithoutJump => ("started gliding without pressing jump".into(), 1.0, 0.0),
+            Foul::GlideJumpHeld => ("started gliding with jump already held".into(), 1.0, 0.0),
+            Foul::GlideTwice => ("started gliding twice in one tick".into(), 2.0, 1.0),
+            Foul::GlideOnGround => (
+                "started gliding right after a move claiming the ground".into(),
+                1.0,
+                0.0,
+            ),
+            Foul::CommandEntity { got, own } => (
+                format!("player command for entity {got}, not its own {own}"),
+                f64::from(got),
+                f64::from(own),
+            ),
+            Foul::RidingJump(d) => (
+                format!("riding jump strength {d} is not 0 to 100"),
+                f64::from(d),
+                100.0,
+            ),
+            Foul::CommandData(d) => (format!("player command with data {d}"), f64::from(d), 0.0),
+            Foul::AnvilName(n) => (format!("anvil name of {n} characters"), n as f64, 50.0),
+            Foul::PongUnasked(id) => (
+                format!("pong {id} answers no ping the server sent"),
+                f64::from(id),
+                0.0,
+            ),
+            Foul::PongOutOfOrder(id) => (
+                format!("pong {id} skips an earlier ping"),
+                f64::from(id),
+                0.0,
+            ),
+            Foul::TeleportUnasked(id) => (
+                format!("accepted teleport {id}, which the server never sent"),
+                f64::from(id),
+                0.0,
+            ),
+        };
+        self.flag_with_obs(
+            i,
+            Check::Packets,
+            1.0,
+            &detail,
+            obs,
+            exp,
+            None,
+            events,
+            None,
+        );
+    }
+
     /// `ground`, for a move from guest `i` that says it ends on the ground at `to`.
     /// Drops the false ground claim only when `Check::Ground` actually restricts (never at VL=1).
     pub(super) fn anticheat_ground(
@@ -962,6 +1189,7 @@ impl Hub {
                 Check::Blatant => eff_cfg.blatant.mode = effective_mode,
                 Check::Combat => eff_cfg.combat.mode = effective_mode,
                 Check::Reach => eff_cfg.reach.mode = effective_mode,
+                Check::Packets => eff_cfg.packets.mode = effective_mode,
             }
         }
         let (v, uuid, name, ping_ms, jitter_ms) = self.guests.update(i, |g| {
@@ -999,7 +1227,8 @@ impl Hub {
         let is_lagging = ac.is_lagging();
         let lag_suppressed = v.restrict && is_lagging;
         let kick_lag_suppressed = v.kick && is_lagging;
-        let restricted = v.restrict && !lag_suppressed;
+        // A packet foul is log-only: it never restricts or sets the player back.
+        let restricted = v.restrict && !lag_suppressed && check != Check::Packets;
         let kicked = v.kick && !kick_lag_suppressed;
         let kick_reason = kicked.then(|| ac.config.punishment.kick_reason.clone());
         if let Some(recorder) = ac.recorder.as_deref_mut() {
@@ -1069,7 +1298,7 @@ impl Hub {
             }
         }
         if restricted
-            && !matches!(check, Check::Combat | Check::Ground)
+            && !matches!(check, Check::Combat | Check::Ground | Check::Packets)
             && self.guests[i].awaiting_teleport.is_none()
         {
             if check == Check::Blatant

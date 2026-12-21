@@ -6279,6 +6279,7 @@ impl Hub {
                 self.guests
                     .update(i, |guest| guest.last_action_tick = value);
             }
+            self.anticheat_packets_heard(i, &packet, events);
             match packet {
                 // hasClientLoaded: these handlers ignore the player's actions until
                 // the client says the level around it is loaded (or 60 ticks pass),

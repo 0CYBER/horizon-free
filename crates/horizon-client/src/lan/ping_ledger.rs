@@ -14,6 +14,9 @@ pub const EXPIRY: Duration = Duration::from_secs(30);
 #[derive(Debug, Default)]
 pub struct PingLedger {
     sent: VecDeque<(i32, Instant)>,
+    /// Whether a ping was ever let go of unanswered (too many, or too old): an unknown answer may be
+    /// its answer.
+    forgot: bool,
 }
 
 impl PingLedger {
@@ -22,6 +25,7 @@ impl PingLedger {
         self.expire(now);
         if self.sent.len() >= MAX_PENDING {
             self.sent.pop_front();
+            self.forgot = true;
         }
         self.sent.push_back((id, now));
     }
@@ -39,10 +43,24 @@ impl PingLedger {
         }
     }
 
+    /// Where an answer numbered `id` falls among the waiting pings, without using it up, and whether
+    /// any ping was ever forgotten.
+    pub fn place(&mut self, id: i32, now: Instant) -> (horizon_anticheat::packets::Pong, bool) {
+        use horizon_anticheat::packets::Pong;
+        self.expire(now);
+        let at = match self.sent.iter().position(|(sent, _)| *sent == id) {
+            Some(0) => Pong::Oldest,
+            Some(_) => Pong::Skipped,
+            None => Pong::Unknown,
+        };
+        (at, self.forgot)
+    }
+
     fn expire(&mut self, now: Instant) {
         while let Some((_, at)) = self.sent.front() {
             if now.saturating_duration_since(*at) > EXPIRY {
                 self.sent.pop_front();
+                self.forgot = true;
             } else {
                 break;
             }
