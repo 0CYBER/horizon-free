@@ -1199,5 +1199,9 @@ mod bow_enchantment_tests;
 mod jigsaw_place_tests;
 
 #[cfg(test)]
+#[path = "tests/lily_pad_tests.rs"]
+mod lily_pad_tests;
+
+#[cfg(test)]
 #[path = "tests/flower_pot_stat_tests.rs"]
 mod flower_pot_stat_tests;
