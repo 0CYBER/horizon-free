@@ -95,22 +95,20 @@ impl Game<'_> {
             inline_environments.insert(level, (json.clone(), ids, environment));
         }
         let mut markers = HashMap::new();
-        for (id, file) in files.entries("timeline") {
+        for (id, _) in files.entries("timeline") {
             let t = &files.timelines[id];
-            for (name, marker) in file["time_markers"].as_object().into_iter().flatten() {
-                let name = horizon_client_core::identifier::parse_identifier(name).unwrap();
+            // The ticks as the codec read them: a data pack may write `6000.0`.
+            for marker in &t.markers {
+                let name = horizon_client_core::identifier::parse_identifier(&marker.id).unwrap();
                 markers
                     .entry(t.clock.clone())
                     .or_insert_with(HashMap::new)
                     .insert(
                         name,
                         chat::TimeMarker {
-                            ticks: marker
-                                .as_i64()
-                                .or_else(|| marker["ticks"].as_i64())
-                                .unwrap(),
+                            ticks: i64::from(marker.ticks),
                             period: t.period.map(i64::from),
-                            show: marker["show_in_commands"].as_bool().unwrap_or(false),
+                            show: marker.show_in_commands,
                         },
                     );
             }

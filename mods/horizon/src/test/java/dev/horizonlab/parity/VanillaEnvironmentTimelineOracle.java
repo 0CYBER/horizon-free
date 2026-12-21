@@ -20,14 +20,18 @@ import net.minecraft.util.KeyframeTrackSampler;
 import net.minecraft.world.attribute.AmbientSounds;
 import net.minecraft.world.attribute.EnvironmentAttribute;
 import net.minecraft.world.attribute.modifier.AttributeModifier;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.world.timeline.AttributeTrack;
+import net.minecraft.world.timeline.Timeline;
 import org.joml.Vector3fc;
 import org.joml.Vector4fc;
 
 /**
  * Easings through EasingType.CODEC, and attribute tracks through AttributeTrack's codec and
  * validatePeriod, sampled by KeyframeTrackSampler at given ticks and applied by their modifier
- * (what AttributeTrackSampler.applyTimeBased does with the clock's total ticks).
+ * (what AttributeTrackSampler.applyTimeBased does with the clock's total ticks). Whole
+ * timelines through Timeline.DIRECT_CODEC over a data pack's JSON, and Timeline.NETWORK_CODEC
+ * over the NBT a server sends, with the vanilla registries loaded for their clock.
  */
 public final class VanillaEnvironmentTimelineOracle {
     /** Holder-typed values (AmbientSounds' sound events) resolve by id only through
@@ -52,6 +56,8 @@ public final class VanillaEnvironmentTimelineOracle {
             output.add(switch (f[0]) {
                 case "ease" -> ease(f[1], Float.parseFloat(f[2]));
                 case "track" -> track(f[1], f[2], f[3], f[4], f[5]);
+                case "timeline" -> timeline(f[1], false);
+                case "timeline_nbt" -> timeline(f[1], true);
                 default -> throw new IllegalArgumentException(line);
             });
         }
@@ -78,14 +84,41 @@ public final class VanillaEnvironmentTimelineOracle {
         }
         AttributeModifier modifier = track.modifier();
         KeyframeTrackSampler sampler = track.argumentTrack().bakeSampler(periodTicks, modifier.argumentKeyframeLerp(attribute));
-        var out = new StringBuilder();
+        // The keyframe ticks as the codec read them, then the samples.
+        var out = new StringBuilder("keyframes=");
+        out.append(String.join(",", track.argumentTrack().keyframes().stream()
+            .map(k -> String.valueOf(((net.minecraft.util.Keyframe<?>) k).ticks())).toList())).append(' ');
+        boolean first = true;
         for (String t : ticks.split(",")) {
-            if (!out.isEmpty()) {
+            if (!first) {
                 out.append(';');
             }
+            first = false;
             out.append(format(modifier.apply(base, sampler.sample(Long.parseLong(t)))));
         }
         return out.toString();
+    }
+
+    private static boolean registries;
+
+    /** The parsed period and track count, or "error" when the codec refuses it. */
+    private static String timeline(String text, boolean network) throws Exception {
+        if (!registries) {
+            ParityData.init();
+            registries = true;
+        }
+        var parsed = network
+            ? Timeline.NETWORK_CODEC.parse(ParityData.ops, TagParser.parseCompoundFully(text))
+            : Timeline.DIRECT_CODEC.parse(RegistryOps.create(JsonOps.INSTANCE, ParityData.lookup), JsonParser.parseString(text));
+        if (parsed.isError()) {
+            return "error";
+        }
+        Timeline timeline = parsed.getOrThrow();
+        var markers = new java.util.TreeMap<String, String>();
+        timeline.registerTimeMarkers((key, marker) -> markers.put(key.identifier().toString(),
+            marker.ticks() + (marker.showInCommands() ? "*" : "")));
+        return "period=" + timeline.periodTicks().map(String::valueOf).orElse("-") + " tracks=" + timeline.attributes().size()
+            + " markers=" + String.join(",", markers.entrySet().stream().map(e -> e.getKey() + "@" + e.getValue()).toList());
     }
 
     private static String bits(float f) {

@@ -54,13 +54,74 @@ def track_line(attribute, period, track, base, ticks):
 
 
 def ticks_for(track, period, rng):
-    keys = [k['ticks'] for k in track.get('keyframes', []) if isinstance(k, dict) and isinstance(k.get('ticks'), int)]
+    keys = [int(k['ticks']) for k in track.get('keyframes', [])
+            if isinstance(k, dict) and type(k.get('ticks')) in (int, float)]
     out = {-1, 0, 1, 10 ** 12 + 7, -(10 ** 12) - 3}
     for k in keys:
         out |= {k - 1, k, k + 1}
     span = (period or max(keys + [100])) * 2
     out |= {rng.randrange(-span, span) for _ in range(40)}
     return sorted(out)
+
+
+def snbt(value, number):
+    """JSON as SNBT, every number written by `number` (a proxy that read the JSON with Gson
+    sends each one as a double)."""
+    if isinstance(value, bool):
+        return '1b' if value else '0b'
+    if isinstance(value, (int, float)):
+        return number(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return '[' + ','.join(snbt(v, number) for v in value) + ']'
+    return '{' + ','.join(f'{json.dumps(k)}:{snbt(v, number)}' for k, v in value.items()) + '}'
+
+
+def floats(value):
+    """The same JSON with every integer written as a decimal (`24000.0`)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, list, dict)):
+        return value
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, list):
+        return [floats(v) for v in value]
+    return {k: floats(v) for k, v in value.items()}
+
+
+def timeline_lines(timelines):
+    """Whole timelines through Timeline's codec: `Codec.INT` fields given decimals, out-of-range
+    and non-numbers, from a data pack's JSON and from the NBT a server or proxy sends."""
+    clock = {'clock': 'minecraft:overworld'}
+    cloud = {'minecraft:visual/cloud_height': {'keyframes': [{'ticks': 0, 'value': 1.0},
+                                                             {'ticks': 12000, 'value': 2.0}]}}
+    period = [24000, 24000.0, 24000.7, 1.0, 0.5, 0, -24000.0, 4294967297, 4294967296, 2147483648.0,
+              1e10, '24000', True]
+    marker = [6000, 6000.0, 23999.9, 24000.5, -0.5, 1e3, {'ticks': 6000.0}, {'ticks': 23999.9},
+              {'ticks': 24000.5}, {'ticks': 6000.0, 'show_in_commands': True}, {'ticks': '6000'}, True]
+    keyframe = [100.0, 23999.5, 24000.2, 24000.9, 24001.0, -0.5, 1e4, '100']
+    docs = [{**clock, 'period_ticks': p} for p in period]
+    docs += [{**clock, 'period_ticks': 24000, 'time_markers': {'minecraft:noon': m}} for m in marker]
+    docs += [{**clock, 'time_markers': {'minecraft:noon': m}} for m in marker]
+    for ticks in keyframe:
+        track = {'minecraft:visual/cloud_height': {'keyframes': [{'ticks': ticks, 'value': 1.0}]}}
+        docs += [{**clock, 'period_ticks': p, 'tracks': track} for p in (24000, 24000.0)]
+        docs.append({**clock, 'tracks': track})
+    docs.append({**clock, 'period_ticks': 24000.0, 'tracks': cloud})
+    vanilla = [json.loads((timelines / f'{name}.json').read_text()) for name in ('day', 'moon', 'early_game')]
+    docs += vanilla + [floats(doc) for doc in vanilla]
+    lines = [f'timeline\t{json.dumps(doc)}' for doc in docs]
+    numbers = [lambda n: f'{float(n)!r}d', lambda n: f'{float(n)!r}f', lambda n: f'{int(n)}L',
+               lambda n: f'{int(n)}s' if isinstance(n, int) and -32768 <= n < 32768 else f'{n!r}',
+               lambda n: f'{n!r}' if isinstance(n, int) else f'{n!r}d']
+    for doc in vanilla:
+        lines += [f'timeline_nbt\t{snbt(doc, number)}' for number in numbers]
+    # Past the int range a received double holds at the edge (`Double.intValue`) where a
+    # data pack's decimal keeps its low bits; the client reads both as JSON, so that edge
+    # is left out.
+    for p in (24000.0, 24000.7, 0.5, -1.0, 2147483647.0):
+        lines.append(f'timeline_nbt\t{snbt({**clock, "period_ticks": p, "tracks": cloud}, lambda n: f"{float(n)!r}d")}')
+    return lines
 
 
 def cases(build):
@@ -113,6 +174,10 @@ def cases(build):
                                      'additions': {'sound': 'minecraft:ambient.basalt_deltas.additions',
                                                    'tick_chance': 0.0111}}},
             {'ticks': 200, 'value': {'loop': 'minecraft:ambient.crimson_forest.loop'}}]}),
+        # Decimal keyframe ticks, read toward zero (`Codec.INT` over a JSON number).
+        ('minecraft:visual/cloud_height', {'keyframes': [{'ticks': 100.7, 'value': 0.0}, {'ticks': 599.5, 'value': 1.0},
+                                                         {'ticks': 900.0, 'value': -2.5}]}),
+        ('minecraft:visual/cloud_height', {'keyframes': [{'ticks': 999.9, 'value': 4.0}]}),
         # Invalid tracks.
         ('minecraft:visual/cloud_height', {'keyframes': []}),
         ('minecraft:visual/cloud_height', {'keyframes': [{'ticks': 5, 'value': 1}, {'ticks': 2, 'value': 1}]}),
@@ -128,6 +193,7 @@ def cases(build):
         for period in (None, 1000, 24000, 600):
             for base in BASES[KINDS.get(attribute, 'float')][:2]:
                 lines.append(track_line(attribute, period, track, base, ticks_for(track, period, rng)))
+    lines += timeline_lines(timelines)
     path = build / 'cases.txt'
     path.write_text('\n'.join(lines) + '\n')
     return path, len(lines)
