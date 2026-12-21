@@ -279,12 +279,12 @@ impl Game<'_> {
                         }
                     }
                     Target::Player(k) => {
-                        self.stabbed.insert(key, now);
-                        on_players.extend(
-                            self.queue_player_stab(
-                                k, amount, damages, pushes, dismounts, used_hand,
-                            ),
-                        );
+                        if let Some(stab) =
+                            self.queue_player_stab(k, amount, damages, pushes, dismounts, used_hand)
+                        {
+                            self.stabbed.insert(key, now);
+                            on_players.push(stab);
+                        }
                     }
                     Target::Projectile(i) => {
                         self.stabbed.insert(key, now);

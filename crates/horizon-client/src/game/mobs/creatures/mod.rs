@@ -5895,6 +5895,17 @@ impl Game<'_> {
                 {
                     self.guest_projectile_hit(conn, &mut p, hit)?;
                 }
+                Some(conn)
+                    if p.owner == Some(Who::Player)
+                        && matches!(p.kind, ProjectileKind::Arrow { .. })
+                        && !self.secondary_hit_on_host_allowed(conn) =>
+                {
+                    // Let the usual refused-hit path handle the arrow's bounce.
+                    let saved = std::mem::replace(&mut self.combat.refuse_player_hit, true);
+                    let result = self.projectile_hit(&p, hit);
+                    self.combat.refuse_player_hit = saved;
+                    result?;
+                }
                 _ => self.projectile_hit(&p, hit)?,
             }
             // ShulkerBullet.onHit ends with `destroy`, whatever the bullet hit.

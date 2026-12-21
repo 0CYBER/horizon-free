@@ -170,7 +170,17 @@ impl Game<'_> {
         dismounts: bool,
         hand: Hand,
     ) -> Option<PlayerStab> {
-        let victim = self.stab_players.get(target)?.conn;
+        let candidate = *self.stab_players.get(target)?;
+        let victim = candidate.conn;
+        let at = self.lan.as_ref()?.hub.guest(victim)?.position;
+        if !self.secondary_attack_allowed(
+            self.lan_acting,
+            candidate.entity_id,
+            "minecraft:player",
+            at,
+        ) {
+            return None;
+        }
         let from = self
             .player
             .as_ref()

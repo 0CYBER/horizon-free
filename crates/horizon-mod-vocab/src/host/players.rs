@@ -687,8 +687,9 @@ pub trait PlayersBackend {
     /// (vanilla reads 0.5) is how far between ticks the read is. It is
     /// `(attackStrengthTicker + partial) / getCurrentItemAttackStrengthDelay()`,
     /// the delay from the attack speed attribute and the main-hand item.
-    /// Inside `attack_entity` it reads the charge that blow uses: the hook
-    /// runs before `Player.attack` resets the ticker. 1.0 under 1.8.9 rules,
+    /// A direct `attack_entity` runs before `Player.attack` resets the ticker.
+    /// At a later secondary hit or projectile impact this reads the current
+    /// cooldown, which may have changed since the swing. 1.0 under 1.8.9 rules,
     /// which have no cooldown. None for a stale or unavailable player.
     #[access(WorldOnly)]
     /// Non-finite partial ticks return `None`; finite partials are not restricted.

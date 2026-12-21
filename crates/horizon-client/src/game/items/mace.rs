@@ -752,7 +752,13 @@ impl Game<'_> {
     fn smash_push_players(&mut self, push: &SmashPush) {
         // Timed as a span of its own, so a capture names it.
         let _span = horizon_client::spans::guard("smash_push");
-        if push.attacker.is_some() {
+        if let Some(conn) = push.attacker
+            && let Some(p) = self.player.as_ref()
+            && push.target != Spared::Player(p.entity_id)
+            && !self.spectator()
+            && p.position.distance_squared(push.center) < KNOCKBACK_RADIUS.powi(2)
+            && self.secondary_hit_on_host_allowed(conn)
+        {
             self.smash_push_player(push);
         }
         // `smash_push` moves a player only within `KNOCKBACK_RADIUS` of the centre, by the position of its feet,
@@ -761,7 +767,29 @@ impl Game<'_> {
         // move this tick), as the splash potion's reach does.
         let reach = KNOCKBACK_RADIUS + 2.0;
         let area = Aabb::new(push.center, push.center).inflate(Vec3::new(reach, reach, reach));
-        self.each_guest_hit_meeting_except(area, push.attacker, |g| g.smash_push_player(push));
+        if !mod_api::__private::listened(mod_api::HookId::AttackEntity) {
+            self.each_guest_hit_meeting_except(area, push.attacker, |g| g.smash_push_player(push));
+            return;
+        }
+        for conn in self.guests_meeting_except(area, push.attacker) {
+            let Some(target) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+                continue;
+            };
+            let [x, y, z] = target.position;
+            if push.target == Spared::Player(target.entity_id)
+                || target.spectator()
+                || Vec3::new(x, y, z).distance_squared(push.center) >= KNOCKBACK_RADIUS.powi(2)
+                || !self.secondary_attack_allowed(
+                    push.attacker,
+                    target.entity_id,
+                    "minecraft:player",
+                    target.position,
+                )
+            {
+                continue;
+            }
+            self.guest_hit_by(conn, |g| g.smash_push_player(push));
+        }
     }
     /// [`Self::smash_push_players`] with every guest taking its turn: the reference the area's loop is compared with.
     #[cfg(test)]
@@ -885,6 +913,15 @@ impl Game<'_> {
                 let Some(i) = self.armor_stands.iter().position(|s| s.id == id) else {
                     continue;
                 };
+                let at = self.armor_stands[i].position;
+                if !self.secondary_attack_allowed(
+                    self.lan_acting,
+                    id as i32,
+                    "minecraft:armor_stand",
+                    [at.x, at.y, at.z],
+                ) {
+                    continue;
+                }
                 // knockback(0.4F, ..) follows a hurtServer that landed, on a
                 // stand that is still there (LivingEntity.knockback).
                 if !self.punch_armor_stand(i) {
@@ -935,6 +972,11 @@ impl Game<'_> {
             };
             let kind = self.mobs[i].kind.id.clone();
             let kind = format!("minecraft:{}", kind.trim_start_matches("minecraft:"));
+            let at = self.mobs[i].position;
+            if !self.secondary_attack_allowed(self.lan_acting, id as i32, &kind, [at.x, at.y, at.z])
+            {
+                continue;
+            }
             let amount = self.enchanted_damage(&kind, base, Some(id)) * scale;
             let source = self.attack_source(from);
             // hurtServer first; the knockback and post-attack effects follow
@@ -1011,6 +1053,127 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "daily"]
+    fn secondary_attack_checks_the_bystander_as_the_attacker() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Protect(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Protect {
+            fn attack_entity(
+                &self,
+                host: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::AttackEntityEvent<'_>,
+            ) -> mod_api::Flow {
+                assert_eq!(host.players().acting_player().unwrap().uuid(), 12);
+                if event.entity == 99 {
+                    assert_eq!(event.pos, [4.0, 64.0, 5.0]);
+                    return mod_api::Flow::Cancel;
+                }
+                assert_eq!(event.entity, 13);
+                assert_eq!(event.kind, "minecraft:player");
+                assert_eq!(event.pos[0], 3.0);
+                if self.0.fetch_add(1, Ordering::Relaxed) < 4 {
+                    mod_api::Flow::Cancel
+                } else {
+                    mod_api::Flow::Continue
+                }
+            }
+        }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mods = vec![mod_api::ModEntry::new(
+            "protect",
+            Box::new(Protect(calls.clone())),
+        )];
+        mod_platform::testing::with_mods(mods.into(), || {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                for conn in [12, 13] {
+                    game.lan
+                        .as_mut()
+                        .unwrap()
+                        .hub
+                        .update_guest(conn, |g| {
+                            g.loaded = true;
+                            g.load_timeout = 0;
+                        })
+                        .unwrap();
+                    game.as_guest(conn, |g| {
+                        use horizon_client::command::args::GameMode;
+                        g.set_game_mode(GameMode::Creative);
+                        g.set_game_mode(GameMode::Survival);
+                    })
+                    .unwrap();
+                }
+                let state = |g: &mut Game<'_>| {
+                    let p = g.player.as_ref().unwrap();
+                    (p.health.health(), p.velocity)
+                };
+                let before = game.as_guest(13, state).unwrap();
+                let center = Vec3::new(2.0, 64.0, 5.0);
+                let area = Aabb::new(center, Vec3::new(3.0, 65.0, 5.0));
+                game.as_guest(12, |g| g.sweep_damage(area, Spared::Nothing, 1.0))
+                    .unwrap();
+                game.flush_sweeps();
+                assert_eq!(calls.load(Ordering::Relaxed), 1);
+                game.smash_push_players(&SmashPush {
+                    center,
+                    heavy: 1.0,
+                    attacker: Some(12),
+                    target: Spared::Nothing,
+                    team: None,
+                });
+                assert_eq!(calls.load(Ordering::Relaxed), 2);
+                game.stab_players = game.stab_players_for(12);
+                game.as_guest(12, |g| {
+                    assert!(
+                        g.queue_player_stab(
+                            0,
+                            8.0,
+                            true,
+                            true,
+                            true,
+                            horizon_client::first_person::Hand::Main
+                        )
+                        .is_none()
+                    );
+                })
+                .unwrap();
+                assert_eq!(calls.load(Ordering::Relaxed), 3);
+                assert!(game.player_projectile_allowed(Some(13), 13));
+                assert!(!game.player_projectile_allowed(Some(12), 13));
+                assert_eq!(calls.load(Ordering::Relaxed), 4);
+                assert_eq!(game.as_guest(13, state).unwrap(), before);
+                // The same swing must still reach a bystander when protection is lifted.
+                game.as_guest(12, |g| g.sweep_damage(area, Spared::Nothing, 1.0))
+                    .unwrap();
+                game.flush_sweeps();
+                assert!(game.as_guest(13, state).unwrap().0 < before.0);
+
+                // A local host is a body in play, not a row in the guest index.
+                let mut body = horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    Vec3::new(4.0, 64.0, 5.0),
+                )
+                .unwrap();
+                body.entity_id = 99;
+                game.player = Some(body);
+                game.level.player_uuid = Some([0, 0, 0, 99]);
+                let before = state(game);
+                game.smash_push_players(&SmashPush {
+                    center,
+                    heavy: 1.0,
+                    attacker: Some(12),
+                    target: Spared::Player(13),
+                    team: None,
+                });
+                assert_eq!(state(game), before);
+                assert!(!game.secondary_hit_on_host_allowed(12));
+            });
+        });
+    }
 
     #[test]
     fn sweep_damage_is_one_without_the_enchantment() {

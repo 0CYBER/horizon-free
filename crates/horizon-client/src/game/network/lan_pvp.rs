@@ -431,6 +431,37 @@ impl Game<'_> {
             && horizon_client::scoreboard::teams_allow_damage(victim, attacker)
     }
 
+    /// Capture the host's feet before lending the attack hook the guest's body.
+    pub(super) fn secondary_hit_on_host_allowed(&mut self, shooter: u32) -> bool {
+        let Some(p) = self.player.as_ref() else {
+            return true;
+        };
+        let at = p.position;
+        self.secondary_attack_allowed(
+            Some(shooter),
+            p.entity_id,
+            "minecraft:player",
+            [at.x, at.y, at.z],
+        )
+    }
+
+    /// Reuse the victim's feet for claim boundaries, even when the projectile
+    /// first overlaps a hitbox that straddles the boundary. Self-hits are not PvP.
+    pub(super) fn player_projectile_allowed(&mut self, shooter: Option<u32>, conn: u32) -> bool {
+        if shooter == Some(conn) {
+            return true;
+        }
+        let Some(target) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
+            return false;
+        };
+        self.secondary_attack_allowed(
+            shooter,
+            target.entity_id,
+            "minecraft:player",
+            target.position,
+        )
+    }
+
     /// A player's projectile on a player: the hit runs as the victim, whose
     /// hurt refuses it when the `pvp` game rule or their teams forbid it
     /// (`ServerPlayer.canHarmPlayer`; `AbstractArrow.onHitEntity` then turns
@@ -455,7 +486,10 @@ impl Game<'_> {
         let target = match victim {
             Victim::Guest(conn) => host.hub.guest(conn).and_then(|g| team_of(self, &g.name)),
         };
-        let refused = !self.player_may_harm(target.as_ref(), attacker.as_ref());
+        let Victim::Guest(conn) = victim;
+        let refused = !self.player_may_harm(target.as_ref(), attacker.as_ref())
+            || (matches!(p.kind, ProjectileKind::Arrow { .. })
+                && !self.player_projectile_allowed(p.guest, conn));
         let on_player = Hit::Entity {
             who: Who::Player,
             at,
@@ -806,6 +840,29 @@ impl Game<'_> {
         }
     }
 
+    /// Secondary targets need the same veto as a direct hit. Deferred effects
+    /// run after the swing, so lend the hook the attacker, never the victim.
+    pub(super) fn secondary_attack_allowed(
+        &mut self,
+        attacker: Option<u32>,
+        entity: i32,
+        kind: &str,
+        at: [f64; 3],
+    ) -> bool {
+        if !mod_api::__private::listened(mod_api::HookId::AttackEntity) {
+            return true;
+        }
+        let check = |game: &mut Self| {
+            let mut canceled = false;
+            game.native_attack_entity(game.dim.id(), entity, kind, at, &mut canceled);
+            !canceled
+        };
+        match attacker {
+            Some(conn) => self.as_guest_here(conn, check).unwrap_or(false),
+            None => check(self),
+        }
+    }
+
     /// A sweep from a mob hit reaches the other players. Inside a guest's
     /// turn the host holds the other players (`as_guest`), so it waits for
     /// the turn to end.
@@ -839,7 +896,7 @@ impl Game<'_> {
         for row in swept_guests(host, from, sweep.hit_box, sweep.attacker) {
             let g = &host.hub.guests[row];
             let team = self.score.board.players_team(&g.name).cloned();
-            victims.push((Victim::Guest(g.conn), g.entity_id, team));
+            victims.push((Victim::Guest(g.conn), g.entity_id, team, g.position));
         }
         let (xd, zd) = sweep.knockback;
         let attacker = self.player_attacker(sweep.attacker);
@@ -885,7 +942,7 @@ impl Game<'_> {
                 (false, [0.0; 3], Vec::new())
             })
         };
-        for (victim, id, team) in victims {
+        for (victim, id, team, at) in victims {
             if sweep.skip == Some(id)
                 || horizon_client::scoreboard::teams_allied(team.as_ref(), sweep.team.as_ref())
                 || !self
@@ -893,6 +950,9 @@ impl Game<'_> {
                     .rules
                     .bool_at(horizon_client::gamerules::vanilla::PVP)
             {
+                continue;
+            }
+            if !self.secondary_attack_allowed(sweep.attacker, id, "minecraft:player", at) {
                 continue;
             }
             let Victim::Guest(conn) = victim;

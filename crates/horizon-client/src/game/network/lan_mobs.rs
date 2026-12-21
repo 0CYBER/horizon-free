@@ -547,21 +547,24 @@ impl Game<'_> {
         }
     }
 
-    /// [`Self::each_guest_hit_except`] for what reaches only the players whose box
-    /// meets `area`: the same guests in the same (row) order for every guest `f` can change, with the guests whose
-    /// box cannot meet `area` (`Guest::bounds`, read from the hub's box index, `GuestList::each_meeting`) left out
-    /// before their turn is entered. `f` must do nothing to a player whose box does not meet `area`. The guest whose
-    /// turn is running keeps its place whatever its row says (its body is the one in play). A mace's smash entered every
-    /// guest of the level.
+    /// Run a hit as each potential victim when no attacker-side veto is needed.
     pub(super) fn each_guest_hit_meeting_except(
         &mut self,
         area: Aabb,
         except: Option<u32>,
         mut f: impl FnMut(&mut Self),
     ) {
+        for conn in self.guests_meeting_except(area, except) {
+            self.guest_hit_by(conn, &mut f);
+        }
+    }
+
+    /// Guests in hub order whose boxes may meet the area. Always include
+    /// the acting guest, whose current body can differ from its indexed box.
+    pub(super) fn guests_meeting_except(&self, area: Aabb, except: Option<u32>) -> Vec<u32> {
         let acting = self.lan_acting;
         let Some(host) = self.lan.as_ref() else {
-            return;
+            return Vec::new();
         };
         let guests = &host.hub.guests;
         let mut rows: Vec<usize> = Vec::new();
@@ -589,9 +592,7 @@ impl Game<'_> {
                 .all(|g| !g.bounds().intersects(area)),
             "a guest left out of the area's loop meets it"
         );
-        for conn in conns {
-            self.guest_hit_by(conn, &mut f);
-        }
+        conns
     }
 
     /// Mob events aimed at a guest, run as that guest (`guest_hit_by`).

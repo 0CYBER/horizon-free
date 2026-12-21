@@ -487,7 +487,12 @@ impl Game<'_> {
             None => self.player_team().cloned(),
         };
         let target = host.hub.guest(conn).and_then(|g| team_of(self, &g.name));
-        let refused = !self.player_may_harm(target.as_ref(), attacker.as_ref());
+        let refused = !self.player_may_harm(target.as_ref(), attacker.as_ref())
+            // Only a resolved player can make a PvP attack. A dispenser has no
+            // owner, and a drowned has a UUID but no matching player.
+            || (t.owner_uuid.is_some()
+                && t.owner_uuid == self.player_uuid_of(t.guest)
+                && !self.player_projectile_allowed(t.guest, conn));
         let shooter = self.player_attacker(t.guest);
         let from = [t.previous.x, t.previous.y, t.previous.z];
         self.guest_hit_by(conn, |g| {
