@@ -141,6 +141,8 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::game::Screen;
+
     #[test]
     #[ignore = "daily"]
     fn opening_and_closing_a_direct_screen_discards_pending_clicks() {
@@ -162,8 +164,16 @@ mod tests {
                 false,
                 0,
             );
+            // Check the pending click without consuming the one the screen must discard.
+            let mut before = game.native_input.mappings.clone();
+            assert!(before.consume_click("test", "pending"));
+
             game.open_overlay_screen(&crate::game::cosmetics::emote_wheel::WHEEL);
+            assert_eq!(game.screen, Screen::Overlay("emote_wheel"));
             game.close_overlay();
+            assert_eq!(game.screen, Screen::Playing);
+            // Behind any screen, consume_click itself clears the mappings and returns false.
+            assert!(!game.mod_mappings_screen_open());
             assert!(!game.consume_click("test", "pending"));
         });
     }
