@@ -380,10 +380,17 @@ fn kept() -> String {
     out += &format!(
         "A pass's prelude declares the resources it lists, the pack's resource i at binding {KEPT_BINDING} + 2i of group\n\
          {GROUP} and its `_previous` at {} + 2i: a buffer `var<storage, read_write> x: array<element>` where written,\n\
-         `var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`); a texture\n\
+         `var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`, an\n\
+         `atomic<f32>` one as `array<f32>`); a texture\n\
          `texture_storage_2d<format, write>` where written, else `texture_2d<f32>` (`texture_2d<u32>` for\n\
          `rgba32uint` and `r32uint`, which only a compute pass writes). An `r32float`, `rgba32float`, `rgba32uint` or\n\
          `r32uint` texture is read with `textureLoad` only: the check refuses sampling or gathering one, also through a function's argument. Data is data: Horizon doesn't decode, clamp or force the alpha of a kept resource.\n\n\
+         A pass that writes an `atomic<f32>` buffer `x` has three functions instead of the array, since not every GPU\n\
+         has atomics on floats: `x_add(i: u32, value: f32)` adds to element i, however many invocations add to it at\n\
+         once, `x_load(i: u32) -> f32` reads it and `x_store(i: u32, value: f32)` sets it. An `i` past the end changes\n\
+         nothing and reads 0. `frame.has_float_atomics` is 1 where an add is one instruction of the GPU's; where it is\n\
+         0 (always on DirectX 12 and OpenGL) it is a compare-and-swap loop, which retries while other invocations\n\
+         change the element. The sum is the same but for the order of the adds, which floats round by.\n\n\
          `[[before_world]]` resources (bind group {GROUP}):\n\n\
          | Binding | Declaration | Meaning |\n| --- | --- | --- |\n",
         KEPT_BINDING + 1
@@ -789,6 +796,9 @@ pub fn markdown() -> String {
          `[sky]`'s `moon_period_option` or `sun_path_rotation_option`, or the `option` of a `[[post]]`, `[[before_world]]`\n\
          or `[[resource]]` entry.\n\
          An `override` without a matching option needs a default.\n\n\
+         A compute pass that writes an `atomic<f32>` buffer is parsed and validated once more as built on the GPU's float\n\
+         atomics. The check doesn't translate that build: only `x_add`, `x_load` and `x_store`, which are Horizon's, differ\n\
+         from the one it translates.\n\n\
          ## Tables and constants\n\n\
          On Vulkan, a read of a module-level `const` array with an index known only at run time first stores the whole array\n\
          to a temporary, again on each turn of a loop, which can cost milliseconds a frame. Declare such a table\n\

@@ -398,6 +398,90 @@ fn an_atomic_buffer_is_atomic_only_where_written() {
     assert!(post.contains("var<storage, read> counts: array<u32>;"));
 }
 
+/// `photons`, an `atomic<f32>` buffer a `[[before_world]]` pass writes (`count`) and the last
+/// pass reads.
+fn splatting(count: &str) -> Pack {
+    let manifest = format!(
+        "{}[[before_world]]\nfile = \"splat.wgsl\"\ndispatch = [64, 1, 1]\nworkgroup = [64, 1, 1]\n\
+         writes = [\"photons\"]\n[[post]]\nfile = \"show.wgsl\"\nreads = [\"photons\"]\n",
+        resource("photons", "buffer = 256\nelement = \"atomic<f32>\"")
+    );
+    let splat = format!("fn compute(input: ComputeInput) {{\n    {count}\n}}\n");
+    let show = "fn post(input: PostInput) -> vec4<f32> {\n    \
+                return input.color * photons[0] * f32(frame.has_float_atomics);\n}\n";
+    pack(&manifest, &[("splat.wgsl", &splat), ("show.wgsl", show)])
+}
+
+/// One file runs on every device: it adds by compare and swap on the values' bits, and where the
+/// device has float atomics the same file is built on those.
+#[test]
+fn a_float_atomic_buffer_is_written_through_functions_built_for_either_device() {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    let p = splatting(
+        "if input.cell.x == 0u { photons_store(1u, photons_load(0u)); }\n    \
+         photons_add(input.cell.x % 4u, 0.5);",
+    );
+    let before = compose(&p, StageKind::BeforeWorld, "splat.wgsl").text;
+    assert!(before.contains("var<storage, read_write> horizon_photons: array<atomic<u32>>;"));
+    let post = compose(&p, StageKind::Post, "show.wgsl").text;
+    assert!(post.contains("var<storage, read> photons: array<f32>;"));
+    let report = check(&p).unwrap();
+    let stage = |kind| report.stages.iter().find(|s| s.kind == kind).unwrap();
+    assert!(stage(StageKind::Post).float_atomics.is_none());
+    let splat = stage(StageKind::BeforeWorld);
+    let native = splat.float_atomics.as_ref().unwrap();
+    assert!(native.scene.is_none());
+    let valid = |module, capabilities| {
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::default() | capabilities,
+        )
+        .validate(module)
+    };
+    assert!(valid(&splat.module, Capabilities::empty()).is_ok());
+    assert!(valid(&native.module, Capabilities::empty()).is_err());
+    // The backends whose devices have them take the functions Horizon builds on them.
+    let info = valid(&native.module, Capabilities::SHADER_FLOAT32_ATOMIC).unwrap();
+    naga::back::spv::write_vec(&native.module, &info, &Default::default(), None).unwrap();
+    let metal = naga::back::msl::Options {
+        lang_version: (3, 0),
+        ..Default::default()
+    };
+    let (text, _) =
+        naga::back::msl::write_string(&native.module, &info, &metal, &Default::default()).unwrap();
+    assert!(text.contains("atomic_float"), "{text}");
+}
+
+#[test]
+fn a_float_atomic_buffer_used_as_an_array_or_unlisted_says_what_to_call() {
+    for (count, at) in [
+        ("photons[0] = 1.0;", "`photons`: a compute pass"),
+        ("atomicAdd(&photons[0], 1.0);", "`photons`: a compute pass"),
+    ] {
+        let p = problems(&splatting(count));
+        let says = |p: &String| p.starts_with("splat.wgsl:2:") && p.contains(at);
+        assert!(p.iter().any(says), "{p:#?}");
+        assert!(p[0].contains("`photons_add`, `photons_load` and `photons_store`"));
+    }
+}
+
+#[test]
+fn a_float_atomic_buffer_s_functions_are_names_it_takes() {
+    let photons = resource("photons", "buffer = 64\nelement = \"atomic<f32>\"");
+    for name in ["photons_add", "photons_load", "photons_store"] {
+        let other = resource(name, "buffer = 64\nelement = \"u32\"");
+        refused(&format!("{photons}{other}"), "is declared twice");
+        refused(&format!("{other}{photons}"), "is declared twice");
+        refused(
+            &format!("{photons}[[post]]\nfile = \"o.wgsl\"\noutput = \"{name}\"\n"),
+            "is a function of the atomic<f32> buffer \"photons\"",
+        );
+        // Only an `atomic<f32>` buffer takes them.
+        let plain = resource("photons", "buffer = 64\nelement = \"atomic<u32>\"");
+        parse(&format!("{plain}{other}")).unwrap();
+    }
+}
+
 #[test]
 fn a_file_naming_a_resource_it_did_not_list_is_refused() {
     let light = "fn post(input: PostInput) -> vec4<f32> {\n    \

@@ -596,7 +596,7 @@ These bindings are Horizon's, as their `horizon_` names say, and change with the
 
 ## Kept resources and compute passes
 
-- `[[resource]]`: `name`; `buffer` (bytes) with `element` (`u32`, `atomic<u32>`, `f32`, `vec4<u32>`, `vec4<f32>`), or `format`
+- `[[resource]]`: `name`; `buffer` (bytes) with `element` (`u32`, `atomic<u32>`, `f32`, `atomic<f32>`, `vec4<u32>`, `vec4<f32>`), or `format`
   (`rgba16float`, `r32float`, `rgba32float`, `rgba32uint`, `r32uint`) with `size = [w, h]` texels or `scale` (1, 0.5 or 0.25 of the render size); `keep`, `"view"`
   (screen history) or `"world"` (a cache, fixed `size` only, which needs `[kept] reach`: a teleport further, in
   blocks, clears it). A texture has this frame's version, `<name>`, and last frame's, `<name>_previous`; a buffer
@@ -655,10 +655,18 @@ One invocation of a dispatch, for `fn compute(input: ComputeInput)`.
 
 A pass's prelude declares the resources it lists, the pack's resource i at binding 96 + 2i of group
 3 and its `_previous` at 97 + 2i: a buffer `var<storage, read_write> x: array<element>` where written,
-`var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`); a texture
+`var<storage, read>` where only read (an `atomic<u32>` buffer then reads as `array<u32>`, an
+`atomic<f32>` one as `array<f32>`); a texture
 `texture_storage_2d<format, write>` where written, else `texture_2d<f32>` (`texture_2d<u32>` for
 `rgba32uint` and `r32uint`, which only a compute pass writes). An `r32float`, `rgba32float`, `rgba32uint` or
 `r32uint` texture is read with `textureLoad` only: the check refuses sampling or gathering one, also through a function's argument. Data is data: Horizon doesn't decode, clamp or force the alpha of a kept resource.
+
+A pass that writes an `atomic<f32>` buffer `x` has three functions instead of the array, since not every GPU
+has atomics on floats: `x_add(i: u32, value: f32)` adds to element i, however many invocations add to it at
+once, `x_load(i: u32) -> f32` reads it and `x_store(i: u32, value: f32)` sets it. An `i` past the end changes
+nothing and reads 0. `frame.has_float_atomics` is 1 where an add is one instruction of the GPU's; where it is
+0 (always on DirectX 12 and OpenGL) it is a compare-and-swap loop, which retries while other invocations
+change the element. The sum is the same but for the order of the adds, which floats round by.
 
 `[[before_world]]` resources (bind group 3):
 
@@ -971,6 +979,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `selected_block` | `vec4<f32>` | 1328 | The selected block's corner relative to the camera, in world axes. `w` is 1 when a block is selected, and the entire vector is zero otherwise. |
 | `selected_block_material` | `u32` | 1344 | The pack's material ID for the selected block's particle sprite, or 0 if unassigned or no block is selected. |
 | `biome_key` | `u32` | 1360 | The pack's key for the biome at the camera (`[[biomes]]`): the `key` of the first entry naming that biome, 0 when none matches or the camera's chunk isn't loaded. Only a pack with `[[biomes]]` has this field. |
+| `has_float_atomics` | `u32` | 1364 | 1 where the GPU adds to an `atomic<f32>` buffer in one instruction (Vulkan and Metal, where the GPU has it), 0 where `<name>_add` is a compare-and-swap loop, slow where many invocations add to one element. Only a pack with an `atomic<f32>` buffer has this field. |
 
 ## Anti-aliasing
 
@@ -1035,6 +1044,10 @@ defaults, minimums and maximums. Every option must be an `override` of its type 
 `[sky]`'s `moon_period_option` or `sun_path_rotation_option`, or the `option` of a `[[post]]`, `[[before_world]]`
 or `[[resource]]` entry.
 An `override` without a matching option needs a default.
+
+A compute pass that writes an `atomic<f32>` buffer is parsed and validated once more as built on the GPU's float
+atomics. The check doesn't translate that build: only `x_add`, `x_load` and `x_store`, which are Horizon's, differ
+from the one it translates.
 
 ## Tables and constants
 

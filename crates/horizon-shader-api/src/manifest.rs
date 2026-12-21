@@ -1061,6 +1061,13 @@ fn check_post_targets(
         if kept.iter().any(|r| r.name == *name) {
             continue;
         }
+        let helper = |r: &&crate::kept::Resource| r.is_float_atomic() && r.names().contains(name);
+        if let Some(r) = kept.iter().find(helper) {
+            return Err(format!(
+                "{}: output {name:?} is a function of the atomic<f32> buffer {:?}",
+                p.file, r.name
+            ));
+        }
         if !target_name(name)
             || taken(
                 name,

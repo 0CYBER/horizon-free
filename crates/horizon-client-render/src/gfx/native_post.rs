@@ -439,6 +439,8 @@ pub struct NativeFrame {
     pub reflection_full: bool,
     /// The device's `max_texture_dimension_2d`, for clamping `frame.reflection_resolution`.
     max_texture_dimension_2d: u32,
+    /// Whether the device adds to `atomic<f32>` buffers itself: `frame.has_float_atomics`.
+    float_atomics: bool,
     /// Whether the pack's material reads `opaque_depth` or `opaque_color`
     /// (`NativePack::new`): else they stay 1×1 and unwritten, and the world pass doesn't break
     /// before translucent terrain to copy them.
@@ -785,6 +787,7 @@ impl NativeFrame {
             reflects: false,
             reflection_full: false,
             max_texture_dimension_2d: device.limits().max_texture_dimension_2d,
+            float_atomics: kept::float_atomics(device),
             reads_opaque: false,
             linear,
             decoder: Decoder::new(device, linear),
@@ -1235,6 +1238,7 @@ impl NativeFrame {
             .and_then(|layer| self.sprite_materials.get(&layer).copied())
             .unwrap_or(0);
         inputs.jitter = self.jitter;
+        inputs.has_float_atomics = u32::from(self.float_atomics);
         if let Some(distance) = self.ray_distance {
             (inputs.has_ray_tracing, inputs.ray_distance) = (1, distance);
         }
@@ -2408,7 +2412,8 @@ pub fn frame_inputs(
         selected_block_material: 0,
         selected_block_padding: [0; 3],
         biome_key: pack.biome_key,
-        biome_key_padding: [0; 3],
+        has_float_atomics: 0,
+        float_atomics_padding: [0; 2],
     }
 }
 

@@ -231,7 +231,8 @@ pub(super) async fn open_adapter(
     // stand-in neither clamps nor drops NaN. Subgroups: shader packs' compute programs
     // (`MC_GL_KHR_shader_subgroup_*`); storage buffers in vertex shaders, clearing and
     // atomics on images: their buffers and images. Filtering 32-bit float textures: shader
-    // packs' RGBA32F buffers, which GL filters and mipmaps. Count draws: GPU culling's (`gpu_culling`).
+    // packs' RGBA32F buffers, which GL filters and mipmaps. Atomics on floats: native packs'
+    // `atomic<f32>` buffers. Count draws: GPU culling's (`gpu_culling`).
     let features = timing::GpuTimer::features(adapter)
         | pack_timing::PassTiming::features(adapter)
         | cull::Cull::features(adapter)
@@ -250,6 +251,7 @@ pub(super) async fn open_adapter(
                 | wgpu::Features::CLEAR_TEXTURE
                 | wgpu::Features::TEXTURE_ATOMIC
                 | wgpu::Features::FLOAT32_FILTERABLE
+                | wgpu::Features::SHADER_FLOAT32_ATOMIC
                 | wgpu::Features::PIPELINE_CACHE));
     let driver = format!("{} {}", info.driver, info.driver_info);
     startup_step(format_args!(

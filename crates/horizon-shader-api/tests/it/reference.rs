@@ -283,8 +283,10 @@ fn the_frame_s_wgsl_layout_is_the_uploaded_struct_s() {
             held_item,
             selection,
             biome_key,
+            float_atomics: false,
         };
         let mut want = rust.clone();
+        want.drain(Frame::FLOAT_ATOMICS_FIELDS);
         let left = |range: std::ops::Range<usize>, on: bool| (!on).then_some(range);
         for range in [
             left(Frame::BIOME_KEY_FIELDS, biome_key),
@@ -362,6 +364,23 @@ fn the_frame_s_wgsl_layout_is_the_uploaded_struct_s() {
             }
         };
         assert_eq!(span, end, "{keys}");
+    }
+}
+
+/// `has_float_atomics` follows `biome_key` on the same 16 bytes, with that field or without it.
+#[test]
+fn has_float_atomics_sits_where_the_uploaded_struct_has_it() {
+    for biome_key in [false, true] {
+        let optional = OptionalFrameFields {
+            biome_key,
+            float_atomics: true,
+            ..Default::default()
+        };
+        let (wgsl, span) = frame_layout(false, true, false, false, false, false, optional);
+        let at = Frame::OFFSETS[Frame::FLOAT_ATOMICS_FIELDS.start];
+        assert_eq!(wgsl.last(), Some(&("has_float_atomics".to_owned(), at)));
+        assert_eq!(wgsl.iter().any(|(name, _)| name == "biome_key"), biome_key);
+        assert_eq!(span, std::mem::size_of::<Frame>());
     }
 }
 

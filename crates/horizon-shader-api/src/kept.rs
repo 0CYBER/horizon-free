@@ -76,15 +76,18 @@ pub enum Element {
     U32,
     AtomicU32,
     F32,
+    /// Added to by many invocations at once, through the functions of `float_atomic_names`.
+    AtomicF32,
     Vec4U32,
     Vec4F32,
 }
 
 impl Element {
-    pub const ALL: [Element; 5] = [
+    pub const ALL: [Element; 6] = [
         Element::U32,
         Element::AtomicU32,
         Element::F32,
+        Element::AtomicF32,
         Element::Vec4U32,
         Element::Vec4F32,
     ];
@@ -95,6 +98,7 @@ impl Element {
             Element::U32 => "u32",
             Element::AtomicU32 => "atomic<u32>",
             Element::F32 => "f32",
+            Element::AtomicF32 => "atomic<f32>",
             Element::Vec4U32 => "vec4<u32>",
             Element::Vec4F32 => "vec4<f32>",
         }
@@ -102,7 +106,7 @@ impl Element {
 
     pub const fn bytes(self) -> u64 {
         match self {
-            Element::U32 | Element::AtomicU32 | Element::F32 => 4,
+            Element::U32 | Element::AtomicU32 | Element::F32 | Element::AtomicF32 => 4,
             Element::Vec4U32 | Element::Vec4F32 => 16,
         }
     }
@@ -183,9 +187,32 @@ pub struct Resource {
     pub option: Option<String>,
 }
 
+/// What a pass that writes the `atomic<f32>` buffer `name` calls to add to a value, read it and
+/// set it.
+pub fn float_atomic_names(name: &str) -> [String; 3] {
+    ["add", "load", "store"].map(|f| format!("{name}_{f}"))
+}
+
 impl Resource {
     pub fn is_texture(&self) -> bool {
         !matches!(self.shape, Shape::Buffer { .. })
+    }
+
+    pub fn is_float_atomic(&self) -> bool {
+        let element = match self.shape {
+            Shape::Buffer { element, .. } => Some(element),
+            _ => None,
+        };
+        element == Some(Element::AtomicF32)
+    }
+
+    /// The WGSL names it takes: its own, its `_previous`, and `float_atomic_names`.
+    pub fn names(&self) -> Vec<String> {
+        let mut names = vec![self.name.clone(), format!("{}_previous", self.name)];
+        if self.is_float_atomic() {
+            names.extend(float_atomic_names(&self.name));
+        }
+        names
     }
 
     /// A texture's format; none for a buffer.
@@ -306,13 +333,20 @@ fn resource(
                 .ok_or_else(|| fail("needs an `element`".into()))?;
             let Some(element) = Element::ALL.into_iter().find(|e| e.wgsl() == element) else {
                 return Err(fail(format!(
-                    "element {element:?}: u32, atomic<u32>, f32, vec4<u32> or vec4<f32>"
+                    "element {element:?}: u32, atomic<u32>, f32, atomic<f32>, vec4<u32> or \
+                     vec4<f32>"
                 )));
             };
             if bytes == 0 || bytes % element.bytes() != 0 {
                 return Err(fail(format!(
                     "buffer = {bytes}: a whole number of {element}s, at least one",
                     element = element.wgsl()
+                )));
+            }
+            let taken = |n: &&String| element == Element::AtomicF32 && !free(n);
+            if let Some(helper) = float_atomic_names(name).iter().find(taken) {
+                return Err(fail(format!(
+                    "{helper:?}, a function of an atomic<f32> buffer, is not a free WGSL name"
                 )));
             }
             Shape::Buffer { bytes, element }
@@ -565,13 +599,11 @@ pub(crate) fn check(
             surface_albedo,
             hand_mask,
         )?;
-        let clash = |o: &Resource| {
-            [&o.name, &format!("{}_previous", o.name)].contains(&&r.name)
-                || format!("{}_previous", r.name) == o.name
-        };
+        let names = r.names();
+        let clash = |o: &Resource| o.names().iter().any(|n| names.contains(n));
         if resources.iter().any(clash) {
             return Err(format!(
-                "resource {:?} is declared twice, or as another's _previous",
+                "resource {:?} is declared twice, or as another's _previous or atomic<f32> function",
                 r.name
             ));
         }

@@ -198,7 +198,15 @@ fn a_resource_has_one_shape() {
         "[[resource]]\nname = \"r\"\nbuffer = 4\nelement = \"u32\"\nkeep = \"frame\"\n",
         "keep \"frame\"",
     );
-    for element in ["u32", "atomic<u32>", "f32", "vec4<u32>", "vec4<f32>"] {
+    let elements = [
+        "u32",
+        "atomic<u32>",
+        "f32",
+        "atomic<f32>",
+        "vec4<u32>",
+        "vec4<f32>",
+    ];
+    for element in elements {
         parse(&resource(
             "r",
             &format!("buffer = 64\nelement = \"{element}\""),

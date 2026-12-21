@@ -385,7 +385,12 @@ uniform! {
         /// entry naming that biome, 0 when none matches or the camera's chunk isn't loaded. Only
         /// a pack with `[[biomes]]` has this field.
         biome_key: u32,
-        @pad biome_key_padding: [u32; 3],
+        /// 1 where the GPU adds to an `atomic<f32>` buffer in one instruction (Vulkan and Metal,
+        /// where the GPU has it), 0 where `<name>_add` is a compare-and-swap loop, slow where
+        /// many invocations add to one element. Only a pack with an `atomic<f32>` buffer has
+        /// this field.
+        has_float_atomics: u32,
+        @pad float_atomics_padding: [u32; 2],
     }
 }
 
@@ -409,6 +414,9 @@ pub struct OptionalFrameFields {
     pub selection: bool,
     /// The pack's biome key field (`BIOME_KEY_FIELDS`), when the pack declares `[[biomes]]`.
     pub biome_key: bool,
+    /// `has_float_atomics` (`FLOAT_ATOMICS_FIELDS`), when the pack declares an `atomic<f32>`
+    /// buffer.
+    pub float_atomics: bool,
 }
 
 impl Frame {
@@ -463,6 +471,10 @@ impl Frame {
     /// The pack's biome key sits after the selected block fields, on 16 bytes of its own.
     pub const BIOME_KEY_FIELDS: std::ops::Range<usize> = 101..102;
 
+    /// Where `has_float_atomics` is: in what was padding after `biome_key`, so the uploaded
+    /// struct keeps its size.
+    pub const FLOAT_ATOMICS_FIELDS: std::ops::Range<usize> = 102..103;
+
     /// The fields the prelude declares, by index, for a pack that asks for the scene
     /// (`[ray_tracing]`) or not, keeps resources (`[[resource]]`) or not, and whose files name
     /// `moon_phase` or not, `full_lightmap`/`darkness_factor` or not, the jitter's
@@ -486,6 +498,7 @@ impl Frame {
             held_item,
             selection,
             biome_key,
+            float_atomics,
         } = optional;
         let skipped = |i: usize| {
             (!ray_tracing && Self::RAY_FIELDS.contains(&i))
@@ -502,6 +515,7 @@ impl Frame {
                 || (!held_item && Self::HELD_ITEM_FIELDS.contains(&i))
                 || (!selection && Self::SELECTION_FIELDS.contains(&i))
                 || (!biome_key && Self::BIOME_KEY_FIELDS.contains(&i))
+                || (!float_atomics && Self::FLOAT_ATOMICS_FIELDS.contains(&i))
         };
         (0..Self::WGSL.fields.len())
             .filter(|&i| !skipped(i))
@@ -910,7 +924,7 @@ mod tests {
     #[test]
     fn frame_fields_carry_their_docs() {
         let wgsl = Frame::WGSL;
-        assert_eq!(wgsl.fields.len(), 102);
+        assert_eq!(wgsl.fields.len(), 103);
         assert!(wgsl.fields.iter().all(|f| !f.doc.trim().is_empty()));
         // `luminance` is a `vec3`, on the next 16 bytes, the epochs after it, then the fog's
         // two pairs and the moon's phase and day count, to the end of the next 16; the full
@@ -918,7 +932,8 @@ mod tests {
         // after that, the world/camera fields on the 48 after that, the End flash and lightning
         // on the next 32, the dynamic light list and count on 272 more, `boss_battle` on the
         // 16 after that, the player state fields on the next 80, the held item on the next
-        // 16, and the selection position and material on the next 32, followed by the biome key's 16.
+        // 16, and the selection position and material on the next 32, followed by the 16 of the biome
+        // key and `has_float_atomics`.
         let size = std::mem::size_of::<Frame>();
         assert_eq!(size, 1376);
         assert_eq!(
@@ -927,7 +942,7 @@ mod tests {
                 784, 796, 800, 804, 808, 816, 824, 828, 832, 844, 848, 856, 864, 876, 880, 892,
                 896, 900, 904, 912, 924, 928, 944, 1200, 1216, 1232, 1236, 1240, 1244, 1248, 1252,
                 1256, 1260, 1264, 1268, 1272, 1276, 1280, 1284, 1288, 1292, 1296, 1300, 1312, 1328,
-                1344, 1360
+                1344, 1360, 1364
             ]
         );
         // The scene's two fields are only a `[ray_tracing]` pack's, the epochs only a
