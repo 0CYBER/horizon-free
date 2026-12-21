@@ -641,7 +641,7 @@ impl SectionCoder {
         let global_bits = crate::chunk::block_strategy().global_bits;
         // One block everywhere (all air, mostly): what from_values would give.
         let uniform = section.blocks.uniform();
-        let mut raw = [0u16; BLOCKS];
+        let mut raw: [u16; BLOCKS];
         let states = if let Some(v) = uniform {
             if count(v, BLOCKS as i16) {
                 entities = (0..BLOCKS as u16).map(|i| (i, v)).collect();
@@ -651,7 +651,11 @@ impl SectionCoder {
                 palette: vec![v as i32],
                 data: Vec::new(),
             }
-        } else if let Some(list) = section.blocks.unpack_ids(&mut raw) {
+        } else if let Some(list) = {
+            // Only a section with more than one block needs the ids' buffer (most are one block of air).
+            raw = [0u16; BLOCKS];
+            section.blocks.unpack_ids(&mut raw)
+        } {
             // The stored palette's ids, renumbered in first-seen order: the
             // palette from_values would find in the values, without them.
             let (palette, ids, uses) = network_palette(list, &raw);
