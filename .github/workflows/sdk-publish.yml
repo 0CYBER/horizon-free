@@ -85,9 +85,17 @@ jobs:
             if git cat-file -e "$previous:crates/horizon-mod-vocab/changes" 2>/dev/null; then
               git archive "$previous" crates/horizon-mod-vocab/changes | tar -x -C base
             fi
+            # Match the PR gate. A call's compiled layout can change even when its source is identical.
+            unset GH_TOKEN
+            work=$(mktemp -d)
+            python3 tools/ci/surface_report.py --sdk-layouts "$previous" "$work"
+            layouts=()
+            if [[ -f "$work/base-layouts.json" ]]; then
+              layouts=(--layouts "$work/base-layouts.json" "$work/head-layouts.json")
+            fi
             cargo run --locked --release -q -p horizon-stage --bin horizon-stage -- surface-diff \
               previous-surface.json dist/surface.json --calls previous-calls.json dist/calls.json \
-              --notes crates/horizon-mod-vocab/changes \
+              "${layouts[@]}" --notes crates/horizon-mod-vocab/changes \
               --base-notes base/crates/horizon-mod-vocab/changes --json surface-diff.json | tee -a "$GITHUB_STEP_SUMMARY"
             test -s surface-diff.json
             echo "phase surface-diff end $(date -u +%T)"

@@ -19,6 +19,8 @@ base cannot be found or fetched, or the head's tool cannot read the base tree or
 format), or this tree's compiled layouts, or those of a base that has the example, cannot be built. With the gate off
 those pass, saying so in one line (the compiled layouts missing, it reports without them).
 
+`surface_report.py --sdk-layouts PREVIOUS DIR` writes the two compiled layouts for the SDK index, using the previous
+published SDK as the base. As in the PR check, a base that predates the example gets a source-only comparison.
 `surface_report.py --store-layouts DIR` builds the checked-out commit's compiled layouts and stores them in DIR.
 """
 
@@ -337,6 +339,10 @@ def summary(text: str) -> str:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--sdk-layouts"]:
+        _, message = compiled_layouts(sys.argv[2], Path(sys.argv[3]), None)
+        print(message, end="")
+        return 0
     if sys.argv[1:2] == ["--store-layouts"]:
         print(f"Stored {store_layouts(Path(sys.argv[2]))}")
         return 0
