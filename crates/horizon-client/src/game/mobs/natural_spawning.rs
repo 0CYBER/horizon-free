@@ -868,6 +868,9 @@ pub(super) struct Level<'g, H> {
     /// holds the game); the first ones scan, as the build costs a few scans.
     pub(super) boxes: std::cell::OnceCell<MobBoxes>,
     pub(super) box_queries: std::cell::Cell<u32>,
+    /// Water ambient spawns check a biome tag and then the list at the same
+    /// position. Cache only the mapping from block to noise cell for this seed.
+    last_zoom: std::cell::Cell<Option<(BlockPos, [i32; 3])>>,
     /// The `SpawnGroupData` the pack being spawned has so far.
     pub(super) group: std::cell::RefCell<Option<horizon_client::mobs::finalize::Group>>,
     /// The entity types some biome of the level gives a spawn cost (the
@@ -961,9 +964,17 @@ impl<H: LevelHost> Level<'_, H> {
     }
     /// The block whose noise cell `BiomeManager.getBiome` reads.
     fn zoomed(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
+        let pos = BlockPos::new(x, y, z);
+        if let Some((last, result)) = self.last_zoom.get()
+            && last == pos
+        {
+            return result;
+        }
         let zoom = self.host.biome_zoom;
-        let [qx, qy, qz] = zoom.quart_at_block(horizon_core::position::BlockPos::new(x, y, z));
-        [qx << 2, qy << 2, qz << 2]
+        let [qx, qy, qz] = zoom.quart_at_block(pos);
+        let result = [qx << 2, qy << 2, qz << 2];
+        self.last_zoom.set(Some((pos, result)));
+        result
     }
     fn zoomed_biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
         let [x, y, z] = self.zoomed(x, y, z);
@@ -1576,6 +1587,7 @@ impl<'a> Game<'a> {
             provisional: Default::default(),
             boxes: Default::default(),
             box_queries: Default::default(),
+            last_zoom: Default::default(),
             group: Default::default(),
             costed: spawn_cost_types(world_biomes!(self)),
             spawner: None,
@@ -2295,8 +2307,10 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_level_lists_its_players_when_it_first_reads_them() {
+        use horizon_client::motion::PlayerMotion;
         use std::cell::LazyCell;
         crate::game::native_entity_refs::tests::with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).unwrap());
             let expected = game.level_players();
             assert!(!expected.is_empty(), "the fixture has its own player");
             let level = game.natural_level();

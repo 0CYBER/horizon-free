@@ -297,9 +297,11 @@ pub(super) fn propose(
             provisional: Default::default(),
             boxes: Default::default(),
             box_queries: Default::default(),
+            last_zoom: Default::default(),
             group: Default::default(),
             costed: costed.clone(),
             spawner: None,
+            spawner_active: None,
             checked: Default::default(),
         };
         let mut lane = Lane::new(state);
@@ -537,9 +539,11 @@ mod tests {
                 provisional: Default::default(),
                 boxes: Default::default(),
                 box_queries: Default::default(),
+                last_zoom: Default::default(),
                 group: Default::default(),
                 costed: Vec::new(),
                 spawner: None,
+                spawner_active: None,
                 checked: Default::default(),
             };
             let lane = LaneFinalize {

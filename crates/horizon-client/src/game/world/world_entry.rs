@@ -1363,7 +1363,7 @@ impl Game<'_> {
 
     /// Resolve the mods' parts against the tags this game plays with (`/reload` again): mods
     /// that attach parts to a block or item it doesn't have are an error.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "mob-tick-bench", feature = "commands-bench"))]
     pub(super) fn resolve_parts(&self) -> Result<()> {
         self.bind_parts()?;
         self.resolve_enchantment_answers();
