@@ -1447,6 +1447,38 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         }
         best
     }
+    /// `BlockState.getOwnSignal`: the signal a block at its own position emits,
+    /// ignoring the queried face. `getBestOwnOrNeighbourSignal` is used by
+    /// sulfur cubes standing in redstone wire, pressure plates and the like.
+    pub(crate) fn own_signal(&self, state: BlockStateId, pos: BlockPos) -> i32 {
+        let b = self.b;
+        if !self.is_signal_source(state) {
+            return 0;
+        }
+        match b.data(state).class {
+            Class::RedstoneWire => b.table.int(state, b.props.power),
+            Class::Comparator => {
+                if b.table.bool(state, b.props.powered) {
+                    self.comparator_output(pos)
+                } else {
+                    0
+                }
+            }
+            Class::TrappedChest | Class::Jukebox => {
+                self.level.block_entity_signal(pos, state, Direction::Up)
+            }
+            _ => SIGNAL_ORDER
+                .into_iter()
+                .map(|direction| Self::nibble(b.facts(state).weak, direction))
+                .max()
+                .unwrap_or(0),
+        }
+    }
+    /// `SignalGetter.getBestOwnOrNeighbourSignal`.
+    pub fn best_own_or_neighbor_signal(&self, pos: BlockPos) -> i32 {
+        self.best_neighbor_signal(pos)
+            .max(self.own_signal(self.state(pos), pos))
+    }
     fn should_wire_connect_to(
         &self,
         pos: BlockPos,
@@ -1607,6 +1639,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     pub fn best_neighbor_signal(&self, pos: BlockPos) -> i32 {
         self.signals().best_neighbor_signal(pos)
+    }
+    pub fn best_own_or_neighbor_signal(&self, pos: BlockPos) -> i32 {
+        self.signals().best_own_or_neighbor_signal(pos)
     }
     fn wire_can_survive_on(&self, pos: BlockPos, state: BlockStateId) -> bool {
         self.signals().wire_can_survive_on_neighbor(pos, state)

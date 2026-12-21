@@ -993,6 +993,36 @@ fn redstone_wire_connects_to_each_neighbour_by_that_blocks_own_rule() {
     }
 }
 
+/// `SignalGetter.getBestOwnOrNeighbourSignal`: the block at the queried
+/// position can emit its own signal (here a powered redstone wire on glass),
+/// not only neighbouring blocks. `SulfurCube.primeWhenOnPoweredPosition` reads
+/// this at the block containing the cube's position.
+#[test]
+#[ignore = "daily"]
+fn best_own_or_neighbor_signal_reads_the_block_at_the_position() {
+    let mut w = world!();
+    let pos = BlockPos::new(0, 3, 0);
+    w.put(pos.offset(0, -1, 0), w.id("glass", &[]));
+    w.put(pos, w.id("redstone_wire", &[("power", "15")]));
+    let b = w.b();
+    assert_eq!(
+        b.best_neighbor_signal(&mut w.level, &mut w.ticks, pos),
+        0,
+        "no neighboring block emits power"
+    );
+    assert_eq!(
+        b.best_own_or_neighbor_signal(&mut w.level, &mut w.ticks, pos),
+        15,
+        "the powered wire at the position is its own signal"
+    );
+    w.put(pos.offset(1, 0, 0), w.id("redstone_block", &[]));
+    assert_eq!(
+        b.best_own_or_neighbor_signal(&mut w.level, &mut w.ticks, pos),
+        15,
+        "a neighboring power source still counts"
+    );
+}
+
 /// `RedStoneWireBlock.getConnectingSide`: a wire climbs onto a block beside it
 /// (`UP`) only if nothing conductive sits on top of the wire itself, and steps down
 /// to a wire below a gap (`SIDE`) only if the block beside it is not conductive: a

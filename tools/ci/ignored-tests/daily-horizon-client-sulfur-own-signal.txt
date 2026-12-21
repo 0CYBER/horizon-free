@@ -1,0 +1,2 @@
+# Sulfur cube priming from power in its own block position.
+horizon-client game::sulfur_prime_phase_tests::a_warmed_cube_primes_from_power_in_its_own_block_position lib daily resources

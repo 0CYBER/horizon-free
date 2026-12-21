@@ -223,3 +223,22 @@ fn a_tnt_body_taken_off_this_tick_still_primes_with_its_cached_fuse() {
     step(&mut game);
     assert_eq!(fuse(&game), 119);
 }
+
+/// `SulfurCube.primeWhenOnPoweredPosition` reads
+/// `getBestOwnOrNeighbourSignal` at `BlockPos.containing(position())`: a
+/// pressed pressure plate on non-conducting glass in the cube's own block
+/// position is its own signal, with no powered neighbor around.
+#[test]
+#[ignore = "daily"]
+fn a_warmed_cube_primes_from_power_in_its_own_block_position() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    cube_on(&mut game, "glass");
+    for _ in 0..5 {
+        step(&mut game);
+    }
+    assert_eq!(fuse(&game), -1, "no power");
+    assert!(game.run_command("setblock 4 100 8 stone_pressure_plate[powered=true]"));
+    step(&mut game);
+    assert_eq!(fuse(&game), 120, "the plate at the cube's feet powers it");
+}

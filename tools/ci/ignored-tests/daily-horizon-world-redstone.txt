@@ -1,0 +1,2 @@
+# Redstone signal queries.
+horizon-world level::tests::redstone::best_own_or_neighbor_signal_reads_the_block_at_the_position lib daily resources
