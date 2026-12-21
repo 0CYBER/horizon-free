@@ -1,17 +1,95 @@
 //! The camera's view frustum, as camera-relative clip planes.
 
 use super::world_warp::WorldWarp;
-use glam::{Vec3, Vec4};
+use glam::{BVec4A, Mat4, Vec3, Vec4};
+
+/// The lane values one four-plane evaluation needs. A frustum is built once per frame and
+/// asked thousands of times, so the transpose and the corner masks are stored here instead of
+/// being rebuilt on every query.
+#[derive(Clone, Copy, Debug)]
+struct Lanes {
+    nx: Vec4,
+    ny: Vec4,
+    nz: Vec4,
+    w: Vec4,
+    mx: BVec4A,
+    my: BVec4A,
+    mz: BVec4A,
+}
+
+impl Lanes {
+    fn of(planes: [Vec4; 4]) -> Self {
+        let t = Mat4::from_cols(planes[0], planes[1], planes[2], planes[3]).transpose();
+        let (nx, ny, nz, w) = (t.x_axis, t.y_axis, t.z_axis, t.w_axis);
+        Self {
+            nx,
+            ny,
+            nz,
+            w,
+            mx: nx.cmpge(Vec4::ZERO),
+            my: ny.cmpge(Vec4::ZERO),
+            mz: nz.cmpge(Vec4::ZERO),
+        }
+    }
+
+    /// Evaluates the four planes against the box corners chosen by each plane normal's sign
+    /// (`positive_for_ge == true` picks `max` for `n >= 0`, `false` picks `min` for `n >= 0`).
+    /// Matches `p.truncate().dot(v) + p.w` bit-for-bit.
+    #[inline(always)]
+    fn eval_box(&self, min: Vec3, max: Vec3, positive_for_ge: bool) -> Vec4 {
+        let (hi_x, lo_x) = if positive_for_ge {
+            (Vec4::splat(max.x), Vec4::splat(min.x))
+        } else {
+            (Vec4::splat(min.x), Vec4::splat(max.x))
+        };
+        let (hi_y, lo_y) = if positive_for_ge {
+            (Vec4::splat(max.y), Vec4::splat(min.y))
+        } else {
+            (Vec4::splat(min.y), Vec4::splat(max.y))
+        };
+        let (hi_z, lo_z) = if positive_for_ge {
+            (Vec4::splat(max.z), Vec4::splat(min.z))
+        } else {
+            (Vec4::splat(min.z), Vec4::splat(max.z))
+        };
+        let vx = Vec4::select(self.mx, hi_x, lo_x);
+        let vy = Vec4::select(self.my, hi_y, lo_y);
+        let vz = Vec4::select(self.mz, hi_z, lo_z);
+        (((self.nx * vx) + (self.ny * vy)) + (self.nz * vz)) + self.w
+    }
+
+    /// Evaluates the four planes at `point`.
+    #[inline(always)]
+    fn eval_point(&self, point: Vec3) -> Vec4 {
+        (((self.nx * Vec4::splat(point.x)) + (self.ny * Vec4::splat(point.y)))
+            + (self.nz * Vec4::splat(point.z)))
+            + self.w
+    }
+}
 
 /// Camera-relative clip planes (`Frustum`).
 #[derive(Clone, Copy, Debug)]
 pub struct Frustum {
-    pub(super) planes: [Vec4; 6],
+    planes: [Vec4; 6],
+    /// Lanes of `planes[0..4]`.
+    sides: Lanes,
+    /// Lanes of `planes[4]` and `planes[5]`, each twice, so the depth pair stays four lanes.
+    depth: Lanes,
     /// The world warp the world is drawn with (`world_warp`): each test bends its box or point
     /// first, so what is culled matches what the shaders draw.
     pub(super) warp: Option<WorldWarp>,
 }
 impl Frustum {
+    /// A frustum from `planes`, without a warp. Every stored lane value comes from here, so no
+    /// query can hold a result built from planes that are no longer the ones stored.
+    pub(super) fn new(planes: [Vec4; 6]) -> Self {
+        Self {
+            sides: Lanes::of([planes[0], planes[1], planes[2], planes[3]]),
+            depth: Lanes::of([planes[4], planes[5], planes[4], planes[5]]),
+            planes,
+            warp: None,
+        }
+    }
     /// The same planes, testing what `warp` bends.
     pub fn warped(self, warp: Option<WorldWarp>) -> Self {
         Self {
@@ -32,73 +110,23 @@ impl Frustum {
             0 => axis(i / 2) + Vec4::W * -min[i / 2],
             _ => -axis(i / 2) + Vec4::W * max[i / 2],
         });
-        Self { planes, warp: None }
-    }
-    /// Evaluates the four planes `[p0, p1, p2, p3]` against the box corners chosen
-    /// by each plane normal's sign (`positive_for_ge == true` picks `max` for `n >= 0`,
-    /// `false` picks `min` for `n >= 0`). Matches `p.truncate().dot(v) + p.w` bit-for-bit.
-    #[inline(always)]
-    fn eval4(planes: [Vec4; 4], min: Vec3, max: Vec3, positive_for_ge: bool) -> Vec4 {
-        let t = glam::Mat4::from_cols(planes[0], planes[1], planes[2], planes[3]).transpose();
-        let (nx, ny, nz, w) = (t.x_axis, t.y_axis, t.z_axis, t.w_axis);
-        let (hi_x, lo_x) = if positive_for_ge {
-            (Vec4::splat(max.x), Vec4::splat(min.x))
-        } else {
-            (Vec4::splat(min.x), Vec4::splat(max.x))
-        };
-        let (hi_y, lo_y) = if positive_for_ge {
-            (Vec4::splat(max.y), Vec4::splat(min.y))
-        } else {
-            (Vec4::splat(min.y), Vec4::splat(max.y))
-        };
-        let (hi_z, lo_z) = if positive_for_ge {
-            (Vec4::splat(max.z), Vec4::splat(min.z))
-        } else {
-            (Vec4::splat(min.z), Vec4::splat(max.z))
-        };
-        let vx = Vec4::select(nx.cmpge(Vec4::ZERO), hi_x, lo_x);
-        let vy = Vec4::select(ny.cmpge(Vec4::ZERO), hi_y, lo_y);
-        let vz = Vec4::select(nz.cmpge(Vec4::ZERO), hi_z, lo_z);
-        (((nx * vx) + (ny * vy)) + (nz * vz)) + w
-    }
-    /// Evaluates the four planes `[p0, p1, p2, p3]` at `point`.
-    #[inline(always)]
-    fn eval4_point(planes: [Vec4; 4], point: Vec3) -> Vec4 {
-        let t = glam::Mat4::from_cols(planes[0], planes[1], planes[2], planes[3]).transpose();
-        let (nx, ny, nz, w) = (t.x_axis, t.y_axis, t.z_axis, t.w_axis);
-        (((nx * Vec4::splat(point.x)) + (ny * Vec4::splat(point.y))) + (nz * Vec4::splat(point.z)))
-            + w
+        Self::new(planes)
     }
     /// Whether the camera-relative box `min..max` is at least partly inside.
     #[inline]
     pub fn intersects(&self, min: Vec3, max: Vec3) -> bool {
         let (min, max) = self.bent(min, max);
-        let d03 = Self::eval4(
-            [
-                self.planes[0],
-                self.planes[1],
-                self.planes[2],
-                self.planes[3],
-            ],
-            min,
-            max,
-            true,
-        );
-        if d03.cmplt(Vec4::ZERO).any() {
-            return false;
+        // For boxes, one plane at a time is faster than four lanes, also when all six planes
+        // are asked, so this query walks the planes itself instead of using the stored lanes.
+        for p in self.planes {
+            let x = if p.x >= 0.0 { max.x } else { min.x };
+            let y = if p.y >= 0.0 { max.y } else { min.y };
+            let z = if p.z >= 0.0 { max.z } else { min.z };
+            if ((p.x * x + p.y * y) + p.z * z) + p.w < 0.0 {
+                return false;
+            }
         }
-        let d45 = Self::eval4(
-            [
-                self.planes[4],
-                self.planes[5],
-                self.planes[4],
-                self.planes[5],
-            ],
-            min,
-            max,
-            true,
-        );
-        !d45.cmplt(Vec4::ZERO).any()
+        true
     }
     /// Whether a camera-relative sphere is at least partly inside. Frustum
     /// planes are normalized, so each test needs only one dot product and a
@@ -113,28 +141,10 @@ impl Frustum {
             return self.warped(None).intersects(min, max);
         }
         let limit = Vec4::splat(-radius);
-        let d03 = Self::eval4_point(
-            [
-                self.planes[0],
-                self.planes[1],
-                self.planes[2],
-                self.planes[3],
-            ],
-            center,
-        );
-        if d03.cmplt(limit).any() {
+        if self.sides.eval_point(center).cmplt(limit).any() {
             return false;
         }
-        let d45 = Self::eval4_point(
-            [
-                self.planes[4],
-                self.planes[5],
-                self.planes[4],
-                self.planes[5],
-            ],
-            center,
-        );
-        !d45.cmplt(limit).any()
+        !self.depth.eval_point(center).cmplt(limit).any()
     }
     /// Depth clip planes alone: X/Y projection jitter cannot change this test.
     /// Retaining side-of-screen geometry makes this safe before TAA selects a phase.
@@ -144,18 +154,7 @@ impl Frustum {
             return true;
         }
         let (min, max) = self.bent(min, max);
-        let d45 = Self::eval4(
-            [
-                self.planes[4],
-                self.planes[5],
-                self.planes[4],
-                self.planes[5],
-            ],
-            min,
-            max,
-            true,
-        );
-        !d45.cmplt(Vec4::ZERO).any()
+        !self.depth.eval_box(min, max, true).cmplt(Vec4::ZERO).any()
     }
     /// Whether the camera-relative box `min..max` is entirely inside. Then
     /// `intersects` accepts every box within it: each plane's distance only
@@ -164,32 +163,10 @@ impl Frustum {
     #[inline]
     pub fn contains(&self, min: Vec3, max: Vec3) -> bool {
         let (min, max) = self.bent(min, max);
-        let d03 = Self::eval4(
-            [
-                self.planes[0],
-                self.planes[1],
-                self.planes[2],
-                self.planes[3],
-            ],
-            min,
-            max,
-            false,
-        );
-        if !d03.cmpge(Vec4::ZERO).all() {
+        if !self.sides.eval_box(min, max, false).cmpge(Vec4::ZERO).all() {
             return false;
         }
-        let d45 = Self::eval4(
-            [
-                self.planes[4],
-                self.planes[5],
-                self.planes[4],
-                self.planes[5],
-            ],
-            min,
-            max,
-            false,
-        );
-        d45.cmpge(Vec4::ZERO).all()
+        self.depth.eval_box(min, max, false).cmpge(Vec4::ZERO).all()
     }
     /// Whether the camera-relative `point` is on or inside every plane (vanilla's
     /// `Frustum.pointInFrustum`). A point that is not finite is kept: a test that cannot
@@ -201,28 +178,10 @@ impl Frustum {
             return true;
         }
         let point = self.warp.map_or(point, |w| w.point(point));
-        let d03 = Self::eval4_point(
-            [
-                self.planes[0],
-                self.planes[1],
-                self.planes[2],
-                self.planes[3],
-            ],
-            point,
-        );
-        if !d03.cmpge(Vec4::ZERO).all() {
+        if !self.sides.eval_point(point).cmpge(Vec4::ZERO).all() {
             return false;
         }
-        let d45 = Self::eval4_point(
-            [
-                self.planes[4],
-                self.planes[5],
-                self.planes[4],
-                self.planes[5],
-            ],
-            point,
-        );
-        d45.cmpge(Vec4::ZERO).all()
+        self.depth.eval_point(point).cmpge(Vec4::ZERO).all()
     }
     /// The same frustum seen from a camera moved `blocks` back along the view direction
     /// (vanilla's `Frustum.offset`): the sides open up near the camera and the near plane
@@ -247,15 +206,20 @@ impl Frustum {
         for plane in &mut planes {
             plane.w += blocks * plane.truncate().dot(axis);
         }
-        Frustum { planes, ..*self }
+        // The planes changed, so the stored lanes are rebuilt instead of copied from `self`.
+        let mut pulled = Self::new(planes);
+        pulled.warp = self.warp;
+        pulled
     }
-    /// The frustum of a camera-relative `view_proj`, for tests outside this module.
-    #[cfg(test)]
-    pub(crate) fn from_view_projection(view_proj: glam::Mat4) -> Frustum {
-        Frustum {
-            planes: super::frustum(view_proj),
-            warp: None,
-        }
+    /// The frustum of a camera-relative `view_proj`, for tests outside this module and the
+    /// `entity_cull_bench` example.
+    #[doc(hidden)]
+    pub fn from_view_projection(view_proj: glam::Mat4) -> Frustum {
+        Self::new(super::frustum(view_proj))
+    }
+    /// The planes, unchanged.
+    pub(super) fn planes(&self) -> [Vec4; 6] {
+        self.planes
     }
 }
 #[cfg(test)]
@@ -400,14 +364,20 @@ mod tests {
     /// The shadow pass's box has no depth planes, so no direction: it must not move.
     #[test]
     fn a_frustum_without_depth_planes_stays_where_it_is() {
-        let mut flat = looking_down_minus_z();
-        flat.planes[4] = glam::Vec4::W;
-        flat.planes[5] = glam::Vec4::W;
+        let perspective = looking_down_minus_z();
+        let mut planes = perspective.planes();
+        planes[4] = glam::Vec4::W;
+        planes[5] = glam::Vec4::W;
+        let flat = Frustum::new(planes);
+        let past_far = Vec3::new(0.0, 0.0, -1.0e6);
+        assert!(!perspective.contains_point(past_far));
+        assert!(flat.contains_point(past_far));
         let moved = flat.pulled_back(3.0);
         for p in [
             Vec3::new(0.0, 0.0, 2.0),
             Vec3::new(0.0, 0.0, -9.0),
             Vec3::new(80.0, 0.0, -9.0),
+            past_far,
         ] {
             assert_eq!(flat.contains_point(p), moved.contains_point(p));
         }

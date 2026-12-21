@@ -489,7 +489,7 @@ impl<T> Resident<T> {
     ) {
         debug_assert!(view.warp.is_none() && out.is_empty());
         let key = FlightKey {
-            planes: view.planes,
+            planes: view.planes(),
             from: camera_column(camera),
             radius,
             graph,

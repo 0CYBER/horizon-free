@@ -492,7 +492,7 @@ fn tables(input: &FrameInputs<'_>, words: &mut Vec<u32>) -> Option<Params> {
             .map(|&o| f64::from(f32::from_bits(o)).abs());
         sizes.fold(0.0, f64::max) + 24.0
     });
-    let planes = input.frustum.planes.map(|p| {
+    let planes = input.frustum.planes().map(|p| {
         if p.is_finite() {
             p.as_dvec4()
         } else {
@@ -2017,7 +2017,7 @@ mod tests {
     fn through(m: Mat4) -> (Frustum, Vec3) {
         let eye = super::super::view::projection_center(m).expect("a perspective");
         let planes = super::super::frustum(m);
-        (Frustum { planes, warp: None }, eye)
+        (Frustum::new(planes), eye)
     }
 
     /// A view as `draw_frame` builds one, looking `yaw` and `pitch` out to
@@ -3052,7 +3052,9 @@ mod tests {
             };
             if case == 9 {
                 // Not finite: it rejects nothing, as in `intersects`.
-                frustum.planes[3] = Vec4::NAN;
+                let mut planes = frustum.planes();
+                planes[3] = Vec4::NAN;
+                frustum = Frustum::new(planes);
             }
             let rows = if ahead { 3..6 } else { 0..24 };
             // Each section's value is its record's box.
@@ -3089,7 +3091,7 @@ mod tests {
             // Every term rounds up: at least the plane's component times its
             // origin or box end, which f64 holds exactly.
             let n = nx + ny + nz;
-            let planes = frustum.planes.iter().enumerate();
+            let planes = frustum.planes().into_iter().enumerate();
             for (j, p) in planes.filter(|(_, p)| p.is_finite()) {
                 for i in 0..n {
                     let axis = usize::from(i >= nx) + usize::from(i >= nx + ny);
@@ -3221,10 +3223,7 @@ mod tests {
                 }));
                 let plane = normal.extend(-normal.dot(corner)).as_vec4();
                 let plane = plane / plane.truncate().length();
-                let frustum = Frustum {
-                    planes: [plane, Vec4::W, Vec4::W, Vec4::W, Vec4::W, Vec4::W],
-                    warp: None,
-                };
+                let frustum = Frustum::new([plane, Vec4::W, Vec4::W, Vec4::W, Vec4::W, Vec4::W]);
                 let walk_keeps = |t: f64| {
                     let camera = base + normal * t;
                     let o = origin(camera, low).as_vec3();
@@ -3427,7 +3426,9 @@ mod tests {
             }
             let (mut frustum, center) = view(&mut rng);
             if case == 9 {
-                frustum.planes[rng.below(6) as usize] = Vec4::NAN;
+                let mut planes = frustum.planes();
+                planes[rng.below(6) as usize] = Vec4::NAN;
+                frustum = Frustum::new(planes);
             }
             // The eye in two cases of three, the view's own (`projection_center`).
             let eye = if at_edge {
@@ -4048,10 +4049,7 @@ struct Quad {
         // the distance, and draws all their quads. The second, from another
         // camera in the same column, keeps those in its view: fewer, and draws
         // those of their quads that can face its eye.
-        let all = Frustum {
-            planes: [Vec4::W; 6],
-            warp: None,
-        };
+        let all = Frustum::new([Vec4::W; 6]);
         let lens = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
         let (ahead, eye) = through(lens * crate::camera::view_matrix(0.0, 0.0));
         let frames = [

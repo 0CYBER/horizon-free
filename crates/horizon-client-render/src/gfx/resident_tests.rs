@@ -89,10 +89,7 @@ fn column_walk_finds_exactly_the_sections_in_view() {
         for radius in [2, 6, 10] {
             let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
             let view = crate::camera::view_matrix(yaw, pitch);
-            let frustum = Frustum {
-                planes: super::super::frustum(projection * view),
-                warp: None,
-            };
+            let frustum = Frustum::new(super::super::frustum(projection * view));
             let mut fast = Vec::new();
             // Columns past the distance kept for distant terrain.
             let beyond = |x: i32, z: i32| (x + z).rem_euclid(3) == 0;
@@ -150,10 +147,9 @@ fn columns_entirely_inside_skip_no_section() {
     }
     let camera = DVec3::new(0.5, -8.0, 0.5);
     let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
-    let frustum = Frustum {
-        planes: super::super::frustum(projection * crate::camera::view_matrix(0.0, 5.0)),
-        warp: None,
-    };
+    let frustum = Frustum::new(super::super::frustum(
+        projection * crate::camera::view_matrix(0.0, 5.0),
+    ));
     let inside = r
         .column_headers
         .iter()
@@ -411,10 +407,9 @@ fn the_marked_walk_is_the_walk_less_unmarked_sections_within_the_distance() {
         (DVec3::new(100.0, -60.0, -3.0), 270.0, -80.0),
         (DVec3::new(8.0, 64.0, 8.0), 45.0, 89.0),
     ] {
-        let view = Frustum {
-            planes: super::super::frustum(projection * crate::camera::view_matrix(yaw, pitch)),
-            warp: None,
-        };
+        let view = Frustum::new(super::super::frustum(
+            projection * crate::camera::view_matrix(yaw, pitch),
+        ));
         inside += r
             .column_headers
             .iter()
@@ -469,10 +464,9 @@ fn column_walk_speed() {
     }
     let camera = DVec3::new(8.5, 100.0, 8.5);
     let projection = super::super::world_projection(70.0, 16.0 / 9.0, 1024.0);
-    let frustum = Frustum {
-        planes: super::super::frustum(projection * crate::camera::view_matrix(30.0, 35.0)),
-        warp: None,
-    };
+    let frustum = Frustum::new(super::super::frustum(
+        projection * crate::camera::view_matrix(30.0, 35.0),
+    ));
     let (mut old, mut new) = (Duration::MAX, Duration::MAX);
     let (mut list, mut keys) = (Vec::new(), Vec::new());
     let mut sum = 0i64;
@@ -516,10 +510,7 @@ fn tight_mesh_bounds_culls_section_outside_frustum() {
     let camera = DVec3::new(8.0, f64::from(crate::chunk::MIN_Y + 15), -2.0);
     let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
     let view = crate::camera::view_matrix(0.0, -60.0);
-    let frustum = Frustum {
-        planes: super::super::frustum(projection * view),
-        warp: None,
-    };
+    let frustum = Frustum::new(super::super::frustum(projection * view));
 
     // Tight bounds culls the section whose geometry is entirely outside the frustum
     let mut out = Vec::new();
@@ -580,10 +571,7 @@ fn tight_bounds_benchmark() {
 
     for (desc, yaw, pitch) in test_views {
         let view = crate::camera::view_matrix(yaw, pitch);
-        let frustum = Frustum {
-            planes: super::super::frustum(projection * view),
-            warp: None,
-        };
+        let frustum = Frustum::new(super::super::frustum(projection * view));
 
         let mut out_fallback = Vec::new();
         let mut out_tight = Vec::new();

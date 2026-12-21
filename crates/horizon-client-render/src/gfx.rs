@@ -9370,7 +9370,7 @@ impl Renderer {
     ) -> JoinedFrusta {
         let views = ViewSet::single(self.screen_view(fov_degrees, yaw, pitch, depth_far));
         let planes = frustum(views.cull().view_proj(bob));
-        let camera_view = Frustum { planes, warp: None }.warped(self.world_warp);
+        let camera_view = Frustum::new(planes).warped(self.world_warp);
         self.ask_world_views(camera, depth_far, camera_view)
     }
     /// This frame's world warp (`Frame::world_warp`), set before the culls made outside its
@@ -10657,11 +10657,7 @@ impl Renderer {
             );
         // Frustum culling and camera-relative origins.
         let cull_proj = views.cull().view_proj(pose);
-        let view = Frustum {
-            planes: frustum(cull_proj),
-            warp: None,
-        }
-        .warped(frame.world_warp);
+        let view = Frustum::new(frustum(cull_proj)).warped(frame.world_warp);
         let camera = frame.camera;
         let camera_section = camera_section(camera, self.layout.min_y());
         // The water mirror draws the same lists: they take in what its camera sees too
@@ -10669,12 +10665,11 @@ impl Renderer {
         let mirror_plane = frame
             .water_plane
             .filter(|_| !frame.title && self.wants_water_plane());
-        let mirror = mirror_plane.map(|plane| Frustum {
-            planes: frustum(view::mirror_view_projection(
+        let mirror = mirror_plane.map(|plane| {
+            Frustum::new(frustum(view::mirror_view_projection(
                 cull_proj,
                 plane - frame.camera.y as f32,
-            )),
-            warp: None,
+            )))
         });
         // Solid quads facing away from the eye are left out: the bob moves
         // the eye off `camera`, so it is found from the projection. With the mirror, those
@@ -10900,10 +10895,7 @@ impl Renderer {
                 // Within the unculled distance every section, then those in the light's box.
                 if let Some(d) = v.unculled {
                     let all = ShadowCull {
-                        light: Frustum {
-                            planes: [glam::Vec4::W; 6],
-                            warp: None,
-                        },
+                        light: Frustum::new([glam::Vec4::W; 6]),
                         casters: None,
                         reach: v.distance,
                     };
@@ -13101,7 +13093,7 @@ impl Renderer {
                 &mut encoder,
                 flat,
                 camera,
-                view.planes.map(|p| p.to_array()),
+                view.planes().map(|p| p.to_array()),
                 jittered.to_cols_array_2d(),
                 [eye_xyz[0], eye_xyz[1], eye_xyz[2], low_y],
                 [depth_size.width as f32, depth_size.height as f32],
@@ -16676,7 +16668,7 @@ pub use view_frustum::Frustum;
 
 #[cfg(feature = "test-support")]
 pub fn test_frustum(planes: [Vec4; 6]) -> JoinedFrusta {
-    JoinedFrusta::new(Frustum { planes, warp: None }, [])
+    JoinedFrusta::new(Frustum::new(planes), [])
 }
 /// Vanilla's `Projection`: reversed depth (near maps to 1, far to 0, tests
 /// are GREATER_THAN_OR_EQUAL), which keeps far faces a hair apart, like
@@ -16969,10 +16961,7 @@ mod tests {
                     * crate::camera::view_matrix(yaw, pitch);
                 let matrix = world_projection(70.0, 16.0 / 9.0, 512.0) * pose;
                 let guarded = taa_frustum(matrix, size);
-                let ordinary = Frustum {
-                    planes: frustum(matrix),
-                    warp: None,
-                };
+                let ordinary = Frustum::new(frustum(matrix));
                 for x in [-1.0, 1.0] {
                     for y in [-1.0, 1.0] {
                         let jitter = Mat4::from_translation(Vec3::new(
@@ -17016,10 +17005,7 @@ mod tests {
             let pose = Mat4::from_translation(Vec3::new(0.03, -0.02, 0.01))
                 * crate::camera::view_matrix(yaw, pitch);
             let matrix = world_projection(70.0, 16.0 / 9.0, 512.0) * pose;
-            let view = Frustum {
-                planes: frustum(matrix),
-                warp: None,
-            };
+            let view = Frustum::new(frustum(matrix));
             for size in [[1, 1], [320, 180], [1280, 720], [3840, 2160]] {
                 for (x, y) in [(-1.0, 1.0), (1.0, -1.0)] {
                     let jitter = Mat4::from_translation(Vec3::new(
@@ -19738,10 +19724,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
         let camera = world_projection(70.0, 16.0 / 9.0, 192.0)
             * Mat4::look_to_rh(Vec3::ZERO, forward, Vec3::Y);
         let cull = ShadowCull {
-            light: Frustum {
-                planes: [Vec4::W; 6],
-                warp: None,
-            },
+            light: Frustum::new([Vec4::W; 6]),
             casters: Some(shadow_casters(camera, light)),
             reach: None,
         };
@@ -19786,10 +19769,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
             let camera =
                 world_projection(77.0, 16.0 / 9.0, 1024.0) * crate::camera::view_matrix(yaw, 0.0);
             let cull = ShadowCull {
-                light: Frustum {
-                    planes: [Vec4::W; 6],
-                    warp: None,
-                },
+                light: Frustum::new([Vec4::W; 6]),
                 casters: Some(shadow_casters(camera, Vec3::Y)),
                 reach: None,
             };
@@ -19822,10 +19802,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
                 sections.insert_with_bounds((x, y, z), (), None);
             }
             let cull = ShadowCull {
-                light: Frustum {
-                    planes: [Vec4::W; 6],
-                    warp: None,
-                },
+                light: Frustum::new([Vec4::W; 6]),
                 casters: None,
                 reach: Some(reach),
             };
@@ -19852,10 +19829,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
         let camera = DVec3::new(8.0, 6.0, 8.0);
         let up = world_projection(70.0, 16.0 / 9.0, 192.0)
             * Mat4::look_to_rh(Vec3::ZERO, Vec3::Y, Vec3::Z);
-        let view = Frustum {
-            planes: frustum(up),
-            warp: None,
-        };
+        let view = Frustum::new(frustum(up));
         // The section east of the camera's, y 0..16, with ground only in its lowest 2 blocks.
         let mut sections = resident::Resident::<()>::default();
         let key = (1, -crate::chunk::MIN_Y / 16, 0);
@@ -19865,10 +19839,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
             cull(&mut out);
             out.iter().map(|v| v.key).collect::<Vec<_>>()
         };
-        let all = Frustum {
-            planes: [Vec4::W; 6],
-            warp: None,
-        };
+        let all = Frustum::new([Vec4::W; 6]);
         let shadow = ShadowCull {
             light: all,
             casters: Some(shadow_casters(up, Vec3::Y)),
@@ -19941,10 +19912,7 @@ fn fs(v: Drawn) -> @location(0) vec4<f32> {{
             let camera = world_projection(fov * 1.1, 16.0 / 9.0, 1024.0)
                 * crate::camera::view_matrix(yaw, pitch);
             let cull = ShadowCull {
-                light: Frustum {
-                    planes: [Vec4::W; 6],
-                    warp: None,
-                },
+                light: Frustum::new([Vec4::W; 6]),
                 casters: Some(shadow_casters(camera, Vec3::Y)),
                 reach: None,
             };

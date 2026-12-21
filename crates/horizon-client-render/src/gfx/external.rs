@@ -646,7 +646,7 @@ pub(super) fn shadow_box(view: &ShadowView) -> Frustum {
         planes[4] = Vec4::W;
         planes[5] = Vec4::W;
     }
-    Frustum { planes, warp: None }
+    Frustum::new(planes)
 }
 
 /// Where a section comes in the shadow pass's draw order, nearest the light first: a key that
