@@ -4,7 +4,8 @@ use horizon_client::gfx::native_entity::EntityKind;
 use horizon_client::graphics::EntityCullingMode;
 use horizon_client_gameplay::entity_occlusion::OcclusionHost;
 pub(super) use horizon_client_gameplay::entity_occlusion::{
-    EntityCullDecision, EntityOcclusion, cull_box, default_range, entity_view_scale,
+    EntityCullDecision, EntityOcclusion, block_entity_cull_bounds, cull_box, default_range,
+    entity_view_scale,
 };
 use horizon_core::geometry::Aabb;
 
@@ -210,7 +211,7 @@ impl Game<'_> {
 
     /// Reject entities whose padded render bounds lie entirely in sections the
     /// terrain visibility graph cannot reach. Unknown graph cells fail open.
-    fn terrain_sections_occlude(&self, bounds: Aabb) -> bool {
+    pub(super) fn terrain_sections_occlude(&self, bounds: Aabb) -> bool {
         self.occlusion
             .terrain_sections_occlude(section_scene!(self), bounds)
     }

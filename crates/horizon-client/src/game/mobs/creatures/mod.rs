@@ -9487,6 +9487,7 @@ impl Game<'_> {
         alpha: f64,
         precheck: bool,
     ) -> impl FnMut(&Mob, &mut Vec<Vertex>) + '_ {
+        use super::entity::RenderEntityBounds as _;
         let atlas = &self.gui.atlas;
         let lookup = move |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
         let scale = self.view_scale();
@@ -9495,6 +9496,10 @@ impl Game<'_> {
         self.rendered_mobs.set(0);
         let (skinning, hooks) = (self.skinning(), self.mob_render_listened());
         let mob_data = self.res.mob_data();
+        // Mobs the cave-culling graph proves out of sight are left out before their model is
+        // built, as those out of the view frustum are: they get no render hooks either.
+        let section_precheck = !self.occlusion.shadow_casters.0
+            && self.entity_culling_mode() != EntityCullingMode::Off;
         let mob_packs = horizon_client::mobs::render::packs(mob_data);
         // What custom entity model animations read of the frame (only when CEM packs are loaded).
         if mob_packs.has_cem() {
@@ -9605,6 +9610,25 @@ impl Game<'_> {
                 && beam.is_none()
             {
                 self.entity_cull_decision(mob, alpha)
+            } else if !precheck
+                && sight.camera
+                && outline.is_none()
+                && !is_player
+                && mob.kind.id.starts_with("minecraft:")
+                && mob.extra.equipment.is_empty()
+                && beam.is_none()
+                && section_precheck
+                && super::native_entity_renderers::living_renderer(mob).is_none()
+                && !mob.render_glowing(self)
+                && self.terrain_sections_occlude(
+                    mob.render_bounds(alpha)
+                        .inflate(horizon_core::geometry::Vec3::new(1.0e-4, 1.0e-4, 1.0e-4)),
+                )
+            {
+                // In sections the cave-culling graph cannot reach: no terrain is drawn there, so
+                // no model needs building. Works while the camera moves and with mods loaded
+                // (the occlusion queries below need a still camera and no mods).
+                EntityCullDecision::Hidden
             } else {
                 EntityCullDecision::CheckVertices
             };

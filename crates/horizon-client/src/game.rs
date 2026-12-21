@@ -5732,8 +5732,16 @@ impl Game<'_> {
                             view.as_ref(),
                             reach,
                         ))
+                    && self.block_entity_section_reached(reach, block)
             })
             .map(|(block, _)| block)
+    }
+    /// Sections the cave-culling graph cannot reach from the camera draw no terrain, so a
+    /// block entity in them is not seen either (unless it draws off screen or culling is off).
+    fn block_entity_section_reached(&self, reach: &[u8], block: &([i32; 3], u32)) -> bool {
+        block_entity_off_screen(reach, block.1)
+            || self.occlusion.bypasses(self.entity_culling_mode())
+            || !self.terrain_sections_occlude(entity_culling::block_entity_cull_bounds(block.0))
     }
     /// `LevelRenderer`: entities, then block entities and destruction overlays.
     fn entity_geometry(
@@ -6078,7 +6086,9 @@ impl Game<'_> {
                     );
                     renderer.render_with_gpu_cache_options(
                         &scene,
-                        visible.into_iter(),
+                        visible
+                            .into_iter()
+                            .filter(|block| self.block_entity_section_reached(&reach, block)),
                         candidates.into_iter(),
                         block_entity_cache,
                         r.block_entity_revision(),
