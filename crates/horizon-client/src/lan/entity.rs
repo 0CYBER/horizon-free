@@ -211,25 +211,6 @@ impl States {
         e.reset(id, uuid, kind);
         e
     }
-    /// The next state, retaining equipment and attribute entries for in-place replacement.
-    #[allow(dead_code)]
-    pub(crate) fn add_reusing_equipment_and_attributes(
-        &mut self,
-        id: i32,
-        uuid: u128,
-        kind: &str,
-    ) -> &mut EntityState {
-        if self.len == self.list.len() {
-            self.list.push(EntityState::default());
-        }
-        if self.len == self.resolved.len() {
-            self.resolved.push(None);
-        }
-        let e = &mut self.list[self.len];
-        self.len += 1;
-        e.reset_reusing_equipment_and_attributes(id, uuid, kind);
-        e
-    }
     pub fn push(&mut self, e: EntityState) {
         match self.list.get_mut(self.len) {
             Some(slot) => *slot = e,
@@ -2506,9 +2487,8 @@ mod tests {
         assert_eq!(states.as_slice(), [fresh, state(5.0), state(6.0)]);
     }
 
-    /// `add_reusing_equipment_and_attributes`: the slot's equipment and attribute entries stay
-    /// alive for the next guest's in-place rewrite (and their allocations with them), while its
-    /// meta and everything else is reset; the plain `add` still clears them.
+    /// The guest reset keeps equipment and attribute entries for an in-place rewrite.
+    /// The ordinary `States::add` clears them while keeping their allocations.
     #[test]
     fn reusing_reset_keeps_equipment_and_attributes_for_the_next_guest() {
         let mut states = States::default();
@@ -2521,8 +2501,7 @@ mod tests {
         });
         e.meta.push((9, serializer::FLOAT, Value::Float(20.0)));
         let (equipment, attributes) = (e.equipment.as_ptr(), e.attributes.as_ptr());
-        states.clear();
-        let e = states.add_reusing_equipment_and_attributes(2, 7, "minecraft:player");
+        e.reset_reusing_equipment_and_attributes(2, 7, "minecraft:player");
         assert_eq!((e.id, e.uuid, e.kind.as_str()), (2, 7, "minecraft:player"));
         assert_eq!(
             e.equipment,
