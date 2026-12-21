@@ -104,6 +104,17 @@ enum MobFlag {
     Persistent,
 }
 
+// The same lookup works with either borrow. Dragon-aware flags and conversion
+// callbacks have different targeting rules and resolve their own handles.
+macro_rules! live_mob {
+    ($game:ident, $mob:ident, $iter:ident) => {
+        match $game.native_entity_target($mob.entity()) {
+            Some(Target::Mob(id)) => $game.mobs.$iter().find(|m| m.id == id && !m.removed),
+            _ => None,
+        }
+    };
+}
+
 impl Game<'_> {
     /// `Mob.asValidTarget` and the modeled `canAttack` overrides: the game's
     /// own state as the target's facts, through the one rule set
@@ -487,22 +498,14 @@ impl Game<'_> {
     /// undead, a horse's tail) still does. Saved with it as `NoAI`. None
     /// for anything but a mob.
     pub(super) fn mob_no_ai(&self, mob: MobRef) -> Option<bool> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(self.mobs.iter().find(|m| m.id == id && !m.removed)?.no_ai)
+        Some(live_mob!(self, mob, iter)?.no_ai)
     }
 
     /// `Mob.setNoAi`: whether the mob's own AI runs. With no AI the mob
     /// stands (what NoAI keeps in vanilla still runs), and the flag is
     /// saved with it as `NoAI`. False for anything but a mob.
     pub(super) fn mob_set_no_ai(&mut self, mob: MobRef, no_ai: bool) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.no_ai = no_ai)
             .is_some()
     }
@@ -512,16 +515,7 @@ impl Game<'_> {
     /// recruiting read it. None for a stale or unavailable mob, the dragon,
     /// or on a client.
     pub(super) fn mob_no_action_time(&self, mob: MobRef) -> Option<i32> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
-                .ai
-                .no_action_time,
-        )
+        Some(live_mob!(self, mob, iter)?.ai.no_action_time)
     }
 
     /// `LivingEntity.setNoActionTime`: the count the mob's own tick carries
@@ -529,12 +523,7 @@ impl Game<'_> {
     /// as in vanilla. False for a stale or unavailable mob, the dragon, or
     /// on a client.
     pub(super) fn mob_set_no_action_time(&mut self, mob: MobRef, ticks: i32) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.ai.no_action_time = ticks)
             .is_some()
     }
@@ -572,12 +561,7 @@ impl Game<'_> {
         if at.iter().any(|v| !v.is_finite()) {
             return false;
         }
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.look_at(at))
             .is_some()
     }
@@ -590,12 +574,7 @@ impl Game<'_> {
     /// as in vanilla: the wish waits until it runs again. False for a stale
     /// or unavailable mob, a client, and the dragon.
     pub(super) fn mob_jump(&mut self, mob: MobRef) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.ai.jump = true)
             .is_some()
     }
@@ -607,12 +586,7 @@ impl Game<'_> {
     /// area is saved with the mob (`home_pos`, `home_radius`). False for a
     /// stale or unavailable mob, a client, and the dragon.
     pub(super) fn mob_restrict_to(&mut self, mob: MobRef, at: [i32; 3], radius: i32) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.ai.restore_home(at, radius))
             .is_some()
     }
@@ -622,28 +596,14 @@ impl Game<'_> {
     /// that never had one, vanilla's `ZERO`). None for a stale or
     /// unavailable mob, a client, and the dragon.
     pub(super) fn mob_restrict_center(&self, mob: MobRef) -> Option<[i32; 3]> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
-                .ai
-                .home_position(),
-        )
+        Some(live_mob!(self, mob, iter)?.ai.home_position())
     }
 
     /// `Mob.getRestrictRadius`: `-1` while the mob has no restriction.
     /// None for a stale or unavailable mob, a client, and the dragon.
     pub(super) fn mob_restrict_radius(&self, mob: MobRef) -> Option<i32> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
         Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
+            live_mob!(self, mob, iter)?
                 .ai
                 .home
                 .map_or(-1, |(_, radius)| radius),
@@ -653,29 +613,14 @@ impl Game<'_> {
     /// `Mob.hasRestriction`. None for a stale or unavailable mob, a client,
     /// and the dragon.
     pub(super) fn mob_has_restriction(&self, mob: MobRef) -> Option<bool> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
-                .ai
-                .home
-                .is_some(),
-        )
+        Some(live_mob!(self, mob, iter)?.ai.home.is_some())
     }
 
     /// `Mob.clearRestriction`: the restriction goes, the center stays (its
     /// own goals read no restriction, as vanilla's `-1` radius). False for
     /// a stale or unavailable mob, a client, and the dragon.
     pub(super) fn mob_clear_restriction(&mut self, mob: MobRef) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.ai.clear_home())
             .is_some()
     }
@@ -685,43 +630,20 @@ impl Game<'_> {
     /// in vanilla. None for a stale or unavailable mob, a client, and the
     /// dragon.
     pub(super) fn mob_is_within_restriction(&self, mob: MobRef, at: [i32; 3]) -> Option<bool> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
-                .ai
-                .is_within_home(at),
-        )
+        Some(live_mob!(self, mob, iter)?.ai.is_within_home(at))
     }
 
     /// `Mob.isLeftHanded`: whether the mob holds things in its left hand
     /// (the mob flags in its entity data). None for anything but a mob.
     pub(super) fn mob_left_handed(&self, mob: MobRef) -> Option<bool> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
-                .extra
-                .left_handed,
-        )
+        Some(live_mob!(self, mob, iter)?.extra.left_handed)
     }
 
     /// `Mob.setLeftHanded`: sets the mob flag the players around get with
     /// the mob's next entity data and see in its swing and held items.
     /// Saved with the mob as `LeftHanded`. False for anything but a mob.
     pub(super) fn mob_set_left_handed(&mut self, mob: MobRef, left_handed: bool) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.extra.left_handed = left_handed)
             .is_some()
     }
@@ -775,15 +697,7 @@ impl Game<'_> {
     /// something) and a sulfur cube (with no block). None for anything but
     /// a mob.
     pub(super) fn mob_can_pick_up_loot(&self, mob: MobRef) -> Option<bool> {
-        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
-            return None;
-        };
-        Some(
-            self.mobs
-                .iter()
-                .find(|m| m.id == id && !m.removed)?
-                .can_pick_up_loot(),
-        )
+        Some(live_mob!(self, mob, iter)?.can_pick_up_loot())
     }
 
     /// `Mob.setCanPickUpLoot`: whether the mob picks up the items it sees
@@ -791,12 +705,7 @@ impl Game<'_> {
     /// vanilla). An allay and a sulfur cube decide for themselves. False
     /// for anything but a mob.
     pub(super) fn mob_set_can_pick_up_loot(&mut self, mob: MobRef, can_pick_up: bool) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(mob.entity()) else {
-            return false;
-        };
-        self.mobs
-            .iter_mut()
-            .find(|m| m.id == id && !m.removed)
+        live_mob!(self, mob, iter_mut)
             .map(|m| m.extra.pick_up_loot = can_pick_up)
             .is_some()
     }
