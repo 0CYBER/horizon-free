@@ -7,7 +7,7 @@ use crate::game::commands::Target;
 use horizon_protocol::{
     PROTOCOL_VERSION,
     connection::{ConnWriter, Connection},
-    crypto::offline_uuid,
+    crypto::{OPTION_COMPRESSION, offline_uuid},
     packets::{
         Empty,
         configuration::{self as cfg, ClientInformation},
@@ -101,13 +101,20 @@ impl Bot {
             .encode(),
         )
         .map_err(e)?;
+        let mut pending_compression = None;
         loop {
             let (id, payload) = c.recv().map_err(e)?;
             match login::Clientbound::decode(id, &payload).map_err(e)? {
-                login::Clientbound::SetupCompression(p) => c.set_compression(p.threshold),
-                login::Clientbound::LoginFinished(_) => {
+                login::Clientbound::SetupCompression(p) => pending_compression = Some(p.threshold),
+                login::Clientbound::LoginFinished(p) => {
                     c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
                         .map_err(e)?;
+                    // LoginFinished and its acknowledgement both use the old framing.
+                    if p.options & OPTION_COMPRESSION != 0 {
+                        let threshold = pending_compression
+                            .ok_or("compression was enabled without a threshold")?;
+                        c.set_compression(threshold);
+                    }
                     break;
                 }
                 login::Clientbound::Disconnect(d) => return Err(d.reason_json),
