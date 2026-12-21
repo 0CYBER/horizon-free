@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::bone_meal_flower"]
+why = "A mod block that copies GrassBlock.performBonemeal from its own position (Let us Do Vinery grass slabs) could not place the biome flower patch, because the biome bone meal feature list was not readable from a mod; it placed a dandelion or poppy instead."
+migrate = "Additive host method. Call it on an air position from the slab bone meal handler where vanilla would place the flower (1 in 8 per attempt); it answers false when the biome has no bone meal feature or the chosen feature did not place; leave that attempt unchanged then (vanilla places nothing either)."

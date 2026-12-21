@@ -304,6 +304,23 @@ impl Behaviours {
         let state = sim.state(pos);
         BonemealCheck(sim.bonemeal_target(pos, state, client))
     }
+    /// One of the biome's bone meal features (its flower patches, `getBoneMealFeatures`) placed at
+    /// the air block `pos`, as the 12.5 % branch of `GrassBlock.performBonemeal` does, for a
+    /// block that runs the grass spread from its own position (a mod's grass slab). False for a
+    /// block that is not air, a position outside the build height, or a biome with no such
+    /// feature.
+    pub fn place_grass_bone_meal_flower<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+    ) -> bool {
+        let mut sim = self.sim(level, ticks);
+        let state = sim.state(pos);
+        self.is_air(state)
+            && sim.is_inside_build_height(pos.y)
+            && sim.place_biome_bone_meal_feature(pos)
+    }
     /// `BoneMealItem.growCrop` (dispensers call this directly); `check` is
     /// the target's validity when the event already asked for it.
     pub fn grow_crop<L: LevelAccess + ?Sized>(
@@ -1321,6 +1338,27 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.grass_bonemeal_effect(test);
         }
     }
+    /// The 12.5 % branch of `GrassBlock.placeBonemealEffect`: one of the biome's bone meal features
+    /// (its flower patches) placed at `test`. False when the biome has none, the world has no
+    /// feature data, or the chosen feature did not place (a flower that cannot survive there).
+    fn place_biome_bone_meal_feature(&mut self, test: BlockPos) -> bool {
+        let Some(features) = self.b.live_features() else {
+            return false;
+        };
+        let Some(biome) = self
+            .level
+            .biome_name(test)
+            .and_then(|name| features.biome_id(name))
+        else {
+            return false;
+        };
+        let list = features.bone_meal_features(biome);
+        if list.is_empty() {
+            return false;
+        }
+        let feature = list[self.next_int(list.len() as i32) as usize].clone();
+        self.place_configured_feature(&feature, test)
+    }
     /// `GrassBlock.placeBonemealEffect`.
     fn grass_bonemeal_effect(&mut self, test: BlockPos) {
         let b = self.b;
@@ -1333,22 +1371,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         if b.is_air(test_state) && self.is_inside_build_height(test.y) {
             if self.random().next_float() < 0.125 {
-                let Some(features) = b.live_features() else {
-                    return;
-                };
-                let Some(biome) = self
-                    .level
-                    .biome_name(test)
-                    .and_then(|name| features.biome_id(name))
-                else {
-                    return;
-                };
-                let list = features.bone_meal_features(biome);
-                if list.is_empty() {
-                    return;
-                }
-                let feature = list[self.next_int(list.len() as i32) as usize].clone();
-                self.place_configured_feature(&feature, test);
+                self.place_biome_bone_meal_feature(test);
             } else {
                 self.place_placed_feature("minecraft:grass_bonemeal", test);
             }

@@ -1157,6 +1157,16 @@ impl Game<'_> {
         let _ = self.process_level_events();
         grown
     }
+    /// One of the biome's bone meal features placed at the air block `pos` (the flower branch
+    /// of `GrassBlock.performBonemeal`). False for a refused write, a stale or parked handle, a
+    /// client, a block that is not air and a biome without such a feature.
+    pub(super) fn level_bone_meal_flower(&mut self, level: LevelRef, pos: [i32; 3]) -> bool {
+        if !self.native_level_write_allowed(level, pos) || self.dim.key() != level.dimension() {
+            return false;
+        }
+        let at = horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]);
+        self.with_level(|b, level, ticks| b.place_grass_bone_meal_flower(level, ticks, at))
+    }
     /// Set the biome of the cell holding `pos` to `biome` (`/fillbiome` for one cell). False for a
     /// refused write, a stale or parked handle, a client, an unknown biome and an unchanged cell.
     pub(super) fn level_set_biome(&mut self, level: LevelRef, pos: [i32; 3], biome: &str) -> bool {
@@ -2590,6 +2600,8 @@ pub(super) mod tests {
             assert!(game.level_bone_meal(level, [0, 64, 0]));
             assert_ne!(game.world.block(0, 64, 0), wheat, "the crop grew");
             assert!(!game.level_bone_meal(level, [5, 64, 5]), "stone");
+            assert!(!game.level_bone_meal_flower(level, [5, 64, 5]), "stone");
+            assert!(!game.level_bone_meal_flower(level, [100_000, 64, 0]), "unloaded");
             assert!(!game.level_bone_meal(level, [100_000, 64, 0]), "unloaded");
 
             let current = usize::from(game.world.chunks[&(0, 0)].biome(0, 64, 0));

@@ -597,6 +597,38 @@ fn grass_bone_meal_places_grass_and_flowers() {
     );
 }
 #[test]
+fn a_mod_can_place_the_biome_flower_of_grass_bone_meal() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 11);
+    w.floor("grass_block", 8);
+    let mut placed = 0;
+    for _ in 0..20 {
+        if f.behaviours.place_grass_bone_meal_flower(
+            &mut w.level,
+            &mut w.ticks,
+            BlockPos::new(0, 64, 0),
+        ) {
+            placed += 1;
+        }
+    }
+    assert!(placed > 0, "the biome has bone meal features");
+    let flowers = w.count("dandelion")
+        + w.count("poppy")
+        + w.count("cornflower")
+        + w.count("oxeye_daisy")
+        + w.count("azure_bluet")
+        + w.count("_tulip");
+    assert!(flowers > 0, "flowers placed: {flowers}");
+    // not on a solid block
+    let stone = w.id("stone", &[]);
+    w.put(BlockPos::new(2, 64, 2), stone);
+    assert!(!f.behaviours.place_grass_bone_meal_flower(
+        &mut w.level,
+        &mut w.ticks,
+        BlockPos::new(2, 64, 2)
+    ));
+}
+#[test]
 fn huge_mushroom_and_fungus_grow() {
     let Some(f) = fixture() else { return };
     let mut grew = (false, false);

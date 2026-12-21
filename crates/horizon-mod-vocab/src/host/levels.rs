@@ -2422,6 +2422,16 @@ pub trait LevelsBackendMut {
         portal_pos: [i32; 3],
         size: [f64; 2],
     ) -> Result<PortalExit, PortalError>;
+    /// Side: both.
+    /// Place one of the biome's bone meal features (its flower patches, vanilla's
+    /// `getBoneMealFeatures`) at the air block `pos`, as the 12.5 % branch of
+    /// `GrassBlock.performBonemeal` does, for a block that runs the grass spread from its own
+    /// position (a mod's grass slab, whose own bone meal cannot ask the biome). The feature
+    /// is vanilla's, so a mod biome's flowers are included. False for a refused write, a block
+    /// that is not air, a biome with no such feature, a feature that did not place, a stale or parked handle
+    /// and a client.
+    #[access(WorldOnly)]
+    fn level_bone_meal_flower(&mut self, level: LevelRef, pos: [i32; 3]) -> bool;
 }
 /// The handles' client reads of the `levels` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait
