@@ -3567,14 +3567,13 @@ impl Hub {
         self.finish_fake_kicks(&mut events);
         self.expire_arrivals(&mut events);
         let mut credits = Vec::new();
-        let mut polled = std::mem::take(&mut self.replay);
-        polled.extend(
-            self.lan
-                .poll()
-                .into_iter()
-                .map(|receipt| receipt.into_parts()),
-        );
-        for (event, credit) in polled {
+        // The events held over come first, then this tick's: read in turn, not gathered into one more Vec.
+        let held_over = std::mem::take(&mut self.replay);
+        let received = self.lan.poll();
+        for (event, credit) in held_over
+            .into_iter()
+            .chain(received.into_iter().map(|receipt| receipt.into_parts()))
+        {
             let for_away = match &event {
                 NetEvent::Packet(conn, ..)
                 | NetEvent::Left(conn, _)
