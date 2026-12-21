@@ -509,6 +509,13 @@ pub enum Ruling {
     Replace(Vec<u8>),
 }
 
+/// Shared by sender clones to keep deferred payloads within their journal budget.
+#[derive(Default)]
+struct ConnectionInfo {
+    client_build: Option<String>,
+    far: std::sync::OnceLock<std::sync::Weak<crate::lod_net::Seat>>,
+}
+
 /// The sending half given to the game thread.
 #[derive(Clone)]
 pub struct PlayerSender {
@@ -554,8 +561,7 @@ pub struct PlayerSender {
     pub connect: Option<(Arc<str>, u16)>,
     /// The older release the client is on, `None` for the pinned one (`Connection::older_client`).
     pub older_client: Option<horizon_protocol::adapter::ServerVersion>,
-    /// The player's far terrain seat (`lod_net`), once its connection made one.
-    far: Arc<std::sync::OnceLock<std::sync::Weak<crate::lod_net::Seat>>>,
+    info: Arc<ConnectionInfo>,
 }
 #[derive(Clone)]
 enum To {
@@ -569,13 +575,18 @@ enum To {
     Pool(Arc<io_pool::Outbox>, Arc<KeepAliveWatch>),
 }
 impl PlayerSender {
+    /// Optional client-reported Horizon build from configuration, for diagnostics only.
+    pub(super) fn client_build(&self) -> Option<&str> {
+        self.info.client_build.as_deref()
+    }
+
     /// This player's far terrain seat, made when its connection entered play.
     pub fn far_seat(&self) -> Option<Arc<crate::lod_net::Seat>> {
-        self.far.get()?.upgrade()
+        self.info.far.get()?.upgrade()
     }
     /// This player's far terrain seat is `seat`, from now on, for every clone of the sender.
     pub(crate) fn set_far_seat(&self, seat: &Arc<crate::lod_net::Seat>) {
-        let _ = self.far.set(Arc::downgrade(seat));
+        let _ = self.info.far.set(Arc::downgrade(seat));
     }
     /// The player is about to be told of another level (a `Respawn` or a `Login`):
     /// far terrain judges nothing of it until the tick has settled it there
@@ -655,7 +666,7 @@ impl PlayerSender {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
-            far: Arc::default(),
+            info: Arc::default(),
         }
     }
     #[cfg(test)]
@@ -702,7 +713,7 @@ impl PlayerSender {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
-            far: Arc::default(),
+            info: Arc::default(),
         };
         (sender, move || inspect.queued_contents())
     }
@@ -743,7 +754,7 @@ impl PlayerSender {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
-            far: Arc::default(),
+            info: Arc::default(),
         }
     }
     /// The bytes received from and sent to the client on the wire so far.
@@ -2183,6 +2194,7 @@ struct Parts {
     properties: Vec<login::Property>,
     info: ClientInformation,
     brand: String,
+    client_build: Option<String>,
     datapack_offer: Option<Vec<u8>>,
     data_map_generation: u64,
     channels: super::config_payloads::EngineChannels,
@@ -2716,6 +2728,7 @@ fn configure(
         properties,
         info,
         brand,
+        client_build: c.client_build.take(),
         datapack_offer,
         data_map_generation,
     }))
@@ -3164,7 +3177,10 @@ fn play(
         packet_counts: packet_counts.clone(),
         connect: typed,
         older_client: c.older_client(),
-        far: Arc::default(),
+        info: Arc::new(ConnectionInfo {
+            client_build: parts.client_build,
+            ..Default::default()
+        }),
     };
     let required_pack = shared
         .config
@@ -6394,7 +6410,7 @@ mod outgoing_budget_tests {
             packet_counts: Arc::default(),
             connect: None,
             older_client: None,
-            far: Arc::default(),
+            info: Arc::default(),
         }
     }
     #[test]

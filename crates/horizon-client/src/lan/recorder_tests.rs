@@ -5,6 +5,7 @@ use std::time::UNIX_EPOCH;
 fn config() -> RecorderConfig {
     RecorderConfig {
         enabled: true,
+        alerts_only: false,
         ..RecorderConfig::default()
     }
 }
@@ -94,11 +95,42 @@ fn a_ring_stays_within_its_bytes_between_turns() {
     r.excuse(1, 5, &excuse);
     assert!(r.memory() <= RING_BYTES, "{}", r.memory());
     for tick in 10..200_010 {
-        r.flag(1, "prediction", 1.0, 1.0, false, false, tick);
+        r.flag(1, "prediction", 1.0, 1.0, false, false, tick, false);
     }
     assert!(r.memory() <= RING_BYTES, "{}", r.memory());
     assert!(r.rings[&1].flag_bytes <= FLAG_BYTES);
     assert!(r.flags_cut > 0);
+}
+
+#[test]
+fn region_incidents_share_the_server_queue_and_filter_repeat_alerts() {
+    let (send, windows) = std::sync::mpsc::sync_channel(2);
+    let mut server = Recorder::with_sender(
+        RecorderConfig {
+            alerts_only: true,
+            ..config()
+        },
+        send,
+    );
+    let mut region = server.for_region();
+    region
+        .rings
+        .insert(1, Ring::new(1, "p", "minecraft:overworld"));
+    region.flag(1, "prediction", 1.0, 1.0, true, false, 1, false);
+    assert!(region.rings[&1].open.is_none());
+    region.flag(1, "prediction", 5.0, 5.0, true, false, 2, true);
+    assert!(region.rings.get_mut(&1).unwrap().open.take().is_some());
+    region.flag(1, "prediction", 5.0, 5.0, true, false, 900, true);
+    assert!(region.rings[&1].open.is_none());
+    region.flag(1, "movement", 8.0, 8.0, false, true, 901, false);
+    assert!(region.rings[&1].open.as_ref().unwrap().flags[0].kick);
+    region.send(Window::default(), None);
+    assert!(windows.try_recv().is_ok());
+    server.finish(Duration::ZERO);
+    assert!(matches!(
+        windows.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
 }
 
 /// A flag opens a window 30 seconds back and 10 on; one in it moves the end, never past

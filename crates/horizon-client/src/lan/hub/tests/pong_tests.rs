@@ -73,17 +73,19 @@ fn with_no_listener_a_pong_queues_nothing() {
 }
 
 /// The anticheat's `prediction`: a client that answers none of the pings ending each server tick is
-/// flagged once its answers are more than `UNANSWERED` of them behind; one that answers is not.
+/// flagged once its answers are more than `UNANSWERED` behind unless diagnostic mode is on.
 #[test]
 fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
     use crate::lan::prediction::record::UNANSWERED;
     use horizon_anticheat::{Check, Config};
-    for answers in [false, true] {
+    for (answers, diagnostic) in [(false, false), (true, false), (false, true)] {
         let (mut hub, _rx) = hub_with_a_guest();
-        hub.set_anticheat(Config {
+        let mut settings = Config {
             log: String::new(),
             ..Config::default()
-        });
+        };
+        settings.prediction.log_only_unanswered = diagnostic;
+        hub.set_anticheat(settings);
         let mut events = Vec::new();
         for _ in 0..UNANSWERED + 40 {
             hub.anticheat_tick_end(0, &mut events);
@@ -97,7 +99,23 @@ fn a_client_that_leaves_the_pings_unanswered_is_flagged_by_prediction() {
         let level = hub.guests[0]
             .anticheat
             .vl(config, Check::Prediction, hub.ticks);
-        assert_eq!(level > 0.0, !answers, "answers: {answers}");
+        assert_eq!(
+            level > 0.0,
+            !answers && !diagnostic,
+            "answers {answers}, diagnostic {diagnostic}"
+        );
+        if diagnostic {
+            assert!(hub.guests[0].record.as_ref().unwrap().overdue().is_some());
+            assert!(hub.guests[0].awaiting_teleport.is_none());
+            hub.flag(0, Check::Prediction, 2.0, "movement", &mut events);
+            let config = &hub.anticheat.as_deref().unwrap().config;
+            assert!(
+                hub.guests[0]
+                    .anticheat
+                    .vl(config, Check::Prediction, hub.ticks)
+                    > 0.0
+            );
+        }
     }
 }
 

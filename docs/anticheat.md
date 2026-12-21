@@ -109,6 +109,28 @@ which slows the replay as any item in use.
 More checks (aim, world, anti-xray) come in their own pull requests; this table lists the
 ones in this version.
 
+## Reviewing prediction corrections
+
+Set `log_only_unanswered = true` in `[anticheat.prediction]` to log delayed
+ping replies without adding violation points. Replay history stays bounded.
+Set `alerts_only = true` in `[anticheat.recorder]` to open windows on alerts
+(at most once per minute per player ring). Clean samples still apply.
+Both default to false.
+
+Run `python3 tools/anticheat_review.py logs/anticheat.log --split YYYY-MM-DD`
+with logs oldest first. Supply `--since` to restrict the reference period to
+the same correction settings. Use `--details` privately to see names and
+client labels. Brand and build are self-reported. Old logs share an unknown group.
+
+The report groups flags separated by at most ten seconds, excludes ping incidents
+and uses the first logged movement discrepancy per group. It measures horizontal
+distance minus replay distance and signed height difference. For each measure it
+ranks the observation against earlier account medians for that client, ground/air,
+sprint and jump state, excluding the subject. It reports the median rank over at
+least three matched incidents with at least ten peers each. These are ranks among
+flagged players. Logs select the worst tick, omit clean turns and cannot establish
+intent, actual gain, independence or the probability of cheating.
+
 ## Flag windows
 
 `prediction` logs only because real players trip it where the fuzz can't (a riptide at a water's

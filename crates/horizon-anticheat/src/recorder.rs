@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct RecorderConfig {
     pub enabled: bool,
+    /// Only start incident windows on alerts or kicks. Retain the independent baseline sample.
+    pub alerts_only: bool,
     /// Where the windows go, relative to the server's folder.
     pub dir: String,
     /// Seconds kept before a flag, and recorded after it; a flag in a window still open makes it
@@ -29,6 +31,7 @@ impl Default for RecorderConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            alerts_only: false,
             dir: "anticheat-windows".into(),
             before_seconds: 30,
             after_seconds: 10,

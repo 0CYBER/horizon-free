@@ -366,6 +366,8 @@ checks! {
     prediction: Prediction => PredictionConfig [CheckMode::LogOnly, 5.0, 15.0, 2.0, 0, 2] {
         /// How far, in blocks, a move may land from where the replay puts it.
         tolerance: f64 = 0.03,
+        /// Keep late ping replies diagnostic even when prediction acts on movement.
+        log_only_unanswered: bool = false,
         /// Additional block tolerance per 100 ms of jitter.
         jitter_tolerance_blocks: f64 = 0.0005,
     }
