@@ -1045,6 +1045,18 @@ impl PalettedContainer {
             _ => self.unpack_ids_mapped(out, map),
         }
     }
+    /// Specialized `u16` version of [`Self::unpack_ids_mapped`] that uses SIMD for 4-bit storage.
+    pub fn unpack_ids_mapped_u16(&self, out: &mut [u16], map: &[u16]) {
+        assert_eq!(out.len(), self.strategy.entries());
+        match self.bits {
+            0 => {}
+            4 => {
+                let words = self.words_cow();
+                horizon_simd::unpack::unpack_u4_mapped_u16(&words, map, out)
+            }
+            _ => self.unpack_ids_mapped(out, map),
+        }
+    }
     /// The palette id of every entry in index order, and the list palette
     /// they index (`get(i)` is `list[ids[i]]`), without looking the values
     /// up; `None` (and `ids` untouched) for a single-value or global palette.

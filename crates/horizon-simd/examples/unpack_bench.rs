@@ -168,4 +168,50 @@ fn main() {
         }
         println!();
     }
+
+    // 4. unpack_u4_mapped_u16 across 4, 12, 16 palette entries
+    for map_len in [4usize, 12, 16] {
+        let words = make_u4_words(4096, map_len as u64, 0x7777_8888_9999_AAAA ^ map_len as u64);
+        let map: Vec<u16> = (0..map_len as u16).map(|i| 100 + i * 7).collect();
+        let mut out = [0u16; 4096];
+        let mut times: Vec<Vec<f64>> = vec![Vec::with_capacity(ROUNDS); isas.len()];
+        for round in 0..=ROUNDS {
+            let order: Vec<usize> = if round % 2 == 0 {
+                (0..isas.len()).collect()
+            } else {
+                (0..isas.len()).rev().collect()
+            };
+            for idx in order {
+                let isa = isas[idx];
+                let t0 = Instant::now();
+                for _ in 0..ITERS {
+                    horizon_simd::unpack::unpack_u4_mapped_u16_with_isa(
+                        black_box(&words),
+                        black_box(&map),
+                        black_box(&mut out),
+                        isa,
+                    );
+                    black_box(out[4095]);
+                }
+                if round > 0 {
+                    times[idx].push(t0.elapsed().as_secs_f64() * 1e9 / ITERS as f64);
+                }
+            }
+        }
+        for v in &mut times {
+            v.sort_by(f64::total_cmp);
+        }
+        let scalar = times[0][ROUNDS / 2];
+        print!("unpack_u4_mapped_u16 ({map_len:2}):");
+        for (idx, &isa) in isas.iter().enumerate() {
+            let med = times[idx][ROUNDS / 2];
+            print!(
+                "  {:>6}={:6.1}ns ({:4.2}x)",
+                isa.as_str(),
+                med,
+                scalar / med
+            );
+        }
+        println!();
+    }
 }

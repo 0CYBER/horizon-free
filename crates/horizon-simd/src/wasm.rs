@@ -7,6 +7,8 @@
 
 use core::arch::wasm32::*;
 
+pub(crate) mod light;
+
 use crate::{Isa, Simd, WithSimd, private};
 
 #[derive(Clone, Copy, Debug)]

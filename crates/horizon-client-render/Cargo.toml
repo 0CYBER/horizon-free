@@ -38,6 +38,7 @@ horizon-protocol = { path = "../horizon-protocol" }
 horizon-pvp-hud = { path = "../horizon-pvp-hud" }
 horizon-shader-api = { path = "../horizon-shader-api" }
 horizon-shaders = { path = "../horizon-shaders" }
+horizon-simd = { path = "../horizon-simd" }
 horizon-system = { path = "../horizon-system" }
 horizon-threads = { path = "../horizon-threads" }
 horizon-world = { path = "../horizon-world" }

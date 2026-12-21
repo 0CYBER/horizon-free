@@ -42,6 +42,7 @@ mod wasm;
 mod x86;
 
 pub mod closest;
+pub mod light;
 pub mod unpack;
 
 use core::ops::{
