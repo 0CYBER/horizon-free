@@ -1,0 +1,3 @@
+ids = ["method:DrawContext::focus_target", "method:DrawContext::scroll_area", "type:FocusKind"]
+why = "A mod's screen can register the controller focus targets the game's own screens register for controls the mod draws itself (#19463): DrawContext::focus_target(rect, FocusKind) for a slider, a list row or a tab, and DrawContext::scroll_area(rect, amount, max) for a list, so the D-pad walks and scrolls its lists, the bumpers turn its tabs, and A takes hold of its sliders. Both draw nothing and answer whether they registered."
+migrate = "Nothing to change: both methods have defaults that register nothing and answer false, so existing DrawContext implementations keep building. A wasm mod that calls them needs an engine with them."

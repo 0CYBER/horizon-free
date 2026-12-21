@@ -378,6 +378,37 @@ pub trait DrawContext {
     fn input_glyph(&mut self, glyph: &InputGlyph, at: [f32; 2], argb: u32) -> bool {
         false
     }
+    /// Registers `rect` (`[x, y, w, h]` in GUI pixels) as a controller focus target of `kind` for
+    /// this frame, as the game's own sliders, list rows and tabs register theirs. It draws nothing:
+    /// draw the control yourself. Register what takes input each frame you draw it, from a screen's
+    /// drawing hook (`screen_render_post`); a frame that registers nothing leaves nothing to focus.
+    ///
+    /// A target with the same rectangle as a button drawn this frame
+    /// ([`widget_button`](Self::widget_button)) gives that button the explicit kind. Call
+    /// this after drawing the button to make it a slider, row or tab. A target whose middle the open
+    /// clip ([`push_clip`](Self::push_clip)) cuts away is not registered, so a scrolled list's
+    /// hidden rows stay out of reach until it scrolls them in. A slider's `track` follows the
+    /// translation as `rect` does. True when the target was registered. False, with nothing
+    /// registered, for a rectangle that is not finite or has no area, a slider whose value or
+    /// track is not finite or whose track has no width, a target clipped away, or a kind this game
+    /// doesn't know. A full frame (1,024 targets) also returns false.
+    /// A slider's value is clamped to 0..=1.
+    fn focus_target(&mut self, rect: [f32; 4], kind: FocusKind) -> bool {
+        false
+    }
+    /// Registers `rect` (`[x, y, w, h]` in GUI pixels) as a list drawn this frame, scrolled
+    /// `amount` GUI pixels of `max`, as the game's own lists register theirs: a D-pad step past the
+    /// last row it shows scrolls it on (send the scroll to your list through
+    /// `screen_mouse_scrolled_pre`, as the mouse wheel's) and the focus goes on to the row it
+    /// brings in. Route the right stick's wheel events to the intended list in your
+    /// scroll handler. Register visible rows with [`focus_target`](Self::focus_target).
+    /// It draws nothing. True when the list was registered. False, with nothing registered, for a
+    /// rectangle that is not finite or has no area, an amount or maximum that is not finite, or a
+    /// list with nothing to scroll (`max` 0 or less). A list with its center outside
+    /// the clip or beyond the frame's 1,024 lists returns false too. `amount` is clamped to 0..=`max`.
+    fn scroll_area(&mut self, rect: [f32; 4], amount: f32, max: f32) -> bool {
+        false
+    }
 
     /// Save the current GUI translation. Returns false without changing it when eight
     /// translations are already saved. Every listener of a hook call shares the translation,

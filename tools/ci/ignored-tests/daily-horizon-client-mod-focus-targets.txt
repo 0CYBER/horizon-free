@@ -1,0 +1,2 @@
+# A mod's controller focus targets and lists (DrawContext::focus_target and scroll_area, #19463) through the game's dispatch to the frame's targets.
+horizon-client game::mod_focus_target_tests::a_mods_targets_and_lists_reach_the_controllers_focus lib daily resources

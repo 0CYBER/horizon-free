@@ -329,6 +329,9 @@ impl DrawContext for GameDrawContext<'_, '_> {
     ) -> Result<(), mod_api::text::TextFormError> {
         let label = label.try_into_engine(&())?;
         let rect = self.translated_rect(rect);
+        let [x, y, w, h] = rect;
+        let clipped = !self.clips.contains([x + w / 2.0, y + h / 2.0]);
+        let mark = clipped.then(horizon_client::widgets::frame_mark);
         self.game.native_widget_button(
             &mut *self.surface,
             rect,
@@ -337,6 +340,11 @@ impl DrawContext for GameDrawContext<'_, '_> {
             highlighted,
             sprites,
         );
+        // The scissor already clips the paint. Also remove the labelled
+        // button so a hidden row cannot reappear as a controller button.
+        if let Some(mark) = mark {
+            horizon_client::widgets::clip_frame(mark, 0.0, 0.0);
+        }
         Ok(())
     }
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
@@ -395,6 +403,45 @@ impl DrawContext for GameDrawContext<'_, '_> {
     fn input_glyph(&mut self, glyph: &InputGlyph, at: [f32; 2], argb: u32) -> bool {
         self.game
             .native_input_glyph_draw(&mut *self.surface, glyph, at, argb)
+    }
+    fn focus_target(&mut self, rect: [f32; 4], kind: FocusKind) -> bool {
+        use horizon_client::widgets::{self, Kind};
+        let [dx, _] = self.translation();
+        let rect = self.translated_rect(rect);
+        let kind = match kind {
+            FocusKind::Slider { value, track } => FocusKind::Slider {
+                value,
+                track: [track[0] + dx, track[1]],
+            },
+            other => other,
+        };
+        let Some(kind) = mod_api::__private::game::checked_focus_target(rect, kind) else {
+            return false;
+        };
+        let [x, y, w, h] = rect;
+        if !self.clips.contains([x + w / 2.0, y + h / 2.0]) {
+            return false;
+        }
+        let kind = match kind {
+            FocusKind::Slider { value, track } => Kind::Slider { value, track },
+            FocusKind::Row => Kind::Row,
+            FocusKind::Tab { selected } => Kind::Tab(selected),
+            _ => return false,
+        };
+        let before = widgets::targets_mark();
+        widgets::target_as(rect, kind);
+        widgets::targets_mark() > before
+    }
+    fn scroll_area(&mut self, rect: [f32; 4], amount: f32, max: f32) -> bool {
+        let rect = self.translated_rect(rect);
+        let Some(amount) = mod_api::__private::game::checked_scroll_area(rect, amount, max) else {
+            return false;
+        };
+        let [x, y, w, h] = rect;
+        if !self.clips.contains([x + w / 2.0, y + h / 2.0]) {
+            return false;
+        }
+        horizon_client::widgets::try_scroll_area(rect, amount, max)
     }
 }
 /// [`BlockEntityDrawContext`] on the game's `crate::game::native_block_entity_draw::BlockEntityDraw`.

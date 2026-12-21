@@ -133,6 +133,73 @@ The action hook follows the ready title and in-world screens; the startup loader
 and the on-screen keyboard keep their own input. Controller repeats and scroll speed use the
 player's settings.
 
+### Sliders, list rows, tabs and scrolling lists
+
+A control you draw yourself joins the controller's focus as the game's own do with
+`DrawContext::focus_target(rect, kind)`, and a list that scrolls with
+`DrawContext::scroll_area(rect, amount, max)`. Neither draws anything. Call them every frame you
+draw the control, from `screen_render_post`:
+
+```rust,ignore
+fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+    if host.mod_screen() != Some(ID) {
+        return;
+    }
+    let draw = &mut *event.draw;
+    // A slider drawn on a button: the button first, then the target that makes it a slider.
+    if draw.widget_button(self.volume_rect, &self.volume_label, true, false).is_err() {
+        return;
+    }
+    let [x, _, w, _] = self.volume_rect;
+    draw.focus_target(
+        self.volume_rect,
+        FocusKind::Slider { value: self.volume, track: [x + 4.0, w - 8.0] },
+    );
+    // Tabs.
+    for (i, rect) in self.tab_rects.iter().enumerate() {
+        draw.focus_target(*rect, FocusKind::Tab { selected: i == self.tab });
+    }
+    // A list in a clip: rows scrolled out of the clip aren't registered.
+    if draw.push_clip(self.list_rect).is_err() {
+        return;
+    }
+    for (i, rect) in self.row_rects(self.scroll).enumerate() {
+        self.draw_row(draw, i, rect);
+        draw.focus_target(rect, FocusKind::Row);
+    }
+    let _ = draw.pop_clip();
+    draw.scroll_area(self.list_rect, self.scroll, self.max_scroll);
+}
+```
+
+With these registered, the controller needs nothing else from the mod: its clicks, wheel and
+drags still arrive through the screen's mouse hooks.
+
+- **`FocusKind::Slider { value, track }`**: `value` is where the handle is drawn, 0 to 1, and
+  `track` is `[x, width]`, where a click sets 0 and the width a click spans to 1. A takes hold of
+  the slider instead of clicking its middle. While held, left and right click the track a pixel
+  further each step (vanilla's arrow-key step), so your press handler moves the handle. A second A
+  lets go.
+- **`FocusKind::Row`**: A clicks the row. Tab takes a run of rows as one stop, as in the game's
+  lists.
+- **`FocusKind::Tab { selected }`**: the bumpers click the next or previous tab from the
+  `selected` one.
+- **`scroll_area`**: `amount` of `max` GUI pixels scrolled. A D-pad step past the last row the
+  list shows scrolls it on, through `screen_mouse_scrolled_pre` as the mouse wheel does, and the
+  focus moves on to the row that comes into view. Your wheel handler still decides which list
+  receives a right-stick scroll.
+
+Draw a button with `widget_button`, then register a target with the same rectangle to give it
+the explicit kind. A target whose middle is
+outside the open clip (`push_clip`) isn't registered. Rectangles and a slider's `track` follow the
+translation (`translate`). Both calls return `true` when they registered. They return `false`, and
+register nothing, for a rectangle that isn't finite or has no area, a slider whose numbers aren't
+finite or whose track has no width, a list with nothing to scroll (`max` 0 or less), or a target
+or list clipped away. Each frame accepts up to 1,024 targets and 1,024 lists. A slider's `value` is clamped to 0..=1 and `amount` to 0..=`max`. `FocusKind` is
+`#[non_exhaustive]`. A `DrawContext` written before these calls (a test double) keeps building:
+the defaults register nothing and return `false`. A wasm mod that calls them needs an engine that
+has them.
+
 ## The mouse cursor over a mod's controls
 
 The game shows a pointing hand over its buttons and an I-beam over its text fields. A mod that draws its own

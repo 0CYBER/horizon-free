@@ -270,13 +270,15 @@ pub fn target(rect: [f32; 4]) {
     target_as(rect, Kind::Button);
 }
 
+const MAX_FOCUS_TARGETS: usize = 1024;
+
 /// An interactive rectangle of a given kind.
 pub fn target_as(rect: [f32; 4], kind: Kind) {
     if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
         return;
     }
     TARGETS.with_borrow_mut(|(current, _, _)| {
-        if current.len() < 1024 {
+        if current.len() < MAX_FOCUS_TARGETS {
             current.push(Target { rect, kind });
         }
     });
@@ -345,13 +347,24 @@ pub fn cover_frame() {
 /// of `max`: a focus step goes through its hidden rows before it leaves
 /// (`gamepad::list_step`).
 pub fn scroll_area(rect: [f32; 4], amount: f32, max: f32) {
+    let _ = try_scroll_area(rect, amount, max);
+}
+
+/// Register a list within the same per-frame limit as focus targets.
+pub fn try_scroll_area(rect: [f32; 4], amount: f32, max: f32) -> bool {
     let area = ScrollArea {
         rect,
         amount,
         up: amount > 0.5,
         down: amount < max - 0.5,
     };
-    SCROLL_AREAS.with_borrow_mut(|(current, _)| current.push(area));
+    SCROLL_AREAS.with_borrow_mut(|(current, _)| {
+        if current.len() >= MAX_FOCUS_TARGETS {
+            return false;
+        }
+        current.push(area);
+        true
+    })
 }
 
 /// The lists the last drawn frame could scroll.
