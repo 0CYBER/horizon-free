@@ -1067,10 +1067,58 @@ struct StaticEntityUniform {
 struct GpuStaticEntitySection {
     buffer: wgpu::Buffer,
     origin_buffer: wgpu::Buffer,
-    origin: [i32; 3],
+    origin: Option<[i32; 3]>,
     capacity: u64,
     revision: u64,
     vertices: u32,
+}
+const STATIC_ENTITY_POOL_MAX_BYTES: u64 = 16 << 20;
+const STATIC_ENTITY_POOL_MAX_ORIGINS: usize = 256;
+#[derive(Default)]
+struct StaticEntityBufferPool {
+    vertices: Vec<(u64, wgpu::Buffer)>,
+    origins: Vec<wgpu::Buffer>,
+    pooled_vertex_bytes: u64,
+}
+impl StaticEntityBufferPool {
+    fn take_vertex(&mut self, needed: u64) -> Option<(u64, wgpu::Buffer)> {
+        let max_cap = needed.saturating_mul(4);
+        let best = self
+            .vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, (cap, _))| *cap >= needed && *cap <= max_cap)
+            .min_by_key(|(_, (cap, _))| *cap)
+            .map(|(idx, _)| idx)?;
+        let (cap, buffer) = self.vertices.swap_remove(best);
+        let bytes = cap.saturating_mul(std::mem::size_of::<Vertex>() as u64);
+        self.pooled_vertex_bytes = self.pooled_vertex_bytes.saturating_sub(bytes);
+        Some((cap, buffer))
+    }
+    fn put_vertex(&mut self, capacity: u64, buffer: wgpu::Buffer) {
+        let bytes = capacity.saturating_mul(std::mem::size_of::<Vertex>() as u64);
+        if self.pooled_vertex_bytes.saturating_add(bytes) <= STATIC_ENTITY_POOL_MAX_BYTES {
+            self.pooled_vertex_bytes += bytes;
+            self.vertices.push((capacity, buffer));
+        }
+    }
+    fn take_origin(&mut self) -> Option<wgpu::Buffer> {
+        self.origins.pop()
+    }
+    fn put_origin(&mut self, buffer: wgpu::Buffer) {
+        if self.origins.len() < STATIC_ENTITY_POOL_MAX_ORIGINS {
+            self.origins.push(buffer);
+        }
+    }
+    fn clear(&mut self) {
+        self.vertices.clear();
+        self.origins.clear();
+        self.pooled_vertex_bytes = 0;
+    }
+    fn shrink_to_fit(&mut self) {
+        self.vertices.shrink_to_fit();
+        self.origins.shrink_to_fit();
+    }
 }
 pub type SectionKey = (i32, i32, i32);
 /// What a section's mesh brings with it besides its quads (`Renderer::upload`): placed with
@@ -2191,6 +2239,7 @@ pub struct Renderer {
     entity_buffer: wgpu::Buffer,
     entity_capacity: u64,
     static_entity_sections: HashMap<[i32; 3], GpuStaticEntitySection>,
+    static_entity_pool: StaticEntityBufferPool,
     static_entity_indices: wgpu::Buffer,
     static_entity_index_quads: u32,
     entity_batch: EntityBatch,
@@ -5768,6 +5817,7 @@ impl Renderer {
             entity_buffer,
             entity_capacity,
             static_entity_sections: HashMap::default(),
+            static_entity_pool: StaticEntityBufferPool::default(),
             static_entity_indices,
             static_entity_index_quads,
             entity_batch: EntityBatch::default(),
@@ -6187,6 +6237,7 @@ impl Renderer {
     /// be: black frames, or the last one held, behind one warning. After `GIVEN_UP_LIMIT` in a
     /// row the game ends, as running out of memory did before.
     fn frame_given_up(&mut self) {
+        self.static_entity_pool.clear();
         self.given_up += 1;
         if self.given_up >= GIVEN_UP_LIMIT {
             panic!(
@@ -6211,6 +6262,7 @@ impl Renderer {
         self.static_entity_catalog_revision = 0;
         for section in self.static_entity_sections.values_mut() {
             section.revision = 0;
+            section.origin = None;
         }
         // The camera's transform was written by commands that never ran.
         self.static_entity_camera = None;
@@ -7599,6 +7651,8 @@ impl Renderer {
         self.lod_cull_free.shrink_to_fit();
         self.static_entity_sections.clear();
         self.static_entity_sections.shrink_to_fit();
+        self.static_entity_pool.clear();
+        self.static_entity_pool.shrink_to_fit();
         self.reset_world_buffers();
         // The skin's bind group still holds the entity buffer `reset_world_buffers` replaced;
         // its model and parts/jobs buffers grew to the world's peak too (#19332).
@@ -12536,44 +12590,74 @@ impl Renderer {
         let mut static_bytes_uploaded = 0;
         let catalog_revision = frame.static_block_entity_stats.snapshot_revision;
         if catalog_revision != self.static_entity_catalog_revision {
+            let mut evicted = Vec::new();
             self.static_entity_sections.retain(|section, _| {
-                static_sections
+                let keep = static_sections
                     .binary_search_by_key(section, |snapshot| snapshot.section)
-                    .is_ok()
+                    .is_ok();
+                if !keep {
+                    evicted.push(*section);
+                }
+                true
             });
+            for section in evicted {
+                if let Some(gpu) = self.static_entity_sections.remove(&section) {
+                    self.static_entity_pool.put_vertex(gpu.capacity, gpu.buffer);
+                    self.static_entity_pool.put_origin(gpu.origin_buffer);
+                }
+            }
             // A section without the room for its buffers (#13624) keeps what it had and is
             // uploaded again on a later frame: the catalog's revision waits for it.
             let mut missed = false;
             // Unmapped and written through the queue: a buffer mapped at creation that found no
             // room panics instead of reporting it.
-            let origin = |device: &wgpu::Device, queue: &submit::Queue, origin: &[i32; 3]| {
-                frame_targets::made(device, frame_targets::Kind::Buffers, || {
-                    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("Static block-entity section origin"),
-                        size: std::mem::size_of_val(origin) as u64,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    });
-                    queue.write_buffer(&buffer, 0, bytemuck::bytes_of(origin));
-                    buffer
-                })
+            let origin = |pool: &mut StaticEntityBufferPool,
+                          device: &wgpu::Device,
+                          queue: &submit::Queue,
+                          origin: &[i32; 3]| {
+                let buffer = pool.take_origin().or_else(|| {
+                    frame_targets::made(device, frame_targets::Kind::Buffers, || {
+                        device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("Static block-entity section origin"),
+                            size: std::mem::size_of_val(origin) as u64,
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        })
+                    })
+                })?;
+                queue.write_buffer(&buffer, 0, bytemuck::bytes_of(origin));
+                Some(buffer)
             };
-            let vertex_buffer = |device: &wgpu::Device, capacity: u64| {
-                frame_targets::buffer(
-                    device,
-                    "Static block-entity section vertices",
-                    capacity * std::mem::size_of::<Vertex>() as u64,
-                    wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                )
-            };
+            let vertex_buffer =
+                |pool: &mut StaticEntityBufferPool, device: &wgpu::Device, needed: u64| {
+                    if let Some(reused) = pool.take_vertex(needed) {
+                        return Some(reused);
+                    }
+                    let capacity = needed.next_power_of_two().max(4);
+                    let buffer = frame_targets::buffer(
+                        device,
+                        "Static block-entity section vertices",
+                        capacity * std::mem::size_of::<Vertex>() as u64,
+                        wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    )?;
+                    Some((capacity, buffer))
+                };
             for snapshot in static_sections {
                 let vertices = snapshot.vertices.len() as u64;
                 if !self.static_entity_sections.contains_key(&snapshot.section) {
-                    let capacity = vertices.next_power_of_two().max(4);
-                    let (Some(origin_buffer), Some(buffer)) = (
-                        origin(&self.device, &self.queue, &snapshot.origin),
-                        vertex_buffer(&self.device, capacity),
+                    let Some(origin_buffer) = origin(
+                        &mut self.static_entity_pool,
+                        &self.device,
+                        &self.queue,
+                        &snapshot.origin,
                     ) else {
+                        missed = true;
+                        continue;
+                    };
+                    let Some((capacity, buffer)) =
+                        vertex_buffer(&mut self.static_entity_pool, &self.device, vertices)
+                    else {
+                        self.static_entity_pool.put_origin(origin_buffer);
                         missed = true;
                         continue;
                     };
@@ -12583,7 +12667,7 @@ impl Renderer {
                         GpuStaticEntitySection {
                             buffer,
                             origin_buffer,
-                            origin: snapshot.origin,
+                            origin: Some(snapshot.origin),
                             capacity,
                             revision: 0,
                             vertices: 0,
@@ -12594,27 +12678,28 @@ impl Renderer {
                     .static_entity_sections
                     .get_mut(&snapshot.section)
                     .expect("made above");
-                if gpu.origin != snapshot.origin {
-                    let Some(origin_buffer) = origin(&self.device, &self.queue, &snapshot.origin)
-                    else {
-                        missed = true;
-                        continue;
-                    };
-                    gpu.origin_buffer = origin_buffer;
-                    gpu.origin = snapshot.origin;
+                if gpu.origin != Some(snapshot.origin) {
+                    self.queue.write_buffer(
+                        &gpu.origin_buffer,
+                        0,
+                        bytemuck::bytes_of(&snapshot.origin),
+                    );
+                    gpu.origin = Some(snapshot.origin);
                     static_bytes_uploaded += std::mem::size_of_val(&snapshot.origin) as u64;
                 }
                 if gpu.revision == snapshot.revision {
                     continue;
                 }
                 if vertices > gpu.capacity {
-                    let capacity = vertices.next_power_of_two();
-                    let Some(buffer) = vertex_buffer(&self.device, capacity) else {
+                    let Some((capacity, buffer)) =
+                        vertex_buffer(&mut self.static_entity_pool, &self.device, vertices)
+                    else {
                         missed = true;
                         continue;
                     };
-                    gpu.capacity = capacity;
-                    gpu.buffer = buffer;
+                    let old_capacity = std::mem::replace(&mut gpu.capacity, capacity);
+                    let old_buffer = std::mem::replace(&mut gpu.buffer, buffer);
+                    self.static_entity_pool.put_vertex(old_capacity, old_buffer);
                 }
                 self.uploads.buffer(
                     &mut encoder,
@@ -12626,7 +12711,9 @@ impl Renderer {
                 gpu.revision = snapshot.revision;
                 gpu.vertices = vertices as u32;
             }
-            if !missed {
+            if missed {
+                self.static_entity_pool.clear();
+            } else {
                 self.static_entity_catalog_revision = catalog_revision;
             }
         }
