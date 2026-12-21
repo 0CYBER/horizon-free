@@ -246,6 +246,17 @@ public final class VanillaPackScreenOracle {
         @Override public void resubmitLastPreeditEvent(net.minecraft.client.gui.components.events.GuiEventListener e) { }
     }
 
+    /**
+     * The pointer at the case's mouse position: since 26.4 a list's hovered entry is not found while
+     * drawing but by AbstractSelectionList.update (every frame, before the draw), which reads it here.
+     */
+    public static final class FixedMouse extends net.minecraft.client.MouseHandler {
+        double x, y;
+        private FixedMouse() { super(null); }
+        @Override public double getScaledXPos(com.mojang.blaze3d.platform.Window window) { return x; }
+        @Override public double getScaledYPos(com.mojang.blaze3d.platform.Window window) { return y; }
+    }
+
     /** Gui.setScreen without the window: the screen shown, focus cleared on the old one. */
     public static final class StubGui extends Gui {
         Screen current;
@@ -411,6 +422,11 @@ public final class VanillaPackScreenOracle {
         g.height = height;
         g.mouseX = c.getAsJsonArray("mouse").get(0).getAsInt();
         g.mouseY = c.getAsJsonArray("mouse").get(1).getAsInt();
+        // The frame's update pass (Screen.update), which finds the entry under the pointer.
+        var pointer = (FixedMouse) field(Minecraft.class, "mouseHandler").get(mc);
+        pointer.x = g.mouseX;
+        pointer.y = g.mouseY;
+        shown.update(net.minecraft.client.DeltaTracker.ZERO);
         shown.extractRenderState(g);
         var result = new JsonObject();
         result.addProperty("screen", shown == screen ? "packs" : shown instanceof ConfirmScreen ? "confirm" : shown.getClass().getSimpleName());
@@ -432,6 +448,7 @@ public final class VanillaPackScreenOracle {
         put(mc, Minecraft.class, "textInputManager", new NoTextInput());
         put(mc, Minecraft.class, "soundManager", alloc(NoSound.class));
         put(mc, Minecraft.class, "keyboardHandler", alloc(NoKeyboard.class));
+        put(mc, Minecraft.class, "mouseHandler", alloc(FixedMouse.class));
         var gui = alloc(StubGui.class);
         put(mc, Minecraft.class, "gui", gui);
         field(Minecraft.class, "instance").set(null, mc);
