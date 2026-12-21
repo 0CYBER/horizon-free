@@ -27,6 +27,10 @@
 //! reported (the night skip's sleep counts, `/tps`' numbers, the players they hold), leaves work for their next
 //! ticks, and takes home only the games that are between two ticks. A region whose tick panics or hangs is let go
 //! alone by the watchdog ([`Game::let_region_go`]).
+#[path = "regions/transfer.rs"]
+mod transfer;
+
+use self::transfer::Transfer;
 use super::region_cell::{RegionCell, Watch};
 use super::region_map::{Area, Claim, Kind, RegionId, SectionMap};
 use super::region_profile::{SplitLaps, Step};
@@ -1687,7 +1691,7 @@ impl Game<'_> {
         let region_sections = std::mem::take(&mut w.random_tick_sections);
         let world = &mut self.world;
         std::thread::scope(|scope| {
-            let back = scope.spawn(move || world.take_back(region_world));
+            let back = Transfer::start(scope, move || world.take_back(region_world));
             self.block_ticks.take_back(region_ticks, chunks);
             self.random_tick_sections.take_back(region_sections);
             if let Err(e) = back.join() {
@@ -4202,9 +4206,12 @@ impl Game<'_> {
         // assigned inside the scope: a scope's closure cannot initialise a variable declared outside it.
         #[allow(unused_assignments)]
         let (worlds, ticks, sections) = std::thread::scope(|scope| {
-            let worlds = scope.spawn(move || world.lend(n, of_chunk, seeds_ref, scope_ref));
-            let ticks = scope.spawn(move || block_ticks.lend(chunks_ref, tick_seeds_ref, first));
-            let sections = scope.spawn(move || sections_of.lend(n, of_chunk, scope_ref));
+            let worlds =
+                Transfer::start(scope, move || world.lend(n, of_chunk, seeds_ref, scope_ref));
+            let ticks = Transfer::start(scope, move || {
+                block_ticks.lend(chunks_ref, tick_seeds_ref, first)
+            });
+            let sections = Transfer::start(scope, move || sections_of.lend(n, of_chunk, scope_ref));
             let v3 = |p: &horizon_core::geometry::Vec3| (p.x, p.z);
             let a3 = |p: &[f64; 3]| (p[0], p[2]);
             let b3 = |p: &[i32; 3]| (f64::from(p[0]), f64::from(p[2]));
@@ -5893,10 +5900,9 @@ pub(super) mod tests {
 
                 // Simulate a raid handed back to `global.data.home` on the final worker tick.
                 let mut returned = horizon_client::raid::Raids::default();
-                returned.next_id = 7;
-                returned
-                    .map
-                    .insert(6, horizon_client::raid::Raid::new([16, 64, 16], 2, 100));
+                // Use the normal insertion path so the raid participates in save order.
+                returned.next_id = 5;
+                returned.create_or_extend([16, 64, 16], 2, None, 100);
                 server.push_returned_raids_for_test(Dim::Overworld, returned);
 
                 // Put `a` into a ResidentSet with `spare` queued in `slot.born`.
