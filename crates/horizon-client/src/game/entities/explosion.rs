@@ -2368,10 +2368,18 @@ impl Game<'_> {
             // tables' survives_explosion and explosion_decay draw from their
             // random sequence.
             let decay = (interaction == BlockInteraction::DestroyWithDecay).then_some(radius);
-            let place = self.loot_place_with_block(
+            let block_entity = self.loot_block_entity(pos, &name);
+            let implicit = block_entity
+                .as_ref()
+                .and_then(|_| self.mod_entity_components(pos));
+            let mut place = self.loot_place_with_block(
                 pos.map(|v| f64::from(v) + 0.5),
-                self.loot_block_entity(pos, &name),
+                block_entity,
                 Some(state),
+            );
+            crate::game::api_values::add_implicit_components(
+                &mut place.block_entity_components,
+                implicit,
             );
             // `Explosion.getDirectSourceEntity`.
             let entity = self

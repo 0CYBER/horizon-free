@@ -3151,17 +3151,20 @@ impl Game<'_> {
     /// `Block.getDrops` for a block a player breaks: the block's loot table
     /// with the player as `this`, drawing from its server random sequence
     /// (`LootContext.Builder.create`), else the level random. The roll's
-    /// origin is the block's centre and `block_entity` the entity it had.
+    /// origin is the block's centre and `block_entity` the entity it had, with `implicit` the
+    /// components a mod block entity added (`mod_entity_components`) before it was removed.
     fn block_loot_at(
         &mut self,
         pos: [i32; 3],
         state: BlockStateId,
         held: Option<&ItemStack>,
         block_entity: Option<horizon_core::nbt::Tag>,
+        implicit: Option<horizon_core::nbt::Compound>,
     ) -> Vec<ItemStack> {
         let dynamic = self.pending.dynamic(pos, &self.items().component_defaults);
-        let place =
+        let mut place =
             self.loot_place_with_block(pos.map(|v| f64::from(v) + 0.5), block_entity, Some(state));
+        api_values::add_implicit_components(&mut place.block_entity_components, implicit);
         let (_, entity) = self.native_clicker();
         let mut drops = horizon_world::loot::with_native_loot_place(place, || {
             let roll = horizon_client::items::BlockLootRoll {
@@ -4835,6 +4838,10 @@ impl Game<'_> {
         } else {
             self.loot_block_entity(pos, &facts.name)
         };
+        // `BlockEntity.collectImplicitComponents`, asked while the block entity still stands.
+        let implicit = loot_entity
+            .as_ref()
+            .and_then(|_| self.mod_entity_components(pos));
         let live = self.live_block_entity(key, &facts.name);
         if let Some((entity, _)) = &live {
             self.pending
@@ -4865,7 +4872,7 @@ impl Game<'_> {
                 if let Some(p) = self.player.as_mut() {
                     p.cause_food_exhaustion(0.005);
                 }
-                let stacks = self.block_loot_at(pos, state, held.as_ref(), loot_entity);
+                let stacks = self.block_loot_at(pos, state, held.as_ref(), loot_entity, implicit);
                 let silk = held
                     .as_ref()
                     .is_some_and(|h| h.enchantment_level("minecraft:silk_touch") > 0);

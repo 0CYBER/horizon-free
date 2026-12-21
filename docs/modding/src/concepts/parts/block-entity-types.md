@@ -18,7 +18,7 @@ Unknown blocks, duplicate types, overlapping membership and attempts to own any 
 other than the opt-in water cauldron are refused at load. Refused native block, item or block entity declarations stop startup, as does unreadable
 known-components input; the game does not fall back to vanilla content. An explicitly declared mod
 template block uses its declared type; undeclared template blocks retain their vanilla behavior. Adding mod blocks to vanilla types is not supported by this builder.
-The hooks about the entity (`block_entity_tick`, `block_entity_update_tag`, `pre_remove_side_effects`,
+The hooks about the entity (`block_entity_tick`, `block_entity_update_tag`, `block_entity_collect_components`, `pre_remove_side_effects`,
 `on_chunk_unloaded`, `menu_button`, `menu_quick_move`) find it by that declared type; the others (`block_entity`, `screen`, the
 block hooks) by block. The factory is a `BlockEntityPart` method, not a global `Hooks` method.
 
@@ -178,6 +178,33 @@ A vanilla peer permitted by those checks receives the vanilla block and level wi
 or its tag. To implement your own mixes, bottling or rain rules, use the ordinary interaction hooks;
 the registration grants storage, not new interaction slots or an override of vanilla dispatch entries.
 
+
+### Components on the item a block entity drops
+
+`BlockEntityPart::block_entity_collect_components` is vanilla's `BlockEntity.collectImplicitComponents`,
+the counterpart of `ItemPart::on_block_placed_by` (placed stack to block entity). Return a compound of
+component id to value, and those components go on the stack the block becomes: the drop of a loot
+table that copies components from the block entity (`minecraft:copy_components` with
+`source: block_entity`, rolled for a block a player breaks or an explosion destroys), and the stack a
+creative player gets from Ctrl + pick-block. Your values join the components the entity collects
+(`BlockEntity.collectComponents`), over any it stores, as vanilla's implicit components do: the loot
+function's `include` and `exclude` lists still filter them, and a loot block predicate's `components`
+sees them too. `copy_custom_data` and `copy_name` read the saved data, which they don't change. The block's loot
+table must contain that `copy_components` function. Return `None` to add nothing; an entity whose type
+has no listener changes nothing.
+
+```rust,ignore
+fn block_entity_collect_components(
+    &self,
+    event: &mut BlockEntityCollectComponentsEvent<'_>,
+) -> Option<Compound> {
+    let energy = event.entity.nbt.get(&"energy".into())?.clone();
+    Some(Compound::from([("mymod:energy".into(), energy)]))
+}
+```
+
+A block destroyed without a loot roll that names its block entity (`/setblock ... destroy`, a piston,
+`/loot ... mine`) does not ask yet.
 
 ## Transform saved data with a structure
 
