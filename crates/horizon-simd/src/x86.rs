@@ -74,6 +74,14 @@ impl Simd for Sse2Token {
         unsafe { _mm_loadu_ps(slice.as_ptr()) }
     }
     #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> __m128 {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> __m128 {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: __m128) {
         assert!(slice.len() >= 4);
         // SAFETY: `slice` has at least 4 writable `f32` elements and `_mm_storeu_ps` is unaligned.
@@ -235,6 +243,14 @@ impl Simd for Sse41Token {
         assert!(slice.len() >= 4);
         // SAFETY: `slice` has at least 4 readable `f32` elements and `_mm_loadu_ps` is unaligned.
         unsafe { _mm_loadu_ps(slice.as_ptr()) }
+    }
+    #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> __m128 {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> __m128 {
+        self.splat_f32(slice[0])
     }
     #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: __m128) {
@@ -407,6 +423,18 @@ impl Simd for Avx2Token {
         assert!(slice.len() >= 8);
         // SAFETY: `slice` has at least 8 readable `f32` elements and `_mm256_loadu_ps` is unaligned.
         unsafe { _mm256_loadu_ps(slice.as_ptr()) }
+    }
+    #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> __m256 {
+        assert!(slice.len() >= 2);
+        let lo = slice[0];
+        let hi = slice[1];
+        // SAFETY: `Avx2Token` proves AVX + AVX2 support.
+        unsafe { _mm256_set_m128(_mm_set1_ps(hi), _mm_set1_ps(lo)) }
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> __m256 {
+        self.splat_f32(slice[0])
     }
     #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: __m256) {
@@ -596,6 +624,29 @@ impl Simd for Avx512FToken {
         assert!(slice.len() >= 16);
         // SAFETY: `slice` has at least 16 readable `f32` elements and `_mm512_loadu_ps` is unaligned.
         unsafe { _mm512_loadu_ps(slice.as_ptr()) }
+    }
+    #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> __m512 {
+        assert!(slice.len() >= 4);
+        // SAFETY: `slice` has at least 4 readable `f32` elements and `Avx512FToken` proves
+        // AVX-512F support. `_mm512_permutexvar_ps` (`vpermps`) is pure AVX-512F.
+        unsafe {
+            let v = _mm512_castps128_ps512(_mm_loadu_ps(slice.as_ptr()));
+            let idx = _mm512_setr_epi32(0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3);
+            _mm512_permutexvar_ps(idx, v)
+        }
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> __m512 {
+        assert!(slice.len() >= 2);
+        // SAFETY: `slice` has at least 2 readable `f32` elements (8 bytes for `_mm_loadl_epi64`)
+        // and `Avx512FToken` proves AVX-512F support. `_mm512_permutexvar_ps` is pure AVX-512F.
+        unsafe {
+            let v =
+                _mm512_castps128_ps512(_mm_castsi128_ps(_mm_loadl_epi64(slice.as_ptr().cast())));
+            let idx = _mm512_setr_epi32(0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1);
+            _mm512_permutexvar_ps(idx, v)
+        }
     }
     #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: __m512) {

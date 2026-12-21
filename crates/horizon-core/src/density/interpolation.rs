@@ -1,4 +1,5 @@
 use super::*;
+use horizon_simd::{CpuWisdom, F32, Isa, Simd, Wisdom};
 
 /// Linear `UpscaleFunction` interpolation over a coarse density grid. Scalar
 /// and volume queries retain vanilla's distinct floating-point paths and child
@@ -442,47 +443,46 @@ impl InterpolatedSampler {
             } else if !self.samples_from_lattice(context, samples, coarse)? {
                 self.input.sample_volume(context, samples, coarse)?;
             }
-            if self.fill_whole_cells(output, volume, coarse, samples) {
+            let isa = interpolation_isa(volume.sizes()[1]);
+            if self.fill_whole_cells_with_isa(isa, output, volume, coarse, samples) {
                 return Ok(());
             }
-            let [size_x, size_y, size_z] = coarse.sizes();
-            let [count_x, count_y, count_z] = counts.map(|count| count.max(0) as usize);
-            // Corner samples beyond the coarse grid clamp to its last layer.
-            let next = |index: usize, size: usize| (index + 1).min(size - 1);
-            for z in 0..count_z {
-                let zs = [z, next(z, size_z)];
-                for x in 0..count_x {
-                    let xs = [x, next(x, size_x)];
-                    // Corner bit 0 selects X, bit 2 Z (bit 1, Y, is added per cell).
-                    let columns: [usize; 4] =
-                        std::array::from_fn(|i| (zs[i >> 1] + xs[i & 1] * size_z) * size_y);
-                    for y in 0..count_y {
-                        let ys = [y, next(y, size_y)];
-                        let corners = std::array::from_fn(|corner| {
-                            samples[columns[(corner & 1) | ((corner >> 1) & 2)]
-                                + ys[(corner >> 1) & 1]]
-                        });
-                        self.fill_cell(output, volume, coarse, [x, y, z], corners, aligned)?;
-                    }
-                }
-            }
-            Ok(())
+            self.fill_general_cells_with_isa(
+                isa,
+                output,
+                volume,
+                coarse,
+                samples,
+                counts.map(|count| count.max(0) as usize),
+                aligned,
+            )
         })
     }
 
     /// Interpolates a volume made of whole cells (aligned to them, every size a
     /// multiple of the cell, like a chunk's noise volume; only the top cell may be
-    /// cut short), or returns false and leaves it to `fill_cell`. Each value comes
-    /// from the same operations on the same inputs as there, in another order: the
-    /// four columns of one Z row of a cell run side by side, as lanes LLVM
-    /// vectorizes, from the bottom of the volume to the top, each adding its own
-    /// increment once per Y. The X lerps at a level of corners are the top of one
-    /// cell and the bottom of the next (the same lerps of the same samples), so they
-    /// are computed once.
-    // The replacements Clippy suggests require Rust 1.87 and 1.88, above our 1.85 MSRV.
-    #[allow(clippy::manual_is_multiple_of, clippy::chunks_exact_to_as_chunks)]
+    /// cut short), or returns false and leaves it to the general cell path. Each
+    /// value comes from the same operations on the same inputs as there: X-lerps
+    /// are hoisted outside `local_z` and shared across adjacent coarse Z planes,
+    /// Z-lerps and Y increments are vectorized across coarse levels, and output
+    /// columns are written strictly sequentially along contiguous Y.
+    #[cfg(test)]
     fn fill_whole_cells(
         &self,
+        output: &mut [f32],
+        volume: DensityVolume,
+        coarse: DensityVolume,
+        samples: &[f32],
+    ) -> bool {
+        let isa = interpolation_isa(volume.sizes()[1]);
+        self.fill_whole_cells_with_isa(isa, output, volume, coarse, samples)
+    }
+
+    // `is_multiple_of` requires Rust 1.87, above our 1.85 MSRV.
+    #[allow(clippy::manual_is_multiple_of)]
+    fn fill_whole_cells_with_isa(
+        &self,
+        isa: Isa,
         output: &mut [f32],
         volume: DensityVolume,
         coarse: DensityVolume,
@@ -496,84 +496,79 @@ impl InterpolatedSampler {
                 && (i == 1 || sizes[i].is_multiple_of(cell[i]))
                 && coarse.sizes()[i] == sizes[i].div_ceil(cell[i]) + 1
         });
-        // Lanes run four Xs of one cell; each column stores four Ys at a time.
         if !whole || cell[0] % 4 != 0 || cell[1] % 4 != 0 || samples.len() < coarse.size() {
             return false;
         }
         let Some(output) = output.get_mut(..volume.size()) else {
             return false;
         };
-        let [size_x, size_y, size_z] = sizes;
-        let [_, levels, coarse_z] = coarse.sizes();
-        let column = |x: usize, z: usize| &samples[(z + x * coarse_z) * levels..][..levels];
-        for z in 0..size_z {
-            let alpha_z = (z % cell[2]) as f32 / self.cell_size[2] as f32;
-            for x in (0..size_x).step_by(4) {
-                let alpha_x: [f32; 4] = std::array::from_fn(|lane| {
-                    (x % cell[0] + lane) as f32 / self.cell_size[0] as f32
-                });
-                let (cell_x, cell_z) = (x / cell[0], z / cell[2]);
-                let (near_0, near_1) = (column(cell_x, cell_z), column(cell_x, cell_z + 1));
-                let (far_0, far_1) = (column(cell_x + 1, cell_z), column(cell_x + 1, cell_z + 1));
-                // `PolymorphicUpscaler.fillCell` blends X, then Z, then
-                // evaluates each Y as `low + step * y`.
-                let y_step = if size_y == 1 {
-                    self.cell_size[1]
-                } else {
-                    volume.steps()[1]
-                };
-                let y_aligned = (y_step % self.cell_size[1] == 0
-                    && volume.minimum()[1].rem_euclid(self.cell_size[1]) == 0)
-                    && (self.cell_size[1] == 1 || size_y == 1);
-                let affine_z = y_aligned && !(z % cell[2] == 0 && coarse.sizes()[2] == 1);
-                let inv_z = 1.0 / self.cell_size[2] as f32;
-                let level = |y: usize| -> [f32; 4] {
-                    let near: [f32; 4] =
-                        std::array::from_fn(|lane| lerp(alpha_x[lane], near_0[y], far_0[y]));
-                    let far: [f32; 4] =
-                        std::array::from_fn(|lane| lerp(alpha_x[lane], near_1[y], far_1[y]));
-                    std::array::from_fn(|lane| {
-                        if affine_z {
-                            near[lane] + (far[lane] - near[lane]) * inv_z * (z % cell[2]) as f32
-                        } else {
-                            lerp(alpha_z, near[lane], far[lane])
-                        }
-                    })
-                };
-                // Vanilla 26.4's layout puts X outermost: the four lanes are
-                // columns strided by size_z, not one contiguous block.
-                let col = |lane: usize| (z + (x + lane) * size_z) * size_y;
-                let mut bottom = level(0);
-                let mut cell_y = 0;
-                while (cell_y + 1) * cell[1] <= size_y {
-                    let top = level(cell_y + 1);
-                    let increment: [f32; 4] =
-                        std::array::from_fn(|lane| (top[lane] - bottom[lane]) * self.inverse[1]);
-                    for local in 0..cell[1] {
-                        let y = cell_y * cell[1] + local;
-                        for lane in 0..4 {
-                            output[col(lane) + y] = bottom[lane] + increment[lane] * local as f32;
-                        }
-                    }
-                    bottom = top;
-                    cell_y += 1;
-                }
-                // The top cell the volume cuts short, if any, one Y at a time.
-                let full = cell_y * cell[1];
-                if full < size_y {
-                    let top = level(cell_y + 1);
-                    let increment: [f32; 4] =
-                        std::array::from_fn(|lane| (top[lane] - bottom[lane]) * self.inverse[1]);
-                    for y in full..size_y {
-                        let local_y = (y - full) as f32;
-                        for lane in 0..4 {
-                            output[col(lane) + y] = bottom[lane] + increment[lane] * local_y;
-                        }
-                    }
-                }
-            }
-        }
+        let size_y = sizes[1];
+        let y_step = if size_y == 1 {
+            self.cell_size[1]
+        } else {
+            volume.steps()[1]
+        };
+        let y_aligned = (y_step % self.cell_size[1] == 0
+            && volume.minimum()[1].rem_euclid(self.cell_size[1]) == 0)
+            && (self.cell_size[1] == 1 || size_y == 1);
+        with_level_scratch(coarse.sizes()[1], |scratch| {
+            fill_whole_cells_kernel(
+                isa,
+                output,
+                samples,
+                sizes,
+                coarse.sizes(),
+                cell,
+                self.inverse[1],
+                y_aligned,
+                scratch,
+            );
+        });
         true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fill_general_cells_with_isa(
+        &self,
+        isa: Isa,
+        output: &mut [f32],
+        volume: DensityVolume,
+        coarse: DensityVolume,
+        samples: &[f32],
+        counts: [usize; 3],
+        aligned: [bool; 3],
+    ) -> Result<(), SampleError> {
+        if counts[1] >= 2
+            && coarse.minimum()[1] <= volume.minimum()[1]
+            && samples.len() >= coarse.size()
+            && output.len() >= volume.size()
+        {
+            return with_level_scratch(coarse.sizes()[1], |scratch| {
+                fill_general_columns_kernel(
+                    isa,
+                    &mut output[..volume.size()],
+                    volume,
+                    coarse,
+                    samples,
+                    counts,
+                    self.cell_size,
+                    self.inverse[1],
+                    aligned,
+                    scratch,
+                )
+            });
+        }
+        fill_general_cells_kernel(
+            isa,
+            output,
+            volume,
+            coarse,
+            samples,
+            counts,
+            self.cell_size,
+            self.inverse[1],
+            aligned,
+        )
     }
 
     /// Samplers with the same identity compute the same function (the graph
@@ -730,123 +725,712 @@ impl InterpolatedSampler {
         }
         Ok(())
     }
+}
 
-    fn fill_cell(
-        &self,
+const SMALL_STACK_LEVELS: usize = 8;
+const STACK_LEVELS: usize = 64;
+
+const RAMP_16: [f32; 16] = [
+    0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0,
+];
+const RAMP_CELL8: [f32; 16] = [
+    0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0,
+];
+const RAMP_CELL4: [f32; 16] = [
+    0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0,
+];
+
+/// Calibrated on `fill_whole_cells_kernel` and shared across all three interpolation kernels
+/// (`fill_whole_cells_kernel`, `fill_general_columns_kernel`, and `fill_general_cells_kernel`).
+static INTERP_WISDOM: Wisdom = Wisdom::new(calibrate_interpolation);
+
+#[inline]
+fn interpolation_isa(size_y: usize) -> Isa {
+    if size_y < 4 {
+        Isa::Scalar
+    } else {
+        INTERP_WISDOM.isa()
+    }
+}
+
+/// Runs `f` with a zero-initialized `levels * 4` scratch slice (stack-allocated for common
+/// world heights up to `STACK_LEVELS`, heap-allocated only for taller custom volumes).
+#[inline]
+fn with_level_scratch<R>(levels: usize, f: impl FnOnce(&mut [f32]) -> R) -> R {
+    let needed = levels * 4;
+    if levels <= SMALL_STACK_LEVELS {
+        let mut small_buf = [0.0_f32; SMALL_STACK_LEVELS * 4];
+        f(&mut small_buf[..needed])
+    } else if levels <= STACK_LEVELS {
+        let mut stack_buf = [0.0_f32; STACK_LEVELS * 4];
+        f(&mut stack_buf[..needed])
+    } else {
+        let mut heap_buf = vec![0.0_f32; needed];
+        f(&mut heap_buf)
+    }
+}
+
+fn calibrate_interpolation() -> CpuWisdom {
+    // Representative L2-resident chunk volume: [16, 128, 16] with cell = [4, 8, 4].
+    let cell = [4_usize, 8, 4];
+    let sizes = [16_usize, 128, 16];
+    let coarse_sizes = [5_usize, 17, 5];
+    let inv_y = 1.0 / 8.0_f32;
+    let mut samples = vec![0.0_f32; 5 * 17 * 5];
+    for (i, sample) in samples.iter_mut().enumerate() {
+        *sample = (i as f32) * 0.013 - 0.5;
+    }
+    let mut output = vec![0.0_f32; 16 * 128 * 16];
+    let mut scratch = [0.0_f32; STACK_LEVELS * 4];
+    horizon_simd::select_best_isa(|isa| {
+        // Always invoke the explicit-Isa kernel directly (never re-enter `INTERP_WISDOM`).
+        fill_whole_cells_kernel(
+            isa,
+            &mut output,
+            &samples,
+            sizes,
+            coarse_sizes,
+            cell,
+            inv_y,
+            false,
+            &mut scratch[..17 * 4],
+        );
+        std::hint::black_box(output[0]);
+    })
+}
+
+#[inline(always)]
+fn lerp(alpha: f32, first: f32, second: f32) -> f32 {
+    (1.0 - alpha) * first + alpha * second
+}
+
+#[inline(always)]
+fn lerp_slice<S: Simd>(s: S, dst: &mut [f32], first: &[f32], second: &[f32], alpha: f32) {
+    let one_minus = 1.0 - alpha;
+    let n = S::F32_LANES;
+    if n >= 4 && dst.len() >= n {
+        let v_om = F32::splat(s, one_minus);
+        let v_a = F32::splat(s, alpha);
+        let mut d_chunks = dst.chunks_exact_mut(n);
+        let mut a_chunks = first.chunks_exact(n);
+        let mut b_chunks = second.chunks_exact(n);
+        for ((d, a), b) in (&mut d_chunks).zip(&mut a_chunks).zip(&mut b_chunks) {
+            let va = F32::load(s, a);
+            let vb = F32::load(s, b);
+            (v_om * va + v_a * vb).store(d);
+        }
+        for ((d, &a), &b) in d_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(a_chunks.remainder())
+            .zip(b_chunks.remainder())
+        {
+            *d = one_minus * a + alpha * b;
+        }
+    } else {
+        for ((d, &a), &b) in dst.iter_mut().zip(first).zip(second) {
+            *d = one_minus * a + alpha * b;
+        }
+    }
+}
+
+#[inline(always)]
+fn lerp_z_slice<S: Simd>(
+    s: S,
+    dst: &mut [f32],
+    near: &[f32],
+    far: &[f32],
+    local_z: usize,
+    cell_z: usize,
+    affine_z: bool,
+) {
+    if !affine_z {
+        let alpha_z = local_z as f32 / cell_z as f32;
+        lerp_slice(s, dst, near, far, alpha_z);
+        return;
+    }
+    let inv_z = 1.0 / cell_z as f32;
+    let fz = local_z as f32;
+    let n = S::F32_LANES;
+    if n >= 4 && dst.len() >= n {
+        let v_inv_z = F32::splat(s, inv_z);
+        let v_fz = F32::splat(s, fz);
+        let mut d_chunks = dst.chunks_exact_mut(n);
+        let mut a_chunks = near.chunks_exact(n);
+        let mut b_chunks = far.chunks_exact(n);
+        for ((d, a), b) in (&mut d_chunks).zip(&mut a_chunks).zip(&mut b_chunks) {
+            let va = F32::load(s, a);
+            let vb = F32::load(s, b);
+            // Exact left-to-right IEEE-754 order: `near + ((far - near) * inv_z) * fz`.
+            (va + ((vb - va) * v_inv_z) * v_fz).store(d);
+        }
+        for ((d, &a), &b) in d_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(a_chunks.remainder())
+            .zip(b_chunks.remainder())
+        {
+            *d = a + (b - a) * inv_z * fz;
+        }
+    } else {
+        for ((d, &a), &b) in dst.iter_mut().zip(near).zip(far) {
+            *d = a + (b - a) * inv_z * fz;
+        }
+    }
+}
+
+#[inline(always)]
+fn compute_increments<S: Simd>(s: S, inc: &mut [f32], val: &[f32], inv_y: f32) {
+    let count = inc.len();
+    let bot = &val[..count];
+    let top = &val[1..count + 1];
+    let n = S::F32_LANES;
+    if n >= 4 && count >= n {
+        let v_inv_y = F32::splat(s, inv_y);
+        let mut i_chunks = inc.chunks_exact_mut(n);
+        let mut b_chunks = bot.chunks_exact(n);
+        let mut t_chunks = top.chunks_exact(n);
+        for ((dst, b), t) in (&mut i_chunks).zip(&mut b_chunks).zip(&mut t_chunks) {
+            let vb = F32::load(s, b);
+            let vt = F32::load(s, t);
+            ((vt - vb) * v_inv_y).store(dst);
+        }
+        for ((dst, &b), &t) in i_chunks
+            .into_remainder()
+            .iter_mut()
+            .zip(b_chunks.remainder())
+            .zip(t_chunks.remainder())
+        {
+            *dst = (t - b) * inv_y;
+        }
+    } else {
+        for ((dst, &b), &t) in inc.iter_mut().zip(bot).zip(top) {
+            *dst = (t - b) * inv_y;
+        }
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::chunks_exact_to_as_chunks)]
+fn expand_y_cell8<S: Simd>(s: S, out_full: &mut [f32], val: &[f32], inc: &[f32]) {
+    let full_cells = out_full.len() / 8;
+    if S::F32_LANES == 16 {
+        let ramp = F32::load(s, &RAMP_CELL8);
+        let pairs = full_cells / 2;
+        for ((dst, b2), i2) in out_full[..pairs * 16]
+            .chunks_exact_mut(16)
+            .zip(val[..pairs * 2].chunks_exact(2))
+            .zip(inc[..pairs * 2].chunks_exact(2))
+        {
+            let vb = F32::load_repeat8(s, b2);
+            let vi = F32::load_repeat8(s, i2);
+            (vb + vi * ramp).store(dst);
+        }
+        if full_cells % 2 == 1 {
+            let rem = &mut out_full[pairs * 16..];
+            let b = val[full_cells - 1];
+            let i = inc[full_cells - 1];
+            rem[0] = b + i * 0.0;
+            rem[1] = b + i * 1.0;
+            rem[2] = b + i * 2.0;
+            rem[3] = b + i * 3.0;
+            rem[4] = b + i * 4.0;
+            rem[5] = b + i * 5.0;
+            rem[6] = b + i * 6.0;
+            rem[7] = b + i * 7.0;
+        }
+    } else if S::F32_LANES == 8 {
+        let ramp = F32::load(s, &RAMP_CELL8);
+        for ((dst, &b), &i) in out_full
+            .chunks_exact_mut(8)
+            .zip(&val[..full_cells])
+            .zip(&inc[..full_cells])
+        {
+            (F32::splat(s, b) + F32::splat(s, i) * ramp).store(dst);
+        }
+    } else if S::F32_LANES == 4 {
+        let ramp0 = F32::load(s, &RAMP_CELL8[0..4]);
+        let ramp1 = F32::load(s, &RAMP_CELL8[4..8]);
+        let pairs = full_cells / 2;
+        // 2x unrolled across cells so in-order NEON (Cortex-A53/A55) overlaps load/fmul/fadd.
+        for ((dst, b2), i2) in out_full[..pairs * 16]
+            .chunks_exact_mut(16)
+            .zip(val[..pairs * 2].chunks_exact(2))
+            .zip(inc[..pairs * 2].chunks_exact(2))
+        {
+            let vb0 = F32::splat(s, b2[0]);
+            let vi0 = F32::splat(s, i2[0]);
+            let vb1 = F32::splat(s, b2[1]);
+            let vi1 = F32::splat(s, i2[1]);
+            let p0 = vi0 * ramp0;
+            let p1 = vi0 * ramp1;
+            let p2 = vi1 * ramp0;
+            let p3 = vi1 * ramp1;
+            (vb0 + p0).store(&mut dst[0..4]);
+            (vb0 + p1).store(&mut dst[4..8]);
+            (vb1 + p2).store(&mut dst[8..12]);
+            (vb1 + p3).store(&mut dst[12..16]);
+        }
+        if full_cells % 2 == 1 {
+            let rem = &mut out_full[pairs * 16..];
+            let vb = F32::splat(s, val[full_cells - 1]);
+            let vi = F32::splat(s, inc[full_cells - 1]);
+            let p0 = vi * ramp0;
+            let p1 = vi * ramp1;
+            (vb + p0).store(&mut rem[0..4]);
+            (vb + p1).store(&mut rem[4..8]);
+        }
+    } else {
+        for ((dst, &b), &i) in out_full
+            .chunks_exact_mut(8)
+            .zip(&val[..full_cells])
+            .zip(&inc[..full_cells])
+        {
+            dst[0] = b + i * 0.0;
+            dst[1] = b + i * 1.0;
+            dst[2] = b + i * 2.0;
+            dst[3] = b + i * 3.0;
+            dst[4] = b + i * 4.0;
+            dst[5] = b + i * 5.0;
+            dst[6] = b + i * 6.0;
+            dst[7] = b + i * 7.0;
+        }
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::chunks_exact_to_as_chunks)]
+fn expand_y_cell4<S: Simd>(s: S, out_full: &mut [f32], val: &[f32], inc: &[f32]) {
+    let full_cells = out_full.len() / 4;
+    if S::F32_LANES == 16 {
+        let ramp = F32::load(s, &RAMP_CELL4);
+        let quads = full_cells / 4;
+        for ((dst, b4), i4) in out_full[..quads * 16]
+            .chunks_exact_mut(16)
+            .zip(val[..quads * 4].chunks_exact(4))
+            .zip(inc[..quads * 4].chunks_exact(4))
+        {
+            let vb = F32::load_repeat4(s, b4);
+            let vi = F32::load_repeat4(s, i4);
+            (vb + vi * ramp).store(dst);
+        }
+        let done = quads * 4;
+        for ((dst, &b), &i) in out_full[done * 4..]
+            .chunks_exact_mut(4)
+            .zip(&val[done..full_cells])
+            .zip(&inc[done..full_cells])
+        {
+            dst[0] = b + i * 0.0;
+            dst[1] = b + i * 1.0;
+            dst[2] = b + i * 2.0;
+            dst[3] = b + i * 3.0;
+        }
+    } else if S::F32_LANES == 8 {
+        let ramp = F32::load(s, &RAMP_CELL4);
+        let pairs = full_cells / 2;
+        for ((dst, b2), i2) in out_full[..pairs * 8]
+            .chunks_exact_mut(8)
+            .zip(val[..pairs * 2].chunks_exact(2))
+            .zip(inc[..pairs * 2].chunks_exact(2))
+        {
+            let vb = F32::load_repeat4(s, b2);
+            let vi = F32::load_repeat4(s, i2);
+            (vb + vi * ramp).store(dst);
+        }
+        if full_cells % 2 == 1 {
+            let rem = &mut out_full[pairs * 8..];
+            let b = val[full_cells - 1];
+            let i = inc[full_cells - 1];
+            rem[0] = b + i * 0.0;
+            rem[1] = b + i * 1.0;
+            rem[2] = b + i * 2.0;
+            rem[3] = b + i * 3.0;
+        }
+    } else if S::F32_LANES == 4 {
+        let ramp = F32::load(s, &RAMP_CELL4);
+        let pairs = full_cells / 2;
+        // 2x unrolled so in-order NEON pipelines (Cortex-A53/A55) hide fmul->fadd latency.
+        for ((dst, b2), i2) in out_full[..pairs * 8]
+            .chunks_exact_mut(8)
+            .zip(val[..pairs * 2].chunks_exact(2))
+            .zip(inc[..pairs * 2].chunks_exact(2))
+        {
+            let vb0 = F32::splat(s, b2[0]);
+            let vi0 = F32::splat(s, i2[0]);
+            let vb1 = F32::splat(s, b2[1]);
+            let vi1 = F32::splat(s, i2[1]);
+            let p0 = vi0 * ramp;
+            let p1 = vi1 * ramp;
+            (vb0 + p0).store(&mut dst[0..4]);
+            (vb1 + p1).store(&mut dst[4..8]);
+        }
+        if full_cells % 2 == 1 {
+            let rem = &mut out_full[pairs * 8..];
+            let b = val[full_cells - 1];
+            let i = inc[full_cells - 1];
+            (F32::splat(s, b) + F32::splat(s, i) * ramp).store(rem);
+        }
+    } else {
+        for ((dst, &b), &i) in out_full
+            .chunks_exact_mut(4)
+            .zip(&val[..full_cells])
+            .zip(&inc[..full_cells])
+        {
+            dst[0] = b + i * 0.0;
+            dst[1] = b + i * 1.0;
+            dst[2] = b + i * 2.0;
+            dst[3] = b + i * 3.0;
+        }
+    }
+}
+
+#[inline(always)]
+fn expand_y_generic<S: Simd>(s: S, out_full: &mut [f32], val: &[f32], inc: &[f32], cell_y: usize) {
+    let full_cells = out_full.len() / cell_y;
+    for ((dst, &b), &i) in out_full
+        .chunks_exact_mut(cell_y)
+        .zip(&val[..full_cells])
+        .zip(&inc[..full_cells])
+    {
+        fill_y_run(s, dst, b, i, 0, false);
+    }
+}
+
+#[inline(always)]
+fn fill_y_run<S: Simd>(
+    s: S,
+    dst: &mut [f32],
+    low: f32,
+    increment: f32,
+    start_y: i32,
+    zero_short_circuit: bool,
+) {
+    let len = dst.len();
+    let n = S::F32_LANES;
+    if start_y == 0 && len == 8 && n == 8 {
+        let ramp = F32::load(s, &RAMP_CELL8);
+        (F32::splat(s, low) + F32::splat(s, increment) * ramp).store(dst);
+    } else if start_y == 0 && len == 8 && n == 4 {
+        let vb = F32::splat(s, low);
+        let vi = F32::splat(s, increment);
+        let p0 = vi * F32::load(s, &RAMP_CELL8[0..4]);
+        let p1 = vi * F32::load(s, &RAMP_CELL8[4..8]);
+        (vb + p0).store(&mut dst[0..4]);
+        (vb + p1).store(&mut dst[4..8]);
+    } else if start_y == 0 && len == 4 && n == 4 {
+        let ramp = F32::load(s, &RAMP_CELL4);
+        (F32::splat(s, low) + F32::splat(s, increment) * ramp).store(dst);
+    } else if n >= 4
+        && len >= n
+        && start_y >= 0
+        && (start_y as usize).saturating_add(len) <= (1 << 24)
+    {
+        // Integers up to 2^24 are exact in f32, so `start_y as f32 + k as f32 == (start_y + k) as f32`.
+        let v_low = F32::splat(s, low);
+        let v_inc = F32::splat(s, increment);
+        let v_step = F32::splat(s, n as f32);
+        let mut v_y = F32::splat(s, start_y as f32) + F32::load(s, &RAMP_16);
+        let mut chunks = dst.chunks_exact_mut(n);
+        for chunk in &mut chunks {
+            (v_low + v_inc * v_y).store(chunk);
+            v_y += v_step;
+        }
+        let rem = chunks.into_remainder();
+        let written = len - rem.len();
+        let base = start_y + written as i32;
+        for (i, slot) in rem.iter_mut().enumerate() {
+            *slot = low + increment * (base + i as i32) as f32;
+        }
+    } else if len == 8 {
+        dst[0] = low + increment * start_y as f32;
+        dst[1] = low + increment * (start_y + 1) as f32;
+        dst[2] = low + increment * (start_y + 2) as f32;
+        dst[3] = low + increment * (start_y + 3) as f32;
+        dst[4] = low + increment * (start_y + 4) as f32;
+        dst[5] = low + increment * (start_y + 5) as f32;
+        dst[6] = low + increment * (start_y + 6) as f32;
+        dst[7] = low + increment * (start_y + 7) as f32;
+    } else if len == 4 {
+        dst[0] = low + increment * start_y as f32;
+        dst[1] = low + increment * (start_y + 1) as f32;
+        dst[2] = low + increment * (start_y + 2) as f32;
+        dst[3] = low + increment * (start_y + 3) as f32;
+    } else {
+        for (i, slot) in dst.iter_mut().enumerate() {
+            *slot = low + increment * (start_y + i as i32) as f32;
+        }
+    }
+    if zero_short_circuit && len > 0 {
+        // Exact `aligned[1] && local_y == 0.0` short-circuit prevents `0.0 * inf -> NaN`.
+        dst[0] = low;
+    }
+}
+
+horizon_simd::kernel! {
+    #[allow(clippy::too_many_arguments)]
+    fn fill_whole_cells_kernel<'a, S: Simd>(
+        s: S,
+        output: &'a mut [f32],
+        samples: &'a [f32],
+        sizes: [usize; 3],
+        coarse_sizes: [usize; 3],
+        cell: [usize; 3],
+        inv_y: f32,
+        y_aligned: bool,
+        scratch: &'a mut [f32],
+    ) {
+        let [size_x, size_y, size_z] = sizes;
+        let [_, levels, coarse_z] = coarse_sizes;
+        let (near_far, val_inc) = scratch.split_at_mut(levels * 2);
+        let (mut near_buf, mut far_buf) = near_far.split_at_mut(levels);
+        let (val_buf, inc_buf) = val_inc.split_at_mut(levels);
+        let inc_slice = &mut inc_buf[..levels - 1];
+
+        let cells_x = size_x / cell[0];
+        let cells_z = size_z / cell[2];
+        let full_cells_y = size_y / cell[1];
+        let full_y = full_cells_y * cell[1];
+        let rem_y = size_y - full_y;
+        let coarse_z_is_one = coarse_z == 1;
+
+        let mut out_cols = output.chunks_exact_mut(size_y);
+
+        for cell_x in 0..cells_x {
+            let col_x0_base = cell_x * coarse_z * levels;
+            let col_x1_base = (cell_x + 1) * coarse_z * levels;
+            for local_x in 0..cell[0] {
+                let alpha_x = local_x as f32 / cell[0] as f32;
+                // Hoist X-lerps outside `local_z` and carry `far_buf` into `near_buf`
+                // when advancing `cell_z` (cuts X-lerp work 6.4x Overworld, 10.7x End).
+                lerp_slice(
+                    s,
+                    near_buf,
+                    &samples[col_x0_base..col_x0_base + levels],
+                    &samples[col_x1_base..col_x1_base + levels],
+                    alpha_x,
+                );
+                for cell_z in 0..cells_z {
+                    let z1_off = (cell_z + 1) * levels;
+                    lerp_slice(
+                        s,
+                        far_buf,
+                        &samples[col_x0_base + z1_off..col_x0_base + z1_off + levels],
+                        &samples[col_x1_base + z1_off..col_x1_base + z1_off + levels],
+                        alpha_x,
+                    );
+                    for local_z in 0..cell[2] {
+                        let Some(out_col) = out_cols.next() else {
+                            return;
+                        };
+                        let affine_z = y_aligned && !(local_z == 0 && coarse_z_is_one);
+                        lerp_z_slice(s, val_buf, near_buf, far_buf, local_z, cell[2], affine_z);
+                        compute_increments(s, inc_slice, val_buf, inv_y);
+                        if full_y > 0 {
+                            if cell[1] == 8 {
+                                expand_y_cell8(s, &mut out_col[..full_y], val_buf, inc_slice);
+                            } else if cell[1] == 4 {
+                                expand_y_cell4(s, &mut out_col[..full_y], val_buf, inc_slice);
+                            } else {
+                                expand_y_generic(
+                                    s,
+                                    &mut out_col[..full_y],
+                                    val_buf,
+                                    inc_slice,
+                                    cell[1],
+                                );
+                            }
+                        }
+                        if rem_y > 0 {
+                            fill_y_run(
+                                s,
+                                &mut out_col[full_y..],
+                                val_buf[full_cells_y],
+                                inc_slice[full_cells_y],
+                                0,
+                                false,
+                            );
+                        }
+                    }
+                    std::mem::swap(&mut near_buf, &mut far_buf);
+                }
+            }
+        }
+    }
+}
+
+impl InterpolatedSampler {
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn fill_cell<S: Simd>(
+        s: S,
         output: &mut [f32],
         volume: DensityVolume,
         coarse: DensityVolume,
+        cell_size: [i32; 3],
+        inv_y: f32,
         cell: [usize; 3],
         corners: [f32; 8],
         aligned: [bool; 3],
     ) -> Result<(), SampleError> {
-        let offset: [i32; 3] = std::array::from_fn(|i| {
-            coarse.minimum()[i]
-                .wrapping_add((cell[i] as i32).wrapping_mul(self.cell_size[i]))
-                .wrapping_sub(volume.minimum()[i])
-        });
-        let start = offset.map(|offset| offset.wrapping_neg().max(0));
-        let end: [i32; 3] = std::array::from_fn(|i| {
-            self.cell_size[i]
-                .min((volume.sizes()[i] as i32).wrapping_sub(offset[i]))
-                .wrapping_sub(1)
-        });
-        if end[1] < start[1] {
+        let coarse_min = coarse.minimum();
+        let vol_min = volume.minimum();
+        let vol_sizes = volume.sizes();
+        let offset = [
+            coarse_min[0]
+                .wrapping_add((cell[0] as i32).wrapping_mul(cell_size[0]))
+                .wrapping_sub(vol_min[0]),
+            coarse_min[1]
+                .wrapping_add((cell[1] as i32).wrapping_mul(cell_size[1]))
+                .wrapping_sub(vol_min[1]),
+            coarse_min[2]
+                .wrapping_add((cell[2] as i32).wrapping_mul(cell_size[2]))
+                .wrapping_sub(vol_min[2]),
+        ];
+        let start = [
+            offset[0].wrapping_neg().max(0),
+            offset[1].wrapping_neg().max(0),
+            offset[2].wrapping_neg().max(0),
+        ];
+        let end = [
+            cell_size[0]
+                .min((vol_sizes[0] as i32).wrapping_sub(offset[0]))
+                .wrapping_sub(1),
+            cell_size[1]
+                .min((vol_sizes[1] as i32).wrapping_sub(offset[1]))
+                .wrapping_sub(1),
+            cell_size[2]
+                .min((vol_sizes[2] as i32).wrapping_sub(offset[2]))
+                .wrapping_sub(1),
+        ];
+        if end[0] < start[0] || end[1] < start[1] || end[2] < start[2] {
             return Ok(());
         }
         let length = (end[1] - start[1] + 1) as usize;
-        let output_len = output.len();
-        for z in start[2]..=end[2] {
-            let alpha_z = z as f32 / self.cell_size[2] as f32;
-            let column = |x: i32| {
-                let alpha_x = x as f32 / self.cell_size[0] as f32;
-                // Along an exactly aligned axis every output point is a
-                // lattice vertex: vanilla's corner volume steps along the
-                // output points themselves, so the near corner is taken
-                // exactly and the far corner (which may not even be sampled
-                // in vanilla) never poisons the result through 0 * inf.
-                let (near_low, near_high, far_low, far_high) = if aligned[0] && x == 0 {
-                    (corners[0], corners[2], corners[4], corners[6])
-                } else {
-                    (
-                        lerp(alpha_x, corners[0], corners[1]),
-                        lerp(alpha_x, corners[2], corners[3]),
-                        lerp(alpha_x, corners[4], corners[5]),
-                        lerp(alpha_x, corners[6], corners[7]),
-                    )
-                };
-                // Bulk Z evaluation is affine from the near layer when the
-                // Y plan in effect is exactly aligned (the delegate's
-                // modeY is then NEAREST_NEIGHBOR, selecting its affine
-                // single-Y-layer loop), except when the coarse grid has a
-                // single Z sample: there the far corner is the clamped
-                // duplicate of the near one and the coefficient blend
-                // (which keeps a -0.0 near value) applies. Along an
-                // aligned Z axis the near layer is taken exactly at
-                // lattice points. `aligned` holds the plans in effect
-                // for this evaluation (the output volume's plans in the
-                // direct dense evaluation, the dense volume's in the
-                // fallback), matching the delegate's modeY either way.
-                let y_aligned = aligned[1];
+        let y_out = offset[1].wrapping_add(start[1]) as usize;
+        let y_aligned = aligned[1];
+        let zero_short_circuit = y_aligned && start[1] == 0;
+        let coarse_z_is_one = coarse.sizes()[2] == 1;
+        let inv_z = 1.0 / cell_size[2] as f32;
+        let single_aligned_y = length == 1 && zero_short_circuit;
+
+        // Hoist X-lerps outside `z in start[2]..=end[2]` and vectorize along contiguous Y.
+        for x in start[0]..=end[0] {
+            let alpha_x = x as f32 / cell_size[0] as f32;
+            // Along an exactly aligned axis every output point is a lattice vertex:
+            // the near corner is taken directly so the far corner never poisons via `0 * inf`.
+            let (near_low, near_high, far_low, far_high) = if aligned[0] && x == 0 {
+                (corners[0], corners[2], corners[4], corners[6])
+            } else if single_aligned_y {
+                (
+                    lerp(alpha_x, corners[0], corners[1]),
+                    0.0,
+                    lerp(alpha_x, corners[4], corners[5]),
+                    0.0,
+                )
+            } else {
+                (
+                    lerp(alpha_x, corners[0], corners[1]),
+                    lerp(alpha_x, corners[2], corners[3]),
+                    lerp(alpha_x, corners[4], corners[5]),
+                    lerp(alpha_x, corners[6], corners[7]),
+                )
+            };
+            let x_out = offset[0].wrapping_add(x) as usize;
+            for z in start[2]..=end[2] {
+                let z_out = offset[2].wrapping_add(z) as usize;
+                let index = volume
+                    .index([x_out, y_out, z_out])
+                    .ok_or(DensityError::VolumeTooLarge)?;
+                let end_idx = index
+                    .checked_add(length)
+                    .ok_or(DensityError::VolumeTooLarge)?;
+                let dst = output
+                    .get_mut(index..end_idx)
+                    .ok_or(DensityError::VolumeTooLarge)?;
+                // Bulk Z evaluation is affine from the near layer when `y_aligned` is true
+                // (except when the coarse grid has a single Z sample at z == 0).
+                if single_aligned_y {
+                    let low = if aligned[2] && z == 0 {
+                        near_low
+                    } else if !y_aligned || (z == 0 && coarse_z_is_one) {
+                        let alpha_z = z as f32 / cell_size[2] as f32;
+                        lerp(alpha_z, near_low, far_low)
+                    } else {
+                        near_low + (far_low - near_low) * inv_z * z as f32
+                    };
+                    dst[0] = low;
+                    continue;
+                }
                 let (low, high) = if aligned[2] && z == 0 {
                     (near_low, near_high)
-                } else if !y_aligned || (z == 0 && coarse.sizes()[2] == 1) {
+                } else if !y_aligned || (z == 0 && coarse_z_is_one) {
+                    let alpha_z = z as f32 / cell_size[2] as f32;
                     (
                         lerp(alpha_z, near_low, far_low),
                         lerp(alpha_z, near_high, far_high),
                     )
                 } else {
-                    let inv_z = 1.0 / self.cell_size[2] as f32;
                     (
                         near_low + (far_low - near_low) * inv_z * z as f32,
                         near_high + (far_high - near_high) * inv_z * z as f32,
                     )
                 };
-                let increment = (high - low) * self.inverse[1];
-                let index = volume
-                    .index([
-                        offset[0].wrapping_add(x) as usize,
-                        offset[1].wrapping_add(start[1]) as usize,
-                        offset[2].wrapping_add(z) as usize,
-                    ])
-                    .filter(|index| {
-                        index
-                            .checked_add(length)
-                            .is_some_and(|end| end <= output_len)
-                    });
-                (index, low, increment)
-            };
-            // A row four columns wide (a whole cell) runs its columns' independent
-            // Y evaluations side by side.
-            if end[0] - start[0] == 3 {
-                let columns: [_; 4] = std::array::from_fn(|i| column(start[0] + i as i32));
-                if let Some(rows) = four_columns(output, columns.map(|(index, ..)| index), length) {
-                    let lows = columns.map(|(_, low, _)| low);
-                    let increments = columns.map(|(.., increment)| increment);
-                    let [a, b, c, d] = rows;
-                    for y in 0..length {
-                        let local_y = (start[1] + y as i32) as f32;
-                        [a[y], b[y], c[y], d[y]] = std::array::from_fn(|lane| {
-                            if aligned[1] && local_y == 0.0 {
-                                lows[lane]
-                            } else {
-                                lows[lane] + increments[lane] * local_y
-                            }
-                        });
-                    }
-                    continue;
-                }
+                let increment = (high - low) * inv_y;
+                fill_y_run(s, dst, low, increment, start[1], zero_short_circuit);
             }
-            for x in start[0]..=end[0] {
-                let (index, low, increment) = column(x);
-                let index = index.ok_or(DensityError::VolumeTooLarge)?;
-                for (y, output) in output[index..index + length].iter_mut().enumerate() {
-                    let local_y = (start[1] + y as i32) as f32;
-                    *output = if aligned[1] && local_y == 0.0 {
-                        low
-                    } else {
-                        low + increment * local_y
-                    };
+        }
+        Ok(())
+    }
+}
+
+horizon_simd::kernel! {
+    #[allow(clippy::too_many_arguments)]
+    fn fill_general_cells_kernel<'a, S: Simd>(
+        s: S,
+        output: &'a mut [f32],
+        volume: DensityVolume,
+        coarse: DensityVolume,
+        samples: &'a [f32],
+        counts: [usize; 3],
+        cell_size: [i32; 3],
+        inv_y: f32,
+        aligned: [bool; 3],
+    ) -> Result<(), SampleError> {
+        let [coarse_x, coarse_y, coarse_z] = coarse.sizes();
+        let [count_x, count_y, count_z] = counts;
+        // X-major traversal matches contiguous output columns (only affects partial writes
+        // on `DensityError::VolumeTooLarge`). Corner samples clamp to the last coarse layer.
+        for x in 0..count_x {
+            let x1 = (x + 1).min(coarse_x - 1);
+            for z in 0..count_z {
+                let z1 = (z + 1).min(coarse_z - 1);
+                let col00 = (z + x * coarse_z) * coarse_y;
+                let col10 = (z + x1 * coarse_z) * coarse_y;
+                let col01 = (z1 + x * coarse_z) * coarse_y;
+                let col11 = (z1 + x1 * coarse_z) * coarse_y;
+                for y in 0..count_y {
+                    let y1 = (y + 1).min(coarse_y - 1);
+                    let corners = [
+                        samples[col00 + y],
+                        samples[col10 + y],
+                        samples[col00 + y1],
+                        samples[col10 + y1],
+                        samples[col01 + y],
+                        samples[col11 + y],
+                        samples[col01 + y1],
+                        samples[col11 + y1],
+                    ];
+                    InterpolatedSampler::fill_cell(
+                        s,
+                        output,
+                        volume,
+                        coarse,
+                        cell_size,
+                        inv_y,
+                        [x, y, z],
+                        corners,
+                        aligned,
+                    )?;
                 }
             }
         }
@@ -854,31 +1438,177 @@ impl InterpolatedSampler {
     }
 }
 
-/// Four disjoint `length`-long column slices of `output` at ascending `starts`, if
-/// every start was valid and the columns do not overlap.
-fn four_columns(
-    output: &mut [f32],
-    starts: [Option<usize>; 4],
-    length: usize,
-) -> Option<[&mut [f32]; 4]> {
-    let [a, b, c, d] = starts;
-    let [a, b, c, d] = [a?, b?, c?, d?];
-    if b.checked_sub(a)? < length || c.checked_sub(b)? < length || d.checked_sub(c)? < length {
-        return None;
-    }
-    let (first, rest) = output.get_mut(a..)?.split_at_mut(b - a);
-    let (second, rest) = rest.split_at_mut(c - b);
-    let (third, fourth) = rest.split_at_mut(d - c);
-    Some([
-        &mut first[..length],
-        &mut second[..length],
-        &mut third[..length],
-        fourth.get_mut(..length)?,
-    ])
-}
+horizon_simd::kernel! {
+    #[allow(clippy::too_many_arguments)]
+    fn fill_general_columns_kernel<'a, S: Simd>(
+        s: S,
+        output: &'a mut [f32],
+        volume: DensityVolume,
+        coarse: DensityVolume,
+        samples: &'a [f32],
+        counts: [usize; 3],
+        cell_size: [i32; 3],
+        inv_y: f32,
+        aligned: [bool; 3],
+        scratch: &'a mut [f32],
+    ) -> Result<(), SampleError> {
+        let [coarse_x, levels, coarse_z] = coarse.sizes();
+        let [count_x, count_y, count_z] = counts;
+        let vol_sizes = volume.sizes();
+        let vol_min = volume.minimum();
+        let coarse_min = coarse.minimum();
+        let cell_y = cell_size[1] as usize;
+        let cell_z = cell_size[2] as usize;
+        let y_aligned = aligned[1];
+        let coarse_z_is_one = coarse_z == 1;
 
-fn lerp(alpha: f32, first: f32, second: f32) -> f32 {
-    (1.0 - alpha) * first + alpha * second
+        let offset_y0 = coarse_min[1].wrapping_sub(vol_min[1]);
+        let start_y0 = offset_y0.wrapping_neg().max(0) as usize;
+
+        let (near_far, val_inc) = scratch.split_at_mut(levels * 2);
+        let (mut near_buf, mut far_buf) = near_far.split_at_mut(levels);
+        let (val_buf, inc_buf) = val_inc.split_at_mut(levels);
+
+        // X-major traversal writes contiguous Y columns sequentially (only affects partial
+        // writes on `DensityError::VolumeTooLarge`).
+        for cx in 0..count_x {
+            let offset_x = coarse_min[0]
+                .wrapping_add((cx as i32).wrapping_mul(cell_size[0]))
+                .wrapping_sub(vol_min[0]);
+            let start_x = offset_x.wrapping_neg().max(0);
+            let end_x = cell_size[0]
+                .min((vol_sizes[0] as i32).wrapping_sub(offset_x))
+                .wrapping_sub(1);
+            if end_x < start_x {
+                continue;
+            }
+            let x1 = (cx + 1).min(coarse_x - 1);
+            let col_x0_base = cx * coarse_z * levels;
+            let col_x1_base = x1 * coarse_z * levels;
+            for x in start_x..=end_x {
+                let x_out = offset_x.wrapping_add(x) as usize;
+                let alpha_x = x as f32 / cell_size[0] as f32;
+                let aligned_x0 = aligned[0] && x == 0;
+                if aligned_x0 {
+                    near_buf.copy_from_slice(&samples[col_x0_base..col_x0_base + levels]);
+                } else {
+                    lerp_slice(
+                        s,
+                        near_buf,
+                        &samples[col_x0_base..col_x0_base + levels],
+                        &samples[col_x1_base..col_x1_base + levels],
+                        alpha_x,
+                    );
+                }
+                for cz in 0..count_z {
+                    let z1 = (cz + 1).min(coarse_z - 1);
+                    if z1 != cz {
+                        let z1_off = z1 * levels;
+                        if aligned_x0 {
+                            far_buf.copy_from_slice(
+                                &samples[col_x0_base + z1_off..col_x0_base + z1_off + levels],
+                            );
+                        } else {
+                            lerp_slice(
+                                s,
+                                far_buf,
+                                &samples[col_x0_base + z1_off..col_x0_base + z1_off + levels],
+                                &samples[col_x1_base + z1_off..col_x1_base + z1_off + levels],
+                                alpha_x,
+                            );
+                        }
+                    }
+                    let offset_z = coarse_min[2]
+                        .wrapping_add((cz as i32).wrapping_mul(cell_size[2]))
+                        .wrapping_sub(vol_min[2]);
+                    let start_z = offset_z.wrapping_neg().max(0);
+                    let end_z = cell_size[2]
+                        .min((vol_sizes[2] as i32).wrapping_sub(offset_z))
+                        .wrapping_sub(1);
+                    for z in start_z..=end_z {
+                        let z_out = offset_z.wrapping_add(z) as usize;
+                        let col_start = volume
+                            .index([x_out, 0, z_out])
+                            .ok_or(DensityError::VolumeTooLarge)?;
+                        let col_end = col_start
+                            .checked_add(vol_sizes[1])
+                            .ok_or(DensityError::VolumeTooLarge)?;
+                        let out_col = output
+                            .get_mut(col_start..col_end)
+                            .ok_or(DensityError::VolumeTooLarge)?;
+                        let far_ref: &[f32] = if z1 == cz { near_buf } else { far_buf };
+                        if aligned[2] && z == 0 {
+                            val_buf.copy_from_slice(near_buf);
+                        } else {
+                            let affine_z = y_aligned && !(z == 0 && coarse_z_is_one);
+                            lerp_z_slice(s, val_buf, near_buf, far_ref, z as usize, cell_z, affine_z);
+                        }
+                        if levels > 1 {
+                            compute_increments(s, &mut inc_buf[..levels - 1], val_buf, inv_y);
+                        }
+                        if count_y == levels {
+                            let last = val_buf[levels - 1];
+                            // Keep exact IEEE-754 subtraction so `±inf - ±inf` yields `NaN`.
+                            #[allow(clippy::eq_op)]
+                            let diff = last - last;
+                            inc_buf[levels - 1] = diff * inv_y;
+                        }
+                        let mut out_pos = 0_usize;
+                        let mut cy = 0_usize;
+                        if start_y0 > 0 {
+                            let first_len = (cell_y - start_y0).min(vol_sizes[1]);
+                            fill_y_run(
+                                s,
+                                &mut out_col[..first_len],
+                                val_buf[0],
+                                inc_buf[0],
+                                start_y0 as i32,
+                                false,
+                            );
+                            out_pos = first_len;
+                            cy = 1;
+                        }
+                        let rem_total = vol_sizes[1] - out_pos;
+                        let full_cells = (rem_total / cell_y).min(count_y - cy);
+                        if full_cells > 0 {
+                            let full_len = full_cells * cell_y;
+                            let full_out = &mut out_col[out_pos..out_pos + full_len];
+                            let full_val = &val_buf[cy..cy + full_cells];
+                            let full_inc = &inc_buf[cy..cy + full_cells];
+                            if cell_y == 8 {
+                                expand_y_cell8(s, full_out, full_val, full_inc);
+                            } else if cell_y == 4 {
+                                expand_y_cell4(s, full_out, full_val, full_inc);
+                            } else {
+                                expand_y_generic(s, full_out, full_val, full_inc, cell_y);
+                            }
+                            if y_aligned {
+                                for k in 0..full_cells {
+                                    full_out[k * cell_y] = full_val[k];
+                                }
+                            }
+                            out_pos += full_len;
+                            cy += full_cells;
+                        }
+                        if out_pos < vol_sizes[1] && cy < count_y {
+                            fill_y_run(
+                                s,
+                                &mut out_col[out_pos..],
+                                val_buf[cy],
+                                inc_buf[cy],
+                                0,
+                                y_aligned,
+                            );
+                        }
+                    }
+                    if z1 != cz {
+                        std::mem::swap(&mut near_buf, &mut far_buf);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 impl DensitySampler for InterpolatedSampler {
     fn sparse_batch_inputs<'a>(

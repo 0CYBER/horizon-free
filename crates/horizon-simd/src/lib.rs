@@ -230,6 +230,20 @@ pub trait Simd: private::Sealed + Copy + Sized {
     /// Panics if `slice.len() < Self::F32_LANES`.
     fn load_f32(self, slice: &[f32]) -> Self::F32;
 
+    /// Loads `(F32_LANES / 4).max(1)` floats from `slice`, repeating each 4 times across lanes
+    /// (`lane[i] = slice[i / 4]`).
+    ///
+    /// # Panics
+    /// Panics if `slice.len() < (Self::F32_LANES / 4).max(1)`.
+    fn load_repeat4_f32(self, slice: &[f32]) -> Self::F32;
+
+    /// Loads `(F32_LANES / 8).max(1)` floats from `slice`, repeating each 8 times across lanes
+    /// (`lane[i] = slice[i / 8]`).
+    ///
+    /// # Panics
+    /// Panics if `slice.len() < (Self::F32_LANES / 8).max(1)`.
+    fn load_repeat8_f32(self, slice: &[f32]) -> Self::F32;
+
     /// Unaligned store of `F32_LANES` floats into `slice`.
     ///
     /// # Panics
@@ -330,6 +344,22 @@ impl<S: Simd> F32<S> {
     pub fn load(simd: S, slice: &[f32]) -> Self {
         Self {
             raw: simd.load_f32(slice),
+            simd,
+        }
+    }
+
+    #[inline(always)]
+    pub fn load_repeat4(simd: S, slice: &[f32]) -> Self {
+        Self {
+            raw: simd.load_repeat4_f32(slice),
+            simd,
+        }
+    }
+
+    #[inline(always)]
+    pub fn load_repeat8(simd: S, slice: &[f32]) -> Self {
+        Self {
+            raw: simd.load_repeat8_f32(slice),
             simd,
         }
     }
@@ -1254,5 +1284,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn load_repeat4_and_load_repeat8_bit_exact_across_isas() {
+        crate::kernel! {
+            fn expand_repeat4<'a, S: Simd>(s: S, src: &'a [f32], dst: &'a mut [f32]) {
+                let n = S::F32_LANES;
+                let step = (n / 4).max(1);
+                let mut i = 0;
+                let mut si = 0;
+                while i + n <= dst.len() {
+                    if n >= 4 {
+                        F32::load_repeat4(s, &src[si..si + step]).store(&mut dst[i..i + n]);
+                        si += step;
+                        i += n;
+                    } else {
+                        for _ in 0..4 {
+                            F32::load_repeat4(s, &src[si..si + 1]).store(&mut dst[i..i + 1]);
+                            i += 1;
+                        }
+                        si += 1;
+                    }
+                }
+            }
+        }
+        crate::kernel! {
+            fn expand_repeat8<'a, S: Simd>(s: S, src: &'a [f32], dst: &'a mut [f32]) {
+                let n = S::F32_LANES;
+                let step = (n / 8).max(1);
+                let mut i = 0;
+                let mut si = 0;
+                while i + n <= dst.len() {
+                    if n >= 8 {
+                        F32::load_repeat8(s, &src[si..si + step]).store(&mut dst[i..i + n]);
+                        si += step;
+                        i += n;
+                    } else {
+                        let mut k = 0;
+                        while k < 8 {
+                            F32::load_repeat8(s, &src[si..si + 1]).store(&mut dst[i + k..i + k + n]);
+                            k += n;
+                        }
+                        si += 1;
+                        i += 8;
+                    }
+                }
+            }
+        }
+
+        let src: [f32; 8] = [
+            0.0,
+            -0.0,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            f32::from_bits(0x7fc0_1234), // payload NaN
+            1e-40,
+            -42.75,
+        ];
+
+        let mut exp4 = Vec::with_capacity(32);
+        for &v in &src {
+            exp4.extend([v; 4]);
+        }
+        testing::assert_all_isas_bit_exact("load_repeat4", Some(&exp4), |isa| {
+            let mut out = vec![0.0_f32; 32];
+            expand_repeat4(isa, &src, &mut out);
+            out
+        });
+
+        let mut exp8 = Vec::with_capacity(64);
+        for &v in &src {
+            exp8.extend([v; 8]);
+        }
+        testing::assert_all_isas_bit_exact("load_repeat8", Some(&exp8), |isa| {
+            let mut out = vec![0.0_f32; 64];
+            expand_repeat8(isa, &src, &mut out);
+            out
+        });
     }
 }

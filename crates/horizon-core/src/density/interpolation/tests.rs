@@ -555,3 +555,475 @@ fn sparse_interpolation_preserves_cached_scalar_bulk_mismatches_and_max_coords()
         .unwrap();
     assert_eq!(max_out, [2.5, 2.5]);
 }
+
+fn coarse_for_volume(cell_size: [i32; 3], volume: DensityVolume) -> (DensityVolume, [usize; 3]) {
+    let minimum = volume.minimum();
+    let maximum = volume.maximum();
+    let first: [i32; 3] = std::array::from_fn(|i| minimum[i].div_euclid(cell_size[i]));
+    let counts: [i32; 3] = std::array::from_fn(|i| {
+        maximum[i]
+            .div_euclid(cell_size[i])
+            .wrapping_sub(first[i])
+            .wrapping_add(1)
+    });
+    let sizes = std::array::from_fn(|i| {
+        counts[i].wrapping_add(i32::from(maximum[i].rem_euclid(cell_size[i]) != 0))
+    });
+    let coarse = DensityVolume::new(
+        sizes,
+        std::array::from_fn(|i| first[i].wrapping_mul(cell_size[i])),
+        cell_size,
+    )
+    .unwrap();
+    (coarse, counts.map(|c| c.max(0) as usize))
+}
+
+#[test]
+fn fill_whole_cells_all_isas_bit_exact() {
+    let cases = [
+        // Overworld, Nether, End full chunks
+        ("overworld_16x384x16", 4, 8, [-16, -64, 32], [16, 384, 16]),
+        ("nether_16x128x16", 4, 8, [0, 0, 0], [16, 128, 16]),
+        ("end_16x128x16", 8, 4, [0, 0, 0], [16, 128, 16]),
+        // Clipped / odd heights and odd cell counts (exercises AVX2/AVX-512 remainder cells)
+        (
+            "clipped_overworld_16x114x16",
+            4,
+            8,
+            [0, -64, 0],
+            [16, 114, 16],
+        ),
+        ("clipped_end_16x115x16", 8, 4, [0, 0, 0], [16, 115, 16]),
+        ("odd_cells_cell8_4x24x4", 4, 8, [-4, -8, 4], [4, 24, 4]),
+        ("odd_cells_cell4_8x20x8", 8, 4, [0, -4, 8], [8, 20, 8]),
+        ("subcell_height_8x3x8", 4, 8, [0, 0, 0], [8, 3, 8]),
+        ("one_full_plus_7_4x15x4", 4, 8, [4, 8, -4], [4, 15, 4]),
+        // Tall volume exceeding STACK_LEVELS (64 -> heap scratch fallback)
+        ("tall_heap_4x520x4", 4, 8, [0, -64, 0], [4, 520, 4]),
+        // Generic cell_y (not 4 or 8)
+        ("generic_cell12_4x30x4", 4, 12, [0, 0, 0], [4, 30, 4]),
+    ];
+
+    let mut ctx = SamplerContext::default();
+    for (label, cell_xz, cell_y, minimum, sizes) in cases {
+        let sampler = InterpolatedSampler::new(Arc::new(Lattice), cell_xz, cell_y).unwrap();
+        let volume = DensityVolume::new(sizes, minimum, [1; 3]).unwrap();
+        let (coarse, _) = coarse_for_volume(sampler.cell_size, volume);
+        let mut samples = vec![0.0_f32; coarse.size()];
+        Lattice
+            .sample_volume(&mut ctx, &mut samples, coarse)
+            .unwrap();
+
+        // Verify scalar reference matches vanilla() bit-for-bit (ignoring NaN payloads).
+        let expected_vanilla = vanilla(cell_xz, cell_y, volume);
+        let mut scalar_out = vec![f32::NAN; volume.size()];
+        assert!(
+            sampler.fill_whole_cells_with_isa(
+                Isa::Scalar,
+                &mut scalar_out,
+                volume,
+                coarse,
+                &samples,
+            ),
+            "{label}: expected fill_whole_cells to accept volume"
+        );
+        assert!(
+            same(&scalar_out, &expected_vanilla),
+            "{label}: scalar fill_whole_cells disagreed with vanilla"
+        );
+
+        // NaN sign/payload bits are intentionally not part of the cross-ISA contract
+        // because IEEE-754 +/* operand commutation may select either NaN operand;
+        // all finite values, -0.0, +0.0, subnormals, ±inf, and NaN positions are
+        // verified strictly bit-for-bit.
+        canonicalize_nans(&mut scalar_out);
+        horizon_simd::testing::assert_all_isas_bit_exact(label, Some(&scalar_out), |isa| {
+            let mut out = vec![f32::NAN; volume.size()];
+            assert!(sampler.fill_whole_cells_with_isa(isa, &mut out, volume, coarse, &samples,));
+            canonicalize_nans(&mut out);
+            out
+        });
+    }
+
+    // Dense special-floats Overworld test (explicitly saturating corners with ±inf,
+    // NaN, -0.0, +0.0, and subnormals across [16, 384, 16]).
+    let sampler = InterpolatedSampler::new(Arc::new(ConstantSampler(0.0)), 4, 8).unwrap();
+    let volume = DensityVolume::new([16, 384, 16], [-16, -64, 32], [1; 3]).unwrap();
+    let (coarse, counts) = coarse_for_volume(sampler.cell_size, volume);
+    const SPECIAL: [f32; 8] = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -0.0,
+        1e-40,
+        -3e38,
+        1.375,
+    ];
+    let samples: Vec<f32> = (0..coarse.size())
+        .map(|i| SPECIAL[(i.wrapping_mul(7).wrapping_add(3)) % SPECIAL.len()])
+        .collect();
+    let mut expected = reference_fill_general(
+        sampler.cell_size,
+        sampler.inverse[1],
+        volume,
+        coarse,
+        &samples,
+        counts,
+        [false; 3],
+    );
+    canonicalize_nans(&mut expected);
+    horizon_simd::testing::assert_all_isas_bit_exact(
+        "overworld_whole_dense_special_floats",
+        Some(&expected),
+        |isa| {
+            let mut out = vec![f32::NAN; volume.size()];
+            assert!(sampler.fill_whole_cells_with_isa(isa, &mut out, volume, coarse, &samples));
+            canonicalize_nans(&mut out);
+            out
+        },
+    );
+}
+
+/// Canonicalizes NaN sign/payload bits for cross-ISA comparisons. NaN payloads are
+/// intentionally not part of the bit-exact contract (IEEE-754 +/* commutation may
+/// pick either NaN operand), while every finite value, -0.0, +0.0, subnormal, ±inf,
+/// and NaN location is compared strictly bit-for-bit.
+fn canonicalize_nans(buf: &mut [f32]) {
+    for v in buf {
+        if v.is_nan() {
+            *v = f32::NAN;
+        }
+    }
+}
+
+/// Verbatim scalar reference transcription of the pre-SIMD `sample_block_volume` +
+/// `fill_cell` path, serving as an independent oracle for all aligned, `affine_z`,
+/// `start_y0 > 0`, clamped, and special-float (`NaN`, `-0.0`, `±∞`) test cases.
+fn reference_fill_general(
+    cell_size: [i32; 3],
+    inv_y: f32,
+    volume: DensityVolume,
+    coarse: DensityVolume,
+    samples: &[f32],
+    counts: [usize; 3],
+    aligned: [bool; 3],
+) -> Vec<f32> {
+    let mut output = vec![f32::NAN; volume.size()];
+    let [size_x, size_y, size_z] = coarse.sizes();
+    let [count_x, count_y, count_z] = counts;
+    let next = |index: usize, size: usize| (index + 1).min(size - 1);
+    for cz in 0..count_z {
+        let zs = [cz, next(cz, size_z)];
+        for cx in 0..count_x {
+            let xs = [cx, next(cx, size_x)];
+            let columns: [usize; 4] =
+                std::array::from_fn(|i| (zs[i >> 1] + xs[i & 1] * size_z) * size_y);
+            for cy in 0..count_y {
+                let ys = [cy, next(cy, size_y)];
+                let corners: [f32; 8] = std::array::from_fn(|corner| {
+                    samples[columns[(corner & 1) | ((corner >> 1) & 2)] + ys[(corner >> 1) & 1]]
+                });
+                let cell = [cx, cy, cz];
+                let offset: [i32; 3] = std::array::from_fn(|i| {
+                    coarse.minimum()[i]
+                        .wrapping_add((cell[i] as i32).wrapping_mul(cell_size[i]))
+                        .wrapping_sub(volume.minimum()[i])
+                });
+                let start = offset.map(|o| o.wrapping_neg().max(0));
+                let end: [i32; 3] = std::array::from_fn(|i| {
+                    cell_size[i]
+                        .min((volume.sizes()[i] as i32).wrapping_sub(offset[i]))
+                        .wrapping_sub(1)
+                });
+                if end[1] < start[1] {
+                    continue;
+                }
+                let length = (end[1] - start[1] + 1) as usize;
+                for z in start[2]..=end[2] {
+                    let alpha_z = z as f32 / cell_size[2] as f32;
+                    for x in start[0]..=end[0] {
+                        let alpha_x = x as f32 / cell_size[0] as f32;
+                        let (near_low, near_high, far_low, far_high) = if aligned[0] && x == 0 {
+                            (corners[0], corners[2], corners[4], corners[6])
+                        } else {
+                            (
+                                lerp(alpha_x, corners[0], corners[1]),
+                                lerp(alpha_x, corners[2], corners[3]),
+                                lerp(alpha_x, corners[4], corners[5]),
+                                lerp(alpha_x, corners[6], corners[7]),
+                            )
+                        };
+                        let (low, high) = if aligned[2] && z == 0 {
+                            (near_low, near_high)
+                        } else if !aligned[1] || (z == 0 && coarse.sizes()[2] == 1) {
+                            (
+                                lerp(alpha_z, near_low, far_low),
+                                lerp(alpha_z, near_high, far_high),
+                            )
+                        } else {
+                            let inv_z = 1.0 / cell_size[2] as f32;
+                            (
+                                near_low + (far_low - near_low) * inv_z * z as f32,
+                                near_high + (far_high - near_high) * inv_z * z as f32,
+                            )
+                        };
+                        let increment = (high - low) * inv_y;
+                        let index = volume
+                            .index([
+                                offset[0].wrapping_add(x) as usize,
+                                offset[1].wrapping_add(start[1]) as usize,
+                                offset[2].wrapping_add(z) as usize,
+                            ])
+                            .unwrap();
+                        for (y, slot) in output[index..index + length].iter_mut().enumerate() {
+                            let local_y = (start[1] + y as i32) as f32;
+                            *slot = if aligned[1] && local_y == 0.0 {
+                                low
+                            } else {
+                                low + increment * local_y
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+    output
+}
+
+#[test]
+fn fill_general_cells_all_isas_bit_exact_including_special_floats_and_affine_z() {
+    let cases = [
+        // Unaligned, clamped top, odd sizes, non-4 cell heights
+        (
+            "unaligned_16x128x16",
+            4,
+            8,
+            [1, 3, 2],
+            [16, 128, 16],
+            [false; 3],
+        ),
+        (
+            "unaligned_end_16x65x16",
+            8,
+            4,
+            [3, 1, 5],
+            [16, 65, 16],
+            [false; 3],
+        ),
+        (
+            "clamped_top_16x113x16",
+            4,
+            8,
+            [0, -64, 0],
+            [16, 113, 16],
+            [false; 3],
+        ),
+        (
+            "odd_cell10_6x25x6",
+            4,
+            10,
+            [-1, -3, 2],
+            [6, 25, 6],
+            [false; 3],
+        ),
+        ("odd_dims_5x19x7", 4, 8, [1, -5, 3], [5, 19, 7], [false; 3]),
+        // aligned[1] == true -> exercises affine_z + local_y == 0.0 short-circuit
+        (
+            "single_y_affine_z_16x1x16",
+            4,
+            8,
+            [0, 64, 0],
+            [16, 1, 16],
+            [false, true, false],
+        ),
+        (
+            "multi_y_aligned_y_8x17x8",
+            4,
+            8,
+            [0, -64, 0],
+            [8, 17, 8],
+            [false, true, false],
+        ),
+        (
+            "multi_y_unaligned_start_aligned_y_8x17x8",
+            4,
+            8,
+            [1, 3, 2],
+            [8, 17, 8],
+            [false, true, false],
+        ),
+        (
+            "aligned_xz_8x17x8",
+            4,
+            8,
+            [0, 0, 0],
+            [8, 17, 8],
+            [true, true, true],
+        ),
+        // Single-Z coarse grid with aligned Y (exercises `z == 0 && coarse.sizes()[2] == 1`)
+        (
+            "single_z_aligned_y_8x9x1",
+            4,
+            8,
+            [0, 0, 0],
+            [8, 9, 1],
+            [false, true, false],
+        ),
+        (
+            "single_z_aligned_all_8x1x1",
+            4,
+            8,
+            [0, 0, 0],
+            [8, 1, 1],
+            [false, true, true],
+        ),
+    ];
+
+    let mut ctx = SamplerContext::default();
+    for (label, cell_xz, cell_y, minimum, sizes, aligned) in cases {
+        let sampler = InterpolatedSampler::new(Arc::new(Lattice), cell_xz, cell_y).unwrap();
+        let volume = DensityVolume::new(sizes, minimum, [1; 3]).unwrap();
+        let (coarse, counts) = coarse_for_volume(sampler.cell_size, volume);
+        let mut samples = vec![0.0_f32; coarse.size()];
+        Lattice
+            .sample_volume(&mut ctx, &mut samples, coarse)
+            .unwrap();
+
+        let mut expected = reference_fill_general(
+            sampler.cell_size,
+            sampler.inverse[1],
+            volume,
+            coarse,
+            &samples,
+            counts,
+            aligned,
+        );
+        if aligned == [false; 3] {
+            let expected_vanilla = vanilla(cell_xz, cell_y, volume);
+            assert!(
+                same(&expected, &expected_vanilla),
+                "{label}: scalar oracle disagreed with vanilla"
+            );
+        }
+        canonicalize_nans(&mut expected);
+
+        // Verify dispatched general path (uses `fill_general_columns_kernel` for counts[1]>=2)
+        // against the independent scalar oracle on every supported ISA.
+        horizon_simd::testing::assert_all_isas_bit_exact(label, Some(&expected), |isa| {
+            let mut out = vec![f32::NAN; volume.size()];
+            sampler
+                .fill_general_cells_with_isa(
+                    isa, &mut out, volume, coarse, &samples, counts, aligned,
+                )
+                .unwrap();
+            canonicalize_nans(&mut out);
+            out
+        });
+
+        // Also verify direct `fill_general_cells_kernel` (per-cell `fill_cell_simd` path)
+        // against the exact same oracle on every supported ISA.
+        let cell_label = format!("{label}_per_cell");
+        horizon_simd::testing::assert_all_isas_bit_exact(&cell_label, Some(&expected), |isa| {
+            let mut out = vec![f32::NAN; volume.size()];
+            fill_general_cells_kernel(
+                isa,
+                &mut out,
+                volume,
+                coarse,
+                &samples,
+                counts,
+                sampler.cell_size,
+                sampler.inverse[1],
+                aligned,
+            )
+            .unwrap();
+            canonicalize_nans(&mut out);
+            out
+        });
+    }
+
+    // Targeted `0.0 * inf` hazard test: upper Y corners are ±inf while bottom corners
+    // are finite / -0.0. With `aligned[1] == true`, y == 0 must preserve exact `low`
+    // (not NaN) and every element must match the verbatim scalar oracle on every ISA.
+    let sampler = InterpolatedSampler::new(Arc::new(ConstantSampler(0.0)), 4, 8).unwrap();
+    let volume = DensityVolume::new([8, 9, 8], [0, 0, 0], [1; 3]).unwrap();
+    let (coarse, counts) = coarse_for_volume(sampler.cell_size, volume);
+    let [cx, cy, cz] = coarse.sizes();
+    let mut samples = vec![0.0_f32; coarse.size()];
+    for x in 0..cx {
+        for z in 0..cz {
+            let base = (z + x * cz) * cy;
+            samples[base] = if (x + z) % 2 == 0 { -0.0 } else { 1.25 };
+            for y in 1..cy {
+                samples[base + y] = if y % 2 == 1 {
+                    f32::INFINITY
+                } else {
+                    f32::NEG_INFINITY
+                };
+            }
+        }
+    }
+    let mut expected_guard = reference_fill_general(
+        sampler.cell_size,
+        sampler.inverse[1],
+        volume,
+        coarse,
+        &samples,
+        counts,
+        [false, true, false],
+    );
+    canonicalize_nans(&mut expected_guard);
+    horizon_simd::testing::assert_all_isas_bit_exact(
+        "aligned_y_zero_times_inf_guard",
+        Some(&expected_guard),
+        |isa| {
+            let mut out = vec![f32::NAN; volume.size()];
+            sampler
+                .fill_general_cells_with_isa(
+                    isa,
+                    &mut out,
+                    volume,
+                    coarse,
+                    &samples,
+                    counts,
+                    [false, true, false],
+                )
+                .unwrap();
+            // At y == 0 every column must be finite (no 0.0 * inf -> NaN leak).
+            for x in 0..8 {
+                for z in 0..8 {
+                    let v0 = out[volume.index([x, 0, z]).unwrap()];
+                    assert!(
+                        v0.is_finite(),
+                        "isa={isa:?} ({x}, 0, {z}): expected finite value, got {v0:?}"
+                    );
+                }
+            }
+            canonicalize_nans(&mut out);
+            out
+        },
+    );
+    horizon_simd::testing::assert_all_isas_bit_exact(
+        "aligned_y_zero_times_inf_guard_per_cell",
+        Some(&expected_guard),
+        |isa| {
+            let mut out = vec![f32::NAN; volume.size()];
+            fill_general_cells_kernel(
+                isa,
+                &mut out,
+                volume,
+                coarse,
+                &samples,
+                counts,
+                sampler.cell_size,
+                sampler.inverse[1],
+                [false, true, false],
+            )
+            .unwrap();
+            canonicalize_nans(&mut out);
+            out
+        },
+    );
+}

@@ -24,6 +24,14 @@ impl Simd for ScalarToken {
         slice[0]
     }
     #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> f32 {
+        slice[0]
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> f32 {
+        slice[0]
+    }
+    #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: f32) {
         slice[0] = value;
     }

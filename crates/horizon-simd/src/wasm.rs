@@ -48,6 +48,14 @@ impl Simd for Wasm128Token {
         unsafe { v128_load(slice.as_ptr().cast()) }
     }
     #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> v128 {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> v128 {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: v128) {
         assert!(slice.len() >= 4);
         // SAFETY: `slice` has at least 4 writable `f32` elements and `v128_store` is unaligned.

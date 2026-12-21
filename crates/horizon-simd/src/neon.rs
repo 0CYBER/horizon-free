@@ -64,6 +64,14 @@ impl Simd for NeonToken {
         unsafe { vld1q_f32(slice.as_ptr()) }
     }
     #[inline(always)]
+    fn load_repeat4_f32(self, slice: &[f32]) -> float32x4_t {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
+    fn load_repeat8_f32(self, slice: &[f32]) -> float32x4_t {
+        self.splat_f32(slice[0])
+    }
+    #[inline(always)]
     fn store_f32(self, slice: &mut [f32], value: float32x4_t) {
         assert!(slice.len() >= 4);
         // SAFETY: `slice` has at least 4 writable `f32` elements and `vst1q_f32` is unaligned.
