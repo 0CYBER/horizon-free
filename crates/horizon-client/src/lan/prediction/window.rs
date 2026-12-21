@@ -874,8 +874,7 @@ pub(crate) mod test_scene {
             body.nudge = crate::motion::closest_space::closest_space_nudge(
                 body,
                 &self.world,
-                &f.facts,
-                &f.collision,
+                &f.suffocation,
             );
             MotionWorld {
                 entities: &[],

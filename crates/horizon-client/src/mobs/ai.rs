@@ -28,7 +28,7 @@ use crate::health::DamageLevel;
 use crate::powder_snow::particle_velocity as powder_snow_particle_velocity;
 use horizon_core::jmath::Floor;
 use horizon_core::{
-    geometry::{Aabb, ShapeOp, Vec3, VoxelShape},
+    geometry::{Aabb, Vec3},
     random::RandomSource,
 };
 use horizon_world::native_load_context::LoopContext;
@@ -1589,36 +1589,16 @@ pub fn finish_tick(
 
 /// `Entity.isInWall`: whether a suffocating block collision shape intersects the mob's eye box.
 fn mob_in_wall(m: &Mob, w: &MobWorld) -> bool {
-    let mut scene = crate::collisions::SceneCollisions {
-        world: w.world,
-        binding: w.collision,
-        subject: None,
-    };
     in_wall(
         m.width(),
         [m.position.x, m.eye_y(), m.position.z],
         |x, y, z, eye_bounds| {
-            let p = [x, y, z];
-            let state = w.world.block(x, y, z);
-            if !w
-                .suffocation
-                .is_suffocating(&mut scene, state, p)
-                .unwrap_or(false)
-            {
-                return false;
-            }
-            w.collision
-                .collision_shape(&mut scene, state, p)
-                .ok()
-                .is_some_and(|shape| {
-                    let Ok(eye_shape) = VoxelShape::from_box(*eye_bounds) else {
-                        return false;
-                    };
-                    shape
-                        .moved(Vec3::new(f64::from(x), f64::from(y), f64::from(z)))
-                        .join_is_not_empty(&eye_shape, ShapeOp::AND)
-                        .unwrap_or(false)
-                })
+            crate::mobs::suffocation::suffocating_shape_intersects(
+                w.world,
+                w.suffocation,
+                [x, y, z],
+                eye_bounds,
+            )
         },
     )
 }
@@ -2533,27 +2513,7 @@ mod noai_refill_air_tests {
     }
 }
 
-/// `Entity.isInWall` (minus the noPhysics early-out, which the caller applies):
-/// visit every cell covered by the thin eye box and ask whether a suffocating
-/// collision shape actually intersects it. Width multiplication is a float.
-fn in_wall(
-    width: f32,
-    eye: [f64; 3],
-    mut intersects: impl FnMut(i32, i32, i32, &Aabb) -> bool,
-) -> bool {
-    let side = f64::from(width * 0.8_f32);
-    let half = [side / 2.0, 1.0e-6 / 2.0, side / 2.0];
-    let lo = [0, 1, 2].map(|i| eye[i] - half[i]);
-    let hi = [0, 1, 2].map(|i| eye[i] + half[i]);
-    let bounds = Aabb::new(
-        Vec3::new(lo[0], lo[1], lo[2]),
-        Vec3::new(hi[0], hi[1], hi[2]),
-    );
-    let c0 = lo.map(|v| v.floor_i32());
-    let c1 = hi.map(|v| v.floor_i32());
-    (c0[0]..=c1[0])
-        .any(|x| (c0[1]..=c1[1]).any(|y| (c0[2]..=c1[2]).any(|z| intersects(x, y, z, &bounds))))
-}
+use crate::mobs::suffocation::in_wall;
 fn extinguish_if_wet(m: &mut Mob, w: &MobWorld, was_on_fire: bool, events: &mut Vec<MobEvent>) {
     // Entity.applyEffectsFromBlocks snapshots burning before contact ignition.
     // Rain also clears newly ignited fire, but only a previously burning mob
@@ -7678,7 +7638,8 @@ mod age_up_tests {
 
 #[cfg(test)]
 mod in_wall_tests {
-    use super::{Aabb, ShapeOp, Vec3, VoxelShape, in_wall};
+    use super::{Aabb, Vec3, in_wall};
+    use horizon_core::geometry::{ShapeOp, VoxelShape};
 
     #[test]
     fn a_suffocating_partial_shape_must_reach_the_eye() {

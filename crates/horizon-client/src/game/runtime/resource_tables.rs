@@ -92,6 +92,13 @@ impl Resources {
     pub(super) fn collision(&self) -> &BlockCollisionRegistry<'static> {
         &self.core.collision
     }
+    /// The shared collision registry, for a test that binds its own suffocation rules over it.
+    #[cfg(test)]
+    pub(in crate::game) fn collision_shared(
+        &self,
+    ) -> std::sync::Arc<horizon_world::block_collision::BlockCollisionRegistry<'static>> {
+        self.core.collision.clone()
+    }
     pub(super) fn suffocation(&self) -> &horizon_world::suffocation::SuffocationRegistry<'static> {
         &self.core.suffocation
     }

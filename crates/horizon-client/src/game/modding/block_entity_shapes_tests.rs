@@ -208,7 +208,7 @@ fn a_published_shape_is_what_collision_the_outline_and_the_push_out_read() {
                 let body =
                     horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(x, 64.5, 1.5))
                         .unwrap();
-                crate::game::closest_space_nudge(&body, &game.world, game.res.facts(), game.res.collision())
+                crate::game::closest_space_nudge(&body, &game.world, &suffocating(game))
             };
             assert_eq!(nudge(game, 1.5), [None, None], "on the half panel, no push");
             assert_ne!(
@@ -241,17 +241,27 @@ fn a_published_shape_is_what_collision_the_outline_and_the_push_out_read() {
             // Shapes left on a block entity whose block no longer takes them (a later version of
             // the mod dropped the flag; the save kept them) decide nothing: the push-out reads the
             // declared full cube, as collision and the outline do.
-            assert_ne!(nudge(game, 5.5), [None, None], "the unflagged block, pushed out");
+            assert_ne!(
+                nudge(game, 5.5),
+                [None, None],
+                "the unflagged block, pushed out"
+            );
             game.world
                 .block_entities
                 .insert(unflagged, BlockEntity::Mod(loaded.clone()));
-            assert!(loaded.shapes().is_some(), "the stale half-height shape is there");
+            assert!(
+                loaded.shapes().is_some(),
+                "the stale half-height shape is there"
+            );
             assert_ne!(
                 nudge(game, 5.5),
                 [None, None],
                 "a stale shape on an unflagged block: still pushed out"
             );
-            assert!(!free(game, unflagged, 0.6), "and its declared full cube collides");
+            assert!(
+                !free(game, unflagged, 0.6),
+                "and its declared full cube collides"
+            );
             game.world.block_entities.insert(
                 unflagged,
                 BlockEntity::Mod(Box::new(ModBlockEntity::new(
@@ -419,7 +429,7 @@ fn a_published_shape_is_what_collision_the_outline_and_the_push_out_read() {
                     Vec3::new(1.5, 64.2, 5.5),
                 )
                 .unwrap();
-                crate::game::closest_space_nudge(&body, &game.world, game.res.facts(), game.res.collision())
+                crate::game::closest_space_nudge(&body, &game.world, &suffocating(game))
             };
             assert_eq!(inside(game), [None, None], "declared half: no wall");
             let on_low = handle(game, (1, 64, 5));
@@ -431,6 +441,18 @@ fn a_published_shape_is_what_collision_the_outline_and_the_push_out_read() {
             assert_eq!(publish(game, entity, Some(slab(8.0))), Err(E::Stale));
         });
     });
+}
+
+/// The game's suffocation rules with the fixture's stone-like blocks in
+/// `#minecraft:causes_suffocation`, as a data pack adding them would put them: a block
+/// suffocates by its own predicate (`BlockBehaviour.isSuffocating`), and its template's tags
+/// are not its own.
+fn suffocating(
+    game: &crate::game::Game<'_>,
+) -> horizon_world::suffocation::SuffocationRegistry<'static> {
+    let mut tag = game.motion.causes_suffocation.clone();
+    tag.extend([PANEL, PLAIN, LOW].map(str::to_owned));
+    horizon_client::mobs::suffocation::bind(game.res.collision_shared(), &tag).unwrap()
 }
 
 fn free(game: &crate::game::Game<'_>, (x, y, z): (i32, i32, i32), low: f64) -> bool {

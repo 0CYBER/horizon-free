@@ -162,6 +162,11 @@ impl Game<'_> {
         if let Some(recorder) = recorder.as_deref_mut() {
             recorder.heard_blocks(dim, &mut self.world);
         }
+        // `mob_suffocation`, from the fields themselves: the host is borrowed.
+        let suffocation = self
+            .world_tables
+            .as_ref()
+            .map_or_else(|| self.res.suffocation(), |t| &t.suffocation);
         let over = host
             .hub
             .update_guest(conn, |g| {
@@ -198,12 +203,7 @@ impl Game<'_> {
                 }
                 let run = |body: &mut PlayerMotion, keys, sprinting| {
                     // Game.sync_player_body's part that depends on the blocks.
-                    body.nudge = super::closest_space_nudge(
-                        body,
-                        &self.world,
-                        self.res.facts(),
-                        self.res.collision(),
-                    );
+                    body.nudge = super::closest_space_nudge(body, &self.world, suffocation);
                     MotionWorld {
                         entities: &[],
                         player: body,

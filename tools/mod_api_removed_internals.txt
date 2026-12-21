@@ -616,6 +616,7 @@ horizon_client_lib::lan::anticheat::StrikeStore  kind=struct  #25176
 horizon_client_lib::lan::hub::HostEvent::Ban::name  kind=field  #25176
 horizon_client_lib::lan::hub::HostEvent::Ban::reason  kind=field  #25176
 horizon_client_lib::lan::hub::HostEvent::Ban::uuid  kind=field  #25176
+horizon_client::game::lan_actions::eye_columns  #16643
 
 # The server permission service moved from horizon-client into horizon-gameplay (#25480).
 horizon_client::game::permission_service  kind=mod  #25480
