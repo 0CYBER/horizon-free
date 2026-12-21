@@ -151,6 +151,16 @@ pub(super) fn chunks_around(around: [i32; 3], reach: i32) -> impl Iterator<Item 
     span(around[2]).flat_map(move |cz| span(around[0]).map(move |cx| (cx, cz)))
 }
 
+/// `TeleportTransition` for a traveller through an End portal: where it
+/// lands, the angles it faces (`None`: a relative rotation, so unchanged) and
+/// whether the respawn block it named is gone.
+pub(super) struct EndArrival {
+    pub at: Vec3,
+    pub yaw: Option<f32>,
+    pub pitch: Option<f32>,
+    pub missing_respawn_block: bool,
+}
+
 /// The one fallback when neither a level's own spawn nor the world spawn is set. Vanilla's
 /// `LevelData.RespawnData.DEFAULT` names the Overworld's `BlockPos.ZERO`; the spawn finder
 /// then raises that to a standing spot on the surface. Horizon's finders and column landings
@@ -165,6 +175,93 @@ pub(super) fn fallback_spawn(own: Option<Vec3>, world: Option<[i32; 3]>) -> Vec3
         Vec3::new(f64::from(x), f64::from(y), f64::from(z))
     });
     Vec3::new(s.x.floor() + 0.5, s.y, s.z.floor() + 0.5)
+}
+
+/// [`Game::end_arrival`] with the angles and the missing respawn block too:
+/// `TeleportTransition` for a traveller through an End portal.
+pub(super) fn end_arrival_transition(
+    game: &mut Game<'_>,
+    target: Vec3,
+    finder: &mut Option<PlayerSpawnFinder>,
+    own_point: bool,
+) -> Result<Option<EndArrival>> {
+    if game.dim == Dim::End {
+        // EndPlatformFeature.createEndPlatform below the spawn point.
+        let origin = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                for dy in -1..3 {
+                    let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+                    let name = if dy == -1 {
+                        "minecraft:obsidian"
+                    } else {
+                        "minecraft:air"
+                    };
+                    if &*game.block_name(p) != name {
+                        // Portal arrivals rebuild the platform with drops enabled.
+                        game.with_level(|b, level, ticks| {
+                            b.destroy_block(level, ticks, BlockPos::new(p[0], p[1], p[2]), true);
+                        });
+                        game.set_state_named(p, name, &[])?;
+                    }
+                }
+            }
+        }
+        game.native_portal_create("minecraft:the_end", origin);
+        // EndPortalBlock.getPortalDestination: Direction.WEST.toYRot(),
+        // the pitch a relative X_ROT of 0, so the traveller keeps its own.
+        return Ok(Some(EndArrival {
+            at: target,
+            yaw: Some(90.0),
+            pitch: None,
+            missing_respawn_block: false,
+        }));
+    }
+    // ServerPlayer.findRespawnPositionAndUseSpawnBlock: where the bed or
+    // anchor puts the player, facing it and level; else the level's own
+    // spawn point and angles.
+    let mut target = target;
+    let mut missing = false;
+    if let Some(c) = game
+        .respawn_config
+        .filter(|c| own_point && c.dim == game.dim)
+    {
+        if let Some((at, yaw, pitch)) = game.find_respawn_and_use(c, false)? {
+            return Ok(Some(EndArrival {
+                at,
+                yaw: Some(yaw),
+                pitch: Some(pitch),
+                missing_respawn_block: false,
+            }));
+        }
+        // TeleportTransition.missingRespawnBlock: the shared spawn, and
+        // the player is told its spawn block is gone.
+        target = fallback_spawn(game.spawn, game.level.world_spawn);
+        missing = true;
+    }
+    // TeleportTransition.createDefault and missingRespawnBlock: the
+    // respawn data's angles, which ServerPlayer.teleport sets whole. A
+    // vehicle's rider keeps its own, as before.
+    let angles = own_point.then_some(game.level.world_spawn_angle);
+    let arrival = |at| EndArrival {
+        at,
+        yaw: angles.map(|[yaw, _]| yaw),
+        pitch: angles.map(|[_, pitch]| pitch),
+        missing_respawn_block: missing,
+    };
+    let (x, z) = (target.x.floor() as i32, target.z.floor() as i32);
+    // PlayerSpawnFinder around the world spawn.
+    if let Some(world) = game.level.world_spawn.filter(|w| w[0] == x && w[2] == z) {
+        return Ok(match game.search_spawn(world, finder) {
+            Ok(at) => Some(arrival(at)),
+            Err(chunk) => {
+                game.spawn_wait.push((game.dim, chunk));
+                None
+            }
+        });
+    }
+    let y = game.land_column(x, z).map_or(target.y, f64::from);
+    Ok(Some(arrival(Vec3::new(target.x, y, target.z))))
 }
 
 /// Ticks to cache a foreign-gateway exit resolved via `GatewayJob::Find` while concurrent
@@ -1005,64 +1102,7 @@ impl Game<'_> {
         finder: &mut Option<PlayerSpawnFinder>,
         own_point: bool,
     ) -> Result<Option<(Vec3, Option<f32>)>> {
-        if self.dim == Dim::End {
-            // EndPlatformFeature.createEndPlatform below the spawn point.
-            let origin = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
-            for dz in -2..=2 {
-                for dx in -2..=2 {
-                    for dy in -1..3 {
-                        let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-                        let name = if dy == -1 {
-                            "minecraft:obsidian"
-                        } else {
-                            "minecraft:air"
-                        };
-                        if &*self.block_name(p) != name {
-                            // Portal arrivals rebuild the platform with drops enabled.
-                            self.with_level(|b, level, ticks| {
-                                b.destroy_block(
-                                    level,
-                                    ticks,
-                                    BlockPos::new(p[0], p[1], p[2]),
-                                    true,
-                                );
-                            });
-                            self.set_state_named(p, name, &[])?;
-                        }
-                    }
-                }
-            }
-            self.native_portal_create("minecraft:the_end", origin);
-            // Direction.WEST.toYRot().
-            return Ok(Some((target, Some(90.0))));
-        }
-        // ServerPlayer.findRespawnPositionAndUseSpawnBlock: where the bed or
-        // anchor puts the player, facing it; else onto the spawn column.
-        let mut target = target;
-        if let Some(c) = self
-            .respawn_config
-            .filter(|c| own_point && c.dim == self.dim)
-        {
-            // This existing owner transition adapter carries yaw only; its pitch path remains open.
-            if let Some((at, yaw, _pitch)) = self.find_respawn_and_use(c, false)? {
-                return Ok(Some((at, Some(yaw))));
-            }
-            target = fallback_spawn(self.spawn, self.level.world_spawn);
-        }
-        let (x, z) = (target.x.floor() as i32, target.z.floor() as i32);
-        // TeleportTransition.missingRespawnBlock: PlayerSpawnFinder around
-        // the world spawn.
-        if let Some(world) = self.level.world_spawn.filter(|w| w[0] == x && w[2] == z) {
-            return Ok(match self.search_spawn(world, finder) {
-                Ok(at) => Some((at, None)),
-                Err(chunk) => {
-                    self.spawn_wait.push((self.dim, chunk));
-                    None
-                }
-            });
-        }
-        let y = self.land_column(x, z).map_or(target.y, f64::from);
-        Ok(Some((Vec3::new(target.x, y, target.z), None)))
+        Ok(end_arrival_transition(self, target, finder, own_point)?.map(|a| (a.at, a.yaw)))
     }
 
     /// EnderDragonFight without a dragon: once the centre of the main island

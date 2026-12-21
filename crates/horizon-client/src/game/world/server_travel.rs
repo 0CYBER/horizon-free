@@ -7,7 +7,7 @@
 //! another level: a Respawn packet keeping all data, then a teleport to the
 //! exit once the destination has loaded around them.
 
-use super::end::GatewayJob;
+use super::end::{GatewayJob, end_arrival_transition};
 use super::nether_portal::{Exit, ExitSearch, PLAYER_DELAY, Plan};
 use super::persist::OffLevel;
 use super::respawn_anchor::RespawnConfig;
@@ -1865,8 +1865,15 @@ impl Game<'_> {
                         (at, yaw)
                     }
                     _ => {
+                        // TeleportTransition.missingRespawnBlock: the respawn
+                        // data's angles, which ServerPlayer.teleport sets whole;
+                        // the world-spawn trip below keeps them.
+                        let [spawn_yaw, spawn_pitch] = self.level.world_spawn_angle;
                         if let Some(host) = self.lan.as_mut() {
                             host.hub.missing_respawn_block(trip.conn);
+                            host.hub
+                                .guests
+                                .update(i, |g| (g.yaw, g.pitch) = (spawn_yaw, spawn_pitch));
                         }
                         if self
                             .lan
@@ -1960,17 +1967,33 @@ impl Game<'_> {
             } else if trip.end {
                 let own_point = !self.rides_out_of_the_end(trip.conn, trip.vehicle);
                 let guest_arrival = self.as_guest(trip.conn, |g| {
-                    g.end_arrival(trip.target, &mut trip.finder, own_point)
+                    end_arrival_transition(g, trip.target, &mut trip.finder, own_point)
                 });
                 let arrival = match guest_arrival {
                     Some(arrival) => arrival,
-                    None => self.end_arrival(trip.target, &mut trip.finder, own_point),
+                    None => end_arrival_transition(self, trip.target, &mut trip.finder, own_point),
                 };
                 match arrival {
-                    Ok(Some((at, turned))) => {
+                    Ok(Some(arrival)) => {
+                        if arrival.missing_respawn_block
+                            && let Some(host) = self.lan.as_mut()
+                        {
+                            // TeleportTransition.missingRespawnBlock, sent by
+                            // ServerPlayer.teleport before the move: the
+                            // client says "You have no home bed or charged
+                            // anchor".
+                            host.hub.missing_respawn_block(trip.conn);
+                        }
+                        // ServerPlayer.teleport sets the transition's whole
+                        // rotation: a bed's or anchor's level pitch.
+                        if let Some(pitch) = arrival.pitch
+                            && let Some(host) = self.lan.as_mut()
+                        {
+                            host.hub.guests.update(i, |g| g.pitch = pitch);
+                        }
                         // EndPortalBlock.getPortalDestination: PLACE_PORTAL_TICKET.
-                        self.place_portal_ticket(Self::chunk_of(at));
-                        (at, turned.unwrap_or(yaw))
+                        self.place_portal_ticket(Self::chunk_of(arrival.at));
+                        (arrival.at, arrival.yaw.unwrap_or(yaw))
                     }
                     Ok(None) => {
                         self.server_trips.insert(k, trip);
@@ -3540,6 +3563,10 @@ pub(super) use spectators::{Along, CameraTravel};
 #[cfg(test)]
 #[path = "server_travel/spectator_tests.rs"]
 mod spectator_tests;
+
+#[cfg(test)]
+#[path = "server_travel/end_exit_tests.rs"]
+mod end_exit_tests;
 
 #[cfg(test)]
 #[path = "server_travel/hold_tests.rs"]
