@@ -760,17 +760,34 @@ impl Game<'_> {
                 1.0,
             );
             let b = c - out_dir * d;
-            quad(
-                [
-                    b + right * hw - up * hh,
-                    b - right * hw - up * hh,
-                    b - right * hw + up * hh,
-                    b + right * hw + up * hh,
-                ],
-                -out_dir,
-                full(back),
-                0.8,
-            );
+            let back_corners = [
+                b + right * hw - up * hh,
+                b - right * hw - up * hh,
+                b - right * hw + up * hh,
+                b + right * hw + up * hh,
+            ];
+            if faces_camera(&back_corners, -out_dir) {
+                let world_b = c + camera - out_dir * (d + 0.5);
+                let ext = right.abs() * hw + up.abs() * hh;
+                let blo = world_b - ext + glam::DVec3::splat(1.0e-7);
+                let bhi = world_b + ext - glam::DVec3::splat(1.0e-7);
+                let mut backing_opaque = true;
+                'backing: for x in blo.x.floor() as i32..=bhi.x.floor() as i32 {
+                    for y in blo.y.floor() as i32..=bhi.y.floor() as i32 {
+                        for z in blo.z.floor() as i32..=bhi.z.floor() as i32 {
+                            if !horizon_client_gameplay::occlusion_culling::opaque(
+                                self.res.facts().get(self.world.block(x, y, z)),
+                            ) {
+                                backing_opaque = false;
+                                break 'backing;
+                            }
+                        }
+                    }
+                }
+                if !backing_opaque {
+                    quad(back_corners, -out_dir, full(back), 0.8);
+                }
+            }
             // Edges: a one-pixel strip of the back texture.
             let strip = [
                 [back.u0, back.v0 + (back.v1 - back.v0) / 16.0],

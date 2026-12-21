@@ -138,6 +138,8 @@ struct PreparedFrameQuad {
     corners: [glam::DVec3; 4],
     uv: [[f32; 2]; 4],
     normal: [i8; 4],
+    /// True when the quad sits flush on the backing block face pointing into it.
+    back_face: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,7 +172,7 @@ impl PreparedFrameCache {
         sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
     ) -> &[PreparedFrameQuad] {
         self.variants[variant][facing].get_or_insert_with(|| {
-            prepare_frame_quads(model, frame_facing_rotations()[facing], sprites)
+            prepare_frame_quads(model, facing, frame_facing_rotations()[facing], sprites)
         })
     }
 }
@@ -208,11 +210,24 @@ fn frame_item_rotations() -> &'static [glam::DMat4; 8] {
     })
 }
 
+fn frame_facing_step(facing: usize) -> glam::DVec3 {
+    match facing {
+        0 => glam::DVec3::NEG_Y,
+        1 => glam::DVec3::Y,
+        2 => glam::DVec3::NEG_Z,
+        3 => glam::DVec3::Z,
+        4 => glam::DVec3::NEG_X,
+        _ => glam::DVec3::X,
+    }
+}
+
 fn prepare_frame_quads(
     model: &FrameModel,
+    facing: usize,
     rot: glam::DMat4,
     sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
 ) -> Vec<PreparedFrameQuad> {
+    let step = frame_facing_step(facing);
     let mut out = Vec::with_capacity(model.len());
     for (corners, uv, sprite) in model {
         let Some(r) = sprites.get(sprite) else {
@@ -234,11 +249,16 @@ fn prepare_frame_quads(
             (n.z.clamp(-1.0, 1.0) * 127.0) as i8,
             -127,
         ];
+        let within_backing = rotated.iter().all(|p| {
+            p.x.abs() <= 0.5 + 1.0e-5 && p.y.abs() <= 0.5 + 1.0e-5 && p.z.abs() <= 0.5 + 1.0e-5
+        });
+        let back_face = within_backing && n.dot(-step) > 0.99 && rotated[0].dot(step) <= -0.49;
         let mapped_uv = uv.map(|[u, v]| [r.u0 + u * (r.u1 - r.u0), r.v0 + v * (r.v1 - r.v0)]);
         out.push(PreparedFrameQuad {
             corners: rotated,
             uv: mapped_uv,
             normal,
+            back_face,
         });
     }
     out
@@ -1135,9 +1155,20 @@ impl Game<'_> {
                 } else {
                     0
                 };
+                let s = f.step();
+                let backing_opaque = horizon_client_gameplay::occlusion_culling::opaque(
+                    self.res.facts().get(self.world.block(
+                        f.pos[0] - s[0],
+                        f.pos[1] - s[1],
+                        f.pos[2] - s[2],
+                    )),
+                );
                 let quads = frame_cache.quads(variant, facing_idx, model, sprites);
                 out.reserve(quads.len() * 4);
                 for q in quads {
+                    if backing_opaque && q.back_face {
+                        continue;
+                    }
                     for (corner, uv) in q.corners.into_iter().zip(q.uv) {
                         out.push(Vertex {
                             normal: q.normal,
@@ -1469,6 +1500,7 @@ mod source_tests {
 
             let prepared = super::prepare_frame_quads(
                 &model,
+                usize::from(facing),
                 super::frame_facing_rotations()[usize::from(facing)],
                 &sprites,
             );
