@@ -374,24 +374,37 @@ pub fn attach(mob_id: &str, backend: &mut dyn BehaviorRegistrarBackend) {
     }
 }
 
+pub(super) fn attach_with(
+    mob_id: &str,
+    add: impl FnMut(RegisteredBehavior) -> Result<(), mod_api::BehaviorRefusal>,
+) {
+    struct Registrar<'a, F> {
+        mob_id: &'a str,
+        add: F,
+    }
+
+    impl<F> BehaviorRegistrarBackend for Registrar<'_, F>
+    where
+        F: FnMut(RegisteredBehavior) -> Result<(), mod_api::BehaviorRefusal>,
+    {
+        fn add_behavior(&mut self, r: RegisteredBehavior) -> Result<(), mod_api::BehaviorRefusal> {
+            (self.add)(r)
+        }
+
+        fn mob_id(&self) -> &str {
+            self.mob_id
+        }
+    }
+
+    attach(mob_id, &mut Registrar { mob_id, add });
+}
+
 /// `register_behaviors` for a type with no brain (arismoko/horizon#824): every add refuses
 /// with the typed error, so the mod learns at construction that its behavior
 /// runs nowhere on this type. Asked beside `part_goals::attach` at every
 /// `Mob` construction.
 pub fn attach_refused(mob_id: &str) {
-    struct Refused<'a>(&'a str);
-    impl BehaviorRegistrarBackend for Refused<'_> {
-        fn add_behavior(
-            &mut self,
-            _registration: RegisteredBehavior,
-        ) -> Result<(), mod_api::BehaviorRefusal> {
-            Err(mod_api::BehaviorRefusal::NoBrain)
-        }
-        fn mob_id(&self) -> &str {
-            self.0
-        }
-    }
-    attach(mob_id, &mut Refused(mob_id));
+    attach_with(mob_id, |_| Err(mod_api::BehaviorRefusal::NoBrain));
 }
 
 /// The construction-time half of arismoko/horizon#824, beside `part_goals::attach`: a type
