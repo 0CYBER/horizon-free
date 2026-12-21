@@ -1,0 +1,2 @@
+# A new dedicated world's saved preset needs the prepared server registries.
+horizon-client game::dedicated::new_world_preset_tests::a_new_dedicated_world_remembers_a_packs_preset_by_name lib daily resources

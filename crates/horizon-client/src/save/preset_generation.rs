@@ -69,7 +69,8 @@ pub fn write_world_gen_settings_with(
     )
 }
 
-pub(crate) fn write_world_gen_settings_for_preset(
+/// [`write_world_gen_settings_with`], remembering the world preset `dimensions` came from.
+pub fn write_world_gen_settings_for_preset(
     dir: &Path,
     seed: i64,
     options: WorldGen,
@@ -103,7 +104,8 @@ fn persist_world_gen_settings(dir: &Path, settings: Tag) -> Result<()> {
     )
 }
 
-pub(crate) fn read_saved_preset(dir: &Path) -> Option<(Option<String>, Tag)> {
+/// The world preset a world was saved with, if it was named, and its dimension stems.
+pub fn read_saved_preset(dir: &Path) -> Option<(Option<String>, Tag)> {
     let settings = world_gen_settings(dir)?;
     let preset = text(settings.get("horizon:world_preset"))
         .filter(|id| horizon_core::level_id::valid_level_id(id));
