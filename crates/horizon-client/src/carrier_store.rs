@@ -28,15 +28,23 @@
 //! This is the storage layer only: nothing here is wired into gameplay,
 //! `Game` or any public API (that is part B and slice 9).
 
-use crate::save::{
-    has_conversion_journal, is_native_world, read_current_level_dat, read_dat, write_dat,
+use crate::{
+    assets::Assets,
+    biome::Biomes,
+    save::{
+        Backend, BackendChunk, BackendContext, BackendRecord, LevelShape, SaveDir, SaveTables,
+        decode_saved_full_strict, encode_with, has_conversion_journal, intern_chunk_fluids,
+        intern_saved_fluids, read_current_level_dat, read_dat, write_dat, write_level_dat,
+    },
 };
 use horizon_core::nbt::{self, JavaString, Limits, NamedTag, Tag};
 use horizon_server_files::durable;
-use horizon_world::compression::Compression;
+use horizon_world::{compression::Compression, registry::BlockRegistry};
 use std::{
+    collections::HashMap,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// The journal slot file names, in slot order.
@@ -261,11 +269,6 @@ impl Store {
                     .into(),
             ));
         }
-        if is_native_world(world_root) {
-            return Err(Refusal::Io(
-                "carrier recovery requires Anvil chunk storage".into(),
-            ));
-        }
         // A newer schema is reported even when the other slot is valid:
         // the newer record is what the world actually was.
         let mut newest: Option<(u64, &SlotRecord)> = None;
@@ -320,11 +323,6 @@ impl Store {
                     .into(),
             ));
         }
-        if is_native_world(world_root) {
-            return Err(FirstUseError::Flag(
-                "carrier transfers require Anvil chunk storage".into(),
-            ));
-        }
         if !data_existed_at_open {
             return Err(FirstUseError::DataCreatedThisSession);
         }
@@ -332,8 +330,7 @@ impl Store {
             Opened::Live(_) => return Err(FirstUseError::AlreadyInUse),
             Opened::NeverUsed => {}
         }
-        let level_dat = world_root.join("level.dat");
-        set_in_use_flag(&level_dat).map_err(FirstUseError::Flag)?;
+        set_in_use_flag_for_world(world_root).map_err(FirstUseError::Flag)?;
         if !in_use_flag(world_root) {
             return Err(FirstUseError::Flag("flag did not read back".into()));
         }
@@ -879,15 +876,208 @@ impl fmt::Display for RecoveryRefused {
     }
 }
 
-/// Replays the in-progress operation at world open, before chunks tick
-/// and before players join: every affected chunk is strictly read, each
-/// cell must hold either its before-image (apply the after-image) or its
-/// after-image (leave it), and only when every write-back is synced does
-/// the journal record `committed` and drop the operation file.
+/// Durable chunk-storage access used by [`recover_with`].
+///
+/// The Anvil implementation reads strictly through `region_strict` and writes
+/// back synced through `RegionFile`; native worlds route through [`BackendRecovery`].
+pub trait RecoveryChunks {
+    /// Read one chunk's full NBT directly from durable storage.
+    fn read_chunk(&mut self, chunk: [i32; 2]) -> Result<NamedTag, RecoveryRefused>;
+    /// Write the replayed chunk back durably (synced before returning).
+    fn write_chunk(&mut self, chunk: [i32; 2], root: NamedTag) -> Result<(), RecoveryRefused>;
+}
+
+struct RegionRecovery<'a>(&'a Path);
+
+impl RecoveryChunks for RegionRecovery<'_> {
+    fn read_chunk(&mut self, chunk: [i32; 2]) -> Result<NamedTag, RecoveryRefused> {
+        horizon_world::carrier::region_strict::read_chunk(
+            self.0,
+            horizon_core::position::ChunkPos::new(chunk[0], chunk[1]),
+        )
+        .map_err(|why| RecoveryRefused::Region {
+            chunk: (chunk[0], chunk[1]),
+            why,
+        })?
+        .ok_or(RecoveryRefused::Region {
+            chunk: (chunk[0], chunk[1]),
+            why: horizon_world::carrier::region_strict::Strict::Missing,
+        })
+    }
+
+    fn write_chunk(&mut self, chunk: [i32; 2], root: NamedTag) -> Result<(), RecoveryRefused> {
+        write_chunk_back(self.0, root, chunk)
+    }
+}
+
+/// Chunk-storage adapter for [`recover_with`] backed by a [`Backend`] (native
+/// chunk storage). Full native chunks round-trip back to native records via
+/// strict full-chunk decoding; non-native NBT records stay NBT.
+pub struct BackendRecovery<'a> {
+    backend: &'a dyn Backend,
+    registry: &'a BlockRegistry,
+    biomes: &'a Biomes,
+    tables: Arc<SaveTables>,
+    shape: LevelShape,
+    trusted_fluid_load: bool,
+    provenance: bool,
+    native_chunks: HashMap<[i32; 2], bool>,
+}
+
+impl<'a> BackendRecovery<'a> {
+    /// Build a recovery adapter directly over a [`Backend`].
+    pub fn new(
+        backend: &'a dyn Backend,
+        registry: &'a BlockRegistry,
+        biomes: &'a Biomes,
+        tables: Arc<SaveTables>,
+        shape: LevelShape,
+    ) -> Self {
+        Self {
+            backend,
+            registry,
+            biomes,
+            tables,
+            shape,
+            trusted_fluid_load: false,
+            provenance: false,
+            native_chunks: HashMap::new(),
+        }
+    }
+
+    /// Preserve item-stack provenance IDs across the recovery load/encode/decode/write cycle.
+    pub fn with_provenance(mut self, provenance: bool) -> Self {
+        self.provenance = provenance;
+        self
+    }
+
+    /// Build a recovery adapter from a [`SaveDir`] when it uses a storage backend.
+    pub fn from_save(save: &'a SaveDir, assets: &'a Assets, biomes: &'a Biomes) -> Option<Self> {
+        let backend = save.backend()?;
+        let tables = save
+            .tables
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(SaveTables::new(assets)));
+        Some(Self {
+            backend,
+            registry: assets.registry,
+            biomes,
+            tables,
+            shape: save.shape,
+            trusted_fluid_load: save.trusted_fluid_load(),
+            provenance: save.provenance_on(),
+            native_chunks: HashMap::new(),
+        })
+    }
+
+    fn context(&self) -> BackendContext<'_> {
+        BackendContext {
+            registry: self.registry,
+            biomes: self.biomes,
+            tables: Some(&self.tables),
+            shape: self.shape,
+        }
+    }
+}
+
+impl RecoveryChunks for BackendRecovery<'_> {
+    fn read_chunk(&mut self, chunk: [i32; 2]) -> Result<NamedTag, RecoveryRefused> {
+        let context = self.context();
+        let (root, is_native) = crate::lan::provenance::maybe_disk_codec(self.provenance, || {
+            match self
+                .backend
+                .load_chunk_strict(chunk[0], chunk[1], &context)
+                .map_err(|error| RecoveryRefused::Io(error.to_string()))?
+            {
+                Some(BackendChunk::Chunk(loaded)) => {
+                    if self.trusted_fluid_load {
+                        intern_chunk_fluids(&loaded);
+                    }
+                    let root = encode_with(
+                        &loaded,
+                        self.registry,
+                        self.biomes,
+                        Some(&self.tables),
+                        self.shape,
+                    );
+                    Ok((root, true))
+                }
+                Some(BackendChunk::Tag(tag)) => {
+                    if self.trusted_fluid_load {
+                        intern_saved_fluids(&tag);
+                    }
+                    Ok((tag, false))
+                }
+                None => Err(RecoveryRefused::Region {
+                    chunk: (chunk[0], chunk[1]),
+                    why: horizon_world::carrier::region_strict::Strict::Missing,
+                }),
+            }
+        })?;
+        self.native_chunks.insert(chunk, is_native);
+        Ok(root)
+    }
+
+    fn write_chunk(&mut self, chunk: [i32; 2], root: NamedTag) -> Result<(), RecoveryRefused> {
+        let is_native = self.native_chunks.get(&chunk).copied().unwrap_or(false);
+        crate::lan::provenance::maybe_disk_codec(self.provenance, || {
+            if is_native {
+                let context = self.context();
+                let decoded = decode_saved_full_strict(&root, &context).map_err(|error| {
+                    RecoveryRefused::Chunk(format!(
+                        "replayed chunk ({},{}) did not decode: {error}",
+                        chunk[0], chunk[1]
+                    ))
+                })?;
+                if (decoded.x, decoded.z) != (chunk[0], chunk[1]) {
+                    return Err(RecoveryRefused::Chunk(format!(
+                        "replayed chunk ({},{}) decoded at ({},{})",
+                        chunk[0], chunk[1], decoded.x, decoded.z
+                    )));
+                }
+                self.backend
+                    .write(
+                        "region",
+                        &[(
+                            (chunk[0], chunk[1]),
+                            BackendRecord::Chunk(&decoded, context, None),
+                        )],
+                    )
+                    .map_err(|error| RecoveryRefused::Io(error.to_string()))
+            } else {
+                self.backend
+                    .write(
+                        "region",
+                        &[((chunk[0], chunk[1]), BackendRecord::Tag(&root))],
+                    )
+                    .map_err(|error| RecoveryRefused::Io(error.to_string()))
+            }
+        })
+    }
+}
+
+/// Replays the in-progress operation at world open against an Anvil region
+/// directory, before chunks tick and before players join: every affected chunk
+/// is strictly read, each cell must hold either its before-image (apply the
+/// after-image) or its after-image (leave it), and only when every write-back
+/// is synced does the journal record `committed` and drop the operation file.
 /// Roll-forward only — nothing is ever written back into a cell.
 pub fn recover(
     store: &mut Store,
     region_dir: &Path,
+    states: &dyn StateValidator,
+    dimension: &str,
+) -> Result<Recovered, RecoveryRefused> {
+    let mut chunks = RegionRecovery(region_dir);
+    recover_with(store, &mut chunks, states, dimension)
+}
+
+/// [`recover`] over any durable chunk-storage implementation (Anvil region
+/// files or a native chunk [`Backend`]).
+pub fn recover_with(
+    store: &mut Store,
+    chunks_io: &mut dyn RecoveryChunks,
     states: &dyn StateValidator,
     dimension: &str,
 ) -> Result<Recovered, RecoveryRefused> {
@@ -1002,19 +1192,8 @@ pub fn recover(
     }
     let mut recovered = Recovered::default();
     for chunk in chunks {
-        let root = horizon_world::carrier::region_strict::read_chunk(
-            region_dir,
-            horizon_core::position::ChunkPos::new(chunk[0], chunk[1]),
-        )
-        .map_err(|why| RecoveryRefused::Region {
-            chunk: (chunk[0], chunk[1]),
-            why,
-        })?
-        .ok_or(RecoveryRefused::Region {
-            chunk: (chunk[0], chunk[1]),
-            why: horizon_world::carrier::region_strict::Strict::Missing,
-        })?;
-        if replay_chunk(&operation, root, chunk, region_dir)? {
+        let root = chunks_io.read_chunk(chunk)?;
+        if replay_chunk(&operation, root, chunk, chunks_io)? {
             recovered.applied += 1;
         } else {
             recovered.verified += 1;
@@ -1033,7 +1212,7 @@ fn replay_chunk(
     operation: &Operation,
     root: horizon_core::nbt::NamedTag,
     chunk: [i32; 2],
-    region_dir: &Path,
+    chunks_io: &mut dyn RecoveryChunks,
 ) -> Result<bool, RecoveryRefused> {
     let entities = root_entities(&root);
     let mut data = horizon_world::chunk::ChunkData::new(root).map_err(|e| {
@@ -1119,7 +1298,7 @@ fn replay_chunk(
     // so nothing else in the chunk moves.
     let root = data.into_nbt();
     let root = edit_block_entities(root, operation, chunk)?;
-    write_chunk_back(region_dir, root, chunk)?;
+    chunks_io.write_chunk(chunk, root)?;
     Ok(true)
 }
 
@@ -1252,12 +1431,26 @@ pub fn in_use_flag(world_root: &Path) -> bool {
         .is_some_and(|data| data.get(IN_USE_FLAG).is_some())
 }
 
+/// Writes the flag into the world's active level metadata (`level.dat` for
+/// Anvil worlds, `level.horizon.dat` for native worlds while keeping the
+/// `level.dat` guard intact).
+fn set_in_use_flag_for_world(world_root: &Path) -> Result<(), String> {
+    let mut root = read_current_level_dat(world_root).ok_or("level.dat does not read")?;
+    insert_in_use_flag(&mut root)?;
+    write_level_dat(world_root, root).map_err(|e| e.to_string())
+}
+
 /// Writes the flag into `level.dat` through the ordinary dat replacement
 /// (temporary, rename, `.dat_old`): a crash in the replacement gap rolls
 /// back to the flagless file, so no store state may exist yet.
 pub fn set_in_use_flag(level_dat: &Path) -> Result<(), String> {
     let mut root = read_dat(level_dat).ok_or("level.dat does not read")?;
-    let Tag::Compound(map) = &mut root else {
+    insert_in_use_flag(&mut root)?;
+    write_dat(level_dat, root).map_err(|e| e.to_string())
+}
+
+fn insert_in_use_flag(root: &mut Tag) -> Result<(), String> {
+    let Tag::Compound(map) = root else {
         return Err("level.dat root is not a compound".into());
     };
     let data = map
@@ -1270,7 +1463,7 @@ pub fn set_in_use_flag(level_dat: &Path) -> Result<(), String> {
         return Err("level.dat has no Data compound".into());
     };
     data.insert(IN_USE_FLAG.into(), Tag::Byte(1));
-    write_dat(level_dat, root).map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// A slot's record number plus body, with the slot it was read from.

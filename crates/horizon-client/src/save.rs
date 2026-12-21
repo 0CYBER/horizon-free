@@ -3289,8 +3289,8 @@ impl std::error::Error for StorageFailed {}
 
 /// Replace the region-file storage for a dimension (`region`, `entities`, and `poi`).
 /// `SaveDir` still owns its write queue, writer thread, pending records, POI merge, and
-/// NBT data fixes. `carrier_store`, `horizon-server prune` and the world upgrader
-/// still assume region files; PR 5 will route those paths.
+/// NBT data fixes. `horizon-server prune` and the world upgrader still assume region
+/// files.
 pub trait Backend: Send + Sync {
     /// A fatal store error can outlive an acknowledged commit (e.g. failed
     /// maintenance). A barrier must see it even if no record reached `write_batch`.
@@ -3310,6 +3310,17 @@ pub trait Backend: Send + Sync {
         z: i32,
         context: &BackendContext<'_>,
     ) -> Result<Option<BackendChunk>>;
+    /// Strictly validate and load a saved chunk before rewriting it (for example
+    /// during carrier crash recovery), rejecting legacy inline entities or lossy
+    /// block-entity decodes before the record is normalized.
+    fn load_chunk_strict(
+        &self,
+        x: i32,
+        z: i32,
+        context: &BackendContext<'_>,
+    ) -> Result<Option<BackendChunk>> {
+        self.load_chunk(x, z, context)
+    }
     /// A record as NBT. For a native chunk this is its rest data ([`encode_rest`]), with an
     /// empty `sections` list and without heightmaps or saved ticks, as saved: readers of
     /// single fields need its `DataVersion`, `Status`, `blending_data` and
@@ -3808,7 +3819,7 @@ pub struct SaveDir {
     /// holds, and a save of entities adds its chunk.
     entity_records: Arc<Mutex<HashSet<(i32, i32)>>>,
 }
-fn intern_saved_fluids(root: &NamedTag) {
+pub(crate) fn intern_saved_fluids(root: &NamedTag) {
     if let Some(Tag::List(entities)) = root.tag.get("block_entities") {
         for entity in entities {
             if let Tag::Compound(nbt) = entity {
@@ -3833,7 +3844,7 @@ fn intern_fluid_tanks(nbt: &Compound) {
 
 /// [`intern_saved_fluids`] for a chunk the native backend decoded itself: its block
 /// entities never pass through the saved NBT, so their tank names are interned here.
-fn intern_chunk_fluids(chunk: &Chunk) {
+pub(crate) fn intern_chunk_fluids(chunk: &Chunk) {
     for (_, entity) in &chunk.block_entities {
         if let crate::containers::BlockEntity::Mod(entity) = entity {
             intern_fluid_tanks(&entity.nbt);
@@ -4688,6 +4699,14 @@ impl SaveDir {
     /// Chunks queued for the writer thread and not yet in their region files.
     pub fn pending_writes(&self) -> usize {
         self.pending.lock().map_or(0, |p| p.len())
+    }
+    /// The storage backend replacing region files for this dimension, if any.
+    pub(crate) fn backend(&self) -> Option<&dyn Backend> {
+        self.backend.as_deref()
+    }
+    /// Whether fluid tank names from loaded block entities should be interned.
+    pub(crate) fn trusted_fluid_load(&self) -> bool {
+        self.trusted_fluid_load
     }
     /// A proto chunk saved before it became final (`decode_proto`).
     pub fn load_proto(

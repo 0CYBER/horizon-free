@@ -987,13 +987,25 @@ impl Game<'_> {
         if store.journal().in_progress.is_none() {
             return Ok(());
         }
-        // SaveDir::root is the dimension folder; the regions live in its
-        // region/ child.
-        let region = self.save.root.join("region");
         let states = crate::carrier_store::RegistryStates::new(self.pack.assets.registry);
-        crate::carrier_store::recover(&mut store, &region, &states, self.dim.id())
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        if let Some(mut chunks) = crate::carrier_store::BackendRecovery::from_save(
+            &self.save,
+            &self.pack.assets,
+            world_biomes!(self),
+        ) {
+            crate::carrier_store::recover_with(&mut store, &mut chunks, &states, self.dim.id())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        } else if crate::save::is_native_world(&self.world_root) {
+            Err("carrier recovery on a native world requires the native chunk backend".into())
+        } else {
+            // SaveDir::root is the dimension folder; the regions live in its
+            // region/ child.
+            let region = self.save.root.join("region");
+            crate::carrier_store::recover(&mut store, &region, &states, self.dim.id())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
     }
 
     /// Saves every affected chunk and waits for the writer's barrier, so

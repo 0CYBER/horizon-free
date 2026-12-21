@@ -923,15 +923,125 @@ fn invalid_later_dimension_does_not_publish_world_conversion() {
 }
 
 #[test]
-fn refuses_carrier_journal_even_if_it_has_no_operations() {
+fn converts_clean_carrier_world_round_trip() {
+    use horizon_client_lib::carrier_store::{OpKind, Opened, Store, in_use_flag};
+    use horizon_world::carrier::{
+        codec as carrier_codec,
+        contact::RigidTransform,
+        model::{Carrier, Cell, LocalPos},
+    };
+
     let dir = tempfile::tempdir().unwrap();
     let world = dir.path();
     fixture_world(world);
     fs::create_dir_all(world.join("data")).unwrap();
-    let carriers = horizon_client_lib::carrier_store::Store::first_use(world, true).unwrap();
-    assert!(carriers.journal().carriers.is_empty());
+    let carrier = Carrier::new(
+        42,
+        1,
+        0,
+        RigidTransform::identity_at(horizon_core::geometry::Vec3::new(0.0, 0.0, 0.0)).unwrap(),
+        vec![Cell::new(LocalPos::new(0, 0, 0), "minecraft:stone", Vec::new(), None).unwrap()],
+    )
+    .unwrap();
+    let payload = carrier_codec::encode(&carrier).unwrap();
+    let mut carriers = Store::first_use(world, true).unwrap();
+    carriers.write_carrier(42, 1, &payload).unwrap();
+    carriers
+        .begin(OpKind::Assemble, 42, 1, "minecraft:overworld")
+        .unwrap();
+    carriers.commit().unwrap();
+    assert!(carriers.journal().in_progress.is_none());
     drop(carriers);
-    fail_world(world, Format::Native, "carrier worlds require Anvil");
+
+    // A missing listed carrier payload must be refused on Anvil -> Native before journal.
+    let carrier_path = {
+        let Opened::Live(store) = Store::open(world).unwrap() else {
+            panic!("expected live carrier store");
+        };
+        store.carrier_path(42, 1)
+    };
+    fs::remove_file(&carrier_path).unwrap();
+    fail_world(world, Format::Native, "does not read");
+    assert!(!world.join(save::CONVERT_JOURNAL).exists());
+    fs::write(&carrier_path, &payload).unwrap();
+
+    // Anvil -> Native succeeds for a clean carrier world and preserves flag + live carrier.
+    run_world(world, Format::Native);
+    assert!(save::is_native_world(world));
+    assert!(in_use_flag(world));
+    let Opened::Live(native_store) = Store::open(world).unwrap() else {
+        panic!("expected live carrier store after Anvil -> Native");
+    };
+    assert!(native_store.journal().lists(42, 1));
+    drop(native_store);
+
+    // A corrupt listed carrier payload must be refused on Native -> Anvil before staging/journal.
+    fs::write(&carrier_path, b"corrupt-carrier").unwrap();
+    fail_world(world, Format::Anvil, "does not decode");
+    assert!(!world.join(save::CONVERT_JOURNAL).exists());
+    fs::write(&carrier_path, &payload).unwrap();
+
+    // Native -> Anvil succeeds once the carrier payload is valid and preserves flag + live carrier.
+    run_world(world, Format::Anvil);
+    assert!(!save::is_native_world(world));
+    assert!(in_use_flag(world));
+    let Opened::Live(anvil_store) = Store::open(world).unwrap() else {
+        panic!("expected live carrier store after Native -> Anvil");
+    };
+    assert!(anvil_store.journal().lists(42, 1));
+}
+
+#[test]
+fn refuses_converting_world_with_in_progress_carrier_operation() {
+    use horizon_client_lib::carrier_store::{OpKind, Store};
+    use horizon_world::carrier::{
+        codec as carrier_codec,
+        contact::RigidTransform,
+        model::{Carrier, Cell, LocalPos},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    fixture_world(world);
+    fs::create_dir_all(world.join("data")).unwrap();
+    let carrier = Carrier::new(
+        55,
+        1,
+        0,
+        RigidTransform::identity_at(horizon_core::geometry::Vec3::new(0.0, 0.0, 0.0)).unwrap(),
+        vec![Cell::new(LocalPos::new(0, 0, 0), "minecraft:stone", Vec::new(), None).unwrap()],
+    )
+    .unwrap();
+    let mut carriers = Store::first_use(world, true).unwrap();
+    carriers
+        .write_carrier(55, 1, &carrier_codec::encode(&carrier).unwrap())
+        .unwrap();
+    carriers
+        .begin(OpKind::Assemble, 55, 1, "minecraft:overworld")
+        .unwrap();
+    drop(carriers);
+
+    fail_world(world, Format::Native, "unfinished carrier transfer");
+    assert!(!world.join(save::CONVERT_JOURNAL).exists());
+
+    // Commit the operation, convert to Native, then start a new in-progress op and check Native -> Anvil.
+    let horizon_client_lib::carrier_store::Opened::Live(mut carriers) = Store::open(world).unwrap()
+    else {
+        panic!("expected live carrier store");
+    };
+    carriers.commit().unwrap();
+    drop(carriers);
+    run_world(world, Format::Native);
+
+    let horizon_client_lib::carrier_store::Opened::Live(mut carriers) = Store::open(world).unwrap()
+    else {
+        panic!("expected live native carrier store");
+    };
+    carriers
+        .begin(OpKind::Disassemble, 55, 1, "minecraft:overworld")
+        .unwrap();
+    drop(carriers);
+    fail_world(world, Format::Anvil, "unfinished carrier transfer");
     assert!(!world.join(save::CONVERT_JOURNAL).exists());
 }
 

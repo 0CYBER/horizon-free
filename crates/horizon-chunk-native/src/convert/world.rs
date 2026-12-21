@@ -377,10 +377,41 @@ pub(crate) fn convert_world_inner(
         }
     };
 
-    if into == Format::Native {
+    if !resuming {
         match CarrierStore::open(&world) {
             Ok(Opened::NeverUsed) => (),
-            Ok(Opened::Live(_)) => return Err("carrier worlds require Anvil chunk storage".into()),
+            Ok(Opened::Live(store)) => {
+                if store.journal().in_progress.is_some() {
+                    return Err(
+                        "world has an unfinished carrier transfer; open the world to recover it before converting"
+                            .into(),
+                    );
+                }
+                for &(uuid, generation) in &store.journal().carriers {
+                    let path = store.carrier_path(uuid, generation);
+                    let bytes = horizon_client_lib::carrier_store::read_bounded(
+                        &path,
+                        horizon_world::carrier::codec::MAX_INPUT_BYTES,
+                    )
+                    .map_err(|error| {
+                        format!(
+                            "cannot convert carrier world: listed carrier {uuid:032x}-{generation} does not read: {error}"
+                        )
+                    })?;
+                    let carrier =
+                        horizon_world::carrier::codec::decode(&bytes).map_err(|error| {
+                            format!(
+                                "cannot convert carrier world: listed carrier {uuid:032x}-{generation} does not decode: {error}"
+                            )
+                        })?;
+                    if carrier.uuid() != uuid || carrier.generation() != generation {
+                        return Err(format!(
+                            "cannot convert carrier world: listed carrier {uuid:032x}-{generation} identity mismatch"
+                        )
+                        .into());
+                    }
+                }
+            }
             Err(error) => return Err(format!("cannot convert carrier world: {error}").into()),
         }
     }

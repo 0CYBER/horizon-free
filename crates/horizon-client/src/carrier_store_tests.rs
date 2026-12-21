@@ -809,3 +809,50 @@ fn transfer_opens_do_not_widen_retention_eligibility() {
     next_session.finish_retention().unwrap();
     assert!(!next_session.journal().tombstoned(uuid, generation));
 }
+
+#[test]
+fn native_world_first_use_writes_flag_to_level_horizon_dat_and_preserves_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("data")).unwrap();
+    let real_level = Tag::compound([(
+        "Data",
+        Tag::compound([("DataVersion", Tag::Int(horizon_core::version::DATA_VERSION))]),
+    )]);
+    crate::save::write_dat(&root.join(crate::save::NATIVE_LEVEL), real_level).unwrap();
+    crate::save::write_native_guard(root).unwrap();
+
+    assert!(!crate::carrier_store::in_use_flag(root));
+    let store = Store::first_use(root, true).unwrap();
+    assert!(store.journal().carriers.is_empty());
+    drop(store);
+
+    // The in-use flag lives in level.horizon.dat, leaving the level.dat native guard untouched.
+    assert!(crate::carrier_store::in_use_flag(root));
+    let guard = crate::save::read_dat(&root.join("level.dat")).unwrap();
+    assert!(crate::save::is_native_guard(&guard));
+    assert!(guard.get("Data").and_then(|d| d.get(IN_USE_FLAG)).is_none());
+    match Store::open(root) {
+        Ok(Opened::Live(_)) => {}
+        other => panic!("native world carrier store must reopen, got {other:?}"),
+    }
+
+    // Deleting the journal slots while level.horizon.dat carries the flag must refuse as missing.
+    fs::remove_file(root.join("data").join(SLOTS[0])).unwrap();
+    let _ = fs::remove_file(root.join("data").join(SLOTS[1]));
+    assert_eq!(
+        Store::open(root).unwrap_err(),
+        Refusal::MissingStore { flag: true }
+    );
+
+    // A native world with a missing level.dat guard is refused before writing slot 0.
+    let bad = tempfile::tempdir().unwrap();
+    fs::create_dir_all(bad.path().join("data")).unwrap();
+    crate::save::write_dat(
+        &bad.path().join(crate::save::NATIVE_LEVEL),
+        Tag::compound([("Data", Tag::Compound(Default::default()))]),
+    )
+    .unwrap();
+    assert!(Store::first_use(bad.path(), true).is_err());
+    assert!(!bad.path().join("data").join(SLOTS[0]).exists());
+}

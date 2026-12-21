@@ -1437,3 +1437,158 @@ fn generations_advance_checked_and_stale_handles_refuse() {
     );
     assert_eq!(maxed.journal(), &before);
 }
+
+#[test]
+fn recover_with_routes_through_custom_recovery_chunks() {
+    use crate::carrier_store::{RecoveryChunks, recover_with};
+    use std::collections::HashMap;
+
+    struct MemoryChunks {
+        chunks: HashMap<[i32; 2], NamedTag>,
+        fail_write: bool,
+    }
+    impl RecoveryChunks for MemoryChunks {
+        fn read_chunk(&mut self, chunk: [i32; 2]) -> Result<NamedTag, RecoveryRefused> {
+            self.chunks
+                .get(&chunk)
+                .cloned()
+                .ok_or(RecoveryRefused::Region {
+                    chunk: (chunk[0], chunk[1]),
+                    why: Strict::Missing,
+                })
+        }
+        fn write_chunk(&mut self, chunk: [i32; 2], root: NamedTag) -> Result<(), RecoveryRefused> {
+            if self.fail_write {
+                return Err(RecoveryRefused::Io("simulated write failure".into()));
+            }
+            self.chunks.insert(chunk, root);
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new("recover-with-custom");
+    let mut store = fixture.store();
+    let cell_pos = [0, 0, 0];
+    let items = vec![1u8, 2, 3];
+    let entity_tag = Tag::compound([
+        ("id", Tag::String("minecraft:chest".into())),
+        ("x", Tag::Int(cell_pos[0])),
+        ("y", Tag::Int(cell_pos[1])),
+        ("z", Tag::Int(cell_pos[2])),
+        ("Items", Tag::ByteArray(items.clone())),
+    ]);
+    let entity_bytes = nbt::write_named(
+        &NamedTag {
+            name: "".into(),
+            tag: entity_tag.clone(),
+        },
+        nbt::Limits::saved(),
+    )
+    .unwrap();
+    let carrier = Carrier::new(
+        99,
+        1,
+        0,
+        horizon_world::carrier::contact::RigidTransform::identity_at(
+            horizon_core::geometry::Vec3::new(0.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        vec![
+            Cell::new(
+                LocalPos::new(0, 0, 0),
+                "minecraft:chest",
+                vec![("facing".into(), "north".into())],
+                Some(entity_bytes),
+            )
+            .unwrap(),
+        ],
+    )
+    .unwrap();
+    let carrier_bytes = codec::encode(&carrier).unwrap();
+    store.write_carrier(99, 1, &carrier_bytes).unwrap();
+    let op_id = store
+        .begin(OpKind::Assemble, 99, 1, "minecraft:overworld")
+        .unwrap();
+    let op = Operation {
+        op_id,
+        kind: OpKind::Assemble,
+        uuid: 99,
+        generation: 1,
+        dimension: "minecraft:overworld".into(),
+        cells: vec![OperationCell {
+            world: cell_pos,
+            local: [0, 0, 0],
+            before: CellImage {
+                name: "minecraft:chest".into(),
+                properties: vec![("facing".into(), "north".into())],
+                entity: Some(entity_tag),
+            },
+            after: CellImage {
+                name: "minecraft:air".into(),
+                properties: Vec::new(),
+                entity: None,
+            },
+        }],
+    };
+    store
+        .write_operation(op_id, &encode_operation(&op).unwrap())
+        .unwrap();
+
+    // Missing chunk refuses without committing the journal.
+    let mut memory = MemoryChunks {
+        chunks: HashMap::new(),
+        fail_write: false,
+    };
+    assert!(matches!(
+        recover_with(
+            &mut store,
+            &mut memory,
+            &AllStatesKnown,
+            "minecraft:overworld"
+        ),
+        Err(RecoveryRefused::Region {
+            chunk: (0, 0),
+            why: Strict::Missing,
+        })
+    ));
+    assert!(store.journal().in_progress.is_some());
+
+    // Write failure refuses without committing the journal.
+    memory
+        .chunks
+        .insert([0, 0], chunk_root(chest_state_tag(), &[(cell_pos, items)]));
+    memory.fail_write = true;
+    assert!(matches!(
+        recover_with(
+            &mut store,
+            &mut memory,
+            &AllStatesKnown,
+            "minecraft:overworld"
+        ),
+        Err(RecoveryRefused::Io(_))
+    ));
+    assert!(store.journal().in_progress.is_some());
+
+    // Succeeding write applies the after-image and commits the journal.
+    memory.fail_write = false;
+    let report = recover_with(
+        &mut store,
+        &mut memory,
+        &AllStatesKnown,
+        "minecraft:overworld",
+    )
+    .unwrap();
+    assert_eq!(report.applied, 1);
+    assert_eq!(report.verified, 0);
+    assert!(store.journal().in_progress.is_none());
+    assert!(store.journal().lists(99, 1));
+    let replayed = ChunkData::new(memory.chunks[&[0, 0]].clone()).unwrap();
+    assert_eq!(
+        replayed
+            .block(BlockPos::new(0, 0, 0))
+            .unwrap()
+            .unwrap()
+            .name,
+        "minecraft:air"
+    );
+}

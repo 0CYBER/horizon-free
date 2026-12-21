@@ -339,6 +339,39 @@ impl Backend for NativeBackend {
         )
     }
 
+    fn load_chunk_strict(
+        &self,
+        x: i32,
+        z: i32,
+        context: &BackendContext<'_>,
+    ) -> Result<Option<BackendChunk>> {
+        self.check_shape(context.shape)?;
+        let _read = self.positions.read((x, z));
+        self.read(
+            || format!("strict load chunk {x},{z}"),
+            || {
+                let Some((base, delta)) = self.pair(x, z)? else {
+                    return Ok(None);
+                };
+                if is_native_record(&base) {
+                    let chunk =
+                        self.decoder
+                            .decode_with_delta_strict(&base, delta.as_deref(), context)?;
+                    if (chunk.x, chunk.z) != (x, z) {
+                        return Err("chunk coordinates disagree with the native key".into());
+                    }
+                    self.check_failure()?;
+                    Ok(Some(BackendChunk::Chunk(chunk)))
+                } else {
+                    let tag = read_tag_with_delta(&base, delta.as_deref())?;
+                    check_tag_position(&tag, x, z)?;
+                    self.check_failure()?;
+                    Ok(Some(BackendChunk::Tag(tag)))
+                }
+            },
+        )
+    }
+
     fn read_tag(&self, folder: &str, x: i32, z: i32) -> Result<Option<NamedTag>> {
         let kind = kind(folder)?;
         let _read = self.positions.read((x, z));

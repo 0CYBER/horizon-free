@@ -1,7 +1,7 @@
 use super::{
-    ATTACHMENTS_KEY, BIOME_STRATEGY, BackendContext, BlockState, Chunk, HashSet, NamedTag,
-    PalettedContainer, Result, Tag, block_strategy, decode_rest, decode_saved_full, encode_rest,
-    fluid_id, number,
+    ATTACHMENTS_KEY, BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, BackendContext, BlockState, Chunk,
+    HashSet, NamedTag, PalettedContainer, Result, Tag, block_strategy, decode_rest,
+    decode_saved_full, encode_rest, fluid_id, number,
 };
 use horizon_core::paletted::Strategy;
 use std::collections::HashMap;
@@ -33,6 +33,7 @@ pub fn decode_saved_full_strict(root: &NamedTag, context: &BackendContext<'_>) -
             "legacy inline entities must be moved by the world upgrader before conversion".into(),
         );
     }
+    let block_biomes = number(tag.get("DataVersion")).is_some_and(|v| v >= 5116);
     let mut seen = HashSet::new();
     for section in sections {
         let y = integer(section.get("Y"))
@@ -90,7 +91,12 @@ pub fn decode_saved_full_strict(root: &NamedTag, context: &BackendContext<'_>) -
                             Ok(id.0)
                         })
                     } else {
-                        check_palette(value, BIOME_STRATEGY, |entry| {
+                        let strategies: &[Strategy] = if block_biomes {
+                            &[BLOCK_BIOME_STRATEGY, BIOME_STRATEGY]
+                        } else {
+                            &[BIOME_STRATEGY]
+                        };
+                        check_palette_any(value, strategies, |entry| {
                             if !inside {
                                 return Err("biome outside the dimension height".into());
                             }
@@ -144,10 +150,23 @@ fn check_palette(
     strategy: Strategy,
     resolve: impl Fn(&Tag) -> Result<u32>,
 ) -> Result<()> {
+    check_palette_any(container, &[strategy], resolve)
+}
+
+fn check_palette_any(
+    container: &Tag,
+    strategies: &[Strategy],
+    resolve: impl Fn(&Tag) -> Result<u32>,
+) -> Result<()> {
     let Some(Tag::List(palette)) = container.get("palette") else {
         return Err("missing or invalid palette list".into());
     };
-    if palette.len() > strategy.entries() {
+    let max_entries = strategies
+        .iter()
+        .map(|strategy| strategy.entries())
+        .max()
+        .unwrap_or(0);
+    if palette.len() > max_entries {
         return Err("palette has more entries than the section".into());
     }
     let data = match container.get("data") {
@@ -165,9 +184,23 @@ fn check_palette(
         return Err("unsupported palette container field".into());
     }
     let palette = palette.iter().map(resolve).collect::<Result<Vec<_>>>()?;
-    PalettedContainer::from_packed(strategy, palette, data.as_deref())
-        .map_err(|error| format!("invalid packed data: {error}"))?;
-    Ok(())
+    let mut first_error = None;
+    for &strategy in strategies {
+        if palette.len() > strategy.entries() {
+            first_error
+                .get_or_insert_with(|| "palette has more entries than the section".to_string());
+            continue;
+        }
+        match PalettedContainer::from_packed(strategy, palette.clone(), data.as_deref()) {
+            Ok(_) => return Ok(()),
+            Err(error) => {
+                first_error.get_or_insert_with(|| format!("invalid packed data: {error}"));
+            }
+        }
+    }
+    Err(first_error
+        .unwrap_or_else(|| "invalid packed data".to_string())
+        .into())
 }
 
 fn check_ticks(
