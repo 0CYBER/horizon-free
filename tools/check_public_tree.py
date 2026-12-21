@@ -158,9 +158,15 @@ def promisor_remotes():
 
 def missing_objects(shas):
     """The ids among `shas` the object database lacks, without fetching any of them."""
+    env = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
     result = subprocess.run(["git", "--no-replace-objects", "cat-file", "--batch-check"],
-                            input=("\n".join(shas) + "\n").encode("ascii"), capture_output=True,
-                            env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+                            input=("\n".join(shas) + "\n").encode("ascii"), capture_output=True, env=env)
+    if result.returncode != 0 and b"lazy fetching disabled" in result.stderr:
+        # Some git versions (2.43 does) stop at the first promised object instead of printing it as missing:
+        # ask about each one alone.
+        return [sha for sha in shas
+                if subprocess.run(["git", "--no-replace-objects", "cat-file", "-e", sha],
+                                  capture_output=True, env=env).returncode != 0]
     if result.returncode != 0:
         raise RuntimeError(f"git cat-file --batch-check failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return [line.split()[0] for line in result.stdout.decode("utf-8", "replace").splitlines()
