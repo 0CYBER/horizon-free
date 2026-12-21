@@ -36,9 +36,7 @@ JSON / callgrind text (import this module; no box needed).
 
 import argparse
 import base64
-import hashlib
 import json
-import os
 import re
 import shlex
 import shutil
@@ -559,12 +557,6 @@ def load_run_docs(results_dir):
                 doc = None
         (branch_docs if side == "branch" else base_docs).append((doc, None if failed else wall))
     return base_docs, branch_docs
-
-
-def sha256_file(p):
-    h = hashlib.sha256()
-    h.update(Path(p).read_bytes())
-    return h.hexdigest()
 
 
 def compare_from_results(results_dir, tag, extra_meta, remote_ok=True):

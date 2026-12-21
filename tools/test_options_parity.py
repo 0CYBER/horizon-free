@@ -7,7 +7,6 @@ Opt::PanoramaSpeed label (the same percent helper the file-backed options use)
 on the probe. The Rust probe normalizes Horizon's intentional 33..128
 render-distance extension to vanilla's default; a Rust slider/persistence
 regression covers the extended range."""
-from pathlib import Path
 import random
 import shutil
 import zipfile
@@ -48,12 +47,6 @@ TAIL = 'musicFrequency:"FREQUENT"\nmodelPart_hat:false\n'  # shows whether a loa
 # range the stored unit-double options are validated to -- several (0.70, 0.57,
 # ...) truncate a whole percent low if the stored double is narrowed to f32 first.
 PERCENT_VALUES = [f'{i / 100:.2f}' for i in range(101)]
-
-
-def option_keys():
-    """Option-instance keys, read from the Rust table through the probe-independent
-    list below (generated from VanillaOptionsTableExporter output)."""
-    return ALL_KEYS
 
 
 # Every key the 26.4 Options writes, in processing order (verified by the

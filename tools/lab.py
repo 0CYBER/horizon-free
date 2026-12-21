@@ -447,16 +447,6 @@ def launcher_assets(manifest, minecraft=None):
     return assets, index
 
 
-def launcher_object(assets, checksum):
-    """One verified object from the launcher's asset store."""
-    path = assets / "objects" / checksum[:2] / checksum
-    if not path.is_file():
-        raise FileNotFoundError(f"Missing asset object {path}. Play the pinned version once in the official launcher.")
-    if digest(path, "sha1") != checksum:
-        raise ValueError(f"Corrupt asset object {path}; let the launcher repair it")
-    return path
-
-
 def config():
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     return lock, LOCAL / "minecraft" / pinned_version()

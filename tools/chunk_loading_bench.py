@@ -51,7 +51,6 @@ phase name appears on both sides.
 
 import argparse
 import base64
-import hashlib
 import json
 import re
 import shlex
@@ -82,14 +81,6 @@ def mad(values, med=None):
         return 0.0
     m = median(values) if med is None else med
     return float(statistics.median(abs(v - m) for v in values))
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 # --------------------------------------------------------------------------

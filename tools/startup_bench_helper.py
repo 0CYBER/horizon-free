@@ -31,10 +31,8 @@ Exit codes: 0 ok, 2 box/build/run failure, 3 identical binaries without
 This module is also the shared library for `startup_callgrind_compare.py`.
 """
 import argparse
-import hashlib
 import json
 import pathlib
-import shutil
 import statistics
 import subprocess
 import sys
@@ -210,14 +208,6 @@ def copy_back(box_id, runid, local_out):
         log(f"ERROR: rsync back failed ({p.returncode}); results are missing or stale:\n{p.stderr[-2000:]}")
         return None
     return local_out
-
-
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 RUNNER_PY = r'''

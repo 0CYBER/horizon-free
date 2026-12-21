@@ -11,7 +11,6 @@ the block under test.
 import argparse
 import json
 import os
-import random
 import subprocess
 try:
     from . import lab, test_rust_parity as base
@@ -104,10 +103,6 @@ def argument_parser(description):
     parser.add_argument('--events', action='store_true', help='deprecated; side-effect logs are always compared')
     parser.add_argument('--ignore', default='', help='comma separated line prefixes to ignore when comparing (e.g. S,G)')
     return parser
-
-
-def blocks_of(facts):
-    return facts.names
 
 
 def run(command, **kwargs):

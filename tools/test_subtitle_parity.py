@@ -41,14 +41,6 @@ def subtitle_keys(resources):
     return keys
 
 
-def unit(rng):
-    while True:
-        v = [rng.uniform(-1, 1) for _ in range(3)]
-        n = math.sqrt(sum(x * x for x in v))
-        if n > 0.1:
-            return [x / n for x in v]
-
-
 def listener(rng, pos):
     yaw, pitch = rng.uniform(-180, 180), rng.uniform(-90, 90)
     y, p = math.radians(yaw), math.radians(pitch)

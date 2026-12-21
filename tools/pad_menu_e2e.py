@@ -3144,10 +3144,6 @@ def open_book(game, *recipes, player='@s', command=None):
     return x + w / 2, y + h / 2
 
 
-def counts(game):
-    return game.ctl('inventory')['counts']
-
-
 def grid(game):
     return {s['slot']: s['count'] for s in game.ctl('screen')['slots'] if 100 <= s['slot'] < 109 and s['item']}
 
