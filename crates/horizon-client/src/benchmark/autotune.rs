@@ -1,162 +1,101 @@
 //! Local-only graphics trial workloads driven through the game's control queue.
 
 use std::fs;
-use std::io::BufWriter;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use horizon_bench::{Frames, Report};
-use horizon_core::position::BlockPos;
-use horizon_world::registry::BlockStateId;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
 use super::{
-    Control, SCENES, fly, fps_metrics, frames_of, hold_scene, load_scene, ms, near, poll,
-    timing_metrics, wait_loaded,
+    Control, SCENES, SEED, Setup, WORLD, fly, fps_metrics, frames_of, hold_scene, load_scene,
+    mark_world, near, poll, timing_metrics, view_chunks, wait_loaded, wait_loaded_with,
 };
 
-const PACK_PROBE: &str = "benchmark-fixture pack";
+/// `autotune-world-N`: generate the trials' world out to render distance N.
+pub const WORLD_SCENARIO: &str = "autotune-world-";
+/// Written into the worker's game directory as the world generates: the fraction done, 0 to 1.
+pub const WORLD_PROGRESS_FILE: &str = "world-progress.txt";
+/// Written when the world is saved: a [`WorldGeneration`].
+pub const WORLD_GENERATION_FILE: &str = "world-generation.json";
 const WEATHER_PROBE: &str = "benchmark-fixture weather";
 const READY: Duration = Duration::from_secs(15);
+/// Frames drawn and thrown away in each scene before it is measured: pipelines, caches and
+/// the first load of the scene's assets.
+const WARMUP_SECONDS: u32 = 1;
 
-pub const AUTOTUNE_PACK_ID: &str = "file/horizon-autotune";
-pub const AUTOTUNE_PACK_BLOCK: &str = "minecraft:purple_glazed_terracotta";
-const PACK_TEXTURES: u32 = 16;
-const TEXTURE_SIZE: u32 = 64;
-const TEXTURE_FRAMES: u32 = 4;
+/// What generating the world cost, so a supervisor can project how long a larger one takes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorldGeneration {
+    pub radius: u32,
+    /// Chunks this run generated, not ones it loaded from an earlier save.
+    pub chunks: u64,
+    pub seconds: f64,
+}
+
+/// Opens (or continues) the trials' world and loads it out to `radius` around where the
+/// trials fly, so the game saves it on quit. The caller reads [`WORLD_GENERATION_FILE`].
+pub(super) fn build_world(
+    control: &Control,
+    setup: &Setup,
+    radius: u32,
+) -> Result<PathBuf, String> {
+    let generated = |control: &Control| control.status()["generated_chunks"].as_u64().unwrap_or(0);
+    let before = generated(control);
+    super::check_world_owned(&setup.game_dir)?;
+    control.call(&format!("open {WORLD} {SEED} creative"))?;
+    mark_world(&setup.game_dir)?;
+    let begun = Instant::now();
+    // The player spawns once the world opens; teleporting before that has no one to move.
+    poll(control, super::LOAD_LIMIT, |status| {
+        !status["player"]["position"].is_null() && status["screen"] != "title"
+    })?;
+    // The game loads out to its own render distance: a world "of radius N" is only built when that is N.
+    let active = control.status()["render_distance"].as_u64();
+    if active != Some(u64::from(radius)) {
+        return Err(format!(
+            "the world was requested at radius {radius}, but the game's render distance is {}",
+            active.map_or_else(|| "unknown".to_owned(), |d| d.to_string())
+        ));
+    }
+    let need = view_chunks(u64::from(radius)).max(1) as f64;
+    let (_, start, end, pitch) = SCENES[1];
+    let progress = setup.game_dir.join(WORLD_PROGRESS_FILE);
+    let mut last = Instant::now() - Duration::from_secs(1);
+    for (index, spot) in [start, end].into_iter().enumerate() {
+        hold_scene(control, spot, spot, pitch)?;
+        wait_loaded_with(control, near(spot), &mut |status| {
+            if last.elapsed() >= Duration::from_millis(250) {
+                let have = status["chunks"].as_u64().unwrap_or(0) as f64;
+                let done = (index as f64 + (have / need).min(1.0)) / 2.0;
+                let _ = fs::write(&progress, format!("{done:.3}"));
+                last = Instant::now();
+            }
+        })?;
+    }
+    let result = WorldGeneration {
+        radius,
+        chunks: generated(control).saturating_sub(before),
+        seconds: begun.elapsed().as_secs_f64(),
+    };
+    let path = setup.game_dir.join(WORLD_GENERATION_FILE);
+    fs::write(
+        &path,
+        serde_json::to_vec(&result).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(path)
+}
 
 pub(super) const fn repeats(thorough: bool) -> u32 {
     if thorough { 2 } else { 1 }
 }
 
-fn sprite(index: u32) -> String {
-    format!("block/horizon_autotune_{index}")
-}
-
-/// Builds the trial pack in an isolated worker game directory. Select it by
-/// [`AUTOTUNE_PACK_ID`] in that directory's options before starting the worker.
-pub fn prepare_autotune_pack(game_dir: &Path) -> Result<(), String> {
-    let root = game_dir.join("resourcepacks/horizon-autotune");
-    let assets = root.join("assets/minecraft");
-    let write =
-        |path: &Path, value: Value| fs::write(path, value.to_string()).map_err(|e| e.to_string());
-    for dir in ["blockstates", "models/block", "textures/block"] {
-        fs::create_dir_all(assets.join(dir)).map_err(|e| e.to_string())?;
-    }
-    let (major, minor) = horizon_core::version::RESOURCE_PACK_FORMAT;
-    write(
-        &root.join("pack.mcmeta"),
-        json!({"pack": {
-            "description": "Horizon",
-            "min_format": [major, minor], "max_format": [major, minor],
-        }}),
-    )?;
-    write(
-        &assets.join("blockstates/purple_glazed_terracotta.json"),
-        json!({
-            "variants": {"": {"model": "minecraft:block/horizon_autotune"}}
-        }),
-    )?;
-
-    // A grid of extruded tiles, each with its own animated sprite. The scene
-    // exposes their top and side faces rather than just loading unused textures.
-    let mut elements = Vec::with_capacity(PACK_TEXTURES as usize);
-    let mut textures = serde_json::Map::new();
-    textures.insert("particle".into(), json!(format!("minecraft:{}", sprite(0))));
-    let mut pixels =
-        Vec::with_capacity((TEXTURE_FRAMES * TEXTURE_SIZE * TEXTURE_SIZE * 4) as usize);
-    for index in 0..PACK_TEXTURES {
-        let name = sprite(index);
-        let key = format!("tile{index}");
-        textures.insert(key.clone(), json!(format!("minecraft:{name}")));
-        let texture = format!("#{key}");
-        let faces: serde_json::Map<_, _> = ["up", "north", "south", "east", "west"]
-            .into_iter()
-            .map(|face| {
-                (
-                    face.to_owned(),
-                    json!({"texture": texture, "uv": [0, 0, 16, 16]}),
-                )
-            })
-            .collect();
-        let (x, z) = (4 * (index % 4), 4 * (index / 4));
-        elements.push(json!({
-            "from": [x, 0, z], "to": [x + 3, 4 + index % 7, z + 3], "faces": faces
-        }));
-
-        pixels.clear();
-        for frame in 0..TEXTURE_FRAMES {
-            for y in 0..TEXTURE_SIZE {
-                for x in 0..TEXTURE_SIZE {
-                    let stripe = ((x / 4) ^ (y / 4) ^ frame) & 1;
-                    pixels.extend([
-                        (17 * index + 31 * frame) as u8,
-                        (4 * x + 19 * index) as u8,
-                        (3 * y + 64 * stripe + 13 * frame) as u8,
-                        255,
-                    ]);
-                }
-            }
-        }
-        let file = fs::File::create(assets.join(format!("textures/{name}.png")))
-            .map_err(|e| e.to_string())?;
-        let mut png = png::Encoder::new(
-            BufWriter::new(file),
-            TEXTURE_SIZE,
-            TEXTURE_SIZE * TEXTURE_FRAMES,
-        );
-        png.set_color(png::ColorType::Rgba);
-        png.set_depth(png::BitDepth::Eight);
-        let mut writer = png.write_header().map_err(|e| e.to_string())?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|e| e.to_string())?;
-        writer.finish().map_err(|e| e.to_string())?;
-        write(
-            &assets.join(format!("textures/{name}.png.mcmeta")),
-            json!({"animation": {"frametime": 2}}),
-        )?;
-    }
-    write(
-        &assets.join("models/block/horizon_autotune.json"),
-        json!({"textures": textures, "elements": elements}),
-    )
-}
-
-/// Verifies the live baked block model names all of the pack's animated sprite
-/// layers; finding a folder on disk would not detect asset-loading fallbacks.
-pub fn autotune_pack_loaded(render: &crate::assets::RenderAssets, state: BlockStateId) -> bool {
-    let Ok(models) = render.model_catalog.collect(state, BlockPos::new(0, 0, 0)) else {
-        return false;
-    };
-    (0..PACK_TEXTURES).all(|index| {
-        let Some(&layer) = render
-            .sprite_layers
-            .get(&format!("minecraft:{}", sprite(index)))
-        else {
-            return false;
-        };
-        models
-            .iter()
-            .any(|(_, model)| model.faces.iter().any(|face| face.layer == layer))
-            && render.animations.iter().any(|animation| {
-                animation.layer == layer && animation.frame_count() == TEXTURE_FRAMES as usize
-            })
-    })
-}
-
-pub(super) fn check_pack(control: &Control) -> Result<(), String> {
-    if control.call(PACK_PROBE)?["pack_loaded"] == true {
-        Ok(())
-    } else {
-        Err(format!(
-            "the benchmark resource pack was not applied: select {AUTOTUNE_PACK_ID} in the worker's game directory"
-        ))
-    }
-}
-
+/// Three scenes, each warmed up once and then sampled per repeat in turn, so a slow drift in the
+/// machine lands on every scene alike: a flight over dense terrain, a crowd of mobs, and rain
+/// with a burst of smoke particles. World loading is not part of what is sampled.
 pub(super) fn measure(
     control: &Control,
     thorough: bool,
@@ -165,31 +104,25 @@ pub(super) fn measure(
 ) -> Result<(), String> {
     control.call("time 6000")?;
     weather(control, false)?;
-    let seconds = if thorough { 5 } else { 2 };
+    let seconds = if thorough { 4 } else { 2 };
     let count = repeats(thorough);
     let (_, start, end, pitch) = SCENES[1]; // The existing benchmark's seed-1234 forest.
-    let phase = "dense-terrain";
-    load_scene(control, phase, start, end, pitch, report)?;
-    let mut frames = Vec::with_capacity(count as usize);
-    for repeat in 0..count {
-        let mut sample = fly(
-            control,
-            phase,
-            start,
-            end,
-            f64::from(seconds),
-            pitch,
-            steady,
-        )?;
-        sample.repeat = repeat;
-        frames.push(sample);
-    }
-    record(report, phase, frames);
+    let [terrain, entities, particles] = ["dense-terrain", "entities", "particles-weather"];
+    let mut discard = Vec::new();
 
-    // Stay above the same forest columns so fixture setup does not dominate
-    // every trial with another full view load. Separate heights keep earlier
-    // workloads out of the view of later scenes.
-    let phase = "entities";
+    load_scene(control, terrain, start, end, pitch, report)?;
+    fly(
+        control,
+        terrain,
+        start,
+        end,
+        f64::from(WARMUP_SECONDS),
+        pitch,
+        &mut discard,
+    )?;
+
+    // Mobs stand above the same forest columns, at a height that keeps the terrain flight
+    // and the particle scene from seeing each other's fixtures.
     pose(control, 222.0, 24.0)?;
     for row in 0..6 {
         for col in 0..12 {
@@ -199,9 +132,9 @@ pub(super) fn measure(
             control.call(&format!("command summon minecraft:{kind} {x} 215.5 {z} {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"))?;
         }
     }
-    wait_for(phase, || {
-        let entities = control.call("entities 32")?;
-        Ok(entities["entities"].as_array().is_some_and(|list| {
+    wait_for(entities, || {
+        let list = control.call("entities 32")?;
+        Ok(list["entities"].as_array().is_some_and(|list| {
             list.iter()
                 .filter(|entity| {
                     entity["pos"][1] == 215.5
@@ -214,124 +147,43 @@ pub(super) fn measure(
                 == 72
         }))
     })?;
-    record(
-        report,
-        phase,
-        stationary(control, phase, seconds, count, steady)?,
-    );
+    stationary(control, entities, WARMUP_SECONDS, 0, &mut discard)?;
 
-    let phase = "block-entities";
-    pose(control, 195.0, 24.0)?;
-    let before = control.call("status")?["block_entities"]
-        .as_u64()
-        .ok_or("missing block entity count")?;
-    control.call(
-        "command fill -1107 188 -372 -1094 188 -361 minecraft:chest[facing=north,type=single] strict",
-    )?;
-    wait_for(phase, || {
-        Ok(control.call("status")?["block_entities"]
-            .as_u64()
-            .is_some_and(|n| n >= before + 168))
-    })?;
-    record(
-        report,
-        phase,
-        stationary(control, phase, seconds, count, steady)?,
-    );
-
-    let phase = "resource-pack";
-    let camera = pose(control, 156.0, 24.0)?;
-    let placed = Instant::now();
-    control.call(&format!(
-        "command fill -1107 149 -372 -1094 149 -357 {AUTOTUNE_PACK_BLOCK} strict"
-    ))?;
-    wait_for(phase, || {
-        Ok(
-            control.call("blocks -1107 149 -372 -1094 149 -357")?["counts"][AUTOTUNE_PACK_BLOCK]
-                == 224,
-        )
-    })?;
-    let loaded = wait_loaded(control, near(camera))?;
-    check_pack(control)?;
-    report.metric(
-        "chunks.resource-pack.load_ms",
-        &[ms(loaded.saturating_duration_since(placed))],
-    );
-    record(
-        report,
-        phase,
-        stationary(control, phase, seconds, count, steady)?,
-    );
-
-    let phase = "ui";
-    pose(control, 120.0, 16.0)?;
-    if control.call("open-inventory")?["screen"] != "creative" {
-        return Err("the creative inventory did not open over the world".into());
-    }
-    let frames = stationary(control, phase, seconds, count, steady)?;
-    let status = control.call("status")?;
-    if status["screen"] != "creative"
-        || status["renderer"]["drawn_sections"].as_u64().unwrap_or(0) == 0
-    {
-        return Err("the creative inventory did not draw over terrain".into());
-    }
-    control.call("key escape tap")?;
-    record(report, phase, frames);
-
-    let phase = "particles-weather";
-    pose(control, 120.0, 24.0)?;
-    weather(control, true)?;
-    let mut frames = Vec::with_capacity(count as usize);
+    let (mut terrain_frames, mut entity_frames, mut particle_frames) =
+        (Vec::new(), Vec::new(), Vec::new());
     for repeat in 0..count {
-        frames.push(sample_weather(control, phase, seconds, repeat, steady)?);
-    }
-    record(report, phase, frames);
-    weather(control, false)?;
-
-    let phase = "far-terrain";
-    let mut frames = Vec::with_capacity(count as usize);
-    let mut sampled_tiles = Vec::with_capacity(count as usize);
-    // Different, untouched corridors so the second pass cannot simply replay
-    // the first one's cached far tiles. Off still measures the same camera workload.
-    for (repeat, (start, end)) in [
-        ([560.0, 280.0, 860.0], [1072.0, 280.0, 860.0]),
-        ([-4096.0, 280.0, -4096.0], [-4096.0, 280.0, -3584.0]),
-    ]
-    .into_iter()
-    .take(count as usize)
-    .enumerate()
-    {
-        let load_name = if repeat == 0 {
-            phase
-        } else {
-            "far-terrain-repeat"
-        };
-        load_scene(control, load_name, start, end, 25.0, report)?;
-        let status = control.call("status")?;
-        let distance = status["lod"]["effective_distance"]
-            .as_u64()
-            .ok_or("missing far terrain distance")?;
-        let near = status["render_distance"]
-            .as_u64()
-            .ok_or("missing render distance")?;
-        let mut sampled = 0;
-        if distance > near {
-            wait_for(phase, || {
-                let status = control.call("status")?;
-                let lod = &status["lod"];
-                sampled = lod["sampled_target_tiles"]
-                    .as_u64()
-                    .ok_or("missing far terrain sample count")?;
-                Ok(lod["source"] == "integrated" && sampled > 0)
-            })?;
+        if repeat > 0 {
+            hold_scene(control, start, end, pitch)?;
+            wait_loaded(control, near(start))?;
         }
-        let mut sample = fly(control, phase, start, end, f64::from(seconds), 25.0, steady)?;
-        sample.repeat = repeat as u32;
-        frames.push(sample);
-        sampled_tiles.push(sampled as f64);
+        let mut sample = fly(
+            control,
+            terrain,
+            start,
+            end,
+            f64::from(seconds),
+            pitch,
+            steady,
+        )?;
+        sample.repeat = repeat;
+        terrain_frames.push(sample);
+
+        pose(control, 222.0, 24.0)?;
+        entity_frames.push(stationary(control, entities, seconds, repeat, steady)?);
+
+        pose(control, 120.0, 24.0)?;
+        weather(control, true)?;
+        if repeat == 0 {
+            sample_weather(control, particles, WARMUP_SECONDS, 0, &mut discard)?;
+        }
+        particle_frames.push(sample_weather(control, particles, seconds, repeat, steady)?);
+        if repeat + 1 < count {
+            weather(control, false)?;
+        }
     }
-    report.metric("workload.far-terrain.sampled_tiles", &sampled_tiles);
-    record(report, phase, frames);
+    record(report, terrain, terrain_frames);
+    record(report, entities, entity_frames);
+    record(report, particles, particle_frames);
     Ok(())
 }
 
@@ -411,18 +263,13 @@ fn stationary(
     control: &Control,
     phase: &str,
     seconds: u32,
-    count: u32,
+    repeat: u32,
     steady: &mut Vec<(Instant, Instant)>,
-) -> Result<Vec<Frames>, String> {
-    let line = format!("bench {seconds} raw");
-    (0..count)
-        .map(|repeat| {
-            let begin = Instant::now();
-            let reply = control.call(&line)?;
-            steady.push((begin, Instant::now()));
-            frames_of(&reply, phase, repeat)
-        })
-        .collect()
+) -> Result<Frames, String> {
+    let begin = Instant::now();
+    let reply = control.call(&format!("bench {seconds} raw"))?;
+    steady.push((begin, Instant::now()));
+    frames_of(&reply, phase, repeat)
 }
 
 fn record(report: &mut Report, phase: &str, frames: Vec<Frames>) {

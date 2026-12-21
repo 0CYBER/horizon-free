@@ -903,18 +903,6 @@ impl Game<'_> {
                 ) =>
             {
                 match words.get(1).copied() {
-                    Some("pack") => {
-                        use horizon_client::benchmark::{
-                            AUTOTUNE_PACK_BLOCK, autotune_pack_loaded,
-                        };
-                        let pack_loaded = self
-                            .pack
-                            .assets
-                            .registry
-                            .default_state(AUTOTUNE_PACK_BLOCK)
-                            .is_some_and(|state| autotune_pack_loaded(&self.pack.render, state));
-                        Ok(Some(json!({ "pack_loaded": pack_loaded })))
-                    }
                     Some("weather") => Ok(Some(
                         json!({ "rain_level": self.world.weather.rain_level.1 }),
                     )),
@@ -934,7 +922,7 @@ impl Game<'_> {
                         Ok(Some(json!({ "queued": made(self) - before })))
                     }
                     _ => {
-                        Err("benchmark-fixture pack|weather|particle campfire_signal_smoke".into())
+                        Err("benchmark-fixture weather|particle campfire_signal_smoke".into())
                     }
                 }
             }

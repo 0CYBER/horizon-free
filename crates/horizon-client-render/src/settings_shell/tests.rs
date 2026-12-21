@@ -904,3 +904,13 @@ fn tab_highlight_slides_snapped_to_gui_pixels_and_settles() {
         assert!(shell.tab_slide.is_none());
     });
 }
+
+#[test]
+fn rows_side_by_side_tile_the_line_with_a_gap() {
+    let cols = Columns::of(427.0, 240.0);
+    let slots: Vec<[f32; 4]> = (0..3).map(|i| cols.slot(100.0, (i, 3))).collect();
+    assert_eq!(slots[0][0], cols.list_x);
+    assert!((slots[2][0] + slots[2][2] - (cols.list_x + cols.list_w)).abs() < 1e-3);
+    assert!((slots[1][0] - (slots[0][0] + slots[0][2]) - 4.0).abs() < 1e-3);
+    assert!((slots[0][2] - slots[2][2]).abs() < 1e-3);
+}

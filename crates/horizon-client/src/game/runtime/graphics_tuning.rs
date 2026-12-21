@@ -1,11 +1,16 @@
 //! Supervises graphics benchmark workers without giving them the player's game directory.
 use horizon_bench::autotune::{
-    Failure, Group, Identity, Mode, Outcome, Profile, SESSION_VERSION, Session,
+    Basis, Failure, Identity, Limit, Mode, Outcome, Preset, Profile, SESSION_VERSION,
+    Session,
 };
 use horizon_bench::{Gpu, Report};
-use horizon_client::graphics::{GpuCullingMode, Graphics, GraphicsApi, PresentMode};
+use horizon_client::benchmark::{
+    WORLD, WORLD_GENERATION_FILE, WORLD_PROGRESS_FILE, WORLD_SCENARIO, WorldGeneration,
+};
+use horizon_client::graphics::{Graphics, GraphicsApi};
 use horizon_client::graphics_ui::{
-    BenchmarkAction, BenchmarkChange, BenchmarkOutcome, BenchmarkResult, BenchmarkView,
+    BenchmarkAction, BenchmarkChange, BenchmarkLimit, BenchmarkOutcome,
+    BenchmarkPreset, BenchmarkPresetView, BenchmarkReason, BenchmarkResult, BenchmarkView,
 };
 use horizon_client::settings::Settings;
 use serde::{Deserialize, Serialize};
@@ -17,7 +22,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "graphics_tuning/world.rs"]
+mod world;
+
 const STATE_DIR: &str = "graphics-benchmark";
+/// A world generation that takes longer than this is abandoned.
+const GENERATION_LIMIT: Duration = Duration::from_secs(20 * 60);
 const WORKER_ENV: &str = "HORIZON_GRAPHICS_BENCHMARK_WORKER";
 
 /// A single writer per instance. The lock is released by the OS if the supervisor dies.
@@ -60,63 +70,131 @@ impl Journal {
         resources: &Path,
         mode: Mode,
         profile: &Profile,
+        world: &world::Cache,
     ) -> Result<Report, Failure> {
         let scratch = Scratch::new(&self.dir).map_err(|_| Failure::Unavailable)?;
         prepare_worker(&scratch.0, profile).map_err(|error| {
             log::warn!("Horizon graphics benchmark: couldn't prepare a trial: {error}");
             Failure::Unavailable
         })?;
-        let game = std::env::current_exe().map_err(|_| Failure::Unavailable)?;
-        let log = File::create(scratch.0.join("worker.log")).map_err(|_| Failure::Unavailable)?;
-        let stderr = log.try_clone().map_err(|_| Failure::Unavailable)?;
-        let child = Command::new(game)
-            .current_dir(&scratch.0)
-            .arg("--game-dir")
-            .arg(&scratch.0)
-            .arg("--resources")
-            .arg(resources)
-            .args(["--benchmark", mode.scenario(), "--no-pause"])
-            .env(WORKER_ENV, "1")
-            .env("HORIZON_HOME", scratch.0.join("home"))
-            .env("HORIZON_LAUNCHER_HOME", scratch.0.join("launcher"))
-            .env("XDG_DATA_HOME", scratch.0.join("data"))
-            .env("XDG_CONFIG_HOME", scratch.0.join("config"))
-            .env("HORIZON_LAUNCHER_TRASH", scratch.0.join("trash"))
-            .env("HORIZON_LAUNCHER_CLIPBOARD", scratch.0.join("clipboard"))
-            .env("HORIZON_LAUNCHER_DESKTOP", scratch.0.join("desktop"))
-            .env("HORIZON_LAUNCHER_NO_SELF_UPDATE", "1")
-            .env("HORIZON_NO_AUDIO", "1")
-            .env_remove("HORIZON_GRAPHICS_API")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(stderr))
-            .spawn()
+        world
+            .copy_to(
+                &scratch.0.join("saves").join(WORLD),
+                profile.render_distance,
+            )
             .map_err(|error| {
-                log::warn!("Horizon graphics benchmark: couldn't start a trial: {error}");
+                log::warn!("Horizon graphics benchmark: couldn't copy the benchmark world: {error}");
                 Failure::Unavailable
             })?;
+        let worker = spawn_worker(&scratch.0, resources, mode.scenario())?;
         let deadline = match mode {
             Mode::Quick => Duration::from_secs(80),
             Mode::Thorough => Duration::from_secs(180),
         };
-        let result =
-            wait_for_report(Worker(child), deadline).and_then(|()| read_report(&scratch.0));
+        let result = wait_for_report(worker, deadline, &mut || {})
+            .and_then(|()| read_report(&scratch.0));
         if result.is_err() {
-            // Keep both driver failures and benchmark validation errors visible after cleanup.
-            if let Ok(output) = fs::read_to_string(scratch.0.join("worker.log")) {
-                for line in output
-                    .lines()
-                    .rev()
-                    .take(12)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                {
-                    log::warn!("Horizon graphics benchmark worker: {line}");
-                }
-            }
+            log_worker_tail(&scratch.0);
         }
         result
+    }
+
+    /// Generates the world out to `radius` in a worker and leaves it in `staging`, which
+    /// holds the previous world when this extends one. `progress` gets the fraction done.
+    fn generate_world(
+        &self,
+        resources: &Path,
+        radius: u32,
+        staging: &Path,
+        progress: &mut dyn FnMut(f64),
+    ) -> io::Result<WorldGeneration> {
+        let scratch = Scratch::new(&self.dir)?;
+        let profile = Profile {
+            graphics_api: "auto".into(),
+            render_distance: radius,
+        };
+        prepare_worker(&scratch.0, &profile).map_err(io::Error::other)?;
+        let world = scratch.0.join("saves").join(WORLD);
+        fs::create_dir_all(world.parent().unwrap_or(&scratch.0))?;
+        if staging.is_dir() {
+            fs::rename(staging, &world)?;
+        }
+        let worker = spawn_worker(
+            &scratch.0,
+            resources,
+            &format!("{WORLD_SCENARIO}{radius}"),
+        )
+        .map_err(|failure| io::Error::other(format!("couldn't start a worker: {failure:?}")))?;
+        let progress_file = scratch.0.join(WORLD_PROGRESS_FILE);
+        let waited = wait_for_report(worker, GENERATION_LIMIT, &mut || {
+            if let Some(done) = fs::read_to_string(&progress_file)
+                .ok()
+                .and_then(|text| text.trim().parse::<f64>().ok())
+            {
+                progress(done.clamp(0.0, 1.0));
+            }
+        });
+        if let Err(failure) = waited {
+            log_worker_tail(&scratch.0);
+            return Err(io::Error::other(format!(
+                "the world generation failed: {failure:?}"
+            )));
+        }
+        let generation: WorldGeneration =
+            read_json(&scratch.0.join(WORLD_GENERATION_FILE))?.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no world generation result")
+            })?;
+        fs::rename(&world, staging)?;
+        Ok(generation)
+    }
+}
+
+fn spawn_worker(dir: &Path, resources: &Path, scenario: &str) -> Result<Worker, Failure> {
+    let game = std::env::current_exe().map_err(|_| Failure::Unavailable)?;
+    let log = File::create(dir.join("worker.log")).map_err(|_| Failure::Unavailable)?;
+    let stderr = log.try_clone().map_err(|_| Failure::Unavailable)?;
+    Command::new(game)
+        .current_dir(dir)
+        .arg("--game-dir")
+        .arg(dir)
+        .arg("--resources")
+        .arg(resources)
+        .args(["--benchmark", scenario, "--no-pause"])
+        .env(WORKER_ENV, "1")
+        .env("HORIZON_HOME", dir.join("home"))
+        .env("HORIZON_LAUNCHER_HOME", dir.join("launcher"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("HORIZON_LAUNCHER_TRASH", dir.join("trash"))
+        .env("HORIZON_LAUNCHER_CLIPBOARD", dir.join("clipboard"))
+        .env("HORIZON_LAUNCHER_DESKTOP", dir.join("desktop"))
+        .env("HORIZON_LAUNCHER_NO_SELF_UPDATE", "1")
+        .env("HORIZON_NO_AUDIO", "1")
+        .env_remove("HORIZON_GRAPHICS_API")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .map(Worker)
+        .map_err(|error| {
+            log::warn!("Horizon graphics benchmark: couldn't start a trial: {error}");
+            Failure::Unavailable
+        })
+}
+
+/// Keep both driver failures and benchmark validation errors visible after cleanup.
+fn log_worker_tail(dir: &Path) {
+    if let Ok(output) = fs::read_to_string(dir.join("worker.log")) {
+        for line in output
+            .lines()
+            .rev()
+            .take(12)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
+            log::warn!("Horizon graphics benchmark worker: {line}");
+        }
     }
 }
 
@@ -212,11 +290,12 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 }
 
 fn prepare_worker(dir: &Path, profile: &Profile) -> Result<(), String> {
-    use horizon_client::benchmark::{AUTOTUNE_PACK_ID, prepare_autotune_pack};
-    let resources = serde_json::json!(["vanilla", AUTOTUNE_PACK_ID]);
     fs::write(
         dir.join("options.txt"),
-        format!("enableVsync:false\npauseOnLostFocus:false\nresourcePacks:{resources}\n"),
+        format!(
+            "enableVsync:false\npauseOnLostFocus:false\nrenderDistance:{}\n",
+            profile.render_distance
+        ),
     )
     .map_err(|e| e.to_string())?;
     // On macOS Auto is Metal; unlike the other desktop backends it isn't an option key.
@@ -227,14 +306,10 @@ fn prepare_worker(dir: &Path, profile: &Profile) -> Result<(), String> {
     };
     fs::write(
         dir.join(horizon_client::graphics::FILE),
-        format!(
-            "graphicsApi:{api}\ngpuCulling:{}\nworkers:{}\nuploadBudgetKiB:{}\ntextureBudgetMiB:{}\nlodDistance:{}\npresentMode:{}\n",
-            profile.gpu_culling, profile.workers, profile.upload_budget_kib,
-            profile.texture_budget_mib, profile.lod_distance, profile.present_mode,
-        ),
+        // GPU culling stays on auto: the benchmark never changes it.
+        format!("graphicsApi:{api}\ngpuCulling:auto\n"),
     )
-    .map_err(|e| e.to_string())?;
-    prepare_autotune_pack(dir)
+    .map_err(|e| e.to_string())
 }
 
 /// Start before entering graphics initialization, which may hang in the driver. Keeping the
@@ -258,9 +333,14 @@ pub(crate) fn exit_if_supervisor_is_gone() {
     });
 }
 
-fn wait_for_report(mut worker: Worker, limit: Duration) -> Result<(), Failure> {
+fn wait_for_report(
+    mut worker: Worker,
+    limit: Duration,
+    tick: &mut dyn FnMut(),
+) -> Result<(), Failure> {
     let start = Instant::now();
     loop {
+        tick();
         match worker.0.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(_)) | Err(_) => return Err(Failure::Crashed),
@@ -309,13 +389,15 @@ struct Tuning {
     identity: Identity,
     backend: String,
     current: Profile,
-    vsync: bool,
     session: Option<Session>,
     undo: Option<Undo>,
     previous_hardware: bool,
     running: bool,
+    /// Percent of the one-time benchmark world generated, while it generates.
+    progress: Option<u32>,
     next_title_frame: Instant,
     error: bool,
+    world_error: bool,
     view: Arc<BenchmarkView>,
 }
 
@@ -389,173 +471,168 @@ impl Tuning {
             resources,
             identity,
             backend,
-            current: profile(&settings.horizon),
-            vsync: settings.vsync,
+            current: profile(&settings.horizon, settings.render_distance),
             session,
             undo,
             previous_hardware,
             running: false,
+            progress: None,
             next_title_frame: Instant::now(),
             error,
+            world_error: false,
             view: Arc::default(),
         };
         tuning.refresh();
         Some(tuning)
     }
 
-    fn effective_recommendation(&self) -> Option<Profile> {
-        let mut next = self
-            .session
-            .as_ref()
-            .and_then(Session::recommendation)?
-            .clone();
-        // With VSync enabled the renderer forces FIFO, so skip recommending an overridden present mode.
-        if self.vsync {
-            next.present_mode = self.current.present_mode.clone();
-        }
-        Some(next)
+    fn recommendation(&self, preset: Preset) -> Option<Profile> {
+        self.session
+            .as_ref()?
+            .recommendations()
+            .into_iter()
+            .find(|r| r.preset == preset)
+            .map(|r| r.profile)
     }
 
     fn refresh(&mut self) {
-        let suggestion = self.effective_recommendation();
-        let different = suggestion.as_ref().is_some_and(|next| {
-            next != &self.current
-                && !(next.graphics_api == "metal"
-                    && profile_with_api(self.current.clone(), "metal") == *next)
-        });
+        let recommendations = self
+            .session
+            .as_ref()
+            .map_or_else(Vec::new, Session::recommendations);
+        let presets: Vec<BenchmarkPresetView> = recommendations
+            .iter()
+            .map(|r| BenchmarkPresetView {
+                preset: match r.preset {
+                    Preset::Performance => BenchmarkPreset::Performance,
+                    Preset::Balanced => BenchmarkPreset::Balanced,
+                    Preset::Quality => BenchmarkPreset::Quality,
+                },
+                render_distance: r.profile.render_distance,
+                reason: match r.basis {
+                    Basis::Holds60 => BenchmarkReason::Holds60,
+                    Basis::HoldsRefresh { hz } => BenchmarkReason::HoldsRefresh { hz },
+                    Basis::RefreshUnreachable { hz } => BenchmarkReason::RefreshUnreachable { hz },
+                    Basis::FastestBelow60 => BenchmarkReason::FastestBelow60,
+                },
+                estimated: r.estimated,
+                changes: changes(&self.current, &r.profile),
+            })
+            .collect();
         let status = if self.error {
-            "Could not access the local benchmark. Try again."
+            "Couldn't read results. Try again."
+        } else if self.world_error {
+            "Couldn't prepare the world. Try again."
+        } else if self.running && self.progress.is_some() {
+            "Preparing the world (one time)"
         } else if self.running {
-            "Benchmark running. Close Horizon to pause it."
+            "Running. Close Horizon to pause."
         } else if self.session.as_ref().is_some_and(|s| !s.is_complete()) {
-            "Benchmark interrupted. It resumes at the next trial."
-        } else if different {
-            "Recommendation ready. Review before applying."
-        } else if suggestion.is_some() {
-            "Your benchmark settings are up to date."
+            "Interrupted. It resumes next time."
+        } else if presets.iter().any(|p| !p.changes.is_empty()) {
+            "Done. Pick a preset below."
+        } else if !presets.is_empty() {
+            "Your settings match the results."
         } else if self.session.is_some() {
-            "No comparable result. See the failed trials below."
+            "No usable result. See below."
         } else if self.previous_hardware {
-            "Your GPU, driver, or game build changed. Run a new benchmark."
+            "Outdated results. Run a new benchmark."
         } else {
-            "No benchmark has run on this computer."
+            "No benchmark has run yet."
         };
         let results = self
             .session
             .iter()
             .flat_map(Session::trials)
-            .map(|trial| {
-                let p = &trial.profile;
-                let values = format!(
-                    "{}, {}, {}, {} KiB, {} MiB, {}, {}",
-                    p.graphics_api,
-                    p.gpu_culling,
-                    p.workers,
-                    p.upload_budget_kib,
-                    p.texture_budget_mib,
-                    p.lod_distance,
-                    p.present_mode
-                );
-                let candidate = match trial.group {
-                    Group::GraphicsApi => p.graphics_api.clone(),
-                    Group::GpuCulling => p.gpu_culling.clone(),
-                    Group::Workers => p.workers.to_string(),
-                    Group::Budgets => {
-                        format!("{} KiB / {} MiB", p.upload_budget_kib, p.texture_budget_mib)
-                    }
-                    Group::FarTerrain => p.lod_distance.to_string(),
-                    Group::PresentMode => p.present_mode.clone(),
-                };
-                BenchmarkResult {
-                    group: match trial.group {
-                        Group::GraphicsApi => "Graphics API",
-                        Group::GpuCulling => "GPU Culling",
-                        Group::Workers => "Worker Threads",
-                        Group::Budgets => "Upload and Texture Budgets",
-                        Group::FarTerrain => "Far Terrain",
-                        Group::PresentMode => "Present Mode",
-                    },
-                    candidate,
-                    profile: values,
-                    outcome: match &trial.outcome {
-                        None => BenchmarkOutcome::Pending,
-                        Some(Outcome::Failed(reason)) => BenchmarkOutcome::Failed(match reason {
-                            Failure::Crashed => "Crashed (skipped)",
-                            Failure::TimedOut => "Timed out (skipped)",
-                            Failure::Interrupted => "Interrupted (skipped)",
-                            Failure::Unavailable => "Unavailable or incomplete",
-                        }),
-                        Some(Outcome::Measured(m)) => BenchmarkOutcome::Measured {
-                            average: m.avg_fps,
-                            low: m.low_1pct_fps,
-                            load_ms: m.load_ms,
-                            score: m.score,
+            .map(|trial| BenchmarkResult {
+                api: api_label(&trial.profile.graphics_api),
+                render_distance: trial.profile.render_distance,
+                outcome: match &trial.outcome {
+                    None => BenchmarkOutcome::Pending,
+                    Some(Outcome::Failed(reason)) => BenchmarkOutcome::Failed(match reason {
+                        Failure::Crashed => "Crashed (skipped)",
+                        Failure::TimedOut => "Timed out (skipped)",
+                        Failure::Interrupted => "Interrupted (skipped)",
+                        Failure::Unavailable => "Didn't finish",
+                        Failure::Unsupported => "Not supported by this GPU",
+                    }),
+                    Some(Outcome::Measured(m)) => BenchmarkOutcome::Measured {
+                        average: m.avg_fps,
+                        average_range: m.avg_range,
+                        low: m.low_1pct_fps,
+                        low_range: m.low_range,
+                        stutters: m.stutters,
+                        limit: match m.limit {
+                            Limit::Cpu => BenchmarkLimit::Cpu,
+                            Limit::Gpu => BenchmarkLimit::Gpu,
+                            Limit::Even => BenchmarkLimit::Even,
+                            Limit::Unknown => BenchmarkLimit::Unknown,
                         },
                     },
-                }
+                },
             })
             .collect();
-        let changes = suggestion
-            .as_ref()
-            .filter(|_| different)
-            .map_or_else(Vec::new, |next| changes(&self.current, next));
         self.view = Arc::new(BenchmarkView {
             status,
+            progress: self.progress.filter(|_| self.running),
             can_start: !self.running,
-            can_apply: !self.running && different,
             can_undo: !self.running
                 && self
                     .undo
                     .as_ref()
                     .is_some_and(|undo| self.current == undo.after),
+            presets,
             results,
-            changes,
         });
     }
 }
 
-fn profile(g: &Graphics) -> Profile {
+fn profile(g: &Graphics, render_distance: i32) -> Profile {
     Profile {
         graphics_api: g.api.name().into(),
-        gpu_culling: g.gpu_culling.name().into(),
-        workers: g.workers,
-        upload_budget_kib: g.upload_budget_kib,
-        texture_budget_mib: g.texture_budget_mib,
-        lod_distance: g.lod_distance,
-        present_mode: g.present_mode.name().into(),
+        render_distance: render_distance.max(0) as u32,
     }
 }
 
-fn profile_with_api(mut profile: Profile, api: &str) -> Profile {
-    profile.graphics_api = api.into();
-    profile
+fn api_label(api: &str) -> String {
+    match api {
+        "vulkan" => "Vulkan".into(),
+        "dx12" => "DirectX 12".into(),
+        "opengl" => "OpenGL".into(),
+        "metal" => "Metal".into(),
+        other => other.into(),
+    }
 }
 
+/// What applying `after` over `before` changes. A Metal recommendation matches the macOS
+/// `auto` setting, so it is no change.
 fn changes(before: &Profile, after: &Profile) -> Vec<BenchmarkChange> {
     let mut result = Vec::new();
-    macro_rules! setting {
-        ($key:expr, $field:ident) => {
-            if before.$field != after.$field {
-                result.push(BenchmarkChange {
-                    setting: $key,
-                    before: before.$field.to_string(),
-                    after: after.$field.to_string(),
-                });
-            }
-        };
-    }
+    let mut setting = |key: &'static str, before: String, after: String| {
+        if before != after {
+            result.push(BenchmarkChange {
+                setting: key,
+                before,
+                after,
+            });
+        }
+    };
+    setting(
+        "Render Distance",
+        before.render_distance.to_string(),
+        after.render_distance.to_string(),
+    );
     if after.graphics_api != "metal" {
-        setting!("Graphics API", graphics_api);
+        setting(
+            "Graphics API",
+            api_label(&before.graphics_api),
+            api_label(&after.graphics_api),
+        );
     }
-    setting!("GPU Culling", gpu_culling);
-    setting!("Worker Threads", workers);
-    setting!("Upload Budget", upload_budget_kib);
-    setting!("Texture Budget", texture_budget_mib);
-    setting!("Far Terrain", lod_distance);
-    setting!("Present Mode", present_mode);
     result
 }
 
+/// Sets the graphics API of a profile; the render distance belongs to the settings.
 fn set_profile(g: &mut Graphics, profile: &Profile) -> bool {
     let api = if cfg!(target_os = "macos") && profile.graphics_api == "metal" {
         Some(GraphicsApi::Auto)
@@ -565,25 +642,7 @@ fn set_profile(g: &mut Graphics, profile: &Profile) -> bool {
     let Some(api) = api.filter(|a| GraphicsApi::choices().contains(a)) else {
         return false;
     };
-    let Some(culling) = GpuCullingMode::ALL
-        .into_iter()
-        .find(|m| m.name() == profile.gpu_culling)
-    else {
-        return false;
-    };
-    let Some(present) = PresentMode::ALL
-        .into_iter()
-        .find(|m| m.name() == profile.present_mode)
-    else {
-        return false;
-    };
     g.api = api;
-    g.gpu_culling = culling;
-    g.present_mode = present;
-    g.workers = profile.workers;
-    g.lod_distance = profile.lod_distance;
-    g.upload_budget_kib = profile.upload_budget_kib;
-    g.texture_budget_mib = profile.texture_budget_mib;
     true
 }
 
@@ -638,19 +697,9 @@ pub(super) fn title_redraw() -> Option<(bool, Instant)> {
 
 pub(super) fn view(settings: &Settings) -> Option<Arc<BenchmarkView>> {
     let mut tuning = TUNING.get()?.lock().unwrap();
-    let g = &settings.horizon;
-    let p = &tuning.current;
-    if g.api.name() != p.graphics_api
-        || g.gpu_culling.name() != p.gpu_culling
-        || g.workers != p.workers
-        || g.upload_budget_kib != p.upload_budget_kib
-        || g.texture_budget_mib != p.texture_budget_mib
-        || g.lod_distance != p.lod_distance
-        || g.present_mode.name() != p.present_mode
-        || settings.vsync != tuning.vsync
-    {
-        tuning.current = profile(g);
-        tuning.vsync = settings.vsync;
+    let now = profile(&settings.horizon, settings.render_distance);
+    if now != tuning.current {
+        tuning.current = now;
         tuning.refresh();
     }
     Some(Arc::clone(&tuning.view))
@@ -668,13 +717,15 @@ pub(super) fn action(action: BenchmarkAction, settings: &mut Settings) -> bool {
     match action {
         BenchmarkAction::Quick => start(&mut tuning, Some(Mode::Quick)),
         BenchmarkAction::Thorough => start(&mut tuning, Some(Mode::Thorough)),
-        BenchmarkAction::Apply | BenchmarkAction::Undo => {
-            tuning.vsync = settings.vsync;
-            let before = profile(&settings.horizon);
+        BenchmarkAction::Apply(_) | BenchmarkAction::Undo => {
+            let before = profile(&settings.horizon, settings.render_distance);
             tuning.current = before.clone();
-            let in_session = tuning.effective_recommendation();
             let Some(next) = (match action {
-                BenchmarkAction::Apply => in_session,
+                BenchmarkAction::Apply(preset) => tuning.recommendation(match preset {
+                    BenchmarkPreset::Performance => Preset::Performance,
+                    BenchmarkPreset::Balanced => Preset::Balanced,
+                    BenchmarkPreset::Quality => Preset::Quality,
+                }),
                 BenchmarkAction::Undo => tuning
                     .undo
                     .as_ref()
@@ -688,7 +739,8 @@ pub(super) fn action(action: BenchmarkAction, settings: &mut Settings) -> bool {
             if !set_profile(&mut g, &next) {
                 return false;
             }
-            let after = profile(&g);
+            let render_distance = i32::try_from(next.render_distance).unwrap_or(i32::MAX);
+            let after = profile(&g, render_distance);
             if before == after {
                 return false;
             }
@@ -699,7 +751,7 @@ pub(super) fn action(action: BenchmarkAction, settings: &mut Settings) -> bool {
                 .to_path_buf();
             let result = Journal::lock(&tuning.dir, &tuning.identity).and_then(|journal| {
                 let undo_file = undo_path(&journal.dir, &tuning.options_path);
-                if action == BenchmarkAction::Apply {
+                if matches!(action, BenchmarkAction::Apply(_)) {
                     let previous_undo = tuning.undo.clone();
                     let undo = Some(Undo { before, after });
                     write_json(&undo_file, &undo)?;
@@ -723,7 +775,8 @@ pub(super) fn action(action: BenchmarkAction, settings: &mut Settings) -> bool {
                 return false;
             }
             settings.horizon = g;
-            tuning.current = profile(&settings.horizon);
+            settings.render_distance = render_distance;
+            tuning.current = profile(&settings.horizon, settings.render_distance);
             tuning.error = false;
             tuning.refresh();
             return true;
@@ -752,45 +805,39 @@ fn start(tuning: &mut Tuning, mode: Option<Mode>) {
             }
             Err(error) => return Err(error),
         };
-        let session = match current {
+        let plan = match current {
             Some(session) if session.version() == SESSION_VERSION && !session.is_complete() => {
-                session
+                Plan::Resume(session)
             }
             old => {
                 let Some(mode) = mode else { return Ok(None) };
-                let choices: Vec<&str> = std::iter::once(tuning.backend.as_str())
-                    .chain(GraphicsApi::choices().iter().map(|api| api.name()))
-                    .filter(|api| *api != "auto")
-                    .collect();
-                let workers = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-                let mut session = Session::new(
-                    tuning.identity.clone(),
-                    tuning.current.clone(),
-                    mode,
-                    &choices,
-                    workers,
-                );
-                if let Some(old) = old {
-                    session.reuse_exclusions(&old);
-                }
-                session
+                Plan::Fresh { mode, old }
             }
         };
-        Ok::<_, io::Error>(Some((journal, session)))
+        Ok::<_, io::Error>(Some((journal, plan)))
     })();
     match setup {
-        Ok(Some((journal, session))) => {
+        Ok(Some((journal, plan))) => {
             tuning.running = true;
             tuning.error = false;
+            tuning.world_error = false;
             let resources = tuning.resources.clone();
+            let identity = tuning.identity.clone();
+            let choices: Vec<String> = std::iter::once(tuning.backend.as_str())
+                .chain(GraphicsApi::choices().iter().map(|api| api.name()))
+                .filter(|api| *api != "auto")
+                .map(str::to_owned)
+                .collect();
+            let current = tuning.current.clone();
             match std::thread::Builder::new()
                 .name("Graphics benchmark".into())
                 .spawn(move || {
-                    if let Err(error) = run(journal, session, &resources) {
+                    if let Err(error) = run(journal, plan, &resources, identity, current, &choices) {
                         log::warn!("Horizon graphics benchmark: couldn't save a trial: {error}");
                         let mut tuning = TUNING.get().unwrap().lock().unwrap();
                         tuning.error = true;
                         tuning.running = false;
+                        tuning.progress = None;
                         tuning.refresh();
                     }
                 }) {
@@ -811,7 +858,54 @@ fn start(tuning: &mut Tuning, mode: Option<Mode>) {
     tuning.refresh();
 }
 
-fn run(journal: Journal, mut session: Session, resources: &Path) -> io::Result<()> {
+/// What a supervisor starts from.
+enum Plan {
+    Resume(Session),
+    Fresh { mode: Mode, old: Option<Session> },
+}
+
+fn run(
+    journal: Journal,
+    plan: Plan,
+    resources: &Path,
+    identity: Identity,
+    current: Profile,
+    choices: &[String],
+) -> io::Result<()> {
+    let mode = match &plan {
+        Plan::Resume(session) => session.mode(),
+        Plan::Fresh { mode, .. } => *mode,
+    };
+    let world = world::Cache::new(&journal.dir, &identity.game_build);
+    let reached = world.ensure(mode, &mut |radius, staging| {
+        publish_progress(Some(0));
+        journal.generate_world(resources, radius, staging, &mut |done| {
+            publish_progress(Some((done * 100.0).round() as u32));
+        })
+    });
+    publish_progress(None);
+    let world_rd = match reached {
+        Ok(rd) => rd,
+        Err(error) => {
+            log::warn!("Horizon graphics benchmark: couldn't prepare the world: {error}");
+            let mut tuning = TUNING.get().unwrap().lock().unwrap();
+            tuning.world_error = true;
+            tuning.running = false;
+            tuning.refresh();
+            return Ok(());
+        }
+    };
+    let mut session = match plan {
+        Plan::Resume(session) => session,
+        Plan::Fresh { mode, old } => {
+            let apis: Vec<&str> = choices.iter().map(String::as_str).collect();
+            let mut session = Session::new(identity, current, mode, &apis, world_rd);
+            if let Some(old) = old {
+                session.reuse_exclusions(&old);
+            }
+            session
+        }
+    };
     if session.fail_pending(Failure::Interrupted) {
         journal.save(&session)?;
     }
@@ -820,7 +914,7 @@ fn run(journal: Journal, mut session: Session, resources: &Path) -> io::Result<(
         // If checkpointing fails, never enter an unrecorded driver or renderer configuration.
         journal.save(&session)?;
         publish_session(&session, true);
-        match journal.run_trial(resources, session.mode(), &candidate) {
+        match journal.run_trial(resources, session.mode(), &candidate, &world) {
             Ok(report) => {
                 session.finish_report(&report);
             }
@@ -834,6 +928,12 @@ fn run(journal: Journal, mut session: Session, resources: &Path) -> io::Result<(
     drop(journal);
     publish_session(&session, false);
     Ok(())
+}
+
+fn publish_progress(percent: Option<u32>) {
+    let mut tuning = TUNING.get().unwrap().lock().unwrap();
+    tuning.progress = percent;
+    tuning.refresh();
 }
 
 fn publish_session(session: &Session, running: bool) {
