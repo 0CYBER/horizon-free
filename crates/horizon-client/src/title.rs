@@ -131,33 +131,26 @@ fn edition_rect(w: f32) -> [f32; 4] {
     [(w / 2.0).floor() - 64.0, 30.0 + 44.0 - 7.0, 128.0, 14.0]
 }
 
-fn draw_minecraft_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, tint: u32) {
-    batch.texture_blit_tinted(
+fn draw_minecraft_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
+    batch.texture_blit(
         atlas,
         "gui/title/minecraft",
         [(w / 2.0).floor() - 128.0, 30.0, 256.0, 44.0],
         [0.0; 2],
         [256.0, 64.0],
-        tint,
     );
 }
 
-fn draw_static_edition(atlas: &HudAtlas, batch: &mut HudBatch, rect: [f32; 4], tint: u32) {
+fn draw_static_edition(atlas: &HudAtlas, batch: &mut HudBatch, rect: [f32; 4]) {
     // The edition banner is generated in the atlas for Horizon's branding.
-    batch.sprite_region_tinted(atlas, crate::title_edition::SPRITE, rect, 128.0, 16.0, tint);
+    batch.sprite_region(atlas, crate::title_edition::SPRITE, rect, 128.0, 16.0);
 }
 
 /// `LogoRenderer.extractRenderState`: the logo's top 44 of 64 rows, then the
-/// edition banner's top 14 of 16 rows overlapping its bottom by 7, both
-/// tinted `ARGB.white(alpha)`.
-fn draw_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32, tint: u32) {
-    draw_minecraft_logo(atlas, batch, w, tint);
-    draw_static_edition(atlas, batch, edition_rect(w), tint);
-}
-
-/// `ARGB.white(float)`: the alpha byte is `floor(alpha * 255)`, white RGB.
-fn argb_white(alpha: f32) -> u32 {
-    (((alpha * 255.0).floor() as u32) << 24) | 0x00FF_FFFF
+/// edition banner's top 14 of 16 rows overlapping its bottom by 7.
+fn draw_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
+    draw_minecraft_logo(atlas, batch, w);
+    draw_static_edition(atlas, batch, edition_rect(w));
 }
 
 /// Multiplies the alpha of every vertex drawn since `from` by `alpha`
@@ -548,24 +541,6 @@ pub struct Title {
     /// Game supplies this when screen hooks are available, even with no mod data.
     preset_data: Option<std::sync::Arc<crate::datapack::DataPack>>,
     pub started: std::time::Instant,
-    /// `TitleScreen.fading`: the cold-start fade-in is still running. Only
-    /// the initial screens set it (`Gui.lambda$buildInitialScreens$0` builds
-    /// `TitleScreen(true, …)`); every later `new TitleScreen()` is unfaded.
-    fading: Cell<bool>,
-    /// `TitleScreen.fadeInStart`, set on the main title's first draw.
-    fade_in_start: Cell<Option<std::time::Instant>>,
-    /// `LogoRenderer.keepLogoThroughFade`: the logo stays opaque through the
-    /// fade (true when `Gui.addInitialScreens` queued the onboarding screen).
-    keep_logo_through_fade: bool,
-    /// This `Title` is vanilla's initial `TitleScreen(true, …)`: set by
-    /// `start_title_fade`, cleared only when a fresh `TitleScreen()` takes
-    /// its place (`discard_title_fade`). The ban chain ends by constructing
-    /// that initial screen, so its completion re-arms the fade from
-    /// `initial_title` even if a pre-ban main draw already ran it out.
-    initial_title: bool,
-    /// Tests pin the fade's clock so exact alpha assertions stay deterministic.
-    #[cfg(test)]
-    fade_now_override: Cell<Option<std::time::Instant>>,
     search: String,
     search_focused: bool,
     /// The focused text field's cursor, selection and scroll.
@@ -1053,17 +1028,6 @@ impl Title {
     /// Opens `mode` (`Minecraft.setScreen`). While `gated`, a screen with a
     /// different id waits in `requested` for the game; the same screen again
     /// (its id unchanged) is applied at once.
-    ///
-    /// Every transition here is internal to this one `Title`: vanilla opens
-    /// these as sub-screens over the same `TitleScreen` instance (a
-    /// `SelectWorldScreen(this)`, an `OptionsScreen(this)`, …) and returns
-    /// to that instance (`setScreen(lastScreen)`), so the cold-start fade
-    /// is neither discarded nor restarted — it resumes on its original
-    /// `fadeInStart` clock. The onboarding and ban prefixes precede the
-    /// initial title's construction, and the fade clock only starts on the
-    /// main title's first draw. A fresh vanilla `TitleScreen()` is a new
-    /// `Title` here (unfaded by construction); the rare fresh entry on a
-    /// reused `Title` calls `discard_title_fade` first.
     pub fn set_mode(&mut self, mode: Mode) {
         self.set_mode_with_pending(mode, None);
     }
@@ -1129,9 +1093,7 @@ impl Title {
     }
     /// Applies `mode` now, with no gating and no preparation: the tail of
     /// `set_mode`, for the game settling a gated request it approved, and
-    /// for a fresh `Title`'s opening mode. The fade decision is `set_mode`'s
-    /// (resume on the original clock); a fresh-title entry on a reused
-    /// `Title` discards the fade first (`discard_title_fade`).
+    /// for a fresh `Title`'s opening mode.
     pub fn apply_mode(&mut self, mode: Mode) {
         self.requested = None;
         self.pending_realms_create = None;
@@ -1139,16 +1101,6 @@ impl Title {
             self.clear_removed_children();
         }
         self.mode = mode;
-    }
-    /// `new TitleScreen()` taking this `Title`'s place (`Gui.setScreen(null)`
-    /// with no level, a disconnect screen's "Back to Title Screen"): the
-    /// cold-start fade is gone and never re-arms. Most fresh titles are new
-    /// `Title` objects, unfaded by construction; this covers the reused ones.
-    pub fn discard_title_fade(&mut self) {
-        self.fading.set(false);
-        self.fade_in_start.set(None);
-        self.keep_logo_through_fade = false;
-        self.initial_title = false;
     }
     /// The child id of the main title screen's bottom notice (`PlainTextButton`).
     pub const NOTICE_CHILD_ID: &'static str = "not-affiliated-with-mojang-or-microsoft";
@@ -1248,61 +1200,6 @@ impl Title {
         }
         self.rule_registry = registry;
     }
-    /// `new TitleScreen(true, new LogoRenderer(keep))` in
-    /// `Gui.lambda$buildInitialScreens$0`: the cold-start title fades in.
-    /// `keep_logo_through_fade` is `Gui.addInitialScreens`' return — true
-    /// when it queued the onboarding screen (which precedes this title).
-    /// Every later title is a plain `new TitleScreen()` and never calls this.
-    pub fn start_title_fade(&mut self, keep_logo_through_fade: bool) {
-        self.fading.set(true);
-        self.fade_in_start.set(None);
-        self.keep_logo_through_fade = keep_logo_through_fade;
-        self.initial_title = true;
-    }
-
-    #[cfg(test)]
-    fn fade_now(&self) -> std::time::Instant {
-        self.fade_now_override
-            .get()
-            .unwrap_or_else(std::time::Instant::now)
-    }
-
-    #[cfg(not(test))]
-    fn fade_now(&self) -> std::time::Instant {
-        std::time::Instant::now()
-    }
-
-    /// `TitleScreen.extractRenderState`'s fade at `now`: 1 once unfaded or
-    /// done, else `Mth.clampedMap(progress, 0.5, 1, 0, 1)` over 2000 ms from
-    /// the first main-title draw. Past 100% the fade switches itself off.
-    fn title_fade(&self, now: std::time::Instant) -> f32 {
-        if self.fade_in_start.get().is_none() && self.fading.get() {
-            self.fade_in_start.set(Some(now));
-        }
-        let mut fade = 1.0;
-        if self.fading.get()
-            && let Some(start) = self.fade_in_start.get()
-        {
-            let progress = now.saturating_duration_since(start).as_secs_f32() / 2.0;
-            if progress > 1.0 {
-                self.fading.set(false);
-            } else {
-                fade = onboarding::Onboarding::widget_alpha(progress.clamp(0.0, 1.0));
-            }
-        }
-        fade
-    }
-
-    /// The logo's tint for `fade`: opaque when the logo is kept through the
-    /// fade, else `ARGB.white(fade)` (`LogoRenderer.extractRenderState`).
-    fn logo_tint(&self, fade: f32) -> u32 {
-        argb_white(if self.keep_logo_through_fade {
-            1.0
-        } else {
-            fade
-        })
-    }
-
     /// Names the player for the `<NAME> IS YOU` splash; `name` is only asked for when that splash was rolled.
     pub fn with_user(mut self, name: impl FnOnce() -> String) -> Self {
         if self.splash_you {
@@ -1358,12 +1255,6 @@ impl Title {
             additional_data_packs: std::sync::Arc::from([]),
             preset_data: None,
             started: now,
-            fading: Cell::new(false),
-            fade_in_start: Cell::new(None),
-            keep_logo_through_fade: false,
-            initial_title: false,
-            #[cfg(test)]
-            fade_now_override: Cell::new(None),
             search: String::new(),
             search_focused: false,
             caret: RefCell::default(),
@@ -1423,9 +1314,8 @@ impl Title {
         w: f32,
         h: f32,
         cursor: (f32, f32),
-        tint: u32,
     ) {
-        draw_minecraft_logo(atlas, batch, w, tint);
+        draw_minecraft_logo(atlas, batch, w);
         let rect = edition_rect(w);
         let Some((palette, live_rect)) = atlas.edition_palette.zip(
             atlas
@@ -1433,7 +1323,7 @@ impl Title {
                 .get(crate::title_edition::LIVE_SPRITE)
                 .copied(),
         ) else {
-            draw_static_edition(atlas, batch, rect, tint);
+            draw_static_edition(atlas, batch, rect);
             return;
         };
         let mut state = self.edition_3d.borrow_mut();
@@ -1467,7 +1357,7 @@ impl Title {
             state.pitch_deg = 0.0;
         }
         if state.yaw_deg.abs() < 0.002 && state.pitch_deg.abs() < 0.002 {
-            draw_static_edition(atlas, batch, rect, tint);
+            draw_static_edition(atlas, batch, rect);
             return;
         }
         let epoch = crate::title_edition::live_upload_epoch();
@@ -1506,7 +1396,7 @@ impl Title {
             rect[1] - pad_gui,
             crate::title_edition::LIVE_WIDTH as f32 / 4.0,
             crate::title_edition::LIVE_HEIGHT as f32 / 4.0,
-            tint,
+            u32::MAX,
         );
     }
 
@@ -3405,15 +3295,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Multiplayer(_), hit) => match self.multiplayer_click(hit, x, y, (w, h)) {
                 crate::multiplayer::Outcome::Back => {
-                    if matches!(
-                        self.mode,
-                        Mode::Multiplayer(crate::multiplayer::Screen::Disconnected { .. })
-                    ) {
-                        // `DisconnectedScreen`'s button opens a fresh
-                        // `TitleScreen()`; the server list's Back resumes the
-                        // title it was opened from.
-                        self.discard_title_fade();
-                    }
                     self.set_mode(Mode::Main);
                     Action::None
                 }
@@ -4616,19 +4497,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     }
     /// `Gui.buildInitialScreens`' chain: the next queued ban notice, else the title.
     fn next_ban_notice(&mut self) {
-        let was_ban_notice = matches!(self.mode, Mode::BanNotice(_));
         let mode = match self.ban_queue.pop_front() {
             Some(notice) => Mode::BanNotice(notice),
             None => Mode::Main,
         };
-        if was_ban_notice && matches!(mode, Mode::Main) && self.initial_title {
-            // The chain's last `next` constructs the initial
-            // `TitleScreen(true, …)`: its fade runs from the first main draw
-            // after the chain, whatever a main draw before the (async) chain
-            // opened did to the clock.
-            self.fading.set(true);
-            self.fade_in_start.set(None);
-        }
         self.set_mode(mode);
     }
     /// `DisconnectedScreen.init`: while the account may not play multiplayer, the disconnect
@@ -4764,12 +4636,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::Onboarding(_) => self.onboarding_close(),
             // ConfirmScreen.keyPressed: Escape answers no, which runs `next`.
             Mode::BanNotice(_) => self.next_ban_notice(),
-            // A disconnect screen's Escape runs its button, which opens a
-            // fresh `TitleScreen()`.
-            Mode::Multiplayer(crate::multiplayer::Screen::Disconnected { .. }) => {
-                self.discard_title_fade();
-                self.set_mode(Mode::Main);
-            }
             _ => self.set_mode(Mode::Main),
         }
     }
@@ -5475,218 +5341,6 @@ mod classic_tests {
                     .any(|v| v.color == rgba(255, 255, 0, 255))
             );
         }
-    }
-
-    #[test]
-    fn title_fade_runs_two_seconds_from_the_first_main_draw() {
-        let mut title = Title::new(
-            PathBuf::new(),
-            Path::new("/nonexistent/horizon-test-resources"),
-            "",
-        );
-        let t0 = std::time::Instant::now();
-        let at = |s: f32| t0 + std::time::Duration::from_secs_f32(s);
-        // A plain `new TitleScreen()` never fades.
-        assert_eq!(title.title_fade(t0), 1.0);
-        assert_eq!(title.logo_tint(1.0), u32::MAX);
-
-        title.start_title_fade(false);
-        assert_eq!(title.title_fade(t0), 0.0);
-        assert_eq!(title.logo_tint(title.title_fade(at(0.5))), 0x00FF_FFFF);
-        assert_eq!(title.title_fade(at(1.0)), 0.0);
-        assert!((title.title_fade(at(1.5)) - 0.5).abs() < 1e-3);
-        assert_eq!(title.logo_tint(title.title_fade(at(1.5))), 0x7FFF_FFFF);
-        assert_eq!(title.title_fade(at(2.0)), 1.0);
-        assert_eq!(title.title_fade(at(3.0)), 1.0);
-        assert!(!title.fading.get());
-
-        // Kept through the fade (onboarding queued): the logo is opaque
-        // while the widgets still fade.
-        title.start_title_fade(true);
-        assert_eq!(title.title_fade(at(3.0)), 0.0);
-        assert_eq!(title.logo_tint(title.title_fade(at(3.5))), u32::MAX);
-        assert!((title.title_fade(at(4.5)) - 0.5).abs() < 1e-3);
-
-        // A sub-screen excursion resumes the same TitleScreen instance on
-        // its original clock (vanilla `SelectWorldScreen(this)` returning to
-        // `lastScreen`): neither discarded nor restarted. The fade above
-        // started at 3 s, so 1 s in is still at the curve's foot and 1.5 s
-        // in is halfway.
-        title.set_mode(Mode::Select {
-            worlds: Vec::new(),
-            selected: None,
-        });
-        assert!(title.fading.get());
-        title.set_mode(Mode::Main);
-        assert_eq!(title.title_fade(at(4.0)), 0.0);
-        assert!((title.title_fade(at(4.5)) - 0.5).abs() < 1e-3);
-
-        // A fresh `TitleScreen()` discards it for good.
-        title.discard_title_fade();
-        assert!(!title.fading.get());
-        assert!(!title.initial_title);
-        assert_eq!(title.title_fade(at(4.5)), 1.0);
-    }
-
-    #[test]
-    fn the_ban_chain_constructs_the_initial_title_with_a_fresh_fade() {
-        let mut title = Title::new(
-            PathBuf::new(),
-            Path::new("/nonexistent/horizon-test-resources"),
-            "",
-        );
-        let t0 = std::time::Instant::now();
-        let at = |s: f32| t0 + std::time::Duration::from_secs_f32(s);
-        title.start_title_fade(false);
-        // A main draw before the async account fetch landed starts the clock.
-        assert_eq!(title.title_fade(t0), 0.0);
-        title.ban_queue = [crate::ban_notice::Notice::Name("Steve".into())].into();
-        title.next_ban_notice();
-        assert!(matches!(title.mode, Mode::BanNotice(_)));
-        // The ban prefix does not discard the fade...
-        assert!(title.fading.get());
-        title.next_ban_notice();
-        assert!(matches!(title.mode, Mode::Main));
-        // ...but `Gui.buildInitialScreens` constructs the initial title
-        // only after the chain, so its fade runs from the first main draw
-        // after it, not from the pre-ban draw.
-        assert_eq!(title.fade_in_start.get(), None);
-        assert_eq!(title.title_fade(at(30.0)), 0.0);
-        assert!((title.title_fade(at(31.5)) - 0.5).abs() < 1e-3);
-
-        // A title that never opted into the initial fade stays unfaded
-        // through the chain.
-        let mut plain = Title::new(
-            PathBuf::new(),
-            Path::new("/nonexistent/horizon-test-resources"),
-            "",
-        );
-        plain.ban_queue = [crate::ban_notice::Notice::Skin].into();
-        plain.next_ban_notice();
-        plain.next_ban_notice();
-        assert!(matches!(plain.mode, Mode::Main));
-        assert_eq!(plain.title_fade(at(31.5)), 1.0);
-    }
-
-    #[test]
-    fn a_disconnect_screens_escape_opens_a_fresh_unfaded_title() {
-        let mut title = Title::new(
-            PathBuf::new(),
-            Path::new("/nonexistent/horizon-test-resources"),
-            "",
-        );
-        let t0 = std::time::Instant::now();
-        title.start_title_fade(false);
-        assert_eq!(title.title_fade(t0), 0.0);
-        title.mode = Mode::Multiplayer(crate::multiplayer::Screen::Disconnected {
-            title: crate::multiplayer::DisconnectTitle::Lost,
-            reason: Text::empty(),
-            retry: None,
-            lines: std::cell::Cell::new(1),
-            back: crate::multiplayer::DisconnectBack::SinglePlayer,
-            report: None,
-            bug_report: None,
-        });
-        // `DisconnectedScreen`'s button constructs a fresh `TitleScreen()`.
-        title.escape();
-        assert!(matches!(title.mode, Mode::Main));
-        assert!(!title.fading.get());
-        assert_eq!(
-            title.title_fade(t0 + std::time::Duration::from_millis(500)),
-            1.0
-        );
-    }
-
-    #[test]
-    fn initial_title_logo_and_widgets_fade_in_from_transparent() {
-        let root = Path::new("/nonexistent/horizon-test-resources");
-        let mut atlas = HudAtlas::build(
-            &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-        )
-        .unwrap();
-        let r = crate::hud::Rect {
-            u0: 0.0,
-            v0: 0.0,
-            u1: 1.0,
-            v1: 1.0,
-            w: 1024,
-            h: 256,
-        };
-        atlas.sprites.insert("gui/title/minecraft".into(), r);
-        atlas.sprites.insert(
-            "gui/title/edition".into(),
-            crate::hud::Rect { w: 128, h: 16, ..r },
-        );
-        let mut title = Title::new(PathBuf::new(), root, "");
-        title.splash = Some("Fade splash!".into());
-        // Pin the draw clock: separate real-clock reads would make the exact
-        // halfway alpha below drift with the host's scheduling.
-        let t0 = std::time::Instant::now();
-        title.fade_now_override.set(Some(t0));
-        title.start_title_fade(false);
-        // First draw: logo and edition transparent, splash faded out.
-        let mut fresh = HudBatch::scratch([854, 480]);
-        title.draw(&atlas, &mut fresh, (0.0, 0.0), false, &mut |_, _| {});
-        assert_eq!(fresh.vertices[0].color, 0x00FF_FFFF);
-        assert!(fresh.vertices[6..12].iter().all(|v| v.color == 0x00FF_FFFF));
-        assert!(
-            fresh
-                .vertices
-                .iter()
-                .any(|v| v.color == rgba(255, 255, 0, 0))
-        );
-
-        // Halfway (1.5 s of 2 s): the logo is half-transparent white and the
-        // splash (a widget) is at half alpha.
-        title
-            .fade_now_override
-            .set(Some(t0 + std::time::Duration::from_millis(1500)));
-        let mut halfway = HudBatch::scratch([854, 480]);
-        title.draw(&atlas, &mut halfway, (0.0, 0.0), false, &mut |_, _| {});
-        assert_eq!(halfway.vertices[0].color, 0x7FFF_FFFF);
-        let splash_rgb = rgba(255, 255, 0, 255) & 0x00FF_FFFF;
-        let splash_alpha = halfway
-            .vertices
-            .iter()
-            .filter(|v| v.color & 0x00FF_FFFF == splash_rgb)
-            .map(|v| v.color >> 24)
-            .next()
-            .unwrap();
-        assert!((120..=135).contains(&splash_alpha), "{splash_alpha}");
-
-        // Done (past 2 s): logo opaque again, splash at full alpha.
-        title
-            .fade_now_override
-            .set(Some(t0 + std::time::Duration::from_secs(3)));
-        let mut done = HudBatch::scratch([854, 480]);
-        title.draw(&atlas, &mut done, (0.0, 0.0), false, &mut |_, _| {});
-        assert_eq!(done.vertices[0].color, u32::MAX);
-        assert!(
-            done.vertices
-                .iter()
-                .any(|v| v.color == rgba(255, 255, 0, 255))
-        );
-
-        // Kept through the fade (onboarding queued): the logo is opaque on
-        // the first draw while the splash still fades in.
-        let mut kept = Title::new(PathBuf::new(), root, "");
-        kept.splash = Some("Fade splash!".into());
-        kept.start_title_fade(true);
-        let mut kept_batch = HudBatch::scratch([854, 480]);
-        kept.draw(&atlas, &mut kept_batch, (0.0, 0.0), false, &mut |_, _| {});
-        assert_eq!(kept_batch.vertices[0].color, u32::MAX);
-        assert!(
-            kept_batch
-                .vertices
-                .iter()
-                .any(|v| v.color == rgba(255, 255, 0, 0))
-        );
-
-        // A later title (no initial fade) draws the logo opaque at once.
-        let plain = Title::new(PathBuf::new(), root, "");
-        let mut plain_batch = HudBatch::scratch([854, 480]);
-        plain.draw(&atlas, &mut plain_batch, (0.0, 0.0), false, &mut |_, _| {});
-        assert_eq!(plain_batch.vertices[0].color, u32::MAX);
     }
 
     #[test]

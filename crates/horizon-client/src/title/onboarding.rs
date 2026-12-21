@@ -46,7 +46,7 @@ impl Onboarding {
     }
 
     /// `Mth.clampedMap(fade, 0.5, 1, 0, 1)`.
-    pub(super) fn widget_alpha(fade: f32) -> f32 {
+    fn widget_alpha(fade: f32) -> f32 {
         ((fade.clamp(0.0, 1.0) - 0.5) / 0.5).clamp(0.0, 1.0)
     }
 
@@ -301,7 +301,7 @@ impl Title {
         };
         let alpha = screen.alpha.get();
         super::fade_vertices_since(batch, from, alpha);
-        super::draw_logo(atlas, batch, w, u32::MAX);
+        super::draw_logo(atlas, batch, w);
     }
 }
 
