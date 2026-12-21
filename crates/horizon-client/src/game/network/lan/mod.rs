@@ -316,16 +316,8 @@ pub(super) fn write_arrival_progress(
     statistics: Option<&super::stats::Stats>,
     write: impl Fn(&str, &serde_json::Value) -> std::result::Result<(), String>,
 ) -> std::result::Result<(), String> {
-    write(
-        "advancements",
-        &guest
-            .advancements
-            .to_json(tree, horizon_world::DATA_VERSION),
-    )?;
-    if let Some(stats) = statistics {
-        write("stats", &stats.to_json())?;
-    }
-    Ok(())
+    use horizon_gameplay::lan::arrival_writes::Progress;
+    Progress::capture(tree, guest, statistics).write(write)
 }
 
 impl Game<'_> {

@@ -192,3 +192,211 @@ fn handover_retries_each_interrupted_commit_before_source_release() {
     );
     reopen(world, true, true, 42);
 }
+
+fn confirmation(
+    uuid: u128,
+) -> (
+    horizon_client::control::Request,
+    std::sync::mpsc::Receiver<String>,
+) {
+    let (send, receive) = std::sync::mpsc::channel();
+    let line = format!(
+        "player-confirm {} {}",
+        horizon_protocol::crypto::uuid_string(uuid),
+        arrivals::handover_text(uuid + 100)
+    );
+    (horizon_client::control::Request::new(line, send), receive)
+}
+
+#[test]
+fn a_failed_batch_member_stays_held_and_its_queued_retry_follows_the_write() {
+    use horizon_gameplay::lan::arrival_writes::Batch;
+
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    let data = world.join("test/advancement");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(
+        data.join("arrive.json"),
+        r#"{"criteria":{"visit":{"trigger":"minecraft:impossible"}}}"#,
+    )
+    .unwrap();
+    let tree = Tree::load(world);
+    let (mut hub, _near, _far) = test_hub("arrival batch", vec![], None);
+    hub.transfers = Some(arrivals::Transfers::new(Default::default()));
+    let mut saves = playerdata::Autosaves::default();
+    saves.enqueue(&hub.guests[0], world);
+    hub.guests.update_all(|g| {
+        g.placed = false;
+        g.held = true;
+        g.imported = true;
+        g.arrival_handover = Some(g.uuid + 100);
+        g.position = ARRIVAL;
+        g.inventory[0] = Some(ItemStack::new("minecraft:diamond", 7));
+    });
+    let mut counters = stats::Stats::default();
+    counters.custom("jump", 42);
+    let (first, failed) = confirmation(1);
+    let (second, success) = confirmation(2);
+    let (retry, retried) = confirmation(1);
+    let mut queue = [second, retry].into_iter();
+    let mut next = None;
+    let batch = Batch::take(&hub, first, &mut next, || queue.next())
+        .ok()
+        .unwrap();
+    let blocked =
+        stats::player_json(world, "stats", playerdata::uuid_ints(1)).with_extension("json_new");
+    fs::create_dir_all(&blocked).unwrap();
+    assert_eq!(saves.completed(true).len(), 1);
+    let prepared = batch.prepare(&hub, &tree, |_| Some(&counters));
+    assert!(failed.try_recv().is_err() && success.try_recv().is_err());
+    prepared.write(world, |file| {
+        file.finish(|uuid, id, _| Ok(hub.confirm_arrival(uuid, id)?), |_, _| {});
+    });
+    assert!(
+        serde_json::from_str::<Value>(&failed.try_recv().unwrap()).unwrap()["error"].is_string()
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&success.try_recv().unwrap()).unwrap()["placed"],
+        true
+    );
+    assert!(hub.imported_arrival(1, 101).is_ok());
+    assert!(hub.placed_arrival(2, 102).is_some());
+    assert!(retried.try_recv().is_err());
+    assert!(stats::player_json(world, "stats", playerdata::uuid_ints(2)).is_file());
+
+    fs::remove_dir(blocked).unwrap();
+    let retry = next.unwrap();
+    let args = retry.line.strip_prefix("player-confirm ").unwrap();
+    let (uuid, id) = arrivals::confirm_args(&hub, args).unwrap();
+    commit_arrival(&mut hub, world, uuid, id, |guest| {
+        write_arrival_progress(&tree, guest, Some(&counters), |dir, json| {
+            stats::write_player_json(
+                &stats::player_json(world, dir, playerdata::uuid_ints(uuid)),
+                json,
+            )
+        })
+    })
+    .unwrap();
+    assert!(hub.placed_arrival(1, 101).is_some());
+    assert_eq!(
+        stats::read_stats_json(&stats::player_json(
+            world,
+            "stats",
+            playerdata::uuid_ints(1)
+        ))
+        .unwrap()["stats"]["minecraft:custom"]["minecraft:jump"],
+        42
+    );
+
+    // A later autosave must be the final file, with the arrival as its backup.
+    hub.guests.update(0, |g| {
+        g.inventory[0] = Some(ItemStack::new("minecraft:diamond", 9))
+    });
+    saves.enqueue(&hub.guests[0], world);
+    assert_eq!(saves.completed(true).len(), 1);
+    let path = playerdata::path(world, 1);
+    for (file, count) in [(path.clone(), 9), (path.with_extension("dat_old"), 7)] {
+        let tag = save::read_player_dat(&file).unwrap();
+        let Some(Tag::List(items)) = tag.get("Inventory") else {
+            panic!("missing inventory")
+        };
+        assert_eq!(items[0].get("count"), Some(&Tag::Int(count)));
+    }
+}
+
+#[test]
+fn stopping_mid_batch_rejects_remaining_members_and_leaves_them_held() {
+    use horizon_gameplay::lan::arrival_writes::Batch;
+
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    let tree = Tree::load(world);
+    let (mut hub, _near, _far) = test_hub("arrival stop", vec![], None);
+    hub.transfers = Some(arrivals::Transfers::new(Default::default()));
+    hub.guests.update_all(|g| {
+        g.placed = false;
+        g.held = true;
+        g.imported = true;
+        g.arrival_handover = Some(g.uuid + 100);
+    });
+
+    // Stopping after batch selection (for instance during autosave drain) skips writes
+    // and leaves every member held.
+    let (first, first_reply) = confirmation(1);
+    let (second, second_reply) = confirmation(2);
+    let mut queue = [second].into_iter();
+    let mut next = None;
+    let batch = Batch::take(&hub, first, &mut next, || queue.next())
+        .ok()
+        .unwrap();
+    hub.transfers.as_mut().unwrap().stopping = true;
+    batch.prepare(&hub, &tree, |_| None).write(world, |file| {
+        file.finish(|uuid, id, _| Ok(hub.confirm_arrival(uuid, id)?), |_, _| {});
+    });
+    for reply in [first_reply, second_reply] {
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply.try_recv().unwrap()).unwrap()["error"],
+            arrivals::STOPPING
+        );
+    }
+    assert!(!playerdata::path(world, 1).exists());
+    assert!(!playerdata::path(world, 2).exists());
+    assert!(hub.imported_arrival(1, 101).is_ok());
+    assert!(hub.imported_arrival(2, 102).is_ok());
+
+    // Stopping triggered by the first arrival's login hook prevents later batch members
+    // from being placed while keeping already-committed retries admissible.
+    hub.transfers.as_mut().unwrap().stopping = false;
+    let (first, first_reply) = confirmation(1);
+    let (second, second_reply) = confirmation(2);
+    let (retry_first, _retry_reply) = confirmation(1);
+    let mut queue = [second, retry_first].into_iter();
+    let mut next = None;
+    let batch = Batch::take(&hub, first, &mut next, || queue.next())
+        .ok()
+        .unwrap();
+    let prepared = batch.prepare(&hub, &tree, |_| None);
+    let mut stop_requested = false;
+    let mut placed_hooks = Vec::new();
+    prepared.write(world, |file| {
+        if stop_requested {
+            hub.transfers.as_mut().unwrap().stopping = true;
+        }
+        file.finish(
+            |uuid, id, _| {
+                let announced = hub.confirm_arrival(uuid, id)?;
+                placed_hooks.push(uuid);
+                stop_requested = true;
+                Ok(announced)
+            },
+            |_, _| {},
+        );
+    });
+    assert_eq!(
+        serde_json::from_str::<Value>(&first_reply.try_recv().unwrap()).unwrap()["placed"],
+        true
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&second_reply.try_recv().unwrap()).unwrap()["error"],
+        arrivals::STOPPING
+    );
+    assert_eq!(placed_hooks, [1]);
+    assert!(hub.placed_arrival(1, 101).is_some());
+    assert!(hub.placed_arrival(2, 102).is_none());
+    assert!(hub.imported_arrival(2, 102).is_ok());
+
+    let retry = next.unwrap();
+    let retry_args = retry.line.strip_prefix("player-confirm ").unwrap();
+    assert_eq!(arrivals::confirm_args(&hub, retry_args), Ok((1, 101)));
+    assert!(hub.placed_arrival(1, 101).is_some());
+    let second_args = format!(
+        "{} {}",
+        horizon_protocol::crypto::uuid_string(2),
+        arrivals::handover_text(102)
+    );
+    assert_eq!(
+        arrivals::confirm_args(&hub, &second_args),
+        Err(arrivals::STOPPING.into())
+    );
+}

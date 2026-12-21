@@ -2979,10 +2979,14 @@ impl Hub {
 
     /// Places the held player `uuid` whose record was imported without placing it
     /// (`player-confirm`). Returns whether the others were told it came, as the import asked.
+    /// Refuses placement once the server has begun to stop, leaving the arrival held.
     ///
     /// What the client did since the import was not acted on, so it is put back where the
     /// server has it: the position to confirm again and the inventory.
     pub fn confirm_arrival(&mut self, uuid: u128, id: u128) -> Result<bool, &'static str> {
+        if self.transfers.as_ref().is_some_and(|t| t.stopping) {
+            return Err(super::arrivals::STOPPING);
+        }
         let i = self.imported_arrival(uuid, id)?;
         let announce = self.guests[i].arrival_announce;
         self.resend_teleport(i, None);

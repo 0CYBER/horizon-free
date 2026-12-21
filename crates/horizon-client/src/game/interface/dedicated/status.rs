@@ -120,9 +120,54 @@ impl Game<'_> {
 
     /// Answers the requests waiting on the control endpoint.
     pub(super) fn poll_server_control(&mut self, state: &mut ServerState) {
-        while let Some(request) = self.control.as_ref().and_then(|c| c.try_recv()) {
+        use horizon_client::lan::playerdata;
+        use horizon_gameplay::lan::arrival_writes::Batch;
+
+        let mut next = None;
+        while let Some(request) = next.take().or_else(|| self.control.as_ref()?.try_recv()) {
             // A `console stop` just before stops this server for the next request too.
             self.note_stopping(state.lists.lock().unwrap().stop);
+            let request = if let Some(host) = &self.lan
+                && host.hub.transfers.is_some()
+                && request.line.trim().starts_with("player-confirm ")
+            {
+                match Batch::take(&host.hub, request, &mut next, || {
+                    self.control.as_ref()?.try_recv()
+                }) {
+                    Ok(batch) => {
+                        let _ = self.finish_player_autosaves(true);
+                        self.note_stopping(state.lists.lock().unwrap().stop);
+                        let host = self.lan.as_ref().expect("server host is present");
+                        let prepared = batch.prepare(&host.hub, &self.adv.tree, |conn| {
+                            host.play.get(&conn).map(|p| &p.stats)
+                        });
+                        let world = self.world_root.clone();
+                        prepared.write(&world, |file| {
+                            // A stop signal or an earlier arrival's login hook stops later members.
+                            self.note_stopping(state.lists.lock().unwrap().stop);
+                            file.finish(
+                                |uuid, id, name| {
+                                    let host = self.lan.as_mut().expect("server host is present");
+                                    let announced = host.hub.confirm_arrival(uuid, id)?;
+                                    if let Some(i) = host.hub.placed_arrival(uuid, id) {
+                                        let conn = host.hub.guests[i].conn;
+                                        self.send_held_initial_tree(conn);
+                                    }
+                                    let directory = playerdata::directory(&self.world_root);
+                                    self.native_player_save_to_file(uuid, name, &directory);
+                                    self.arrival_placed(uuid, name, announced);
+                                    Ok(announced)
+                                },
+                                super::log,
+                            );
+                        });
+                        continue;
+                    }
+                    Err(single) => single,
+                }
+            } else {
+                request
+            };
             // No request brings a region home. The console's and RCON's lines run as the console's do
             // (region_scatter.rs); `server-status`, asked every second by the supervisor, reads the regions' last
             // reports (`away_status_players`); the management API's kicks and permission changes reach a player
