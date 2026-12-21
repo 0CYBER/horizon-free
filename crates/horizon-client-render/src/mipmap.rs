@@ -133,6 +133,14 @@ fn alpha_test_coverage(image: &Image, alpha_ref: f32, alpha_scale: f32) -> f32 {
         for x in 0..width - 1 {
             let xu = x as usize;
             let (a00, a10, a01, a11) = (top[xu], top[xu + 1], bottom[xu], bottom[xu + 1]);
+            // Skip uniform 2x2 cells that are entirely above or at/below `alpha_ref`.
+            if a00.min(a10).min(a01).min(a11) > alpha_ref {
+                coverage += 1.0;
+                continue;
+            }
+            if a00.max(a10).max(a01).max(a11) <= alpha_ref {
+                continue;
+            }
             let mut texel = 0.0f32;
             for sy in 0..4 {
                 let fy = (sy as f32 + 0.5) / 4.0;
@@ -528,6 +536,63 @@ mod dither_tests {
             let passing = level.pixels.iter().filter(|p| p[3] >= 128).count() as f32;
             let coverage = passing / level.pixels.len() as f32;
             assert!((0.15..0.35).contains(&coverage), "{coverage}");
+        }
+    }
+
+    #[test]
+    fn alpha_test_coverage_early_out_matches_4x4_reference() {
+        fn reference(image: &Image, alpha_ref: f32, alpha_scale: f32) -> f32 {
+            let (width, height) = (image.width as usize, image.height as usize);
+            let mut coverage = 0.0f32;
+            for y in 0..height - 1 {
+                for x in 0..width - 1 {
+                    let a = |px: usize, py: usize| {
+                        (alpha_float(image.pixels[py * width + px]) * alpha_scale).clamp(0.0, 1.0)
+                    };
+                    let (a00, a10, a01, a11) = (a(x, y), a(x + 1, y), a(x, y + 1), a(x + 1, y + 1));
+                    let mut texel = 0.0f32;
+                    for sy in 0..4 {
+                        let fy = (sy as f32 + 0.5) / 4.0;
+                        for sx in 0..4 {
+                            let fx = (sx as f32 + 0.5) / 4.0;
+                            let alpha = a00 * (1.0 - fx) * (1.0 - fy)
+                                + a10 * fx * (1.0 - fy)
+                                + a01 * (1.0 - fx) * fy
+                                + a11 * fx * fy;
+                            if alpha > alpha_ref {
+                                texel += 1.0;
+                            }
+                        }
+                    }
+                    coverage += texel / 16.0;
+                }
+            }
+            coverage / ((width - 1) * (height - 1)) as f32
+        }
+
+        // Uniform above (255), uniform below (0), and threshold-crossing (0/255, 80/180) cells.
+        let image = Image {
+            width: 4,
+            height: 2,
+            pixels: vec![
+                [0, 0, 0, 255],
+                [0, 0, 0, 255],
+                [0, 0, 0, 0],
+                [0, 0, 0, 0],
+                [0, 0, 0, 255],
+                [0, 0, 0, 255],
+                [0, 0, 0, 80],
+                [0, 0, 0, 180],
+            ],
+        };
+        for alpha_ref in [0.3f32, 0.5f32] {
+            for scale in [0.5f32, 1.0, 1.5, 2.0] {
+                assert_eq!(
+                    alpha_test_coverage(&image, alpha_ref, scale),
+                    reference(&image, alpha_ref, scale),
+                    "alpha_ref={alpha_ref} scale={scale}"
+                );
+            }
         }
     }
 }
