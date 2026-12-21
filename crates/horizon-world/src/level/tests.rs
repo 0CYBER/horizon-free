@@ -4561,6 +4561,45 @@ fn wire_uses_the_positioned_face_of_an_open_shulker_beside_it() {
 
 #[test]
 #[ignore = "daily"]
+fn wire_down_shape_update_reads_the_given_neighbour_state() {
+    // VanillaBlockUpdateOracle mode "shape" on redstone_wire, direction down:
+    // the neighbour state supplied with the queued update decides whether the
+    // wire survives, even when it differs from the live block below. The
+    // expectation is the vanilla oracle's `shape 6727` (kept) / `shape 0`
+    // (air) output.
+    let mut w = world!();
+    let origin = BlockPos::new(0, 3, 0);
+    let below = origin.offset(0, -1, 0);
+    let wire = w.id("redstone_wire", &[]);
+    let stone = w.id("stone", &[]);
+    let hopper = w.id("hopper", &[("facing", "down")]);
+    let air = w.b().air();
+    w.put(origin, wire);
+    let shape = |w: &mut World<'_>, neighbour| {
+        w.f.behaviours.update_shape(
+            &mut w.level,
+            &mut w.ticks,
+            wire,
+            origin,
+            Direction::Down,
+            below,
+            neighbour,
+        )
+    };
+    assert_eq!(shape(&mut w, stone), wire, "queued stone support");
+    assert_eq!(shape(&mut w, hopper), wire, "queued hopper support");
+    assert_eq!(shape(&mut w, air), air, "queued air support");
+    w.put(below, hopper);
+    assert_eq!(
+        shape(&mut w, stone),
+        wire,
+        "queued stone wins over live hopper"
+    );
+    assert_eq!(shape(&mut w, air), air, "queued air wins over live hopper");
+}
+
+#[test]
+#[ignore = "daily"]
 fn wire_climbs_beside_a_finishing_piston_base() {
     // A retracting base is a `moving_piston` until it lands; a wire beside
     // it asks the positioned block, whose shape while retracting is the

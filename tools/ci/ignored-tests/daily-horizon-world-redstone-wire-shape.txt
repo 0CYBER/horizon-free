@@ -1,0 +1,2 @@
+# Redstone wire update shape.
+horizon-world level::tests::wire_down_shape_update_reads_the_given_neighbour_state lib daily resources

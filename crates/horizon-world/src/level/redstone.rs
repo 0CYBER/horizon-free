@@ -73,12 +73,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         pos: BlockPos,
         direction: Direction,
         npos: BlockPos,
-        _neighbour: BlockStateId,
+        neighbour: BlockStateId,
     ) -> BlockStateId {
         let b = self.b;
         match direction {
             Direction::Down => {
-                if self.wire_can_survive_on(npos) {
+                if self.wire_can_survive_on(npos, neighbour) {
                     state
                 } else {
                     b.air()
@@ -1479,6 +1479,13 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         let state = self.support_state(pos);
         self.sturdy(pos, Direction::Up) || self.b.is_block(state, self.b.named.hopper)
     }
+    /// `RedstoneWireBlock.canSurviveOn` for a shape update's `neighbourState`:
+    /// `BlockState.updateShape` reads the state passed with the queued update, not
+    /// the live block at the neighbour position.
+    fn wire_can_survive_on_neighbor(&self, pos: BlockPos, state: BlockStateId) -> bool {
+        self.sturdy_for_state(pos, state, Direction::Up)
+            || self.b.is_block(state, self.b.named.hopper)
+    }
     fn wire_connecting_side(
         &self,
         pos: BlockPos,
@@ -1601,8 +1608,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub fn best_neighbor_signal(&self, pos: BlockPos) -> i32 {
         self.signals().best_neighbor_signal(pos)
     }
-    fn wire_can_survive_on(&self, pos: BlockPos) -> bool {
-        self.signals().wire_can_survive_on(pos)
+    fn wire_can_survive_on(&self, pos: BlockPos, state: BlockStateId) -> bool {
+        self.signals().wire_can_survive_on_neighbor(pos, state)
     }
     fn wire_connecting_side(
         &self,

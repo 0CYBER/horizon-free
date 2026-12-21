@@ -384,15 +384,24 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
             .is_face_sturdy(&mut world, [pos.x, pos.y, pos.z], direction, support)
             .ok()
     }
-    pub fn sturdy(&self, pos: BlockPos, direction: Direction) -> bool {
-        let state = self.state(pos);
+    /// `state.isFaceSturdy(level, pos, direction, FULL)` for `state` at `pos`.
+    pub(super) fn sturdy_for_state(
+        &self,
+        pos: BlockPos,
+        state: BlockStateId,
+        direction: Direction,
+    ) -> bool {
         if let Some(sturdy) = self.moving_block_supports(pos, state, direction, SupportType::Full) {
             return sturdy;
         }
         if let Some(sturdy) = self.shulker_support(pos, state, direction, SupportType::Full) {
             return sturdy;
         }
-        self.b.is_face_sturdy(self.support_state(pos), direction)
+        self.b
+            .is_face_sturdy(self.support_state_for(pos, state), direction)
+    }
+    pub fn sturdy(&self, pos: BlockPos, direction: Direction) -> bool {
+        self.sturdy_for_state(pos, self.state(pos), direction)
     }
     /// `Block.canSupportRigidBlock(level, below)`.
     pub fn can_support_rigid_block(&self, pos: BlockPos) -> bool {
