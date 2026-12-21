@@ -3,7 +3,8 @@
 //! it through the button's own path (`Title::enter_singleplayer`, `open_new_world`, `open_server_list`,
 //! `direct_join`, then `title_action` for a join, Options, Mods and Quit). Nothing happens inside the mod's call. Off the
 //! title's main page, and for a `Connect` without the caller's own `[native] world_control`, the answer is a code
-//! and nothing is touched.
+//! and nothing is touched. `Connect` is also accepted from the disconnected screen, so a mod can ask to rejoin
+//! the server it just left; the grant and address checks are the same.
 use super::native_world_request::TitleState;
 use super::*;
 use horizon_client::options_ui::Page;
@@ -12,16 +13,19 @@ use mod_api::{NativeTitleResult, TitleRequest};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PendingTitleRequest {
     Title(TitleRequest),
+    ConnectFromDisconnected(String),
     OptionsPage(Page),
 }
 
 /// The queue's decision, apart from the game: `title` where the title is, `on_title` whether any title screen is up
-/// with no world (where `MainPage` may go), whether a world entry is already waiting for the world resources
+/// with no world (where `MainPage` may go), `disconnected` whether the disconnected screen is up (where `Connect`
+/// may also go, for a reconnect), whether a world entry is already waiting for the world resources
 /// (`entering`), `granted` whether the caller may join a server (asked only for `Connect`, once the title and the
 /// queue allow a request), and the waiting request.
 fn queue(
     title: TitleState,
     on_title: bool,
+    disconnected: bool,
     entering: bool,
     granted: impl FnOnce() -> bool,
     request: TitleRequest,
@@ -32,6 +36,7 @@ fn queue(
     }
     let here = match request {
         TitleRequest::MainPage => on_title,
+        TitleRequest::Connect(_) => title == TitleState::Main || disconnected,
         _ => title == TitleState::Main,
     };
     if !here {
@@ -45,20 +50,36 @@ fn queue(
             return NativeTitleResult::InvalidRequest;
         }
     }
-    *pending = Some(PendingTitleRequest::Title(request));
+    *pending = Some(match request {
+        TitleRequest::Connect(address) if title != TitleState::Main && disconnected => {
+            PendingTitleRequest::ConnectFromDisconnected(address)
+        }
+        other => PendingTitleRequest::Title(other),
+    });
     NativeTitleResult::Queued
+}
+
+fn here(request: &PendingTitleRequest, main: bool, on_title: bool, disconnected: bool) -> bool {
+    match request {
+        PendingTitleRequest::Title(TitleRequest::MainPage) => on_title,
+        PendingTitleRequest::ConnectFromDisconnected(_) => disconnected,
+        PendingTitleRequest::Title(TitleRequest::Connect(_)) => main,
+        _ => main,
+    }
 }
 
 impl Game<'_> {
     pub(in crate::game) fn request_title(&mut self, request: TitleRequest) -> NativeTitleResult {
         let title = self.title_state();
         let on_title = self.on_title_screen();
+        let disconnected = self.on_disconnected_screen();
         let entering = self.pending_entry.is_some();
         // The queue slot is taken out so the grant can read the game beside it.
         let mut pending = self.native_title_request.take();
         let answer = queue(
             title,
             on_title,
+            disconnected,
             entering,
             || self.native_grant(|native| native.world_control).is_some(),
             request,
@@ -91,12 +112,27 @@ impl Game<'_> {
             && (self.screen == Screen::Playing || self.title_replacement_up())
     }
 
-    /// Whether `request` may still run where the title is: `MainPage` from any title screen, the rest on the main page.
+    /// The disconnected screen is up, with no world and no in-game screen over it.
+    fn on_disconnected_screen(&self) -> bool {
+        self.screen == Screen::Playing
+            && matches!(
+                self.title.as_ref().map(|title| &title.mode),
+                Some(horizon_client::title::Mode::Multiplayer(
+                    horizon_client::multiplayer::Screen::Disconnected { .. }
+                ))
+            )
+    }
+
+    /// Whether `request` may still run where the title is: `MainPage` from any title screen,
+    /// `ConnectFromDisconnected` only on the disconnected screen, `Connect` from the main page,
+    /// the rest on the main page.
     fn title_request_here(&self, request: &PendingTitleRequest) -> bool {
-        match request {
-            PendingTitleRequest::Title(TitleRequest::MainPage) => self.on_title_screen(),
-            _ => self.title_state() == TitleState::Main,
-        }
+        here(
+            request,
+            self.title_state() == TitleState::Main,
+            self.on_title_screen(),
+            self.on_disconnected_screen(),
+        )
     }
 
     /// After each window event: a queued request whose page has closed is dropped, so leaving the main page and
@@ -130,6 +166,9 @@ impl Game<'_> {
                 return Ok(());
             }
             PendingTitleRequest::Title(request) => request,
+            PendingTitleRequest::ConnectFromDisconnected(address) => {
+                TitleRequest::Connect(address)
+            }
         };
         let Some(title) = self.title.as_mut() else {
             return Ok(());
@@ -281,6 +320,19 @@ mod tests {
     }
 
     #[test]
+    fn here_tracks_the_screen_a_request_was_queued_from() {
+        let from_disconnected = PendingTitleRequest::ConnectFromDisconnected(
+            "play.example.net:25565".to_owned(),
+        );
+        assert!(!here(&from_disconnected, true, false, false));
+        assert!(here(&from_disconnected, false, false, true));
+        let from_main =
+            PendingTitleRequest::Title(TitleRequest::Connect("play.example.net".to_owned()));
+        assert!(here(&from_main, true, false, false));
+        assert!(!here(&from_main, false, false, true));
+    }
+
+    #[test]
     fn only_the_main_page_queues_and_only_a_granted_mod_joins() {
         let mut pending = None;
         let ask =
@@ -288,6 +340,7 @@ mod tests {
                 queue(
                     title,
                     title == TitleState::Main,
+                    false,
                     entering,
                     || granted,
                     request,
@@ -359,6 +412,7 @@ mod tests {
                 TitleState::Elsewhere,
                 true,
                 false,
+                false,
                 || false,
                 TitleRequest::MainPage,
                 &mut None
@@ -370,11 +424,48 @@ mod tests {
                 TitleState::Elsewhere,
                 false,
                 false,
+                false,
                 || false,
                 TitleRequest::MainPage,
                 &mut None
             ),
             NativeTitleResult::NotTitle
+        );
+        // Connect also queues from the disconnected screen, for a reconnect,
+        // with the same grant and address checks; other requests do not.
+        let ask_disconnected = |granted: bool, request, pending: &mut Option<PendingTitleRequest>| {
+            queue(
+                TitleState::Elsewhere,
+                true,
+                true,
+                false,
+                || granted,
+                request,
+                pending,
+            )
+        };
+        assert_eq!(
+            ask_disconnected(false, join("play.example.net"), &mut None),
+            NativeTitleResult::NotPermitted
+        );
+        assert_eq!(
+            ask_disconnected(true, join("bad host:x"), &mut None),
+            NativeTitleResult::InvalidRequest
+        );
+        assert_eq!(
+            ask_disconnected(true, TitleRequest::WorldList, &mut None),
+            NativeTitleResult::NotTitle
+        );
+        let mut pending = None;
+        assert_eq!(
+            ask_disconnected(true, join("play.example.net:25565"), &mut pending),
+            NativeTitleResult::Queued
+        );
+        assert_eq!(
+            pending,
+            Some(PendingTitleRequest::ConnectFromDisconnected(
+                "play.example.net:25565".to_owned()
+            ))
         );
         // A world entry waiting for its resources keeps the queue shut.
         assert_eq!(

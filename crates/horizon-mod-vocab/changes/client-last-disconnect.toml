@@ -1,0 +1,3 @@
+ids = ["method:ClientSession::client_last_disconnect", "type:ClientDisconnect", "type:ClientDisconnectKind"]
+why = "Adds a client read of the last multiplayer disconnect (reason as shown to the player, last server address, and a coarse kind) so a mod on the disconnected screen can tell a kick or ban from a server close or a network drop, and TitleRequest::Connect is now also accepted from that screen under the existing world_control declaration so the mod can ask to rejoin. No retry loop or scheduling is built in; timing, caps, and consent stay in the mod."
+migrate = "Additive. Read it on the client after a disconnect; it is None before any disconnect and once a new connection starts. Connect from the disconnected screen still needs the caller's own world_control."

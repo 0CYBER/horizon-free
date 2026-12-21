@@ -91,6 +91,13 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_dialog_view()
     }
+    fn client_last_disconnect(&self) -> Option<ClientDisconnect> {
+        mod_api::__private::check_access(
+            "client_last_disconnect",
+            mod_api::__private::LoadAccess::ClientSetup,
+        );
+        self.native_client_last_disconnect()
+    }
     fn client_frame_stats(&self) -> Option<ClientFrameStats> {
         mod_api::__private::check_access(
             "client_frame_stats",

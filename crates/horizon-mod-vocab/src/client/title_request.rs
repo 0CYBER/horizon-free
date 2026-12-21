@@ -13,6 +13,8 @@ pub enum TitleRequest {
     ServerList,
     /// Joins the server at this address as Direct Connection's Join does (`host` or `host:port`, or an invite code),
     /// and keeps it as the last direct address. Needs the caller's `[native] world_control`.
+    /// Also accepted from the disconnected screen, so a mod that read
+    /// `ClientSession::client_last_disconnect` can ask to rejoin the same server.
     Connect(String),
     /// Options.
     Options,

@@ -114,6 +114,36 @@ impl Game<'_> {
         self.dialogs.open_dialog().map(dialog_view)
     }
 
+    /// The last multiplayer disconnect, kept for the disconnected screen.
+    /// No session gate: that screen is where the read is for. The address goes
+    /// through the same redaction as `client_server`.
+    pub(super) fn native_client_last_disconnect(&self) -> Option<mod_api::ClientDisconnect> {
+        let last = self.last_server.last_disconnect()?;
+        Some(mod_api::ClientDisconnect::new(
+            last.reason.clone(),
+            last.address
+                .as_deref()
+                .map(horizon_client::net::shown_address),
+            match last.kind {
+                horizon_client::last_server::DisconnectKind::UserQuit => {
+                    mod_api::ClientDisconnectKind::UserQuit
+                }
+                horizon_client::last_server::DisconnectKind::Kicked => {
+                    mod_api::ClientDisconnectKind::Kicked
+                }
+                horizon_client::last_server::DisconnectKind::ServerClosed => {
+                    mod_api::ClientDisconnectKind::ServerClosed
+                }
+                horizon_client::last_server::DisconnectKind::NetworkError => {
+                    mod_api::ClientDisconnectKind::NetworkError
+                }
+                horizon_client::last_server::DisconnectKind::Other => {
+                    mod_api::ClientDisconnectKind::Other
+                }
+            },
+        ))
+    }
+
     /// The title, subtitle and action bar on screen now: a title or action bar whose time has
     /// run out reads as None, and a subtitle shows only with its title. None outside a
     /// logged-in client world.

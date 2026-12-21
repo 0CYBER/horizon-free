@@ -19,6 +19,70 @@ pub const DELAYS: [u64; 5] = [5, 10, 20, 40, 60];
 /// Staying connected this long counts the next drop as a fresh one.
 pub const STABLE: Duration = Duration::from_secs(60);
 
+/// Kicks, bans, whitelists, version refusals and the account's session
+/// refusals (`disconnect.loginFailedInfo.*` but the unreachable session
+/// servers, the server's failed username check, joining an online-mode
+/// server without an account): never.
+pub(crate) const NEVER_WORDS: [&str; 13] = [
+    "ban",
+    "kick",
+    "white-list",
+    "whitelist",
+    "incompatible",
+    "outdated",
+    "another location",
+    "online mode",
+    "invalid server address",
+    "invalid session",
+    "multiplayer is disabled",
+    "failed to verify username",
+    "microsoft account",
+];
+
+/// The server going away for a while: vanilla's shutdown and time-out
+/// reasons, a full server, a slow login, the server's own session
+/// servers being down, and restart messages.
+pub(crate) const RETRY_WORDS: [&str; 6] = [
+    "server closed",
+    "timed out",
+    "the server is full",
+    "took too long to log in",
+    "authentication servers",
+    "restart",
+];
+
+/// The keyword lists as the keys those texts carry: bans, kicks,
+/// whitelists, version refusals, the account's session refusals and
+/// Horizon's own refusals: never. Shutdowns, timeouts, a full server, a
+/// slow login and the session servers being down: retry.
+pub(crate) const NEVER_KEYS: [&str; 17] = [
+    "multiplayer.disconnect.banned",
+    "multiplayer.disconnect.ip_banned",
+    "multiplayer.disconnect.kicked",
+    "multiplayer.disconnect.not_whitelisted",
+    "multiplayer.disconnect.incompatible",
+    "multiplayer.disconnect.outdated_client",
+    "multiplayer.disconnect.outdated_server",
+    "multiplayer.disconnect.duplicate_login",
+    "multiplayer.disconnect.unverified_username",
+    "disconnect.loginFailedInfo.invalidSession",
+    "disconnect.loginFailedInfo.insufficientPrivileges",
+    "disconnect.loginFailedInfo.userBanned",
+    "horizon.multiplayer.not_signed_in",
+    "horizon.multiplayer.invalid_address",
+    "horizon.multiplayer.incoming_too_large",
+    "horizon.multiplayer.peer_state_too_large",
+    crate::build_mismatch::KEY,
+];
+pub(crate) const RETRY_KEYS: [&str; 6] = [
+    "multiplayer.disconnect.server_shutdown",
+    "multiplayer.disconnect.server_full",
+    "multiplayer.disconnect.slow_login",
+    "multiplayer.disconnect.authservers_down",
+    "disconnect.loginFailedInfo.serversUnavailable",
+    "disconnect.timeout",
+];
+
 /// Whether a disconnect may be retried. `from_server`: the server (or a
 /// permanent refusal) gave `reason`, rather than the connection failing.
 ///
@@ -32,83 +96,27 @@ pub fn allowed(reason: &str, key: Option<&str>, from_server: bool) -> bool {
         return decision;
     }
     let r = reason.to_lowercase();
-    // Kicks, bans, whitelists, version refusals and the account's session
-    // refusals (`disconnect.loginFailedInfo.*` but the unreachable session
-    // servers, the server's failed username check, joining an online-mode
-    // server without an account): never.
-    const NEVER: [&str; 13] = [
-        "ban",
-        "kick",
-        "white-list",
-        "whitelist",
-        "incompatible",
-        "outdated",
-        "another location",
-        "online mode",
-        "invalid server address",
-        "invalid session",
-        "multiplayer is disabled",
-        "failed to verify username",
-        "microsoft account",
-    ];
-    if NEVER.iter().any(|w| r.contains(w)) {
+    if NEVER_WORDS.iter().any(|w| r.contains(w)) {
         return false;
     }
     if !from_server {
         return true;
     }
-    // The server going away for a while: vanilla's shutdown and time-out
-    // reasons, a full server, a slow login, the server's own session
-    // servers being down, and restart messages.
-    const RETRY: [&str; 6] = [
-        "server closed",
-        "timed out",
-        "the server is full",
-        "took too long to log in",
-        "authentication servers",
-        "restart",
-    ];
-    RETRY.iter().any(|w| r.contains(w))
+    RETRY_WORDS.iter().any(|w| r.contains(w))
 }
 
 /// The key lists' key-based counterpart: `Some` when the key alone
 /// decides. Prefix match, so a key's arguments' variants
 /// (`multiplayer.disconnect.banned.expiration`) share the base's verdict.
 fn classified_key(key: &str) -> Option<bool> {
-    // The keyword lists above, as the keys those texts carry: bans, kicks,
-    // whitelists, version refusals, the account's session refusals and
-    // Horizon's own refusals: never. Shutdowns, timeouts, a full server, a
-    // slow login and the session servers being down: retry.
-    const NEVER: [&str; 17] = [
-        "multiplayer.disconnect.banned",
-        "multiplayer.disconnect.ip_banned",
-        "multiplayer.disconnect.kicked",
-        "multiplayer.disconnect.not_whitelisted",
-        "multiplayer.disconnect.incompatible",
-        "multiplayer.disconnect.outdated_client",
-        "multiplayer.disconnect.outdated_server",
-        "multiplayer.disconnect.duplicate_login",
-        "multiplayer.disconnect.unverified_username",
-        "disconnect.loginFailedInfo.invalidSession",
-        "disconnect.loginFailedInfo.insufficientPrivileges",
-        "disconnect.loginFailedInfo.userBanned",
-        "horizon.multiplayer.not_signed_in",
-        "horizon.multiplayer.invalid_address",
-        "horizon.multiplayer.incoming_too_large",
-        "horizon.multiplayer.peer_state_too_large",
-        crate::build_mismatch::KEY,
-    ];
-    const RETRY: [&str; 6] = [
-        "multiplayer.disconnect.server_shutdown",
-        "multiplayer.disconnect.server_full",
-        "multiplayer.disconnect.slow_login",
-        "multiplayer.disconnect.authservers_down",
-        "disconnect.loginFailedInfo.serversUnavailable",
-        "disconnect.timeout",
-    ];
-    (key == "disconnect.loginFailedInfo" || NEVER.iter().any(|k| key.starts_with(k)))
+    (key == "disconnect.loginFailedInfo" || NEVER_KEYS.iter().any(|k| key.starts_with(k)))
         .then_some(false)
-        .or_else(|| RETRY.iter().any(|k| key.starts_with(k)).then_some(true))
+        .or_else(|| {
+            RETRY_KEYS
+                .iter()
+                .any(|k| key.starts_with(k))
+                .then_some(true)
+        })
 }
 
 /// Attempts at one address.
