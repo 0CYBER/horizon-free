@@ -709,9 +709,39 @@ impl SectionCoder {
                 data: Vec::new(),
             };
         }
+        // The stored palette's ids, renumbered in first-seen order as the blocks are, without
+        // reading and re-palettising a value per block.
+        let mut stored = [0u16; BLOCKS];
+        let list = if section.biomes.strategy().entries() == BLOCKS {
+            section.biomes.unpack_ids(&mut stored)
+        } else {
+            // A quart-resolution section: each block reads its 4x4x4 cell (`biome_at_block`).
+            let mut cells = [0u16; 64];
+            let list = section.biomes.unpack_ids(&mut cells);
+            if list.is_some() {
+                for (j, id) in stored.iter_mut().enumerate() {
+                    *id = cells[(j >> 6 & 48) | (j >> 4 & 12) | (j >> 2 & 3)];
+                }
+            }
+            list
+        };
+        let Some(list) = list else {
+            return self.biomes_from_values(section);
+        };
+        let network: Vec<u32> = list.iter().map(|&v| net(v) as u32).collect();
+        let (palette, ids, _) = network_palette(&network, &stored);
+        Paletted::from_palette(palette, &ids, Strategy::BlockBiomes, self.biome_bits)
+    }
+
+    /// [`Self::biomes`] value by value: what the stored palette's ids must give.
+    fn biomes_from_values(&self, section: &Section) -> Paletted {
         let mut values = [0i32; BLOCKS];
         for (j, v) in values.iter_mut().enumerate() {
-            *v = net(section.biome_at_block(j));
+            *v = self
+                .biome_ids
+                .get(usize::from(section.biome_at_block(j) as u16))
+                .copied()
+                .unwrap_or(self.biome_fallback);
         }
         Paletted::from_values(&values, Strategy::BlockBiomes, self.biome_bits)
     }
@@ -2670,7 +2700,7 @@ mod light_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::{BLOCK_BIOME_STRATEGY, MIN_Y, SECTIONS};
+    use crate::chunk::{BIOME_STRATEGY, BLOCK_BIOME_STRATEGY, MIN_Y, SECTIONS};
     use horizon_core::nbt::JavaString;
     use horizon_protocol::packets::play;
 
@@ -3200,6 +3230,37 @@ mod tests {
                 data: Vec::new()
             }
         );
+    }
+
+    #[test]
+    fn stored_biome_ids_give_the_network_palette_a_value_per_block_would() {
+        let names: Vec<String> = ["plains", "desert", "forest", "taiga", "swamp", "beach"]
+            .iter()
+            .map(|n| format!("minecraft:{n}"))
+            .collect();
+        let encoder = ChunkEncoder::new(
+            [(Arc::<str>::from("minecraft:air"), false)],
+            &Builtin::default(),
+            &names,
+            &names,
+        );
+        // Quart and per-block sections of two to six biomes, one of them a stored index past the table.
+        for (strategy, entries) in [(BLOCK_BIOME_STRATEGY, BLOCKS), (BIOME_STRATEGY, 64)] {
+            for kinds in 2..=7u32 {
+                let mut section = Section {
+                    biomes: horizon_core::paletted::PalettedContainer::new(strategy, 0),
+                    ..Section::default()
+                };
+                for i in 0..entries {
+                    section.biomes.set(i, ((i * 7 + i / 5) as u32) % kinds);
+                }
+                assert_eq!(
+                    encoder.coder.biomes(&section),
+                    encoder.coder.biomes_from_values(&section),
+                    "{entries} entries, {kinds} kinds"
+                );
+            }
+        }
     }
 
     #[test]
