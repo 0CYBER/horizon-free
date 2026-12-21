@@ -258,6 +258,40 @@ fn zombie_villager_missing_mod_save_and_restore_preserves_name_and_offers() {
     );
 }
 
+/// `Villager.readAdditionalSaveData` restores each field with its own
+/// default, `RestocksToday` included: a save that carries only the
+/// restock count (no Offers, no Xp, no LastRestock key) keeps it, so the
+/// villager does not gain an extra restock that day.
+#[test]
+fn villager_restocks_today_survives_a_save_carrying_only_it() {
+    use crate::entity_nbt::{mob_from_nbt, mob_to_nbt};
+    use horizon_core::nbt::Tag;
+    let (mut mob, kinds) = saved_mob(crate::mobs::Species::Villager, "minecraft:villager");
+    {
+        let trade = mob.extra.trade.as_mut().unwrap();
+        trade.xp = 0;
+        trade.last_restock = 0;
+        trade.restocks_today = 2;
+        trade.unset = true;
+        trade.offers.clear();
+    }
+    let mut tag = mob_to_nbt(&mob, [7, 8, 9, 10], None, None, |_| None);
+    if let Tag::Compound(map) = &mut tag {
+        map.remove(&"LastRestock".into());
+        map.remove(&"Offers".into());
+    }
+    assert_eq!(tag.get("RestocksToday"), Some(&Tag::Int(2)));
+    assert_eq!(tag.get("LastRestock"), None);
+    let loaded = mob_from_nbt(&tag, &kinds, 74, None).unwrap();
+    let trade = loaded
+        .extra
+        .trade
+        .as_ref()
+        .expect("the restock count is kept");
+    assert_eq!(trade.restocks_today, 2);
+    assert!(trade.unset);
+}
+
 #[test]
 fn villager_restored_name_resolves_after_registry_reordering_without_trade_changes() {
     use crate::mobs::{Species, villager::ProfessionState};

@@ -24,6 +24,9 @@ same cases:
   crafted tag= compound instead, which both sides load as written, so the
   malformed-codec outcomes match too (a VillagerData field that defaults or
   discards the record, a dropped recipe, a lone RestocksToday).
+- nbtpartial: a vanilla villager loaded from a tag carrying only
+  RestocksToday (no Offers, Xp or LastRestock key, as a summon's NBT may),
+  compared on the loaded restock count, xp, last restock and offer count.
 
 Every line of both outputs must match.
 """
@@ -239,6 +242,12 @@ def corpus(wants):
         'Xp:7s,LastRestock:12345L,RestocksToday:2.9d}',
     ]
     cases += [f'nbt m{k} seed=0 v=farmer:plains:1 tag={tag}' for k, tag in enumerate(cooked)]
+    # The partial-NBT load: the tag carries only RestocksToday beside
+    # VillagerData (no Offers, Xp or LastRestock key). Vanilla's reader
+    # restores each field with its own default, so the count survives.
+    cases.append('nbtpartial pb0 seed=3 v=farmer:plains:1 restocks=2')
+    cases.append('nbtpartial pb1 seed=5 v=librarian:plains:3 restocks=2')
+    cases.append('nbtpartial pb2 seed=7 v=farmer:plains:5 restocks=1')
     return cases
 
 

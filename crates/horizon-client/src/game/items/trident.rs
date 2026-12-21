@@ -846,6 +846,24 @@ impl Game<'_> {
                 t.velocity = t.velocity.scale(f64::from(0.99f32));
             } else {
                 t.turn_towards_movement();
+                // `AbstractArrow.move`: the movement is clipped first
+                // (`clipIncludingBorder`), and the entity search runs only
+                // to where that clip stops, so a mob past a block face or
+                // past the world border is not hit: the border branch of
+                // `hitTargetOrDeflectSelf` below then runs instead.
+                let from = t.position;
+                let flight = t.velocity;
+                let clip =
+                    clip_block_hit(&self.world, self.res.facts(), self.collision, from, flight);
+                let end = clip.map_or(from.add_vector(flight), |(at, _, _)| at);
+                let border = border_stop(from, end, self.border.bounds());
+                // The clipped segment the entity search runs along: from to
+                // where the clip stops (the block face, or the border's
+                // clamped stop point, which for a diagonal flight is not on
+                // the flight ray — projecting it onto the ray would reach
+                // past the border crossing).
+                let stop = border.map_or(end, |b| b.at);
+                let clipped = Vec3::new(stop.x - from.x, stop.y - from.y, stop.z - from.z);
                 // Mobs on the path, then blocks.
                 let mut hit_mob = None;
                 // ProjectileUtil.computeMargin: the boxes it meets grow from
@@ -855,7 +873,7 @@ impl Game<'_> {
                 if !t.dealt_damage {
                     for m in self.mobs.iter().filter(|m| m.alive()) {
                         if let Some(d) =
-                            segment_box(t.position, t.velocity, m.bounds().inflate(grow))
+                            segment_box(from, clipped, m.bounds().inflate(grow))
                             && hit_mob.is_none_or(|(_, best)| d < best)
                         {
                             hit_mob = Some((m.id, d));
@@ -870,7 +888,7 @@ impl Game<'_> {
                             && self
                                 .trident_guest_conn(id)
                                 .is_some_and(|c| Some(c) != t.guest)
-                            && let Some(d) = segment_box(t.position, t.velocity, b.inflate(grow))
+                            && let Some(d) = segment_box(from, clipped, b.inflate(grow))
                             && hit_mob.is_none_or(|(_, best)| d < best)
                         {
                             hit_mob = Some((id, d));
@@ -892,7 +910,7 @@ impl Game<'_> {
                         )
                     {
                         if let Who::Mob(id) = who
-                            && let Some(d) = segment_box(t.position, t.velocity, b.inflate(grow))
+                            && let Some(d) = segment_box(from, clipped, b.inflate(grow))
                             && hit_mob.is_none_or(|(_, best)| d < best)
                         {
                             hit_mob = Some((id, d));
@@ -906,9 +924,9 @@ impl Game<'_> {
                 // result while honey changes the motion).
                 let hit_at = hit_mob.map(|(id, d)| {
                     let at = Vec3::new(
-                        t.position.x + t.velocity.x * d,
-                        t.position.y + t.velocity.y * d,
-                        t.position.z + t.velocity.z * d,
+                        from.x + clipped.x * d,
+                        from.y + clipped.y * d,
+                        from.z + clipped.z * d,
                     );
                     (id, at)
                 });
@@ -1200,18 +1218,11 @@ impl Game<'_> {
                         );
                     }
                 } else {
-                    // AbstractArrow.tick: a zero-width ray clip of the movement
-                    // (`ClipContext.Block.COLLIDER`, no fluids), then
-                    // `AbstractArrow.onHitBlock` on a hit.
-                    let from = t.position;
-                    let flight = t.velocity;
-                    let clip =
-                        clip_block_hit(&self.world, self.res.facts(), self.collision, from, flight);
-                    // `clipIncludingBorder`: a ray that would leave the world
-                    // border stops on it instead.
-                    let end = clip.map_or(from.add_vector(flight), |(at, _, _)| at);
-                    let border = border_stop(from, end, self.border.bounds());
-                    // Block effects reach the clip location before onHitBlock backs off.
+                    // AbstractArrow.tick: the movement clip above
+                    // (`clipIncludingBorder`, which stops a ray that would
+                    // leave the world border on it instead), then
+                    // `AbstractArrow.onHitBlock` on a hit. Block effects
+                    // reach the clip location before onHitBlock backs off.
                     let fire_to = border.map_or(end, |b| b.at);
                     self.trident_block_effects(&mut t, from, fire_to);
                     // `hitTargetOrDeflectSelf` on the border: REVERSE at 0.2,
@@ -1516,6 +1527,117 @@ mod tests {
             assert_eq!(t.position.y, 64.5);
             // (4, 0, 0) * -0.1, then the air drag.
             assert_eq!(t.velocity.x, -0.4 * f64::from(0.99_f32));
+        });
+    }
+
+    /// `AbstractArrow.move` clips the movement with `clipIncludingBorder`
+    /// before the entity search, so a mob standing past the world border
+    /// is not hit through it: the trident stops on the border and bounces
+    /// instead, dealing no damage.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trident_does_not_hit_a_mob_past_the_world_border() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            // The border's east edge at x = 3, short of the pig at 4.2.
+            game.border.set_size(6.0);
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mob = Mob::new(77, pig, Vec3::new(4.2, 64.0, 0.5), 0.0);
+            let health = mob.health;
+            game.mobs.push(mob);
+            let mut t = super::ThrownTrident::remote(78, Vec3::new(0.5, 64.5, 0.5), 0.0, 0.0);
+            t.velocity = Vec3::new(4.0, 0.0, 0.0);
+            game.tridents.push(t);
+            // The forced chunk ticks entities once its ticket is applied.
+            game.tickets.update(None);
+            game.tick_tridents();
+            assert_eq!(game.mobs[0].health, health, "no hit through the border");
+            let t = &game.tridents[0];
+            assert!(!t.dealt_damage);
+            assert!(!t.in_ground);
+            assert_eq!(t.position.x, 3.0 - f64::from(1.0e-5_f32));
+            // (4, 0, 0) * -0.1, then the air drag.
+            assert_eq!(t.velocity.x, -0.4 * f64::from(0.99_f32));
+        });
+    }
+
+    /// The same, on a diagonal flight: the border's stop point clamps x and
+    /// z independently, so it is not on the flight ray; the entity search
+    /// along the clipped segment (from to that stop) still ends at the
+    /// border, and a pig whose box the original ray would enter past the
+    /// border crossing is not hit — the trident bounces on the border.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trident_does_not_hit_a_mob_past_the_world_border_on_a_diagonal_flight() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            // The border's east and south edges at 3; the pig's box starts
+            // at x = 3.2, which the (4, 0, 2) ray from (0.5, 64.5, 0.5)
+            // would enter at 0.675, past the crossing at 0.625.
+            game.border.set_size(6.0);
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mob = Mob::new(79, pig, Vec3::new(3.65, 64.0, 1.85), 0.0);
+            let health = mob.health;
+            game.mobs.push(mob);
+            let mut t = super::ThrownTrident::remote(80, Vec3::new(0.5, 64.5, 0.5), 0.0, 0.0);
+            t.velocity = Vec3::new(4.0, 0.0, 2.0);
+            game.tridents.push(t);
+            // The forced chunk ticks entities once its ticket is applied.
+            game.tickets.update(None);
+            game.tick_tridents();
+            assert_eq!(game.mobs[0].health, health, "no hit through the border");
+            let t = &game.tridents[0];
+            assert!(!t.dealt_damage);
+            assert!(!t.in_ground);
+            assert_eq!(t.position.x, 3.0 - f64::from(1.0e-5_f32));
+            assert_eq!(t.position.z, 2.5);
+            // (4, 0, 2) * -0.1, then the air drag.
+            assert_eq!(t.velocity.x, -0.4 * f64::from(0.99_f32));
+            assert_eq!(t.velocity.z, -0.2 * f64::from(0.99_f32));
+        });
+    }
+
+    /// The block-face arm of the same clip: `clipIncludingBorder` stops the
+    /// movement at the block face before the entity search, so a pig behind
+    /// a stone block on the flight path (no border involved) is not hit
+    /// through the wall — the trident sticks in the block instead.
+    #[test]
+    #[ignore = "daily"]
+    fn a_trident_does_not_hit_a_mob_past_a_block_face() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(2, 64, 0, stone).unwrap();
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mob = Mob::new(81, pig, Vec3::new(4.2, 64.0, 0.5), 0.0);
+            let health = mob.health;
+            game.mobs.push(mob);
+            let mut t = super::ThrownTrident::remote(82, Vec3::new(0.5, 64.5, 0.5), 0.0, 0.0);
+            t.velocity = Vec3::new(4.0, 0.0, 0.0);
+            game.tridents.push(t);
+            // The forced chunk ticks entities once its ticket is applied.
+            game.tickets.update(None);
+            game.tick_tridents();
+            assert_eq!(game.mobs[0].health, health, "no hit through the block");
+            let t = &game.tridents[0];
+            assert!(!t.dealt_damage);
+            assert!(t.in_ground, "stuck in the block short of the pig");
+            assert_eq!(t.position.x, 2.0 - f64::from(0.05_f32));
+            assert_eq!(t.position.y, 64.5);
+            assert_eq!(t.position.z, 0.5);
+            assert_eq!(t.velocity, Vec3::ZERO);
         });
     }
 

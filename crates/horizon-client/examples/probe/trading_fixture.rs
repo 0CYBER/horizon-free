@@ -383,6 +383,30 @@ pub fn main() -> horizon_client::Result<()> {
                 }
                 writeln!(out, "{name} canon {}", canon_str(&Tag::Compound(kept)))?;
             }
+            "nbtpartial" => {
+                let text = snbt.get(name).ok_or("missing vanilla snbt")?;
+                let (tag, _) = horizon_core::nbt::parse_snbt(text)?;
+                let mut tag = tag;
+                if let Tag::Compound(c) = &mut tag {
+                    c.insert("id".into(), Tag::String("minecraft:villager".into()));
+                    c.remove(&"Offers".into());
+                    c.remove(&"Xp".into());
+                    c.remove(&"LastRestock".into());
+                }
+                let mob =
+                    entity_nbt::mob_from_nbt(&tag, &types, 1, None).ok_or("unreadable villager")?;
+                writeln!(out, "{name} snbt {text}")?;
+                let trade = mob.extra.trade.as_ref();
+                writeln!(
+                    out,
+                    "{name} rt {} xp {} lr {} offers {} unset {}",
+                    trade.map_or(0, |t| t.restocks_today),
+                    trade.map_or(0, |t| t.xp),
+                    trade.map_or(0, |t| t.last_restock),
+                    trade.map_or(0, |t| t.offers.len()),
+                    trade.is_some_and(|t| t.unset)
+                )?;
+            }
             "trade" => {
                 let env_trade = TradeEnv {
                     trades: &trades,

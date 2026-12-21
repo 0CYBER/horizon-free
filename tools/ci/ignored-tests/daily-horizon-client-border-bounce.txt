@@ -1,2 +1,5 @@
 horizon-client game::fishing::impact::tests::a_bobber_bounces_back_off_the_world_border_without_an_impact lib daily resources
 horizon-client game::trident::tests::a_trident_bounces_back_off_the_world_border lib daily resources
+horizon-client game::trident::tests::a_trident_does_not_hit_a_mob_past_a_block_face lib daily resources
+horizon-client game::trident::tests::a_trident_does_not_hit_a_mob_past_the_world_border lib daily resources
+horizon-client game::trident::tests::a_trident_does_not_hit_a_mob_past_the_world_border_on_a_diagonal_flight lib daily resources
