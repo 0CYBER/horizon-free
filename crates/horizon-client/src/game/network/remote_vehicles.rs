@@ -15,7 +15,7 @@
 //! moves on the server with the rider's input, and the rider sits in it.
 use super::{Game, Keys, ray_box};
 use crate::Result;
-use horizon_client::mobs::{Mob, MobEvent, equine, happy_ghast};
+use horizon_client::mobs::{Mob, MobEvent, equine, happy_ghast, riders::RidingQuery};
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_protocol::packets::play::{self, Serverbound as S};
 
@@ -811,17 +811,12 @@ impl Game<'_> {
                 break;
             }
             chain.push(id);
-            next = self
-                .mobs
-                .iter()
-                .find(|m| m.id == id)
-                .and_then(|m| m.extra.mount)
-                .or_else(|| {
-                    self.remote
-                        .as_ref()
-                        .and_then(|r| r.entities.get(&(id as i32)))
-                        .and_then(|t| t.vehicle)
-                });
+            next = self.mobs.vehicle_of(id).or_else(|| {
+                self.remote
+                    .as_ref()
+                    .and_then(|r| r.entities.get(&(id as i32)))
+                    .and_then(|t| t.vehicle)
+            });
         }
         chain
     }

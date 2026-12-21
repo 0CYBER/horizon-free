@@ -5,16 +5,8 @@ use super::{Mob, MobWorld, Who};
 /// `Entity.getRootVehicle` of the mob `id` riding `vehicle`: the bottom of
 /// its stack of vehicles (itself when it rides nothing).
 pub(super) fn root_vehicle(w: &MobWorld, id: u32, vehicle: Option<u32>) -> u32 {
-    let (mut root, mut next) = (id, vehicle);
-    // The bound only guards a broken loop: an acyclic stack in this
-    // snapshot is at most as deep as the snapshot is long (a forced
-    // `/ride` stack can be deeper than any fixed few links).
-    for _ in 0..=w.others.len() + w.passenger_objects.len() {
-        let Some(v) = next else { break };
-        root = v;
-        next = w.seen(v).and_then(|s| s.vehicle);
-    }
-    root
+    let riders = w.others.len() + w.passenger_objects.len();
+    super::riders::query::root(id, vehicle, riders, |v| w.seen(v).and_then(|s| s.vehicle))
 }
 
 /// `HORIZON_MAX_ENTITY_COLLISIONS` (the server's `[entities] max_collisions`): the most other mobs a

@@ -11,6 +11,9 @@ use crate::join_seq::JoinList;
 use horizon_core::geometry::{Aabb, Vec3, trig};
 use horizon_core::nbt::{Compound, Tag};
 
+pub(super) mod query;
+pub use query::RidingQuery;
+
 /// The goal flags a controlling passenger takes from its vehicle.
 const CONTROLLED: u8 = MOVE | JUMP | LOOK;
 /// `Entity.removePassenger`: a passenger that got off cannot board for 60 ticks.

@@ -5,6 +5,7 @@
 //! (`positionRider`, `clampRotation`) and how they get out.
 //! Saving them under the boat's `Passengers` lives in `persist.rs`.
 use super::{Game, boats::Boat, lan_mobs::guest_bounds};
+use horizon_client::mobs::riders::RidingQuery;
 use horizon_client::{
     camera::wrap_degrees,
     fast_hash::FxHashMap,
@@ -146,10 +147,8 @@ impl Game<'_> {
     /// ridden, and each one walked every mob of the level.
     fn vehicle_riders(&self, id: u32, mut visit: impl FnMut(usize)) {
         if !self.vehicle_mobs_indexed() {
-            for (j, mob) in self.mobs.iter().enumerate() {
-                if mob.extra.mount == Some(id) {
-                    visit(j);
-                }
+            for j in self.mobs.passenger_slots(id) {
+                visit(j);
             }
             return;
         }

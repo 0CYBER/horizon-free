@@ -14,7 +14,7 @@ use horizon_client::{
     collisions::SceneCollisions,
     first_person::Hand,
     items::ItemStack,
-    mobs::{Damage, Mob, equine},
+    mobs::{Damage, Mob, equine, riders::RidingQuery},
     spear::{HIT_FEEDBACK_TICKS, Kinetic},
 };
 use horizon_core::{
@@ -29,15 +29,7 @@ pub(super) const OWN: i32 = i32::MIN;
 /// the game's mobs: the bottom of its stack (itself when it rides nothing,
 /// the vehicle itself when no mob in the level is it — a boat, a player).
 fn root_vehicle_of(mobs: &[Mob], own_id: u32, vehicle: Option<u32>) -> u32 {
-    let (mut root, mut next) = (own_id, vehicle);
-    // The bound only guards a broken loop: an acyclic stack over these
-    // mobs is at most as deep as there are mobs.
-    for _ in 0..=mobs.len() {
-        let Some(v) = next else { break };
-        root = v;
-        next = mobs.iter().find(|m| m.id == v).and_then(|m| m.extra.mount);
-    }
-    root
+    mobs.riding_root(own_id, vehicle)
 }
 
 /// `Entity.isPassengerOfSameVehicle`: whether the two entities, each given
