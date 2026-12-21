@@ -277,6 +277,13 @@ impl Game<'_> {
         load_player(menu, &host.hub.guests[gi]);
         menu.brewed_potion_hook = !mod_api::__private::mods().is_empty();
         menu.item_smelted_hook = menu.brewed_potion_hook;
+        menu.prepare_result_hook = match menu.kind() {
+            Kind::Smithing => mod_api::__private::listened(mod_api::HookId::PrepareSmithingResult),
+            Kind::Inventory | Kind::Crafting | Kind::Mod(_) => {
+                mod_api::__private::listened(mod_api::HookId::PrepareItemCraftResult)
+            }
+            _ => false,
+        };
         let result = op(menu, &env);
         drop(parts);
         self.guest_bundle_sounds(gi, std::mem::take(&mut menu.player_sounds));
@@ -350,6 +357,34 @@ impl Game<'_> {
         Some(result)
     }
 
+    /// First let a replace hook supply a missing result. Listeners can then
+    /// change or clear either that answer or the result of a matching recipe.
+    pub(in crate::game) fn prepare_menu_craft(
+        &mut self,
+        uuid: u128,
+        name: &str,
+        pos: Option<[i32; 3]>,
+        menu: &mut Menu,
+    ) -> bool {
+        let mut result = menu.crafting_recipe_result().cloned();
+        self.native_prepare_item_craft(uuid, name, pos, &mut result);
+        self.native_prepare_item_craft_result(uuid, name, pos, menu.crafting_inputs(), &mut result);
+        let changed = menu.slot(menu.mod_crafting().map_or(0, |c| c.result)) != result.as_ref();
+        menu.set_prepared_craft(result);
+        changed
+    }
+
+    fn prepare_guest_craft(
+        &mut self,
+        gi: usize,
+        pos: Option<[i32; 3]>,
+        menu: &mut Menu,
+    ) -> Option<bool> {
+        let guest = self.lan.as_ref()?.hub.guests.get(gi)?;
+        let (uuid, name) = (guest.uuid, guest.name.clone());
+        Some(self.prepare_menu_craft(uuid, &name, pos, menu))
+    }
+
     /// `InventoryMenu.slotsChanged` for guest `uuid`'s crafting grid written outside a click
     /// (a mod's menu slot write, at the root commit): the result made again from the grid, with
     /// `native_prepare_item_craft` as a click has it, kept by the guest and their menu. The
@@ -363,7 +398,7 @@ impl Game<'_> {
             return;
         };
         let uuid = g.uuid;
-        let mut result = self
+        let (recipe, recipe_result) = self
             .recipes()
             .find_for(
                 &self.loop_context,
@@ -372,10 +407,24 @@ impl Game<'_> {
                 2,
                 &|_| None,
             )
-            .map(|(_, stack)| stack);
-        if mod_api::__private::listened(mod_api::HookId::PrepareItemCraft) {
+            .filter(|(id, _)| {
+                !self
+                    .lan
+                    .as_ref()
+                    .is_some_and(|host| host.hub.limited_crafting)
+                    || g.recipe_book.knows(id)
+                    || self.recipes().recipe(id).is_some_and(|r| r.is_special())
+            })
+            .map(|(id, stack)| (id.to_owned(), stack))
+            .unzip();
+        let mut result = recipe_result.clone();
+        if mod_api::__private::listened(mod_api::HookId::PrepareItemCraft)
+            || mod_api::__private::listened(mod_api::HookId::PrepareItemCraftResult)
+        {
             let name = g.name.clone();
+            let inputs = g.craft_grid.clone();
             self.native_prepare_item_craft(uuid, &name, None, &mut result);
+            self.native_prepare_item_craft_result(uuid, &name, None, &inputs, &mut result);
         }
         let Some(host) = self.lan.as_mut() else {
             return;
@@ -392,7 +441,7 @@ impl Game<'_> {
             .get_mut(&conn)
             .and_then(|p| p.crafting.inventory.take());
         if let Some(mut menu) = menu {
-            menu.set_slot(&self.menu_env(), 0, result);
+            menu.restore_prepared_craft(recipe, recipe_result, result);
             if let Some(play) = self.lan.as_mut().and_then(|host| host.menus.get_mut(&conn)) {
                 *play.crafting.inventory = Some(menu);
             }
@@ -463,10 +512,16 @@ impl Game<'_> {
             .take()
             .unwrap_or_else(|| Box::new(Menu::new(Kind::Inventory)));
         let grid = host.hub.guests[gi].craft_grid.clone();
+        let shown = host.hub.guests[gi].craft_result.clone();
         let mut observation = self.provenance_click_before(conn, p);
         let mut transformed = false;
-        let Some(changed) = self.guest_menu_op(gi, &mut menu, |menu, env| {
+        let Some(mut changed) = self.guest_menu_op(gi, &mut menu, |menu, env| {
             load_craft_grid(menu, env, grid);
+            // Loading a changed grid recomputes slot zero. Take only the
+            // server result the guest was offered, including an empty slot.
+            if menu.slot(0) != shown.as_ref() {
+                menu.set_prepared_craft(shown);
+            }
             let before: Vec<_> = (0..menu.slot_count())
                 .map(|s| menu.slot(s).cloned())
                 .collect();
@@ -480,15 +535,9 @@ impl Game<'_> {
         }) else {
             return true;
         };
-        let Some(host) = self.lan.as_ref() else {
-            return true;
-        };
-        let guest = &host.hub.guests[gi];
-        let (uuid, name) = (guest.uuid, guest.name.clone());
-        let mut result = menu.slot(0).cloned();
-        self.native_prepare_item_craft(uuid, &name, None, &mut result);
-        let env = self.menu_env();
-        menu.set_slot(&env, 0, result);
+        if self.prepare_guest_craft(gi, None, &mut menu) == Some(true) && !changed.contains(&0) {
+            changed.push(0);
+        }
         let Some(host) = self.lan.as_mut() else {
             return true;
         };
@@ -605,9 +654,12 @@ impl Game<'_> {
         let Some(mut changed) = self.guest_menu_op(gi, &mut menu, |menu, env| {
             if matches!(kind, Kind::Mod(_)) {
                 menu.load_container(env, &items);
-                if let Some((slot, result, recipe)) = shown {
-                    menu.set_slot(env, slot, result);
-                    menu.restore_recipe_used(recipe);
+                if let Some(craft) = shown {
+                    menu.restore_prepared_craft(craft.recipe, craft.recipe_result, craft.result);
+                } else if menu.mod_crafting().is_some() && menu.prepare_result_hook {
+                    // A hopper or another player changed the grid. No output
+                    // has been approved for it yet. Settle it after this click.
+                    menu.set_prepared_craft(None);
                 }
             } else {
                 for (k, s) in items.iter().enumerate() {
@@ -1226,9 +1278,8 @@ impl Game<'_> {
             menu.sources = sources.into_iter().map(|(_, items)| items).collect();
             load_player(&mut menu, &host.hub.guests[gi]);
             menu.load_container(&env, &items);
-            if let Some((slot, result, recipe)) = shown {
-                menu.set_slot(&env, slot, result);
-                menu.restore_recipe_used(recipe);
+            if let Some(craft) = shown {
+                menu.restore_prepared_craft(craft.recipe, craft.recipe_result, craft.result);
             }
             menu
         } else if container == 0 {
@@ -1284,6 +1335,7 @@ impl Game<'_> {
                 load_craft_grid(menu, env, grid);
                 apply(menu, env)
             })?;
+            self.with_station_busy(conn, |game| game.prepare_guest_craft(gi, None, &mut menu))?;
             let host = self.lan.as_mut()?;
             host.hub.guests.update(gi, |g| {
                 for k in 0..4 {
@@ -1300,6 +1352,9 @@ impl Game<'_> {
                 .get_mut(&conn)
                 .and_then(|play| play.crafting.table.take_if(|(w, ..)| *w == container))?;
             let placed = self.guest_menu_op(gi, &mut menu, apply)?;
+            self.with_station_busy(conn, |game| {
+                game.prepare_guest_craft(gi, Some(pos), &mut menu)
+            })?;
             let host = self.lan.as_mut()?;
             *host.menus.entry(conn).or_default().crafting.table = Some((window, state, menu, pos));
             self.lan_send_table_content(conn);
@@ -1341,12 +1396,7 @@ impl Game<'_> {
                 }
             });
             // The mods have their say on the restored grid's result, as after a click.
-            let guest = &self.lan.as_ref()?.hub.guests[gi];
-            let (uuid, name) = (guest.uuid, guest.name.clone());
-            let mut result = menu.slot(0).cloned();
-            self.native_prepare_item_craft(uuid, &name, Some(pos), &mut result);
-            let env = self.menu_env();
-            menu.set_slot(&env, 0, result);
+            self.prepare_guest_craft(gi, Some(pos), &mut menu)?;
         }
         let host = self.lan.as_mut()?;
         *host.menus.entry(conn).or_default().crafting.table = Some((window, 0, menu, pos));
@@ -1422,18 +1472,11 @@ impl Game<'_> {
             }) else {
                 return true;
             };
-            let Some(guest) = self.lan.as_ref().map(|host| &host.hub.guests[gi]) else {
-                return true;
-            };
-            let (uuid, name) = (guest.uuid, guest.name.clone());
-            let mut result = menu.slot(0).cloned();
-            let vanilla = result.clone();
-            self.native_prepare_item_craft(uuid, &name, Some(pos), &mut result);
-            if result != vanilla && !changed.contains(&0) {
+            if self.prepare_guest_craft(gi, Some(pos), &mut menu) == Some(true)
+                && !changed.contains(&0)
+            {
                 changed.push(0);
             }
-            let env = self.menu_env();
-            menu.set_slot(&env, 0, result);
             let Some(host) = self.lan.as_mut() else {
                 return true;
             };
@@ -1546,9 +1589,8 @@ impl Game<'_> {
         menu.sources = sources.iter().map(|(_, items)| items.clone()).collect();
         let out = self.guest_menu_op(gi, &mut menu, |menu, env| {
             menu.load_container(env, &items);
-            if let Some((slot, result, recipe)) = shown {
-                menu.set_slot(env, slot, result);
-                menu.restore_recipe_used(recipe);
+            if let Some(craft) = shown {
+                menu.restore_prepared_craft(craft.recipe, craft.recipe_result, craft.result);
             }
             apply(menu, env)
         })?;
@@ -1689,12 +1731,11 @@ impl Game<'_> {
         host: &super::lan::LanHost,
         gi: usize,
         items: &[Option<ItemStack>],
-    ) -> Option<(usize, Option<ItemStack>, Option<String>)> {
+    ) -> Option<ModCraft> {
         let menu = host.hub.guests[gi].menu.as_ref()?;
         let c = menu.mod_type?.crafting?;
         let craft = menu.craft.as_ref()?;
-        (items.get(c.grid_slots()) == Some(&craft.grid[..]))
-            .then(|| (c.result, craft.result.clone(), craft.recipe.clone()))
+        (items.get(c.grid_slots()) == Some(&craft.grid[..])).then(|| craft.clone())
     }
 
     /// After the menu engine ran on guest `gi`'s mod crafting menu at `pos`:
@@ -1708,22 +1749,17 @@ impl Game<'_> {
         menu: &mut Menu,
     ) -> Option<usize> {
         let c = menu.mod_crafting()?;
-        let guest = &self.lan.as_ref()?.hub.guests[gi];
-        let (uuid, name) = (guest.uuid, guest.name.clone());
-        let mut result = menu.slot(c.result).cloned();
-        let vanilla = result.clone();
-        self.native_prepare_item_craft(uuid, &name, Some([pos.0, pos.1, pos.2]), &mut result);
-        let grid = c.grid_slots().map(|k| menu.slot(k).cloned()).collect();
-        let changed = result != vanilla;
-        if changed {
-            menu.set_slot(&self.menu_env(), c.result, result.clone());
-        }
+        let changed = self.prepare_guest_craft(gi, Some([pos.0, pos.1, pos.2]), menu)?;
+        let result = menu.slot(c.result).cloned();
+        let grid = menu.crafting_inputs().to_vec();
         let recipe = menu.recipe_used().map(str::to_owned);
+        let recipe_result = menu.crafting_recipe_result().cloned();
         self.lan.as_mut()?.hub.guests.update(gi, |guest| {
             if let Some(m) = guest.menu.as_mut() {
                 m.craft = Some(ModCraft {
                     grid,
                     result,
+                    recipe_result,
                     recipe,
                 });
             }
@@ -1834,13 +1870,7 @@ impl Game<'_> {
                     menu.set_slot(env, 1 + k, stack);
                 }
             });
-            if let Some(guest) = game.lan.as_ref().map(|host| &host.hub.guests[gi]) {
-                let (uuid, name) = (guest.uuid, guest.name.clone());
-                let mut result = menu.slot(0).cloned();
-                game.native_prepare_item_craft(uuid, &name, Some(pos), &mut result);
-                let env = game.menu_env();
-                menu.set_slot(&env, 0, result);
-            }
+            game.prepare_guest_craft(gi, Some(pos), &mut menu);
         });
         let Some(host) = self.lan.as_mut() else {
             return false;

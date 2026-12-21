@@ -2,7 +2,7 @@
 // catalog-order: 0326
 
 pub trait Hooks {
-    /// A smithing result was prepared for a server player at `pos`. Change it before it is sent.
+    /// Supply a result when no smithing recipe matched. To change or clear an existing result, use `prepare_smithing_result`.
     #[hook(
         side = "server",
         contract = "replace",

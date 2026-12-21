@@ -601,6 +601,9 @@ impl Game<'_> {
             None => game_of.iter().position(|x| *x == Some(g)),
         };
         menu.brewed_potion_hook = !mod_api::__private::mods().is_empty();
+        menu.prepare_result_hook = kind == Kind::Smithing
+            && self.remote.is_none()
+            && mod_api::__private::listened(mod_api::HookId::PrepareSmithingResult);
         let total = menu.slot_count();
         let before: Vec<Option<ItemStack>> = game_of
             .iter()

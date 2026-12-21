@@ -982,6 +982,7 @@ impl Menu {
                 grid_size,
                 recipe_hint: None,
                 recipe_used: None,
+                prepared_craft: None,
                 container_limits: Vec::new(),
                 carried: None,
                 data: vec![0; data],
@@ -1006,6 +1007,7 @@ impl Menu {
                 item_smelted_hook: false,
                 item_smelted: Vec::new(),
                 item_smithed_hook: false,
+                prepare_result_hook: false,
                 item_smithed: Vec::new(),
                 output_removed: 0,
                 equipped: Vec::new(),
@@ -2260,6 +2262,7 @@ impl Menu {
             Some((id.to_owned(), stack))
         });
         let (used, result) = result.unzip();
+        self.state.prepared_craft = None;
         self.state.recipe_used = used;
         self.state.containers[RESULT][0] = result;
     }
@@ -3103,6 +3106,8 @@ impl Menu {
         // What the result slot's move left over is dropped.
         if (index == 0 && matches!(self.state.kind, Kind::Inventory | Kind::Crafting))
             || (index == 1 && self.state.kind == Kind::Stonecutter)
+            || (self.state.kind == Kind::Smithing
+                && self.state.slots[index].role == Role::CombineResult)
             || (matches!(self.state.kind, Kind::Mod(_))
                 && self.state.slots[index].role == Role::CraftResult)
         {

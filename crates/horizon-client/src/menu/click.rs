@@ -182,8 +182,14 @@ impl Menu {
                 if !self.may_pickup(env, s) {
                     return Ok(());
                 }
+                // A new recipe output must go back through the server before
+                // another take, even when a listener changed only the count.
+                let prepared = self.prepared_result_slot(s);
                 let mut clicked = self.quick_move(env, s);
                 while let Some(c) = &clicked {
+                    if prepared {
+                        break;
+                    }
                     if !self.slot(s).is_some_and(|now| same_item(now, c)) {
                         break;
                     }
@@ -232,6 +238,7 @@ impl Menu {
             };
             // AbstractContainerMenu.doClick: Ctrl+Q may refill the result slot.
             // Check before every safeTake; the caller sends the drops after prediction.
+            let prepared = self.prepared_result_slot(s);
             while self.state.throws_left != Some(0) {
                 let Some(taken) = self.safe_take(env, s, amount, u32::MAX) else {
                     break;
@@ -240,7 +247,10 @@ impl Menu {
                 if let Some(left) = &mut self.state.throws_left {
                     *left -= 1;
                 }
-                if button != 1 || !self.slot(s).is_some_and(|now| same_item(now, &taken)) {
+                if prepared
+                    || button != 1
+                    || !self.slot(s).is_some_and(|now| same_item(now, &taken))
+                {
                     break;
                 }
             }

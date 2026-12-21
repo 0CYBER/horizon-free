@@ -84,19 +84,26 @@ impl Game<'_> {
     /// (`CraftingMenu.slotChangedCraftingGrid`, which the next broadcast sends
     /// as slot 0) of the grid the clear left.
     fn clear_broadcast(&mut self, gi: usize, was: Option<ItemStack>, now: Option<ItemStack>) {
-        let Some(grid) = self
-            .lan
-            .as_ref()
-            .map(|host| host.hub.guests[gi].craft_grid.clone())
-        else {
+        let Some((conn, grid)) = self.lan.as_ref().map(|host| {
+            let g = &host.hub.guests[gi];
+            (g.conn, g.craft_grid.clone())
+        }) else {
             return;
         };
-        let mut menu = Menu::new(Kind::Inventory);
-        let Some(result) = self.guest_menu_op(gi, &mut menu, |menu, env| {
+        // Reuse the guest's kept menu so an unchanged grid keeps the same
+        // selected recipe and prepared output as the next click.
+        let mut menu = self
+            .lan
+            .as_mut()
+            .and_then(|host| host.menus.get_mut(&conn))
+            .and_then(|play| play.crafting.inventory.take())
+            .unwrap_or_else(|| Box::new(Menu::new(Kind::Inventory)));
+        let Some(()) = self.guest_menu_op(gi, &mut menu, |menu, env| {
             for (k, s) in grid.into_iter().enumerate() {
-                menu.set_slot(env, 1 + k, s);
+                if menu.slot(1 + k) != s.as_ref() {
+                    menu.set_slot(env, 1 + k, s);
+                }
             }
-            menu.slot(0).cloned()
         }) else {
             return;
         };
@@ -109,12 +116,13 @@ impl Game<'_> {
         };
         // The menu engine's result goes through `PrepareItemCraft` before the
         // guest's result slot keeps it, as a click's does.
-        let mut result = result;
-        self.native_prepare_item_craft(uuid, &name, None, &mut result);
+        self.prepare_menu_craft(uuid, &name, None, &mut menu);
+        let result = menu.slot(0).cloned();
         let Some(host) = self.lan.as_mut() else {
             return;
         };
         host.hub.guests.update(gi, |g| g.craft_result = result);
+        *host.menus.entry(conn).or_default().crafting.inventory = Some(menu);
         // `synchronizeCarriedToRemote`: only what the player's copy differs on.
         if now != was {
             let net = host.hub.stack(&now);

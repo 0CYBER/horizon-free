@@ -1,15 +1,78 @@
 //! Result-slot take handling, including pre-take revalidation and remainders.
 use super::*;
+
+#[derive(Clone)]
+pub(super) struct PreparedCraft {
+    recipe: Option<ItemStack>,
+    shown: Option<ItemStack>,
+}
+
 impl Menu {
+    /// The grid as it stands before a take, including empty cells.
+    pub fn crafting_inputs(&self) -> &[Option<ItemStack>] {
+        &self.state.containers[GRID]
+    }
+
+    /// Listeners start from the recipe again even if a click left the grid unchanged.
+    pub fn crafting_recipe_result(&self) -> Option<&ItemStack> {
+        let shown = &self.state.containers[RESULT][0];
+        match &self.state.prepared_craft {
+            Some(prepared) if prepared.shown == *shown => prepared.recipe.as_ref(),
+            _ => shown.as_ref(),
+        }
+    }
+
+    /// Keep the recipe output for revalidation and the actual slot for the take.
+    /// The next grid change discards both together in `recompute`.
+    pub fn set_prepared_craft(&mut self, mut result: Option<ItemStack>) {
+        self.touch();
+        tidy(&mut result);
+        let recipe = self.crafting_recipe_result();
+        self.state.prepared_craft = (recipe != result.as_ref()).then(|| {
+            Box::new(PreparedCraft {
+                recipe: recipe.cloned(),
+                shown: result.clone(),
+            })
+        });
+        self.state.containers[RESULT][0] = result;
+    }
+
+    /// A kept mod grid may have been placed from the book with a recipe
+    /// hint. A fresh lookup without that hint can produce a different stack.
+    pub fn restore_prepared_craft(
+        &mut self,
+        recipe: Option<String>,
+        recipe_result: Option<ItemStack>,
+        shown: Option<ItemStack>,
+    ) {
+        self.restore_recipe_used(recipe);
+        self.state.prepared_craft = None;
+        self.state.containers[RESULT][0] = recipe_result;
+        self.set_prepared_craft(shown);
+    }
+
+    pub(super) fn prepared_result_slot(&self, slot: usize) -> bool {
+        match self.state.slots[slot].role {
+            Role::CraftResult => {
+                self.state.prepare_result_hook || self.state.prepared_craft.is_some()
+            }
+            Role::CombineResult => {
+                self.state.kind == Kind::Smithing && self.state.prepare_result_hook
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn crafting_result_is_current(&self, env: &Env, slot: usize) -> bool {
         if !env.recipes.has_mod_crafting() {
             return true;
         }
-        self.result_recipe(env).is_some_and(|(_, result)| {
-            self.slot(slot).is_some_and(|shown| {
-                shown.count == result.count && shown.same_item_same_components(&result)
+        self.slot(slot).is_some()
+            && self.result_recipe(env).is_some_and(|(_, result)| {
+                self.crafting_recipe_result().is_some_and(|original| {
+                    original.count == result.count && original.same_item_same_components(&result)
+                })
             })
-        })
     }
 
     /// `ResultSlot.onTake` and the other `Slot.onTake` overrides.

@@ -2,7 +2,7 @@
 // catalog-order: 0324
 
 pub trait Hooks {
-    /// A crafting-grid result was prepared for a server player; `pos` is the crafting table, or None for the inventory grid. Change `result` before it is sent.
+    /// Supply a result when no crafting recipe matched. To change or clear an existing result, use `prepare_item_craft_result`.
     #[hook(
         side = "server",
         contract = "replace",

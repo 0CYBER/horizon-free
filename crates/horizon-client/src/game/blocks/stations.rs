@@ -708,6 +708,7 @@ impl Game<'_> {
         let (player, name) = (self.own_uuid(), self.own_profile_name());
         let mut result = s.result.clone();
         self.native_prepare_smithing(player, &name, s.pos, &mut result);
+        self.native_prepare_smithing_result(player, &name, s.pos, &s.inputs, &mut result);
         s.result = result;
     }
     /// `slotsChanged` / `createResult` for the open station.
@@ -788,7 +789,6 @@ impl Game<'_> {
                     s.inputs[1].as_ref(),
                     s.inputs[2].as_ref(),
                 );
-                s.smithing_error = s.inputs.iter().all(Option::is_some) && s.result.is_none();
             }
             // The menu engine keeps the merchant's result (Game::menu_session).
             Kind::Merchant => {}
@@ -799,6 +799,7 @@ impl Game<'_> {
         }
         if s.kind == Kind::Smithing && self.remote.is_none() {
             self.prepare_smithing_answer(&mut s);
+            s.smithing_error = s.inputs.iter().all(Option::is_some) && s.result.is_none();
         }
         self.station = Some(s);
     }

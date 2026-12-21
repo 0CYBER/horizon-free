@@ -63,3 +63,31 @@ fn a_placed_recipe_makes_the_result_over_an_earlier_match() {
         }
     });
 }
+
+#[test]
+fn a_rebuilt_mod_grid_keeps_the_placed_recipe_behind_a_replacement() {
+    bare_env(|base| {
+        let recipes = overlapping();
+        let env = Env {
+            recipes: &recipes,
+            ..*base
+        };
+        let mut menu = Menu::new(mod_crafting_table());
+        menu.set_slot(&env, 1, Some(ItemStack::new("test:log", 1)));
+        assert_eq!(menu.slot(0), Some(&ItemStack::new("test:planks", 4)));
+        let replacement = Some(ItemStack::new("test:gem", 1));
+        menu.restore_prepared_craft(
+            Some("b".to_owned()),
+            Some(ItemStack::new("test:sticks", 8)),
+            replacement.clone(),
+        );
+        assert_eq!(
+            menu.crafting_recipe_result(),
+            Some(&ItemStack::new("test:sticks", 8))
+        );
+        menu.click(&env, 0, 0, Input::Pickup).unwrap();
+        assert_eq!(menu.carried, replacement);
+        assert_eq!(menu.crafted[0].0, "minecraft:b");
+        assert!(menu.slot(1).is_none());
+    });
+}

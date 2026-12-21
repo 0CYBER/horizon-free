@@ -1,0 +1,2 @@
+ids = ["hook:prepare_item_craft_result", "type:PrepareItemCraftResultEvent", "method:Hooks::prepare_item_craft_result", "hook:prepare_smithing_result", "type:PrepareSmithingResultEvent", "method:Hooks::prepare_smithing_result"]
+why = "Server listeners can inspect the inputs and change or clear a crafting or smithing result, including matching recipes. Both existing replace hooks keep their signatures and still supply missing results first."

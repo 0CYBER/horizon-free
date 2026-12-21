@@ -328,8 +328,10 @@ For mods that run where the world is simulated: a dedicated server, a LAN host, 
 - **`anvil_update(host, event)`** (`AnvilUpdateEvent`, both logical sides): after `AnvilMenu.createResult`, change `event.update`'s output, XP cost and material cost, or cancel for no output at cost zero. `xp_cost` is signed and preserved exactly, matching `AnvilUpdateEvent.setXpCost(int)`. A Horizon client is shown that same cost, including one outside the vanilla data-slot short, so it does not change sign on the way. Zero and negative costs prevent taking the output, even in creative (`AnvilMenu.mayPickup` requires a positive cost); a negative cost does not refund levels. Negative material costs still clamp to zero, which consumes the entire right stack when a positive-cost output is taken. Custom anvil menus can run the same listeners in order through `PlayerRef::anvil_update(host, pos, &AnvilUpdateInputs) -> Option<AnvilUpdateEdits>` (`CommonHooks.onAnvilUpdate`).
 - **`anvil_craft_pre(player, name, pos, craft, cancel)`**: a player took an anvil's result at `pos` (NeoForge's `AnvilCraftEvent.Pre`), before the levels are charged, the inputs used up and the anvil worn. `craft` has the left and right inputs and the result as they were before. Set `cancel` to refuse the take and skip `anvil_craft_post`: the result stays in its slot and the inputs, levels, inventory and cursor are as before the click. Fires on the server only; the window's predicted take does not call it.
 - **`anvil_craft_post(player, name, pos, craft)`**: the levels, inputs and anvil wear of that take are done (NeoForge's `AnvilCraftEvent.Post`); a broken anvil is already air. `craft` is the same as in `anvil_craft_pre`. Not called when it cancelled.
-- **`prepare_smithing(player, name, pos, result)`**: a smithing result was prepared for a player at `pos`; change it before it is sent to their menu. Guest state is not swapped in.
-- **`prepare_item_craft(player, name, pos, result)`**: a crafting-grid result was prepared; `pos` is the crafting table, or None for the player's inventory grid. Change it before it is sent to the menu. Guest state is not swapped in.
+- **`prepare_smithing(player, name, pos, result)`**: supply an output only when the recipe left the result empty.
+- **`prepare_smithing_result(player, name, pos, inputs, result)`**: each listener can change the previous result or clear it with None. Guest state is not swapped in.
+- **`prepare_item_craft(player, name, pos, result)`**: supply an output only when the recipe left the result empty.
+- **`prepare_item_craft_result(player, name, pos, inputs, result)`**: each listener can change the previous result or clear it with None. Guest state is not swapped in.
 - **`trade_select(player, name, villager, index)`**: a player selected offer `index` in a villager's trading menu; `villager` is its entity id when known. The menu has updated and the player's state is not swapped in.
 - **`hopper_pickup_item(dimension, pos, item, count, cancel)`**: a hopper at `pos` is about to pick up a dropped stack; set `cancel` to leave it in the world.
 - **`weather_change(dimension, raining, thundering, cancel)`**: the server's `/weather` command is about to set
@@ -2632,11 +2634,11 @@ registration path.
 
 - A thrown splash or lingering potion finished applying its hit effects; the hook reports the potion item and impact position. Experience bottles are excluded.
 
-- A crafting-grid result was prepared: `prepare_item_craft(player, name, pos, result)` is called for the inventory grid (None) or a table at `pos`; change the result before it is sent to the menu. Guest state is not swapped in.
+- `prepare_item_craft(player, name, pos, result)` can supply a missing result. Then `prepare_item_craft_result(player, name, pos, inputs, result)` receives the recipe result or that answer, with the crafting grid in row order (`pos` is None for the inventory grid). Listeners may replace or clear it in turn. Guest state is not swapped in.
 
 - Enchanting offers were calculated: `prepare_item_enchant(player, name, pos, costs)` is called for a server player at `pos`; change the three costs before they are sent to the menu. Guest state is not swapped in.
 
-- A smithing result was prepared: `prepare_smithing(player, name, pos, result)` is called for a server player at `pos`; change the result before it is sent to the menu. Guest state is not swapped in.
+- `prepare_smithing(player, name, pos, result)` can supply a missing result. Then `prepare_smithing_result(player, name, pos, inputs, result)` receives the recipe result or that answer, with the template, base and addition in order at the smithing table. Listeners may replace or clear it in turn. Guest state is not swapped in.
 
 - A projectile was added to the server level: `projectile_launch(player, name, entity, kind)` reports the entity id and type, plus the player launcher when there is one.
 

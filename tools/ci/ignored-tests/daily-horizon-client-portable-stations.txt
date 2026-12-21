@@ -4,3 +4,4 @@ horizon-client game::native_stations_tests::a_station_opened_with_inputs_is_prep
 horizon-client game::native_stations_tests::a_station_opening_refuses_another_from_its_hooks lib daily resources
 horizon-client game::native_stations_tests::the_own_smithing_table_asks_the_mods_for_its_result lib daily resources
 horizon-client game::native_stations_tests::a_table_with_no_block_keeps_to_its_item_and_lets_the_mods_keep_its_grid lib daily resources
+horizon-client game::native_stations_tests::prepared_results_reach_recipe_placement_and_the_actual_take lib daily resources

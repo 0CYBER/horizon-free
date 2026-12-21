@@ -349,3 +349,200 @@ fn the_own_smithing_table_asks_the_mods_for_its_result() {
         assert_eq!(result.map(|s| &*s.item), Some("minecraft:emerald"));
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn prepared_results_reach_recipe_placement_and_the_actual_take() {
+    use horizon_protocol::packets::recipes::PlaceRecipe;
+    use mod_api::{PrepareItemCraftResultEvent, PrepareSmithingResultEvent};
+
+    const CASE: &str = "HORIZON_PREPARED_RESULTS_CHILD";
+    if run_fresh_cases(
+        "game::native_stations_tests::prepared_results_reach_recipe_placement_and_the_actual_take",
+        CASE,
+        &["inventory", "table"],
+    ) {
+        return;
+    }
+
+    struct Replace;
+    #[mod_api::__subscriptions]
+    impl Hooks for Replace {
+        fn prepare_item_craft_result(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut PrepareItemCraftResultEvent<'_>,
+        ) {
+            if let Some(result) = event.result.as_ref() {
+                assert_eq!(event.player, 123);
+                assert_eq!(event.inputs.len(), if event.pos.is_some() { 9 } else { 4 });
+                assert_eq!(event.inputs.iter().flatten().count(), 1);
+                assert_eq!(
+                    event.inputs.iter().flatten().next().unwrap().item(),
+                    mod_api::__private::item_key("minecraft:oak_log").unwrap()
+                );
+                assert_eq!(
+                    result.item(),
+                    mod_api::__private::item_key("minecraft:oak_planks").unwrap()
+                );
+                *event.result = mod_api::ItemStack::new(
+                    mod_api::__private::item_key("minecraft:emerald").unwrap(),
+                    2,
+                );
+            }
+        }
+    }
+
+    static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    use std::sync::atomic::Ordering::Relaxed;
+    static SMITHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    struct Lock;
+    #[mod_api::__subscriptions]
+    impl Hooks for Lock {
+        fn prepare_item_craft_result(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut PrepareItemCraftResultEvent<'_>,
+        ) {
+            if let Some(result) = event.result.as_ref() {
+                assert_eq!(
+                    result.item(),
+                    mod_api::__private::item_key("minecraft:emerald").unwrap()
+                );
+                if LOCKED.load(Relaxed) {
+                    *event.result = None;
+                }
+            }
+        }
+
+        fn prepare_smithing_result(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut PrepareSmithingResultEvent<'_>,
+        ) {
+            assert_eq!(event.inputs.len(), 3);
+            if let Some(result) = event.result.take() {
+                SMITHED.store(true, Relaxed);
+                assert_eq!(
+                    result.item(),
+                    mod_api::__private::item_key("minecraft:netherite_sword").unwrap()
+                );
+                assert_eq!(
+                    event.inputs[1].as_ref().unwrap().item(),
+                    mod_api::__private::item_key("minecraft:diamond_sword").unwrap()
+                );
+            }
+        }
+    }
+
+    let mods: mod_api::Mods = vec![
+        mod_api::ModEntry::new("first", Box::new(Replace)),
+        mod_api::ModEntry::new("second", Box::new(Lock)),
+    ]
+    .into();
+    mod_platform::__private::install(mods.clone());
+    crate::game::api_values::install_parts(&mods).unwrap();
+    with_game(|game| {
+        let _rx = stick_guest(game);
+        let player = game.player(123).unwrap();
+        let stick = mod_api::__private::item_key("minecraft:stick").unwrap();
+        let mut book = game.lan.as_ref().unwrap().hub.guests[0].recipe_book.clone();
+        let index = &game.stations().recipe_index;
+        let id = "minecraft:oak_planks";
+        book.add_recipes(index, &[id.to_owned()]);
+        let recipe = index.first_display(id).unwrap();
+        game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+            g.inventory[0] = Some(ItemStack::new("minecraft:oak_log", 1));
+            g.recipe_book = book;
+        });
+        let container = if std::env::var(CASE).unwrap() == "table" {
+            game.player_open_station(
+                player,
+                menu_key("minecraft:crafting"),
+                Vec::new(),
+                vec![stick],
+            )
+            .unwrap()
+            .unwrap()
+        } else {
+            0
+        };
+        game.lan_guest_packet(
+            1,
+            Serverbound::PlaceRecipe(PlaceRecipe {
+                container,
+                recipe,
+                use_max: false,
+            }),
+        );
+        let grid = |game: &crate::game::Game<'_>| {
+            let host = game.lan.as_ref().unwrap();
+            if container == 0 {
+                let g = &host.hub.guests[0];
+                (
+                    g.craft_result.clone(),
+                    g.craft_grid.iter().flatten().cloned().collect::<Vec<_>>(),
+                )
+            } else {
+                let table = &host.menus[&1].crafting.table.as_ref().unwrap().2;
+                (
+                    table.slot(0).cloned(),
+                    (1..10).filter_map(|s| table.slot(s).cloned()).collect(),
+                )
+            }
+        };
+        let click = |game: &mut crate::game::Game<'_>, slot, input| {
+            game.lan_guest_packet(
+                1,
+                Serverbound::ContainerClick(ContainerClick {
+                    container,
+                    state: 0,
+                    slot,
+                    button: 0,
+                    input,
+                    changed: Vec::new(),
+                    carried: None,
+                }),
+            );
+        };
+        let locked = (None, vec![ItemStack::new("minecraft:oak_log", 1)]);
+        assert_eq!(grid(game), locked);
+        for input in [0, 1] {
+            click(game, 0, input);
+            assert_eq!(grid(game), locked);
+            let g = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert!(g.carried.is_none());
+            assert_eq!(g.inventory.iter().flatten().count(), 1);
+        }
+        LOCKED.store(false, Relaxed);
+        click(game, -999, 0);
+        let replacement = Some(ItemStack::new("minecraft:emerald", 2));
+        assert_eq!(grid(game).0, replacement);
+        click(game, 0, 0);
+        assert_eq!(
+            game.lan.as_ref().unwrap().hub.guests[0].carried,
+            replacement
+        );
+        assert_eq!(grid(game), (None, vec![]));
+
+        let inputs = [
+            "minecraft:netherite_upgrade_smithing_template",
+            "minecraft:diamond_sword",
+            "minecraft:netherite_ingot",
+        ]
+        .map(|id| Some(ItemStack::new(id, 1)));
+        game.player_open_station(
+            player,
+            menu_key("minecraft:smithing"),
+            inputs.to_vec(),
+            vec![stick],
+        )
+        .unwrap()
+        .unwrap();
+        let menus = &game.lan.as_ref().unwrap().menus[&1];
+        let station = menus.station.as_ref().unwrap();
+        assert!(SMITHED.load(Relaxed), "the sword matched a smithing recipe");
+        assert!(station.menu.slot(3).is_none());
+        assert_eq!([0, 1, 2].map(|i| station.menu.slot(i).cloned()), inputs);
+    });
+}

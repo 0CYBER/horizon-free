@@ -100,6 +100,8 @@ pub struct Menu {
 pub struct ModCraft {
     pub grid: Vec<Option<ItemStack>>,
     pub result: Option<ItemStack>,
+    /// The output before listeners, for revalidation after a menu rebuild.
+    pub recipe_result: Option<ItemStack>,
     pub recipe: Option<String>,
 }
 
@@ -2253,6 +2255,7 @@ pub(crate) mod tests {
             m.craft = Some(ModCraft {
                 grid: Vec::new(),
                 result: planks.clone(),
+                recipe_result: planks.clone(),
                 recipe: None,
             });
         }

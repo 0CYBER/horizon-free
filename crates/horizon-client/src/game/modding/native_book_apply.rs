@@ -213,13 +213,11 @@ impl Game<'_> {
             )
             .map_err(refusal)?
         };
-        if let Some(crafting) = menu.mod_crafting() {
-            let mut result = menu.slot(crafting.result).cloned();
-            self.native_prepare_item_craft(before.uuid, &name, craft_pos, &mut result);
+        if menu.mod_crafting().is_some() {
+            self.prepare_menu_craft(before.uuid, &name, craft_pos, &mut menu);
             if !self.mod_book_placement_context(before, selection) || !graph.unchanged(self) {
                 return Err(R::Changed);
             }
-            menu.load_slot(crafting.result, result);
         }
         if !self.native_as_player(before.uuid, |game| game.journal_player(before.uuid)) {
             return Err(R::Changed);
@@ -286,6 +284,7 @@ impl Game<'_> {
                 .map(|slot| menu.slot(slot).cloned())
                 .collect(),
             result: menu.slot(crafting.result).cloned(),
+            recipe_result: menu.crafting_recipe_result().cloned(),
             recipe: menu.recipe_used().map(str::to_owned),
         });
         let host = self.lan.as_mut().ok_or(R::Changed)?;
