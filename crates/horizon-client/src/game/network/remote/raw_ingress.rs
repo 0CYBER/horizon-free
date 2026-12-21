@@ -274,6 +274,11 @@ impl Game<'_> {
                             "Loading terrain...",
                         );
                     }
+                    if let Some(external_server) = self.remote.as_ref().map(|r| r.external_server) {
+                        // Fabric ClientPlayConnectionEvents.INIT: configuration finished and play
+                        // begins, before login and with the new play handler.
+                        self.native_client_connection_init(external_server, false);
+                    }
                     self.begin_book_negotiation();
                 }
                 Event::Features(features) => {
@@ -386,6 +391,11 @@ impl Game<'_> {
                         r.custom_completions.clear();
                     }
                     self.ui.registries.custom_completions.clear();
+                    if let Some(external_server) = self.remote.as_ref().map(|r| r.external_server) {
+                        // Fabric ClientPlayConnectionEvents.INIT: configuration finished and a
+                        // new play handler begins, before login.
+                        self.native_client_connection_init(external_server, true);
+                    }
                 }
                 // handleTransfer: "Cannot transfer to server from
                 // singleplayer" (no ServerData), so the world just closes.
@@ -664,5 +674,61 @@ mod tests {
         assert_eq!(drained, ["fresh_2"]);
         assert!(since.is_none());
         assert!(events.is_empty());
+    }
+
+    struct Probe(Arc<std::sync::Mutex<Vec<(bool, bool)>>>);
+
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Probe {
+        fn client_connection_init(
+            &self,
+            _host: &mut dyn mod_api::ClientHost,
+            event: &mut mod_api::ClientConnectionInitEvent,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((event.external_server, event.reconfigured));
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn client_connection_init_fires_at_play_start_and_reconfiguration() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "client_connection_init_probe",
+            Box::new(Probe(calls.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                let (client, _server) = horizon_protocol::connection::Pipe::pair();
+                game.connect_local(client, "ConnectionInitProbe").unwrap();
+                let registries = game.remote.as_ref().unwrap().registries.clone();
+                game.remote.as_mut().unwrap().backlog.push_back((
+                    Received::Event(
+                        Event::Joined {
+                            registries,
+                            uuid: 1,
+                            name: "ConnectionInitProbe".into(),
+                        },
+                        None,
+                    ),
+                    Instant::now(),
+                ));
+                game.poll_remote().unwrap();
+                let registries = game.remote.as_ref().unwrap().registries.clone();
+                game.remote.as_mut().unwrap().backlog.push_back((
+                    Received::Event(Event::Reconfigured(1, registries), None),
+                    Instant::now(),
+                ));
+                game.poll_remote().unwrap();
+            });
+        });
+        assert_eq!(
+            calls.lock().unwrap().as_slice(),
+            [(false, false), (false, true)]
+        );
     }
 }

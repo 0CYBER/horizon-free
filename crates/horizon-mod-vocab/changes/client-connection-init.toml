@@ -1,0 +1,3 @@
+ids = ["hook:client_connection_init", "method:Hooks::client_connection_init", "type:ClientConnectionInitEvent"]
+why = "Adds a client hook that fires when a connection finishes configuration and its play handler is initialized, before login is accepted and before any level or local player exists, carrying external_server and whether play began after reconfiguration so mods can prepare per-connection state at Fabric's ClientPlayConnectionEvents.INIT moment."
+migrate = "Additive. Listen on the client and initialize per-connection state in client_connection_init instead of doing it in client_player_logging_in or client_setup."
