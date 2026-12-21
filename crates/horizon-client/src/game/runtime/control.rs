@@ -2184,6 +2184,10 @@ impl Game<'_> {
             "levels": self.renderer.as_ref().map_or_else(Vec::new, |r| r.lod_levels()),
             "pending_observations": self.lod_observe.len(),
             "refined_samples": self.lod.as_ref().map_or(0, |lod| lod.refined_samples()),
+            "tile_samples_done": self.lod.as_ref().map_or(0, |lod| lod.counters().tile_samples),
+            "detail_chunks_done": self.lod.as_ref().map_or(0, |lod| lod.counters().detail_chunks),
+            "mesh_digest": self.lod.as_ref().and_then(|lod| lod.mesh_digest()),
+            "mesh_jobs_queued": self.lod.as_ref().map_or(0, |lod| lod.counters().mesh_jobs),
         });
         // The other players' cracks this client draws (LevelRenderer.destroyingBlocks).
         let destroying: Vec<_> = self

@@ -3170,6 +3170,38 @@ pub struct Lod {
     /// `LodSource::keeps_observed`: tiles sampled without an observed chunk
     /// are sampled again (`resample_over`).
     keeps_observed: bool,
+    counters: Counters,
+    /// `HORIZON_LOD_MESH_DIGEST=1`: a hash of each accepted tile mesh, for
+    /// `Lod::mesh_digest` (tests of changes that must not change a mesh).
+    mesh_hashes: Option<FxHashMap<TileKey, u64>>,
+}
+/// Every side of a tile's footprint (`mark_data_changed`).
+const ALL_SIDES: u8 = 0b1111;
+/// The sides of a tile (bit 0 west, 1 east, 2 north, 3 south) that cell `index`
+/// lies on. A neighbouring mesh reads only the cells across its own edge.
+fn border_sides(index: usize) -> u8 {
+    let (x, z) = (index % CELLS, index / CELLS);
+    u8::from(x == 0)
+        | u8::from(x == CELLS - 1) << 1
+        | u8::from(z == 0) << 2
+        | u8::from(z == CELLS - 1) << 3
+}
+fn digest_mesh(mesh: &SectionMesh) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytemuck::cast_slice::<_, u8>(&mesh.solid).hash(&mut h);
+    bytemuck::cast_slice::<_, u8>(&mesh.translucent).hash(&mut h);
+    mesh.packed.hash(&mut h);
+    bytemuck::cast_slice::<_, u8>(&mesh.solid_looks).hash(&mut h);
+    bytemuck::cast_slice::<_, u8>(&mesh.translucent_looks).hash(&mut h);
+    h.finish()
+}
+/// Work the far pipeline has done, for `status` (`Lod::counters`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counters {
+    pub tile_samples: u64,
+    pub detail_chunks: u64,
+    pub mesh_jobs: u64,
 }
 impl Lod {
     /// Tiles meshed from now on carry their quads' looks for a shader pack that reads them
@@ -3518,6 +3550,8 @@ impl Lod {
             returning: Vec::new(),
             returned_at: std::time::Instant::now(),
             keeps_observed,
+            counters: Counters::default(),
+            mesh_hashes: std::env::var_os("HORIZON_LOD_MESH_DIGEST").map(|_| FxHashMap::default()),
         }
     }
     /// The solid ground at block column (x, z): its top face's height and
@@ -3584,6 +3618,38 @@ impl Lod {
                 (wanted + CELLS * CELLS, refined + mask)
             })
     }
+    pub fn counters(&self) -> Counters {
+        self.counters
+    }
+    /// Order-free hash of the newest accepted mesh of every active tile
+    /// (`HORIZON_LOD_MESH_DIGEST=1`), with the tile count; None when off.
+    pub fn mesh_digest(&self) -> Option<(u64, usize)> {
+        let hashes = self.mesh_hashes.as_ref()?;
+        if let Some(path) = std::env::var_os("HORIZON_LOD_MESH_DUMP") {
+            let mut lines: Vec<_> = self
+                .active
+                .iter()
+                .filter_map(|key| Some((key.level, key.x, key.z, hashes.get(key)?)))
+                .collect();
+            lines.sort_unstable();
+            let text: String = lines
+                .iter()
+                .map(|(level, x, z, hash)| format!("{level} {x} {z} {hash:016x}\n"))
+                .collect();
+            let _ = std::fs::write(path, text);
+        }
+        let mut digest = 0u64;
+        let mut tiles = 0;
+        for key in &self.active {
+            if let Some(hash) = hashes.get(key) {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                std::hash::Hash::hash(&(key.x, key.z, key.level, hash), &mut h);
+                digest = digest.wrapping_add(std::hash::Hasher::finish(&h));
+                tiles += 1;
+            }
+        }
+        Some((digest, tiles))
+    }
     pub fn refined_samples(&self) -> usize {
         self.active
             .iter()
@@ -3638,15 +3704,20 @@ impl Lod {
                 self.mark_mesh(node);
             }
         }
-        self.mark_side_neighbors_of(key);
+        self.mark_side_neighbors_of(key, ALL_SIDES);
         self.mark_active_descendants(key);
     }
     /// The tile's columns changed but its footprint did not. A fallback
     /// ancestor clips around footprints, not column values, so only the tile
     /// and the neighbours whose edge columns read it need remeshing.
-    fn mark_data_changed(&mut self, key: TileKey) {
+    ///
+    /// `sides`: the footprint's sides whose border columns changed (bit 0 the
+    /// west, 1 east, 2 north, 3 south: `border_changes`). A neighbour's mesh
+    /// reads only the one column across its edge (`Snapshot::mesh_input`), so a
+    /// change inside the tile leaves its neighbours' meshes as they are.
+    fn mark_data_changed(&mut self, key: TileKey, sides: u8) {
         self.mark_mesh(key);
-        self.mark_side_neighbors_of(key);
+        self.mark_side_neighbors_of(key, sides);
         if self.active.contains(&key) {
             self.mark_active_descendants(key);
         }
@@ -3669,23 +3740,23 @@ impl Lod {
     }
     /// Neighbours only along the sides this footprint touches: a large
     /// changed tile otherwise marks the whole world.
-    fn mark_side_neighbors_of(&mut self, key: TileKey) {
+    fn mark_side_neighbors_of(&mut self, key: TileKey, sides: u8) {
         let [kx, _, kz] = key.origin();
         let size = key.size();
         let mut node = key;
         loop {
             let [nx, _, nz] = node.origin();
             let extent = node.size();
-            if kx == nx {
+            if kx == nx && sides & 1 != 0 {
                 self.mark_side_neighbors(node, 0, key);
             }
-            if kx + size == nx + extent {
+            if kx + size == nx + extent && sides & 2 != 0 {
                 self.mark_side_neighbors(node, 1, key);
             }
-            if kz == nz {
+            if kz == nz && sides & 4 != 0 {
                 self.mark_side_neighbors(node, 2, key);
             }
-            if kz + size == nz + extent {
+            if kz + size == nz + extent && sides & 8 != 0 {
                 self.mark_side_neighbors(node, 3, key);
             }
             if node.level == MAX_LEVEL {
@@ -3797,6 +3868,9 @@ impl Lod {
                     self.cancel_mesh(node);
                     self.mesh_version.remove(&node);
                     self.shown_version.remove(&node);
+                    if let Some(hashes) = &mut self.mesh_hashes {
+                        hashes.remove(&node);
+                    }
                     self.meshed.remove(&node);
                     self.unmeshed.remove(&node);
                     self.dirty.remove(&node);
@@ -3821,7 +3895,7 @@ impl Lod {
     fn refresh_ready(&mut self, key: TileKey, existed: bool) {
         self.refresh_path(key);
         if existed {
-            self.mark_data_changed(key);
+            self.mark_data_changed(key, ALL_SIDES);
         }
     }
     pub fn invalidate_chunk(&mut self, x: i32, z: i32) {
@@ -4096,6 +4170,7 @@ impl Lod {
         self.refresh_ready(fine, existed);
     }
     fn apply_detail(&mut self, (cx, cz): (i32, i32), columns: &ReducedColumns) {
+        self.counters.detail_chunks += 1;
         self.apply_fine((cx, cz), &columns.columns);
         let mut modified = Vec::new();
         // A single generated chunk cannot describe a larger cell's area
@@ -4126,6 +4201,7 @@ impl Lod {
             }
             let mask = self.detail_masks.entry(key).or_default();
             let mut changed = 0usize;
+            let mut sides = 0u8;
             let mut only_changed = 0usize;
             let mut same_len = true;
             for z in z0..z1 {
@@ -4139,6 +4215,7 @@ impl Lod {
                     if !samples.column_matches(index, col_spans, None) {
                         changed += 1;
                         only_changed = index;
+                        sides |= border_sides(index);
                         if samples.spans(index).len() != col_spans.len() {
                             same_len = false;
                         }
@@ -4204,12 +4281,12 @@ impl Lod {
                         *samples = Arc::new(updated);
                     }
                 }
-                modified.push(key);
+                modified.push((key, sides));
             }
         }
-        for key in modified {
+        for (key, sides) in modified {
             self.sync_sample(key);
-            self.mark_data_changed(key);
+            self.mark_data_changed(key, sides);
         }
     }
     #[cfg(test)]
@@ -4229,6 +4306,7 @@ impl Lod {
             return;
         };
         self.retry.remove(&key);
+        self.counters.tile_samples += 1;
         if self.plan.nodes.contains(&key) {
             let tile = match (self.ready.get(&key), self.detail_masks.get(&key)) {
                 (Some(old), Some(mask)) if mask.iter().any(|&bits| bits != 0) => {
@@ -4589,7 +4667,7 @@ impl Lod {
             self.refresh_path(key);
         }
         for key in gone {
-            self.mark_side_neighbors_of(key);
+            self.mark_side_neighbors_of(key, ALL_SIDES);
         }
     }
     /// Whether a tile of cells a chunk wide or less lies over a covered column.
@@ -4693,6 +4771,9 @@ impl Lod {
         self.mesh_version.retain(|key, _| self.active.contains(key));
         self.shown_version
             .retain(|key, _| self.active.contains(key));
+        if let Some(hashes) = &mut self.mesh_hashes {
+            hashes.retain(|key, _| self.active.contains(key));
+        }
         self.dirty.retain(|key, _| self.active.contains(key));
         self.meshed.retain(|key| self.active.contains(key));
         self.unmeshed.retain(|key| self.active.contains(key));
@@ -4807,6 +4888,9 @@ impl Lod {
             return;
         }
         self.shown_version.insert(key, version);
+        if let Some(hashes) = &mut self.mesh_hashes {
+            hashes.insert(key, digest_mesh(&mesh));
+        }
         meshes.push((key, mesh));
         self.meshed.insert(key);
         // Only the newest revision settles the tile; an older one fills the
@@ -5084,6 +5168,7 @@ impl Lod {
             self.mesh_cancel.insert(key, canceled);
         }
         self.outstanding_meshes += count;
+        self.counters.mesh_jobs += count as u64;
         self.shared.mesh_wake.notify_all();
     }
     /// Brings `mesh_samples` up to date for `key` after its `active` or `ready` changed.
@@ -8407,7 +8492,7 @@ mod tests {
         assert!(!dirty.contains(&near) && !dirty.contains(&west));
         // New column data does not move footprints: no fallback ancestor.
         lod.dirty.clear();
-        lod.mark_data_changed(key);
+        lod.mark_data_changed(key, ALL_SIDES);
         let dirty: FxHashSet<_> = lod.dirty.keys().copied().collect();
         assert!(dirty.contains(&key));
         assert!(dirty.contains(&near_child), "edge columns still change");
@@ -8415,6 +8500,32 @@ mod tests {
             !dirty.contains(&grand),
             "a fallback ancestor's clipping did not"
         );
+        // Only the changed border reaches the neighbour across it: a change
+        // inside the tile, or on its east side, leaves the west neighbour's
+        // mesh as it was.
+        for (sides, west_dirty) in [(0b0000, false), (0b1110, false), (0b0001, true)] {
+            lod.dirty.clear();
+            lod.mark_data_changed(key, sides);
+            let dirty: FxHashSet<_> = lod.dirty.keys().copied().collect();
+            assert!(dirty.contains(&key), "the tile itself, sides {sides:04b}");
+            assert_eq!(dirty.contains(&near_child), west_dirty, "sides {sides:04b}");
+        }
+    }
+
+    #[test]
+    fn border_sides_name_the_footprint_sides_a_cell_touches() {
+        assert_eq!(border_sides(0), 0b0101, "north-west corner");
+        assert_eq!(border_sides(CELLS - 1), 0b0110, "north-east corner");
+        assert_eq!(
+            border_sides(CELLS * (CELLS - 1)),
+            0b1001,
+            "south-west corner"
+        );
+        assert_eq!(border_sides(CELLS * CELLS - 1), 0b1010, "south-east corner");
+        assert_eq!(border_sides(5 * CELLS), 0b0001, "west edge");
+        assert_eq!(border_sides(7 * CELLS + 7), 0, "interior");
+        let all = (0..CELLS * CELLS).fold(0, |sides, index| sides | border_sides(index));
+        assert_eq!(all, ALL_SIDES);
     }
 
     #[test]
