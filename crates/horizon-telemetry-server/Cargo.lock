@@ -772,6 +772,7 @@ dependencies = [
  "horizon-assets",
  "horizon-core",
  "horizon-mod-api-macros",
+ "horizon-simd",
  "horizon-threads",
  "indexmap",
  "libm",

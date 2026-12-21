@@ -2,18 +2,19 @@
 //! Travel, velocity, grounded flags and inside-block effects remain caller work.
 use crate::{
     block_collision_scan::{
-        BlockCollisionScan, BlockCollisionWorld, CollisionScanError, scan_cells,
+        BlockCollisionScan, BlockCollisionWorld, CollisionScanError, ScanShape, scan_cells,
     },
     collision_context::CollisionContext,
     entity_obstruction::EntityIdentity,
 };
 use horizon_core::geometry::{
-    Aabb, Axis, ShapeOp, Vec3, VoxelShape, entity_collision_bounds, try_resolve_step_movement_into,
+    Aabb, Axis, COLLISION_EPSILON, ShapeOp, Vec3, VoxelShape, entity_collision_bounds,
+    try_resolve_step_movement_into,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, ops::ControlFlow};
 
 thread_local! {
-    static MOVE_SHAPES: RefCell<Vec<VoxelShape>> = const { RefCell::new(Vec::new()) };
+    static MOVE_SHAPES: RefCell<Vec<ScanShape>> = const { RefCell::new(Vec::new()) };
 }
 
 /// How far below the feet `Entity.getAvailableSpaceBelow` looks for ground.
@@ -92,18 +93,15 @@ where
             if shapes.capacity() < needed {
                 shapes.reserve(needed - shapes.len());
             }
-            shapes.extend_from_slice(&entities);
+            shapes.extend(entities.iter().cloned().map(ScanShape::Owned));
             if let Some(border) = world
                 .movement_border(request.entity, bounds)
                 .map_err(CollisionScanError::World)?
             {
-                shapes.push(border);
+                shapes.push(ScanShape::Owned(border));
             }
-            for hit in
-                BlockCollisionScan::new(world, request.context, bounds, false, candidate_budget)?
-            {
-                shapes.push(hit?.shape);
-            }
+            BlockCollisionScan::new(world, request.context, bounds, false, candidate_budget)?
+                .collect_shared_shapes(shapes)?;
             Ok(())
         },
     );
@@ -173,7 +171,7 @@ where
     // the feet up to them; the body's own colliders come with that box.
     let below = bounds.move_by(Vec3::new(0.0, -GROUND_RANGE, 0.0));
     let reach = Aabb::new(below.min_position(), bounds.max_position());
-    let Ok(scan) = BlockCollisionScan::new(
+    let Ok(mut scan) = BlockCollisionScan::new(
         world,
         // collectAllColliders without the body's own context, as
         // no_collision_empty: it changes only powder snow and a strider's
@@ -185,18 +183,32 @@ where
     ) else {
         return false;
     };
-    let mut colliders = Vec::new();
-    for hit in scan {
-        let Ok(hit) = hit else {
-            return false;
-        };
-        colliders.push(hit.shape);
+    let Ok(body) = VoxelShape::from_box(bounds) else {
+        return false;
+    };
+    let mut amount = -GROUND_RANGE;
+    let mut hit_body = false;
+    let scan_ok = scan.for_each_hit(|_pos, shape| {
+        if shape.join_is_not_empty(&body, ShapeOp::AND).unwrap_or(true) {
+            hit_body = true;
+            return ControlFlow::Break(());
+        }
+        if amount.abs() < COLLISION_EPSILON {
+            amount = 0.0;
+        } else {
+            amount = shape.collide(Axis::Y, bounds, amount);
+        }
+        ControlFlow::Continue(())
+    });
+    if scan_ok.is_err() || hit_body {
+        return false;
     }
-    in_range_of_ground_among(bounds, &colliders)
+    -amount < GROUND_RANGE
 }
 
 /// The collider half: `collectAllColliders(body).isEmpty()` and `Shapes.collide`
 /// one block down from the body.
+#[cfg(test)]
 fn in_range_of_ground_among(bounds: Aabb, colliders: &[VoxelShape]) -> bool {
     let Ok(body) = VoxelShape::from_box(bounds) else {
         return false;

@@ -126,8 +126,8 @@ impl std::error::Error for AquiferError {}
 /// The 12 grid cells around one anchor, in vanilla's `x, y, z` loop order.
 #[derive(Clone, Copy)]
 struct Cells {
-    /// The cell's index in the grid's caches.
-    index: [u32; 12],
+    /// The cell's index in the grid's caches (padded to 16 so `& 15` slot indexing is branch-free).
+    index: [u32; 16],
     x: [i32; 12],
     y: [i32; 12],
     z: [i32; 12],
@@ -170,6 +170,7 @@ pub struct NoiseBasedAquifer<P, F, B> {
     fluid_bands: Vec<Option<FluidBand>>,
     skip_above_y: i32,
     schedule: bool,
+    dispatch: horizon_simd::closest::ClosestDispatch,
 }
 impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquifer<P, F, B> {
     /// The positional factory is the caller's aquifer factory, not the world's
@@ -247,7 +248,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             anchor: None,
             column: [0; 2],
             cells: Cells {
-                index: [0; 12],
+                index: [0; 16],
                 x: [0; 12],
                 y: [0; 12],
                 z: [0; 12],
@@ -256,6 +257,7 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             fluid_bands: Vec::new(),
             skip_above_y: 0,
             schedule: false,
+            dispatch: horizon_simd::closest::ClosestDispatch::detect(),
         };
         let max_surface = result
             .max_surface_level(
@@ -510,13 +512,16 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
         Ok(())
     }
     /// Recomputes every cell's horizontal distance to `column`.
+    #[inline]
     fn measure_column(&mut self) {
         let [x, z] = self.column;
-        for i in 0..12 {
-            let ax = self.cells.x[i].wrapping_sub(x);
-            let az = self.cells.z[i].wrapping_sub(z);
-            self.cells.horizontal[i] = ax.wrapping_mul(ax).wrapping_add(az.wrapping_mul(az));
-        }
+        self.dispatch.horizontal_sq_12_i32(
+            &self.cells.x,
+            &self.cells.z,
+            x,
+            z,
+            &mut self.cells.horizontal,
+        );
     }
     #[inline(always)]
     fn status(
@@ -807,33 +812,15 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
     /// their grid indices, closest first.
     #[inline(always)]
     fn closest(&self, y: i32) -> ([i32; 4], [usize; 4]) {
-        let mut distances = [i32::MAX; 4];
-        let mut indices = [0usize; 4];
-        for i in 0..12 {
-            let ay = self.cells.y[i].wrapping_sub(y);
-            let distance = self.cells.horizontal[i].wrapping_add(ay.wrapping_mul(ay));
-            let index = self.cells.index[i] as usize;
-            // Equal distances insert before existing entries, as in vanilla.
-            if distance <= distances[0] {
-                distances = [distance, distances[0], distances[1], distances[2]];
-                indices = [index, indices[0], indices[1], indices[2]];
-            } else if distance <= distances[1] {
-                distances[3] = distances[2];
-                distances[2] = distances[1];
-                distances[1] = distance;
-                indices[3] = indices[2];
-                indices[2] = indices[1];
-                indices[1] = index;
-            } else if distance <= distances[2] {
-                distances[3] = distances[2];
-                distances[2] = distance;
-                indices[3] = indices[2];
-                indices[2] = index;
-            } else if distance <= distances[3] {
-                distances[3] = distance;
-                indices[3] = index;
-            }
-        }
+        let (distances, slots) =
+            self.dispatch
+                .closest4_12_i32(&self.cells.y, &self.cells.horizontal, y);
+        let indices = [
+            self.cells.index[(slots[0] & 15) as usize] as usize,
+            self.cells.index[(slots[1] & 15) as usize] as usize,
+            self.cells.index[(slots[2] & 15) as usize] as usize,
+            self.cells.index[(slots[3] & 15) as usize] as usize,
+        ];
         (distances, indices)
     }
     /// The block's substance from its 4 closest cells.
@@ -911,7 +898,7 @@ mod tests {
     use std::sync::Arc;
 
     /// States as `(name, level)`; each name's first state is its default.
-    fn registry(states: &[(&str, &str)]) -> BlockRegistry {
+    pub(super) fn registry(states: &[(&str, &str)]) -> BlockRegistry {
         let mut defaults = Vec::new();
         for (id, (name, _)) in states.iter().enumerate() {
             if !defaults.iter().any(|(n, _)| n == name) {
@@ -938,7 +925,7 @@ mod tests {
         ]))
         .unwrap()
     }
-    const STATES: [(&str, &str); 10] = [
+    pub(super) const STATES: [(&str, &str); 10] = [
         ("minecraft:stone", ""),
         ("minecraft:water", "0"),
         ("minecraft:water", "3"),
@@ -1022,7 +1009,7 @@ mod tests {
         h ^= h >> 13;
         h >> 8
     }
-    fn samplers() -> AquiferSamplers {
+    pub(super) fn samplers() -> AquiferSamplers {
         let pattern =
             |salt, base, span| Arc::new(Pattern { salt, base, span }) as Arc<dyn DensitySampler>;
         // AquiferField::ALL order: barrier, floodedness, spread, lava,
@@ -1438,3 +1425,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "noise_based_tests.rs"]
+mod tie_tests;

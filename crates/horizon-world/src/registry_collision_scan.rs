@@ -99,6 +99,21 @@ where
             context,
         )
     }
+    fn with_context_shape<R>(
+        &mut self,
+        block: CollisionBlock,
+        position: BlockPos,
+        context: &CollisionContext<'_>,
+        visit: impl FnOnce(&VoxelShape) -> R,
+    ) -> Result<R, Self::Error> {
+        self.binding.collisions().with_collision_shape_with_context(
+            self.world,
+            block.state,
+            position,
+            context,
+            visit,
+        )
+    }
 }
 
 impl<W: crate::world_movement::EntityMovementWorld> crate::world_movement::EntityMovementWorld

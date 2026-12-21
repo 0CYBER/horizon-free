@@ -201,3 +201,129 @@ impl Simd for NeonToken {
         }
     }
 }
+
+impl NeonToken {
+    #[inline]
+    pub(crate) fn horizontal_sq_12_i32(
+        self,
+        xs: &[i32; 12],
+        zs: &[i32; 12],
+        x: i32,
+        z: i32,
+        out: &mut [i32; 12],
+    ) {
+        // SAFETY: `NeonToken` proves NEON support; `xs`, `zs`, `out` are `[i32; 12]`.
+        unsafe { horizontal_sq_12_neon(xs, zs, x, z, out) }
+    }
+
+    #[inline]
+    pub(crate) fn closest4_12_i32(
+        self,
+        ys: &[i32; 12],
+        horiz: &[i32; 12],
+        y: i32,
+    ) -> ([i32; 4], [u8; 4]) {
+        // SAFETY: `NeonToken` proves NEON support; `ys` and `horiz` are `[i32; 12]`.
+        unsafe { closest4_12_neon(ys, horiz, y) }
+    }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn horizontal_sq_12_neon(
+    xs: &[i32; 12],
+    zs: &[i32; 12],
+    x: i32,
+    z: i32,
+    out: &mut [i32; 12],
+) {
+    // SAFETY: Caller verified NEON support. `xs`, `zs`, `out` are `[i32; 12]`, so offsets 0, 4, 8
+    // are strictly within bounds for 4-lane `vld1q_s32`/`vst1q_s32`.
+    unsafe {
+        let vx = vdupq_n_s32(x);
+        let vz = vdupq_n_s32(z);
+        for off in [0usize, 4, 8] {
+            let ax = vsubq_s32(vld1q_s32(xs.as_ptr().add(off)), vx);
+            let az = vsubq_s32(vld1q_s32(zs.as_ptr().add(off)), vz);
+            let h = vmlaq_s32(vmulq_s32(ax, ax), az, az);
+            vst1q_s32(out.as_mut_ptr().add(off), h);
+        }
+    }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn closest4_12_neon(ys: &[i32; 12], horiz: &[i32; 12], y: i32) -> ([i32; 4], [u8; 4]) {
+    // SAFETY: Caller verified NEON support. `ys` and `horiz` are `[i32; 12]` and tag arrays are
+    // `[u32; 4]`, so all loads at offsets 0, 4, 8 are strictly in bounds.
+    unsafe {
+        let vy = vdupq_n_s32(y);
+        let y0 = vld1q_s32(ys.as_ptr());
+        let y1 = vld1q_s32(ys.as_ptr().add(4));
+        let y2 = vld1q_s32(ys.as_ptr().add(8));
+        let h0 = vld1q_s32(horiz.as_ptr());
+        let h1 = vld1q_s32(horiz.as_ptr().add(4));
+        let h2 = vld1q_s32(horiz.as_ptr().add(8));
+
+        let ay0 = vsubq_s32(y0, vy);
+        let ay1 = vsubq_s32(y1, vy);
+        let ay2 = vsubq_s32(y2, vy);
+
+        let d0 = vmlaq_s32(h0, ay0, ay0);
+        let d1 = vmlaq_s32(h1, ay1, ay1);
+        let d2 = vmlaq_s32(h2, ay2, ay2);
+
+        let or_all = vorrq_s32(vorrq_s32(d0, d1), d2);
+        if vmaxvq_u32(vreinterpretq_u32_s32(or_all)) >= 0x0800_0000 {
+            return crate::closest::closest4_12_scalar_cold(ys, horiz, y);
+        }
+
+        const T0: [u32; 4] = [15, 14, 13, 12];
+        const T1: [u32; 4] = [11, 10, 9, 8];
+        const T2: [u32; 4] = [7, 6, 5, 4];
+        let mut k0 = vorrq_u32(
+            vshlq_n_u32::<4>(vreinterpretq_u32_s32(d0)),
+            vld1q_u32(T0.as_ptr()),
+        );
+        let mut k1 = vorrq_u32(
+            vshlq_n_u32::<4>(vreinterpretq_u32_s32(d1)),
+            vld1q_u32(T1.as_ptr()),
+        );
+        let mut k2 = vorrq_u32(
+            vshlq_n_u32::<4>(vreinterpretq_u32_s32(d2)),
+            vld1q_u32(T2.as_ptr()),
+        );
+
+        let b0 = vminvq_u32(vminq_u32(vminq_u32(k0, k1), k2));
+        let v0 = vdupq_n_u32(b0);
+        k0 = vorrq_u32(k0, vceqq_u32(k0, v0));
+        k1 = vorrq_u32(k1, vceqq_u32(k1, v0));
+        k2 = vorrq_u32(k2, vceqq_u32(k2, v0));
+
+        let b1 = vminvq_u32(vminq_u32(vminq_u32(k0, k1), k2));
+        let v1 = vdupq_n_u32(b1);
+        k0 = vorrq_u32(k0, vceqq_u32(k0, v1));
+        k1 = vorrq_u32(k1, vceqq_u32(k1, v1));
+        k2 = vorrq_u32(k2, vceqq_u32(k2, v1));
+
+        let b2 = vminvq_u32(vminq_u32(vminq_u32(k0, k1), k2));
+        let v2 = vdupq_n_u32(b2);
+        k0 = vorrq_u32(k0, vceqq_u32(k0, v2));
+        k1 = vorrq_u32(k1, vceqq_u32(k1, v2));
+        k2 = vorrq_u32(k2, vceqq_u32(k2, v2));
+
+        let b3 = vminvq_u32(vminq_u32(vminq_u32(k0, k1), k2));
+        (
+            [
+                (b0 >> 4) as i32,
+                (b1 >> 4) as i32,
+                (b2 >> 4) as i32,
+                (b3 >> 4) as i32,
+            ],
+            [
+                15 - (b0 as u8 & 15),
+                15 - (b1 as u8 & 15),
+                15 - (b2 as u8 & 15),
+                15 - (b3 as u8 & 15),
+            ],
+        )
+    }
+}

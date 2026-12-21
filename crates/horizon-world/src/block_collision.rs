@@ -328,6 +328,81 @@ impl<'r> BlockCollisionRegistry<'r> {
             None => self.collision_shape(world, state, [position.x, position.y, position.z]),
         }
     }
+
+    /// Visits the no-context collision shape for `state` by reference, avoiding `Arc::clone`
+    /// whenever the shape is cached in this registry.
+    pub fn with_collision_shape<W: DynamicCollisionWorld, R>(
+        &self,
+        world: &mut W,
+        state: BlockStateId,
+        position: [i32; 3],
+        visit: impl FnOnce(&VoxelShape) -> R,
+    ) -> Result<R, CollisionQueryError<W::Error>> {
+        if let Some(shape) = self.published_shape(world, state, position)? {
+            return Ok(visit(&shape));
+        }
+        if let Some(shape) = self
+            .cached
+            .cached_shape(state)
+            .map_err(CollisionQueryError::Data)?
+        {
+            return Ok(visit(shape));
+        }
+        let shape = self
+            .dynamic
+            .get(&state)
+            .ok_or(CollisionQueryError::Unsupported(state))?
+            .collision_shape(world, position)
+            .map_err(CollisionQueryError::Dynamic)?;
+        Ok(visit(&shape))
+    }
+
+    /// Visits the contextual collision shape for `state` by reference, avoiding `Arc::clone`
+    /// for cached registry shapes.
+    pub fn with_collision_shape_with_context<W, E, R>(
+        &self,
+        world: &mut W,
+        state: BlockStateId,
+        position: horizon_core::position::BlockPos,
+        context: &CollisionContext<'_>,
+        visit: impl FnOnce(&VoxelShape) -> R,
+    ) -> Result<R, CollisionQueryError<E>>
+    where
+        W: DynamicCollisionWorld<Error = E>
+            + LiquidCollisionWorld<Error = E>
+            + PowderSnowWorld<Error = E>,
+    {
+        let at = [position.x, position.y, position.z];
+        if let Some(shape) = self.published_shape(world, state, at)? {
+            return Ok(visit(&shape));
+        }
+        let contextual = self
+            .scan_flags
+            .get(state.0 as usize)
+            .is_none_or(|flags| flags & 8 != 0);
+        if contextual
+            && let Some(shape) = self
+                .cached
+                .context_collision_shape(state, context.entity_kind())
+        {
+            return Ok(visit(shape));
+        }
+        match contextual.then(|| self.contextual.get(&state)).flatten() {
+            Some(ContextualRule::Scaffolding(rule)) => Ok(visit(&rule.shape(context, position))),
+            Some(ContextualRule::Liquid(rule)) => {
+                let shape = rule
+                    .shape(world, position, context)
+                    .map_err(CollisionQueryError::Context)?;
+                Ok(visit(&shape))
+            }
+            Some(ContextualRule::PowderSnow) => {
+                let shape = powder_snow_collision_shape(world, position, context)
+                    .map_err(CollisionQueryError::Context)?;
+                Ok(visit(&shape))
+            }
+            None => self.with_collision_shape(world, state, at, visit),
+        }
+    }
 }
 
 /// Entity-context scaffold selection, independent of world queries. Construction

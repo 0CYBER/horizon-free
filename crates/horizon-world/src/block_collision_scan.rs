@@ -5,6 +5,11 @@ use horizon_core::{
     geometry::{Aabb, COLLISION_EPSILON, ShapeError, ShapeOp, Vec3, VoxelShape},
     position::{BlockPos, ChunkPos},
 };
+use std::{
+    borrow::Borrow,
+    ops::{ControlFlow, Deref},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CollisionBlock {
@@ -41,6 +46,18 @@ pub trait BlockCollisionWorld {
         position: BlockPos,
         context: &CollisionContext<'_>,
     ) -> Result<VoxelShape, Self::Error>;
+    /// Visits the contextual collision shape at `position` by reference, avoiding
+    /// `Arc<ShapeIdentity>` refcount traffic when the provider already caches the shape.
+    fn with_context_shape<R>(
+        &mut self,
+        block: CollisionBlock,
+        position: BlockPos,
+        context: &CollisionContext<'_>,
+        visit: impl FnOnce(&VoxelShape) -> R,
+    ) -> Result<R, Self::Error> {
+        let shape = self.context_shape(block, position, context)?;
+        Ok(visit(&shape))
+    }
     /// Whether a block of the chunk's section `section_y` (block y >> 4) may
     /// have a large collision shape or be a moving piston: the only blocks
     /// the scan keeps outside the box's own cells. False lets the scan pass
@@ -95,6 +112,33 @@ impl<E: std::error::Error + 'static> std::error::Error for CollisionScanError<E>
 pub struct BlockCollisionHit {
     pub position: BlockPos,
     pub shape: VoxelShape,
+}
+
+/// Borrowable moved collision shape returned by [`BlockCollisionScan::collect_shared_shapes`].
+///
+/// Cached multi-cell shapes are held behind a thread-local `Rc<VoxelShape>` so collecting them
+/// performs a non-atomic pointer copy instead of an atomic `Arc::clone` (`lock incq`) plus full
+/// struct copy.
+#[derive(Clone, Debug)]
+pub enum ScanShape {
+    Owned(VoxelShape),
+    Cached(Rc<VoxelShape>),
+}
+impl Borrow<VoxelShape> for ScanShape {
+    #[inline]
+    fn borrow(&self) -> &VoxelShape {
+        match self {
+            Self::Owned(shape) => shape,
+            Self::Cached(shape) => shape,
+        }
+    }
+}
+impl Deref for ScanShape {
+    type Target = VoxelShape;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.borrow()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -155,19 +199,27 @@ struct SectionFacts {
 }
 
 /// Entries of the per-thread cache of moved multi-cell non-full shapes (stairs, slabs, walls, fences...).
+/// Storing the moved shape in a thread-local `Rc<VoxelShape>` lets borrowing callers access
+/// `&VoxelShape` with zero refcount traffic and lets collecting callers copy an 8-byte non-atomic
+/// handle instead of cloning `Arc<ShapeIdentity>` (`lock incq`) and copying the full shape.
 const MOVED_SHAPES: usize = 512;
-type MovedShapes = [Option<(BlockPos, VoxelShape, VoxelShape)>; MOVED_SHAPES];
+type MovedShapeEntry = (BlockPos, VoxelShape, Rc<VoxelShape>);
+type MovedShapes = [Option<MovedShapeEntry>; MOVED_SHAPES];
 thread_local! {
     static MOVED_NON_FULL: std::cell::RefCell<Box<MovedShapes>> =
-        std::cell::RefCell::new(Box::new(std::array::from_fn(|_| None)));
+        std::cell::RefCell::new(
+            std::iter::repeat_with(|| None)
+                .take(MOVED_SHAPES)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("MOVED_SHAPES exact length"))
+        );
 }
 
-/// `shape.moved(offset)` for a non-full `shape` at block `p`, keyed by position and exact
-/// unmoved shape identity (`VoxelShape::same_identity`), so context-dependent shapes never alias.
-/// Single-cell shapes that move inline without heap allocation bypass the cache so they do not
-/// evict multi-cell shapes.
-fn moved_shape(p: BlockPos, offset: Vec3, shape: &VoxelShape) -> VoxelShape {
-    if shape.sizes() == [1, 1, 1]
+#[inline]
+fn is_inline_moved_single_cell(offset: Vec3, shape: &VoxelShape) -> bool {
+    shape.sizes() == [1, 1, 1]
         && shape.bounds().is_some_and(|b| {
             let lo = b.min_position();
             let hi = b.max_position();
@@ -175,8 +227,33 @@ fn moved_shape(p: BlockPos, offset: Vec3, shape: &VoxelShape) -> VoxelShape {
                 && (lo.y + offset.y >= 1.0 || hi.y + offset.y <= 0.0)
                 && (lo.z + offset.z >= 1.0 || hi.z + offset.z <= 0.0)
         })
-    {
-        return shape.moved(offset);
+}
+
+#[cold]
+#[inline(never)]
+fn populate_moved_slot(
+    entry: &mut Option<MovedShapeEntry>,
+    p: BlockPos,
+    offset: Vec3,
+    shape: &VoxelShape,
+) {
+    *entry = Some((p, shape.clone(), Rc::new(shape.moved(offset))));
+}
+
+/// Visits `shape.moved(offset)` for a non-full `shape` at block `p` by reference, keyed by
+/// position and exact unmoved shape identity (`VoxelShape::same_identity`), so context-dependent
+/// shapes never alias. Single-cell shapes that move inline without heap allocation bypass the
+/// cache so they do not evict multi-cell shapes.
+#[inline]
+fn with_moved_shape_entry<R>(
+    p: BlockPos,
+    offset: Vec3,
+    shape: &VoxelShape,
+    visit: impl FnOnce(&VoxelShape, Option<&Rc<VoxelShape>>) -> R,
+) -> R {
+    if is_inline_moved_single_cell(offset, shape) {
+        let moved = shape.moved(offset);
+        return visit(&moved, None);
     }
     let slot = (p.x.wrapping_mul(73_856_093)
         ^ p.y.wrapping_mul(19_349_663)
@@ -184,18 +261,27 @@ fn moved_shape(p: BlockPos, offset: Vec3, shape: &VoxelShape) -> VoxelShape {
         % MOVED_SHAPES;
     MOVED_NON_FULL.with(|cache| {
         let Ok(mut cache) = cache.try_borrow_mut() else {
-            return shape.moved(offset);
+            let moved = shape.moved(offset);
+            return visit(&moved, None);
         };
-        if let Some((at, src, moved)) = &cache[slot]
-            && *at == p
-            && src.same_identity(shape)
-        {
-            return moved.clone();
+        let entry = &mut cache[slot];
+        let hit = matches!(entry, Some((at, src, _)) if *at == p && src.same_identity(shape));
+        if !hit {
+            populate_moved_slot(entry, p, offset, shape);
         }
-        let moved = shape.moved(offset);
-        cache[slot] = Some((p, shape.clone(), moved.clone()));
-        moved
+        let cached = &entry.as_ref().expect("populated moved-shape slot").2;
+        visit(cached, Some(cached))
     })
+}
+
+#[inline]
+fn with_moved_shape<R>(
+    p: BlockPos,
+    offset: Vec3,
+    shape: &VoxelShape,
+    visit: impl FnOnce(&VoxelShape) -> R,
+) -> R {
+    with_moved_shape_entry(p, offset, shape, |moved, _| visit(moved))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -257,8 +343,6 @@ pub struct BlockCollisionScan<'w, 'c, W: BlockCollisionWorld> {
     /// the unit cube (finite bounds always make one).
     entity_shape: Option<VoxelShape>,
     only_suffocating: bool,
-    /// A boolean collision query does not need translated full-cube geometry.
-    presence_only: bool,
     start: BlockPos,
     sizes: [usize; 3],
     index: usize,
@@ -313,7 +397,6 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
             bounds,
             entity_shape: None,
             only_suffocating,
-            presence_only: false,
             start,
             sizes: sizes.map(|s| s as usize),
             index: 0,
@@ -334,8 +417,8 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
     }
 
     /// Boolean collision query with the same cursor, budget, and callback order
-    /// as the ordinary iterator. Avoid constructing translated geometry for a
-    /// full collision cube, since the caller only needs to know whether one exists.
+    /// as the ordinary iterator. Avoids constructing or cloning moved geometry,
+    /// borrowing cached shapes directly when boundary checks are needed.
     pub fn any_collision(
         world: &'w mut W,
         context: CollisionContext<'c>,
@@ -344,8 +427,7 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
         candidate_budget: usize,
     ) -> Result<bool, CollisionScanError<W::Error>> {
         let mut scan = Self::new(world, context, bounds, only_suffocating, candidate_budget)?;
-        scan.presence_only = true;
-        Ok(scan.find_next()?.is_some())
+        scan.for_each_position(|_| ControlFlow::Break(()))
     }
 
     /// The cells after the current one (cell `x` of its row, block x `block_x`) that are in the
@@ -468,7 +550,12 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
         }
     }
 
-    fn find_next(&mut self) -> Result<Option<BlockCollisionHit>, CollisionScanError<W::Error>> {
+    /// Advances the cursor to the next non-empty candidate block that passes chunk,
+    /// section, suffocation, and outer-layer filters.
+    #[inline]
+    fn next_candidate(
+        &mut self,
+    ) -> Result<Option<(BlockPos, CollisionBlock)>, CollisionScanError<W::Error>> {
         let width = self.sizes[0];
         // Cells are visited while the budget lasts: running out is the same
         // VisitBudget the per-cell check returned, now without asking twice
@@ -553,69 +640,297 @@ impl<'w, 'c, W: BlockCollisionWorld> BlockCollisionScan<'w, 'c, W> {
             if block.empty_shape {
                 continue;
             }
-            let shape = self
-                .world
-                .context_shape(block, p, &self.context)
-                .map_err(CollisionScanError::World)?;
-            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-            let moved = if shape.is_block() {
-                // Native adds one in floating point, including at i32::MAX.
-                let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
-                if !self.bounds.intersects_corners(offset, top) {
-                    continue;
-                }
-                if self.presence_only {
-                    VoxelShape::block()
-                } else {
-                    shape.moved(offset)
-                }
-            } else {
-                // Shapes whose bounds miss the box share no volume with it:
-                // joinIsNotEmpty(AND) is false without moving them.
-                if !shape
-                    .bounds()
-                    .is_some_and(|b| b.move_by(offset).intersects(self.bounds))
-                {
-                    continue;
-                }
-                match fast_box_overlap(&shape, offset, self.bounds) {
-                    FastOverlap::Outside => continue,
-                    FastOverlap::Inside => {
-                        if self.presence_only {
-                            VoxelShape::block()
-                        } else {
-                            moved_shape(p, offset, &shape)
-                        }
-                    }
-                    FastOverlap::Boundary => {
-                        let moved = moved_shape(p, offset, &shape);
-                        let entity_shape = match &self.entity_shape {
-                            Some(shape) => shape,
-                            None => self.entity_shape.insert(
-                                VoxelShape::from_box(self.bounds)
-                                    .map_err(CollisionScanError::Shape)?,
-                            ),
-                        };
-                        if moved.is_empty()
-                            || !moved
-                                .join_is_not_empty(entity_shape, ShapeOp::AND)
-                                .map_err(CollisionScanError::Shape)?
-                        {
-                            continue;
-                        }
-                        moved
-                    }
-                }
-            };
-            return Ok(Some(BlockCollisionHit {
-                position: p,
-                shape: moved,
-            }));
+            return Ok(Some((p, block)));
         }
         if self.index < self.count {
             return Err(CollisionScanError::VisitBudget);
         }
         Ok(None)
+    }
+
+    /// Visits every colliding block position in vanilla cursor order without constructing or
+    /// cloning translated block geometry. Returns `Ok(true)` if `visit` stopped early via
+    /// [`ControlFlow::Break`], or `Ok(false)` when the scan finished.
+    pub fn for_each_position(
+        &mut self,
+        mut visit: impl FnMut(BlockPos) -> ControlFlow<()>,
+    ) -> Result<bool, CollisionScanError<W::Error>> {
+        if self.failed {
+            return Ok(false);
+        }
+        let bounds = self.bounds;
+        loop {
+            let Some((p, block)) = self.next_candidate().inspect_err(|_| self.failed = true)?
+            else {
+                return Ok(false);
+            };
+            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+            let entity_shape = &mut self.entity_shape;
+            let hit = self
+                .world
+                .with_context_shape(
+                    block,
+                    p,
+                    &self.context,
+                    |shape| -> Result<bool, ShapeError> {
+                        if shape.is_block() {
+                            // Native adds one in floating point, including at i32::MAX.
+                            let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
+                            return Ok(bounds.intersects_corners(offset, top));
+                        }
+                        if !shape
+                            .bounds()
+                            .is_some_and(|b| b.move_by(offset).intersects(bounds))
+                        {
+                            return Ok(false);
+                        }
+                        match fast_box_overlap(shape, offset, bounds) {
+                            FastOverlap::Outside => Ok(false),
+                            FastOverlap::Inside => Ok(true),
+                            FastOverlap::Boundary => with_moved_shape(p, offset, shape, |moved| {
+                                if moved.is_empty() {
+                                    return Ok(false);
+                                }
+                                let entity_shape = match entity_shape {
+                                    Some(shape) => shape,
+                                    None => entity_shape.insert(VoxelShape::from_box(bounds)?),
+                                };
+                                moved.join_is_not_empty(entity_shape, ShapeOp::AND)
+                            }),
+                        }
+                    },
+                )
+                .map_err(|error| {
+                    self.failed = true;
+                    CollisionScanError::World(error)
+                })?
+                .map_err(|error| {
+                    self.failed = true;
+                    CollisionScanError::Shape(error)
+                })?;
+            if hit && visit(p).is_break() {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// Visits every colliding block in vanilla cursor order, borrowing the translated
+    /// `&VoxelShape` directly from the per-thread cache with zero `Arc::clone` traffic.
+    /// Returns `Ok(true)` if `visit` stopped early via [`ControlFlow::Break`].
+    pub fn for_each_hit(
+        &mut self,
+        mut visit: impl FnMut(BlockPos, &VoxelShape) -> ControlFlow<()>,
+    ) -> Result<bool, CollisionScanError<W::Error>> {
+        if self.failed {
+            return Ok(false);
+        }
+        let bounds = self.bounds;
+        loop {
+            let Some((p, block)) = self.next_candidate().inspect_err(|_| self.failed = true)?
+            else {
+                return Ok(false);
+            };
+            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+            let entity_shape = &mut self.entity_shape;
+            let flow = self
+                .world
+                .with_context_shape(
+                    block,
+                    p,
+                    &self.context,
+                    |shape| -> Result<ControlFlow<()>, ShapeError> {
+                        if shape.is_block() {
+                            // Native adds one in floating point, including at i32::MAX.
+                            let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
+                            if !bounds.intersects_corners(offset, top) {
+                                return Ok(ControlFlow::Continue(()));
+                            }
+                            let moved = shape.moved(offset);
+                            return Ok(visit(p, &moved));
+                        }
+                        if !shape
+                            .bounds()
+                            .is_some_and(|b| b.move_by(offset).intersects(bounds))
+                        {
+                            return Ok(ControlFlow::Continue(()));
+                        }
+                        match fast_box_overlap(shape, offset, bounds) {
+                            FastOverlap::Outside => Ok(ControlFlow::Continue(())),
+                            FastOverlap::Inside => {
+                                Ok(with_moved_shape(p, offset, shape, |moved| visit(p, moved)))
+                            }
+                            FastOverlap::Boundary => with_moved_shape(p, offset, shape, |moved| {
+                                if moved.is_empty() {
+                                    return Ok(ControlFlow::Continue(()));
+                                }
+                                let entity_shape = match entity_shape {
+                                    Some(shape) => shape,
+                                    None => entity_shape.insert(VoxelShape::from_box(bounds)?),
+                                };
+                                if !moved.join_is_not_empty(entity_shape, ShapeOp::AND)? {
+                                    return Ok(ControlFlow::Continue(()));
+                                }
+                                Ok(visit(p, moved))
+                            }),
+                        }
+                    },
+                )
+                .map_err(|error| {
+                    self.failed = true;
+                    CollisionScanError::World(error)
+                })?
+                .map_err(|error| {
+                    self.failed = true;
+                    CollisionScanError::Shape(error)
+                })?;
+            if flow.is_break() {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// Appends every colliding block's translated shape into `out` using thread-local
+    /// [`ScanShape::Cached`] handles for cached multi-cell shapes, avoiding `Arc::clone`
+    /// (`lock incq`) in entity movement collection.
+    pub fn collect_shared_shapes(
+        &mut self,
+        out: &mut Vec<ScanShape>,
+    ) -> Result<(), CollisionScanError<W::Error>> {
+        if self.failed {
+            return Ok(());
+        }
+        let bounds = self.bounds;
+        loop {
+            let Some((p, block)) = self.next_candidate().inspect_err(|_| self.failed = true)?
+            else {
+                return Ok(());
+            };
+            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+            let entity_shape = &mut self.entity_shape;
+            let hit = self
+                .world
+                .with_context_shape(
+                    block,
+                    p,
+                    &self.context,
+                    |shape| -> Result<Option<ScanShape>, ShapeError> {
+                        if shape.is_block() {
+                            let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
+                            if !bounds.intersects_corners(offset, top) {
+                                return Ok(None);
+                            }
+                            return Ok(Some(ScanShape::Owned(shape.moved(offset))));
+                        }
+                        if !shape
+                            .bounds()
+                            .is_some_and(|b| b.move_by(offset).intersects(bounds))
+                        {
+                            return Ok(None);
+                        }
+                        match fast_box_overlap(shape, offset, bounds) {
+                            FastOverlap::Outside => Ok(None),
+                            FastOverlap::Inside => Ok(Some(with_moved_shape_entry(
+                                p,
+                                offset,
+                                shape,
+                                |moved, cached| match cached {
+                                    Some(rc) => ScanShape::Cached(Rc::clone(rc)),
+                                    None => ScanShape::Owned(moved.clone()),
+                                },
+                            ))),
+                            FastOverlap::Boundary => {
+                                with_moved_shape_entry(p, offset, shape, |moved, cached| {
+                                    if moved.is_empty() {
+                                        return Ok(None);
+                                    }
+                                    let entity_shape = match entity_shape {
+                                        Some(shape) => shape,
+                                        None => entity_shape.insert(VoxelShape::from_box(bounds)?),
+                                    };
+                                    if !moved.join_is_not_empty(entity_shape, ShapeOp::AND)? {
+                                        return Ok(None);
+                                    }
+                                    Ok(Some(match cached {
+                                        Some(rc) => ScanShape::Cached(Rc::clone(rc)),
+                                        None => ScanShape::Owned(moved.clone()),
+                                    }))
+                                })
+                            }
+                        }
+                    },
+                )
+                .map_err(|error| {
+                    self.failed = true;
+                    CollisionScanError::World(error)
+                })?
+                .map_err(|error| {
+                    self.failed = true;
+                    CollisionScanError::Shape(error)
+                })?;
+            if let Some(shape) = hit {
+                out.push(shape);
+            }
+        }
+    }
+
+    fn find_next(&mut self) -> Result<Option<BlockCollisionHit>, CollisionScanError<W::Error>> {
+        let bounds = self.bounds;
+        loop {
+            let Some((p, block)) = self.next_candidate()? else {
+                return Ok(None);
+            };
+            let offset = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+            let entity_shape = &mut self.entity_shape;
+            let moved = self
+                .world
+                .with_context_shape(
+                    block,
+                    p,
+                    &self.context,
+                    |shape| -> Result<Option<VoxelShape>, ShapeError> {
+                        if shape.is_block() {
+                            // Native adds one in floating point, including at i32::MAX.
+                            let top = Vec3::new(offset.x + 1.0, offset.y + 1.0, offset.z + 1.0);
+                            if !bounds.intersects_corners(offset, top) {
+                                return Ok(None);
+                            }
+                            return Ok(Some(shape.moved(offset)));
+                        }
+                        // Shapes whose bounds miss the box share no volume with it:
+                        // joinIsNotEmpty(AND) is false without moving them.
+                        if !shape
+                            .bounds()
+                            .is_some_and(|b| b.move_by(offset).intersects(bounds))
+                        {
+                            return Ok(None);
+                        }
+                        match fast_box_overlap(shape, offset, bounds) {
+                            FastOverlap::Outside => Ok(None),
+                            FastOverlap::Inside => {
+                                Ok(Some(with_moved_shape(p, offset, shape, VoxelShape::clone)))
+                            }
+                            FastOverlap::Boundary => with_moved_shape(p, offset, shape, |moved| {
+                                if moved.is_empty() {
+                                    return Ok(None);
+                                }
+                                let entity_shape = match entity_shape {
+                                    Some(shape) => shape,
+                                    None => entity_shape.insert(VoxelShape::from_box(bounds)?),
+                                };
+                                if !moved.join_is_not_empty(entity_shape, ShapeOp::AND)? {
+                                    return Ok(None);
+                                }
+                                Ok(Some(moved.clone()))
+                            }),
+                        }
+                    },
+                )
+                .map_err(CollisionScanError::World)?
+                .map_err(CollisionScanError::Shape)?;
+            if let Some(shape) = moved {
+                return Ok(Some(BlockCollisionHit { position: p, shape }));
+            }
+        }
     }
 }
 impl<W: BlockCollisionWorld> Iterator for BlockCollisionScan<'_, '_, W> {
@@ -634,3 +949,220 @@ impl<W: BlockCollisionWorld> Iterator for BlockCollisionScan<'_, '_, W> {
     }
 }
 impl<W: BlockCollisionWorld> std::iter::FusedIterator for BlockCollisionScan<'_, '_, W> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::convert::Infallible;
+
+    fn stair_shape() -> VoxelShape {
+        let bottom = VoxelShape::from_box(Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0))).unwrap();
+        let top = VoxelShape::from_box(Aabb::new(
+            Vec3::new(0.0, 0.5, 0.5),
+            Vec3::new(1.0, 1.0, 1.0),
+        ))
+        .unwrap();
+        bottom.join(&top, ShapeOp::OR).unwrap()
+    }
+
+    fn alt_stair_shape() -> VoxelShape {
+        let bottom = VoxelShape::from_box(Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0))).unwrap();
+        let top = VoxelShape::from_box(Aabb::new(
+            Vec3::new(0.0, 0.5, 0.0),
+            Vec3::new(1.0, 1.0, 0.5),
+        ))
+        .unwrap();
+        bottom.join(&top, ShapeOp::OR).unwrap()
+    }
+
+    struct MixedWorld {
+        full: VoxelShape,
+        stair: VoxelShape,
+        slab: VoxelShape,
+        use_alt: bool,
+        alt_stair: VoxelShape,
+        queries: usize,
+    }
+
+    impl MixedWorld {
+        fn new() -> Self {
+            Self {
+                full: VoxelShape::block(),
+                stair: stair_shape(),
+                slab: VoxelShape::from_box(Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)))
+                    .unwrap(),
+                use_alt: false,
+                alt_stair: alt_stair_shape(),
+                queries: 0,
+            }
+        }
+
+        fn shape_ref(&self, state: BlockStateId) -> &VoxelShape {
+            match state.0 {
+                1 => &self.full,
+                2 if self.use_alt => &self.alt_stair,
+                2 => &self.stair,
+                _ => &self.slab,
+            }
+        }
+    }
+
+    impl BlockCollisionWorld for MixedWorld {
+        type Error = Infallible;
+        type Chunk = ();
+
+        fn collision_chunk(&mut self, _: ChunkPos) -> Result<Option<()>, Self::Error> {
+            Ok(Some(()))
+        }
+
+        fn collision_block(&mut self, _: (), p: BlockPos) -> Result<CollisionBlock, Self::Error> {
+            self.queries += 1;
+            let state = match (p.y, (p.x + p.z).rem_euclid(3)) {
+                (62, _) => 1,
+                (63, 0) => 2,
+                (63, 1) => 3,
+                (63, _) => 1,
+                _ => 0,
+            };
+            Ok(CollisionBlock {
+                state: BlockStateId(state),
+                large_collision_shape: false,
+                moving_piston: false,
+                empty_shape: state == 0,
+            })
+        }
+
+        fn is_suffocating(
+            &mut self,
+            _: (),
+            block: CollisionBlock,
+            _: BlockPos,
+        ) -> Result<bool, Self::Error> {
+            Ok(block.state.0 == 1)
+        }
+
+        fn context_shape(
+            &mut self,
+            block: CollisionBlock,
+            _: BlockPos,
+            _: &CollisionContext<'_>,
+        ) -> Result<VoxelShape, Self::Error> {
+            Ok(self.shape_ref(block.state).clone())
+        }
+
+        fn with_context_shape<R>(
+            &mut self,
+            block: CollisionBlock,
+            _: BlockPos,
+            _: &CollisionContext<'_>,
+            visit: impl FnOnce(&VoxelShape) -> R,
+        ) -> Result<R, Self::Error> {
+            Ok(visit(self.shape_ref(block.state)))
+        }
+    }
+
+    #[test]
+    fn borrow_scan_modes_match_iterator_bit_for_bit() {
+        let boxes = [
+            // Inside + boundary overlaps on stairs, slabs, and full blocks.
+            Aabb::new(Vec3::new(0.2, 63.0, 0.2), Vec3::new(2.8, 64.5, 2.8)),
+            // Exact boundary band on stair step (y = 63.5) and slab top.
+            Aabb::new(Vec3::new(-0.1, 63.5, 0.45), Vec3::new(1.5, 64.2, 0.55)),
+            // Touching only full blocks below.
+            Aabb::new(Vec3::new(0.2, 62.5, 0.2), Vec3::new(1.2, 63.0, 1.2)),
+            // Air only.
+            Aabb::new(Vec3::new(0.2, 65.0, 0.2), Vec3::new(1.2, 66.8, 1.2)),
+        ];
+        let ctx = CollisionContext::empty(false);
+        for bounds in boxes {
+            for budget in [0, 1, 5, 19, 64, 10_000] {
+                let mut w_iter = MixedWorld::new();
+                let expected: Result<Vec<(BlockPos, Vec<Aabb>)>, String> =
+                    BlockCollisionScan::new(&mut w_iter, ctx, bounds, false, budget)
+                        .unwrap()
+                        .map(|r| {
+                            r.map(|hit| (hit.position, hit.shape.boxes().to_vec()))
+                                .map_err(|e| e.to_string())
+                        })
+                        .collect();
+
+                let mut w_hit = MixedWorld::new();
+                let mut hit_out = Vec::new();
+                let hit_res = BlockCollisionScan::new(&mut w_hit, ctx, bounds, false, budget)
+                    .unwrap()
+                    .for_each_hit(|pos, shape| {
+                        hit_out.push((pos, shape.boxes().to_vec()));
+                        ControlFlow::Continue(())
+                    })
+                    .map(|_| hit_out)
+                    .map_err(|e| e.to_string());
+                assert_eq!(hit_res, expected, "for_each_hit {bounds:?} budget={budget}");
+                assert_eq!(w_hit.queries, w_iter.queries);
+
+                let mut w_pos = MixedWorld::new();
+                let mut pos_out = Vec::new();
+                let pos_res = BlockCollisionScan::new(&mut w_pos, ctx, bounds, false, budget)
+                    .unwrap()
+                    .for_each_position(|pos| {
+                        pos_out.push(pos);
+                        ControlFlow::Continue(())
+                    })
+                    .map(|_| pos_out)
+                    .map_err(|e| e.to_string());
+                let expected_pos = expected
+                    .as_ref()
+                    .map(|v| v.iter().map(|(p, _)| *p).collect::<Vec<_>>())
+                    .map_err(Clone::clone);
+                assert_eq!(
+                    pos_res, expected_pos,
+                    "for_each_position {bounds:?} budget={budget}"
+                );
+                assert_eq!(w_pos.queries, w_iter.queries);
+
+                let mut w_shared = MixedWorld::new();
+                let mut shared_out = Vec::new();
+                let shared_res = BlockCollisionScan::new(&mut w_shared, ctx, bounds, false, budget)
+                    .unwrap()
+                    .collect_shared_shapes(&mut shared_out)
+                    .map(|()| {
+                        shared_out
+                            .iter()
+                            .map(|s| s.boxes().to_vec())
+                            .collect::<Vec<_>>()
+                    })
+                    .map_err(|e| e.to_string());
+                let expected_shapes = expected
+                    .as_ref()
+                    .map(|v| v.iter().map(|(_, b)| b.clone()).collect::<Vec<_>>())
+                    .map_err(Clone::clone);
+                assert_eq!(
+                    shared_res, expected_shapes,
+                    "collect_shared_shapes {bounds:?} budget={budget}"
+                );
+                assert_eq!(w_shared.queries, w_iter.queries);
+            }
+        }
+    }
+
+    #[test]
+    fn moved_shape_cache_does_not_alias_distinct_identities_at_same_position() {
+        let p = BlockPos::new(12, 63, -7);
+        let offset = Vec3::new(12.0, 63.0, -7.0);
+        let a = stair_shape();
+        let b = alt_stair_shape();
+
+        let boxes_a1 = with_moved_shape(p, offset, &a, |s| s.boxes().to_vec());
+        let boxes_a2 = with_moved_shape(p, offset, &a, |s| s.boxes().to_vec());
+        let boxes_b = with_moved_shape(p, offset, &b, |s| s.boxes().to_vec());
+
+        assert_eq!(boxes_a1, a.moved(offset).boxes());
+        assert_eq!(boxes_a2, boxes_a1);
+        assert_eq!(boxes_b, b.moved(offset).boxes());
+        assert_ne!(boxes_a1, boxes_b);
+
+        // Verify cached Rc handle reuses the exact same allocation on cache hit.
+        let rc1 = with_moved_shape_entry(p, offset, &b, |_, c| Rc::clone(c.unwrap()));
+        let rc2 = with_moved_shape_entry(p, offset, &b, |_, c| Rc::clone(c.unwrap()));
+        assert!(Rc::ptr_eq(&rc1, &rc2));
+    }
+}

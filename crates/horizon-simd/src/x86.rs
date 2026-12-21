@@ -716,3 +716,278 @@ impl Simd for Avx512FToken {
         }
     }
 }
+
+// ============================================================================
+// 12-Cell Aquifer Closest-4 & Horizontal Squared-Distance Kernels
+// ============================================================================
+
+impl Avx2Token {
+    #[inline]
+    pub(crate) fn horizontal_sq_12_i32(
+        self,
+        xs: &[i32; 12],
+        zs: &[i32; 12],
+        x: i32,
+        z: i32,
+        out: &mut [i32; 12],
+    ) {
+        // SAFETY: `Avx2Token` proves AVX2 support; `xs`, `zs`, `out` are `[i32; 12]`.
+        unsafe { horizontal_sq_12_avx2(xs, zs, x, z, out) }
+    }
+
+    #[inline]
+    pub(crate) fn closest4_12_i32(
+        self,
+        ys: &[i32; 12],
+        horiz: &[i32; 12],
+        y: i32,
+    ) -> ([i32; 4], [u8; 4]) {
+        // SAFETY: `Avx2Token` proves AVX2 support; `ys` and `horiz` are `[i32; 12]`.
+        unsafe { closest4_12_avx2(ys, horiz, y) }
+    }
+}
+
+impl Sse41Token {
+    #[inline]
+    pub(crate) fn horizontal_sq_12_i32(
+        self,
+        xs: &[i32; 12],
+        zs: &[i32; 12],
+        x: i32,
+        z: i32,
+        out: &mut [i32; 12],
+    ) {
+        // SAFETY: `Sse41Token` proves SSE4.1 support; `xs`, `zs`, `out` are `[i32; 12]`.
+        unsafe { horizontal_sq_12_sse41(xs, zs, x, z, out) }
+    }
+
+    #[inline]
+    pub(crate) fn closest4_12_i32(
+        self,
+        ys: &[i32; 12],
+        horiz: &[i32; 12],
+        y: i32,
+    ) -> ([i32; 4], [u8; 4]) {
+        // SAFETY: `Sse41Token` proves SSE4.1 support; `ys` and `horiz` are `[i32; 12]`.
+        unsafe { closest4_12_sse41(ys, horiz, y) }
+    }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn horizontal_sq_12_avx2(
+    xs: &[i32; 12],
+    zs: &[i32; 12],
+    x: i32,
+    z: i32,
+    out: &mut [i32; 12],
+) {
+    // SAFETY: Caller verified AVX2 support. `xs`, `zs`, `out` each have length 12, so offsets
+    // `0..8` (256-bit) and `8..12` (128-bit) are strictly within bounds for unaligned loads/stores.
+    unsafe {
+        let vx8 = _mm256_set1_epi32(x);
+        let vz8 = _mm256_set1_epi32(z);
+        let vx4 = _mm256_castsi256_si128(vx8);
+        let vz4 = _mm256_castsi256_si128(vz8);
+
+        let ax0 = _mm256_sub_epi32(_mm256_loadu_si256(xs.as_ptr().cast()), vx8);
+        let az0 = _mm256_sub_epi32(_mm256_loadu_si256(zs.as_ptr().cast()), vz8);
+        let h0 = _mm256_add_epi32(_mm256_mullo_epi32(ax0, ax0), _mm256_mullo_epi32(az0, az0));
+        _mm256_storeu_si256(out.as_mut_ptr().cast(), h0);
+
+        let ax1 = _mm_sub_epi32(_mm_loadu_si128(xs.as_ptr().add(8).cast()), vx4);
+        let az1 = _mm_sub_epi32(_mm_loadu_si128(zs.as_ptr().add(8).cast()), vz4);
+        let h1 = _mm_add_epi32(_mm_mullo_epi32(ax1, ax1), _mm_mullo_epi32(az1, az1));
+        _mm_storeu_si128(out.as_mut_ptr().add(8).cast(), h1);
+    }
+}
+
+#[target_feature(enable = "sse4.1")]
+unsafe fn horizontal_sq_12_sse41(
+    xs: &[i32; 12],
+    zs: &[i32; 12],
+    x: i32,
+    z: i32,
+    out: &mut [i32; 12],
+) {
+    // SAFETY: Caller verified SSE4.1 support. `xs`, `zs`, `out` each have 12 `i32` elements,
+    // covering three 4-lane 128-bit chunks at offsets 0, 4, and 8.
+    unsafe {
+        let vx = _mm_set1_epi32(x);
+        let vz = _mm_set1_epi32(z);
+        for off in [0usize, 4, 8] {
+            let ax = _mm_sub_epi32(_mm_loadu_si128(xs.as_ptr().add(off).cast()), vx);
+            let az = _mm_sub_epi32(_mm_loadu_si128(zs.as_ptr().add(off).cast()), vz);
+            let h = _mm_add_epi32(_mm_mullo_epi32(ax, ax), _mm_mullo_epi32(az, az));
+            _mm_storeu_si128(out.as_mut_ptr().add(off).cast(), h);
+        }
+    }
+}
+
+#[target_feature(enable = "avx2")]
+#[inline]
+fn sort4_x2_avx2(v: __m256i) -> __m256i {
+    let r1 = _mm256_shuffle_epi32(v, 0b10_11_00_01);
+    let lo1 = _mm256_min_epu32(v, r1);
+    let hi1 = _mm256_max_epu32(v, r1);
+    let s1 = _mm256_blend_epi32(lo1, hi1, 0b1010_1010);
+
+    let r2 = _mm256_shuffle_epi32(s1, 0b01_00_11_10);
+    let lo2 = _mm256_min_epu32(s1, r2);
+    let hi2 = _mm256_max_epu32(s1, r2);
+    let s2 = _mm256_blend_epi32(lo2, hi2, 0b1100_1100);
+
+    let r3 = _mm256_shuffle_epi32(s2, 0b00_01_10_11);
+    let lo3 = _mm256_min_epu32(s2, r3);
+    let hi3 = _mm256_max_epu32(s2, r3);
+    _mm256_blend_epi32(lo3, hi3, 0b1100_1100)
+}
+
+#[target_feature(enable = "sse4.1")]
+#[inline]
+fn sort4_sse41(v: __m128i) -> __m128i {
+    let r1 = _mm_shuffle_epi32(v, 0b10_11_00_01);
+    let lo1 = _mm_min_epu32(v, r1);
+    let hi1 = _mm_max_epu32(v, r1);
+    let s1 = _mm_blend_epi16(lo1, hi1, 0b1100_1100);
+
+    let r2 = _mm_shuffle_epi32(s1, 0b01_00_11_10);
+    let lo2 = _mm_min_epu32(s1, r2);
+    let hi2 = _mm_max_epu32(s1, r2);
+    let s2 = _mm_blend_epi16(lo2, hi2, 0b1111_0000);
+
+    let r3 = _mm_shuffle_epi32(s2, 0b00_01_10_11);
+    let lo3 = _mm_min_epu32(s2, r3);
+    let hi3 = _mm_max_epu32(s2, r3);
+    _mm_blend_epi16(lo3, hi3, 0b1111_0000)
+}
+
+#[target_feature(enable = "sse4.1")]
+#[inline]
+fn merge_top4_sse41(x: __m128i, y: __m128i) -> __m128i {
+    let yr = _mm_shuffle_epi32(y, 0b00_01_10_11);
+    let m = _mm_min_epu32(x, yr);
+
+    let r1 = _mm_shuffle_epi32(m, 0b01_00_11_10);
+    let lo1 = _mm_min_epu32(m, r1);
+    let hi1 = _mm_max_epu32(m, r1);
+    let s1 = _mm_blend_epi16(lo1, hi1, 0b1111_0000);
+
+    let r2 = _mm_shuffle_epi32(s1, 0b10_11_00_01);
+    let lo2 = _mm_min_epu32(s1, r2);
+    let hi2 = _mm_max_epu32(s1, r2);
+    _mm_blend_epi16(lo2, hi2, 0b1100_1100)
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn closest4_12_avx2(ys: &[i32; 12], horiz: &[i32; 12], y: i32) -> ([i32; 4], [u8; 4]) {
+    // SAFETY: Caller verified AVX2 support. `ys` and `horiz` are `[i32; 12]`, so offsets `0..8`
+    // (256-bit) and `8..12` (128-bit) are strictly in bounds for unaligned loads.
+    unsafe {
+        let vy8 = _mm256_set1_epi32(y);
+        let vy4 = _mm256_castsi256_si128(vy8);
+
+        let y0 = _mm256_loadu_si256(ys.as_ptr().cast());
+        let y1 = _mm_loadu_si128(ys.as_ptr().add(8).cast());
+        let h0 = _mm256_loadu_si256(horiz.as_ptr().cast());
+        let h1 = _mm_loadu_si128(horiz.as_ptr().add(8).cast());
+
+        let ay0 = _mm256_sub_epi32(y0, vy8);
+        let ay1 = _mm_sub_epi32(y1, vy4);
+        let d0 = _mm256_add_epi32(h0, _mm256_mullo_epi32(ay0, ay0));
+        let d1 = _mm_add_epi32(h1, _mm_mullo_epi32(ay1, ay1));
+
+        let hi_mask4 = _mm_set1_epi32(!0x07FF_FFFFu32 as i32);
+        let or4 = _mm_or_si128(
+            _mm_or_si128(_mm256_castsi256_si128(d0), _mm256_extracti128_si256(d0, 1)),
+            d1,
+        );
+        if _mm_testz_si128(or4, hi_mask4) == 0 {
+            return crate::closest::closest4_12_scalar_cold(ys, horiz, y);
+        }
+
+        let t0 = _mm256_setr_epi32(15, 14, 13, 12, 11, 10, 9, 8);
+        let t1 = _mm_setr_epi32(7, 6, 5, 4);
+        let k0 = _mm256_or_si256(_mm256_slli_epi32(d0, 4), t0);
+        let k1 = _mm_or_si128(_mm_slli_epi32(d1, 4), t1);
+
+        let s01 = sort4_x2_avx2(k0);
+        let s2 = sort4_sse41(k1);
+        let s0 = _mm256_castsi256_si128(s01);
+        let s1 = _mm256_extracti128_si256(s01, 1);
+
+        let m01 = merge_top4_sse41(s0, s1);
+        let top = merge_top4_sse41(m01, s2);
+
+        let mut out = [0u32; 4];
+        _mm_storeu_si128(out.as_mut_ptr().cast(), top);
+        (
+            [
+                (out[0] >> 4) as i32,
+                (out[1] >> 4) as i32,
+                (out[2] >> 4) as i32,
+                (out[3] >> 4) as i32,
+            ],
+            [
+                15 - (out[0] as u8 & 15),
+                15 - (out[1] as u8 & 15),
+                15 - (out[2] as u8 & 15),
+                15 - (out[3] as u8 & 15),
+            ],
+        )
+    }
+}
+
+#[target_feature(enable = "sse4.1")]
+unsafe fn closest4_12_sse41(ys: &[i32; 12], horiz: &[i32; 12], y: i32) -> ([i32; 4], [u8; 4]) {
+    // SAFETY: Caller verified SSE4.1 support. `ys` and `horiz` are `[i32; 12]`, so offsets 0, 4, 8
+    // are strictly in bounds for 128-bit unaligned loads.
+    unsafe {
+        let vy = _mm_set1_epi32(y);
+        let y0 = _mm_loadu_si128(ys.as_ptr().cast());
+        let y1 = _mm_loadu_si128(ys.as_ptr().add(4).cast());
+        let y2 = _mm_loadu_si128(ys.as_ptr().add(8).cast());
+        let h0 = _mm_loadu_si128(horiz.as_ptr().cast());
+        let h1 = _mm_loadu_si128(horiz.as_ptr().add(4).cast());
+        let h2 = _mm_loadu_si128(horiz.as_ptr().add(8).cast());
+
+        let ay0 = _mm_sub_epi32(y0, vy);
+        let ay1 = _mm_sub_epi32(y1, vy);
+        let ay2 = _mm_sub_epi32(y2, vy);
+        let d0 = _mm_add_epi32(h0, _mm_mullo_epi32(ay0, ay0));
+        let d1 = _mm_add_epi32(h1, _mm_mullo_epi32(ay1, ay1));
+        let d2 = _mm_add_epi32(h2, _mm_mullo_epi32(ay2, ay2));
+
+        let hi_mask = _mm_set1_epi32(!0x07FF_FFFFu32 as i32);
+        let or4 = _mm_or_si128(_mm_or_si128(d0, d1), d2);
+        if _mm_testz_si128(or4, hi_mask) == 0 {
+            return crate::closest::closest4_12_scalar_cold(ys, horiz, y);
+        }
+
+        let k0 = _mm_or_si128(_mm_slli_epi32(d0, 4), _mm_setr_epi32(15, 14, 13, 12));
+        let k1 = _mm_or_si128(_mm_slli_epi32(d1, 4), _mm_setr_epi32(11, 10, 9, 8));
+        let k2 = _mm_or_si128(_mm_slli_epi32(d2, 4), _mm_setr_epi32(7, 6, 5, 4));
+
+        let s0 = sort4_sse41(k0);
+        let s1 = sort4_sse41(k1);
+        let s2 = sort4_sse41(k2);
+        let m01 = merge_top4_sse41(s0, s1);
+        let top = merge_top4_sse41(m01, s2);
+
+        let mut out = [0u32; 4];
+        _mm_storeu_si128(out.as_mut_ptr().cast(), top);
+        (
+            [
+                (out[0] >> 4) as i32,
+                (out[1] >> 4) as i32,
+                (out[2] >> 4) as i32,
+                (out[3] >> 4) as i32,
+            ],
+            [
+                15 - (out[0] as u8 & 15),
+                15 - (out[1] as u8 & 15),
+                15 - (out[2] as u8 & 15),
+                15 - (out[3] as u8 & 15),
+            ],
+        )
+    }
+}

@@ -144,6 +144,27 @@ impl<W: BlockCollisionWorld> BlockCollisionWorld for Excluding<'_, W> {
         let shape = self.world.context_shape(block, p, context)?;
         Ok(cut(shape, p, self.boxes))
     }
+    fn with_context_shape<R>(
+        &mut self,
+        block: CollisionBlock,
+        p: BlockPos,
+        context: &CollisionContext<'_>,
+        visit: impl FnOnce(&VoxelShape) -> R,
+    ) -> Result<R, Self::Error> {
+        let boxes = self.boxes;
+        self.world.with_context_shape(block, p, context, |shape| {
+            let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z)).reverse();
+            let intersects_any = shape
+                .bounds()
+                .is_some_and(|bounds| boxes.iter().any(|b| b.move_by(corner).intersects(bounds)));
+            if !intersects_any {
+                visit(shape)
+            } else {
+                let cut_shape = cut(shape.clone(), p, boxes);
+                visit(&cut_shape)
+            }
+        })
+    }
     fn may_reach_out(&mut self, chunk: Self::Chunk, section_y: i32) -> Result<bool, Self::Error> {
         self.world.may_reach_out(chunk, section_y)
     }
