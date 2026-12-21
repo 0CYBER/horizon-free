@@ -187,6 +187,56 @@ fn is_read_only(line: &str) -> bool {
         .is_some_and(|name| READ_ONLY.contains(&name))
 }
 
+/// Control-socket commands that play the game: movement, look, camera, keys, the pad, clicks and
+/// the like (not their `status` polls). Unlike a poll they count as input for the AFK frame limiter (`last_input`), so a
+/// harness that drives the game only through the socket is measured at the real frame rate, not at
+/// the 30 fps an idle window gets after 60 s. `wait`, polls and session commands do not count.
+const INPUT_COMMANDS: &[&str] = &[
+    "attack",
+    "camera",
+    "click",
+    "click-at",
+    "click-button",
+    "click-slot",
+    "drag-at",
+    "drop",
+    "fly",
+    "goto",
+    "hold",
+    "hotbar",
+    "interact",
+    "jump",
+    "key",
+    "look",
+    "look-at",
+    "mouse",
+    "mouse-move",
+    "move",
+    "open-inventory",
+    "pad",
+    "release",
+    "scroll",
+    "scroll-at",
+    "select",
+    "stop",
+    "tp",
+    "turn",
+    "use-item",
+];
+
+/// Whether `line` plays the game (see [`INPUT_COMMANDS`]).
+fn is_input_command(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    let Some(name) = words.next() else {
+        return false;
+    };
+    // `camera status` and `pad status` only read.
+    if matches!(name, "camera" | "pad") && words.next() == Some("status") {
+        return false;
+    }
+    INPUT_COMMANDS.contains(&name)
+}
+
 /// Whether `line` steers the session, not the game.
 fn is_session_command(line: &str) -> bool {
     line.split_whitespace()
@@ -387,6 +437,11 @@ impl Game<'_> {
     /// An agent's control line: input unless it only reads, which still counts
     /// as the agent watching.
     pub(super) fn note_socket_line(&mut self, line: &str) {
+        // A movement or key line is input as far as the AFK frame limiter goes (window.rs
+        // `throttle_reason`), as a key press from the window would be.
+        if is_input_command(line) {
+            self.last_input = std::time::Instant::now();
+        }
         if is_read_only(line) || is_session_command(line) {
             self.input_trace.agent_activity();
             return;
@@ -639,6 +694,32 @@ mod tests {
         }
         for line in ["key w down", "record-start x", "mouse left click"] {
             assert!(!is_read_only(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn socket_movement_counts_as_input_for_the_afk_limiter() {
+        for line in [
+            "move forward",
+            "turn 10 0",
+            "tp 1 2 3",
+            "key w down",
+            "pad a down",
+            "goto 1 2 3",
+        ] {
+            assert!(is_input_command(line), "{line}");
+        }
+        for line in [
+            "state",
+            "wait 5",
+            "record-start x",
+            "bench",
+            "camera status",
+            "pad status",
+            "options set x 1",
+            "screenshot",
+        ] {
+            assert!(!is_input_command(line), "{line}");
         }
     }
 

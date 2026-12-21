@@ -10028,6 +10028,12 @@ impl Game<'_> {
         ) {
             self.last_input = Instant::now();
         }
+        // Android's touch screen: winit reports it as `Touch`, not as a mouse. A scripted run
+        // locks a person's input out (`window_handler::locks_out`), which does not name touch, so
+        // a touch there does not lift the AFK cap either.
+        if matches!(event, WindowEvent::Touch(_)) && !self.scripted_run() {
+            self.last_input = Instant::now();
+        }
         if !self.pad_synthetic_input() && window_handler::should_reassert_pointer_capture(&event) {
             self.reassert_pointer_capture();
         }
