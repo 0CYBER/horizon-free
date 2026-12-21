@@ -687,6 +687,8 @@ struct Launcher {
     game_packs: packs_page::Packs,
     /// The games' answers about their shader API seen so far (`game_shader_api::answers`).
     shader_answers: u64,
+    /// `native_status::answers` when last drawn: native mod files a worker found changed.
+    native_answers: u64,
     world_packs: datapacks_page::WorldPacks,
     export: Option<export_page::ExportPanel>,
     launch: Option<launch_page::LaunchPanel>,
