@@ -52,6 +52,25 @@ impl Game<'_> {
         self.particles.add(options, at, velocity);
         true
     }
+    /// `add_particle` for a mod's own particle type with four numbers of its own, which a
+    /// provider reads as `ModParticle::state` at spawn. False for any other type and for a
+    /// non-finite number.
+    pub(super) fn add_particle_data(
+        &mut self,
+        options: &ParticleOptions,
+        data: [f32; 4],
+        at: [f64; 3],
+        velocity: [f64; 3],
+    ) -> bool {
+        if options.mod_particle.is_none() || !data.into_iter().all(f32::is_finite) {
+            return false;
+        }
+        let options = ParticleOptions {
+            data,
+            ..options.clone()
+        };
+        self.add_particle(&options, at, velocity)
+    }
     /// `ClientLevel.createFireworks`: queue a firework's explosions in this client's loaded
     /// world through the starter a bursting rocket uses, its blast and twinkle sounds gated by
     /// `audible` as a rocket's by its silence. No entity, no damage, nothing on the server.

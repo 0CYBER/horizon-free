@@ -1355,6 +1355,15 @@ impl Guest {
             head_rotation_sync::CHANNEL,
         )
     }
+    /// Whether the guest's play epoch has `horizon:mod_particle_data` negotiated: it reads a
+    /// mod particle's four numbers (`ParticleData::ModData`). An older Horizon build never
+    /// offers it and is sent the name-only entry instead.
+    pub fn negotiated_mod_particle_data(&self) -> bool {
+        crate::raw_payloads::negotiated(
+            self.sender.payload_transport(),
+            horizon_protocol::mod_particle_data::CHANNEL,
+        )
+    }
     /// Whether the guest's play epoch has both `horizon:general_entity` and
     /// `horizon:attachment_sync` negotiated: only such clients are paired with
     /// mod-declared general entities.

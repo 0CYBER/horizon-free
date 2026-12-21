@@ -13,7 +13,7 @@ use horizon_core::{
 use horizon_protocol::{
     entity_data::{
         LEGACY_AMBIENT_ENTITY_EFFECT_PARTICLE_ID, LEGACY_ENTITY_EFFECT_PARTICLE_ID,
-        MOD_PARTICLE_ID, Particle, ParticleData, PositionSource as NetworkPositionSource,
+        MOD_PARTICLE_DATA_ID, MOD_PARTICLE_ID, Particle, ParticleData, PositionSource as NetworkPositionSource,
     },
     packets::play::{self, Clientbound as C},
 };
@@ -60,6 +60,7 @@ fn send_native_nearby(
     host: &LanHost,
     dimension: &str,
     packet: Vec<u8>,
+    data_packet: Option<Vec<u8>>,
     horizon_only: bool,
     except: Option<u32>,
     within_range: impl Fn([f64; 3]) -> bool,
@@ -72,8 +73,45 @@ fn send_native_nearby(
         if horizon_only && !guest.is_horizon() {
             continue;
         }
-        guest.sender.send(packet.clone());
+        // A mod particle's own numbers go only to a guest that negotiated them; an older
+        // Horizon build is sent the name-only entry it can read.
+        match &data_packet {
+            Some(data) if guest.negotiated_mod_particle_data() => guest.sender.send(data.clone()),
+            _ => guest.sender.send(packet.clone()),
+        }
     }
+}
+
+/// The options a native mod's particle entry stands for: None when it is not one, and when a
+/// number it carries is not finite. A number off the wire is never trusted: a NaN or an
+/// infinity would reach the provider as its state, so the particle is dropped.
+pub(super) fn mod_particle_options(p: &Particle) -> Option<ParticleOptions> {
+    match (p.id, &p.data) {
+        (MOD_PARTICLE_ID, Some(ParticleData::Mod(name))) => {
+            Some(ParticleOptions::named(name.clone()))
+        }
+        (MOD_PARTICLE_DATA_ID, Some(ParticleData::ModData(name, data)))
+            if data.iter().all(|v| v.is_finite()) =>
+        {
+            Some(ParticleOptions {
+                data: *data,
+                ..ParticleOptions::named(name.clone())
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A native mod particle that carries numbers of its own, as the entry only a guest that
+/// negotiated `horizon:mod_particle_data` can read (`MOD_PARTICLE_DATA_ID`). None for any
+/// other particle, and for a mod particle whose numbers are all zero (the name-only entry
+/// says that).
+pub(super) fn mod_particle_with_data(options: &ParticleOptions) -> Option<Particle> {
+    let name = options.mod_particle.as_deref()?;
+    (options.data != [0.0; 4]).then(|| Particle {
+        id: MOD_PARTICLE_DATA_ID,
+        data: Some(ParticleData::ModData(name.to_owned(), options.data)),
+    })
 }
 
 /// One of a packet's `count` particles (`handleParticleEvent`): its position
@@ -217,26 +255,34 @@ pub(super) fn send_hub_level_particles(
         return;
     };
     let horizon_only = particle.horizon_only();
-    let packet = C::LevelParticles(play::LevelParticles {
-        particle,
-        override_limiter: false,
-        always_show: false,
-        pos: at,
-        dist: spread.map(|d| d as f32),
-        max_speed: [speed as f32; 3],
-        count: count as i32,
-        randomization: 0,
-    });
+    let level_particles = |particle| {
+        C::LevelParticles(play::LevelParticles {
+            particle,
+            override_limiter: false,
+            always_show: false,
+            pos: at,
+            dist: spread.map(|d| d as f32),
+            max_speed: [speed as f32; 3],
+            count: count as i32,
+            randomization: 0,
+        })
+    };
+    let data_packet = mod_particle_with_data(options).map(level_particles);
+    let packet = level_particles(particle);
     for g in hub.guests.iter().filter(|g| hub.here(g)) {
         if horizon_only && !g.is_horizon() {
             continue;
         }
+        let packet = match &data_packet {
+            Some(data) if g.negotiated_mod_particle_data() => data,
+            _ => &packet,
+        };
         // ServerLevel compares the player's block centre, strictly within 32.
         let distance: f64 = (0..3)
             .map(|k| (g.position[k].floor() + 0.5 - at[k]).powi(2))
             .sum();
         if distance < 32.0 * 32.0 {
-            g.send(&packet);
+            g.send(packet);
         }
     }
 }
@@ -446,10 +492,8 @@ impl Game<'_> {
         if let Some(options) = legacy_effect_options(p).filter(|_| self.older_server()) {
             return Some(options);
         }
-        if p.id == MOD_PARTICLE_ID
-            && let Some(ParticleData::Mod(name)) = &p.data
-        {
-            return Some(ParticleOptions::named(name.clone()));
+        if matches!(p.id, MOD_PARTICLE_ID | MOD_PARTICLE_DATA_ID) {
+            return mod_particle_options(p);
         }
         let name = self
             .remote
@@ -668,21 +712,25 @@ impl Game<'_> {
             return;
         };
         let horizon_only = particle.horizon_only();
-        let body = C::LevelParticles(play::LevelParticles {
-            particle,
-            override_limiter: force,
-            always_show: false,
-            pos: at,
-            dist: spread.map(|d| d as f32),
-            max_speed: speed.map(|v| v as f32),
-            count,
-            randomization,
-        })
-        .encode();
+        let level_particles = |particle| {
+            C::LevelParticles(play::LevelParticles {
+                particle,
+                override_limiter: force,
+                always_show: false,
+                pos: at,
+                dist: spread.map(|d| d as f32),
+                max_speed: speed.map(|v| v as f32),
+                count,
+                randomization,
+            })
+            .encode()
+        };
+        let data_body = mod_particle_with_data(&options).map(level_particles);
+        let body = level_particles(particle);
         // BlockPos.closerToCenterThan(at, 32), or 512 with `force`: from the centre of the
         // player's block.
         let reach = if force { 512.0 } else { 32.0 };
-        send_native_nearby(host, dimension, body, horizon_only, None, |position| {
+        send_native_nearby(host, dimension, body, data_body, horizon_only, None, |position| {
             let d: f64 = (0..3)
                 .map(|k| (position[k].floor() + 0.5 - at[k]).powi(2))
                 .sum();
@@ -754,6 +802,7 @@ impl Game<'_> {
                 host,
                 sound.dimension,
                 packet,
+                None,
                 false,
                 sound.except,
                 |position| within_range(sound.at, position, range),
@@ -1033,6 +1082,45 @@ pub(in crate::game) mod tests {
         );
     }
 
+    /// A mod particle's numbers come off the wire as sent when finite, and the particle is
+    /// dropped when any is NaN or infinite; the name-only entry reads as zero state.
+    #[test]
+    fn a_mod_particle_entry_refuses_non_finite_numbers() {
+        let entry = |data| Particle {
+            id: MOD_PARTICLE_DATA_ID,
+            data: Some(ParticleData::ModData("mymod:spark".into(), data)),
+        };
+        let options = mod_particle_options(&entry([0.5, -2.0, 0.0, 7.0])).unwrap();
+        assert_eq!(options.mod_particle.as_deref(), Some("mymod:spark"));
+        assert_eq!(options.data, [0.5, -2.0, 0.0, 7.0]);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for slot in 0..4 {
+                let mut data = [1.0; 4];
+                data[slot] = bad;
+                assert!(mod_particle_options(&entry(data)).is_none(), "{data:?}");
+            }
+        }
+        let plain = Particle {
+            id: MOD_PARTICLE_ID,
+            data: Some(ParticleData::Mod("mymod:spark".into())),
+        };
+        assert_eq!(mod_particle_options(&plain).unwrap().data, [0.0; 4]);
+    }
+
+    /// Only a mod particle with numbers gets the entry that needs the capability.
+    #[test]
+    fn only_a_mod_particle_with_numbers_gets_the_data_entry() {
+        let mut options = ParticleOptions::named("mymod:spark");
+        assert!(mod_particle_with_data(&options).is_none());
+        options.data = [0.0, 0.0, 0.5, 0.0];
+        let particle = mod_particle_with_data(&options).unwrap();
+        assert_eq!(particle.id, MOD_PARTICLE_DATA_ID);
+        assert!(particle.horizon_only());
+        let mut vanilla = ParticleOptions::simple(ParticleType::Flame);
+        vanilla.data = [1.0; 4];
+        assert!(mod_particle_with_data(&vanilla).is_none());
+    }
+
     /// The Nether's evaporation smoke (ALTERNATIVE, dist 1, speed 0) lands
     /// inside the block from its corner and stands still; DEFAULT spreads
     /// both ways.
@@ -1243,6 +1331,28 @@ pub(in crate::game) mod tests {
         assert_eq!(p.max_speed, [0.0; 3]);
         assert_eq!(p.pos, at);
         assert_eq!(p.particle.id, 0);
+    }
+
+    /// A mod particle with numbers goes to a Horizon guest that did not negotiate
+    /// `horizon:mod_particle_data` as the unchanged name-only entry (the layout an older
+    /// Horizon build reads), and to a vanilla guest not at all.
+    #[test]
+    fn a_mod_particle_with_numbers_reaches_an_unnegotiated_guest_name_only() {
+        let (mut hub, rx_near, rx_far) = test_hub("ModDataTest", vec![], None);
+        let mut options = ParticleOptions::named("mymod:spark");
+        options.data = [0.5, 0.0, 0.0, 0.0];
+        let at = [0.0, 64.0, 0.0];
+        // The test guests are vanilla clients: neither is sent a mod particle.
+        send_hub_level_particles(&hub, &options, at, [0.0; 3], 0.0, 1, None);
+        assert!(rx_near.try_recv().is_err() && rx_far.try_recv().is_err());
+        hub.guests.update_all(|g| g.brand = "horizon".into());
+        send_hub_level_particles(&hub, &options, at, [0.0; 3], 0.0, 1, None);
+        let p = level_particles(&rx_near);
+        assert_eq!(p.particle.id, MOD_PARTICLE_ID);
+        assert_eq!(
+            p.particle.data,
+            Some(ParticleData::Mod("mymod:spark".into()))
+        );
     }
 
     /// `VibrationSystem.Ticker.trySelectAndScheduleVibration`: the one packet

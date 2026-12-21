@@ -24,6 +24,7 @@ pub mod login_server;
 pub mod map_custom_data;
 pub mod menu_extra;
 pub mod mod_list;
+pub mod mod_particle_data;
 pub mod packets;
 pub mod passage_sync;
 pub mod payload_negotiation;

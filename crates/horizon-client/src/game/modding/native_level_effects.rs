@@ -392,6 +392,28 @@ impl Game<'_> {
             },
         )
     }
+    /// `level_send_particles` for a mod's own particle type with four numbers of its own
+    /// (`ParticleOptions::data`): a provider reads them as `ModParticle::state` when the
+    /// particle spawns. False for any other type and for a non-finite number.
+    pub(super) fn level_send_particles_data(
+        &mut self,
+        level: LevelRef,
+        options: &ParticleOptions,
+        data: [f32; 4],
+        at: [f64; 3],
+        spread: [f64; 3],
+        speed: f64,
+        count: i32,
+    ) -> bool {
+        if options.mod_particle.is_none() || !data.into_iter().all(f32::is_finite) {
+            return false;
+        }
+        let options = ParticleOptions {
+            data,
+            ..options.clone()
+        };
+        self.level_send_particles(level, &options, None, at, spread, speed, count)
+    }
     /// `level_send_particles` around each of `positions`, in order, in one call: all of
     /// them are queued or none, if any would be refused. Each is still a request of its own,
     /// sharing one copy of `options`. More than `MAX_PARTICLE_POSITIONS` is refused.

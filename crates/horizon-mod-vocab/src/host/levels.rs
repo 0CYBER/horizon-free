@@ -2018,6 +2018,24 @@ pub trait LevelsBackendMut {
         count: i32,
     ) -> bool;
     /// Side: server.
+    /// `level_send_particles` for a mod's own particle type (`options` names it) with four
+    /// numbers of its own: a provider reads them as `ModParticle::state` when the particle
+    /// spawns, on this server's window and on each client that offers `horizon:mod_particle_data`
+    /// (a Horizon build without it draws the particle with zero state). False for a type
+    /// that is not a mod's, for a non-finite number, and for what `level_send_particles`
+    /// refuses. Block state is not taken: a mod's type has none. True means queued, not drawn.
+    #[access(WorldOnly)]
+    fn level_send_particles_data(
+        &mut self,
+        level: LevelRef,
+        options: &ParticleOptions,
+        data: [f32; 4],
+        at: [f64; 3],
+        spread: [f64; 3],
+        speed: f64,
+        count: i32,
+    ) -> bool;
+    /// Side: server.
     /// Plays level event `id` at `pos` with `data` for the players near it
     /// (`Level.levelEvent(null, id, pos, data)`): `1000`s are sounds, `2000`s
     /// particles, as vanilla's `LevelEvent` numbers them (`2001` breaks a

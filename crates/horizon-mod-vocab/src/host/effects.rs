@@ -138,6 +138,19 @@ pub trait EffectsClientHost {
     fn add_particle(&mut self, options: &ParticleOptions, at: [f64; 3], velocity: [f64; 3])
     -> bool;
     /// Side: client.
+    /// `add_particle` for a mod's own particle type (`options` names it) with four numbers of
+    /// its own: a provider reads them as `ModParticle::state` when the particle spawns. False
+    /// for a type that is not a mod's, and for a non-finite number, as for what `add_particle`
+    /// refuses.
+    #[access(WorldOnly)]
+    fn add_particle_data(
+        &mut self,
+        options: &ParticleOptions,
+        data: [f32; 4],
+        at: [f64; 3],
+        velocity: [f64; 3],
+    ) -> bool;
+    /// Side: client.
     /// `ClientLevel.createFireworks`: draws a firework's explosions in this client's world as a
     /// bursting rocket draws them (`FireworkParticles.Starter`): each explosion's shape, colours,
     /// fade colours, trail and twinkle, one every other tick. The blast, and the crackle after a

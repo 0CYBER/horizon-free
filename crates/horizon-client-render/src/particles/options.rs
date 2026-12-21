@@ -41,6 +41,8 @@ pub struct ParticleOptions {
     /// `nextInt(40) + 10` after constructing the particle. Set by the client for an older
     /// server only, never read from the wire.
     pub legacy_trail_lifetime: bool,
+    /// A mod particle type's own numbers (`ModParticle::state` at spawn); zero otherwise.
+    pub data: [f32; 4],
     pub source: Option<std::sync::Arc<str>>,
     pub polytone_seed: Option<std::sync::Arc<super::polytone::Seed>>,
 }
@@ -60,6 +62,7 @@ impl ParticleOptions {
             mod_particle: None,
             legacy_entity_effect: None,
             legacy_trail_lifetime: false,
+            data: [0.0; 4],
             polytone_seed: None,
             source: None,
         }

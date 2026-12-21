@@ -143,3 +143,36 @@ fn a_send_is_bound_to_the_epoch_it_was_prepared_in() {
         Err(PayloadSendError::WrongProtocol(id))
     );
 }
+
+#[test]
+fn mod_particle_data_is_negotiated_only_with_a_peer_that_offers_it() {
+    let local = engine_only();
+    let id = horizon_protocol::mod_particle_data::CHANNEL;
+    let horizon = playing(
+        &local,
+        Side::Server,
+        &accepted(&local, Some(&local.manifest)),
+    );
+    assert!(negotiated(&horizon, id));
+    // A vanilla client sends no Offer.
+    let vanilla = playing(&local, Side::Server, &accepted(&local, None));
+    assert!(!negotiated(&vanilla, id));
+    // An older Horizon build offers every engine channel but this one: it is sent the
+    // name-only particle entry it can read.
+    let mut older = Manifest::builder();
+    for declaration in engine::DECLARATIONS.iter().filter(|d| d.id != id) {
+        older
+            .register(
+                RegistrationPhase::Play,
+                declaration.id,
+                declaration.flow,
+                declaration.version,
+                true,
+            )
+            .unwrap();
+    }
+    let older = older.finish().unwrap();
+    let old = playing(&local, Side::Server, &accepted(&local, Some(&older)));
+    assert!(!negotiated(&old, id));
+    assert!(negotiated(&old, attachment_sync::CHANNEL));
+}

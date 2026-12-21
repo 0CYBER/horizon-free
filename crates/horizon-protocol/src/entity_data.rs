@@ -167,11 +167,19 @@ pub enum ParticleData {
     /// Horizon extension: a native mod's own particle type, by its namespaced
     /// name (`mymod:spark`). Vanilla has no id for it; see `MOD_PARTICLE_ID`.
     Mod(String),
+    /// Horizon extension: a native mod particle with four numbers of its own
+    /// (`ParticleOptions::data`), the name then four `f32`s. Sent only to a peer that
+    /// negotiated `horizon:mod_particle_data`; see `MOD_PARTICLE_DATA_ID`.
+    ModData(String, [f32; 4]),
 }
 /// Horizon extension for a native mod's particle type. Vanilla's
 /// `minecraft:particle_type` ids are registry ids and never negative, so this
 /// one cannot collide with a vanilla type.
 pub const MOD_PARTICLE_ID: i32 = -1;
+/// A native mod particle with data (`ParticleData::ModData`). It is a layout of its own, so
+/// the name-only `MOD_PARTICLE_ID` entry that an older Horizon peer reads is unchanged; a
+/// server sends this one only to a peer that negotiated `horizon:mod_particle_data`.
+pub const MOD_PARTICLE_DATA_ID: i32 = -4;
 /// Adapter markers: pre-1.20.5 spell providers take their RGB from the spawn velocity.
 pub const LEGACY_ENTITY_EFFECT_PARTICLE_ID: i32 = -2;
 pub const LEGACY_AMBIENT_ENTITY_EFFECT_PARTICLE_ID: i32 = -3;
@@ -187,7 +195,10 @@ impl Particle {
     /// Vanilla reads the id with `IdMap.byIdOrThrow`, which throws on -1 and
     /// drops the connection, so such a particle may only go to Horizon clients.
     pub fn horizon_only(&self) -> bool {
-        matches!(self.data, Some(ParticleData::Mod(_)))
+        matches!(
+            self.data,
+            Some(ParticleData::Mod(_) | ParticleData::ModData(..))
+        )
     }
     /// A pinned particle as a client through 1.21.8 knows it: `effect`, `instant_effect`, `dragon_breath` and
     /// `flash` have no options there (1.21.9 added them), so they carry none.
@@ -219,6 +230,7 @@ impl Particle {
         let id = if matches!(
             id,
             MOD_PARTICLE_ID
+                | MOD_PARTICLE_DATA_ID
                 | LEGACY_ENTITY_EFFECT_PARTICLE_ID
                 | LEGACY_AMBIENT_ENTITY_EFFECT_PARTICLE_ID
         ) {
@@ -246,6 +258,16 @@ impl Particle {
             return Ok(Particle {
                 id,
                 data: Some(ParticleData::Mod(r.string(32767)?)),
+            });
+        }
+        if id == MOD_PARTICLE_DATA_ID {
+            let name = r.string(32767)?;
+            return Ok(Particle {
+                id,
+                data: Some(ParticleData::ModData(
+                    name,
+                    [r.f32()?, r.f32()?, r.f32()?, r.f32()?],
+                )),
             });
         }
         // `minecraft:particle_type` registry order as of 26.4.
@@ -389,6 +411,12 @@ impl Particle {
             }
             ParticleData::Item(s) => Template::write(s, w),
             ParticleData::Mod(name) => w.string(name),
+            ParticleData::ModData(name, data) => {
+                w.string(name);
+                for v in data {
+                    w.f32(*v);
+                }
+            }
             ParticleData::Vibration { source, ticks } => {
                 // Before 1.20.3 the source kind is a resource identifier, not a VarInt
                 // (`vibration_source_identifier` quirk, the read side's mirror).
@@ -924,7 +952,7 @@ impl crate::retained::OwnedHeap for ParticleData {
             Self::Vibration { source, ticks } => 0usize
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(source))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(ticks)),
-            Self::Mod(field_0) => {
+            Self::Mod(field_0) | Self::ModData(field_0, _) => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
             }
         }
@@ -1558,6 +1586,14 @@ mod tests {
             (
                 MOD_PARTICLE_ID,
                 Some(ParticleData::Mod("mymod:spark".to_owned())),
+            ),
+            // The same with its four numbers: a layout of its own, past the name-only one.
+            (
+                MOD_PARTICLE_DATA_ID,
+                Some(ParticleData::ModData(
+                    "mymod:spark".to_owned(),
+                    [0.25, -1.5, 3.0, 0.0],
+                )),
             ),
             (
                 59,
