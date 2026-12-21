@@ -17,7 +17,10 @@ pub mod entity_type {
     pub const BIRCH_BOAT: i32 = 12;
     pub const BIRCH_CHEST_BOAT: i32 = 13;
     pub const BLAZE: i32 = 14;
+    pub const BLOCK_DISPLAY: i32 = 15;
+    pub const BOGGED: i32 = 16;
     pub const BREEZE: i32 = 17;
+    pub const BREEZE_WIND_CHARGE: i32 = 18;
     pub const CAMEL: i32 = 19;
     pub const CAMEL_HUSK: i32 = 20;
     pub const CAT: i32 = 21;
@@ -27,46 +30,66 @@ pub mod entity_type {
     pub const CHEST_MINECART: i32 = 25;
     pub const CHICKEN: i32 = 26;
     pub const COD: i32 = 27;
+    pub const COPPER_GOLEM: i32 = 28;
     pub const COMMAND_BLOCK_MINECART: i32 = 29;
     pub const COW: i32 = 30;
     pub const CREAKING: i32 = 31;
     pub const CREEPER: i32 = 32;
+    pub const CUSHION: i32 = 33;
     pub const DARK_OAK_BOAT: i32 = 34;
     pub const DARK_OAK_CHEST_BOAT: i32 = 35;
     pub const DOLPHIN: i32 = 36;
     pub const DONKEY: i32 = 37;
+    pub const DRAGON_FIREBALL: i32 = 38;
     pub const DROWNED: i32 = 39;
+    pub const EGG: i32 = 40;
     pub const ELDER_GUARDIAN: i32 = 41;
-    pub const ENDER_DRAGON: i32 = 44;
     pub const ENDERMAN: i32 = 42;
     pub const ENDERMITE: i32 = 43;
+    pub const ENDER_DRAGON: i32 = 44;
+    pub const ENDER_PEARL: i32 = 45;
+    pub const END_CRYSTAL: i32 = 46;
     pub const EVOKER: i32 = 47;
+    pub const EVOKER_FANGS: i32 = 48;
+    pub const EXPERIENCE_BOTTLE: i32 = 49;
     pub const EXPERIENCE_ORB: i32 = 50;
+    pub const EYE_OF_ENDER: i32 = 51;
     pub const FALLING_BLOCK: i32 = 52;
+    pub const FIREBALL: i32 = 53;
+    pub const FIREWORK_ROCKET: i32 = 54;
     pub const FOX: i32 = 55;
     pub const FROG: i32 = 56;
+    pub const FROSTBITE: i32 = 57;
     pub const FURNACE_MINECART: i32 = 58;
     pub const GHAST: i32 = 59;
+    pub const HAPPY_GHAST: i32 = 60;
     pub const GIANT: i32 = 61;
     pub const GLOW_ITEM_FRAME: i32 = 62;
     pub const GLOW_SQUID: i32 = 63;
     pub const GOAT: i32 = 64;
     pub const GUARDIAN: i32 = 65;
-    pub const HAPPY_GHAST: i32 = 60;
     pub const HOGLIN: i32 = 66;
     pub const HOPPER_MINECART: i32 = 67;
     pub const HORSE: i32 = 68;
     pub const HUSK: i32 = 69;
+    pub const ICE_BALL: i32 = 70;
     pub const ILLUSIONER: i32 = 71;
+    pub const INTERACTION: i32 = 72;
     pub const IRON_GOLEM: i32 = 73;
+    pub const ITEM: i32 = 74;
+    pub const ITEM_DISPLAY: i32 = 75;
     pub const ITEM_FRAME: i32 = 76;
     pub const JUNGLE_BOAT: i32 = 77;
     pub const JUNGLE_CHEST_BOAT: i32 = 78;
+    pub const LEASH_KNOT: i32 = 79;
+    pub const LIGHTNING_BOLT: i32 = 80;
     pub const LLAMA: i32 = 81;
+    pub const LLAMA_SPIT: i32 = 82;
     pub const MAGMA_CUBE: i32 = 83;
     pub const MANGROVE_BOAT: i32 = 84;
     pub const MANGROVE_CHEST_BOAT: i32 = 85;
     pub const MANNEQUIN: i32 = 86;
+    pub const MARKER: i32 = 87;
     pub const MINECART: i32 = 88;
     pub const MOOSHROOM: i32 = 89;
     pub const MULE: i32 = 90;
@@ -74,27 +97,37 @@ pub mod entity_type {
     pub const OAK_BOAT: i32 = 92;
     pub const OAK_CHEST_BOAT: i32 = 93;
     pub const OCELOT: i32 = 94;
+    pub const OMINOUS_ITEM_SPAWNER: i32 = 95;
     pub const PAINTING: i32 = 96;
+    pub const PALE_OAK_BOAT: i32 = 97;
+    pub const PALE_OAK_CHEST_BOAT: i32 = 98;
     pub const PANDA: i32 = 99;
+    pub const PARCHED: i32 = 100;
     pub const PARROT: i32 = 101;
     pub const PHANTOM: i32 = 102;
     pub const PIG: i32 = 103;
     pub const PIGLIN: i32 = 104;
     pub const PIGLIN_BRUTE: i32 = 105;
     pub const PILLAGER: i32 = 106;
-    pub const PLAYER: i32 = 161;
     pub const POLAR_BEAR: i32 = 107;
+    pub const POPLAR_BOAT: i32 = 108;
+    pub const POPLAR_CHEST_BOAT: i32 = 109;
+    pub const SPLASH_POTION: i32 = 110;
+    pub const LINGERING_POTION: i32 = 111;
     pub const PUFFERFISH: i32 = 112;
     pub const RABBIT: i32 = 113;
     pub const RAVAGER: i32 = 114;
     pub const SALMON: i32 = 115;
     pub const SHEEP: i32 = 116;
     pub const SHULKER: i32 = 117;
+    pub const SHULKER_BULLET: i32 = 118;
     pub const SILVERFISH: i32 = 119;
     pub const SKELETON: i32 = 120;
     pub const SKELETON_HORSE: i32 = 121;
     pub const SLIME: i32 = 122;
+    pub const SMALL_FIREBALL: i32 = 123;
     pub const SNIFFER: i32 = 124;
+    pub const SNOWBALL: i32 = 125;
     pub const SNOW_GOLEM: i32 = 126;
     pub const SPAWNER_MINECART: i32 = 127;
     pub const SPECTRAL_ARROW: i32 = 128;
@@ -104,7 +137,10 @@ pub mod entity_type {
     pub const SQUID: i32 = 132;
     pub const STRAY: i32 = 133;
     pub const STRIDER: i32 = 134;
+    pub const SULFUR_CUBE: i32 = 135;
     pub const TADPOLE: i32 = 136;
+    pub const TEXT_DISPLAY: i32 = 137;
+    pub const TNT: i32 = 138;
     pub const TNT_MINECART: i32 = 139;
     pub const TRADER_LLAMA: i32 = 140;
     pub const TRIDENT: i32 = 141;
@@ -115,9 +151,11 @@ pub mod entity_type {
     pub const VINDICATOR: i32 = 146;
     pub const WANDERING_TRADER: i32 = 147;
     pub const WARDEN: i32 = 148;
+    pub const WIND_CHARGE: i32 = 149;
     pub const WITCH: i32 = 150;
     pub const WITHER: i32 = 151;
     pub const WITHER_SKELETON: i32 = 152;
+    pub const WITHER_SKULL: i32 = 153;
     pub const WOLF: i32 = 154;
     pub const ZOGLIN: i32 = 155;
     pub const ZOMBIE: i32 = 156;
@@ -125,6 +163,121 @@ pub mod entity_type {
     pub const ZOMBIE_NAUTILUS: i32 = 158;
     pub const ZOMBIE_VILLAGER: i32 = 159;
     pub const ZOMBIFIED_PIGLIN: i32 = 160;
+    pub const PLAYER: i32 = 161;
+    pub const FISHING_BOBBER: i32 = 162;
+    /// `minecraft:entity_type` identifiers, indexed by id.
+    #[rustfmt::skip]
+    pub const NAMES: &[&str] = &[
+        "minecraft:acacia_boat", "minecraft:acacia_chest_boat", "minecraft:allay", "minecraft:area_effect_cloud",
+        "minecraft:armadillo", "minecraft:armor_stand", "minecraft:arrow", "minecraft:axolotl",
+        "minecraft:bamboo_chest_raft", "minecraft:bamboo_raft", "minecraft:bat", "minecraft:bee",
+        "minecraft:birch_boat", "minecraft:birch_chest_boat", "minecraft:blaze", "minecraft:block_display",
+        "minecraft:bogged", "minecraft:breeze", "minecraft:breeze_wind_charge", "minecraft:camel",
+        "minecraft:camel_husk", "minecraft:cat", "minecraft:cave_spider", "minecraft:cherry_boat",
+        "minecraft:cherry_chest_boat", "minecraft:chest_minecart", "minecraft:chicken", "minecraft:cod",
+        "minecraft:copper_golem", "minecraft:command_block_minecart", "minecraft:cow", "minecraft:creaking",
+        "minecraft:creeper", "minecraft:cushion", "minecraft:dark_oak_boat", "minecraft:dark_oak_chest_boat",
+        "minecraft:dolphin", "minecraft:donkey", "minecraft:dragon_fireball", "minecraft:drowned",
+        "minecraft:egg", "minecraft:elder_guardian", "minecraft:enderman", "minecraft:endermite",
+        "minecraft:ender_dragon", "minecraft:ender_pearl", "minecraft:end_crystal", "minecraft:evoker",
+        "minecraft:evoker_fangs", "minecraft:experience_bottle", "minecraft:experience_orb", "minecraft:eye_of_ender",
+        "minecraft:falling_block", "minecraft:fireball", "minecraft:firework_rocket", "minecraft:fox",
+        "minecraft:frog", "minecraft:frostbite", "minecraft:furnace_minecart", "minecraft:ghast",
+        "minecraft:happy_ghast", "minecraft:giant", "minecraft:glow_item_frame", "minecraft:glow_squid",
+        "minecraft:goat", "minecraft:guardian", "minecraft:hoglin", "minecraft:hopper_minecart",
+        "minecraft:horse", "minecraft:husk", "minecraft:ice_ball", "minecraft:illusioner",
+        "minecraft:interaction", "minecraft:iron_golem", "minecraft:item", "minecraft:item_display",
+        "minecraft:item_frame", "minecraft:jungle_boat", "minecraft:jungle_chest_boat", "minecraft:leash_knot",
+        "minecraft:lightning_bolt", "minecraft:llama", "minecraft:llama_spit", "minecraft:magma_cube",
+        "minecraft:mangrove_boat", "minecraft:mangrove_chest_boat", "minecraft:mannequin", "minecraft:marker",
+        "minecraft:minecart", "minecraft:mooshroom", "minecraft:mule", "minecraft:nautilus",
+        "minecraft:oak_boat", "minecraft:oak_chest_boat", "minecraft:ocelot", "minecraft:ominous_item_spawner",
+        "minecraft:painting", "minecraft:pale_oak_boat", "minecraft:pale_oak_chest_boat", "minecraft:panda",
+        "minecraft:parched", "minecraft:parrot", "minecraft:phantom", "minecraft:pig",
+        "minecraft:piglin", "minecraft:piglin_brute", "minecraft:pillager", "minecraft:polar_bear",
+        "minecraft:poplar_boat", "minecraft:poplar_chest_boat", "minecraft:splash_potion", "minecraft:lingering_potion",
+        "minecraft:pufferfish", "minecraft:rabbit", "minecraft:ravager", "minecraft:salmon",
+        "minecraft:sheep", "minecraft:shulker", "minecraft:shulker_bullet", "minecraft:silverfish",
+        "minecraft:skeleton", "minecraft:skeleton_horse", "minecraft:slime", "minecraft:small_fireball",
+        "minecraft:sniffer", "minecraft:snowball", "minecraft:snow_golem", "minecraft:spawner_minecart",
+        "minecraft:spectral_arrow", "minecraft:spider", "minecraft:spruce_boat", "minecraft:spruce_chest_boat",
+        "minecraft:squid", "minecraft:stray", "minecraft:strider", "minecraft:sulfur_cube",
+        "minecraft:tadpole", "minecraft:text_display", "minecraft:tnt", "minecraft:tnt_minecart",
+        "minecraft:trader_llama", "minecraft:trident", "minecraft:tropical_fish", "minecraft:turtle",
+        "minecraft:vex", "minecraft:villager", "minecraft:vindicator", "minecraft:wandering_trader",
+        "minecraft:warden", "minecraft:wind_charge", "minecraft:witch", "minecraft:wither",
+        "minecraft:wither_skeleton", "minecraft:wither_skull", "minecraft:wolf", "minecraft:zoglin",
+        "minecraft:zombie", "minecraft:zombie_horse", "minecraft:zombie_nautilus", "minecraft:zombie_villager",
+        "minecraft:zombified_piglin", "minecraft:player", "minecraft:fishing_bobber",
+    ];
+}
+pub mod block_entity_type {
+    pub const FURNACE: i32 = 0;
+    pub const CHEST: i32 = 1;
+    pub const TRAPPED_CHEST: i32 = 2;
+    pub const ENDER_CHEST: i32 = 3;
+    pub const JUKEBOX: i32 = 4;
+    pub const DISPENSER: i32 = 5;
+    pub const DROPPER: i32 = 6;
+    pub const SIGN: i32 = 7;
+    pub const HANGING_SIGN: i32 = 8;
+    pub const MOB_SPAWNER: i32 = 9;
+    pub const CREAKING_HEART: i32 = 10;
+    pub const PISTON: i32 = 11;
+    pub const BREWING_STAND: i32 = 12;
+    pub const ENCHANTING_TABLE: i32 = 13;
+    pub const END_PORTAL: i32 = 14;
+    pub const BEACON: i32 = 15;
+    pub const SKULL: i32 = 16;
+    pub const DAYLIGHT_DETECTOR: i32 = 17;
+    pub const HOPPER: i32 = 18;
+    pub const COMPARATOR: i32 = 19;
+    pub const BANNER: i32 = 20;
+    pub const STRUCTURE_BLOCK: i32 = 21;
+    pub const END_GATEWAY: i32 = 22;
+    pub const COMMAND_BLOCK: i32 = 23;
+    pub const SHULKER_BOX: i32 = 24;
+    pub const CONDUIT: i32 = 25;
+    pub const BARREL: i32 = 26;
+    pub const SMOKER: i32 = 27;
+    pub const BLAST_FURNACE: i32 = 28;
+    pub const LECTERN: i32 = 29;
+    pub const BELL: i32 = 30;
+    pub const JIGSAW: i32 = 31;
+    pub const CAMPFIRE: i32 = 32;
+    pub const BEEHIVE: i32 = 33;
+    pub const SCULK_SENSOR: i32 = 34;
+    pub const CALIBRATED_SCULK_SENSOR: i32 = 35;
+    pub const SCULK_CATALYST: i32 = 36;
+    pub const SCULK_SHRIEKER: i32 = 37;
+    pub const CHISELED_BOOKSHELF: i32 = 38;
+    pub const SHELF: i32 = 39;
+    pub const BRUSHABLE_BLOCK: i32 = 40;
+    pub const DECORATED_POT: i32 = 41;
+    pub const CRAFTER: i32 = 42;
+    pub const TRIAL_SPAWNER: i32 = 43;
+    pub const VAULT: i32 = 44;
+    pub const TEST_BLOCK: i32 = 45;
+    pub const TEST_INSTANCE_BLOCK: i32 = 46;
+    pub const COPPER_GOLEM_STATUE: i32 = 47;
+    pub const POTENT_SULFUR: i32 = 48;
+    /// `minecraft:block_entity_type` identifiers, indexed by id.
+    #[rustfmt::skip]
+    pub const NAMES: &[&str] = &[
+        "minecraft:furnace", "minecraft:chest", "minecraft:trapped_chest", "minecraft:ender_chest",
+        "minecraft:jukebox", "minecraft:dispenser", "minecraft:dropper", "minecraft:sign",
+        "minecraft:hanging_sign", "minecraft:mob_spawner", "minecraft:creaking_heart", "minecraft:piston",
+        "minecraft:brewing_stand", "minecraft:enchanting_table", "minecraft:end_portal", "minecraft:beacon",
+        "minecraft:skull", "minecraft:daylight_detector", "minecraft:hopper", "minecraft:comparator",
+        "minecraft:banner", "minecraft:structure_block", "minecraft:end_gateway", "minecraft:command_block",
+        "minecraft:shulker_box", "minecraft:conduit", "minecraft:barrel", "minecraft:smoker",
+        "minecraft:blast_furnace", "minecraft:lectern", "minecraft:bell", "minecraft:jigsaw",
+        "minecraft:campfire", "minecraft:beehive", "minecraft:sculk_sensor", "minecraft:calibrated_sculk_sensor",
+        "minecraft:sculk_catalyst", "minecraft:sculk_shrieker", "minecraft:chiseled_bookshelf", "minecraft:shelf",
+        "minecraft:brushable_block", "minecraft:decorated_pot", "minecraft:crafter", "minecraft:trial_spawner",
+        "minecraft:vault", "minecraft:test_block", "minecraft:test_instance_block", "minecraft:copper_golem_statue",
+        "minecraft:potent_sulfur",
+    ];
 }
 pub mod item {
     pub const BARRIER: i32 = 594;

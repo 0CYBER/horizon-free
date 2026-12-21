@@ -146,6 +146,9 @@ pub struct Quirks {
     pub shoulder_parrots_as_nbt: bool,
     /// Before 1.21.6, attribute modifiers had no display and equippables no shearing fields.
     pub components_before_1_21_6: bool,
+    /// Before 1.21.9, a bee occupant's entity data and the entity_data and block_entity_data components are bare
+    /// compounds (CustomData), without the type VarInt that TypedEntityData puts in front of them.
+    pub bees_without_entity_type: bool,
     /// BlocksAttacks.bypassedBy is a bare damage type tag, not a HolderSet (1.21.5 to 1.21.11).
     pub blocks_attacks_bypass_is_tag: bool,
     /// The 1.21.4 component patch has per-component tooltip flags and older nested codecs.
@@ -186,6 +189,7 @@ impl Quirks {
         stacks_in_components: false,
         shoulder_parrots_as_nbt: false,
         components_before_1_21_6: false,
+        bees_without_entity_type: false,
         blocks_attacks_bypass_is_tag: false,
         components_before_1_21_5: false,
         count_first_templates: false,

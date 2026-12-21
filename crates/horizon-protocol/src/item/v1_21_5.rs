@@ -994,33 +994,22 @@ mod tests {
             (component::BLOCK_ENTITY_DATA, true),
             (component::BUCKET_ENTITY_DATA, false),
         ] {
-            // 26.4's block entity 54 has no 1.21.4 counterpart; 7 has one.
-            let id = if kind == component::BLOCK_ENTITY_DATA {
-                7
-            } else {
-                54
-            };
-            let ty = id;
             let mut raw = Writer::new();
             if typed {
-                raw.varint(ty);
+                // 26.4's block entity 54 has no 1.21.4 counterpart; 7 has one.
+                raw.varint(if kind == component::BLOCK_ENTITY_DATA {
+                    7
+                } else {
+                    54
+                });
             }
             raw.nbt(&Tag::compound([("CustomName", styled_click())]));
             let mut w = Writer::new();
-            let want_ty = {
+            {
                 let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
-                let mapped = if kind == component::BLOCK_ENTITY_DATA {
-                    ids::block_entity_type(ty)
-                } else {
-                    ids::entity_type(ty)
-                };
                 Component::Raw(raw.data).write(kind, &mut w);
-                mapped
-            };
-            let mut r = Reader::new(&w.data);
-            if typed {
-                assert_eq!(r.varint().unwrap(), want_ty, "kind {kind}");
             }
+            let mut r = Reader::new(&w.data);
             let tag = r.nbt().unwrap();
             let Tag::String(json) = tag.get("CustomName").unwrap() else {
                 panic!("a JSON string CustomName for kind {kind}: {tag:?}");
@@ -1049,7 +1038,7 @@ mod tests {
         }
         let mut r = Reader::new(&w.data);
         assert_eq!(r.varint().unwrap(), 1);
-        assert_eq!(r.varint().unwrap(), 9);
+        // Before 1.21.9 the occupant's entity type VarInt (9 here) is not written.
         let tag = r.nbt().unwrap();
         let Tag::String(json) = tag.get("CustomName").unwrap() else {
             panic!("a JSON string CustomName: {tag:?}");
@@ -1065,41 +1054,52 @@ mod tests {
     #[test]
     fn a_legacy_custom_name_is_normalized_on_read_not_double_encoded_on_write() {
         let mut legacy = Writer::new();
-        legacy.varint(54);
+        legacy.varint(1);
         legacy.nbt(&Tag::compound([(
             "CustomName",
             Tag::String("{\"text\":\"Bob\"}".into()),
         )]));
-        let (pinned, pinned_id) = {
+        legacy.varint(600);
+        legacy.varint(0);
+        let pinned = {
             let _up = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Up);
-            match Component::read(component::ENTITY_DATA, &mut Reader::new(&legacy.data)).unwrap() {
-                Component::Raw(bytes) => (bytes, ids::entity_type(54)),
-                _ => panic!("entity data reads raw"),
+            match Component::read(component::BEES, &mut Reader::new(&legacy.data)).unwrap() {
+                Component::Raw(bytes) => bytes,
+                _ => panic!("bees read raw"),
             }
         };
         let mut r = Reader::new(&pinned);
-        assert_eq!(r.varint().unwrap(), pinned_id);
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(
+            r.varint().unwrap(),
+            crate::adapter::pinned_ids::entity_type::BEE,
+            "the bee type a pre-1.21.9 sender does not send is put back"
+        );
         let tag = r.nbt().unwrap();
         assert_eq!(
             tag.get("CustomName"),
             Some(&Tag::String("Bob".into())),
             "normalized to the pinned component form: {tag:?}"
         );
+        assert_eq!(r.varint().unwrap(), 600);
+        assert_eq!(r.varint().unwrap(), 0);
+        assert_eq!(r.remaining(), 0);
         let mut w = Writer::new();
-        let want_ty = {
+        {
             let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
-            let mapped = ids::entity_type(pinned_id);
-            Component::Raw(pinned).write(component::ENTITY_DATA, &mut w);
-            mapped
-        };
+            Component::Raw(pinned).write(component::BEES, &mut w);
+        }
         let mut r = Reader::new(&w.data);
-        assert_eq!(r.varint().unwrap(), want_ty);
+        assert_eq!(r.varint().unwrap(), 1);
         let tag = r.nbt().unwrap();
         assert_eq!(
             tag.get("CustomName"),
             Some(&Tag::String("\"Bob\"".into())),
             "encoded once, as a JSON string: {tag:?}"
         );
+        assert_eq!(r.varint().unwrap(), 600);
+        assert_eq!(r.varint().unwrap(), 0);
+        assert_eq!(r.remaining(), 0);
     }
 
     /// From 1.21.5 the embedded text is a component already: a literal name that merely
@@ -1107,24 +1107,33 @@ mod tests {
     #[test]
     fn a_1_21_5_literal_quoted_name_is_not_parsed_as_json() {
         let mut sender = Writer::new();
-        sender.varint(54);
+        sender.varint(1);
         sender.nbt(&Tag::compound([(
             "CustomName",
             Tag::String("\"Bob\"".into()),
         )]));
+        sender.varint(600);
+        sender.varint(0);
         let read = {
             let _up = ids::renumbering(ServerVersion::V1_21_5.ids().unwrap(), Way::Up);
-            Component::read(component::ENTITY_DATA, &mut Reader::new(&sender.data)).unwrap()
+            Component::read(component::BEES, &mut Reader::new(&sender.data)).unwrap()
         };
         let Component::Raw(bytes) = read else {
-            panic!("entity data reads raw");
+            panic!("bees read raw");
         };
         let mut r = Reader::new(&bytes);
-        assert_eq!(r.varint().unwrap(), 54);
+        assert_eq!(r.varint().unwrap(), 1);
+        assert_eq!(
+            r.varint().unwrap(),
+            crate::adapter::pinned_ids::entity_type::BEE
+        );
         assert_eq!(
             r.nbt().unwrap().get("CustomName"),
             Some(&Tag::String("\"Bob\"".into()))
         );
+        assert_eq!(r.varint().unwrap(), 600);
+        assert_eq!(r.varint().unwrap(), 0);
+        assert_eq!(r.remaining(), 0);
     }
 
     fn bytes(hex: &str) -> Vec<u8> {
