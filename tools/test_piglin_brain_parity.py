@@ -73,7 +73,8 @@ def check_results(rows, values):
 
 
 def check_dab(build, binary):
-    # Vanilla has no DAB. At interval two only the brute advances on odd ticks.
+    # Vanilla has no DAB. At interval two only the brute advances on odd ticks; a piglin turn then
+    # takes the hunt wait down by every tick since its last turn (#25673), so it reads 98 at tick two.
     ops = start(299)
     for tick in range(5):
         if tick:
@@ -96,10 +97,10 @@ def check_dab(build, binary):
     check_results(rows, [1, 1, 1,  # summons
                          299, 299, 299, 0, 0, 100,
                          299, 299, 300, 0, 0, 100,
-                         300, 300, 0, 1, 0, 99,
-                         300, 300, 0, 1, 0, 99,
+                         300, 300, 0, 1, 0, 98,
+                         300, 300, 0, 1, 0, 98,
                          0, 0, 0, 2, 1])
-    print(f'DAB: {len(rows)} callbacks match the skipped-turn clock')
+    print(f'DAB: {len(rows)} callbacks match the DAB catch-up clock')
 
 
 if __name__ == '__main__':
