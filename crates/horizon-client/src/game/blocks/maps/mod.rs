@@ -2027,7 +2027,6 @@ impl Game<'_> {
                     layer: 0,
                     color: 0xFFFF_FFFF,
                     light,
-
                     glint_uv: [0.0, 0.0],
                 });
             }
@@ -2048,53 +2047,31 @@ impl Game<'_> {
             ],
             out,
         );
-        let decorations = self
-            .maps
-            .data
-            .get(id)
-            .map(|m| m.decorations.clone())
-            .unwrap_or_default();
-        let mut count = 0;
-        for d in &decorations {
-            if show_only_frame && !shown_on_frame(d.sprite) {
-                continue;
-            }
-            let Some(s) = self.gui.atlas.gui_lookup(d.sprite) else {
-                continue;
-            };
-            let dm = decoration_pose(d, -0.02 - count as f32 * 0.001);
+        let icon = |dm: glam::Mat4, s: Rect, out: &mut Vec<Vertex>| {
             let p = |x: f32, y: f32| dm.transform_point3(glam::Vec3::new(x, y, 0.0)).to_array();
-            let mut q = |corners: [[f32; 3]; 4], uv: [[f32; 2]; 4]| {
-                for (c, uv) in corners.into_iter().zip(uv) {
-                    out.push(Vertex {
-                        normal: [0; 4],
-                        pos: m.transform_point3(glam::Vec3::from_array(c)).to_array(),
-                        uv,
-                        layer: 0,
-                        color: 0xFFFF_FFFF,
-                        light,
-
-                        glint_uv: [0.0, 0.0],
-                    });
-                }
-            };
-            q(
+            quad(
                 [p(-1.0, 1.0), p(1.0, 1.0), p(1.0, -1.0), p(-1.0, -1.0)],
                 [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]],
+                out,
             );
-            if let Some(name) = &d.name {
-                // `MapRenderer` draws the component with its own style.
-                let text = horizon_client::component::name_text(name);
-                let f = self.gui.atlas.font.width_text(&text);
+        };
+        // `MapRenderer` draws the component with its own style.
+        let label =
+            |game: &mut Self,
+             x: i8,
+             y: i8,
+             text: &horizon_client::text::Text,
+             out: &mut Vec<Vertex>| {
+                let f = game.gui.atlas.font.width_text(text);
                 if f > 0.0 {
                     let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
                     let mut text_batch = HudBatch::scratch([1, 1]);
                     let behind =
-                        text_batch.name_tag(&self.gui.atlas, &text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
-                    self.map_patches.append(&mut text_batch.patches);
+                        text_batch.name_tag(&game.gui.atlas, text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
+                    game.map_patches.append(&mut text_batch.patches);
                     let tm = glam::Mat4::from_translation(glam::Vec3::new(
-                        f32::from(d.x) / 2.0 + 64.0,
-                        f32::from(d.y) / 2.0 + 64.0 + 4.0,
+                        f32::from(x) / 2.0 + 64.0,
+                        f32::from(y) / 2.0 + 64.0 + 4.0,
                         // MapRenderer translates by -0.025, then flips Z and
                         // translates by 0.1 in text space: -0.025 - 0.1.
                         -0.125,
@@ -2118,6 +2095,26 @@ impl Game<'_> {
                         }
                     }
                 }
+            };
+        let decorations = self
+            .maps
+            .data
+            .get(id)
+            .map(|m| m.decorations.clone())
+            .unwrap_or_default();
+        let mut count = 0;
+        for d in &decorations {
+            if show_only_frame && !shown_on_frame(d.sprite) {
+                continue;
+            }
+            let Some(s) = self.gui.atlas.gui_lookup(d.sprite) else {
+                continue;
+            };
+            let dm = decoration_pose(d, -0.02 - count as f32 * 0.001);
+            icon(dm, s, out);
+            if let Some(name) = &d.name {
+                let text = horizon_client::component::name_text(name);
+                label(self, d.x, d.y, &text, out);
             }
             count += 1;
         }
@@ -2127,54 +2124,11 @@ impl Game<'_> {
                 continue;
             };
             let dm = decoration_pose_at(d.x, d.y, d.rot, -0.02 - count as f32 * 0.001);
-            let p = |x: f32, y: f32| dm.transform_point3(glam::Vec3::new(x, y, 0.0)).to_array();
-            let corners = [p(-1.0, 1.0), p(1.0, 1.0), p(1.0, -1.0), p(-1.0, -1.0)];
-            let uvs = [[s.u0, s.v0], [s.u1, s.v0], [s.u1, s.v1], [s.u0, s.v1]];
-            for (c, uv) in corners.into_iter().zip(uvs) {
-                out.push(Vertex {
-                    normal: [0; 4],
-                    pos: m.transform_point3(glam::Vec3::from_array(c)).to_array(),
-                    uv,
-                    layer: 0,
-                    color: 0xFFFF_FFFF,
-                    light,
-                    glint_uv: [0.0, 0.0],
-                });
-            }
+            icon(dm, s, out);
             if let Some(name) = &d.name
                 && let Ok(text) = horizon_client::api_text::to_engine(name)
             {
-                let f = self.gui.atlas.font.width_text(&text);
-                if f > 0.0 {
-                    let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
-                    let mut text_batch = HudBatch::scratch([1, 1]);
-                    let behind =
-                        text_batch.name_tag(&self.gui.atlas, &text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
-                    self.map_patches.append(&mut text_batch.patches);
-                    let tm = glam::Mat4::from_translation(glam::Vec3::new(
-                        f32::from(d.x) / 2.0 + 64.0,
-                        f32::from(d.y) / 2.0 + 64.0 + 4.0,
-                        -0.125,
-                    )) * glam::Mat4::from_scale(glam::Vec3::new(f1, f1, 1.0));
-                    for (i, quad) in text_batch.vertices.as_chunks::<6>().0.iter().enumerate() {
-                        let z_shift = if i * 6 < behind { 0.0005 } else { -0.0005 };
-                        for v in [quad[5], quad[2], quad[1], quad[0]] {
-                            out.push(Vertex {
-                                normal: [0; 4],
-                                pos: m
-                                    .transform_point3(tm.transform_point3(glam::Vec3::new(
-                                        v.pos[0], v.pos[1], z_shift,
-                                    )))
-                                    .to_array(),
-                                uv: v.uv,
-                                layer: 0,
-                                color: v.color,
-                                light,
-                                glint_uv: [0.0, 0.0],
-                            });
-                        }
-                    }
-                }
+                label(self, d.x, d.y, &text, out);
             }
             count += 1;
         }
