@@ -4314,32 +4314,12 @@ mod tests {
             BlockRegistry::from_facts_json_bytes(&facts_bytes).expect("build block registry");
         let registry: &'static BlockRegistry = Box::leak(Box::new(registry));
 
-        let write_json = |rel: &str, value: &Value| {
-            fs::write(
-                dir.path().join(rel),
-                serde_json::to_vec(value).expect("serialize bundle file"),
-            )
-            .expect("write bundle file");
-        };
-        let write_bundle = |rel: &str, entries: &[(&str, Value)]| {
-            let map: serde_json::Map<String, Value> = entries
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        (*k).to_owned(),
-                        Value::String(serde_json::to_string(v).expect("serialize bundle entry")),
-                    )
-                })
-                .collect();
-            write_json(rel, &Value::Object(map));
-        };
-
         let flags: Vec<(bool, bool)> = block_specs
             .iter()
             .map(|&(_, air, fluid)| (air, fluid))
             .collect();
-        write_json("block_flags.json", &serde_json::json!(flags));
-        write_bundle(
+        dir.write_json("block_flags.json", &serde_json::json!(flags));
+        dir.write_bundle(
             "block_tags.json",
             &[
                 (
@@ -4356,17 +4336,17 @@ mod tests {
                 ),
             ],
         );
-        write_bundle("biome_tags.json", &[]);
-        write_bundle("conditions.json", &[]);
-        write_bundle("carvers.json", &[]);
-        write_bundle("noises.json", &[]);
-        write_bundle("densities.json", &[]);
-        write_bundle("rules.json", &[]);
-        write_bundle("settings.json", &[]);
-        write_bundle("world_presets.json", &[]);
-        write_bundle("features.json", &[]);
-        write_bundle("placed_features.json", &[]);
-        write_bundle(
+        dir.write_bundle("biome_tags.json", &[]);
+        dir.write_bundle("conditions.json", &[]);
+        dir.write_bundle("carvers.json", &[]);
+        dir.write_bundle("noises.json", &[]);
+        dir.write_bundle("densities.json", &[]);
+        dir.write_bundle("rules.json", &[]);
+        dir.write_bundle("settings.json", &[]);
+        dir.write_bundle("world_presets.json", &[]);
+        dir.write_bundle("features.json", &[]);
+        dir.write_bundle("placed_features.json", &[]);
+        dir.write_bundle(
             "biomes.json",
             &[(
                 "test:one",
@@ -4378,7 +4358,7 @@ mod tests {
                 }),
             )],
         );
-        write_bundle(
+        dir.write_bundle(
             "fluid_tags.json",
             &[
                 (
@@ -6384,6 +6364,27 @@ mod tests {
                 });
             path
         }
+
+        fn write_json(&self, rel: &str, value: &Value) {
+            fs::write(
+                self.path().join(rel),
+                serde_json::to_vec(value).expect("serialize bundle file"),
+            )
+            .expect("write bundle file");
+        }
+
+        fn write_bundle(&self, rel: &str, entries: &[(&str, Value)]) {
+            let map: serde_json::Map<String, Value> = entries
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        (*k).to_owned(),
+                        Value::String(serde_json::to_string(v).expect("serialize bundle entry")),
+                    )
+                })
+                .collect();
+            self.write_json(rel, &Value::Object(map));
+        }
     }
 
     impl Drop for TempDirGuard {
@@ -7595,34 +7596,34 @@ mod tests {
         let _ = verify_worker_reuse_on_centers(&generator, &centers, &[&order_a, &order_b]);
     }
 
-    #[test]
-    fn distant_surface_sample_does_not_alias_sliced_y_coordinates() {
-        let dir = TempDirGuard::create("horizon-wg-surface-slice-y");
+    // Array order fixes the state IDs for both synthetic surface bundles.
+    const SURFACE_BLOCKS: [(&str, bool, bool); 20] = [
+        ("minecraft:air", true, false),
+        ("minecraft:void_air", true, false),
+        ("minecraft:cave_air", true, false),
+        ("minecraft:stone", false, false),
+        ("minecraft:water", false, true),
+        ("minecraft:lava", false, true),
+        ("minecraft:grass_block", false, false),
+        ("minecraft:mycelium", false, false),
+        ("minecraft:dirt", false, false),
+        ("minecraft:sand", false, false),
+        ("minecraft:bedrock", false, false),
+        ("minecraft:packed_ice", false, false),
+        ("minecraft:snow_block", false, false),
+        ("minecraft:terracotta", false, false),
+        ("minecraft:orange_terracotta", false, false),
+        ("minecraft:yellow_terracotta", false, false),
+        ("minecraft:brown_terracotta", false, false),
+        ("minecraft:red_terracotta", false, false),
+        ("minecraft:white_terracotta", false, false),
+        ("minecraft:light_gray_terracotta", false, false),
+    ];
+
+    fn write_surface_blocks(dir: &TempDirGuard) -> &'static BlockRegistry {
         dir.create_subdir("blocks");
 
-        let block_specs: [(&str, bool, bool); 20] = [
-            ("minecraft:air", true, false),
-            ("minecraft:void_air", true, false),
-            ("minecraft:cave_air", true, false),
-            ("minecraft:stone", false, false),
-            ("minecraft:water", false, true),
-            ("minecraft:lava", false, true),
-            ("minecraft:grass_block", false, false),
-            ("minecraft:mycelium", false, false),
-            ("minecraft:dirt", false, false),
-            ("minecraft:sand", false, false),
-            ("minecraft:bedrock", false, false),
-            ("minecraft:packed_ice", false, false),
-            ("minecraft:snow_block", false, false),
-            ("minecraft:terracotta", false, false),
-            ("minecraft:orange_terracotta", false, false),
-            ("minecraft:yellow_terracotta", false, false),
-            ("minecraft:brown_terracotta", false, false),
-            ("minecraft:red_terracotta", false, false),
-            ("minecraft:white_terracotta", false, false),
-            ("minecraft:light_gray_terracotta", false, false),
-        ];
-        let states_json: Vec<Value> = block_specs
+        let states_json: Vec<Value> = SURFACE_BLOCKS
             .iter()
             .map(|&(name, air, fluid)| {
                 let state = if fluid {
@@ -7633,7 +7634,7 @@ mod tests {
                 serde_json::json!([name, air, fluid, "x", state])
             })
             .collect();
-        let defaults_json: serde_json::Map<String, Value> = block_specs
+        let defaults_json: serde_json::Map<String, Value> = SURFACE_BLOCKS
             .iter()
             .enumerate()
             .map(|(i, &(name, _, _))| (name.to_owned(), Value::from(i)))
@@ -7647,31 +7648,11 @@ mod tests {
             BlockRegistry::from_facts_json_bytes(&facts_bytes).expect("build block registry");
         let registry: &'static BlockRegistry = Box::leak(Box::new(registry));
 
-        let write_json = |rel: &str, value: &Value| {
-            fs::write(
-                dir.path().join(rel),
-                serde_json::to_vec(value).expect("serialize bundle file"),
-            )
-            .expect("write bundle file");
-        };
-        let write_bundle = |rel: &str, entries: &[(&str, Value)]| {
-            let map: serde_json::Map<String, Value> = entries
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        (*k).to_owned(),
-                        Value::String(serde_json::to_string(v).expect("serialize bundle entry")),
-                    )
-                })
-                .collect();
-            write_json(rel, &Value::Object(map));
-        };
-
-        let flags: Vec<(bool, bool)> = block_specs
+        let flags: Vec<(bool, bool)> = SURFACE_BLOCKS
             .iter()
             .map(|&(_, air, fluid)| (air, fluid))
             .collect();
-        write_json("block_flags.json", &serde_json::json!(flags));
+        dir.write_json("block_flags.json", &serde_json::json!(flags));
 
         let motion_blocks = serde_json::json!({
             "values": [
@@ -7684,7 +7665,7 @@ mod tests {
                 "minecraft:lava"
             ]
         });
-        write_bundle(
+        dir.write_bundle(
             "block_tags.json",
             &[
                 (
@@ -7701,14 +7682,21 @@ mod tests {
                 ),
             ],
         );
-        write_bundle("biome_tags.json", &[]);
-        write_bundle("conditions.json", &[]);
-        write_bundle("carvers.json", &[]);
+        dir.write_bundle("biome_tags.json", &[]);
+        dir.write_bundle("conditions.json", &[]);
+        registry
+    }
+
+    #[test]
+    fn distant_surface_sample_does_not_alias_sliced_y_coordinates() {
+        let dir = TempDirGuard::create("horizon-wg-surface-slice-y");
+        let registry = write_surface_blocks(&dir);
+        dir.write_bundle("carvers.json", &[]);
 
         // One shared cached Y-gradient read through Y=0 (temperature) and Y=4096 (depth).
         // Under a 12-bit packed Y cache key, both slices collide and resolve desert + sand
         // instead of plains + grass_block inside Pipeline::surface_sample.
-        write_bundle(
+        dir.write_bundle(
             "densities.json",
             &[(
                 "test:shared_y_grad",
@@ -7741,9 +7729,9 @@ mod tests {
             .iter()
             .map(|&name| (name, serde_json::json!({"base_octave": -4})))
             .collect();
-        write_bundle("noises.json", &noise_entries);
+        dir.write_bundle("noises.json", &noise_entries);
 
-        write_bundle(
+        dir.write_bundle(
             "biomes.json",
             &[
                 (
@@ -7767,7 +7755,7 @@ mod tests {
             ],
         );
 
-        write_bundle(
+        dir.write_bundle(
             "rules.json",
             &[(
                 "test:surface",
@@ -7809,7 +7797,7 @@ mod tests {
             )],
         );
 
-        write_bundle(
+        dir.write_bundle(
             "settings.json",
             &[(
                 "minecraft:overworld",
@@ -7863,7 +7851,7 @@ mod tests {
                 "offset": 0.0
             })
         };
-        write_bundle(
+        dir.write_bundle(
             "world_presets.json",
             &[(
                 "minecraft:normal",
@@ -8161,122 +8149,18 @@ mod tests {
         // multi-noise biomes, cached density functions, noise terrain, surface
         // rules, cave carving, and cross-chunk structure starts.
         let dir = TempDirGuard::create("horizon-wg-order-threads");
-        dir.create_subdir("blocks");
-
-        let block_specs: [(&str, bool, bool); 20] = [
-            ("minecraft:air", true, false),
-            ("minecraft:void_air", true, false),
-            ("minecraft:cave_air", true, false),
-            ("minecraft:stone", false, false),
-            ("minecraft:water", false, true),
-            ("minecraft:lava", false, true),
-            ("minecraft:grass_block", false, false),
-            ("minecraft:mycelium", false, false),
-            ("minecraft:dirt", false, false),
-            ("minecraft:sand", false, false),
-            ("minecraft:bedrock", false, false),
-            ("minecraft:packed_ice", false, false),
-            ("minecraft:snow_block", false, false),
-            ("minecraft:terracotta", false, false),
-            ("minecraft:orange_terracotta", false, false),
-            ("minecraft:yellow_terracotta", false, false),
-            ("minecraft:brown_terracotta", false, false),
-            ("minecraft:red_terracotta", false, false),
-            ("minecraft:white_terracotta", false, false),
-            ("minecraft:light_gray_terracotta", false, false),
-        ];
-        let states_json: Vec<Value> = block_specs
-            .iter()
-            .map(|&(name, air, fluid)| {
-                let state = if fluid {
-                    serde_json::json!({"id": name, "properties": {"level": "0"}})
-                } else {
-                    serde_json::json!(name)
-                };
-                serde_json::json!([name, air, fluid, "x", state])
-            })
-            .collect();
-        let defaults_json: serde_json::Map<String, Value> = block_specs
-            .iter()
-            .enumerate()
-            .map(|(i, &(name, _, _))| (name.to_owned(), Value::from(i)))
-            .collect();
-        let facts_bytes = serde_json::to_vec(&serde_json::json!({
-            "states": states_json,
-            "defaults": defaults_json,
-        }))
-        .expect("serialize synthetic block facts");
-        let (registry, _) =
-            BlockRegistry::from_facts_json_bytes(&facts_bytes).expect("build block registry");
-        let registry: &'static BlockRegistry = Box::leak(Box::new(registry));
+        let registry = write_surface_blocks(&dir);
         let state_count = registry.len();
-
-        let write_json = |rel: &str, value: &Value| {
-            fs::write(
-                dir.path().join(rel),
-                serde_json::to_vec(value).expect("serialize bundle file"),
-            )
-            .expect("write bundle file");
-        };
-        let write_bundle = |rel: &str, entries: &[(&str, Value)]| {
-            let map: serde_json::Map<String, Value> = entries
-                .iter()
-                .map(|(k, v)| {
-                    (
-                        (*k).to_owned(),
-                        Value::String(serde_json::to_string(v).expect("serialize bundle entry")),
-                    )
-                })
-                .collect();
-            write_json(rel, &Value::Object(map));
-        };
-
-        let flags: Vec<(bool, bool)> = block_specs
-            .iter()
-            .map(|&(_, air, fluid)| (air, fluid))
-            .collect();
-        write_json("block_flags.json", &serde_json::json!(flags));
-
-        let motion_blocks = serde_json::json!({
-            "values": [
-                "minecraft:stone",
-                "minecraft:grass_block",
-                "minecraft:dirt",
-                "minecraft:sand",
-                "minecraft:bedrock",
-                "minecraft:water",
-                "minecraft:lava"
-            ]
-        });
-        write_bundle(
-            "block_tags.json",
-            &[
-                (
-                    "minecraft:blocks_motion_in_heightmap",
-                    motion_blocks.clone(),
-                ),
-                (
-                    "minecraft:blocks_motion_in_heightmap_no_leaves",
-                    motion_blocks,
-                ),
-                (
-                    "minecraft:uncarvable",
-                    serde_json::json!({"values": ["minecraft:bedrock"]}),
-                ),
-            ],
-        );
-        write_bundle("biome_tags.json", &[]);
-        write_bundle("conditions.json", &[]);
-        write_bundle("densities.json", &[]);
-        write_bundle("template_pools.json", &[]);
+        dir.write_bundle("densities.json", &[]);
+        dir.write_bundle("template_pools.json", &[]);
 
         let rotate: Vec<[usize; 3]> = (0..state_count).map(|i| [i, i, i]).collect();
         let mirror: Vec<[usize; 2]> = (0..state_count).map(|i| [i, i]).collect();
-        let full_block: Vec<bool> = block_specs
+        let full_block: Vec<bool> = SURFACE_BLOCKS
             .iter()
             .map(|&(_, air, fluid)| !air && !fluid)
             .collect();
-        write_json(
+        dir.write_json(
             "blocks/structure-blocks.json",
             &serde_json::json!({
                 "rotate": rotate,
@@ -8308,9 +8192,9 @@ mod tests {
             .iter()
             .map(|&name| (name, serde_json::json!({"base_octave": -4})))
             .collect();
-        write_bundle("noises.json", &noise_entries);
+        dir.write_bundle("noises.json", &noise_entries);
 
-        write_bundle(
+        dir.write_bundle(
             "carvers.json",
             &[(
                 "minecraft:cave",
@@ -8332,7 +8216,7 @@ mod tests {
             )],
         );
 
-        write_bundle(
+        dir.write_bundle(
             "biomes.json",
             &[
                 (
@@ -8374,7 +8258,7 @@ mod tests {
             ],
         );
 
-        write_bundle(
+        dir.write_bundle(
             "rules.json",
             &[(
                 "test:surface",
@@ -8430,7 +8314,7 @@ mod tests {
             )],
         );
 
-        write_bundle(
+        dir.write_bundle(
             "settings.json",
             &[(
                 "minecraft:overworld",
@@ -8561,7 +8445,7 @@ mod tests {
             "minecraft:swamp",
             "minecraft:forest"
         ]);
-        write_bundle(
+        dir.write_bundle(
             "structures.json",
             &[
                 (
@@ -8584,7 +8468,7 @@ mod tests {
                 ),
             ],
         );
-        write_bundle(
+        dir.write_bundle(
             "structure_sets.json",
             &[
                 (
@@ -8625,7 +8509,7 @@ mod tests {
                 "offset": 0.0
             })
         };
-        write_bundle(
+        dir.write_bundle(
             "world_presets.json",
             &[(
                 "minecraft:normal",
