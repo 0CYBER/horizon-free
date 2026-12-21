@@ -1290,6 +1290,10 @@ impl Shared {
         };
         (read(&names, since), now)
     }
+    /// Whether any roster entry's connection is one `own` does not hold, without copying the entries.
+    pub fn has_roster_others(&self, own: impl Fn(u32) -> bool) -> bool {
+        self.roster.lock().unwrap().iter().any(|e| !own(e.conn))
+    }
     /// The roster entries whose connection `own` does not hold: the players of the other hubs.
     pub fn roster_others(&self, own: impl Fn(u32) -> bool) -> Vec<RosterEntry> {
         self.roster

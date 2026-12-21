@@ -1541,11 +1541,9 @@ impl Hub {
     }
     /// Whether players are in other hubs.
     pub fn has_roster_others(&self) -> bool {
-        !self
-            .lan
+        self.lan
             .shared
-            .roster_others(|c| self.guest(c).is_some())
-            .is_empty()
+            .has_roster_others(|c| self.guest(c).is_some())
     }
     /// Puts this hub's placed players in the shared roster (or refreshes their entries).
     pub fn publish_roster(&self) {
