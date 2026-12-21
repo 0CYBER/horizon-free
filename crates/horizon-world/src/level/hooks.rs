@@ -502,20 +502,24 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
 
     /// `ServerPlayerGameMode.destroyBlock`: `playerWillDestroy` then
-    /// `removeBlock`. Drops are the caller's (tool-dependent loot).
+    /// `removeBlock`. Drops are the caller's (tool-dependent loot). `will_destroy`
+    /// is the state a block's own `playerWillDestroy` handed on, when the caller
+    /// ran it; the block in the world otherwise.
     pub(crate) fn player_destroy(
         &mut self,
         pos: BlockPos,
+        will_destroy: Option<BlockStateId>,
         creative: bool,
         correct_tool: bool,
         source: Option<super::LevelEventPlayer>,
     ) -> bool {
         let b = self.b;
         let p = b.props;
-        let state = self.state(pos);
-        if b.is_air(state) {
+        let current = self.state(pos);
+        if b.is_air(current) {
             return false;
         }
+        let state = will_destroy.unwrap_or(current);
         let data = b.data(state);
         // DoorBlock also clears the bottom half when the tool would not drop it.
         if ((creative && data.is(Class::DoublePlant))
@@ -562,7 +566,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         // 26.4 dropped `BaseFireBlock`'s extinguish override, so fire breaks
         // like any other block here.
         self.level_event_from(source, 2001, pos, state.0 as i32);
-        self.game_event(pos, "minecraft:block_destroy");
+        // `Block.playerWillDestroy`: `Context.of(player, state)`, so a sculk sensor
+        // ignores a broken block in `dampens_vibrations` (wool). The state is the one
+        // handed on: a tripwire cut with shears posts the armed string vanilla had.
+        self.game_event_state(pos, "minecraft:block_destroy", state);
         let removed = self.remove_block(pos, false);
         // MovingPistonBlock.destroy: a moving piston the player broke takes
         // the extended base behind it with it. setBlock callers keep it.

@@ -66,7 +66,7 @@ impl Game<'_> {
         {
             self.mod_harvest_check(pos, state, &mut correct_tool);
         }
-        let removed = self.remove_block_as_player(pos, creative, correct_tool);
+        let removed = self.remove_block_as_player(pos, state, creative, correct_tool);
         (
             removed,
             state,

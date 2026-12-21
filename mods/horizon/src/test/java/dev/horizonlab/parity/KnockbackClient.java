@@ -149,6 +149,14 @@ public final class KnockbackClient {
                                 new net.minecraft.core.BlockPos(bx, by, bz), false), 0));
                     }
                     case "punch" -> players.get(w[1]).send(net.minecraft.network.protocol.game.ServerboundPunchPacket.INSTANCE);
+                    case "dig" -> {
+                        // dig <player> x y z: start breaking that block from its top face (a creative player breaks it at once).
+                        String[] a = w[2].split(" ");
+                        players.get(w[1]).send(new net.minecraft.network.protocol.game.ServerboundPlayerActionPacket(
+                            net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK,
+                            new net.minecraft.core.BlockPos(Integer.parseInt(a[0]), Integer.parseInt(a[1]), Integer.parseInt(a[2])),
+                            net.minecraft.core.Direction.UP, 0));
+                    }
                     case "sync" -> {
                         try {
                             players.get(w[1]).sync();

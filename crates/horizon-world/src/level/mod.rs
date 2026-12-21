@@ -1827,7 +1827,30 @@ impl Behaviours {
         source: Option<LevelEventPlayer>,
     ) -> bool {
         self.sim(level, ticks)
-            .player_destroy(pos, creative, correct_tool, source)
+            .player_destroy(pos, None, creative, correct_tool, source)
+    }
+    /// [`Self::player_destroy_block`] after the caller ran a block's own `playerWillDestroy`
+    /// steps: `will_destroy` is the state they hand on to `Block.playerWillDestroy` (the original
+    /// tripwire that shears disarmed in the world, a decorated pot cracked), which its particles
+    /// and `block_destroy` game event carry instead of the block now in the world.
+    #[allow(clippy::too_many_arguments)]
+    pub fn player_destroy_block_as<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+        will_destroy: BlockStateId,
+        creative: bool,
+        correct_tool: bool,
+        source: Option<LevelEventPlayer>,
+    ) -> bool {
+        self.sim(level, ticks).player_destroy(
+            pos,
+            Some(will_destroy),
+            creative,
+            correct_tool,
+            source,
+        )
     }
     /// `IceBlock.playerDestroy` after the drops: mined ice melts into water
     /// unless the tool prevents ice melting (silk touch). `destroyed` is the

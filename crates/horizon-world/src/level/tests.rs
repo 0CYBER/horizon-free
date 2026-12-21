@@ -3484,6 +3484,55 @@ fn placing_and_breaking_report_the_affected_state() {
         e,
         LevelEvent::GameEvent { event: "minecraft:block_destroy", state: Some(s), .. } if *s == wool
     )));
+    // Block.playerWillDestroy posts it with the player and the broken state too.
+    w.set(BlockPos::new(0, 1, 0), wool);
+    w.level.events.clear();
+    assert!(w.f.behaviours.player_destroy_block(
+        &mut w.level,
+        &mut w.ticks,
+        BlockPos::new(0, 1, 0),
+        false,
+        true,
+        None
+    ));
+    assert!(w.level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::GameEvent { event: "minecraft:block_destroy", state: Some(s), sourceless: false, .. }
+            if *s == wool
+    )));
+    // TripWireBlock.playerWillDestroy: shears disarm the string in the world first, but hand
+    // `Block.playerWillDestroy` the state they were given: its particles and game event carry the
+    // armed string, not the disarmed one the world now holds.
+    let pos = BlockPos::new(1, 1, 0);
+    let armed = w.id("tripwire", &[]);
+    let disarmed = w.id("tripwire", &[("disarmed", "true")]);
+    assert_ne!(armed, disarmed);
+    w.set(pos, disarmed);
+    w.level.events.clear();
+    assert!(w.f.behaviours.player_destroy_block_as(
+        &mut w.level,
+        &mut w.ticks,
+        pos,
+        armed,
+        false,
+        true,
+        None
+    ));
+    let destroyed: Vec<_> = (w.level.events.iter())
+        .filter_map(|e| match e {
+            LevelEvent::GameEvent {
+                event: "minecraft:block_destroy",
+                state,
+                ..
+            } => Some(*state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(destroyed, [Some(armed)]);
+    assert!(w.level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::LevelEvent { id: 2001, pos: at, data, .. } if *at == pos && *data == armed.0 as i32
+    )));
 }
 
 #[test]

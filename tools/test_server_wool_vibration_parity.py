@@ -8,7 +8,8 @@ ticking frozen, one position a stepped tick (`walk`). A cow, an item and an armo
 
 After each case the sensor's `last_vibration_frequency` and phase (and the shrieker's state) are read with commands.
 A player hurt on each floor is the positive control: the same sensor hears it, so a silent sensor on wool is the
-dampening (VibrationSystem.User.isValidVibration) and not an occluded signal.
+dampening (VibrationSystem.User.isValidVibration) and not an occluded signal. A creative player also breaks a stone,
+a wool and a carpet block beside the sensor (`dig`): the broken block's state is what dampens it (#25231).
 
 Each case is compared on its own. KNOWN lists the cases Horizon still gets wrong and why; one that matches again is
 reported, and should leave the list.
@@ -181,6 +182,19 @@ for floor_name in ('stone', 'wool'):
 for floor_name in ('stone-edge', 'wool-edge'):
     CASES[f'jump-{floor_name}'] = player_case(f'jump-{floor_name}', floor_name, jump)
     CASES[f'cow-{floor_name}'] = entity_case(f'cow-{floor_name}', floor_name, COW)
+
+
+# Block.playerWillDestroy posts BLOCK_DESTROY with the broken state, which isValidVibration turns away when it is in
+# dampens_vibrations (#25231): a creative player breaks the block in one action, stone being the heard control.
+DIG = (0, -60, 2)
+for block in ('stone', 'white_wool', 'white_carpet'):
+    case = f'dig-{block}'
+    CASES[case] = [*arena('stone'), 'cmd Alice gamemode creative', f'cmd Alice tp @s {START[0]} {FULL} {START[1]} 0 0',
+                   *at(START[0], FULL, True) * 3, f'cmd Alice setblock {DIG[0]} {DIG[1]} {DIG[2]} minecraft:{block}',
+                   *sensor(), 'ticks 5', f'step {case}', FREQUENCY,
+                   f'dig Alice {DIG[0]} {DIG[1]} {DIG[2]}', 'ticks 12', FREQUENCY, PHASE,
+                   f'cmd Alice execute if block {DIG[0]} {DIG[1]} {DIG[2]} minecraft:air',
+                   'step setup', 'cmd Alice gamemode survival']
 
 
 # Entity.kill emits ENTITY_DIE after removal; wool stacks dampen it at the
@@ -419,6 +433,12 @@ def main():
             differ.append(f'{case}: {first_difference(want, got)}')
         elif case not in KNOWN:
             differ.append(f'{case}:\n' + '\n'.join(difflib.unified_diff(want, got, 'vanilla', 'horizon', n=1, lineterm='')))
+    # The dig cases prove the dampening only if vanilla's sensor heard the stone break: its frequency read after the
+    # dig (the second line) differs from the one before it.
+    heard = vanilla.get('dig-stone', [])
+    if len(heard) < 2 or heard[0] == heard[1]:
+        raise AssertionError(f'dig-stone: vanilla\'s sensor did not hear the stone break, so the dig cases prove '
+                             f'nothing: {heard}')
     if fixed:
         print('matching vanilla now, take them out of KNOWN: ' + ', '.join(fixed))
     if differ:
@@ -429,8 +449,8 @@ def main():
         java=subprocess.check_output(['java', '--version'], text=True).splitlines()[0],
         cases=len(CASES), known=sorted(KNOWN), output_sha256=lab.digest(build / 'horizon.txt', 'sha256'),
         scope='A sculk sensor (and a shrieker) on a dedicated server, as a vanilla-codec player jumps, drops, walks '
-              'and sneaks on stone, wool, a wool carpet and a wool slab or at a block\'s edge, and as a cow, an item '
-              'and an armor stand fall on the same floors.'))
+              'and sneaks on stone, wool, a wool carpet and a wool slab or at a block\'s edge, as a cow, an item '
+              'and an armor stand fall on the same floors, and as the player breaks stone, wool and a carpet.'))
     print(f'server wool vibration: {len(CASES) - len(KNOWN)} of {len(CASES)} cases identical')
 
 

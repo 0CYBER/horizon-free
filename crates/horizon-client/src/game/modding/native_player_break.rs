@@ -210,10 +210,13 @@ impl Game<'_> {
     /// `player_destroyed_block` hears the removal once it succeeded, before a creative player's
     /// return and the drops. It is told the block the removal took out, read here, after
     /// `playerWillDestroy` and the mods' `break_block` had their say, together with that block's
-    /// block entity data. True when the block was removed.
+    /// block entity data. True when the block was removed. `will_destroy` is the state the
+    /// block's own `playerWillDestroy` steps handed on (`Block.playerWillDestroy`'s particles and
+    /// `block_destroy` game event carry it).
     pub(in crate::game) fn remove_block_as_player(
         &mut self,
         pos: [i32; 3],
+        will_destroy: horizon_world::registry::BlockStateId,
         creative: bool,
         correct_tool: bool,
     ) -> bool {
@@ -223,10 +226,11 @@ impl Game<'_> {
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let block_entity = self.removed_block_entity_data(pos, state);
         let removed = self.with_level(|b, level, ticks| {
-            b.player_destroy_block(
+            b.player_destroy_block_as(
                 level,
                 ticks,
                 horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]),
+                will_destroy,
                 creative,
                 correct_tool,
                 source,
