@@ -1476,6 +1476,7 @@ impl Def {
             Species::Zombie => &["zombie_baby"],
             Species::Husk => &["husk_baby"],
             Species::Drowned => &["drowned_baby"],
+            Species::Frostbite => &["frostbite_baby"],
             Species::ZombieVillager => &[
                 "zombie_villager_baby",
                 "zombie_villager_no_hat",
