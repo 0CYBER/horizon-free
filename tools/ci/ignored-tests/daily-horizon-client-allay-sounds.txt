@@ -1,0 +1,2 @@
+# The allay hand-over sound test opens a world from prepared resources to two guests.
+horizon-client game::allays::tests::an_allay_sound_reaches_the_others_but_not_the_actor lib daily resources
