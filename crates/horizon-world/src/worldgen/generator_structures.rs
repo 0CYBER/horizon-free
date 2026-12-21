@@ -1906,20 +1906,11 @@ mod tests {
         assert!(none.is_empty(), "a chunk with nothing saved gets no start");
     }
 
-    #[test]
-    fn saved_jigsaw_round_trip_and_whole_start_fallback() {
-        use crate::{
-            registry::BlockRegistry,
-            worldgen::structure::{
-                Rotation, StateTransforms,
-                jigsaw::{Junction, PoolElement, Projection},
-                start::StructureKind,
-            },
-        };
-        use horizon_core::{bounding_box::BoundingBox, density::TerrainAdjustment, nbt::Tag};
-        let names = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
-        let registry = Box::leak(Box::new(
-            BlockRegistry::from_nbt(&Tag::compound([
+    fn default_blocks(names: &[&str]) -> &'static crate::registry::BlockRegistry {
+        use horizon_core::nbt::Tag;
+
+        Box::leak(Box::new(
+            crate::registry::BlockRegistry::from_nbt(&Tag::compound([
                 ("DataVersion", Tag::Int(crate::DATA_VERSION)),
                 (
                     "states",
@@ -1942,7 +1933,19 @@ mod tests {
                 ),
             ]))
             .unwrap(),
-        ));
+        ))
+    }
+
+    #[test]
+    fn saved_jigsaw_round_trip_and_whole_start_fallback() {
+        use crate::worldgen::structure::{
+            Rotation, StateTransforms,
+            jigsaw::{Junction, PoolElement, Projection},
+            start::StructureKind,
+        };
+        use horizon_core::{bounding_box::BoundingBox, density::TerrainAdjustment, nbt::Tag};
+        let names = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
+        let registry = default_blocks(&names);
         let transforms = StateTransforms::from_json(r#"{"rotate":[[0,0,0],[1,1,1],[2,2,2]],"mirror":[[0,0],[1,1],[2,2]],"full_block":[false,false,false]}"#, 3).unwrap();
         let resources = StructureResources::new(
             registry,
@@ -2046,37 +2049,10 @@ mod tests {
     /// to the generator's rebuild.
     #[test]
     fn saved_scattered_pieces_and_a_buried_treasure_load_with_their_state() {
-        use crate::{
-            registry::BlockRegistry,
-            worldgen::structure::{StateTransforms, saved_legacy, start::StructureKind},
-        };
+        use crate::worldgen::structure::{StateTransforms, saved_legacy, start::StructureKind};
         use horizon_core::{density::TerrainAdjustment, nbt::Tag};
         let names = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
-        let registry = Box::leak(Box::new(
-            BlockRegistry::from_nbt(&Tag::compound([
-                ("DataVersion", Tag::Int(crate::DATA_VERSION)),
-                (
-                    "states",
-                    Tag::List(
-                        names
-                            .iter()
-                            .map(|n| Tag::compound([("id", Tag::String((*n).into()))]))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "defaults",
-                    Tag::Compound(
-                        names
-                            .iter()
-                            .enumerate()
-                            .map(|(i, n)| ((*n).into(), Tag::Int(i as i32)))
-                            .collect(),
-                    ),
-                ),
-            ]))
-            .unwrap(),
-        ));
+        let registry = default_blocks(&names);
         let transforms = StateTransforms::from_json(
             r#"{"rotate":[[0,0,0],[1,1,1],[2,2,2]],"mirror":[[0,0],[1,1],[2,2]],"full_block":[false,false,false]}"#,
             3,
@@ -2180,15 +2156,12 @@ mod tests {
     /// generator's rebuild.
     #[test]
     fn an_old_chunks_saved_template_pieces_load_with_their_state() {
-        use crate::{
-            registry::BlockRegistry,
-            worldgen::structure::{
-                Rotation, StateTransforms,
-                legacy::LegacyPiece,
-                ocean_ruin::{self, OceanRuinConfig},
-                simple::shipwreck_piece,
-                start::StructureKind,
-            },
+        use crate::worldgen::structure::{
+            Rotation, StateTransforms,
+            legacy::LegacyPiece,
+            ocean_ruin::{self, OceanRuinConfig},
+            simple::shipwreck_piece,
+            start::StructureKind,
         };
         use horizon_core::{density::TerrainAdjustment, nbt::Tag, random::XoroshiroRandom};
         let names = [
@@ -2201,31 +2174,7 @@ mod tests {
             "minecraft:gravel",
             "minecraft:suspicious_gravel",
         ];
-        let registry = Box::leak(Box::new(
-            BlockRegistry::from_nbt(&Tag::compound([
-                ("DataVersion", Tag::Int(crate::DATA_VERSION)),
-                (
-                    "states",
-                    Tag::List(
-                        names
-                            .iter()
-                            .map(|n| Tag::compound([("id", Tag::String((*n).into()))]))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "defaults",
-                    Tag::Compound(
-                        names
-                            .iter()
-                            .enumerate()
-                            .map(|(i, n)| ((*n).into(), Tag::Int(i as i32)))
-                            .collect(),
-                    ),
-                ),
-            ]))
-            .unwrap(),
-        ));
+        let registry = default_blocks(&names);
         let resources = StructureResources::new(
             registry,
             StateTransforms::default(),
@@ -2611,13 +2560,12 @@ mod tests {
     #[test]
     fn references_preserves_grid_order_across_busy_and_deferred_chunks() {
         use crate::heightmap::HeightmapType;
-        use crate::registry::BlockRegistry;
         use crate::worldgen::anchor::WorldGenerationContext;
         use crate::worldgen::structure::{
             StateTransforms, jigsaw::JigsawContext, mod_types::mod_structure_types,
             start::NoiseColumnTarget,
         };
-        use horizon_core::{bounding_box::BoundingBox, nbt::Tag};
+        use horizon_core::bounding_box::BoundingBox;
         use std::sync::mpsc;
 
         struct ReleaseOnTrigger {
@@ -2696,31 +2644,7 @@ mod tests {
         type CaseEntry<'a> = (ChunkPos, &'a [(usize, BoundingBox)]);
 
         let names = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
-        let blocks: &'static BlockRegistry = Box::leak(Box::new(
-            BlockRegistry::from_nbt(&Tag::compound([
-                ("DataVersion", Tag::Int(crate::DATA_VERSION)),
-                (
-                    "states",
-                    Tag::List(
-                        names
-                            .iter()
-                            .map(|n| Tag::compound([("id", Tag::String((*n).into()))]))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "defaults",
-                    Tag::Compound(
-                        names
-                            .iter()
-                            .enumerate()
-                            .map(|(i, n)| ((*n).into(), Tag::Int(i as i32)))
-                            .collect(),
-                    ),
-                ),
-            ]))
-            .unwrap(),
-        ));
+        let blocks = default_blocks(&names);
         let make_state = || {
             let registry = StructureRegistry::new(
                 &BTreeMap::new(),
@@ -2982,13 +2906,11 @@ mod tests {
     #[test]
     fn halo_helping_stays_off_below_the_gate_and_stops_at_the_cap() {
         use crate::heightmap::HeightmapType;
-        use crate::registry::BlockRegistry;
         use crate::worldgen::anchor::WorldGenerationContext;
         use crate::worldgen::structure::{
             StateTransforms, jigsaw::JigsawContext, mod_types::mod_structure_types,
             start::NoiseColumnTarget,
         };
-        use horizon_core::nbt::Tag;
 
         struct Probe {
             queried: Mutex<Vec<ChunkPos>>,
@@ -3057,31 +2979,7 @@ mod tests {
         }
 
         let names = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"];
-        let blocks: &'static BlockRegistry = Box::leak(Box::new(
-            BlockRegistry::from_nbt(&Tag::compound([
-                ("DataVersion", Tag::Int(crate::DATA_VERSION)),
-                (
-                    "states",
-                    Tag::List(
-                        names
-                            .iter()
-                            .map(|n| Tag::compound([("id", Tag::String((*n).into()))]))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "defaults",
-                    Tag::Compound(
-                        names
-                            .iter()
-                            .enumerate()
-                            .map(|(i, n)| ((*n).into(), Tag::Int(i as i32)))
-                            .collect(),
-                    ),
-                ),
-            ]))
-            .unwrap(),
-        ));
+        let blocks = default_blocks(&names);
         let make_state = |contention: usize| {
             let registry = StructureRegistry::new(
                 &BTreeMap::new(),
