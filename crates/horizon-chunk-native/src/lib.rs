@@ -3,11 +3,12 @@
 pub mod convert;
 mod factory;
 mod gate;
+mod registries;
 mod structure_frontier;
 
 use horizon_chunk_codec::{
-    ChunkCodec, Codec, DeltaCodec, DurableLoad, PreparedSave, SavePlan, SaveRecord, encode_tag,
-    is_native_record, read_tag, read_tag_with_delta,
+    ChunkCodec, Codec, DeltaCodec, DurableLoad, PreparedSave, SavePlan, SaveRecord, TableResolver,
+    encode_tag, is_native_record, read_tag, read_tag_with_delta,
 };
 use horizon_chunk_store::{
     KIND_CHUNK, KIND_ENTITIES, KIND_PART, KIND_POI, Key, RecordStore, Write,
@@ -21,6 +22,7 @@ use horizon_client_lib::{
 use horizon_core::{nbt::NamedTag, provenance};
 use horizon_threads::sizing::{self, Pool};
 use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
+use registries::RegistryStore;
 use std::{
     collections::BTreeMap,
     io,
@@ -63,6 +65,7 @@ struct NativeBackend {
     store: SectorStore,
     root: PathBuf,
     shape: LevelShape,
+    registries: Arc<RegistryStore>,
     decoder: Arc<ChunkCodec>,
     tracker: Mutex<DeltaCodec>,
     positions: gate::Positions,
@@ -124,7 +127,7 @@ impl NativeBackend {
         health: Arc<WorldHealth>,
     ) -> io::Result<Self> {
         let store = SectorStore::open(
-            vfs,
+            Arc::clone(&vfs),
             root,
             SectorOptions {
                 commit_each_flush: true,
@@ -132,20 +135,25 @@ impl NativeBackend {
                 ..SectorOptions::default()
             },
         )?;
-        Ok(Self::from_store(store, root, shape, health))
+        Ok(Self::from_store(store, vfs, root, shape, health, false))
     }
 
     fn from_store(
         store: SectorStore,
+        vfs: Arc<dyn Vfs>,
         root: &Path,
         shape: LevelShape,
         health: Arc<WorldHealth>,
+        read_only: bool,
     ) -> Self {
-        let tracker = DeltaCodec::new(Codec::default());
+        let registries = Arc::new(RegistryStore::new(vfs, root, read_only));
+        let resolver: Arc<dyn TableResolver> = registries.clone();
+        let tracker = DeltaCodec::with_resolver(Codec::default(), resolver);
         Self {
             store,
             root: root.into(),
             shape,
+            registries,
             decoder: tracker.codec(),
             tracker: Mutex::new(tracker),
             positions: gate::Positions::default(),
@@ -388,6 +396,17 @@ impl Backend for NativeBackend {
         if published {
             let _publishing = self.health.publishing.lock().unwrap();
             self.check_failure()?;
+            if kind == KIND_CHUNK {
+                for (record, result) in records.values().zip(&staged) {
+                    if result.is_ok()
+                        && let BackendRecord::Chunk(_, context, _) = record
+                        && let Err(err) = self.registries.ensure_saved(&self.decoder, context)
+                    {
+                        self.latch_failure(&format!("write {folder} registries"), &err);
+                        return Err(err.into());
+                    }
+                }
+            }
             if let Err(err) = self.publish(writes) {
                 self.latch_failure(&format!("write {folder}"), &err);
                 return Err(err.into());

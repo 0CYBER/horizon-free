@@ -29,6 +29,7 @@ use std::{
 };
 
 mod delta;
+mod remap;
 
 fn assets(extra: &str) -> Assets {
     let facts = format!(

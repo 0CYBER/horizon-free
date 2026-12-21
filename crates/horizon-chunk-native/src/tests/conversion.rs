@@ -1245,14 +1245,23 @@ fn refuses_a_native_store_written_with_a_different_registry() {
             },
         })
         .unwrap();
-        failure(Path::new(&root), Format::Anvil, "fluid table mismatch");
+        let root = Path::new(&root);
+        // Without the persisted fluid table map, a different fluid table must be refused.
+        failure(root, Format::Anvil, "fluid table mismatch");
         return;
     }
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     fixture(root);
     run(root, Format::Native);
-    let (registry, _) = BlockRegistry::from_facts_json_bytes(
+
+    // A reordered block registry that still contains every block in the fixture remaps cleanly
+    // using the persisted registry map.
+    let reordered_dir = tempfile::tempdir().unwrap();
+    let reordered_root = reordered_dir.path();
+    fixture(reordered_root);
+    run(reordered_root, Format::Native);
+    let (reordered_reg, _) = BlockRegistry::from_facts_json_bytes(
         br#"{"states":[
         ["minecraft:air",true,false,"",{"id":"minecraft:air"}],
         ["minecraft:chest",false,false,"",{"id":"minecraft:chest"}],
@@ -1260,8 +1269,76 @@ fn refuses_a_native_store_written_with_a_different_registry() {
     ],"defaults":{"minecraft:air":0,"minecraft:chest":1,"minecraft:stone":2}}"#,
     )
     .unwrap();
+    let reordered: &'static BlockRegistry = Box::leak(Box::new(reordered_reg));
+    let reordered_tables = save_tables(reordered);
+    let reordered_ctx = BackendContext {
+        registry: reordered,
+        tables: Some(&reordered_tables),
+        ..tables()
+    };
+    convert_dimension(
+        reordered_root,
+        Format::Anvil,
+        &reordered_ctx,
+        Options::default(),
+        |_| {},
+    )
+    .unwrap();
+    // Independently verify the exported Anvil chunk's block tick still names minecraft:stone.
+    let exported_anvil = read(reordered_root, FULL_FILE, TARGET);
+    let Some(Tag::List(ticks)) = exported_anvil.tag.get("block_ticks") else {
+        panic!("expected exported block_ticks");
+    };
+    assert_eq!(ticks.len(), 1);
+    assert_eq!(
+        ticks[0].get("i"),
+        Some(&Tag::String("minecraft:stone".into()))
+    );
+
+    // A registry missing a block referenced by the store (chest) is refused even with the map.
+    let (missing_chest, _) = BlockRegistry::from_facts_json_bytes(
+        br#"{"states":[
+        ["minecraft:air",true,false,"",{"id":"minecraft:air"}],
+        ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}]
+    ],"defaults":{"minecraft:air":0,"minecraft:stone":1}}"#,
+    )
+    .unwrap();
+    let missing_ctx = BackendContext {
+        registry: &missing_chest,
+        ..tables()
+    };
+    let error = convert_dimension(
+        root,
+        Format::Anvil,
+        &missing_ctx,
+        Options::default(),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("block state table mismatch"),
+        "{error}"
+    );
+    assert!(root.join(STORE_DIR).is_dir());
+    assert!(!root.join("region").exists());
+    assert!(!root.join("chunks.horizon.backup").exists());
+
+    // Without the persisted registry maps (e.g. a store written without them), every table
+    // mismatch (blocks, biomes, fluids) is refused.
+    for entry in fs::read_dir(root.join(STORE_DIR)).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("reg.") && name.ends_with(".bin"))
+        {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
     let wrong = BackendContext {
-        registry: &registry,
+        registry: reordered,
+        tables: Some(&reordered_tables),
         ..tables()
     };
     let error =

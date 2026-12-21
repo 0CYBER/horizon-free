@@ -67,6 +67,20 @@ pub trait Vfs: Send + Sync {
     /// Open for reading and writing. `create` makes a missing file; otherwise a missing
     /// file is `NotFound`.
     fn open(&self, path: &Path, create: bool) -> io::Result<Arc<dyn VFile>>;
+    /// Create a new regular file for reading and writing, failing with `AlreadyExists`
+    /// if an entry already exists at `path`. On the real filesystem, never follows a
+    /// symlink.
+    fn create_new(&self, path: &Path) -> io::Result<Arc<dyn VFile>> {
+        if self.exists(path) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        self.open(path, true)
+    }
+    /// Open an existing regular file for reading only, without requesting write access
+    /// or following symlinks on the real filesystem.
+    fn open_read_only(&self, path: &Path) -> io::Result<Arc<dyn VFile>> {
+        self.open(path, false)
+    }
     fn exists(&self, path: &Path) -> bool;
     fn remove(&self, path: &Path) -> io::Result<()>;
     /// Replace `to` with `from` in the same directory, atomically with respect to a
@@ -578,6 +592,53 @@ impl Vfs for RealVfs {
         } else {
             options.create(create).truncate(false).open(path)?
         };
+        self.counters.opens.fetch_add(1, Ordering::Relaxed);
+        Ok(Arc::new(RealFile {
+            file,
+            mode: self.mode,
+            counters: self.counters.clone(),
+        }))
+    }
+    fn create_new(&self, path: &Path) -> io::Result<Arc<dyn VFile>> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        let file = if self.tracks_names() {
+            let name = canonical_entry(path)?;
+            let mut creations = CREATIONS.lock().unwrap();
+            let file = options.open(path)?;
+            creations.insert(name, Creation::Pending);
+            file
+        } else {
+            options.open(path)?
+        };
+        self.counters.opens.fetch_add(1, Ordering::Relaxed);
+        Ok(Arc::new(RealFile {
+            file,
+            mode: self.mode,
+            counters: self.counters.clone(),
+        }))
+    }
+    fn open_read_only(&self, path: &Path) -> io::Result<Arc<dyn VFile>> {
+        if !std::fs::symlink_metadata(path)?.file_type().is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "path is not a regular file",
+            ));
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let file = options.open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "path is not a regular file",
+            ));
+        }
         self.counters.opens.fetch_add(1, Ordering::Relaxed);
         Ok(Arc::new(RealFile {
             file,
