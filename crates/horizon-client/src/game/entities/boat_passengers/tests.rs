@@ -1,0 +1,254 @@
+use super::*;
+
+fn boat_indices(game: &Game<'_>, id: u32) -> Vec<usize> {
+    let mut slots = Vec::new();
+    game.boat_mobs(id, |slot| slots.push(slot));
+    slots
+}
+
+#[test]
+#[ignore = "daily"]
+fn rejected_boat_passengers_fill_actual_capacity_without_becoming_resident() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        game.boats.push(super::super::boats::Boat::new(
+            71,
+            "oak".into(),
+            Vec3::ZERO,
+            0.0,
+        ));
+        for id in [72, 73] {
+            let mut rider = Mob::new(id, kind.clone(), Vec3::ZERO, 0.0);
+            rider.extra.mount = Some(71);
+            game.persist
+                .off_level
+                .insert(id, super::super::persist::OffLevel::Mob(rider));
+        }
+        assert!(boat_indices(game, 71).is_empty());
+        assert!(game.mob_rides(71));
+        // An ordinary oak boat has two seats; rejected passengers still own both.
+        assert_eq!(game.boat_passengers(71), 2);
+        assert!(!game.boat_has_room(0));
+        game.mob_object_mut(73).unwrap().extra.mount = None;
+        assert_eq!(game.boat_passengers(71), 1);
+        assert!(game.boat_has_room(0));
+    });
+}
+
+#[test]
+fn push_is_capped_and_scaled() {
+    // One block apart on x: the full 0.05 along x.
+    let v = push_impulse(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)).unwrap();
+    assert!((v.x - f64::from(0.05_f32)).abs() < 1e-12 && v.z == 0.0);
+    // Almost on the same spot: no push.
+    assert!(push_impulse(Vec3::ZERO, Vec3::new(0.005, 0.0, 0.0)).is_none());
+}
+
+#[test]
+fn warden_and_wither_never_board() {
+    assert!(!species_can_ride(Species::Warden));
+    assert!(!species_can_ride(Species::Wither));
+    assert!(species_can_ride(Species::Cow));
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_mod_growing_a_mob_during_vehicle_ticks_keeps_it_in_collision_queries() {
+    use super::super::native_entity_refs::tests::with_game;
+
+    struct Resize;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Resize {}
+
+    with_game(|game| {
+        let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+        let mut cow = Mob::new(77, kind, Vec3::ZERO, 0.0);
+        horizon_client::mobs::finalize::set_baby(&mut cow, true);
+        game.mobs.push(cow);
+        let mob = game.mob(game.entity(77).unwrap()).unwrap();
+        let area = Aabb::new(Vec3::new(0.3, 0.0, 0.0), Vec3::new(0.4, 1.0, 0.1));
+        assert!(!game.mobs[0].bounds().intersects(area));
+        let mods = vec![mod_api::ModEntry::new("resize-test", Box::new(Resize))].into();
+        mod_platform::testing::with_mods(mods, || {
+            game.vehicles_ticking(true);
+            assert!(mob.set_baby(game, false));
+            let cow = &game.mobs[0];
+            assert!(cow.bounds().intersects(area));
+            assert!(
+                game.vehicle_mob_reach()
+                    .is_none_or(|reach| reach.may_meet(cow, area))
+            );
+            game.vehicles_ticking(false);
+        });
+    });
+}
+
+#[test]
+fn boats_push_by_height() {
+    let boat = Aabb::new(Vec3::new(0.0, 64.0, 0.0), Vec3::new(1.0, 64.5625, 1.0));
+    let at = |y: f64| Aabb::new(Vec3::new(0.0, y, 0.0), Vec3::new(1.0, y + 1.0, 1.0));
+    assert!(boat_pushes(boat, at(64.0), false));
+    assert!(!boat_pushes(boat, at(64.1), false));
+    assert!(boat_pushes(boat, at(64.5), true));
+    assert!(!boat_pushes(boat, at(64.5625), true));
+}
+
+/// A mob pushes the cart its box touches while a mob far from every cart pushes none and
+/// is not pushed, whichever grid finds them: the carts' (four carts in four of its columns,
+/// asked once per mob while the mobs are the fewer) or, in a crowd, the mobs' (asked once
+/// per cart).
+#[test]
+#[ignore = "daily"]
+fn only_the_mob_touching_a_cart_pushes_it() {
+    use super::super::minecarts::{CartKind, Minecart};
+    let pushed = [0, 12].map(|crowd: u32| {
+        let mut resources = None;
+        let mut game = super::super::game_tests::tests::server_game(&mut resources);
+        let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        for (i, (x, z)) in [(0.5, 0.5), (20.5, 0.5), (0.5, 20.5), (20.5, 20.5)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = Vec3::new(x, 64.0, z);
+            game.carts
+                .push(Minecart::new(100 + i as u32, CartKind::Chest, at));
+        }
+        // 0.5 west of the second cart (boxes 0.9 and 0.98 wide), in the middle of them
+        // all, and the crowd well away.
+        let spots = [(20.0, 0.5), (10.5, 10.5)].into_iter();
+        let crowd = (0..crowd).map(|i| (40.5 + 3.0 * f64::from(i), 40.5));
+        for (i, (x, z)) in spots.chain(crowd).enumerate() {
+            let at = Vec3::new(x, 64.0, z);
+            game.mobs.push(Mob::new(1 + i as u32, pig.clone(), at, 0.0));
+        }
+        game.tick_carts();
+        let velocity = |id| game.mobs.iter().find(|m| m.id == id).unwrap().velocity;
+        assert!(velocity(1).x < 0.0, "pushed back west: {:?}", velocity(1));
+        let idle = game.mobs.iter().filter(|m| m.velocity == Vec3::ZERO);
+        assert_eq!(idle.count(), game.mobs.len() - 1);
+        velocity(1)
+    });
+    assert_eq!(pushed[0], pushed[1]);
+}
+
+/// A boat picking up a sheep in its push pass takes the push back from a minecart that
+/// joined before the sheep (the boat was still empty when it met the cart), and none
+/// from one that joined after it.
+#[test]
+#[ignore = "daily"]
+fn a_boat_meets_a_cart_and_a_mob_in_the_order_they_joined() {
+    use super::super::minecarts::{CartKind, Minecart};
+    let back = [true, false].map(|cart_first| {
+        let mut resources = None;
+        let mut game = super::super::game_tests::tests::server_game(&mut resources);
+        let sheep = game.res.mob_types().get("minecraft:sheep").unwrap().clone();
+        let at = Vec3::new(0.5, 64.0, 0.5);
+        game.boats.push(Boat::new(1, "oak".into(), at, 0.0));
+        let cart = Minecart::new(2, CartKind::Rideable, Vec3::new(0.5, 64.0, 0.34));
+        let sheep = Mob::new(3, sheep, at, 0.0);
+        if cart_first {
+            game.carts.push(cart);
+            game.mobs.push(sheep);
+        } else {
+            game.mobs.push(sheep);
+            game.carts.push(cart);
+        }
+        game.boat_contacts(0);
+        assert!(
+            !boat_indices(&game, 1).is_empty(),
+            "the sheep is picked up either way"
+        );
+        game.boats[0].velocity.z
+    });
+    assert!(back[0] > 0.0, "cart first: pushed back south, {}", back[0]);
+    assert_eq!(back[1], 0.0, "sheep first: the boat already carries it");
+}
+
+/// A vehicle's box query during a stretch of vehicle ticks names the mobs a walk over
+/// every box names, in the same order, also right after a mob moved into the box (a
+/// push or a pick-up writes the mob list in the middle of a stretch).
+#[test]
+#[ignore = "daily"]
+fn a_vehicles_box_query_matches_a_walk_over_every_mob() {
+    let mut resources = None;
+    let mut game = super::super::game_tests::tests::server_game(&mut resources);
+    let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+    // A small LCG keeps the scene the same on every run.
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |range: f64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 11) as f64 / (1u64 << 53) as f64 * range
+    };
+    for id in 1..=400 {
+        let at = Vec3::new(next(48.0), 64.0 + next(3.0), next(48.0));
+        game.mobs.push(Mob::new(id, pig.clone(), at, 0.0));
+    }
+    let mut met = 0;
+    for round in 0..300 {
+        // Three stretches, each with two writes to the mob list.
+        if round % 100 == 0 {
+            game.vehicles_ticking(true);
+        }
+        let corner = Vec3::new(next(46.0), 63.0 + next(3.0), next(46.0));
+        let size = Vec3::new(0.5 + next(2.5), 0.5 + next(1.5), 0.5 + next(2.5));
+        let area = Aabb::new(corner, corner.add_vector(size));
+        if round % 40 == 20 {
+            let j = round % game.mobs.len();
+            game.mobs[j].position = area.center();
+        }
+        let walked: Vec<Aabb> = game
+            .mobs
+            .iter()
+            .map(Mob::bounds)
+            .filter(|b| b.intersects(area))
+            .collect();
+        met += walked.len();
+        assert_eq!(game.boat_obstacles(u32::MAX, area), walked, "round {round}");
+        if round % 100 == 99 {
+            // The last comparisons ran against the grid: it stands, for the list as it is.
+            let fresh = |(stamp, _): &(ListStamp, SeenGrid)| *stamp == game.mobs.stamp();
+            assert!(
+                game.vehicle_mobs
+                    .grid
+                    .borrow()
+                    .built
+                    .as_ref()
+                    .is_some_and(fresh)
+            );
+            game.vehicles_ticking(false);
+        }
+    }
+    assert!(met > 100, "the boxes met {met} mobs");
+}
+
+/// Who rides a vehicle follows the mob list through a stretch of vehicle ticks: a mob that
+/// boards counts from then on, one removed no longer does, and a dead one still makes
+/// its cart a vehicle but is no passenger of a boat.
+#[test]
+#[ignore = "daily"]
+fn a_vehicle_knows_its_mob_riders_as_soon_as_they_board() {
+    let mut resources = None;
+    let mut game = super::super::game_tests::tests::server_game(&mut resources);
+    let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+    for id in 1..=4 {
+        game.mobs.push(Mob::new(id, pig.clone(), Vec3::ZERO, 0.0));
+    }
+    let riders = |game: &Game| {
+        [100, 101, 102].map(|id| {
+            assert_eq!(game.boat_passengers(id) != 0, game.mob_rides(id));
+            (game.mob_rides(id), boat_indices(game, id))
+        })
+    };
+    game.mobs[0].extra.mount = Some(100);
+    game.vehicles_ticking(true);
+    let none = (false, vec![]);
+    assert_eq!(riders(&game), [(true, vec![0]), none.clone(), none.clone()]);
+    game.mobs[0].removed = true;
+    game.mobs[1].extra.mount = Some(101);
+    game.mobs[3].extra.mount = Some(102);
+    game.mobs[3].health = 0.0;
+    let after = [none, (true, vec![1]), (true, vec![])];
+    assert_eq!(riders(&game), after);
+    game.vehicles_ticking(false);
+    assert_eq!(riders(&game), after);
+}
