@@ -7,7 +7,6 @@ from pathlib import Path
 import platform
 import subprocess
 import random
-import struct
 try:
     from . import lab, test_rust_parity as base, test_stored_effect_attributes_parity as stored_base
 except ImportError:

@@ -4,7 +4,6 @@
 Each case is a one-glyph bitmap provider over a synthetic sheet whose first `width` columns are opaque, for
 positive and negative `height`s (a negative scale makes `(int) (0.5 + width * scale)` differ from flooring).
 """
-import itertools
 import json
 import shutil
 import struct

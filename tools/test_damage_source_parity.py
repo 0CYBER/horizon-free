@@ -8,7 +8,6 @@ import platform
 import subprocess
 import random
 import struct
-import math
 import zipfile
 try:
     from . import lab, oracle_folders, test_rust_parity as base

@@ -1,5 +1,4 @@
 """READ-ONLY H210 draft: existing real command/use-block/break routes only."""
-import json
 
 STYLED = '{text:"Styled",color:"aqua",bold:0b,extra:[{text:"Box",italic:1b}]}'
 CHANGED = '{text:"Changed",color:"gold",italic:1b}'

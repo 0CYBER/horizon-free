@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """Compare the native world-generation random adapter, counters, forks and seeds."""
 import argparse
-import itertools
 import json
 import os
 from pathlib import Path
 import platform
 import random
 import subprocess
-import zipfile
 try:
     from . import lab, test_rust_parity as base
 except ImportError:

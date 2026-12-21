@@ -3,7 +3,6 @@ import contextlib
 import io
 import json
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest

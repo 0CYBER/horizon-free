@@ -38,9 +38,7 @@ unless --stop-on-error).  Results land in <out-dir>/summary.json.
 
 import argparse
 import base64
-import hashlib
 import json
-import math
 import re
 import statistics
 import subprocess

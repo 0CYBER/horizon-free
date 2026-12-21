@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Compare registered movement properties, support positions and block factors with pinned vanilla."""
-import collections
 import json
 import os
 from pathlib import Path

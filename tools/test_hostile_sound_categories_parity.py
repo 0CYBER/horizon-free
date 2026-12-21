@@ -10,7 +10,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import re
 import time
 
 import test_locator_bar_parity as net

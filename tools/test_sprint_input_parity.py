@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Compare native LocalPlayer sprint decisions over evolving keyboard input."""
-import itertools
 import json
 import os
 from pathlib import Path
 import platform
 import random
-import struct
 import subprocess
 try:
     from . import lab, test_rust_parity as base, test_model_baking_parity as baking

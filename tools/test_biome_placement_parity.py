@@ -8,7 +8,6 @@ from pathlib import Path
 import platform
 import random
 import subprocess
-import zipfile
 try:
     from . import lab, test_rust_parity as base
 except ImportError:

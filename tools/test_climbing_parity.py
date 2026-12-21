@@ -6,9 +6,7 @@ import os
 from pathlib import Path
 import platform
 import random
-import struct
 import subprocess
-import zipfile
 try:
     from . import lab, test_rust_parity as base, test_worldgen_parity as worldgen
 except ImportError:

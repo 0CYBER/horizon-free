@@ -41,7 +41,6 @@ It needs no `.local/`, and writes nothing but the review record, and that only w
 
 import argparse
 import json
-import re
 import sys
 import unicodedata
 from dataclasses import dataclass, field

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """H140 actual Nautilus cooldown memory projection through real load/tick/save commands."""
-import hashlib
 import json
 from pathlib import Path
 import shutil

@@ -8,7 +8,6 @@ import platform
 import subprocess
 import random
 import struct
-import math
 import zipfile
 try:
     from . import lab, test_rust_parity as base, test_server_player_combat_parity as combat
