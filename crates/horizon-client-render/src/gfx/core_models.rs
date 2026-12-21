@@ -251,6 +251,20 @@ pub(crate) fn texture(
     })
 }
 
+/// Creates a 2D RGBA8 texture while catching out-of-memory and validation failures
+/// before callers invoke `create_view` or copy into an invalid handle.
+fn try_texture(device: &wgpu::Device, label: &str, size: [u32; 2]) -> Option<wgpu::Texture> {
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let tex = texture(device, label, size);
+    let oom_err = pollster::block_on(oom.pop());
+    let validation_err = pollster::block_on(validation.pop());
+    if oom_err.is_some() || validation_err.is_some() {
+        return None;
+    }
+    Some(tex)
+}
+
 /// `OverlayTexture`'s neutral and hurt rows are material inputs, not the diffuse texture.
 fn overlay(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
     let t = texture(device, "Core model overlay", [16, 16]);
@@ -692,7 +706,10 @@ impl World {
             if w == 0 || h == 0 {
                 continue;
             }
-            let t = texture(device, "Core entity material", [w, h]);
+            let Some(t) = try_texture(device, "Core entity material", [w, h]) else {
+                let _ = pollster::block_on(oom.pop());
+                return None;
+            };
             copy_sprite(&mut encoder, source, rect, &t, [0, 0]);
             let view = t.create_view(&Default::default());
             let sampler =
@@ -877,8 +894,8 @@ impl Gui {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4,3=>Float32,4=>Float32x2],
         }, false, coverage)?;
+        let sheet = try_texture(device, "Core item sheet", size)?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let sheet = texture(device, "Core item sheet", size);
         let sampler = material_sampler(
             device,
             TextureFlags {
@@ -1156,5 +1173,16 @@ mod tests {
         )
         .validate(&stripped_extra)
         .expect("validate stripped with extra output");
+    }
+
+    #[test]
+    fn try_texture_returns_none_instead_of_panicking_on_invalid_size() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((_adapter, device, _queue)) = crate::gfx::test_gpu::optional_device() else {
+            return;
+        };
+        let too_large = device.limits().max_texture_dimension_2d.saturating_add(1);
+        assert!(try_texture(&device, "Oversized core item sheet", [too_large, 16]).is_none());
+        assert!(try_texture(&device, "Zero core item sheet", [0, 16]).is_none());
     }
 }
