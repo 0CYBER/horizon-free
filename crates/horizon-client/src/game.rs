@@ -1728,6 +1728,7 @@ struct Game<'a> {
     equipment_modifiers_applied: bool,
     experience: Experience,
     orbs: horizon_client::join_seq::JoinList<ExperienceOrb>,
+    orb_grid: item_entities::OrbGrid,
     xp_delay: u32,
     ordered: ordered_tick::OrderedTicks,
     level_up_sound: horizon_client::entities::LevelUpSound,
@@ -6801,6 +6802,7 @@ impl Game<'_> {
         self.last_hurt_by_player.clear();
         self.dropped.clear();
         self.orbs.clear();
+        self.orb_grid.invalidate();
         self.creatures.projectiles.clear();
         self.falling.clear();
         self.transient_blocks.clear();
@@ -12068,6 +12070,7 @@ impl<'a> Game<'a> {
             equipment_modifiers_applied: false,
             experience: Experience::default(),
             orbs: Default::default(),
+            orb_grid: Default::default(),
             xp_delay: 0,
             ordered: Default::default(),
             level_up_sound: Default::default(),

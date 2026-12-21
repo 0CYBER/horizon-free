@@ -97,6 +97,89 @@ pub(super) fn touching_orbs(
     touching
 }
 
+#[derive(Default)]
+pub(in crate::game) struct OrbGrid {
+    tick: u64,
+    valid: bool,
+    max_half_extent: f64,
+    cells: FxHashMap<(i32, i32), Vec<crate::join_seq::JoinSeq>>,
+}
+
+impl OrbGrid {
+    #[inline]
+    pub(in crate::game) fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    #[inline]
+    fn cell_key(x: f64, z: f64) -> (i32, i32) {
+        ((x.floor() as i32) >> 2, (z.floor() as i32) >> 2)
+    }
+
+    fn ensure(&mut self, tick: u64, orbs: &horizon_client::join_seq::JoinList<ExperienceOrb>) {
+        if self.valid && self.tick == tick {
+            return;
+        }
+        self.tick = tick;
+        self.valid = true;
+        self.max_half_extent = 0.0;
+        if self.cells.len() > orbs.len().saturating_mul(4).max(64) {
+            self.cells.clear();
+        } else {
+            for bucket in self.cells.values_mut() {
+                bucket.clear();
+            }
+        }
+        for orb in orbs.iter() {
+            use horizon_core::geometry::Axis;
+            let b = orb.bounds();
+            let hx = (b.max(Axis::X) - orb.position.x).max(orb.position.x - b.min(Axis::X));
+            let hz = (b.max(Axis::Z) - orb.position.z).max(orb.position.z - b.min(Axis::Z));
+            self.max_half_extent = self.max_half_extent.max(hx).max(hz);
+            let key = Self::cell_key(orb.position.x, orb.position.z);
+            self.cells.entry(key).or_default().push(orb.join);
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, orb: &ExperienceOrb) {
+        use horizon_core::geometry::Axis;
+        let b = orb.bounds();
+        let hx = (b.max(Axis::X) - orb.position.x).max(orb.position.x - b.min(Axis::X));
+        let hz = (b.max(Axis::Z) - orb.position.z).max(orb.position.z - b.min(Axis::Z));
+        self.max_half_extent = self.max_half_extent.max(hx).max(hz);
+        self.cells
+            .entry(Self::cell_key(orb.position.x, orb.position.z))
+            .or_default()
+            .push(orb.join);
+    }
+
+    fn collect_near_ordered(
+        &self,
+        area: Aabb,
+        orbs: &horizon_client::join_seq::JoinList<ExperienceOrb>,
+        out: &mut Vec<(usize, crate::join_seq::JoinSeq)>,
+    ) {
+        use horizon_core::geometry::Axis;
+        out.clear();
+        let pad = self.max_half_extent;
+        let (cx0, cz0) = Self::cell_key(area.min(Axis::X) - pad, area.min(Axis::Z) - pad);
+        let (cx1, cz1) = Self::cell_key(area.max(Axis::X) + pad, area.max(Axis::Z) + pad);
+        for cx in cx0..=cx1 {
+            for cz in cz0..=cz1 {
+                if let Some(bucket) = self.cells.get(&(cx, cz)) {
+                    for &join in bucket {
+                        if let Some(idx) = orbs.locate(join) {
+                            out.push((idx, join));
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable_by_key(|&(idx, _)| idx);
+    }
+}
+
 fn provenance_spill_snapshot(active: bool, stack: &ItemStack) -> Option<ItemStack> {
     if active
         && stack
@@ -749,7 +832,24 @@ impl Game<'_> {
         let area = Aabb::new(centre.subtract(half), centre.add_vector(half));
         // A server's orbs are its own; a LAN or server guest only shows them.
         if self.remote.is_none() {
-            for i in 0..self.orbs.len() {
+            let candidates: Option<Vec<crate::join_seq::JoinSeq>> = if self.orbs.len() >= 16 {
+                let tick = self.ticks;
+                let orbs = &self.orbs;
+                self.orb_grid.ensure(tick, orbs);
+                let mut near = Vec::new();
+                self.orb_grid.collect_near_ordered(area, orbs, &mut near);
+                Some(near.into_iter().map(|(_, join)| join).collect())
+            } else {
+                None
+            };
+            let count = candidates.as_ref().map_or(self.orbs.len(), Vec::len);
+            for slot in 0..count {
+                let Some(i) = candidates
+                    .as_ref()
+                    .map_or(Some(slot), |list| self.orbs.locate(list[slot]))
+                else {
+                    continue;
+                };
                 let o = &self.orbs[i];
                 if !o.bounds().intersects(area) {
                     continue;
@@ -833,12 +933,29 @@ impl Game<'_> {
         }
         let into_join = self.orbs[i].join;
         let area = self.orbs[i].bounds().inflate(Vec3::new(0.5, 0.5, 0.5));
-        let candidates: Vec<_> = self
-            .orbs
-            .iter()
-            .filter(|o| o.join != into_join && o.bounds().intersects(area))
-            .map(|o| o.join)
-            .collect();
+        let candidates: Vec<_> = if self.orbs.len() >= 16 {
+            let tick = self.ticks;
+            let orbs = &self.orbs;
+            self.orb_grid.ensure(tick, orbs);
+            let mut near = Vec::new();
+            self.orb_grid.collect_near_ordered(area, orbs, &mut near);
+            near.into_iter()
+                .map(|(_, join)| join)
+                .filter(|&join| {
+                    join != into_join
+                        && self
+                            .orbs
+                            .locate(join)
+                            .is_some_and(|j| self.orbs[j].bounds().intersects(area))
+                })
+                .collect()
+        } else {
+            self.orbs
+                .iter()
+                .filter(|o| o.join != into_join && o.bounds().intersects(area))
+                .map(|o| o.join)
+                .collect()
+        };
         for from_join in candidates {
             let Some(i) = self.orbs.locate(into_join) else {
                 return;
@@ -954,6 +1071,12 @@ impl Game<'_> {
             fire_ticks: 0,
             size_answer: None,
         });
+        if self.orb_grid.valid
+            && self.orb_grid.tick == self.ticks
+            && let Some(orb) = self.orbs.last()
+        {
+            self.orb_grid.insert(orb);
+        }
         // ServerLevel.addFreshEntity.
         self.native_joins_flush(false, 0);
     }

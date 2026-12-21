@@ -45,9 +45,22 @@ trait Locate { fn locate(&self, join: u32) -> Option<usize>; }
 impl Locate for Vec<ExperienceOrb> {
     fn locate(&self, join: u32) -> Option<usize> { self.iter().position(|o| o.join == join) }
 }
+struct OrbGrid;
+impl OrbGrid {
+    fn ensure(&mut self, _: u64, _: &[ExperienceOrb]) {}
+    fn collect_near_ordered(&self, area: Aabb, orbs: &[ExperienceOrb], out: &mut Vec<(usize, u32)>) {
+        out.extend(
+            orbs.iter()
+                .enumerate()
+                .filter(|(_, o)| o.bounds().intersects(area))
+                .map(|(i, o)| (i, o.join)),
+        );
+    }
+}
 struct Dim;
 impl Dim { fn id(&self) -> &'static str { "minecraft:overworld" } }
 struct Game { orbs: Vec<ExperienceOrb>, remote: Option<()>, dim: Dim, added: Vec<u32>,
+              ticks: u64, orb_grid: OrbGrid,
               flip: bool, cancel: bool, asked: Vec<(u32, u32, i32, i32)>, merged: Vec<(u32, u32)>,
               // What a mod's merge hook writes with set_experience_orb: into's value and count,
               // and a change to the source's value that makes the decision stale.
@@ -82,7 +95,8 @@ fn orb(id: u32, x: f64, value: i32, ticks: u32) -> ExperienceOrb {
     ExperienceOrb { join: id, id, x, value, count: 1, age: 10, ticks }
 }
 fn game(orbs: Vec<ExperienceOrb>, flip: bool, cancel: bool) -> Game {
-    Game { orbs, remote: None, dim: Dim, added: vec![], flip, cancel, asked: vec![], merged: vec![],
+    Game { orbs, remote: None, dim: Dim, added: vec![], ticks: 0, orb_grid: OrbGrid,
+           flip, cancel, asked: vec![], merged: vec![],
            write: None, stale: false, seen: vec![] }
 }
 fn counted(id: u32, x: f64, value: i32, count: u32) -> ExperienceOrb {
