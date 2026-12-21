@@ -1,0 +1,2 @@
+# The lightning oxidizables test builds a World fixture from the prepared client resources.
+horizon-world level::tick::block_maps_tests::lightning_cleans_a_chain_that_only_the_oxidizables_map_names lib daily resources

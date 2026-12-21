@@ -6,8 +6,21 @@ use crate::level::tests::{World, fixture};
 use serde_json::json;
 use std::sync::Arc;
 
-/// Takes the maps off the shared fixture's behaviours however the test ends.
-struct Uninstall<'b>(&'b Behaviours);
+/// The tests that install maps share one fixture and `set_block_maps` replaces the whole slot:
+/// each holds this lock from its installation to its cleanup.
+static MAPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Takes the maps off the shared fixture's behaviours however the test ends, holding the maps'
+/// lock for as long.
+struct Uninstall<'b>(
+    &'b Behaviours,
+    #[allow(dead_code)] std::sync::MutexGuard<'static, ()>,
+);
+impl<'b> Uninstall<'b> {
+    fn new(behaviours: &'b Behaviours) -> Self {
+        Self(behaviours, MAPS.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
 impl Drop for Uninstall<'_> {
     fn drop(&mut self) {
         self.0.set_block_maps(None);
@@ -20,7 +33,7 @@ fn the_block_maps_drive_fire_weathering_waxing_and_scraping_until_a_reload_remov
     let f = fixture();
     let mut w = World::new(f);
     let b = w.b();
-    let _uninstall = Uninstall(b);
+    let _uninstall = Uninstall::new(b);
     // Blocks no other level test burns, weathers or waxes: the fixture's behaviours are shared.
     let end_stone = w.id("end_stone", &[]);
     let stair_props = [
@@ -137,4 +150,67 @@ fn the_block_maps_drive_fire_weathering_waxing_and_scraping_until_a_reload_remov
     // A reload whose packs give no maps installs none: vanilla's answers come back.
     b.set_block_maps(None);
     vanilla(&mut w);
+}
+
+/// A mod's own oxidation chain (a block that is not a weathering copper class, only in the
+/// `neoforge:oxidizables` map) is cleaned by lightning as vanilla's copper is: the struck block
+/// walks back to the chain's start.
+#[test]
+#[ignore = "daily"]
+fn lightning_cleans_a_chain_that_only_the_oxidizables_map_names() {
+    let f = fixture();
+    let mut w = World::new(f);
+    let b = w.b();
+    let _uninstall = Uninstall::new(b);
+    // Blocks no copper class covers; no other level test maps them.
+    let start = w.id("stone_bricks", &[]);
+    let middle = w.id("cracked_stone_bricks", &[]);
+    let end = w.id("mossy_stone_bricks", &[]);
+    let at = BlockPos::new(4, 8, 4);
+    let strike = |w: &mut World, from| {
+        w.put(at, from);
+        b.sim(&mut w.level, &mut w.ticks).lightning_clear_copper(at);
+        w.get(at)
+    };
+    // No map: the blocks are not copper, lightning leaves them.
+    assert_eq!(strike(&mut w, end), end);
+    let step = |to: &str| json!({ "next_oxidation_stage": to });
+    let (to_middle, to_end) = (
+        step("minecraft:cracked_stone_bricks"),
+        step("minecraft:mossy_stone_bricks"),
+    );
+    let rank = |name: &str| {
+        b.table
+            .block_by_name(name)
+            .map_or(u32::MAX, |id| u32::from(id.0))
+    };
+    b.set_block_maps(Some(Arc::new(BlockMaps::from_values(
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        [
+            ("minecraft:stone_bricks", &to_middle),
+            ("minecraft:cracked_stone_bricks", &to_end),
+        ],
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        rank,
+    ))));
+    // The struck end of the chain goes all the way back to its start, a middle one too.
+    assert_eq!(strike(&mut w, end), start);
+    assert_eq!(strike(&mut w, middle), start);
+    // The chain's own start has no earlier stage: it stays.
+    assert_eq!(strike(&mut w, start), start);
+    // A stage with a block entity is left as it is: the earlier stage would drop its data.
+    let furnace = w.id("furnace", &[("facing", "north"), ("lit", "false")]);
+    let blast = w.id("blast_furnace", &[("facing", "north"), ("lit", "false")]);
+    let to_blast = step("minecraft:blast_furnace");
+    b.set_block_maps(Some(Arc::new(BlockMaps::from_values(
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        [("minecraft:furnace", &to_blast)],
+        std::iter::empty::<(&str, &serde_json::Value)>(),
+        rank,
+    ))));
+    assert_eq!(strike(&mut w, blast), blast);
+    assert_ne!(furnace, blast);
+    // Taking the maps away puts vanilla's answer back.
+    b.set_block_maps(None);
+    assert_eq!(strike(&mut w, end), end);
 }

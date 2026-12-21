@@ -172,7 +172,8 @@ chain that loops only alternates there. Lightning resets a struck block along th
 inverse. So that mod data can never hang it, an oxidation chain that loops (a block that is its own
 next stage included) is refused at load with an error naming `neoforge:oxidizables` and the
 blocks, and those blocks get no scraping step; the lightning walk also stops where it would come
-back to a block it already passed. Lightning's waxed check, the carved pumpkin and the copper chest
+back to a block it already passed. A block the oxidation map names (as a stage or as a next stage) counts as weathering
+copper for the strike, so a mod's own chain is cleaned too. Lightning's waxed check, the carved pumpkin and the copper chest
 keep vanilla's own lists. A block the maps don't name keeps vanilla's behaviour.
 
 `generate_block_transform`, `neoforge:transformables` and `block_transform_appenders` are not read
