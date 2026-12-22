@@ -180,6 +180,17 @@ impl PrimedTnt {
         // move went through, not only those its box ends in.
         let mut tops = Vec::new();
         let dims = horizon_client::pose::Dimensions::from_array(self.dims());
+        // Only these act on TNT inside them: a move whose cells hold none is not swept.
+        use horizon_items::blocks::contact::{BUBBLE_COLUMN, COBWEB, POWDER_SNOW};
+        let near = horizon_client::block_contact::contacts_moving(
+            world,
+            facts,
+            dims.bounds(from),
+            dims.bounds(self.position),
+        );
+        if near & (BUBBLE_COLUMN | COBWEB | POWDER_SNOW) == 0 {
+            return tops;
+        }
         let effects = horizon_client::falling_block::apply_effects_from_blocks_of(
             horizon_client::falling_block::Effects {
                 bounds: move |p| dims.bounds(p),

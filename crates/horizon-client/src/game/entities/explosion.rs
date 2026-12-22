@@ -1613,7 +1613,11 @@ impl Game<'_> {
                 listed_at += 1;
                 self.blast_handle(id).map(|handle| (id, handle))
             } else {
-                let Some(next) = self.next_entity_id(&mut cursor) else {
+                // Out of reach, `blast_hit` answers `None` and only a
+                // projectile is looked at again.
+                let Some(next) = self.next_entity_id(&mut cursor, |p| {
+                    blast_distance(center, [p.x, p.y, p.z]) / diameter > 1.0
+                }) else {
                     break;
                 };
                 Some(next)
