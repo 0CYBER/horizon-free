@@ -1953,15 +1953,7 @@ impl ArgType {
                 // ObjectiveCriteria.byName: statistics resolve to their canonical name.
                 match horizon_client_core::scoreboard::criteria_by_name(id, reg) {
                     Ok(Some(canonical)) => Arg::Str(canonical),
-                    Ok(None) => {
-                        reader.cursor = start;
-                        return Err(CommandError::tr_at(
-                            "argument.criteria.invalid",
-                            &[&id],
-                            reader,
-                        ));
-                    }
-                    Err(_) => {
+                    Ok(None) | Err(_) => {
                         reader.cursor = start;
                         return Err(CommandError::tr_at(
                             "argument.criteria.invalid",
