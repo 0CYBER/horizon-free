@@ -1006,8 +1006,12 @@ impl<'g, H: LevelHost> Level<'g, H> {
         {
             return result;
         }
-        let [qx, qy, qz] = self.host.biome_zoom.quart_at_block(pos);
-        let result = self.noise_biome_id(qx << 2, qy << 2, qz << 2);
+        // Near a chunk's edge the candidate cells most often agree too.
+        let [cx, cy, cz] = self.w.world.agreed_zoom_cell(x, y, z).unwrap_or_else(|| {
+            let quart = self.host.biome_zoom.quart_at_block(pos);
+            quart.map(|q| q << 2)
+        });
+        let result = self.noise_biome_id(cx, cy, cz);
         self.last_zoom.set(Some((pos, result)));
         result
     }

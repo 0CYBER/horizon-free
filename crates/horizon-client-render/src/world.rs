@@ -788,6 +788,57 @@ impl World {
         let y = y.clamp(self.shape.min_y, self.shape.max_y() - 1);
         Some(self.chunks.get_chunk(x >> 4, z >> 4)?.biome(x, y, z))
     }
+    /// A block in one of the eight noise cells `BiomeManager.getBiome`'s zoom picks from for
+    /// this block, when all eight hold the same biome: the biome there is then the zoom's
+    /// answer whichever cell it picks. `None` where they differ or a chunk isn't loaded.
+    pub fn agreed_zoom_cell(&self, x: i32, y: i32, z: i32) -> Option<[i32; 3]> {
+        let base = [x, y, z].map(|v| v.wrapping_sub(2) >> 2);
+        // Each cell's block on both sides of an axis, as `noise_biome` is asked for it.
+        let [xs, ys, zs] = base.map(|q| [q << 2, q.wrapping_add(1) << 2]);
+        let ys = ys.map(|y| y.clamp(self.shape.min_y, self.shape.max_y() - 1));
+        let cell = Some(base.map(|q| q << 2));
+        // Most often each section reached holds one biome, and one look at each
+        // answers for its cells.
+        let mut first = None;
+        let [cxs, czs] = [xs, zs].map(|pair| pair.map(|v| v >> 4));
+        'sections: {
+            for (i, &cx) in cxs.iter().enumerate() {
+                for (k, &cz) in czs.iter().enumerate() {
+                    if (i == 1 && cx == cxs[0]) || (k == 1 && cz == czs[0]) {
+                        continue;
+                    }
+                    let chunk = self.chunks.get_chunk(cx, cz)?;
+                    let (low, biome) = chunk.section_single_biome(ys[0]);
+                    let Some(biome) = biome else { break 'sections };
+                    if *first.get_or_insert(biome) != biome {
+                        return None;
+                    }
+                    let (high, biome) = chunk.section_single_biome(ys[1]);
+                    if high != low {
+                        let Some(biome) = biome else { break 'sections };
+                        if first != Some(biome) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            return cell;
+        }
+        // A section with several biomes: read the eight cells themselves.
+        let mut first = None;
+        for x in xs {
+            for z in zs {
+                let chunk = self.chunks.get_chunk(x >> 4, z >> 4)?;
+                for y in ys {
+                    let biome = chunk.biome(x, y, z);
+                    if *first.get_or_insert(biome) != biome {
+                        return None;
+                    }
+                }
+            }
+        }
+        cell
+    }
     /// One above the highest block Y the level's chunks hold.
     pub fn top_y(&self) -> i32 {
         self.layout().max_y()
@@ -1896,6 +1947,49 @@ mod tests {
             assert_eq!(world.noise_biome(9, y, 9), Some(biome), "y {y}");
         }
         assert_eq!(world.noise_biome(16, 0, 0), None);
+    }
+
+    /// Wherever the eight candidate cells agree, the zoom's own choice holds
+    /// that same biome, across chunk, section and level edges.
+    #[test]
+    fn agreed_zoom_cell_reads_the_zoomed_biome() {
+        use horizon_core::{biome::BiomeZoom, position::BlockPos};
+        let mut world = World::new(BlockStateId(0), 0);
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let mut chunk = Chunk::empty(cx, cz);
+                // The lower sections keep their single-value palettes.
+                for qy in 8..SECTIONS as i32 * 4 {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            // Patches a few cells wide, so both outcomes occur.
+                            let patch = ((cx * 4 + qx) >> 2) + (qy >> 3) + ((cz * 4 + qz) >> 1);
+                            chunk.set_biome_cell(qx, qy, qz, patch.rem_euclid(3) as u16);
+                        }
+                    }
+                }
+                world.chunks.insert((cx, cz), Arc::new(chunk));
+            }
+        }
+        let zoom = BiomeZoom::new(0x0123_4567_89ab_cdef);
+        let (mut agreed, mut differed) = (0, 0);
+        for x in -13..29 {
+            for z in -13..29 {
+                for y in (MIN_Y - 3..MIN_Y + 48).chain(316..324) {
+                    let chosen = zoom.quart_at_block(BlockPos::new(x, y, z)).map(|q| q << 2);
+                    let zoomed = world.noise_biome(chosen[0], chosen[1], chosen[2]);
+                    match world.agreed_zoom_cell(x, y, z) {
+                        Some([x, y, z]) => {
+                            agreed += 1;
+                            assert_eq!(world.noise_biome(x, y, z), zoomed);
+                        }
+                        None => differed += 1,
+                    }
+                }
+            }
+        }
+        assert!(agreed > 0 && differed > 0, "{agreed} {differed}");
+        assert_eq!(world.agreed_zoom_cell(31, 0, 0), None, "unloaded chunk");
     }
 
     /// A box misses a state only where no section it reaches lists it, and
