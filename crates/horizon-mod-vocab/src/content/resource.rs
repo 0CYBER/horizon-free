@@ -640,6 +640,9 @@ pub struct Overanswered {
 /// `from`, and a move `to` takes only part of is tried again with that part (a cauldron gives
 /// whole thirds). A handler answering more than it was asked has its move undone and ends the
 /// moving with [`Overanswered`].
+///
+/// Use [`move_resources_with_host`] when `filter` needs access to `host` to consult host-backed
+/// container or world rules.
 pub fn move_resources<R>(
     host: &mut dyn ServerHost,
     from: &Capability<dyn ResourceHandler<R>>,
@@ -648,13 +651,29 @@ pub fn move_resources<R>(
     max: u32,
     tx: &Transaction,
 ) -> Result<u32, Overanswered> {
+    move_resources_with_host(host, from, to, |_, resource| filter(resource), max, tx)
+}
+
+/// Like [`move_resources`], passing `host` to `filter` alongside each candidate resource so
+/// selection can consult host-backed container or world rules.
+pub fn move_resources_with_host<R>(
+    host: &mut dyn ServerHost,
+    from: &Capability<dyn ResourceHandler<R>>,
+    to: &Capability<dyn ResourceHandler<R>>,
+    mut filter: impl FnMut(&mut dyn ServerHost, &R) -> bool,
+    max: u32,
+    tx: &Transaction,
+) -> Result<u32, Overanswered> {
     let _ = tx;
     let mut moved = 0;
     for index in 0..from.size(host) {
         while moved < max {
-            let Some(resource) = from.resource(host, index).filter(|r| filter(r)) else {
+            let Some(resource) = from.resource(host, index) else {
                 break;
             };
+            if !filter(host, &resource) {
+                break;
+            }
             let want = (max - moved).min(from.amount(host, index));
             let went = move_once(
                 host,

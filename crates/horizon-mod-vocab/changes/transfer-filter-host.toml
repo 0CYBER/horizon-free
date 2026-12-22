@@ -1,0 +1,6 @@
+ids = [
+    "fn:move_resources_with_host",
+    "fn:transfer_matching_with_host",
+]
+why = "Resource transfer filters in move_resources and transfer_matching only receive the candidate resource while the transfer holds the mutable ServerHost borrow, preventing predicates from consulting host-backed container or world rules. Additive move_resources_with_host and transfer_matching_with_host pass &mut dyn ServerHost alongside each candidate resource."
+migrate = "Additive. Existing move_resources and transfer_matching calls are unchanged; use move_resources_with_host or transfer_matching_with_host when the selection predicate needs &mut dyn ServerHost."

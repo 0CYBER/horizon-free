@@ -464,11 +464,27 @@ pub fn transfer(
 /// full page ([`MAX_STORAGE_PAGE`]) at a time, into the one page this call allocates, and each
 /// kind moved with [`transfer`]; a pass that moved something is followed by another, as a kind
 /// emptied mid-listing can shift another past the cursor.
+///
+/// Use [`transfer_matching_with_host`] when `filter` needs access to `host` to consult
+/// host-backed container or world rules.
 pub fn transfer_matching(
     host: &mut dyn ServerHost,
     from: &Capability<dyn ItemStorage>,
     to: &Capability<dyn ItemStorage>,
     filter: impl Fn(&ItemResource) -> bool,
+    max: u64,
+    tx: &Transaction,
+) -> Result<u64, StorageError> {
+    transfer_matching_with_host(host, from, to, |_, resource| filter(resource), max, tx)
+}
+
+/// Like [`transfer_matching`], passing `host` to `filter` alongside each candidate resource so
+/// selection can consult host-backed container or world rules.
+pub fn transfer_matching_with_host(
+    host: &mut dyn ServerHost,
+    from: &Capability<dyn ItemStorage>,
+    to: &Capability<dyn ItemStorage>,
+    mut filter: impl FnMut(&mut dyn ServerHost, &ItemResource) -> bool,
     max: u64,
     tx: &Transaction,
 ) -> Result<u64, StorageError> {
@@ -478,13 +494,12 @@ pub fn transfer_matching(
         let (mut cursor, mut moved_in_pass) = (Some(0), 0);
         while let Some(at) = cursor {
             cursor = from.page(host, at, &mut page)?;
-            for (resource, _) in page
-                .entries()
-                .iter()
-                .filter(|(resource, _)| filter(resource))
-            {
+            for (resource, _) in page.entries() {
                 if moved == max {
                     return Ok(moved);
+                }
+                if !filter(host, resource) {
+                    continue;
                 }
                 let went = transfer(host, from, to, resource, max - moved, tx)?;
                 moved += went;
@@ -818,6 +833,33 @@ mod tests {
         assert_eq!(moved, Ok(27));
         assert_eq!(from.amount(host, &r[0]), Ok(30));
         assert_eq!(into_store.held.borrow().get(&r[0]), None);
+    }
+
+    #[test]
+    fn transfer_matching_with_host_lets_the_filter_consult_host_state() {
+        let (mut host, r) = host_with(&["minecraft:stone", "minecraft:dirt"]);
+        chest(
+            &mut host,
+            [0, 64, 0],
+            &[Some((&r[0], 30)), Some((&r[1], 20)), Some((&r[1], 7))],
+        );
+        let from = storage_at(&mut host, [0, 64, 0]);
+        let (into_store, into) = bulk(u64::MAX, &[(&r[1], 5)]);
+        let host: &mut dyn ServerHost = &mut host;
+        let moved = host.transaction(|host, tx| {
+            transfer_matching_with_host(
+                host,
+                &from,
+                &into,
+                |host, res| into.amount(host, res).unwrap_or(0) > 0,
+                u64::MAX,
+                tx,
+            )
+        });
+        assert_eq!(moved, Ok(27));
+        assert_eq!(from.amount(host, &r[0]), Ok(30));
+        assert_eq!(into_store.held.borrow().get(&r[0]), None);
+        assert_eq!(into_store.held.borrow().get(&r[1]), Some(&32));
     }
 
     #[test]

@@ -5,5 +5,6 @@ pub use content::attached_storage::{
 pub use content::resource::{
     ComponentId, EnchantmentEffect, ItemAttackRange, ItemBar, ItemDamageSource, ItemRarity,
     ItemResource, Overanswered, PREVENT_ARMOR_CHANGE, ResourceHandler, move_resources,
+    move_resources_with_host,
 };
 pub use content::resource_wrappers::{ExtractionOnly, InsertionOnly, SingleIndex};
