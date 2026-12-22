@@ -6951,7 +6951,12 @@ impl Hub {
                 S::UseItemOn(p) => {
                     self.block_used(i, p.pos, p.face);
                     let waiting = self.guests[i].awaiting_teleport.is_some();
-                    self.guests.update(i, |g| g.use_on_waits.push_back(waiting));
+                    self.guests.update(i, |g| {
+                        g.use_on_waits.push_back(waiting);
+                        if let Some(record) = g.record.as_mut() {
+                            record.block_used(p.sequence);
+                        }
+                    });
                     events.push(HostEvent::Packet(conn, Box::new(S::UseItemOn(p))));
                     *held = self.move_queued(i);
                 }

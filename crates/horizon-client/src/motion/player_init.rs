@@ -117,6 +117,7 @@ impl PlayerMotion {
             speed: 0.0,
             item_use_speed: None,
             item_use_slows_sprint: false,
+            slippery: false,
             nudge: [None; 2],
             last_climbable: None,
             on_climbable: false,

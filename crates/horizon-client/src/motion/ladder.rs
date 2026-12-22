@@ -93,6 +93,7 @@ impl LivingAirWorld for MotionWorld<'_, '_, '_> {
         let mut friction = self.resources.blocks.get(state)?.coefficients.friction;
         let (context, id) = (self.loop_context, self.player.entity_id as u32);
         native_friction(context, id, "minecraft:player", p, state, &mut friction);
+        self.player.slippery = friction > 0.6;
         Ok(friction)
     }
     fn friction_modifier(&mut self) -> Result<f64> {

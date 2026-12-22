@@ -1560,3 +1560,84 @@ fn a_false_ground_claim_is_still_the_ground_checks() {
     assert!(ground >= 5, "{}", claims.lines.join("\n"));
     assert!(prediction >= 5, "{}", claims.lines.join("\n"));
 }
+
+/// A carrot clicked on stone can't be planted and is eaten: the server ties the meal to the tick of
+/// the block packet, with either hand. A click that starts none leaves its tick alone.
+#[test]
+fn a_meal_started_on_a_block_marks_the_tick_of_its_packet() {
+    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+        return;
+    }
+    for (item, off_hand) in [("carrot", false), ("carrot", true), ("stick", false)] {
+        mod_platform::testing::with_mods(Vec::new().into(), || {
+            with_game(|game| {
+                let at = Vec3::new(8.5, f64::from(FLOOR), 8.5);
+                let mut floor = |put: &mut dyn FnMut(i32, i32, i32, &str)| {
+                    blocks(Terrain::Ice, &mut Rng::new(1), put);
+                };
+                let mut bench = Bench::new(game, &mut floor, at);
+                let stack = ItemStack::new(&format!("minecraft:{item}"), 8);
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(CONN, |g| {
+                    if off_hand {
+                        g.offhand = Some(stack);
+                    } else {
+                        g.inventory[g.selected] = Some(stack);
+                    }
+                    g.food = 10;
+                })
+                .unwrap();
+                Bench::send(
+                    game,
+                    S::UseItemOn(play::UseItemOn {
+                        hand: i32::from(off_hand),
+                        pos: [8, FLOOR - 1, 9],
+                        face: 1,
+                        cursor: [0.5, 1.0, 0.5],
+                        inside: false,
+                        world_border: false,
+                        sequence: 9000,
+                    }),
+                );
+                bench.client_tick(game, 0, 0.0, 0.0, None, None);
+                bench.server_tick(game);
+                let g = game.lan.as_ref().unwrap().hub.guest(CONN).unwrap();
+                let record = g.record.as_deref().unwrap();
+                let used: Vec<_> = record.ticks().filter(|t| t.used == Some(true)).collect();
+                if item == "carrot" {
+                    assert_eq!(used.len(), 1, "off hand {off_hand}");
+                    assert_eq!(used[0].slowed, Some((0.2, true)));
+                    assert_eq!(g.heard_use, Some(off_hand));
+                } else {
+                    assert!(used.is_empty() && g.heard_use.is_none());
+                }
+                assert_eq!(record.awaiting_judgement(), 0);
+                // A dead player's click is dropped before anything judges it.
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(CONN, |g| {
+                        g.record.as_mut().unwrap().block_used(9001);
+                        g.dead = true;
+                    })
+                    .unwrap();
+                game.lan_guest_packet(
+                    CONN,
+                    S::UseItemOn(play::UseItemOn {
+                        hand: 0,
+                        pos: [8, FLOOR - 1, 9],
+                        face: 1,
+                        cursor: [0.5, 1.0, 0.5],
+                        inside: false,
+                        world_border: false,
+                        sequence: 9001,
+                    }),
+                );
+                let g = game.lan.as_ref().unwrap().hub.guest(CONN).unwrap();
+                assert_eq!(g.record.as_ref().unwrap().awaiting_judgement(), 0);
+                bench.finish(game);
+            });
+        });
+    }
+}

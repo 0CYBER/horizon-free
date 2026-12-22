@@ -570,6 +570,9 @@ pub struct PlayerMotion {
     /// `LocalPlayer.isSlowDueToUsingItem`: an item in use whose `use_effects`
     /// do not allow sprinting.
     pub item_use_slows_sprint: bool,
+    /// The ground the last tick on it pushed off from holds less than a normal block does (ice,
+    /// slime): momentum carries far on it.
+    pub slippery: bool,
     /// `LocalPlayer.moveTowardsClosestSpace`'s new x and z speeds this tick,
     /// worked out by the caller (which knows the blocks); applied before the
     /// move.

@@ -404,6 +404,7 @@ pub fn put_body(w: &mut W, body: &PlayerMotion) {
         speed,
         item_use_speed,
         item_use_slows_sprint,
+        slippery: _,
         nudge,
         last_climbable,
         on_climbable,
@@ -1124,6 +1125,7 @@ pub fn put_replay(w: &mut W, replay: &Replay) {
         lag_credit,
         lag_drift,
         paid: _,
+        shoved: _,
         launch,
         held,
         seen_use,
@@ -1214,6 +1216,7 @@ pub fn get_replay(r: &mut R, mut template: PlayerMotion) -> Result<Replay> {
     }
     Ok(Replay {
         paid: None,
+        shoved: 0,
         body,
         said,
         agreed,

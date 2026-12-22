@@ -148,6 +148,10 @@ pub struct ClientTick {
     pub slowed: Option<(f32, bool)>,
 }
 
+/// The most use packets waiting for the game's judgement ([`Record::judged`]). The game judges
+/// each in the server tick that heard it, so only a flood reaches this.
+const JUDGING_KEPT: usize = 1024;
+
 /// A player's last client ticks.
 #[derive(Clone, Debug, Default)]
 pub struct Record {
@@ -166,8 +170,8 @@ pub struct Record {
     /// The ticks ended before the client's last ServerboundUseItemPacket.
     pub(super) used: Option<u64>,
     /// The use packets heard that the game hasn't judged yet: each one's sequence and the ticks
-    /// ended before it, oldest first, at most [`KEPT`].
-    pub(super) judging: VecDeque<(i32, u64)>,
+    /// ended before it, oldest first, at most [`JUDGING_KEPT`].
+    pub(super) judging: VecDeque<(i32, u64, bool)>,
     /// Where an accepted teleport put the player, until the replay starts again from there.
     pub(super) restart: Option<Restart>,
     /// What the server changed, with the server tick that sent it, oldest first.
@@ -340,23 +344,42 @@ impl Record {
         self.note(|| Op::Used(sequence));
         self.used = Some(self.ended);
         (self.current.used, self.current.slowed) = (Some(true), None);
-        if self.judging.len() == KEPT {
-            self.judging.pop_front();
+        self.await_judgement(sequence, false);
+    }
+
+    /// ServerboundUseItemOnPacket `sequence`, heard in the tick being heard. It may start a use
+    /// (food that plants, a brush), which only the game can tell: the tick is a use's once
+    /// [`Self::judged`] says one started.
+    pub fn block_used(&mut self, sequence: i32) {
+        self.note(|| Op::BlockUsed(sequence));
+        self.await_judgement(sequence, true);
+    }
+
+    fn await_judgement(&mut self, sequence: i32, on_block: bool) {
+        // The new one is left out: the older ones, a meal's start among them, keep their place.
+        if self.judging.len() < JUDGING_KEPT {
+            self.judging.push_back((sequence, self.ended, on_block));
         }
-        self.judging.push_back((sequence, self.ended));
     }
 
     /// What the server made of use packet `sequence` once it handled it: the slowdown of the item it
     /// started (the speed, and whether it stops a sprint), none where it started none (refused, or a
-    /// use over at once). The tick the use came in moves so from the use on, while it is kept.
+    /// use over at once). The tick the use came in moves so from the use on, while it is kept. A
+    /// packet on a block that started none leaves its tick as it was.
     pub fn judged(&mut self, sequence: i32, slowed: Option<(f32, bool)>) {
         self.note(|| Op::Judged(sequence, slowed));
-        let Some(k) = self.judging.iter().position(|&(s, _)| s == sequence) else {
+        let Some(k) = self.judging.iter().position(|&(s, ..)| s == sequence) else {
             return;
         };
-        let Some((_, at)) = self.judging.remove(k) else {
+        let Some((_, at, on_block)) = self.judging.remove(k) else {
             return;
         };
+        if on_block {
+            if slowed.is_none() {
+                return;
+            }
+            self.used = self.used.max(Some(at));
+        }
         let first = self.ended - self.ticks.len() as u64;
         let tick = if at == self.ended {
             Some(&mut self.current)
@@ -366,7 +389,23 @@ impl Record {
         };
         if let Some(tick) = tick {
             tick.slowed = slowed;
+            if on_block {
+                tick.used = Some(true);
+            }
         }
+    }
+
+    /// The game is done with use packet `sequence`: one it dropped or refused before judging it
+    /// started nothing.
+    pub fn dismiss(&mut self, sequence: i32) {
+        if self.judging.iter().any(|&(s, ..)| s == sequence) {
+            self.judged(sequence, None);
+        }
+    }
+
+    /// Use packets still waiting for the game's judgement.
+    pub fn awaiting_judgement(&self) -> usize {
+        self.judging.len()
     }
 
     /// The ticks ended before the client's last ServerboundUseItemPacket.

@@ -475,6 +475,40 @@ impl Game<'_> {
         }
     }
 
+    /// The inventory slot of the item guest `conn` uses on the server, if it uses one.
+    pub(super) fn guest_using(&self, conn: u32) -> Option<usize> {
+        let play = self.lan.as_ref()?.play.get(&conn)?;
+        play.using().map(|(slot, _)| slot)
+    }
+
+    /// What the server made of guest `conn`'s use-on-block packet `sequence` for `hand`, `before`
+    /// being what it used when the packet came: the record's tick of the packet is a use's where
+    /// the packet started one with that hand, and its release is then listened for.
+    pub(super) fn guest_block_use_judged(
+        &mut self,
+        conn: u32,
+        sequence: i32,
+        hand: horizon_client::first_person::Hand,
+        before: Option<usize>,
+    ) {
+        let off_hand = hand == horizon_client::first_person::Hand::Off;
+        let started = before.is_none()
+            && self
+                .guest_using(conn)
+                .is_some_and(|slot| (slot == super::shield::OFFHAND_SLOT) == off_hand);
+        let slowed = started.then(|| self.guest_use_slowdown(conn)).flatten();
+        if let Some(host) = self.lan.as_mut() {
+            let _ = host.hub.update_guest(conn, |g| {
+                if started {
+                    g.heard_use = Some(off_hand);
+                }
+                if let Some(record) = g.record.as_deref_mut() {
+                    record.judged(sequence, slowed);
+                }
+            });
+        }
+    }
+
     /// ServerboundUseItemPacket from guest `conn` for `off_hand` or the main hand, before the
     /// server's own use: a Riptide trident there, not one use from breaking (`TridentItem.use`),
     /// is a charge the client may have started. Any other use ends one (a client that charges

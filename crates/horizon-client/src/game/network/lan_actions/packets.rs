@@ -168,6 +168,25 @@ impl Game<'_> {
 
     /// A packet from a guest that the hub does not handle itself.
     pub(in crate::game) fn lan_guest_packet(&mut self, conn: u32, packet: S) {
+        let used = match &packet {
+            S::UseItemOn(p) => Some(p.sequence),
+            S::UseItem(p) => Some(p.sequence),
+            _ => None,
+        };
+        self.handle_guest_packet(conn, packet);
+        // However it was handled, dropped or refused, the prediction waits for it no longer.
+        if let Some(sequence) = used
+            && let Some(host) = self.lan.as_mut()
+        {
+            let _ = host.hub.update_guest(conn, |g| {
+                if let Some(record) = g.record.as_deref_mut() {
+                    record.dismiss(sequence);
+                }
+            });
+        }
+    }
+
+    fn handle_guest_packet(&mut self, conn: u32, packet: S) {
         // A crossing the hub's move check passed; a dead player's is refused, not dropped.
         if let S::CustomPayload(p) = &packet
             && p.channel == horizon_protocol::passage_sync::CROSS_CHANNEL
@@ -717,7 +736,10 @@ impl Game<'_> {
                 let hand = if p.hand == 1 { Hand::Off } else { Hand::Main };
                 // An item put in a decorated pot: the ledger sees the hand and the pot.
                 let observation = self.provenance_pot_before(conn, hit.pos);
+                let using = self.guest_using(conn);
                 let _ = self.guest_use_item_on(conn, gi, hit, hand);
+                // A use this packet started (food that plants, a brush), for the prediction.
+                self.guest_block_use_judged(conn, p.sequence, hand, using);
                 if let Some(host) = self.lan.as_mut() {
                     host.hub.guests.update(gi, |g| g.use_on_waiting = None);
                 }
