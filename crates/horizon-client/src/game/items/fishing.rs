@@ -479,13 +479,7 @@ impl Game<'_> {
     }
     /// Exercise the actual rod-use path with a table without a named sequence.
     pub(super) fn fishing_fallback_reference(&mut self) -> Vec<serde_json::Value> {
-        let rod = ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: Arc::from("minecraft:fishing_rod"),
-            count: 1,
-            damage: 0,
-            extra: None,
-        };
+        let rod = ItemStack::new("minecraft:fishing_rod", 1);
         let mut rows = Vec::new();
         for seed in [0_i64, 1, 42, 123456789, -1] {
             let position = self.player.as_ref().expect("harness player").position;
@@ -544,13 +538,9 @@ impl Game<'_> {
         let x = f64::from(block[0]) + 0.5;
         let z = f64::from(block[2]) + 0.5;
         self.player.as_mut().unwrap().position = Vec3::new(x, 300.0, z - 2.0);
-        let old_offhand = self.offhand.replace(ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: Arc::from("minecraft:fishing_rod"),
-            count: 1,
-            damage: 0,
-            extra: None,
-        });
+        let old_offhand = self
+            .offhand
+            .replace(ItemStack::new("minecraft:fishing_rod", 1));
         let old_hook = self.hook.extract();
         self.world.weather.raining = false;
         let mut rows = Vec::new();
