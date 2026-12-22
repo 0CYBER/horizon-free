@@ -1,0 +1,1 @@
+horizon-client game::lan_crafting::lan_crafting_teach_tests::a_guest_take_teaches_the_recipe_and_counts_the_amount_taken lib daily resources
