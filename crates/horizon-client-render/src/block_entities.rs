@@ -809,47 +809,28 @@ impl BlockEntities {
                 .carried
                 .insert(pos, carried);
         }
-        for pos in self
-            .asleep
-            .extract_if(|p| region_of(*p).is_some())
-            .collect::<Vec<_>>()
-        {
+        for pos in self.asleep.extract_if(|p| region_of(*p).is_some()) {
             if let Some(r) = region_of(pos) {
                 out[r].asleep.insert(pos);
             }
         }
-        for pos in self
-            .replaced
-            .extract_if(|p| region_of(*p).is_some())
-            .collect::<Vec<_>>()
-        {
+        for pos in self.replaced.extract_if(|p| region_of(*p).is_some()) {
             if let Some(r) = region_of(pos) {
                 out[r].replaced.insert(pos);
             }
         }
-        for pos in self
-            .boxes
-            .extract_if(|p| region_of(*p).is_some())
-            .collect::<Vec<_>>()
-        {
+        for pos in self.boxes.extract_if(|p| region_of(*p).is_some()) {
             if let Some(r) = region_of(pos) {
                 out[r].boxes.insert(pos);
             }
         }
-        for pos in self
-            .sign_editors
-            .extract_if(|p| region_of(*p).is_some())
-            .collect::<Vec<_>>()
-        {
+        for pos in self.sign_editors.extract_if(|p| region_of(*p).is_some()) {
             if let Some(r) = region_of(pos) {
                 out[r].sign_editors.insert(pos);
             }
         }
         for (chunk, set) in self.mods.iter_mut() {
-            for pos in set
-                .extract_if(|p| region_of(*p).is_some())
-                .collect::<Vec<_>>()
-            {
+            for pos in set.extract_if(|p| region_of(*p).is_some()) {
                 if let Some(r) = region_of(pos) {
                     out[r].mods.entry(*chunk).or_default().insert(pos);
                 }
