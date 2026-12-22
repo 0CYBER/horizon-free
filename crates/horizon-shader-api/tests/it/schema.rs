@@ -1433,19 +1433,19 @@ file = \"s.wgsl\"
     assert!(why.contains("a [material] or an [entity]"), "{why}");
 }
 
-/// A pack may declare 128 options: a ray-traced pack with pages for its water, clouds, sky,
-/// lights and materials declares about 80. The sample declares 5.
+/// A pack may declare 1024 options: a port of a full Iris ray-traced pack offers about 810. The
+/// sample declares 5.
 #[test]
-fn a_pack_declares_up_to_128_options() {
+fn a_pack_declares_up_to_1024_options() {
     let with = |extra: usize| {
         let options: String = (0..extra)
             .map(|i| format!("[[options]]\nid = \"o{i}\"\nname = \"O{i}\"\ntype = \"bool\"\ndefault = false\n"))
             .collect();
         format!("{}{options}", sample_text())
     };
-    let m = Manifest::parse(&with(123)).unwrap();
-    assert_eq!(m.options.len(), 128);
-    assert!(refused(&with(124)).contains("129 options; a pack may declare 128"));
+    let m = Manifest::parse(&with(1019)).unwrap();
+    assert_eq!(m.options.len(), 1024);
+    assert!(refused(&with(1020)).contains("1025 options; a pack may declare 1024"));
 }
 
 /// A `w`×`h` RGBA PNG, texel i being `[i, 0, 0, 255]`.

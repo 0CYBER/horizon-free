@@ -2321,7 +2321,7 @@ fn a_stage_holds_twenty_four_thousand_expressions() {
     );
 }
 
-/// The limits through the whole check, not the manifest alone: 40 post passes and 128 options,
+/// The limits through the whole check, not the manifest alone: 40 post passes and 1024 options,
 /// each option an `override` one pass reads, translate for every backend; one more pass or one
 /// more option and the pack is refused.
 #[test]
@@ -2353,13 +2353,13 @@ fn a_pack_at_the_post_and_option_limits_passes_the_check() {
         files.insert(MANIFEST.into(), manifest.into_bytes());
         Pack::from_files(files)
     };
-    let report = check(&pack(40, 128).unwrap()).unwrap();
+    let report = check(&pack(40, 1024).unwrap()).unwrap();
     let post = (report.stages.iter()).filter(|s| s.kind == StageKind::Post);
     assert_eq!(post.count(), 40);
-    let e = pack(41, 128).unwrap_err();
+    let e = pack(41, 1024).unwrap_err();
     assert!(e.contains("41 post passes; a pack may chain 40"), "{e}");
-    let e = pack(40, 129).unwrap_err();
-    assert!(e.contains("129 options; a pack may declare 128"), "{e}");
+    let e = pack(40, 1025).unwrap_err();
+    assert!(e.contains("1025 options; a pack may declare 1024"), "{e}");
 }
 
 /// A 0.2 pack with `[ray_tracing]` and the entity stage `entity` (no post pass, no material),
