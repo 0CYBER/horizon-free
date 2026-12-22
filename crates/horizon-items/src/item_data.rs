@@ -808,13 +808,7 @@ pub fn food_properties(
 
 impl ItemStack {
     pub fn new(item: &str, count: u32) -> Self {
-        Self {
-            item: Arc::from(item),
-            count,
-            damage: 0,
-            extra: None,
-            stack_id: horizon_core::provenance::StackId::NONE,
-        }
+        Self::new_arc(Arc::from(item), count)
     }
     /// [`Self::new`] for an id already held as an `Arc` (a mob's worn item):
     /// the stack takes the very allocation instead of copying the id again.
