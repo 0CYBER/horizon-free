@@ -39,6 +39,7 @@ pub struct Identity<'a> {
     pub name: &'a str,
     /// The handshake intent the client used (login or transfer): the game checks it itself.
     pub intent: i32,
+    pub connection_id: Option<&'a str>,
     pub properties: &'a [login::Property],
 }
 
@@ -62,7 +63,8 @@ pub fn login(game: SocketAddr, secret: &[u8], who: &Identity) -> Result<Backend,
     c.reader
         .set_read_timeout(Some(LOGIN_TIMEOUT))
         .map_err(down)?;
-    c.send(&intention(game, who.intent)).map_err(down)?;
+    c.send(&intention(game, who.intent, who.connection_id))
+        .map_err(down)?;
     c.send(
         &login::Serverbound::Hello(login::ServerHello {
             name: who.name.to_owned(),
@@ -120,10 +122,19 @@ pub fn login(game: SocketAddr, secret: &[u8], who: &Identity) -> Result<Backend,
 }
 
 /// The handshake a game at `game` is greeted with.
-pub fn intention(game: SocketAddr, intent: i32) -> Vec<u8> {
+fn intention(game: SocketAddr, intent: i32, connection_id: Option<&str>) -> Vec<u8> {
+    // Keep the backend address and forward only the parsed routing ID. The
+    // game applies its normal allowlist, including when the ID is absent.
+    let mut host = game.ip().to_string();
+    if let Some(id) = connection_id {
+        host.push('?');
+        host.push_str(handshake::CONNECTION_ID_KEY);
+        host.push('=');
+        host.push_str(&handshake::encode_query_component(id));
+    }
     handshake::Serverbound::Intention(handshake::Intention {
         protocol: PROTOCOL_VERSION,
-        host: game.ip().to_string(),
+        host,
         port: game.port(),
         intent,
     })
@@ -131,13 +142,14 @@ pub fn intention(game: SocketAddr, intent: i32) -> Vec<u8> {
 }
 
 /// The game's server list answer, as JSON, or why there is none.
-pub fn status_json(game: SocketAddr) -> Result<String, Failure> {
+pub fn status_json(game: SocketAddr, connection_id: Option<&str>) -> Result<String, Failure> {
     let mut c =
         Connection::connect(&game.ip().to_string(), game.port(), CONNECT_TIMEOUT).map_err(down)?;
     c.reader
         .set_read_timeout(Some(CONNECT_TIMEOUT))
         .map_err(down)?;
-    c.send(&intention(game, handshake::STATUS)).map_err(down)?;
+    c.send(&intention(game, handshake::STATUS, connection_id))
+        .map_err(down)?;
     c.send(&status::Serverbound::StatusRequest(super::wire::Empty).encode())
         .map_err(down)?;
     let (id, payload) = c.recv().map_err(down)?;
@@ -197,6 +209,28 @@ mod tests {
     use crate::proxy::wire::Reader;
 
     #[test]
+    fn transfer_keeps_only_the_routing_id_and_never_supplies_a_default() {
+        let game = "127.0.0.1:25565".parse().unwrap();
+        for (host, expected) in [
+            ("example?_id=a%26b&other=one", "127.0.0.1?_id=a%26b"),
+            ("example", "127.0.0.1"),
+            ("example?_id=%zz", "127.0.0.1"),
+        ] {
+            let id = handshake::connection_id(host);
+            let bytes = intention(game, handshake::TRANSFER, id.as_deref());
+            let hello = handshake::decode_intention(
+                i32::from(bytes[0]),
+                &bytes[1..],
+                handshake::PROXY_HOST_LIMIT,
+            )
+            .unwrap();
+            assert_eq!(hello.intent, handshake::TRANSFER);
+            assert_eq!(hello.host, expected);
+            assert_eq!(hello.port, game.port());
+        }
+    }
+
+    #[test]
     fn hmac_matches_rfc_4231_case_1() {
         let mac = hmac_sha256(&[0x0b; 20], b"Hi There");
         let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
@@ -213,6 +247,7 @@ mod tests {
             uuid: 0x069a79f444e94726a5befca90e38aaf5,
             name: "Steve",
             intent: handshake::LOGIN,
+            connection_id: None,
             properties: &[login::Property {
                 name: "textures".into(),
                 value: "e30=".into(),

@@ -3,6 +3,18 @@ use super::super::raw_backlog::BundlePart;
 use super::*;
 use crate::game::export::ExportIngress;
 
+/// The transfer packet carries its port separately. It belongs to the
+/// authority, before any query that will be replayed in the next handshake.
+fn transfer_address(host: &str, port: i32) -> String {
+    let (base, query) = host.split_at(host.find('?').unwrap_or(host.len()));
+    let (prefix, name) = base.split_at(base.rfind('@').map_or(0, |at| at + 1));
+    if name.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("{prefix}[{name}]:{port}{query}")
+    } else {
+        format!("{base}:{port}{query}")
+    }
+}
+
 #[inline(always)]
 fn backlog_item_overdue(queued_at: Instant, now: Instant) -> bool {
     now.saturating_duration_since(queued_at) >= BACKLOG_LIMIT
@@ -451,7 +463,7 @@ impl Game<'_> {
                     if let Some(r) = self.remote.as_mut()
                         && r.session.address != "local"
                     {
-                        r.transfer = Some(format!("{host}:{port}"));
+                        r.transfer = Some(transfer_address(&host, port));
                     }
                 }
                 Event::PackPush(p) => self.handle_pack_push(p),
@@ -556,6 +568,25 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn transfer_port_and_handshake_query_survive_reconnection_parsing() {
+        use horizon_protocol::servers::parse_address_with_query;
+
+        for (host, expected, suffix) in [
+            ("127.0.0.1?_id=panel", "127.0.0.1", "?_id=panel"),
+            ("panel@play.example", "play.example", "?_id=panel"),
+            ("[::1]?_id=a%3Ab&x=1", "::1", "?_id=a%3Ab&x=1"),
+            ("::1?_id=panel", "::1", "?_id=panel"),
+            ("play.example", "play.example", ""),
+        ] {
+            assert_eq!(
+                parse_address_with_query(&super::transfer_address(host, 25570)),
+                Some((expected.to_owned(), 25570, suffix.to_owned())),
+                "{host}"
+            );
+        }
+    }
+
     #[test]
     fn reconfiguration_prioritizes_incoming_tags_at_capacity() {
         use horizon_protocol::registry::MAX_TAG_REGISTRIES;

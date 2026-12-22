@@ -23,6 +23,82 @@ packet_enum!(Serverbound, crate::ids::handshake::serverbound { Intention(Intenti
 /// 1024 (26.4 and 26.4.1 alike).
 pub const PROXY_HOST_LIMIT: usize = 32767;
 
+/// The reserved host-query key that carries a connection id (26.4's
+/// `_id`, matched against the server's `allowed-connection-ids`).
+pub const CONNECTION_ID_KEY: &str = "_id";
+
+/// Decodes one `percent-encoded` query component; malformed `%` escapes and
+/// invalid UTF-8 are errors.
+fn percent_decode(text: &str) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let Some(hex) = bytes.get(i + 1..i + 3) else {
+                return Err("truncated percent-encoding in host query".into());
+            };
+            let hex =
+                std::str::from_utf8(hex).map_err(|_| "invalid percent-encoding".to_owned())?;
+            let byte = u8::from_str_radix(hex, 16)
+                .map_err(|_| "invalid percent-encoding in host query".to_owned())?;
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "host query is not UTF-8".into())
+}
+
+/// Encodes one query component with URI percent-encoding (unreserved characters
+/// stay; everything else is UTF-8 bytes as `%XX`).
+pub fn encode_query_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Parses the `key=value&...` query part of an intention host (without the
+/// leading `?`). Keys and values are percent-decoded; malformed escapes,
+/// invalid UTF-8 and control characters are refused. Unknown keys are kept.
+pub fn parse_host_query(query: &str) -> Result<Vec<(String, String)>, String> {
+    let mut params = Vec::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_key, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode(raw_key)?;
+        let value = percent_decode(raw_value)?;
+        if key.chars().any(char::is_control) || value.chars().any(char::is_control) {
+            return Err("control character in host query".into());
+        }
+        params.push((key, value));
+    }
+    Ok(params)
+}
+
+/// The `_id` value of an intention host's query, when it carries a well-formed
+/// one. A proxy's NUL-separated suffix is ignored, as for [`decode_intention`].
+pub fn connection_id(host: &str) -> Option<String> {
+    let host = host.split('\0').next().unwrap_or_default();
+    let (_, query) = host.split_once('?')?;
+    parse_host_query(query)
+        .ok()?
+        .into_iter()
+        .rev()
+        .find(|(key, _)| key == CONNECTION_ID_KEY)
+        .map(|(_, value)| value)
+}
+
 /// The handshake with its host read up to `host_limit` characters; anything but an intention, or bytes left
 /// over, is an error.
 pub fn decode_intention(id: i32, payload: &[u8], host_limit: usize) -> crate::Result<Intention> {
@@ -110,5 +186,19 @@ mod tests {
         })
         .encode();
         assert!(decode_intention(id, &over[1..], PROXY_HOST_LIMIT).is_err());
+    }
+
+    #[test]
+    fn connection_id_query_round_trips_and_refuses_malformed() {
+        assert_eq!(
+            connection_id("play.example?_id=my%20id&_o=a%3A1"),
+            Some("my id".into())
+        );
+        assert_eq!(connection_id("play.example"), None);
+        assert_eq!(connection_id("play.example?_id=x%00y"), None);
+        assert_eq!(connection_id("play.example?_id=%zz"), None);
+        assert_eq!(encode_query_component("a b&c/d"), "a%20b%26c%2Fd");
+        let host = format!("play.example?_id={}", encode_query_component("a b"));
+        assert_eq!(connection_id(&host).as_deref(), Some("a b"));
     }
 }

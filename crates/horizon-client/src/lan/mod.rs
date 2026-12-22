@@ -304,6 +304,9 @@ pub struct NetConfig {
     pub rate_limit: i32,
     /// enable-status: answer status pings.
     pub enable_status: bool,
+    /// allowed-connection-ids (empty: no gate): when non-empty, status and login handshakes
+    /// must carry a matching `_id` query in their host.
+    pub allowed_connection_ids: Vec<String>,
     pub hide_online_players: bool,
     /// server-icon.png (64x64 PNG bytes).
     pub favicon: Option<Vec<u8>>,
@@ -390,6 +393,7 @@ impl NetConfig {
             compression_threshold: 256,
             rate_limit: 0,
             enable_status: true,
+            allowed_connection_ids: Vec::new(),
             hide_online_players: false,
             favicon: None,
             secure_chat: None,
@@ -2845,6 +2849,119 @@ mod tests {
         );
         assert!(shared.reserved.lock().unwrap().is_empty(), "no leaked keys");
         assert_eq!(shared.connections.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn legacy_status_requires_a_listed_connection_id_when_configured() {
+        use std::io::Write;
+
+        let config = NetConfig {
+            allowed_connection_ids: vec!["panel".into()],
+            ..NetConfig::loopback(0, "Allowed".into(), 20)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let timeout = Duration::from_secs(5);
+        let address = format!("127.0.0.1:{}", lan.port);
+        for request in [&[0xFE][..], &[0xFE, 1]] {
+            let mut socket = TcpStream::connect(&address).unwrap();
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            socket.write_all(request).unwrap();
+            assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+        }
+        for suffix in ["", "?_id=wrong"] {
+            assert!(crate::net::ping_legacy(&format!("{address}{suffix}"), timeout).is_err());
+        }
+        let reply = crate::net::ping_legacy(&format!("panel@{address}"), timeout).unwrap();
+        assert_eq!(reply.motd, "Allowed");
+    }
+
+    /// allowed-connection-ids gates status and login: a handshake without a matching
+    /// `_id` query closes (status) or disconnects (login), while the listed id proceeds.
+    #[test]
+    fn allowed_connection_ids_gate_status_and_login() {
+        use horizon_protocol::packets::{Empty, handshake, login, status};
+        let config = NetConfig {
+            announce: false,
+            listen: false,
+            allowed_connection_ids: vec!["panel".into()],
+            ..NetConfig::loopback(0, "Allowed".into(), 20)
+        };
+        let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+        let shared = &lan.shared;
+        let connect = |host: &str, intent: i32, ip: &str| {
+            let (client, server) = socket_pair();
+            let thread =
+                admit(shared, server, SocketAddr::new(ip.parse().unwrap(), 25565)).expect("served");
+            let mut c = horizon_protocol::connection::Connection::from_stream(client).unwrap();
+            c.reader
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            c.send(
+                &handshake::Serverbound::Intention(handshake::Intention {
+                    protocol: horizon_protocol::PROTOCOL_VERSION,
+                    host: host.into(),
+                    port: 25565,
+                    intent,
+                })
+                .encode(),
+            )
+            .unwrap();
+            (c, thread)
+        };
+        for (n, host) in ["play.example", "play.example?_id=wrong"]
+            .into_iter()
+            .enumerate()
+        {
+            let (mut c, thread) =
+                connect(host, handshake::STATUS, &format!("203.0.113.{}", 60 + n));
+            c.send(&status::Serverbound::StatusRequest(Empty).encode())
+                .unwrap();
+            assert!(c.recv().is_err(), "status for {host} must not answer");
+            drop(c);
+            thread.join().unwrap();
+        }
+        let (mut c, thread) = connect("play.example?_id=panel", handshake::STATUS, "203.0.113.62");
+        c.send(&status::Serverbound::StatusRequest(Empty).encode())
+            .unwrap();
+        let (id, payload) = c.recv().unwrap();
+        assert!(matches!(
+            status::Clientbound::decode(id, &payload).unwrap(),
+            status::Clientbound::StatusResponse(_)
+        ));
+        drop(c);
+        thread.join().unwrap();
+        let login_reply = |host: &str, ip: &str| {
+            let (mut c, thread) = connect(host, handshake::LOGIN, ip);
+            c.send(
+                &login::Serverbound::Hello(login::ServerHello {
+                    name: "Guest".into(),
+                    uuid: horizon_protocol::crypto::offline_uuid("Guest"),
+                })
+                .encode(),
+            )
+            .unwrap();
+            let reply = loop {
+                let (id, payload) = c.recv().unwrap();
+                match login::Clientbound::decode(id, &payload).unwrap() {
+                    // 26.4 turns compression on with LoginFinished's options, not here.
+                    login::Clientbound::SetupCompression(_) => {}
+                    other => break other,
+                }
+            };
+            drop(c);
+            thread.join().unwrap();
+            reply
+        };
+        let wrong = login_reply("play.example?_id=wrong", "203.0.113.63");
+        assert!(
+            matches!(wrong, login::Clientbound::Disconnect(_)),
+            "wrong _id login: {wrong:?}"
+        );
+        let allowed = login_reply("play.example?_id=panel", "203.0.113.64");
+        assert!(
+            matches!(allowed, login::Clientbound::LoginFinished(_)),
+            "matching _id login: {allowed:?}"
+        );
     }
 
     fn flood_lan(log_ips: bool) -> (Lan, Arc<Mutex<Vec<String>>>) {

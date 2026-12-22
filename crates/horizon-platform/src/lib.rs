@@ -135,7 +135,8 @@ pub mod title {
 #[cfg(feature = "protocol")]
 pub mod servers {
     pub use horizon_protocol::servers::{
-        ServerEntry, load, lock, parse_address, prepend, remove_where, save,
+        ServerEntry, load, lock, parse_address, parse_address_with_query, prepend, remove_where,
+        save,
     };
 }
 

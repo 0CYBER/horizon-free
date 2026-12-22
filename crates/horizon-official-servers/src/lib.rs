@@ -59,9 +59,10 @@ pub const OFFICIAL_SERVER: (&str, &str) = ("Horizon Official", horizon_addresses
 /// list once. The launcher writes the same file.
 const OFFICIAL_MARKER: &str = "horizon_official_server.txt";
 
-/// An address as the game connects to it: any case, 25565 when no port is given.
-fn address_key(ip: &str) -> Option<(String, u16)> {
-    servers::parse_address(ip).map(|(h, p)| (h.to_ascii_lowercase(), p))
+/// Only the host is case-insensitive. A query (including an ID supplied
+/// with the shorthand) can route the same socket to a different server.
+fn address_key(ip: &str) -> Option<(String, u16, String)> {
+    servers::parse_address_with_query(ip).map(|(h, p, query)| (h.to_ascii_lowercase(), p, query))
 }
 
 /// Puts the official server at the top of the list in `game_dir`, once: not
@@ -287,6 +288,23 @@ mod tests {
         ]);
         add_official_server(&dir).unwrap();
         assert_eq!(ips(), [address]);
+        // Named routes are the player's, including one at the new address.
+        // Only the bare old entry moves, and the named ones keep their fields.
+        let mut panel = ServerEntry::new("Panel", "panel@horizon.bunchy7s.dev");
+        panel.accept_textures = Some(true);
+        let lobby = ServerEntry::new("Lobby", "horizon.bunchy7s.dev:25565?_id=lobby");
+        let routed = ServerEntry::new("Routed", &format!("{address}?_id=panel"));
+        offered_before(&[
+            panel.clone(),
+            lobby.clone(),
+            routed.clone(),
+            ServerEntry::new("SMP", "horizon.bunchy7s.dev"),
+        ]);
+        add_official_server(&dir).unwrap();
+        assert_eq!(
+            servers::load(&file),
+            [panel, lobby, routed, ServerEntry::new("SMP", address)]
+        );
         // Deleted by the player before the move: not offered again; another port is left alone.
         offered_before(&[ServerEntry::new("Test", "horizon.bunchy7s.dev:25570")]);
         add_official_server(&dir).unwrap();

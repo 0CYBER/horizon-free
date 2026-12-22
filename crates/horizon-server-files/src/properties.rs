@@ -90,6 +90,8 @@ pub struct ServerProperties {
     pub enforce_secure_profile: bool,
     pub log_ips: bool,
     pub pause_when_empty_seconds: i32,
+    /// allowed-connection-ids: comma-separated ids a client must carry as the `_id` query of
+    /// its intention host (26.4; empty lets every connection through).
     pub allowed_connection_ids: String,
     pub key_rotation_period_seconds: i32,
     pub accepts_transfers: bool,
@@ -508,6 +510,16 @@ impl ServerProperties {
         })
     }
 
+    /// The ids listed in `allowed-connection-ids`.
+    pub fn allowed_connection_id_list(&self) -> Vec<String> {
+        self.allowed_connection_ids
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Settings.store: the file the server writes back.
     pub fn stored(&self, millis: i64) -> String {
         self.raw.store(
@@ -810,6 +822,23 @@ mod tests {
         let stored = p.stored(0).replace(line_separator(), "\n");
         assert!(stored.contains("\npermission-handler=garden.policy\n"));
         assert_eq!(stored.lines().count(), 76);
+    }
+    /// `allowed-connection-ids` is a comma-separated allow list.
+    #[test]
+    fn allowed_connection_ids_are_parsed_and_kept() {
+        assert!(
+            ServerProperties::new(Properties::default(), &mut Fixed)
+                .unwrap()
+                .allowed_connection_id_list()
+                .is_empty()
+        );
+        let mut raw = Properties::default();
+        raw.put("allowed-connection-ids", "panel,play,lan".into());
+        let p = ServerProperties::new(raw, &mut Fixed).unwrap();
+        assert_eq!(p.allowed_connection_id_list(), ["panel", "play", "lan"]);
+        let stored = p.stored(0).replace(line_separator(), "\n");
+        assert!(stored.contains("\nallowed-connection-ids=panel,play,lan\n"));
+        assert_eq!(stored.lines().count(), 75);
     }
     #[test]
     fn parses_like_vanilla() {

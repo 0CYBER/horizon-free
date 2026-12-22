@@ -89,6 +89,8 @@ pub struct Session {
     identity: (IpAddr, u128, Vec<login::Property>),
     /// The intent of the client's handshake (login or transfer), passed to the game each time.
     intent: i32,
+    /// Keep the original routing ID when rejoining a restarted backend.
+    connection_id: Option<String>,
     /// Shuts the client's socket without taking the writer's lock, which a stuck send may hold.
     client_closer: Closer,
     /// Every write to the client goes through this lock, and a packet from a game is written only while
@@ -136,6 +138,7 @@ pub(super) fn run(
     who: Profile,
     peer: IpAddr,
     intent: i32,
+    connection_id: Option<String>,
     deadline: Deadline,
 ) {
     let identity = Identity {
@@ -143,6 +146,7 @@ pub(super) fn run(
         uuid: who.uuid,
         name: &who.name,
         intent,
+        connection_id: connection_id.as_deref(),
         properties: &who.properties,
     };
     // A game that is up is logged into first, so that its refusal (a ban, a full server) is what the player
@@ -181,6 +185,7 @@ pub(super) fn run(
         name: who.name.clone(),
         identity: (peer, who.uuid, who.properties.clone()),
         intent,
+        connection_id,
         client_closer,
         client: Mutex::new(ClientWriter {
             inner: client_writer,
@@ -698,6 +703,7 @@ impl Session {
             uuid: *uuid,
             name: &self.name,
             intent: self.intent,
+            connection_id: self.connection_id.as_deref(),
             properties,
         };
         // The port may accept before the game is ready to log anyone in: try again until the hold runs out,

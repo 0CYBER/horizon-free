@@ -14,6 +14,7 @@ use std::{
 /// What the stand-in game saw.
 #[derive(Default)]
 pub struct Seen {
+    pub hosts: Vec<String>,
     /// (name, UUID, address) of every forwarded login, after its signature checked out.
     pub logins: Vec<(String, u128, String)>,
     /// The play packets it received, as (id, payload).
@@ -111,6 +112,7 @@ fn serve(stream: TcpStream, seen: &Mutex<Seen>, secret: &[u8]) -> Result<(), wir
     let mut c = Connection::from_stream(stream)?;
     let (id, payload) = c.recv()?;
     let hello = handshake::decode_intention(id, &payload, 32767)?;
+    seen.lock().unwrap().hosts.push(hello.host);
     if hello.intent == handshake::STATUS {
         c.recv()?;
         c.send(
@@ -230,7 +232,7 @@ pub fn join(port: u16, name: &str, said: &[(i32, Vec<u8>)]) -> Connection {
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
             protocol: wire::PROTOCOL_VERSION,
-            host: "localhost".into(),
+            host: "localhost?ignored=1&_id=panel%26west".into(),
             port,
             intent: handshake::LOGIN,
         })
@@ -343,6 +345,7 @@ fn a_player_joins_chats_and_the_game_sees_who_they_are() {
     assert_eq!((id, payload.as_slice()), (ECHOED, &b"hello"[..]));
 
     let seen = game.seen.lock().unwrap();
+    assert_eq!(seen.hosts, ["127.0.0.1?_id=panel%26west"]);
     let (name, uuid, address) = &seen.logins[0];
     assert_eq!(name, "Steve");
     // Offline mode: the UUID of the name, which is the real one for an offline server.
@@ -375,7 +378,7 @@ fn the_server_list_is_the_games_and_says_restarting_while_it_is_down() {
         c.send(
             &handshake::Serverbound::Intention(handshake::Intention {
                 protocol: wire::PROTOCOL_VERSION,
-                host: "localhost".into(),
+                host: "localhost?_id=panel&other=1".into(),
                 port,
                 intent: handshake::STATUS,
             })
@@ -401,6 +404,7 @@ fn the_server_list_is_the_games_and_says_restarting_while_it_is_down() {
     assert!(ask().contains("restarting"), "down");
     proxy.game_up();
     assert!(ask().contains("fake game"));
+    assert_eq!(game.seen.lock().unwrap().hosts, ["127.0.0.1?_id=panel"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -710,6 +714,7 @@ fn restart_in_place(how: &str) {
     player.echo(b"after");
     let seen = again.seen.lock().unwrap();
     assert_eq!(seen.logins.len(), 1);
+    assert_eq!(seen.hosts, ["127.0.0.1?_id=panel%26west"]);
     assert_eq!(
         (seen.logins[0].0.as_str(), seen.logins[0].1),
         ("Steve", wire::offline_uuid("Steve"))
