@@ -1756,13 +1756,7 @@ fn rocket_and_trident_round_trip() {
 /// back; a compound without an item is no spawner.
 #[test]
 fn ominous_item_spawner_round_trip() {
-    let item = ItemStack {
-        stack_id: horizon_core::provenance::StackId::NONE,
-        item: Arc::from("minecraft:ominous_trial_key"),
-        count: 1,
-        damage: 0,
-        extra: None,
-    };
+    let item = ItemStack::new("minecraft:ominous_trial_key", 1);
     let raw = Tag::compound([("CustomName", string("kept"))]);
     let at = Vec3::new(10.5, 64.25, -3.5);
     let tag = ominous_item_spawner_to_nbt(&item, at, 97, [1, 2, 3, 4], Some(&raw));
