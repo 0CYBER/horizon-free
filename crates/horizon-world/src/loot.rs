@@ -5873,7 +5873,7 @@ mod native_kinds_tests {
                 {"type": "minecraft:generic.attack_damage", "id": "minecraft:default_damage", "amount": 3.0, "operation": "add_value", "slot": "mainhand"}]}}"#,
         )
         .unwrap();
-        let roll = |name: &str, replace: Option<bool>| {
+        let roll = |replace: Option<bool>| {
             let replace = match replace {
                 Some(replace) => format!(r#""replace":{replace},"#),
                 None => String::new(),
@@ -5895,7 +5895,6 @@ mod native_kinds_tests {
                 .find(|(k, _)| k == "minecraft:attribute_modifiers")
                 .and_then(|(_, v)| v.clone())
                 .expect("attribute_modifiers");
-            let _ = name;
             attribute_rows_from_tag(&tag)
                 .iter()
                 .map(|(id, attribute, _, amount, _)| (id.clone(), attribute.clone(), *amount))
@@ -5903,7 +5902,7 @@ mod native_kinds_tests {
         };
         // Omitted `replace` defaults to true: only the addition.
         assert_eq!(
-            roll("omitted", None),
+            roll(None),
             [(
                 "minecraft:default_step".to_string(),
                 "minecraft:generic.step_height".to_string(),
@@ -5913,7 +5912,7 @@ mod native_kinds_tests {
         // `replace: false` seeds from the type defaults: the other
         // default stays, the matching id is replaced by the addition.
         assert_eq!(
-            roll("seeded", Some(false)),
+            roll(Some(false)),
             [
                 (
                     "minecraft:default_damage".to_string(),
