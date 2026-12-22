@@ -3336,11 +3336,15 @@ mod tests {
     }
 
     fn project(kind: PackKind, source: SourceId) -> Project {
+        named_project(kind, source, "example", "Example")
+    }
+
+    fn named_project(kind: PackKind, source: SourceId, id: &str, title: &str) -> Project {
         Project {
             source,
-            id: "example".into(),
-            slug: "example".into(),
-            title: "Example".into(),
+            id: id.into(),
+            slug: id.into(),
+            title: title.into(),
             summary: String::new(),
             author: String::new(),
             downloads: 0,
@@ -3730,21 +3734,9 @@ mod tests {
     #[test]
     fn show_everything_lists_what_doesnt_run() {
         let project = |id: &str| Project {
-            source: SourceId::Modrinth,
-            id: id.into(),
-            slug: id.into(),
-            title: id.into(),
-            summary: String::new(),
-            author: String::new(),
-            downloads: 0,
-            page: String::new(),
-            icon: None,
-            license: String::new(),
-            kind: PackKind::Mod,
             game_versions: vec!["26.3".into()],
             loaders: vec!["fabric".into()],
-            built_for: None,
-            blocked: None,
+            ..named_project(PackKind::Mod, SourceId::Modrinth, id, id)
         };
         let results: Vec<Project> = ["fabric-api", "ferrite-core", "sodium", "fresh"]
             .into_iter()
@@ -3844,21 +3836,14 @@ mod tests {
             mods.source = SourceId::Modrinth;
 
             let compatible = Project {
-                source: SourceId::Modrinth,
-                id: "faithful".into(),
-                slug: "faithful".into(),
-                title: "Faithful".into(),
-                summary: String::new(),
-                author: String::new(),
-                downloads: 0,
-                page: String::new(),
-                icon: None,
-                license: String::new(),
-                kind: PackKind::ResourcePack,
                 game_versions: vec!["26.3".into()],
                 loaders: vec!["minecraft".into()],
-                blocked: None,
-                built_for: None,
+                ..named_project(
+                    PackKind::ResourcePack,
+                    SourceId::Modrinth,
+                    "faithful",
+                    "Faithful",
+                )
             };
 
             // Fresh default search on page 1 (offset 0) with no compatible results
