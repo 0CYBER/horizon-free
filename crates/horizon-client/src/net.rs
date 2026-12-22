@@ -1238,12 +1238,30 @@ fn older_servers_setting(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_none_or(|v| v != "0")
 }
 
+/// The adapter pinned by a `HORIZON_SERVER_PROTOCOL` value, for servers behind a proxy whose ping reports
+/// the client's own protocol. `None`: unset or not a known protocol, so the caller pings as usual;
+/// `Some(None)`: pinned to the current protocol, so no adapter.
+fn pinned_older_server(
+    value: Option<&str>,
+) -> Option<Option<horizon_protocol::adapter::ServerVersion>> {
+    use horizon_protocol::adapter::ServerVersion;
+    let protocol = value?.trim().parse::<i32>().ok()?;
+    let version = ServerVersion::from_protocol(protocol)?;
+    Some((version != ServerVersion::Current).then_some(version))
+}
+
 /// The older release a server speaks, by its status ping, when Horizon can translate it; `None` for the
 /// pinned version, an unknown one, a failed ping, or with the feature off.
 fn older_server(address: &str) -> Option<horizon_protocol::adapter::ServerVersion> {
     use horizon_protocol::adapter::ServerVersion;
     if !older_servers_enabled() {
         return None;
+    }
+    // Behind a proxy (Velocity) the ping reports the client's own protocol: let the user pin the server's.
+    if let Some(pinned) =
+        pinned_older_server(std::env::var("HORIZON_SERVER_PROTOCOL").ok().as_deref())
+    {
+        return pinned;
     }
     let (json, _) = match ping(address, Duration::from_secs(5)) {
         Ok(res) => res,
@@ -3337,6 +3355,22 @@ mod tests {
         assert!(super::older_servers_setting(None));
         assert!(super::older_servers_setting(Some(OsStr::new("1"))));
         assert!(!super::older_servers_setting(Some(OsStr::new("0"))));
+    }
+
+    #[test]
+    fn pinned_server_protocol_is_used_only_when_known() {
+        use horizon_protocol::adapter::ServerVersion;
+        assert!(matches!(
+            super::pinned_older_server(Some("776")),
+            Some(Some(ServerVersion::V26_2))
+        ));
+        assert!(matches!(
+            super::pinned_older_server(Some(" 776 ")),
+            Some(Some(ServerVersion::V26_2))
+        ));
+        assert!(super::pinned_older_server(None).is_none());
+        assert!(super::pinned_older_server(Some("abc")).is_none());
+        assert!(super::pinned_older_server(Some("99999")).is_none());
     }
 
     #[test]

@@ -231,6 +231,8 @@ The native Rust adapter recognizes 26.2, 26.1.x, 1.21.11, 1.21.9/1.21.10,
 1.20.5/1.20.6, 1.20.3/1.20.4 and 1.20.2. It is on by default: the server's status ping selects the adapter. Set
 `HORIZON_OLDER_SERVERS=0` before starting the game to turn it off. The client still needs its prepared **26.4** resources.
 
+Behind a proxy such as Velocity the status ping reports the client's own protocol, so no adapter is selected. Set `HORIZON_SERVER_PROTOCOL` to the server's protocol number (for example `776` for 26.2) to pin it; the status ping is then skipped.
+
 To turn it off for one run:
 
 ```sh
