@@ -214,6 +214,40 @@ pub fn set_up_in(root: &Path, version: &Path, tag: &str, game_version: &str) -> 
     set_up_with_resources_in(root, version, version, tag, game_version)
 }
 
+/// How long [`rename_folder`] waits before each new try, in milliseconds: about 16 s in all.
+#[cfg(windows)]
+const BUSY_WAITS_MS: [u64; 9] = [100, 200, 400, 800, 1600, 3200, 3200, 3200, 3200];
+
+/// Renames a folder, waiting out another process that holds a file in it. Windows refuses to rename
+/// a folder while anything inside is open, and a scanner or indexer can hold files just copied for
+/// a while: a release's 3,435 files kept one from being renamed for up to 1.6 s.
+pub(super) fn rename_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return retry_busy(&BUSY_WAITS_MS, || fs::rename(from, to));
+    #[cfg(not(windows))]
+    fs::rename(from, to)
+}
+
+/// `attempt`, made again after each of `waits_ms` while Windows refuses it with access denied (OS
+/// error 5) or a sharing violation (OS error 32). Once the waits are spent, the refusal is the
+/// error; any other error is returned at once.
+#[cfg(windows)]
+pub(super) fn retry_busy(
+    waits_ms: &[u64],
+    mut attempt: impl FnMut() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut waits = waits_ms.iter();
+    loop {
+        match attempt() {
+            Err(error) if matches!(error.raw_os_error(), Some(5 | 32)) => match waits.next() {
+                Some(&ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                None => return Err(error),
+            },
+            done => return done,
+        }
+    }
+}
+
 fn set_up_with_resources_in(
     root: &Path,
     version: &Path,
@@ -240,7 +274,7 @@ fn set_up_with_resources_in(
                 .map_err(|e| format!("copying {tag}: {e}"))?;
             }
             let _ = fs::remove_dir_all(&release);
-            fs::rename(&scratch, &release).map_err(|e| e.to_string())?;
+            rename_folder(&scratch, &release).map_err(|e| e.to_string())?;
         }
         let local = release.join(".local");
         fs::create_dir_all(&local).map_err(|e| e.to_string())?;
@@ -284,11 +318,11 @@ fn set_up_with_resources_in(
     let _ = fs::remove_dir_all(&old);
     let had_old = to.exists();
     if had_old {
-        fs::rename(&to, &old).map_err(|e| e.to_string())?;
+        rename_folder(&to, &old).map_err(|e| e.to_string())?;
     }
-    if let Err(e) = fs::rename(&fresh, &to) {
+    if let Err(e) = rename_folder(&fresh, &to) {
         // Put the previous files back rather than stranding the server without any.
-        if had_old && fs::rename(&old, &to).is_err() {
+        if had_old && rename_folder(&old, &to).is_err() {
             return Err(trf(
                 "{error} (the previous game files are in {path})",
                 &[

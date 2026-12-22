@@ -49,6 +49,45 @@ fn a_versions_staging_folder_keeps_its_whole_name() {
     );
 }
 
+/// A folder just copied is renamed once a scanner lets go of a file in it.
+#[cfg(windows)]
+#[test]
+fn a_folder_with_a_file_held_for_a_moment_is_still_renamed() {
+    let dir = scratch("busy-rename");
+    let (from, to) = (dir.join("26.3.copying"), dir.join("26.3"));
+    fs::create_dir_all(&from).unwrap();
+    fs::write(from.join("file"), b"game").unwrap();
+    let held = fs::File::open(from.join("file")).unwrap();
+    let refused = fs::rename(&from, &to).unwrap_err();
+    assert_eq!(refused.raw_os_error(), Some(5), "{refused}");
+    let scanner = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        drop(held);
+    });
+    runtime_setup::rename_folder(&from, &to).unwrap();
+    scanner.join().unwrap();
+    assert_eq!(fs::read(to.join("file")).unwrap(), b"game");
+    assert!(!from.exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Only a refusal is tried again, and it is the error once the waits are spent.
+#[cfg(windows)]
+#[test]
+fn a_busy_rename_gives_up_after_its_waits() {
+    let run = |code: i32| {
+        let mut tries = 0;
+        let result = runtime_setup::retry_busy(&[0, 0], || {
+            tries += 1;
+            Err(std::io::Error::from_raw_os_error(code))
+        });
+        (result.unwrap_err().raw_os_error(), tries)
+    };
+    assert_eq!(run(5), (Some(5), 3));
+    assert_eq!(run(32), (Some(32), 3));
+    assert_eq!(run(2), (Some(2), 1), "a missing folder is not waited for");
+}
+
 #[test]
 fn free_port_wraps_and_finds_65535() {
     // Deterministic: availability is asked of the predicate, never of real sockets.
