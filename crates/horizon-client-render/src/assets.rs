@@ -498,6 +498,11 @@ impl RenderAssets {
             } else {
                 iron_bars_blocks(root.prepared())?
             };
+            let heights = if ctm_rules.iter().any(|r| r.connect_height.is_some()) {
+                collision_heights(root.prepared(), registry)?
+            } else {
+                Vec::new()
+            };
             crate::connected::ConnectedTextures::load(
                 root.source(),
                 ctm_rules,
@@ -523,6 +528,7 @@ impl RenderAssets {
                         .find(|f| f.quad.facing == side)
                         .map(|f| f.layer)
                 },
+                |state| heights.get(state.0 as usize).copied().flatten(),
             )
         } else {
             Default::default()
@@ -605,6 +611,29 @@ fn iron_bars_blocks(prepared: &Path) -> Result<std::collections::HashSet<String>
         .filter(|b| b.class.iter().any(|c| c == "IronBarsBlock"))
         .map(|b| b.name)
         .collect())
+}
+
+/// Per-state cached collision heights (`max(Axis::Y)`, `0.0` for an empty shape, `None` for
+/// uncached/dynamic states) read from prepared `cached-collision.nbt`.
+fn collision_heights(prepared: &Path, registry: &BlockRegistry) -> Result<Vec<Option<f32>>> {
+    let path = prepared.join("cached-collision.nbt");
+    let file = match horizon_world::registry::BlockTableFile::open(&path, registry) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let cached =
+        horizon_world::collision::CachedCollisionRegistry::from_table(file.table("collision")?)?;
+    let mut heights = Vec::with_capacity(registry.len());
+    for id in 0..registry.len() as u32 {
+        let height = cached.cached_shape(BlockStateId(id))?.map(|shape| {
+            shape
+                .bounds()
+                .map_or(0.0, |b| b.max(horizon_core::geometry::Axis::Y)) as f32
+        });
+        heights.push(height);
+    }
+    Ok(heights)
 }
 
 #[cfg(test)]

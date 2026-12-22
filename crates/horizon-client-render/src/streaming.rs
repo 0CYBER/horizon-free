@@ -2380,6 +2380,7 @@ impl Streaming {
     /// models and sprites, and rebuild every loaded section. Meshes in flight
     /// were made with the old resources; their results are dropped.
     pub fn reload_resources(&mut self, world: &mut World, context: Arc<WorkerContext>) {
+        world.mesh_reads_two_above = context.render.connected.reads_two_above();
         *self.shared.context.write().unwrap() = context;
         self.reload_sections(world);
     }
@@ -3028,6 +3029,14 @@ impl Streaming {
     pub fn begin_plan_update(&mut self, world: &mut World) -> PlanStep {
         self.alias = world.chunks.alias().clone();
         let mut hz_laps = crate::spans::laps();
+        world.mesh_reads_two_above = self
+            .shared
+            .context
+            .read()
+            .unwrap()
+            .render
+            .connected
+            .reads_two_above();
         if self.paused {
             return PlanStep::Ready(StreamingUpdate {
                 uploads: Vec::new(),

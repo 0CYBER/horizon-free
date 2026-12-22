@@ -176,6 +176,7 @@ fn world_with(ctm: bool) -> World {
         &mut sprites,
         |_| false,
         |_, _| Some(u32::from(casing)),
+        |_| None,
     );
     assert_eq!(connected.is_empty(), !ctm);
     let ctm_tile = sprites

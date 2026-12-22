@@ -108,6 +108,9 @@ pub struct ConnectedTextures {
     /// By block state: the sprite of its model's face on each side (`connect=tile`); empty
     /// when no rule connects by tile.
     face_layers: Vec<[u16; 6]>,
+    /// By block state: cached collision shape height (`max(Axis::Y)`, `0.0` for empty, `None` for
+    /// uncached/dynamic states); empty when no rule uses `horizon.connectHeight`.
+    collision_heights: Vec<Option<f32>>,
 }
 
 /// `list` appended to `lists`, as its range there.
@@ -131,6 +134,12 @@ fn sprite_name(resource: &str) -> String {
 }
 
 impl ConnectedTextures {
+    /// Whether a face may read the block two above it (`horizon.connectHeight`'s probe over a
+    /// neighbour diagonally above), so a write reaches further than a face's own neighbours.
+    pub fn reads_two_above(&self) -> bool {
+        !self.collision_heights.is_empty()
+    }
+
     /// The sprites `rules` match by name (`matchTiles`, `connectTiles`), for
     /// [`Sprites::keep_apart`]: before the models insert theirs.
     pub fn matched_sprites(rules: &[Rule]) -> Vec<String> {
@@ -143,7 +152,9 @@ impl ConnectedTextures {
 
     /// Loaded rules with their tiles inserted into `sprites` (before it finishes).
     /// `is_pane` answers whether a block state belongs to the bars/pane class (`IronBarsBlock`),
-    /// and `face_layer` answers a block state's sprite on a side, for rules that connect by tile.
+    /// `face_layer` answers a block state's sprite on a side for rules that connect by tile, and
+    /// `collision_height` answers a block state's cached collision height (`0.0` for empty, `None`
+    /// for uncached/dynamic states) for rules using `horizon.connectHeight`.
     pub fn load(
         _root: &ResourceSource,
         mut rules: Vec<Rule>,
@@ -151,6 +162,7 @@ impl ConnectedTextures {
         sprites: &mut Sprites,
         is_pane: impl Fn(BlockStateId) -> bool,
         mut face_layer: impl FnMut(BlockStateId, Face) -> Option<u32>,
+        collision_height: impl Fn(BlockStateId) -> Option<f32>,
     ) -> Self {
         // Rules with a custom name load no tiles: section meshes see no block entity.
         rules.retain(|r| r.name.is_none());
@@ -229,6 +241,11 @@ impl ConnectedTextures {
                     Face::ALL
                         .map(|f| face_layer(BlockStateId(id), f).map_or(u16::MAX, |l| l as u16))
                 })
+                .collect();
+        }
+        if out.rules.iter().any(|r| r.rule.connect_height.is_some()) {
+            out.collision_heights = (0..registry.len() as u32)
+                .map(|id| collision_height(BlockStateId(id)))
                 .collect();
         }
         out
@@ -603,24 +620,40 @@ impl ConnectedTextures {
         let join = &r.overlay;
         let joins = |offset: [i32; 3]| {
             let other = neighbour(offset);
-            if join.listed || join.any() {
+            let block_joins = if join.listed || join.any() {
                 // An overlay joins the blocks it is drawn beside; another method the blocks
                 // `horizon.connectBlocks` lists.
-                return join.states.binary_search(&other).is_ok()
+                join.states.binary_search(&other).is_ok()
                     || self
                         .face_layers
                         .get(other as usize)
-                        .is_some_and(|f| join.tiles.binary_search(&f[face as usize]).is_ok());
-            }
-            match rule.connect {
-                Connect::Block => {
-                    self.states.get(other as usize).map(|s| s.block) == Some(info.block)
+                        .is_some_and(|f| join.tiles.binary_search(&f[face as usize]).is_ok())
+            } else {
+                match rule.connect {
+                    Connect::Block => {
+                        self.states.get(other as usize).map(|s| s.block) == Some(info.block)
+                    }
+                    Connect::State => other == state,
+                    Connect::Tile => self
+                        .face_layers
+                        .get(other as usize)
+                        .is_some_and(|f| f[face as usize] == layer),
                 }
-                Connect::State => other == state,
-                Connect::Tile => self
-                    .face_layers
-                    .get(other as usize)
-                    .is_some_and(|f| f[face as usize] == layer),
+            };
+            if !block_joins {
+                return false;
+            }
+            match &rule.connect_height {
+                None => true,
+                Some(height_rule) => {
+                    let height = |s: u32| self.collision_heights.get(s as usize).copied().flatten();
+                    height_rule.matches(
+                        height(state),
+                        height(other),
+                        || height(neighbour([0, 1, 0])),
+                        || height(neighbour([offset[0], offset[1] + 1, offset[2]])),
+                    )
+                }
             }
         };
         let axes = |face| match (rule.orient, info.axis) {
@@ -1233,6 +1266,126 @@ mod tests {
             "matchBlocks=glass\nmethod=ctm\ntiles=0-46\nhorizon.connectBlocks=nomod:frame",
         )]);
         assert_eq!(pick_in(&absent, 1, 3, Face::North, &west(1)), tile(1000));
+    }
+
+    #[test]
+    fn horizon_connect_height_joins_by_collision_height_and_above_or_side_clauses() {
+        // State 0 air (0.0), 1 glass (0.5, low roof), 2 stone (1.0, full block),
+        // 3 oak_log y (0.5), 4 oak_log x (0.75), 5 door lower (None, uncached), 6 door upper (0.0).
+        let heights = vec![
+            Some(0.0),
+            Some(0.5),
+            Some(1.0),
+            Some(0.5),
+            Some(0.75),
+            None,
+            Some(0.0),
+        ];
+        let with_heights = |rule_text: &str| {
+            let mut ctm = world(&[("roof.properties", rule_text)]);
+            ctm.collision_heights = heights.clone();
+            ctm
+        };
+
+        // Relative height: oak_log y (0.5) joins oak_log y (0.5) but not oak_log x (0.75).
+        let same = with_heights(
+            "matchBlocks=oak_log\nmethod=ctm\ntiles=0-46\nconnect=block\nhorizon.connectHeight=same",
+        );
+        assert_eq!(
+            pick_in(&same, 3, 0, Face::North, &[([-1, 0, 0], 3)]),
+            tile(1001)
+        );
+        assert_eq!(
+            pick_in(&same, 3, 0, Face::North, &[([-1, 0, 0], 4)]),
+            tile(1000)
+        );
+
+        // Exact neighbour height with horizon.connectBlocks: glass (0.5) joins stone (1.0) only.
+        let exact = with_heights(
+            "matchBlocks=glass\nmethod=ctm\ntiles=0-46\nhorizon.connectBlocks=glass stone\nhorizon.connectHeight=1.0",
+        );
+        assert_eq!(
+            pick_in(&exact, 1, 3, Face::North, &[([-1, 0, 0], 2)]),
+            tile(1001)
+        );
+        assert_eq!(
+            pick_in(&exact, 1, 3, Face::North, &[([-1, 0, 0], 1)]),
+            tile(1000)
+        );
+
+        // Above-or-side clause: glass (0.5) joins glass (0.5) to the west when either the block
+        // above self or the west neighbour has collision height >= 1.0.
+        let above_or_side = with_heights(
+            "matchBlocks=glass\nmethod=ctm\ntiles=0-46\nhorizon.connectHeight=above_or_side:>=1",
+        );
+        assert_eq!(
+            pick_in(
+                &above_or_side,
+                1,
+                3,
+                Face::North,
+                &[([-1, 0, 0], 1), ([0, 1, 0], 2)],
+            ),
+            tile(1001)
+        );
+        assert_eq!(
+            pick_in(
+                &above_or_side,
+                1,
+                3,
+                Face::North,
+                &[([-1, 0, 0], 1), ([0, 1, 0], 0)],
+            ),
+            tile(1000)
+        );
+        // The `side` half of `above_or_side:>=1`: air above, full stone to the west.
+        let above_or_side_wall = with_heights(
+            "matchBlocks=glass\nmethod=ctm\ntiles=0-46\nhorizon.connectBlocks=glass stone\nhorizon.connectHeight=above_or_side:>=1",
+        );
+        assert_eq!(
+            pick_in(
+                &above_or_side_wall,
+                1,
+                3,
+                Face::North,
+                &[([-1, 0, 0], 2), ([0, 1, 0], 0)],
+            ),
+            tile(1001)
+        );
+
+        // Side-above clause: joins west glass (0.5) when a solid block sits above the west block.
+        let side_above = with_heights(
+            "matchBlocks=glass\nmethod=ctm\ntiles=0-46\nhorizon.connectHeight=side_above:>0",
+        );
+        assert_eq!(
+            pick_in(
+                &side_above,
+                1,
+                3,
+                Face::North,
+                &[([-1, 0, 0], 1), ([-1, 1, 0], 2)],
+            ),
+            tile(1001)
+        );
+        assert_eq!(
+            pick_in(
+                &side_above,
+                1,
+                3,
+                Face::North,
+                &[([-1, 0, 0], 1), ([-1, 1, 0], 0)],
+            ),
+            tile(1000)
+        );
+
+        // Uncached collision shape (`None`) never falsely matches a height rule.
+        let uncached = with_heights(
+            "matchBlocks=oak_door\nmethod=ctm\ntiles=0-46\nconnect=block\nhorizon.connectHeight=same",
+        );
+        assert_eq!(
+            pick_in(&uncached, 5, 0, Face::North, &[([-1, 0, 0], 5)]),
+            tile(1000)
+        );
     }
 
     #[test]

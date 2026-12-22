@@ -187,6 +187,8 @@ pub struct World {
     /// States (by id) whose writes are recorded in `watched_writes` (sculk
     /// blocks, which need a block entity).
     pub watched: Vec<bool>,
+    /// The mesher reads blocks two above a face ([`crate::connected::ConnectedTextures::reads_two_above`]).
+    pub mesh_reads_two_above: bool,
     /// Writes of watched states: position, previous and new state.
     pub watched_writes: Vec<((i32, i32, i32), u32, u32)>,
     /// `ChunkAccess.inhabitedTime` of resident chunks: ticks a player spent
@@ -439,6 +441,7 @@ impl World {
             chest_openers: FxHashMap::default(),
             block_names: FxHashMap::default(),
             watched: Vec::new(),
+            mesh_reads_two_above: false,
             watched_writes: Vec::new(),
             inhabited: FxHashMap::default(),
             game_time: 0,
@@ -920,10 +923,12 @@ impl World {
         // The mesher reads a 3x3x3 neighbourhood for AO, so a write marks
         // the sections it can reach: this section, the one above/below
         // only on a section face, and a neighbour column only on a chunk
-        // border (the diagonal only where both borders meet).
+        // border (the diagonal only where both borders meet). Some connected
+        // textures also read two above, reaching the section below from Y 1.
         let sy = (y - min_y) >> 4;
         let local_y = y & 15;
         let record_immediate = self.player_edit_depth > 0;
+        let below = i32::from(self.mesh_reads_two_above);
         let mark = |dirty: &mut DirtySections, immediate: &mut DirtySections, bx: i32, bz: i32| {
             let mut insert = |section: (i32, i32, i32)| {
                 dirty.insert(section);
@@ -932,7 +937,7 @@ impl World {
                 }
             };
             insert((bx >> 4, sy, bz >> 4));
-            if local_y == 0 && sy > 0 {
+            if local_y <= below && sy > 0 {
                 insert((bx >> 4, sy - 1, bz >> 4));
             }
             if local_y == 15 && sy + 1 < sections {
@@ -1825,6 +1830,11 @@ mod tests {
                 assert_eq!(world.dirty_sections.len(), 8);
             }
         }
+        // A face at the top of section 0 reads two above it, at Y 1 of section 1.
+        world.mesh_reads_two_above = true;
+        world.dirty_sections.clear();
+        world.set(3, MIN_Y + 17, 3, BlockStateId(1)).unwrap();
+        assert!(world.dirty_sections.contains(&(0, 0, 0)));
     }
 
     #[test]

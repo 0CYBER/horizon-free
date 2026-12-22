@@ -105,6 +105,221 @@ pub enum Connect {
     State,
 }
 
+/// Comparison operator for a [`CollisionHeightClause`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeightOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// Tolerance for comparing cached collision heights (voxel steps are multiples of `1/16 = 0.0625`).
+const HEIGHT_EPS: f32 = 1e-4;
+
+impl HeightOp {
+    /// Compares two collision heights (in blocks) with [`HEIGHT_EPS`] tolerance.
+    pub fn compare(self, lhs: f32, rhs: f32) -> bool {
+        match self {
+            Self::Eq => (lhs - rhs).abs() <= HEIGHT_EPS,
+            Self::Ne => (lhs - rhs).abs() > HEIGHT_EPS,
+            Self::Lt => lhs < rhs - HEIGHT_EPS,
+            Self::Le => lhs <= rhs + HEIGHT_EPS,
+            Self::Gt => lhs > rhs + HEIGHT_EPS,
+            Self::Ge => lhs >= rhs - HEIGHT_EPS,
+        }
+    }
+}
+
+/// Which block's collision height a [`CollisionHeightClause`] reads when testing whether a face
+/// joins a neighbour at `offset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeightProbe {
+    /// The neighbour at `offset`.
+    Side,
+    /// The block directly above the face's block (`[0, 1, 0]`).
+    Above,
+    /// The block directly above the neighbour (`[offset[0], offset[1] + 1, offset[2]]`).
+    SideAbove,
+    /// Either [`Self::Above`] or [`Self::Side`] satisfies the comparison.
+    AboveOrSide,
+    /// The face's own block (`[0, 0, 0]`).
+    Own,
+}
+
+/// What a [`CollisionHeightClause`] compares the probed collision height against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HeightTarget {
+    /// An exact collision height in blocks (e.g. `0.5`, `1.0`, `8/16`).
+    Exact(f32),
+    /// The face's own block's collision height, plus an offset in blocks (default `0.0`).
+    Relative(f32),
+}
+
+/// One collision-height comparison (`[probe:]<op><target>` or a named shorthand such as `same`,
+/// `taller`, `shorter`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CollisionHeightClause {
+    pub probe: HeightProbe,
+    pub op: HeightOp,
+    pub target: HeightTarget,
+}
+
+impl CollisionHeightClause {
+    fn parse(token: &str) -> Option<Self> {
+        let (probe, rest) = match token.split_once(':') {
+            Some((prefix, rest)) => {
+                let probe = match prefix.to_ascii_lowercase().as_str() {
+                    "side" => HeightProbe::Side,
+                    "above" => HeightProbe::Above,
+                    "side_above" | "neighbour_above" | "neighbor_above" => HeightProbe::SideAbove,
+                    "above_or_side" => HeightProbe::AboveOrSide,
+                    "self" | "own" => HeightProbe::Own,
+                    _ => return None,
+                };
+                (probe, rest)
+            }
+            None => (HeightProbe::Side, token),
+        };
+        if rest.is_empty() {
+            return None;
+        }
+        let lower = rest.to_ascii_lowercase();
+        let (op, target) = match lower.as_str() {
+            "same" | "equal" => (HeightOp::Eq, HeightTarget::Relative(0.0)),
+            "different" | "not_equal" => (HeightOp::Ne, HeightTarget::Relative(0.0)),
+            "taller" | "higher" => (HeightOp::Gt, HeightTarget::Relative(0.0)),
+            "shorter" | "lower" => (HeightOp::Lt, HeightTarget::Relative(0.0)),
+            "at_least" | "same_or_taller" => (HeightOp::Ge, HeightTarget::Relative(0.0)),
+            "at_most" | "same_or_shorter" => (HeightOp::Le, HeightTarget::Relative(0.0)),
+            _ => {
+                let (op, rhs) = if let Some(rhs) = lower.strip_prefix("==") {
+                    (HeightOp::Eq, rhs)
+                } else if let Some(rhs) = lower.strip_prefix("!=") {
+                    (HeightOp::Ne, rhs)
+                } else if let Some(rhs) = lower.strip_prefix("<=") {
+                    (HeightOp::Le, rhs)
+                } else if let Some(rhs) = lower.strip_prefix(">=") {
+                    (HeightOp::Ge, rhs)
+                } else if let Some(rhs) = lower.strip_prefix('=') {
+                    (HeightOp::Eq, rhs)
+                } else if let Some(rhs) = lower.strip_prefix('<') {
+                    (HeightOp::Lt, rhs)
+                } else if let Some(rhs) = lower.strip_prefix('>') {
+                    (HeightOp::Gt, rhs)
+                } else {
+                    (HeightOp::Eq, lower.as_str())
+                };
+                let target = parse_height_target(rhs)?;
+                (op, target)
+            }
+        };
+        Some(Self { probe, op, target })
+    }
+
+    /// Evaluates this clause against the cached collision heights of the block, its neighbour at
+    /// `offset`, the block above self (`[0, 1, 0]`), and the block above the neighbour
+    /// (`[offset[0], offset[1] + 1, offset[2]]`).
+    pub fn matches(
+        &self,
+        own: Option<f32>,
+        side: Option<f32>,
+        above: &mut impl FnMut() -> Option<f32>,
+        side_above: &mut impl FnMut() -> Option<f32>,
+    ) -> bool {
+        let Some(rhs) = (match self.target {
+            HeightTarget::Exact(h) => Some(h),
+            HeightTarget::Relative(delta) => own.map(|h| h + delta),
+        }) else {
+            return false;
+        };
+        let test = |lhs: Option<f32>| lhs.is_some_and(|h| self.op.compare(h, rhs));
+        match self.probe {
+            HeightProbe::Side => test(side),
+            HeightProbe::Above => test(above()),
+            HeightProbe::SideAbove => test(side_above()),
+            HeightProbe::AboveOrSide => test(above()) || test(side),
+            HeightProbe::Own => test(own),
+        }
+    }
+}
+
+/// Horizon's `horizon.connectHeight` rule: whitespace-separated groups (all must hold), each a
+/// `|`-separated list of [`CollisionHeightClause`]s (any may hold).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CollisionHeightRule {
+    pub groups: Vec<Vec<CollisionHeightClause>>,
+}
+
+impl CollisionHeightRule {
+    pub fn parse(value: &str) -> Option<Self> {
+        let mut groups = Vec::new();
+        for token in value.split_whitespace() {
+            let mut clauses = Vec::new();
+            for part in token.split('|') {
+                clauses.push(CollisionHeightClause::parse(part)?);
+            }
+            if clauses.is_empty() {
+                return None;
+            }
+            groups.push(clauses);
+        }
+        (!groups.is_empty()).then_some(Self { groups })
+    }
+
+    /// Evaluates every AND-group of OR-clauses, lazily memoizing `above` and `side_above`.
+    pub fn matches(
+        &self,
+        own: Option<f32>,
+        side: Option<f32>,
+        mut above: impl FnMut() -> Option<f32>,
+        mut side_above: impl FnMut() -> Option<f32>,
+    ) -> bool {
+        let mut above_val: Option<Option<f32>> = None;
+        let mut side_above_val: Option<Option<f32>> = None;
+        let mut get_above = || *above_val.get_or_insert_with(&mut above);
+        let mut get_side_above = || *side_above_val.get_or_insert_with(&mut side_above);
+        self.groups.iter().all(|any| {
+            any.iter()
+                .any(|clause| clause.matches(own, side, &mut get_above, &mut get_side_above))
+        })
+    }
+}
+
+fn parse_height_number(s: &str) -> Option<f32> {
+    if let Some((num, den)) = s.split_once('/') {
+        let a: f32 = num.parse().ok()?;
+        let b: f32 = den.parse().ok()?;
+        if !a.is_finite() || !b.is_finite() || b <= 0.0 {
+            return None;
+        }
+        let v = a / b;
+        v.is_finite().then_some(v)
+    } else {
+        let v: f32 = s.parse().ok()?;
+        v.is_finite().then_some(v)
+    }
+}
+
+fn parse_height_target(rhs: &str) -> Option<HeightTarget> {
+    if let Some(rest) = rhs.strip_prefix("self").or_else(|| rhs.strip_prefix("own")) {
+        if rest.is_empty() {
+            return Some(HeightTarget::Relative(0.0));
+        }
+        if let Some(delta) = rest.strip_prefix('+') {
+            return Some(HeightTarget::Relative(parse_height_number(delta)?));
+        }
+        if let Some(delta) = rest.strip_prefix('-') {
+            return Some(HeightTarget::Relative(-parse_height_number(delta)?));
+        }
+        return None;
+    }
+    let exact = parse_height_number(rhs)?;
+    (exact >= 0.0).then_some(HeightTarget::Exact(exact))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tile {
     /// A texture's resource path (`assets/<ns>/....png`).
@@ -180,6 +395,10 @@ pub struct Rule {
     /// joins in place of `connect` (a mod's casing and its valve read as one wall). OptiFine reads
     /// `connectBlocks` for `overlay` only and ignores this key, so a pack keeps its look there.
     pub horizon_connect_blocks: Vec<BlockMatch>,
+    /// Horizon's own `horizon.connectHeight`: collision-height clauses a neighbour (and optionally
+    /// the block above self or above the neighbour) must satisfy to join, read from the collision
+    /// table. OptiFine ignores this key.
+    pub connect_height: Option<CollisionHeightRule>,
     pub inner_seams: bool,
     /// One per tile (`random`); empty when every tile counts the same.
     pub weights: Vec<u32>,
@@ -341,6 +560,14 @@ impl Rule {
             },
         };
 
+        let connect_height = match get("horizon.connectHeight") {
+            Some(v) => Some(
+                CollisionHeightRule::parse(v)
+                    .ok_or_else(|| format!("bad horizon.connectHeight {v}"))?,
+            ),
+            None => None,
+        };
+
         Ok(Some(Self {
             path: path.to_owned(),
             method,
@@ -361,6 +588,7 @@ impl Rule {
             horizon_connect_blocks: get("horizon.connectBlocks")
                 .filter(|_| !method.is_overlay())
                 .map_or_else(Vec::new, BlockMatch::parse_list),
+            connect_height,
             inner_seams: flag("innerSeams") == Some(true),
             weights,
             random_loops: int("randomLoops", 0).clamp(0, 9) as u32,
@@ -910,5 +1138,73 @@ mod tests {
         );
         assert!(rules[2].applies_at(faces::UP, 0, "plains", Some("Épée")));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn connect_height_parses_and_evaluates_exact_relative_and_above_or_side_clauses() {
+        let parse = |expr: &str| {
+            rule(
+                "roof.properties",
+                &format!("matchBlocks=stone\nmethod=ctm\ntiles=0-46\nhorizon.connectHeight={expr}"),
+            )
+            .unwrap()
+            .unwrap()
+            .connect_height
+            .unwrap()
+        };
+
+        // Relative shorthand and stepped relative height.
+        let same = parse("same");
+        assert!(same.matches(Some(0.5), Some(0.5), || None, || None));
+        assert!(!same.matches(Some(0.5), Some(1.0), || None, || None));
+        assert!(!same.matches(None, Some(0.5), || None, || None));
+
+        let step_up = parse("==self+4/16");
+        assert!(step_up.matches(Some(0.25), Some(0.5), || None, || None));
+        assert!(!step_up.matches(Some(0.25), Some(0.25), || None, || None));
+
+        // Exact height and range via whitespace AND.
+        let exact = parse("8/16");
+        assert!(exact.matches(Some(1.0), Some(0.5), || None, || None));
+        assert!(!exact.matches(Some(1.0), Some(0.75), || None, || None));
+
+        let band = parse(">=0.25 <=0.75");
+        assert!(band.matches(Some(0.5), Some(0.5), || None, || None));
+        assert!(!band.matches(Some(0.5), Some(1.0), || None, || None));
+
+        // Above-or-side and explicit OR / AND clauses.
+        let above_or_side = parse("above_or_side:>=1");
+        assert!(above_or_side.matches(Some(0.5), Some(0.5), || Some(1.0), || None));
+        assert!(above_or_side.matches(Some(0.5), Some(1.0), || Some(0.0), || None));
+        assert!(!above_or_side.matches(Some(0.5), Some(0.5), || Some(0.0), || None));
+
+        let roof_clause = parse("above:==0 side_above:>0|side:>=self");
+        assert!(roof_clause.matches(Some(0.5), Some(0.25), || Some(0.0), || Some(0.5)));
+        assert!(roof_clause.matches(Some(0.5), Some(0.75), || Some(0.0), || Some(0.0)));
+        assert!(!roof_clause.matches(Some(0.5), Some(0.75), || Some(1.0), || Some(0.5)));
+        assert!(!roof_clause.matches(Some(0.5), Some(0.25), || Some(0.0), || Some(0.0)));
+
+        // Malformed clauses are rejected.
+        for bad in [
+            "unknown:same",
+            ">=",
+            "side:",
+            "same|",
+            "|same",
+            "1/0",
+            "-0.5",
+            "self*2",
+        ] {
+            assert!(
+                rule(
+                    "roof.properties",
+                    &format!(
+                        "matchBlocks=stone\nmethod=ctm\ntiles=0-46\nhorizon.connectHeight={bad}"
+                    ),
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
     }
 }

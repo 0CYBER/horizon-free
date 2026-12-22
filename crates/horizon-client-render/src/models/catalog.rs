@@ -1033,6 +1033,7 @@ mod tests {
             &mut sprites,
             |_| false,
             |_, _| Some(base),
+            |_| None,
         );
         assert!(!connected.is_empty());
         crate::native_emissive::load(root.source(), &mut sprites);
