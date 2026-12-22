@@ -905,7 +905,6 @@ fn load_bitmap(
         }
         return out;
     }
-    let rows: Vec<Vec<char>> = row_strs.iter().map(|r| r.chars().collect()).collect();
     let scale = height / cell_h as f32;
     let origin = in_atlas.map_or((0, 0), |rect| {
         (
@@ -918,7 +917,8 @@ fn load_bitmap(
         .saturating_mul(4);
     let chunk_cols = (SHEET_CHUNK_RAW_BYTES / cell_bytes.max(1)).clamp(1, SHEET_CHUNK_MAX_CELLS);
     let mut sheet_info: Option<Arc<SheetInfo>> = None;
-    for (r, row) in rows.iter().enumerate() {
+    for (r, text) in row_strs.into_iter().enumerate() {
+        let row: Vec<_> = text.chars().collect();
         // Horizontal cell chunks per row: large cells stay single-cell strips so
         // cold lookups never decompress a whole row, while smaller cells batch up
         // to `SHEET_CHUNK_MAX_CELLS` (<= `SHEET_CHUNK_RAW_BYTES`) for LZ4 ratio.
