@@ -586,22 +586,12 @@ pub fn swing_duration(
 }
 
 /// `FirstPersonHandsAndItems`' equip heights.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HandHeights {
     pub main: f32,
     pub old_main: f32,
     pub off: f32,
     pub old_off: f32,
-}
-impl Default for HandHeights {
-    fn default() -> Self {
-        HandHeights {
-            main: 0.0,
-            old_main: 0.0,
-            off: 0.0,
-            old_off: 0.0,
-        }
-    }
 }
 impl HandHeights {
     /// `FirstPersonHandsAndItems.tick`'s heights. `changed` says per hand
