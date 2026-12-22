@@ -12,6 +12,7 @@
 use super::regions::MERGE_RADIUS;
 use horizon_core::fast_hash::{FxHashMap, FxHashSet};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A section's key: its chunk coordinates shifted by [`super::regions::SECTION_SHIFT`].
 pub(super) type Section = (i32, i32);
@@ -36,6 +37,8 @@ pub(super) type RegionId = u64;
 pub(super) struct Owner {
     pub id: RegionId,
     pub kind: Kind,
+    /// Which time the section changed hands it became this region's ([`SectionMap::stamp`]).
+    pub since: u64,
 }
 
 /// The sections one region owns.
@@ -52,15 +55,40 @@ pub(super) enum Claim {
 
 const SHARDS: usize = 64;
 
+/// How many sections a shard remembers the last release of, each on its own.
+const VACATED: usize = 1024;
+
+#[derive(Default)]
+struct Shard {
+    owners: FxHashMap<Section, Owner>,
+    /// When the sections nobody owns were last given up.
+    vacated: FxHashMap<Section, u64>,
+    /// For those not in `vacated`: no later than this.
+    vacated_before: u64,
+}
+
+impl Shard {
+    fn vacate(&mut self, section: Section, now: u64) {
+        if self.vacated.len() >= VACATED {
+            self.vacated.clear();
+            self.vacated_before = now;
+        }
+        self.vacated.insert(section, now);
+    }
+}
+
 /// The owner of every owned section of one level.
 pub(super) struct SectionMap {
-    shards: Vec<RwLock<FxHashMap<Section, Owner>>>,
+    shards: Vec<RwLock<Shard>>,
+    /// Counts the times a section changed hands.
+    changes: AtomicU64,
 }
 
 impl Default for SectionMap {
     fn default() -> Self {
         Self {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
+            changes: AtomicU64::new(0),
         }
     }
 }
@@ -84,14 +112,33 @@ pub(super) fn joins(a: Kind, b: Kind, apart: i32) -> bool {
 }
 
 impl SectionMap {
-    fn shard(&self, (x, z): Section) -> &RwLock<FxHashMap<Section, Owner>> {
+    fn shard(&self, (x, z): Section) -> &RwLock<Shard> {
         let h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA6B);
         &self.shards[((h >> 8) as usize) % SHARDS]
     }
 
     /// Who owns `section`.
     pub fn owner(&self, section: Section) -> Option<Owner> {
-        read(self.shard(section)).get(&section).copied()
+        read(self.shard(section)).owners.get(&section).copied()
+    }
+
+    /// The next number of a change of hands. Taken under the lock of the section's shard.
+    fn stamp(&self) -> u64 {
+        self.changes.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Since which change of hands nobody has owned the section of chunk `(x, z)`; `None` while a region does.
+    pub fn vacant_since(&self, (x, z): (i32, i32)) -> Option<u64> {
+        let section = (
+            x >> super::regions::SECTION_SHIFT,
+            z >> super::regions::SECTION_SHIFT,
+        );
+        let shard = read(self.shard(section));
+        if shard.owners.contains_key(&section) {
+            return None;
+        }
+        let at = shard.vacated.get(&section).copied();
+        Some(at.unwrap_or(shard.vacated_before))
     }
 
     /// Who owns chunk `(x, z)`: any region thread asks this about a chunk next to its own.
@@ -105,10 +152,24 @@ impl SectionMap {
     /// Takes `section` for `id` as a `kind`, if no other region owns it. Atomic: of two regions that ask for the
     /// same section at once, one gets it and the other is told who did.
     pub fn claim(&self, id: RegionId, section: Section, kind: Kind) -> Claim {
+        self.claim_with(id, section, kind, || ())
+    }
+
+    /// [`Self::claim`], with `vacant` run if nobody owned the section, before anyone can see that `id` does.
+    pub fn claim_with(
+        &self,
+        id: RegionId,
+        section: Section,
+        kind: Kind,
+        vacant: impl FnOnce(),
+    ) -> Claim {
         let mut shard = write(self.shard(section));
-        match shard.get_mut(&section) {
+        match shard.owners.get_mut(&section) {
             None => {
-                shard.insert(section, Owner { id, kind });
+                vacant();
+                let since = self.stamp();
+                shard.vacated.remove(&section);
+                shard.owners.insert(section, Owner { id, kind, since });
                 Claim::Held
             }
             Some(o) if o.id == id => {
@@ -123,9 +184,14 @@ impl SectionMap {
     /// sections over without any other region getting in between.
     pub fn hand(&self, from: RegionId, to: RegionId, section: Section, kind: Kind) -> bool {
         let mut shard = write(self.shard(section));
-        match shard.get_mut(&section) {
+        match shard.owners.get_mut(&section) {
             Some(o) if o.id == from => {
-                *o = Owner { id: to, kind };
+                let since = self.stamp();
+                *o = Owner {
+                    id: to,
+                    kind,
+                    since,
+                };
                 true
             }
             _ => false,
@@ -136,7 +202,7 @@ impl SectionMap {
     /// last cut gave them, so its merges are worked out on the area it needs now. Whether `id` owns it.
     pub fn set_kind(&self, id: RegionId, section: Section, kind: Kind) -> bool {
         let mut shard = write(self.shard(section));
-        match shard.get_mut(&section) {
+        match shard.owners.get_mut(&section) {
             Some(o) if o.id == id => {
                 o.kind = kind;
                 true
@@ -148,24 +214,36 @@ impl SectionMap {
     /// Gives up `section` if `id` owns it.
     pub fn release(&self, id: RegionId, section: Section) {
         let mut shard = write(self.shard(section));
-        if shard.get(&section).is_some_and(|o| o.id == id) {
-            shard.remove(&section);
+        if shard.owners.get(&section).is_some_and(|o| o.id == id) {
+            shard.owners.remove(&section);
+            shard.vacate(section, self.stamp());
         }
     }
 
     /// Everything `id` owns, taken out of the map (a region that is gone, or the region a merge absorbed).
     pub fn release_all(&self, id: RegionId) {
         for shard in &self.shards {
-            write(shard).retain(|_, o| o.id != id);
+            let mut shard = write(shard);
+            let gone: Vec<Section> = shard
+                .owners
+                .iter()
+                .filter(|(_, o)| o.id == id)
+                .map(|(s, _)| *s)
+                .collect();
+            for section in gone {
+                shard.owners.remove(&section);
+                shard.vacate(section, self.stamp());
+            }
         }
     }
 
     /// The sections `from` owns are `to`'s now: a merge.
     pub fn reassign(&self, from: RegionId, to: RegionId) {
         for shard in &self.shards {
-            for o in write(shard).values_mut() {
+            for o in write(shard).owners.values_mut() {
                 if o.id == from {
                     o.id = to;
+                    o.since = self.stamp();
                 }
             }
         }
@@ -178,6 +256,7 @@ impl SectionMap {
         for shard in &self.shards {
             out.extend(
                 read(shard)
+                    .owners
                     .iter()
                     .filter(|(_, o)| o.id == id)
                     .map(|(s, o)| (*s, o.kind)),
@@ -189,7 +268,7 @@ impl SectionMap {
     /// How many sections are owned.
     #[cfg(test)]
     pub fn len(&self) -> usize {
-        self.shards.iter().map(|s| read(s).len()).sum()
+        self.shards.iter().map(|s| read(s).owners.len()).sum()
     }
 
     /// The regions other than `id` that have to merge with a region that owns `area` ([`joins`]): the ones
@@ -250,13 +329,14 @@ mod tests {
     fn a_section_goes_to_the_region_that_claims_it_first() {
         let map = SectionMap::default();
         assert_eq!(map.claim(1, (4, 4), Kind::View), Claim::Held);
-        assert_eq!(
+        assert!(matches!(
             map.claim(2, (4, 4), Kind::Ticking),
             Claim::Taken(Owner {
                 id: 1,
-                kind: Kind::View
+                kind: Kind::View,
+                ..
             })
-        );
+        ));
         // The owner upgrades its own section and never weakens it.
         assert_eq!(map.claim(1, (4, 4), Kind::Ticking), Claim::Held);
         assert_eq!(map.claim(1, (4, 4), Kind::Ring), Claim::Held);
@@ -265,6 +345,34 @@ mod tests {
         assert_eq!(map.owner((4, 4)).map(|o| o.id), Some(1));
         map.release(1, (4, 4));
         assert_eq!(map.owner((4, 4)), None);
+    }
+
+    #[test]
+    fn a_section_that_changed_hands_and_came_back_is_told_from_one_that_never_did() {
+        let map = SectionMap::default();
+        let (section, chunk) = ((4, 4), (16, 16));
+        let mut seen = vec![map.vacant_since(chunk).unwrap()];
+        map.claim(1, section, Kind::View);
+        assert_eq!(map.vacant_since(chunk), None);
+        let first = map.owner(section).unwrap().since;
+        map.claim(1, section, Kind::Ticking);
+        assert_eq!(map.owner(section).unwrap().since, first, "it never left");
+        seen.push(first);
+        map.hand(1, 2, section, Kind::View);
+        seen.push(map.owner(section).unwrap().since);
+        map.reassign(2, 1);
+        seen.push(map.owner(section).unwrap().since);
+        map.release(1, section);
+        seen.push(map.vacant_since(chunk).unwrap());
+        // Many other sections given up since: its own release may be forgotten, never dated back.
+        for x in 0..200_000 {
+            map.claim(3, (x, 1000), Kind::View);
+        }
+        map.release_all(3);
+        assert!(map.vacant_since(chunk).unwrap() >= *seen.last().unwrap());
+        map.claim(1, section, Kind::View);
+        seen.push(map.owner(section).unwrap().since);
+        assert!(seen.is_sorted_by(|a, b| a < b), "{seen:?}");
     }
 
     #[test]

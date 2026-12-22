@@ -94,3 +94,6 @@ horizon-client game::regions::tests::take_region_back_reregisters_tick_and_sculk
 horizon-client game::regions::tests::pending_chunk_ticks_unpack_after_region_lend_and_take_back lib daily resources
 horizon-client game::region_entities_tests::standing_pets_follow_a_remote_owner_only_to_safe_ground lib daily resources
 horizon-client game::regions::tests::performance_capture_keeps_the_far_players_chunks_and_cow_after_a_split lib daily resources
+horizon-client game::region_teleport_tests::entities_of_a_chunk_the_server_held_are_neither_doubled_nor_lost_when_a_region_claims_it lib daily resources
+horizon-client game::region_teleport_tests::a_player_on_claimed_ground_keeps_their_place_while_the_server_stands_still lib daily resources
+horizon-client game::regions::ownership_tests::entities_of_a_chunk_claimed_while_it_unloads_are_saved_with_it lib daily resources

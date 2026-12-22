@@ -287,11 +287,26 @@ impl<G: ChunkGenerator> ProtoAccess for G {
         self.proto_block(proto, pos)
     }
 }
+/// A streamer's hold on a chunk of a level that several streamers share ([`Streaming::own`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tenure {
+    /// Which stretch of holding the chunk this is: another number once any other streamer may have held it.
+    pub since: u64,
+    /// Whether the chunk may be in this streamer's world now: not while the holder before still has it, nor
+    /// while this one is giving it up.
+    pub open: bool,
+}
+/// [`Streaming::own`]: what the streamer holds of a chunk, `None` for one that is not its own.
+pub type Own = Arc<dyn Fn(i32, i32) -> Option<Tenure> + Send + Sync>;
 trait Saves: LodSource + ProtoAccess {
+    fn is_saved(&self, x: i32, z: i32) -> bool;
     fn save_protos(&self, protos: &[&Proto]);
     fn save_finished(&self, chunk: Chunk);
 }
 impl<G: ChunkGenerator> Saves for G {
+    fn is_saved(&self, x: i32, z: i32) -> bool {
+        self.load(x, z).is_some()
+    }
     fn save_protos(&self, protos: &[&Proto]) {
         ChunkGenerator::save_protos(self, protos);
     }
@@ -318,12 +333,16 @@ struct MeshSettings {
     leaf_culling: LeafCullingMode,
 }
 enum Job {
-    Generate(i32, i32),
+    /// A chunk to read or generate, and the [`Tenure::since`] it is read under.
+    Generate(i32, i32, Option<u64>),
     /// A region to decorate, with the final chunks in it (region index and
     /// the chunk as it is): their slots hold nothing until the worker makes
     /// their proto chunks.
     Decorate(i32, i32, Box<[Proto; 9]>, Vec<(usize, Chunk)>),
-    Finish(Proto),
+    /// A proto chunk to finish, its position, and the [`Tenure::since`] it is finished under.
+    /// With the flag, another streamer may have finished and saved the chunk since the proto was made: a saved
+    /// one is taken instead.
+    Finish(Proto, (i32, i32), Option<u64>, bool),
     Light(i32, i32, Box<Region>, u64, bool),
     Mesh(
         i32,
@@ -350,7 +369,8 @@ pub struct FinalWrites {
     block_entities: Vec<((i32, i32, i32), crate::chunk::block_entity::BlockEntity)>,
 }
 pub enum Done {
-    Generated(Chunk),
+    /// A finished chunk, and the [`Tenure::since`] its job was submitted under.
+    Generated(Chunk, Option<u64>),
     /// A proto chunk, and whether it was decorated (loaded so from the save).
     Proto(i32, i32, Proto, bool),
     /// A decorated region, the region indices of its final chunks and what
@@ -1248,7 +1268,10 @@ pub struct Streaming {
     /// Which chunks this streamer may hold finished in its world, when its world is a part of a level (a
     /// resident region's): a chunk that fails it is never finished here, and one in the world that fails it
     /// is unloaded. `None`: every chunk.
-    pub own: Option<Arc<dyn Fn(i32, i32) -> bool + Send + Sync>>,
+    /// Set with [`Streaming::set_own`].
+    pub own: Option<Own>,
+    /// How often `own` came or went.
+    own_changes: u64,
     /// Columns this streamer read and let go because they were not its own ([`Streaming::own`]): never asked for
     /// again while they are not. Without it the scan asked again at once for a saved column outside its own
     /// ground (an edge of its players' areas, a portal's ticket), read it and let it go, over and over: tens of
@@ -1863,7 +1886,7 @@ impl<G: ChunkGenerator> Source for Jobs<G> {
         );
         if let Some((kind, started)) = started {
             // A generation job that found the column saved loaded it.
-            let kind = if kind == 1 && matches!(done, Some(Done::Generated(_))) {
+            let kind = if kind == 1 && matches!(done, Some(Done::Generated(..))) {
                 0
             } else {
                 kind
@@ -1910,10 +1933,10 @@ impl<G: ChunkGenerator> Jobs<G> {
             light_scratch,
         } = local;
         let done = match job {
-            Job::Generate(x, z) => match generator.load(x, z) {
+            Job::Generate(x, z, read) => match generator.load(x, z) {
                 Some(chunk) => {
                     generator.prepare_loaded(&mut *worker, &chunk);
-                    Done::Generated(chunk)
+                    Done::Generated(chunk, read)
                 }
                 None => {
                     let proto = generator.proto(&mut *worker, x, z);
@@ -1949,10 +1972,17 @@ impl<G: ChunkGenerator> Jobs<G> {
                 let finals = finals.into_iter().map(|(i, _)| i).collect();
                 Done::Decorated(x, z, region, finals, writes)
             }
-            Job::Finish(proto) => {
-                let mut chunk = generator.finish(proto);
-                chunk.generated = true;
-                Done::Generated(chunk)
+            Job::Finish(proto, (x, z), read, shared) => {
+                let saved = shared.then(|| generator.load(x, z)).flatten();
+                let chunk = if let Some(chunk) = saved {
+                    generator.prepare_loaded(&mut *worker, &chunk);
+                    chunk
+                } else {
+                    let mut chunk = generator.finish(proto);
+                    chunk.generated = true;
+                    chunk
+                };
+                Done::Generated(chunk, read)
             }
             Job::Save(protos) => {
                 let refs: Vec<&Proto> = protos.iter().map(|p| &p.proto).collect();
@@ -2127,6 +2157,7 @@ impl Streaming {
             shared,
             forker,
             own: None,
+            own_changes: 0,
             foreign: FxHashSet::default(),
             non_air_sections,
             generated,
@@ -2224,7 +2255,27 @@ impl Streaming {
     }
     /// Whether this streamer may hold chunk `(x, z)` finished in its world ([`Streaming::own`]).
     fn owns(&self, x: i32, z: i32) -> bool {
-        self.own.as_ref().is_none_or(|own| own(x, z))
+        self.tenure(x, z).is_some_and(|t| t.open)
+    }
+    fn tenure(&self, x: i32, z: i32) -> Option<Tenure> {
+        match &self.own {
+            Some(own) => own(x, z),
+            // Counted down, apart from the numbers `own` gives.
+            None => Some(Tenure {
+                since: u64::MAX - self.own_changes,
+                open: true,
+            }),
+        }
+    }
+    /// What a read of chunk `(x, z)` that starts now is read under: nothing while the chunk is not to be here,
+    /// as whoever holds it can still change it.
+    fn read_under(&self, x: i32, z: i32) -> Option<u64> {
+        self.tenure(x, z).filter(|t| t.open).map(|t| t.since)
+    }
+    /// Sets [`Streaming::own`].
+    pub fn set_own(&mut self, own: Option<Own>) {
+        self.own_changes += u64::from(self.own.is_some() != own.is_some());
+        self.own = own;
     }
     /// Another streamer for the same terrain, for a part of the level that ticks on a thread of its own (a
     /// resident region): it generates, saves and lights with the same generator and save folder and takes its
@@ -2608,7 +2659,12 @@ impl Streaming {
         }
         self.saving == 0
     }
-    fn receive_generated(&mut self, mut chunk: Chunk, world: &mut World) -> Option<Chunk> {
+    fn receive_generated(
+        &mut self,
+        mut chunk: Chunk,
+        read: Option<u64>,
+        world: &mut World,
+    ) -> Option<Chunk> {
         self.generation_scan.exhausted = false;
         let key = (chunk.x, chunk.z);
         self.generating.remove(&key);
@@ -2621,13 +2677,27 @@ impl Streaming {
         if world.chunks.contains_key(&key) {
             return None;
         }
+        let tenure = self.tenure(key.0, key.1);
+        let foreign = !tenure.is_some_and(|t| t.open);
+        // Its job began before this streamer held the chunk, or it did not hold it all the time since: another
+        // one may have changed and saved it after the job read it. Read again once it is this one's; a
+        // generated one is good as long as nobody saved another.
+        let current = read.is_some() && tenure.map(|t| t.since) == read;
+        if !current && (foreign || !chunk.generated || self.saves.is_saved(key.0, key.1)) {
+            if foreign {
+                self.foreign.insert(key);
+            }
+            if !self.protos.contains_key(&key) {
+                self.decorated.remove(&key);
+            }
+            return None;
+        }
         // A column that finished after the player moved away is dropped
         // whole: its block entities and saved entities too, or they would
         // stay in the world (and the entities spawn again, duplicated, when
         // the column loads later). A generated one is saved first: its
         // neighbours were decorated around it, so generating it again would
         // not give it back.
-        let foreign = !self.owns(key.0, key.1);
         if foreign {
             self.foreign.insert(key);
         }
@@ -2961,10 +3031,8 @@ impl Streaming {
             if !self.foreign.is_empty() {
                 let mut foreign = std::mem::take(&mut self.foreign);
                 let before = foreign.len();
-                let (own, ranges, decorates) = (self.own.as_ref(), self.ranges(), self.decorates);
-                foreign.retain(|&(x, z)| {
-                    own.is_some_and(|own| !own(x, z)) && ranges.requested(x, z, decorates)
-                });
+                let (ranges, decorates) = (self.ranges(), self.decorates);
+                foreign.retain(|&(x, z)| !self.owns(x, z) && ranges.requested(x, z, decorates));
                 if foreign.len() != before {
                     // Wanted again: the next scan plans afresh, with them.
                     self.generation_scan.invalidate();
@@ -3029,8 +3097,8 @@ impl Streaming {
                 Done::Decorated(x, z, region, finals, writes) => {
                     self.receive_decorated(x, z, *region, finals, writes, world)
                 }
-                Done::Generated(chunk) => {
-                    if let Some(chunk) = self.receive_generated(chunk, world) {
+                Done::Generated(chunk, read) => {
+                    if let Some(chunk) = self.receive_generated(chunk, read, world) {
                         return PlanStep::Save { chunk, resume };
                     }
                 }
@@ -3074,9 +3142,8 @@ impl Streaming {
         let far = if resume.sweep && !self.remote {
             let ranges = self.ranges();
             let decorates = self.decorates;
-            let own = self.own.clone();
             plan_unloads(world, |x, z| {
-                own.as_ref().is_some_and(|own| !own(x, z)) || ranges.unloaded(x, z, decorates)
+                !self.owns(x, z) || ranges.unloaded(x, z, decorates)
             })
         } else {
             Vec::new()
@@ -3311,7 +3378,9 @@ impl Streaming {
                 self.light_views.remove(&(x, z));
                 self.finishing.insert((x, z));
                 self.written.remove(&(x, z));
-                self.submit(Some((x, z)), 0, Job::Finish(proto));
+                let read = self.read_under(x, z);
+                let shared = self.own.is_some() || self.own_changes > 0;
+                self.submit(Some((x, z)), 0, Job::Finish(proto, (x, z), read, shared));
             }
             self.finalize_scratch = finalize;
         }
@@ -3722,7 +3791,8 @@ impl Streaming {
         if let Some(wanted) = self.generation_scan.candidates(input, capacity) {
             for (_, x, z) in wanted {
                 self.generating.insert((x, z));
-                self.submit(Some((x, z)), 0, Job::Generate(x, z));
+                let read = self.read_under(x, z);
+                self.submit(Some((x, z)), 0, Job::Generate(x, z, read));
             }
         }
     }
@@ -4028,8 +4098,8 @@ impl Streaming {
                 Some(Done::Decorated(x, z, region, finals, writes)) => {
                     self.receive_decorated(x, z, *region, finals, writes, world)
                 }
-                Some(Done::Generated(chunk)) => {
-                    if let Some(chunk) = self.receive_generated(chunk, world) {
+                Some(Done::Generated(chunk, read)) => {
+                    if let Some(chunk) = self.receive_generated(chunk, read, world) {
                         return SaveStep::Full(chunk);
                     }
                 }
@@ -4085,8 +4155,8 @@ impl Streaming {
                 Done::Decorated(x, z, region, finals, writes) => {
                     self.receive_decorated(x, z, *region, finals, writes, world)
                 }
-                Done::Generated(chunk) => {
-                    if let Some(chunk) = self.receive_generated(chunk, world) {
+                Done::Generated(chunk, read) => {
+                    if let Some(chunk) = self.receive_generated(chunk, read, world) {
                         return SaveStep::Full(chunk);
                     }
                 }
@@ -5921,7 +5991,7 @@ mod tests {
         let late = |x| {
             let mut chunk = Chunk::empty(x, 0);
             chunk.fresh = true;
-            Done::Generated(chunk)
+            Done::Generated(chunk, Some(u64::MAX))
         };
         streaming.finishing.extend([(100, 0), (101, 0)]);
         streaming.shared.done.send(late(100));
@@ -6046,7 +6116,12 @@ mod tests {
         let generator = Arc::new(Saved::default());
         let mut streaming = Streaming::new(generator.clone(), resources_context(), 2);
         streaming.radius = 2;
-        streaming.own = Some(Arc::new(|x, _| x <= 0));
+        streaming.set_own(Some(Arc::new(|x, _| {
+            (x <= 0).then_some(Tenure {
+                since: 1,
+                open: true,
+            })
+        })));
         let mut world = World::new(BlockStateId(0), 0);
         let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while std::time::Instant::now() < end {
@@ -6088,7 +6163,12 @@ mod tests {
             let mut streaming = Streaming::new(Arc::new(Saved), resources_context(), 2);
             streaming.radius = 3;
             if own {
-                streaming.own = Some(Arc::new(|x, _| x <= 0));
+                streaming.set_own(Some(Arc::new(|x, _| {
+                    (x <= 0).then_some(Tenure {
+                        since: 1,
+                        open: true,
+                    })
+                })));
             }
             let mut world = World::new(BlockStateId(0), 0);
             let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -7680,7 +7760,7 @@ mod tests {
             at: Some((x, z)),
             bias: 0,
             order,
-            job: Job::Generate(x, z),
+            job: Job::Generate(x, z, None),
         };
         // Both queued around an earlier centre, where the farther job came first.
         let earlier = ranges((40, 0));
@@ -7729,7 +7809,7 @@ mod tests {
             at: Some((x, z)),
             bias: 0,
             order,
-            job: Job::Generate(x, z),
+            job: Job::Generate(x, z, None),
         };
         let save = |order| Queued {
             priority: i64::MIN,
@@ -9210,6 +9290,140 @@ mod reload_tests {
         }
     }
 
+    /// A level's save that several streamers write, and one streamer's hold on its chunk (1, 0).
+    struct SharedLevel {
+        /// The block chunk (1, 0) was saved with last.
+        saved: std::sync::Mutex<Option<u32>>,
+        hold: std::sync::Mutex<Option<Tenure>>,
+        /// Reads of (1, 0) that found what was saved, and wait to hand it over while `closed`.
+        read: std::sync::atomic::AtomicUsize,
+        closed: std::sync::atomic::AtomicBool,
+    }
+    impl ChunkGenerator for SharedLevel {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+            Box::new((x, z))
+        }
+        fn finish(&self, proto: Proto) -> Chunk {
+            let (x, z) = *proto.downcast::<(i32, i32)>().unwrap();
+            Chunk::empty(x, z)
+        }
+        fn load(&self, x: i32, z: i32) -> Option<Chunk> {
+            use std::sync::atomic::Ordering;
+            let mut chunk = Chunk::empty(x, z);
+            chunk.lit = true;
+            chunk.light_loaded = true;
+            if (x, z) == (1, 0) {
+                let block = *self.saved.lock().unwrap();
+                self.read.fetch_add(1, Ordering::SeqCst);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                while self.closed.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                chunk.set(0, 64, 0, block?);
+            }
+            Some(chunk)
+        }
+    }
+
+    /// Streams a level of `saved` with `hold` on chunk (1, 0) until `until`, then hands the chunk over: the
+    /// holder before saved it with block 42, and it is this streamer's under `then`. The block it gets.
+    fn block_after_a_hand_over(
+        saved: Option<u32>,
+        hold: Option<Tenure>,
+        closed: bool,
+        until: impl Fn(&Streaming, &SharedLevel) -> bool,
+        then: Tenure,
+    ) -> u32 {
+        use horizon_world::registry::BlockStateId;
+        use std::time::{Duration, Instant};
+        horizon_threads::jobs::configure(3);
+        let (_scratch, assets, render, tables, biomes) = crate::mesher::source_tests::fixture();
+        let context = Arc::new(WorkerContext {
+            assets: Arc::new(assets),
+            render: Arc::new(render),
+            tables: Arc::new(tables),
+            biomes: Arc::new(biomes),
+            light: Arc::new(crate::light::tests::tables()),
+            hidden_states: Arc::from([]),
+            part_tables: Default::default(),
+        });
+        let level = Arc::new(SharedLevel {
+            saved: std::sync::Mutex::new(saved),
+            hold: std::sync::Mutex::new(hold),
+            read: Default::default(),
+            closed: std::sync::atomic::AtomicBool::new(closed),
+        });
+        let mut streaming = Streaming::new(level.clone(), context, 2);
+        streaming.mesh = false;
+        streaming.radius = -1;
+        streaming.extra = vec![((1, 0), 0)];
+        let own = level.clone();
+        streaming.set_own(Some(Arc::new(move |x, z| {
+            if (x, z) == (1, 0) {
+                *own.hold.lock().unwrap()
+            } else {
+                Some(Tenure {
+                    since: 1,
+                    open: true,
+                })
+            }
+        })));
+        let mut world = World::new(BlockStateId(0), 0);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !until(&streaming, &level) {
+            assert!(Instant::now() < deadline, "nothing to hand over");
+            let _ = streaming.update(&mut world);
+            streaming.wait(Duration::from_millis(5));
+        }
+        assert!(!world.chunks.contains_key(&(1, 0)));
+        *level.saved.lock().unwrap() = Some(42);
+        *level.hold.lock().unwrap() = Some(then);
+        level
+            .closed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        while !world.chunks.contains_key(&(1, 0)) {
+            assert!(Instant::now() < deadline, "the chunk never came");
+            let _ = streaming.update(&mut world);
+            streaming.wait(Duration::from_millis(5));
+        }
+        world.block(16, 64, 0).0
+    }
+
+    /// A read of a chunk that began before the chunk was this streamer's brings what an earlier holder has saved
+    /// over since: it is read again.
+    #[test]
+    fn a_read_from_before_a_hand_over_is_not_used_after_it() {
+        use std::sync::atomic::Ordering;
+        let tenure = |since, open| Tenure { since, open };
+        for (name, hold, then) in [
+            ("somebody else's", None, tenure(3, true)),
+            (
+                "claimed, still held",
+                Some(tenure(3, false)),
+                tenure(3, true),
+            ),
+            ("given up and back", Some(tenure(2, true)), tenure(4, true)),
+        ] {
+            let started = |_: &Streaming, l: &SharedLevel| l.read.load(Ordering::SeqCst) == 1;
+            let got = block_after_a_hand_over(Some(7), hold, true, started, then);
+            assert_eq!(got, 42, "{name}");
+        }
+    }
+
+    /// The same for a chunk that was not saved yet when this streamer made its proto chunk, for the chunks beside
+    /// it: finishing that one would undo what was built in the chunk since.
+    #[test]
+    fn a_proto_from_before_a_hand_over_does_not_replace_the_chunk_saved_since() {
+        let made = |s: &Streaming, _: &SharedLevel| s.protos.contains_key(&(1, 0));
+        let then = Tenure {
+            since: 3,
+            open: true,
+        };
+        assert_eq!(block_after_a_hand_over(None, None, false, made, then), 42);
+    }
+
     #[test]
     fn receive_generated_ignores_stale_disk_chunk_adopted_while_in_flight() {
         use horizon_core::nbt::Tag;
@@ -9314,9 +9528,12 @@ mod reload_tests {
         streaming.radius = -1;
         streaming.center = (0, 0);
         streaming.extra = vec![((1, 0), 0)];
-        streaming.own = Some(Arc::new(move |x, _| {
-            x <= 0 || owns_one_cb.load(Ordering::Acquire)
-        }));
+        streaming.set_own(Some(Arc::new(move |x, _| {
+            (x <= 0 || owns_one_cb.load(Ordering::Acquire)).then_some(Tenure {
+                since: 1,
+                open: true,
+            })
+        })));
 
         let mut world = World::new(BlockStateId(0), 0);
         let _ = streaming.update(&mut world);
@@ -9341,7 +9558,7 @@ mod reload_tests {
         {
             let mut queue = streaming.shared.queue.lock().unwrap();
             for queued in queue.drain() {
-                if let Job::Generate(x, z) = queued.job {
+                if let Job::Generate(x, z, _) = queued.job {
                     streaming.generating.remove(&(x, z));
                 }
             }
@@ -9522,7 +9739,7 @@ mod reload_tests {
         {
             let mut queue = streaming.shared.queue.lock().unwrap();
             for queued in queue.drain() {
-                if let Job::Generate(x, z) = queued.job {
+                if let Job::Generate(x, z, _) = queued.job {
                     streaming.generating.remove(&(x, z));
                 }
             }

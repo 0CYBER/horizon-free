@@ -162,7 +162,7 @@ mod tests {
             at: Some((x, z)),
             bias: 0,
             order,
-            job: Job::Generate(x, z),
+            job: Job::Generate(x, z, None),
         };
         let first_after = |forced: &HashSet<(i32, i32)>| {
             let ranges = Ranges {
