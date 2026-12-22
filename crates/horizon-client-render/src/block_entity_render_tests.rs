@@ -20,6 +20,42 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Default)]
+struct SceneDefaults {
+    emissive: horizon_optifine::emissive::Emissive,
+    translucent_sprites: HashSet<String>,
+}
+
+impl SceneDefaults {
+    fn scene<'a>(&'a self, world: &'a World, sprites: &'a HashMap<String, Rect>) -> Scene<'a> {
+        Scene {
+            camera: DVec3::new(2.25, 64.5, -3.75),
+            spyglass_outline: false,
+            orientation: Quat::IDENTITY,
+            anim: &|_, _| BlockAnim::default(),
+            texts: None,
+            partial: 1.0,
+            game_time: 0,
+            max_y: 320,
+            world,
+            sprites,
+            emissive: &self.emissive,
+            translucent_sprites: &self.translucent_sprites,
+            atlas_revision: 1,
+            nether: false,
+            lid: &|_| 0.0,
+            sign: &|_| None,
+            sign_revision: None,
+            banner: &|_, _| {},
+            skull: &|_| None,
+            glyph: &|_| Glyph::default(),
+            glyphs: 0,
+            font: None,
+            dynamic_visible: None,
+        }
+    }
+}
+
 fn unit_pose() -> [f32; 9] {
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
 }
@@ -339,31 +375,10 @@ fn batched_callbacks_preserve_entity_ranges_and_allow_immediate_culling() {
     let renderer = shulker_renderer();
     let world = World::new(BlockStateId(0), 1);
     let sprites = sprites("entity/shulker/shulker");
-    let anim = |_: [i32; 3], _| BlockAnim::default();
+    let defaults = SceneDefaults::default();
     let scene = Scene {
         camera: DVec3::new(3.25, 64.5, -4.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     // Reverse local-position order to check that cache indexing does not
     // change the order of emitted entities.
@@ -431,32 +446,8 @@ fn static_cache_qualifies_local_positions_by_section_and_drops_old_entries() {
     let renderer = shulker_renderer();
     let world = World::new(BlockStateId(0), 1);
     let sprites = sprites("entity/shulker/shulker");
-    let anim = |_: [i32; 3], _| BlockAnim::default();
-    let mut scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
-    };
+    let defaults = SceneDefaults::default();
+    let mut scene = defaults.scene(&world, &sprites);
     let options = CacheOptions {
         shulker_boxes: true,
         ..Default::default()
@@ -481,7 +472,6 @@ fn gpu_static_cache_uses_section_local_chests_and_keeps_visibility_separate() {
     let world = World::new(BlockStateId(0), 1);
     let sprites = sprites("entity/chest/normal");
     let opaque_sprites = HashSet::new();
-    let anim = |_: [i32; 3], _| BlockAnim::default();
     let openness = Cell::new(0.0);
     let lid = |pos: [i32; 3]| {
         if pos == [100, 70, -32] {
@@ -490,30 +480,12 @@ fn gpu_static_cache_uses_section_local_chests_and_keeps_visibility_separate() {
             0.0
         }
     };
+    let defaults = SceneDefaults::default();
     let mut scene = Scene {
         camera: DVec3::new(99.25, 70.5, -31.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
         translucent_sprites: &opaque_sprites,
-        atlas_revision: 1,
-        nether: false,
         lid: &lid,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([100, 70, -32], 0)];
     let other_block = [([116, 70, -32], 0)];
@@ -681,30 +653,11 @@ fn sign_text_cache_can_be_disabled_and_reenabled_without_changing_output() {
         advance: 6.0,
         ..Glyph::default()
     };
+    let defaults = SceneDefaults::default();
     let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &|_, _| BlockAnim::default(),
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
         sign: &sign,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
         glyph: &glyph,
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
     let enabled = CacheOptions {
@@ -738,30 +691,11 @@ fn shulker_cache_tracks_settled_poses_and_does_not_freeze_opening_animation() {
         shulker: pose.get(),
         ..Default::default()
     };
+    let defaults = SceneDefaults::default();
     let scene = Scene {
         camera: DVec3::new(2.0, 64.0, -3.0),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
         anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
     let options = CacheOptions {
@@ -842,32 +776,8 @@ fn shulker_cache_covers_all_colors_and_facing_directions() {
     let texture_refs: Vec<_> = textures.iter().map(String::as_str).collect();
     let sprites = sprite_atlas(&texture_refs);
     let world = World::new(BlockStateId(0), 1);
-    let anim = |_: [i32; 3], _| BlockAnim::default();
-    let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
-    };
+    let defaults = SceneDefaults::default();
+    let scene = defaults.scene(&world, &sprites);
     let options = CacheOptions {
         shulker_boxes: true,
         ..Default::default()
@@ -901,30 +811,12 @@ fn cached_bells_keep_shaking_until_the_animation_ends() {
         bell_shake: shaking.get().then_some("north"),
         ..Default::default()
     };
+    let defaults = SceneDefaults::default();
     let scene = Scene {
         camera: DVec3::new(2.0, 64.0, -3.0),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
         anim: &anim,
-        texts: None,
         partial: 0.25,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
     let options = CacheOptions {
@@ -965,31 +857,10 @@ fn cached_closed_chests_match_the_direct_model_and_rebuild_when_opening() {
     let sprites = sprite_atlas(&["entity/chest/normal"]);
     let opening = Cell::new(0.0);
     let lid = |_: [i32; 3]| opening.get();
-    let anim = |_: [i32; 3], _| BlockAnim::default();
+    let defaults = SceneDefaults::default();
     let mut scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
         lid: &lid,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
     let options = CacheOptions {
@@ -1066,32 +937,8 @@ fn closed_chest_cache_covers_all_materials_and_atlas_reloads() {
     let textures: Vec<_> = variants.iter().map(|(_, texture)| *texture).collect();
     let sprites = sprite_atlas(&textures);
     let world = World::new(BlockStateId(99), 1);
-    let anim = |_: [i32; 3], _| BlockAnim::default();
-    let mut scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
-    };
+    let defaults = SceneDefaults::default();
+    let mut scene = defaults.scene(&world, &sprites);
     let pos = [0, 64, 0];
     let options = CacheOptions {
         chests: true,
@@ -1158,31 +1005,10 @@ fn double_chest_cache_bypasses_both_halves_while_either_lid_is_open() {
     ]);
     let openings = Cell::new([0.0, 0.0]);
     let lid = |pos: [i32; 3]| openings.get()[usize::from(pos[0] != 0)];
-    let anim = |_: [i32; 3], _| BlockAnim::default();
+    let defaults = SceneDefaults::default();
     let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
         lid: &lid,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let pair = [([0, 64, 0], 0), ([1, 64, 0], 1)];
     let options = CacheOptions {
@@ -1238,30 +1064,10 @@ fn decorated_pot_cache_tracks_sherds_and_bypasses_wobble_animation() {
     ]);
     let animation = RefCell::new(BlockAnim::default());
     let anim = |_: [i32; 3], _| animation.borrow().clone();
+    let defaults = SceneDefaults::default();
     let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
         anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
     let options = CacheOptions {
@@ -1331,37 +1137,16 @@ fn banner_cache_keeps_the_pole_static_while_the_flag_and_patterns_update() {
         "entity/banner/pattern",
         "entity/banner/alternate_pattern",
     ]);
-    let anim = |_: [i32; 3], _| BlockAnim::default();
     let patterns = RefCell::new(vec![("entity/banner/pattern".to_owned(), 0x123456)]);
     let banner_patterns = |_: [i32; 3], visit: &mut dyn FnMut(&str, u32)| {
         for (texture, tint) in patterns.borrow().iter() {
             visit(texture, *tint);
         }
     };
+    let defaults = SceneDefaults::default();
     let mut scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
         banner: &banner_patterns,
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0)];
     let options = CacheOptions {
@@ -1407,32 +1192,8 @@ fn cached_wall_banner_poles_use_the_wall_model() {
     let renderer = banner_renderer();
     let world = World::new(BlockStateId(0), 1);
     let sprites = sprite_atlas(&["entity/banner/banner_base", "entity/banner/base"]);
-    let anim = |_: [i32; 3], _| BlockAnim::default();
-    let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
-    };
+    let defaults = SceneDefaults::default();
+    let scene = defaults.scene(&world, &sprites);
     let pos = [0, 64, 0];
     let options = CacheOptions {
         banners: true,
@@ -1458,32 +1219,8 @@ fn copper_statue_cache_rebuilds_when_its_pose_state_changes() {
     let renderer = copper_statue_renderer();
     let world = World::new(BlockStateId(0), 1);
     let sprites = sprite_atlas(&["entity/copper_golem/copper_golem"]);
-    let anim = |_: [i32; 3], _| BlockAnim::default();
-    let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
-    };
+    let defaults = SceneDefaults::default();
+    let scene = defaults.scene(&world, &sprites);
     let options = CacheOptions {
         copper_golem_statues: true,
         ..Default::default()
@@ -1567,32 +1304,8 @@ fn copper_statue_cache_covers_weathering_waxing_and_all_poses() {
     let texture_strings: Vec<_> = variants.iter().map(|(_, texture)| *texture).collect();
     let sprites = sprite_atlas(&texture_strings);
     let world = World::new(BlockStateId(0), 1);
-    let anim = |_: [i32; 3], _| BlockAnim::default();
-    let scene = Scene {
-        camera: DVec3::new(2.25, 64.5, -3.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
-        partial: 1.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
-    };
+    let defaults = SceneDefaults::default();
+    let scene = defaults.scene(&world, &sprites);
     let options = CacheOptions {
         copper_golem_statues: true,
         ..Default::default()
@@ -1661,30 +1374,13 @@ fn a_scoping_first_person_camera_outlines_glowing_sign_text_from_afar() {
     };
     let sign = |_: [i32; 3]| Some(&glowing);
     let pos = [0, 70, 0];
+    let defaults = SceneDefaults::default();
     let mut scene = Scene {
         camera: DVec3::new(0.5, 70.5, 20.5),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &|_, _| BlockAnim::default(),
-        texts: None,
         partial: 0.0,
-        game_time: 0,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
         sign: &sign,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
         glyph: &glyph,
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let text = |scene: &Scene| {
         let mut out = Vec::new();
@@ -1758,30 +1454,13 @@ fn closed_shulker_prebaked_matches_direct_draw_all_facings() {
             ..BlockAnim::default()
         }
     };
+    let defaults = SceneDefaults::default();
     let mut scene = Scene {
         camera: DVec3::new(3.25, 64.5, -2.75),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
         anim: &anim,
-        texts: None,
         partial: 0.5,
         game_time: 10,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let shapes = renderer.shapes();
     let base = Mat4::from_translation(Vec3::new(4.5, -2.25, 7.75));
@@ -2017,31 +1696,12 @@ fn single_pass_gpu_cache_default_skips_candidates_and_clears_on_disable() {
     let renderer = chest_renderer();
     let world = World::new(BlockStateId(0), 1);
     let sprites = sprites("entity/chest/normal");
-    let anim = |_: [i32; 3], _| BlockAnim::default();
+    let defaults = SceneDefaults::default();
     let scene = Scene {
         camera: DVec3::new(0.5, 64.5, 0.5),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
-        anim: &anim,
-        texts: None,
         partial: 0.0,
         game_time: 1,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0u32), ([2, 64, 0], 0u32)];
     let default_options = CacheOptions {
@@ -2172,30 +1832,13 @@ fn gpu_static_cache_pass2_dedups_validation_and_matches_uncached() {
         anim_calls.set(anim_calls.get() + 1);
         BlockAnim::default()
     };
+    let defaults = SceneDefaults::default();
     let scene = Scene {
         camera: DVec3::new(0.5, 64.5, 0.5),
-        spyglass_outline: false,
-        orientation: Quat::IDENTITY,
         anim: &anim,
-        texts: None,
         partial: 0.0,
         game_time: 10,
-        max_y: 320,
-        world: &world,
-        sprites: &sprites,
-        emissive: &Default::default(),
-        translucent_sprites: &HashSet::new(),
-        atlas_revision: 1,
-        nether: false,
-        lid: &|_| 0.0,
-        sign: &|_| None,
-        sign_revision: None,
-        banner: &|_, _| {},
-        skull: &|_| None,
-        glyph: &|_| Glyph::default(),
-        glyphs: 0,
-        font: None,
-        dynamic_visible: None,
+        ..defaults.scene(&world, &sprites)
     };
     let blocks = [([0, 64, 0], 0u32), ([2, 64, 0], 0u32), ([4, 64, 0], 0u32)];
     let options = CacheOptions {
@@ -2283,32 +1926,15 @@ fn gpu_static_cache_pass2_banner_fast_path_reads_live_light() {
     };
     let camera = DVec3::new(0.5, 64.5, 2.5);
     let run_frame = |world: &World, mesh_rev: u64| {
+        let defaults = SceneDefaults::default();
         let scene = Scene {
             camera,
-            spyglass_outline: false,
-            orientation: Quat::IDENTITY,
-            anim: &|_, _| BlockAnim::default(),
-            texts: None,
             partial: 0.25,
             game_time: 10,
-            max_y: 320,
-            world,
-            sprites: &sprites,
-            emissive: &Default::default(),
-            translucent_sprites: &HashSet::new(),
-            atlas_revision: 1,
-            nether: false,
-            lid: &|_| 0.0,
-            sign: &|_| None,
-            sign_revision: None,
             banner: &|_, visit: &mut dyn FnMut(&str, u32)| {
                 visit("entity/banner/stripe_bottom", 0x3C44AA);
             },
-            skull: &|_| None,
-            glyph: &|_| Glyph::default(),
-            glyphs: 0,
-            font: None,
-            dynamic_visible: None,
+            ..defaults.scene(world, &sprites)
         };
         let rev = |_: [i32; 3]| {
             Some(StaticSectionRevision {
@@ -2455,30 +2081,17 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
             Some(BlockEntity::Sign(sign)) => Some(sign),
             _ => None,
         };
+        let defaults = SceneDefaults::default();
         let scene = Scene {
             camera: DVec3::new(1.0, 64.5, 4.0),
-            spyglass_outline: false,
-            orientation: Quat::IDENTITY,
-            anim: &|_, _| BlockAnim::default(),
-            texts: None,
             partial: 0.0,
             game_time: 10,
-            max_y: 320,
-            world,
-            sprites: &sprites,
-            emissive: &Default::default(),
-            translucent_sprites: &HashSet::new(),
             atlas_revision,
-            nether: false,
-            lid: &|_| 0.0,
             sign: &sign_fn,
             sign_revision: Some(world.block_entities.sign_revision()),
-            banner: &|_, _| {},
-            skull: &|_| None,
             glyph: &glyph,
             glyphs,
-            font: None,
-            dynamic_visible: None,
+            ..defaults.scene(world, &sprites)
         };
         let mut out = Vec::new();
         renderer.render(&scene, blocks.iter(), &mut out);
