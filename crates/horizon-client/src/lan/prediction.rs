@@ -29,7 +29,7 @@ pub mod turn;
 pub mod window;
 
 use horizon_core::geometry::Vec3;
-use record::{Change, ClientTick, KEPT, Record, Restart, UNANSWERED, Worn};
+use record::{Change, ClientTick, KEPT, Record, Restart, Worn};
 
 use super::guest::Guest;
 use crate::motion::PlayerMotion;
@@ -119,11 +119,13 @@ pub(crate) const LAG_PINGS: u64 = 20;
 
 /// What a backlog tick off the replay takes from [`Replay::lag_credit`], and so does each tick
 /// off it that the backlog's excuse covers after it (until the moves agree); the most the credit
-/// holds is 200 such ticks. It is earned back at one for each tick that agrees with the replay,
-/// so a client that falls behind on purpose now and then earns one excused tick for 68 that
-/// agree: no more than the blatant check lets through anyway, whose level loses 1 in 3.4 s at
-/// the live server's decay of 0.3 a second.
+/// holds is 200 such ticks.
 pub(crate) const LAG_COST: u32 = 68;
+/// What a tick earns back that agrees with the replay and answered a newer ping than the last
+/// tick that earned, however far behind (short of [`record::UNANSWERED`]): one excused tick for
+/// about five. So a slow connection always recovers, and a client that delays its answers on
+/// purpose has at most about a sixth of its time excused. One that stops answering earns nothing.
+const LAG_EARN: u32 = LAG_COST / 5;
 const LAG_CREDIT: u32 = 200 * LAG_COST;
 
 /// What a respawn, a level change or a reconnect tops a player's backlog credit up to, at most
@@ -134,7 +136,7 @@ pub(crate) const LAG_FLOOR: u32 = 140 * LAG_COST;
 /// Hub ticks between two top-ups to [`LAG_FLOOR`] (10 minutes at 20 a second), and how long a
 /// player who left keeps its credit for a reconnect. A client that dies, changes level or
 /// reconnects on purpose gets at most 140 more excused ticks in 12,000 (one in 86), in addition
-/// to the one in 68 that agreeing ticks earn back; one away for longer comes back as a new player.
+/// to the one in five or so that agreeing ticks earn back; one away for longer comes back as a new player.
 pub(crate) const LAG_FLOOR_EVERY: u64 = 12_000;
 
 /// A player's backlog credit while no replay plays: kept on its [`Record`] through riding,
@@ -441,6 +443,8 @@ pub struct Replay {
     pub(crate) lag_credit: u32,
     /// The excuse in force (`drift`) is a backlog's: the ticks it covers are paid from the credit.
     pub(crate) lag_drift: bool,
+    /// The ping answered by the last tick that earned credit back: only a newer one earns again.
+    paid: Option<u64>,
     /// The last ticks played, oldest first, at most [`KEPT`].
     pub ticks: VecDeque<Played>,
 }
@@ -504,6 +508,7 @@ impl Replay {
             air_hover_ticks: 0,
             lag_credit: LAG_CREDIT,
             lag_drift: false,
+            paid: None,
             launch: None,
             held: None,
             seen_use: None,
@@ -724,17 +729,12 @@ impl Replay {
                 self.launch = None;
                 (self.drift, self.jump_unsure) = (0, 0);
             }
-            // Past this far behind, the tick's `seen` is assumed rather than heard. A client that
-            // keeps its pongs back would renew the excuse below with every change near it, so it
-            // lasts no longer than the backlog credit.
-            let overdue = record
-                .pinged
-                .zip(tick.seen)
-                .is_some_and(|(pinged, seen)| pinged.saturating_sub(seen) >= UNANSWERED);
             // The server changed the player's abilities, or something near it, after what the
-            // client had seen: the tick had the new ones where the client had the old.
+            // client had seen: the tick had the new ones where the client had the old. A client
+            // that stays behind, by late or withheld pongs, would renew that excuse with every
+            // change near it: once the backlog credit is spent it gets none until it catches up.
             let unseen = |replay: &Self| {
-                if overdue && replay.lag_credit < LAG_COST {
+                if behind && replay.lag_credit < LAG_COST {
                     return false;
                 }
                 let at = [replay.said.x, replay.said.y, replay.said.z];
@@ -828,8 +828,14 @@ impl Replay {
                 self.air_hover_ticks = 0;
             }
             let hover_fly = self.air_hover_ticks >= AIR_HOVER_TICKS;
-            if !behind && offset <= AGREED {
-                self.lag_credit = (self.lag_credit + 1).min(LAG_CREDIT);
+            let answered = record
+                .pinged
+                .zip(tick.seen)
+                .filter(|&(pinged, seen)| pinged.saturating_sub(seen) < record::UNANSWERED)
+                .is_some_and(|(_, seen)| self.paid.is_none_or(|paid| seen > paid));
+            if answered && offset <= AGREED {
+                self.paid = tick.seen;
+                self.lag_credit = (self.lag_credit + LAG_EARN).min(LAG_CREDIT);
             }
             // Evaluate Blatant independently of `tolerance` (still respecting shared exemptions).
             self.slid = (self.slid - SLIDE_BACK).max(0.0);

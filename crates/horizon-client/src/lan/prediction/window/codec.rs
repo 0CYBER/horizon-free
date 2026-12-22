@@ -1121,6 +1121,7 @@ pub fn put_replay(w: &mut W, replay: &Replay) {
         air_hover_ticks,
         lag_credit,
         lag_drift,
+        paid: _,
         launch,
         held,
         seen_use,
@@ -1210,6 +1211,7 @@ pub fn get_replay(r: &mut R, mut template: PlayerMotion) -> Result<Replay> {
         ticks.push_back(get_played(r)?);
     }
     Ok(Replay {
+        paid: None,
         body,
         said,
         agreed,

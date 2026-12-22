@@ -1402,6 +1402,13 @@ pub fn play(
         )?)),
         None => None,
     };
+    // The file doesn't carry it: take what the last tick played had seen.
+    if let Some(replay) = &mut replay {
+        replay.paid = replay
+            .played
+            .checked_sub(1)
+            .and_then(|last| record.since(last)?.next()?.seen);
+    }
     let b = &window.blocks;
     let states: Vec<u32> = b
         .palette
