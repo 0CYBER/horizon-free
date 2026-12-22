@@ -27,9 +27,15 @@ fn ray_device_with_storage_limit(
         return None;
     }
     let mut limits = adapter.limits();
-    limits.max_storage_buffers_per_shader_stage = limits
+    // wgpu takes the maximum of these three limits when opening the device.
+    let budget = limits
         .max_storage_buffers_per_shader_stage
         .min(storage_buffers);
+    limits.max_storage_buffers_per_shader_stage = budget;
+    limits.max_storage_buffers_in_vertex_stage =
+        limits.max_storage_buffers_in_vertex_stage.min(budget);
+    limits.max_storage_buffers_in_fragment_stage =
+        limits.max_storage_buffers_in_fragment_stage.min(budget);
     let desc = wgpu::DeviceDescriptor {
         required_features: features,
         required_limits: limits,
@@ -37,6 +43,7 @@ fn ray_device_with_storage_limit(
         ..Default::default()
     };
     let (device, queue) = crate::gfx::test_gpu::request_device(&adapter, &desc)?;
+    assert_eq!(device.limits().max_storage_buffers_per_shader_stage, budget);
     eprintln!("tracing on {backend:?}");
     Some((instance, device, queue))
 }
