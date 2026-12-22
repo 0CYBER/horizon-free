@@ -1482,20 +1482,8 @@ pub(super) mod tests {
         with_client_game(|game| {
             let _server = logged_client(game);
             // No container open: remote_menu() is (0, "inventory").
-            let armor = ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:diamond_chestplate".into(),
-                count: 1,
-                damage: 0,
-                extra: None,
-            };
-            let hotbar0 = ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:iron_chestplate".into(),
-                count: 1,
-                damage: 0,
-                extra: None,
-            };
+            let armor = ItemStack::new("minecraft:diamond_chestplate", 1);
+            let hotbar0 = ItemStack::new("minecraft:iron_chestplate", 1);
             game.armor[1] = Some(armor.clone());
             game.inventory[0] = Some(hotbar0.clone());
             game.screen = Screen::Inventory;
@@ -1530,13 +1518,7 @@ pub(super) mod tests {
         use horizon_client::items::ItemStack;
         with_client_game(|game| {
             let _server = logged_client(game);
-            let stack = ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:diamond_chestplate".into(),
-                count: 1,
-                damage: 0,
-                extra: None,
-            };
+            let stack = ItemStack::new("minecraft:diamond_chestplate", 1);
             game.armor[1] = Some(stack.clone());
             game.screen = Screen::Creative;
             game.station = None;
@@ -1561,13 +1543,7 @@ pub(super) mod tests {
         use horizon_client::items::ItemStack;
         with_client_game(|game| {
             let _server = logged_client(game);
-            let stack = ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:diamond_chestplate".into(),
-                count: 1,
-                damage: 0,
-                extra: None,
-            };
+            let stack = ItemStack::new("minecraft:diamond_chestplate", 1);
             game.armor[1] = Some(stack.clone());
             if let Some(r) = game.remote.as_mut() {
                 r.menu.set(Some((1, "minecraft:chest".to_owned())));
@@ -1779,13 +1755,7 @@ pub(super) mod tests {
         with_client_game(|game| {
             let _server = logged_client(game);
             assert_eq!(game.local_chest_armor(), None, "empty chest armor slot");
-            let chest = ItemStack {
-                stack_id: horizon_core::provenance::StackId::NONE,
-                item: "minecraft:iron_chestplate".into(),
-                count: 1,
-                damage: 0,
-                extra: None,
-            };
+            let chest = ItemStack::new("minecraft:iron_chestplate", 1);
             game.armor[1] = Some(chest.clone());
             assert_eq!(
                 game.local_chest_armor().as_ref().map(|s| s.item.as_ref()),
