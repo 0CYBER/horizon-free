@@ -712,10 +712,8 @@ impl Launcher {
                     let text = text.trim_end();
                     if text.ends_with("true") {
                         Some(true)
-                    } else if text.ends_with("false") {
-                        Some(false)
                     } else {
-                        None
+                        text.ends_with("false").then_some(false)
                     }
                 });
             let _ = tx.send(Event::Pvp(on));
