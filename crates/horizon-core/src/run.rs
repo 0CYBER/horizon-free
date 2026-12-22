@@ -91,6 +91,7 @@ impl<T> Run<T> {
         ExtractIf {
             left: self.0.len(),
             kept: 0,
+            moving: false,
             run: self,
             take,
         }
@@ -100,8 +101,10 @@ impl<T> Run<T> {
     }
 }
 
-/// [`Run::extract_if`]'s iterator. The elements not reached yet stand at the front and the ones kept so far behind
-/// them: each step asks about the front element, then hands it out or moves it to the back.
+/// [`Run::extract_if`]'s iterator. Until something is taken the elements are asked about where they stand, so a
+/// pass that takes nothing moves nothing. From the first one taken on, the elements not reached yet stand at the
+/// front and the ones kept so far behind them: each step asks about the front element, then hands it out or moves it
+/// to the back.
 pub struct ExtractIf<'a, T, F: FnMut(&mut T) -> bool> {
     run: &'a mut Run<T>,
     take: F,
@@ -109,10 +112,23 @@ pub struct ExtractIf<'a, T, F: FnMut(&mut T) -> bool> {
     left: usize,
     /// Elements asked about and kept.
     kept: usize,
+    /// Something was taken: the kept ones now stand at the back.
+    moving: bool,
 }
 impl<T, F: FnMut(&mut T) -> bool> Iterator for ExtractIf<'_, T, F> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
+        while !self.moving && self.left > 0 {
+            let taken = (self.take)(self.run.0.get_mut(self.kept)?);
+            self.left -= 1;
+            if taken {
+                // The ones kept go behind the rest, and the one taken comes to the front.
+                self.run.0.rotate_left(self.kept);
+                self.moving = true;
+                return self.run.0.pop_front();
+            }
+            self.kept += 1;
+        }
         while self.left > 0 {
             // Asked in place: a panic leaves the element where it stands.
             let taken = (self.take)(self.run.0.front_mut()?);
@@ -130,7 +146,7 @@ impl<T, F: FnMut(&mut T) -> bool> Iterator for ExtractIf<'_, T, F> {
 impl<T, F: FnMut(&mut T) -> bool> Drop for ExtractIf<'_, T, F> {
     fn drop(&mut self) {
         // The kept ones stand behind the ones not reached: back to the front, where they came from.
-        if self.left > 0 {
+        if self.moving && self.left > 0 {
             self.run.0.rotate_right(self.kept);
         }
         self.run.settle();
@@ -288,6 +304,19 @@ mod tests {
         }));
         assert!(caught.is_err());
         assert_eq!(&*run, &[0, 2, 4, 6, 7, 8, 9]);
+    }
+
+    /// An extraction that takes nothing leaves the storage where it was, with room to spare or none.
+    #[test]
+    fn an_extraction_that_takes_nothing_moves_nothing() {
+        for spare in [0, 500] {
+            let mut run = Run::with_capacity(1000 + spare);
+            (0..1000u64).for_each(|v| run.push(v));
+            let at = run.as_ptr();
+            assert_eq!(run.extract_if(|_| false).next(), None);
+            assert_eq!(run.as_ptr(), at);
+            assert!(run.iter().copied().eq(0..1000));
+        }
     }
 
     /// Removals from the older half move the elements before them, not the ones behind.
