@@ -5366,13 +5366,7 @@ mod tests {
     fn a_dyed_leather_armour_keeps_its_colour() {
         // EquipmentLayerRenderer.getColorForLayer: a dyeable layer takes
         // the stack's dye colour, the colour it has when undyed otherwise.
-        let mut stack = crate::items::ItemStack {
-            stack_id: horizon_core::provenance::StackId::NONE,
-            item: "minecraft:leather_helmet".into(),
-            count: 1,
-            damage: 0,
-            extra: None,
-        };
+        let mut stack = crate::items::ItemStack::new("minecraft:leather_helmet", 1);
         // Undyed leather: the colour the leather layer has when undyed.
         assert_eq!(armor_tint(Some(0xA06540), Some(&stack)), abgr(0xA06540));
         // Dyed: the stack's own colour.
