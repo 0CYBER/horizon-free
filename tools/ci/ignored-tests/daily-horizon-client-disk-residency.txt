@@ -1,0 +1,2 @@
+horizon-client game::persist::tests::replayed_disk_entities_do_not_create_extra_items_at_save lib daily resources
+horizon-client game::persist::tests::a_replayed_vehicle_keeps_the_rider_only_its_copy_has lib daily resources

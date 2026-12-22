@@ -176,6 +176,30 @@ impl Game<'_> {
         if transferred.is_none() && uuid.is_some_and(|u| self.restored_vehicle(u).is_some()) {
             return;
         }
+        // A replayed disk record must not become a second resident. At save time
+        // UUID repair would give the extra copy a new identity and keep both.
+        // Live portal transfers carry their own ownership and passenger state.
+        // What rides the copy may not be one: it is looked at on its own, and gets
+        // off, as a rider of a vehicle that is not in the level is never saved. A
+        // mod's record is admitted or refused whole.
+        let whole = super::super::general::quarantined_kind(&kind)
+            || super::super::general::general_type_catalog()
+                .slot(&kind)
+                .is_some();
+        if from_disk
+            && !moved
+            && transferred.is_none()
+            && !whole
+            && self.uuid_admission_refused(uuid)
+        {
+            log::warn!("ignoring a repeated saved {kind} in chunk {key:?} with a live UUID");
+            if let Some(Tag::List(riders)) = self.take_unmodeled_passengers(&mut tag, false) {
+                for rider in riders {
+                    self.spawn_loaded_entity_inner(key, rider, None, reason, disk_provenance);
+                }
+            }
+            return;
+        }
         if (matches!(
             kind.as_str(),
             "minecraft:experience_orb"
