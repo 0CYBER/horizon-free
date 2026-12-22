@@ -28,18 +28,12 @@ pub fn from_network(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> ItemStack
     if s.count <= 0 {
         return ItemStack::new("minecraft:air", 0);
     }
-    let mut out = ItemStack {
-        stack_id: horizon_core::provenance::StackId::NONE,
-        item: Arc::from(name),
-        count: s.count as u32,
-        damage: 0,
-        extra: None,
-    };
+    let mut out = ItemStack::new(name, s.count as u32);
     let components = components_tag(s, builtin, synced);
     let (damage, data) = crate::item_data::decode_components(components.as_ref());
     out.damage = damage;
     if let Some(data) = data {
-        *out.data_mut() = std::sync::Arc::unwrap_or_clone(data);
+        *out.data_mut() = Arc::unwrap_or_clone(data);
     }
     out.tidy();
     // What it decoded to, to send the server's own patch back if that holds.
