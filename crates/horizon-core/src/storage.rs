@@ -115,20 +115,53 @@ pub struct PackedStorage {
     words: Vec<u64>,
 }
 
+const PER_WORD: [u8; 33] = {
+    let mut table = [0u8; 33];
+    let mut bits = 1usize;
+    while bits <= 32 {
+        table[bits] = (64 / bits) as u8;
+        bits += 1;
+    }
+    table
+};
+
 impl PackedStorage {
+    /// Division-free word count (`len.div_ceil(64 / bits)`) for valid `bits` in `1..=32`:
+    /// power-of-two and common palette widths lower to shifts or constant magic multiplies.
+    #[inline]
+    pub(crate) fn word_count(bits: u8, len: usize) -> usize {
+        match bits {
+            1 => len.div_ceil(64),
+            2 => len.div_ceil(32),
+            3 => len.div_ceil(21),
+            4 => len.div_ceil(16),
+            5 => len.div_ceil(12),
+            6 => len.div_ceil(10),
+            7 => len.div_ceil(9),
+            8 => len.div_ceil(8),
+            9 => len.div_ceil(7),
+            10 => len.div_ceil(6),
+            11..=12 => len.div_ceil(5),
+            13..=16 => len.div_ceil(4),
+            17..=21 => len.div_ceil(3),
+            22..=32 => len.div_ceil(2),
+            _ => 0,
+        }
+    }
+
     /// The heap bytes of the packed words (`horizon-ctl memory`).
     pub fn heap_bytes(&self) -> usize {
         self.words.capacity() * std::mem::size_of::<u64>()
     }
     pub fn new(bits: u8, len: usize) -> Result<Self, StorageError> {
-        let per_word = Self::per_word(bits)?;
-        Self::from_words(bits, len, vec![0; len.div_ceil(per_word)])
+        let _ = Self::per_word(bits)?;
+        Self::from_words(bits, len, vec![0; Self::word_count(bits, len)])
     }
 
     /// Retains padding and unused tail bits from input, as the Java long[] does.
     pub fn from_words(bits: u8, len: usize, words: Vec<u64>) -> Result<Self, StorageError> {
         let per_word = Self::per_word(bits)?;
-        let expected = len.div_ceil(per_word);
+        let expected = Self::word_count(bits, len);
         if words.len() != expected {
             return Err(StorageError::InvalidLength {
                 expected,
@@ -157,11 +190,12 @@ impl PackedStorage {
         })
     }
 
+    #[inline]
     fn per_word(bits: u8) -> Result<usize, StorageError> {
         if !(1..=32).contains(&bits) {
             return Err(StorageError::InvalidBits(bits));
         }
-        Ok(64 / usize::from(bits))
+        Ok(usize::from(PER_WORD[usize::from(bits)]))
     }
 
     pub fn bits(&self) -> u8 {
@@ -333,6 +367,129 @@ impl PackedStorage {
         }
     }
 
+    #[inline(always)]
+    fn pack_fixed<const BITS: u32, const PER_WORD: usize>(values: &[u32], words: &mut [u64]) {
+        let mask = (1u64 << BITS) - 1;
+        let (chunks, tail) = values.as_chunks::<PER_WORD>();
+        for (word, chunk) in words.iter_mut().zip(chunks) {
+            let mut w = 0u64;
+            let mut shift = 0u32;
+            for &v in chunk {
+                w |= (u64::from(v) & mask) << shift;
+                shift += BITS;
+            }
+            *word = w;
+        }
+        if !tail.is_empty() {
+            let mut w = 0u64;
+            let mut shift = 0u32;
+            for &v in tail {
+                w |= (u64::from(v) & mask) << shift;
+                shift += BITS;
+            }
+            words[chunks.len()] = w;
+        }
+    }
+
+    fn pack_words_into(bits: u8, values: &[u32], words: &mut [u64]) {
+        if values.is_empty() {
+            return;
+        }
+        match bits {
+            4 => horizon_simd::pack::pack_u32_to_u4(values, words),
+            5 => Self::pack_fixed::<5, 12>(values, words),
+            6 => Self::pack_fixed::<6, 10>(values, words),
+            7 => Self::pack_fixed::<7, 9>(values, words),
+            8 => horizon_simd::pack::pack_u32_to_u8(values, words),
+            9 => Self::pack_fixed::<9, 7>(values, words),
+            15 => Self::pack_fixed::<15, 4>(values, words),
+            16 => Self::pack_fixed::<16, 4>(values, words),
+            bits => {
+                let per_word = usize::from(PER_WORD[usize::from(bits)]);
+                let mask = (1u64 << bits) - 1;
+                let step = u32::from(bits);
+                let full_words = values.len() / per_word;
+                let (full, tail) = values.split_at(full_words * per_word);
+                for (word, chunk) in words[..full_words]
+                    .iter_mut()
+                    .zip(full.chunks_exact(per_word))
+                {
+                    let mut w = 0u64;
+                    let mut shift = 0u32;
+                    for &v in chunk {
+                        w |= (u64::from(v) & mask) << shift;
+                        shift += step;
+                    }
+                    *word = w;
+                }
+                if !tail.is_empty() {
+                    let mut w = 0u64;
+                    let mut shift = 0u32;
+                    for &v in tail {
+                        w |= (u64::from(v) & mask) << shift;
+                        shift += step;
+                    }
+                    words[full_words] = w;
+                }
+            }
+        }
+    }
+
+    /// Packs `values` into padded 64-bit storage words at `bits` per entry, truncating each input
+    /// to `bits` low bits and zeroing unused padding/tail bits.
+    pub fn pack_words(bits: u8, values: &[u32]) -> Result<Vec<u64>, StorageError> {
+        let _ = Self::per_word(bits)?;
+        let mut words = vec![0u64; Self::word_count(bits, values.len())];
+        Self::pack_words_into(bits, values, &mut words);
+        Ok(words)
+    }
+
+    /// Constructs a [`PackedStorage`] by bulk-packing `values` at `bits` per entry (using SIMD
+    /// kernels for 4-bit and 8-bit widths and fixed-shift word assembly for other widths).
+    pub fn pack_from(bits: u8, values: &[u32]) -> Result<Self, StorageError> {
+        let words = Self::pack_words(bits, values)?;
+        Self::from_words(bits, values.len(), words)
+    }
+
+    /// Overwrites all `len` entries by bulk-packing `values` in place, truncating each value to
+    /// `bits` low bits and zeroing unused padding/tail bits.
+    ///
+    /// # Panics
+    /// Panics if `values.len() != self.len()`.
+    pub fn write_all(&mut self, values: &[u32]) {
+        assert_eq!(
+            values.len(),
+            self.len,
+            "PackedStorage::write_all: values.len() ({}) != self.len ({})",
+            values.len(),
+            self.len
+        );
+        Self::pack_words_into(self.bits, values, &mut self.words);
+    }
+
+    /// Remaps every 4-bit entry in place through `remap[id] & 0xF` directly in packed form without
+    /// unpacking or allocating. Unused tail nibbles (when `len % 16 != 0`) are zeroed.
+    ///
+    /// # Panics
+    /// Panics if `self.bits() != 4`.
+    pub fn remap_u4_in_place(&mut self, remap: &[u8; 16]) {
+        assert_eq!(
+            self.bits, 4,
+            "PackedStorage::remap_u4_in_place requires 4-bit storage (got {}-bit)",
+            self.bits
+        );
+        if self.words.is_empty() {
+            return;
+        }
+        horizon_simd::pack::remap_u4_words_in_place(&mut self.words, remap);
+        let rem = self.len % 16;
+        if rem != 0
+            && let Some(last) = self.words.last_mut()
+        {
+            *last &= (1u64 << (rem * 4)) - 1;
+        }
+    }
+
     /// [`unpack`](Self::unpack) into `out` (the first `len` slots), without allocating.
     pub fn unpack_into(&self, out: &mut [u32]) {
         let out = &mut out[..self.len];
@@ -340,11 +497,11 @@ impl PackedStorage {
             return;
         }
         match self.bits {
-            4 => Self::unpack_fixed::<4, 16>(&self.words, out),
+            4 => horizon_simd::unpack::unpack_u4_to_u32(&self.words, out),
             5 => Self::unpack_fixed::<5, 12>(&self.words, out),
             6 => Self::unpack_fixed::<6, 10>(&self.words, out),
             7 => Self::unpack_fixed::<7, 9>(&self.words, out),
-            8 => Self::unpack_fixed::<8, 8>(&self.words, out),
+            8 => horizon_simd::unpack::unpack_u8_to_u32(&self.words, out),
             9 => Self::unpack_fixed::<9, 7>(&self.words, out),
             15 => Self::unpack_fixed::<15, 4>(&self.words, out),
             bits => {
@@ -518,6 +675,54 @@ mod tests {
                 assert_eq!(actual, expected, "bits={bits} len={len}");
                 assert_eq!(storage.unpack(), expected[..len]);
             }
+        }
+    }
+
+    #[test]
+    fn pack_from_and_write_all_match_entry_writes_across_all_widths_and_tails() {
+        for bits in 1..=32u8 {
+            let mask = (1u64 << bits) - 1;
+            for len in [0usize, 1, 7, 13, 16, 33, 64, 65, 256, 4095, 4096] {
+                let mut raw_values = Vec::with_capacity(len);
+                let mut expected = PackedStorage::new(bits, len).unwrap();
+                for i in 0..len {
+                    let raw = (i as u32).wrapping_mul(0x9E37_79B1) ^ (u32::from(bits) << 24);
+                    raw_values.push(raw);
+                    expected.write(i, (u64::from(raw) & mask) as u32);
+                }
+                let packed = PackedStorage::pack_from(bits, &raw_values).unwrap();
+                assert_eq!(packed, expected, "pack_from mismatch bits={bits} len={len}");
+
+                let mut overwritten = PackedStorage::new(bits, len).unwrap();
+                overwritten.words.fill(u64::MAX);
+                overwritten.write_all(&raw_values);
+                assert_eq!(
+                    overwritten, expected,
+                    "write_all mismatch bits={bits} len={len}"
+                );
+            }
+        }
+        assert!(PackedStorage::pack_from(0, &[0]).is_err());
+        assert!(PackedStorage::pack_from(33, &[0]).is_err());
+    }
+
+    #[test]
+    fn remap_u4_in_place_matches_scalar_and_zeroes_tail_padding() {
+        let remap: [u8; 16] = [
+            0xF5, 0x02, 0x8E, 0x10, 0x09, 0x3C, 0x01, 0x7A, 0x04, 0x0F, 0x03, 0x0B, 0x08, 0x06,
+            0x0D, 0x07,
+        ];
+        for len in [0usize, 1, 7, 15, 16, 17, 31, 32, 33, 64, 65, 4095, 4096] {
+            let values: Vec<u32> = (0..len).map(|i| ((i * 11 + 3) & 0xF) as u32).collect();
+            let mut storage = PackedStorage::pack_from(4, &values).unwrap();
+            storage.remap_u4_in_place(&remap);
+
+            let expected_vals: Vec<u32> = values
+                .iter()
+                .map(|&v| u32::from(remap[v as usize] & 0xF))
+                .collect();
+            let expected = PackedStorage::pack_from(4, &expected_vals).unwrap();
+            assert_eq!(storage, expected, "remap_u4_in_place mismatch len={len}");
         }
     }
 

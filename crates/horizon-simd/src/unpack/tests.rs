@@ -429,3 +429,65 @@ fn scan_u4_section_heights_all_isas_bit_exact() {
         }
     }
 }
+
+#[test]
+fn unpack_u4_to_u32_all_isas_bit_exact() {
+    let lengths = [
+        0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 4096,
+    ];
+    for &len in &lengths {
+        let words = make_u4_words(len, 16, 0x5A5A_F0F0_1234_5678 ^ len as u64);
+        let mut expected = vec![u32::MAX; len];
+        unpack_u4_to_u32_with_isa(&words, &mut expected, Isa::Scalar);
+
+        for isa in Isa::supported_list() {
+            let mut got = vec![0xDEAD_BEEFu32; len];
+            unpack_u4_to_u32_with_isa(&words, &mut got, isa);
+            assert_eq!(
+                got, expected,
+                "unpack_u4_to_u32 mismatch on {isa:?} len={len}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unpack_u8_to_u32_all_isas_bit_exact() {
+    let lengths = [0usize, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 4096];
+    for &len in &lengths {
+        let words = make_u8_words(len, 0x0F0F_A5A5_DEAD_BEEF ^ len as u64);
+        let mut expected = vec![u32::MAX; len];
+        unpack_u8_to_u32_with_isa(&words, &mut expected, Isa::Scalar);
+
+        for isa in Isa::supported_list() {
+            let mut got = vec![0xCAFE_BABEu32; len];
+            unpack_u8_to_u32_with_isa(&words, &mut got, isa);
+            assert_eq!(
+                got, expected,
+                "unpack_u8_to_u32 mismatch on {isa:?} len={len}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unpack_u32_short_words_panics_on_every_isa() {
+    for isa in Isa::supported_list() {
+        assert!(
+            std::panic::catch_unwind(|| {
+                let mut out = [0u32; 17];
+                unpack_u4_to_u32_with_isa(&[0u64; 1], &mut out, isa);
+            })
+            .is_err(),
+            "unpack_u4_to_u32 must panic on short words ({isa:?})"
+        );
+        assert!(
+            std::panic::catch_unwind(|| {
+                let mut out = [0u32; 9];
+                unpack_u8_to_u32_with_isa(&[0u64; 1], &mut out, isa);
+            })
+            .is_err(),
+            "unpack_u8_to_u32 must panic on short words ({isa:?})"
+        );
+    }
+}

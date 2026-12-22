@@ -30,31 +30,86 @@
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 use core::arch::aarch64::*;
+
 #[cfg(all(
     target_arch = "wasm32",
     target_feature = "simd128",
     target_endian = "little"
 ))]
 use core::arch::wasm32::*;
+
 #[cfg(all(target_arch = "x86", target_endian = "little"))]
 use core::arch::x86::*;
+
 #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
 use core::arch::x86_64::*;
 
-use crate::Isa;
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 use crate::NeonToken;
+
 #[cfg(all(
     target_arch = "wasm32",
     target_feature = "simd128",
     target_endian = "little"
 ))]
 use crate::Wasm128Token;
+
+use crate::swar::{Swar4x16, Swar8x8};
+
 #[cfg(all(
     any(target_arch = "x86", target_arch = "x86_64"),
     target_endian = "little"
 ))]
 use crate::{Avx2Token, Avx512FToken, Sse2Token, Sse41Token};
+
+use crate::{CpuWisdom, Isa, Wisdom};
+
+// ============================================================================
+// CPU Wisdom (selects best ISA per microarchitecture, honoring `HORIZON_SIMD`)
+// ============================================================================
+
+static UNPACK_U4_MAPPED_U32_WISDOM: Wisdom = Wisdom::new(calibrate_unpack_u4_mapped_u32);
+
+static UNPACK_U4_TO_U32_WISDOM: Wisdom = Wisdom::new(calibrate_unpack_u4_to_u32);
+
+static UNPACK_U8_TO_U32_WISDOM: Wisdom = Wisdom::new(calibrate_unpack_u8_to_u32);
+
+fn calibrate_unpack_u4_mapped_u32() -> CpuWisdom {
+    let words: [u64; 256] =
+        core::array::from_fn(|i| 0x0123_4567_89AB_CDEFu64.rotate_left(i as u32));
+    let map: [u32; 16] = core::array::from_fn(|i| 100 + i as u32 * 7);
+    let mut out = [0u32; 4096];
+    crate::select_best_isa(|isa| {
+        for _ in 0..32 {
+            unpack_u4_mapped_u32_with_isa(&words, &map, &mut out, isa);
+            std::hint::black_box(out[4095]);
+        }
+    })
+}
+
+fn calibrate_unpack_u4_to_u32() -> CpuWisdom {
+    let words: [u64; 256] =
+        core::array::from_fn(|i| 0x0123_4567_89AB_CDEFu64.rotate_left(i as u32));
+    let mut out = [0u32; 4096];
+    crate::select_best_isa(|isa| {
+        for _ in 0..32 {
+            unpack_u4_to_u32_with_isa(&words, &mut out, isa);
+            std::hint::black_box(out[4095]);
+        }
+    })
+}
+
+fn calibrate_unpack_u8_to_u32() -> CpuWisdom {
+    let words: [u64; 512] =
+        core::array::from_fn(|i| 0x0123_4567_89AB_CDEFu64.rotate_left(i as u32));
+    let mut out = [0u32; 4096];
+    crate::select_best_isa(|isa| {
+        for _ in 0..32 {
+            unpack_u8_to_u32_with_isa(&words, &mut out, isa);
+            std::hint::black_box(out[4095]);
+        }
+    })
+}
 
 // ============================================================================
 // Public Entry Points
@@ -147,14 +202,13 @@ pub fn unpack_u4_to_u16_with_isa(words: &[u64], out: &mut [u16], isa: Isa) {
 }
 
 /// Unpacks 4-bit nibbles from `words` (16 entries per `u64`, low nibble first) and maps each
-/// nibble `id` through `map[id]` into `out` using the cached runtime-detected ISA (honoring
-/// `HORIZON_SIMD`).
+/// nibble `id` through `map[id]` into `out` using cached CPU wisdom (honoring `HORIZON_SIMD`).
 ///
 /// # Panics
 /// Panics if `words.len() < out.len().div_ceil(16)` or if any unpacked nibble `>= map.len()`.
 #[inline]
 pub fn unpack_u4_mapped_u32(words: &[u64], map: &[u32], out: &mut [u32]) {
-    unpack_u4_mapped_u32_with_isa(words, map, out, Isa::detect());
+    unpack_u4_mapped_u32_with_isa(words, map, out, UNPACK_U4_MAPPED_U32_WISDOM.isa());
 }
 
 /// Unpacks 4-bit nibbles from `words` and maps each nibble `id` through `map[id]` into `out`
@@ -345,6 +399,176 @@ pub fn unpack_u8_to_u16_with_isa(words: &[u64], out: &mut [u16], isa: Isa) {
     let _ = isa;
 
     unpack_u8_to_u16_scalar(words, out);
+}
+
+/// Unpacks 4-bit nibbles from `words` (16 entries per `u64`, low nibble first) into `out` as `u32`
+/// using cached CPU wisdom (honoring `HORIZON_SIMD`).
+///
+/// # Panics
+/// Panics if `words.len() < out.len().div_ceil(16)`.
+#[inline]
+pub fn unpack_u4_to_u32(words: &[u64], out: &mut [u32]) {
+    unpack_u4_to_u32_with_isa(words, out, UNPACK_U4_TO_U32_WISDOM.isa());
+}
+
+/// Unpacks 4-bit nibbles from `words` into `out` as `u32` using the requested `isa`.
+///
+/// # Panics
+/// Panics if `words.len() < out.len().div_ceil(16)`.
+#[inline]
+#[allow(clippy::match_single_binding)]
+pub fn unpack_u4_to_u32_with_isa(words: &[u64], out: &mut [u32], isa: Isa) {
+    assert!(
+        words.len() >= out.len().div_ceil(16),
+        "unpack_u4_to_u32: words.len() ({}) < required ({})",
+        words.len(),
+        out.len().div_ceil(16)
+    );
+    if out.is_empty() {
+        return;
+    }
+
+    #[cfg(target_endian = "little")]
+    match isa {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx512F if Avx512FToken::try_new().is_some() => {
+            // SAFETY: `Avx512FToken::try_new()` proves AVX-512F + AVX2 support; slice lengths are
+            // asserted above.
+            unsafe {
+                unpack_u4_to_u32_avx512f(words, out);
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx2 if Avx2Token::try_new().is_some() => {
+            // SAFETY: `Avx2Token::try_new()` proves AVX2 support; slice lengths are asserted above.
+            unsafe {
+                unpack_u4_to_u32_avx2(words, out);
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Sse41 if Sse41Token::try_new().is_some() => {
+            // SAFETY: `Sse41Token::try_new()` proves SSE4.1 support; slice lengths are asserted
+            // above.
+            unsafe {
+                unpack_u4_to_u32_sse41(words, out);
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Sse2 if Sse2Token::try_new().is_some() => {
+            // SAFETY: `Sse2Token::try_new()` proves SSE2 support; slice lengths are asserted above.
+            unsafe {
+                unpack_u4_to_u32_sse2(words, out);
+            }
+            return;
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon if NeonToken::try_new().is_some() => {
+            // SAFETY: `NeonToken::try_new()` proves NEON support; slice lengths are asserted above.
+            unsafe {
+                unpack_u4_to_u32_neon(words, out);
+            }
+            return;
+        }
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        Isa::Wasm128 if Wasm128Token::try_new().is_some() => {
+            unpack_u4_to_u32_wasm128(words, out);
+            return;
+        }
+        _ => {}
+    }
+
+    #[cfg(not(target_endian = "little"))]
+    let _ = isa;
+
+    unpack_u4_to_u32_scalar(words, out);
+}
+
+/// Unpacks 8-bit bytes from `words` (8 entries per `u64`, low byte first) into `out` as `u32`
+/// using cached CPU wisdom (honoring `HORIZON_SIMD`).
+///
+/// # Panics
+/// Panics if `words.len() < out.len().div_ceil(8)`.
+#[inline]
+pub fn unpack_u8_to_u32(words: &[u64], out: &mut [u32]) {
+    unpack_u8_to_u32_with_isa(words, out, UNPACK_U8_TO_U32_WISDOM.isa());
+}
+
+/// Unpacks 8-bit bytes from `words` into `out` as `u32` using the requested `isa`.
+///
+/// # Panics
+/// Panics if `words.len() < out.len().div_ceil(8)`.
+#[inline]
+#[allow(clippy::match_single_binding)]
+pub fn unpack_u8_to_u32_with_isa(words: &[u64], out: &mut [u32], isa: Isa) {
+    assert!(
+        words.len() >= out.len().div_ceil(8),
+        "unpack_u8_to_u32: words.len() ({}) < required ({})",
+        words.len(),
+        out.len().div_ceil(8)
+    );
+    if out.is_empty() {
+        return;
+    }
+
+    #[cfg(target_endian = "little")]
+    match isa {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx512F if Avx512FToken::try_new().is_some() => {
+            // SAFETY: `Avx512FToken::try_new()` proves AVX-512F + AVX2 support; slice lengths are
+            // asserted above.
+            unsafe {
+                unpack_u8_to_u32_avx512f(words, out);
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Avx2 if Avx2Token::try_new().is_some() => {
+            // SAFETY: `Avx2Token::try_new()` proves AVX2 support; slice lengths are asserted above.
+            unsafe {
+                unpack_u8_to_u32_avx2(words, out);
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Sse41 if Sse41Token::try_new().is_some() => {
+            // SAFETY: `Sse41Token::try_new()` proves SSE4.1 support; slice lengths are asserted
+            // above.
+            unsafe {
+                unpack_u8_to_u32_sse41(words, out);
+            }
+            return;
+        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        Isa::Sse2 if Sse2Token::try_new().is_some() => {
+            // SAFETY: `Sse2Token::try_new()` proves SSE2 support; slice lengths are asserted above.
+            unsafe {
+                unpack_u8_to_u32_sse2(words, out);
+            }
+            return;
+        }
+        #[cfg(target_arch = "aarch64")]
+        Isa::Neon if NeonToken::try_new().is_some() => {
+            // SAFETY: `NeonToken::try_new()` proves NEON support; slice lengths are asserted above.
+            unsafe {
+                unpack_u8_to_u32_neon(words, out);
+            }
+            return;
+        }
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        Isa::Wasm128 if Wasm128Token::try_new().is_some() => {
+            unpack_u8_to_u32_wasm128(words, out);
+            return;
+        }
+        _ => {}
+    }
+
+    #[cfg(not(target_endian = "little"))]
+    let _ = isa;
+
+    unpack_u8_to_u32_scalar(words, out);
 }
 
 /// Scans one 256-entry 4-bit packed plane (`16` `u64` words = `256` nibbles, low nibble first),
@@ -582,16 +806,27 @@ pub fn scan_u4_section_heights_with_isa(
 fn unpack_u4_to_u16_scalar(words: &[u64], out: &mut [u16]) {
     let (chunks, tail) = out.as_chunks_mut::<16>();
     for (&word, chunk) in words.iter().zip(chunks.iter_mut()) {
-        let mut w = word;
-        for cell in chunk {
-            *cell = (w & 0xF) as u16;
-            w >>= 4;
-        }
+        *chunk = Swar4x16::from_raw(word).unpack_u16();
     }
     if !tail.is_empty() {
         let mut w = words[chunks.len()];
         for cell in tail {
             *cell = (w & 0xF) as u16;
+            w >>= 4;
+        }
+    }
+}
+
+#[inline]
+fn unpack_u4_to_u32_scalar(words: &[u64], out: &mut [u32]) {
+    let (chunks, tail) = out.as_chunks_mut::<16>();
+    for (&word, chunk) in words.iter().zip(chunks.iter_mut()) {
+        *chunk = Swar4x16::from_raw(word).unpack_u32();
+    }
+    if !tail.is_empty() {
+        let mut w = words[chunks.len()];
+        for cell in tail {
+            *cell = (w & 0xF) as u32;
             w >>= 4;
         }
     }
@@ -629,16 +864,27 @@ fn trigger_u4_mapped_oob_panic(words: &[u64], map: &[u32], out: &mut [u32]) -> !
 fn unpack_u8_to_u16_scalar(words: &[u64], out: &mut [u16]) {
     let (chunks, tail) = out.as_chunks_mut::<8>();
     for (&word, chunk) in words.iter().zip(chunks.iter_mut()) {
-        let mut w = word;
-        for cell in chunk {
-            *cell = (w & 0xFF) as u16;
-            w >>= 8;
-        }
+        *chunk = Swar8x8::from_raw(word).unpack_u16();
     }
     if !tail.is_empty() {
         let mut w = words[chunks.len()];
         for cell in tail {
             *cell = (w & 0xFF) as u16;
+            w >>= 8;
+        }
+    }
+}
+
+#[inline]
+fn unpack_u8_to_u32_scalar(words: &[u64], out: &mut [u32]) {
+    let (chunks, tail) = out.as_chunks_mut::<8>();
+    for (&word, chunk) in words.iter().zip(chunks.iter_mut()) {
+        *chunk = Swar8x8::from_raw(word).unpack_u32();
+    }
+    if !tail.is_empty() {
+        let mut w = words[chunks.len()];
+        for cell in tail {
+            *cell = (w & 0xFF) as u32;
             w >>= 8;
         }
     }
@@ -1190,6 +1436,349 @@ unsafe fn unpack_u4_mapped_u32_avx512f<const CHECKED: bool>(
     any(target_arch = "x86", target_arch = "x86_64"),
     target_endian = "little"
 ))]
+#[target_feature(enable = "sse2")]
+unsafe fn unpack_u4_to_u32_sse2(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    let mask0f = _mm_set1_epi8(0x0F);
+    let zero = _mm_setzero_si128();
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); all loads/stores are unaligned and `sse2` is enabled.
+        unsafe {
+            let raw = _mm_loadu_si128(w_chunk.as_ptr().cast());
+            let lo = _mm_and_si128(raw, mask0f);
+            let hi = _mm_and_si128(_mm_srli_epi16::<4>(raw), mask0f);
+            let b0 = _mm_unpacklo_epi8(lo, hi);
+            let b1 = _mm_unpackhi_epi8(lo, hi);
+
+            let w0 = _mm_unpacklo_epi8(b0, zero);
+            let w1 = _mm_unpackhi_epi8(b0, zero);
+            let w2 = _mm_unpacklo_epi8(b1, zero);
+            let w3 = _mm_unpackhi_epi8(b1, zero);
+
+            let dst = o_chunk.as_mut_ptr();
+            _mm_storeu_si128(dst.cast(), _mm_unpacklo_epi16(w0, zero));
+            _mm_storeu_si128(dst.add(4).cast(), _mm_unpackhi_epi16(w0, zero));
+            _mm_storeu_si128(dst.add(8).cast(), _mm_unpacklo_epi16(w1, zero));
+            _mm_storeu_si128(dst.add(12).cast(), _mm_unpackhi_epi16(w1, zero));
+            _mm_storeu_si128(dst.add(16).cast(), _mm_unpacklo_epi16(w2, zero));
+            _mm_storeu_si128(dst.add(20).cast(), _mm_unpackhi_epi16(w2, zero));
+            _mm_storeu_si128(dst.add(24).cast(), _mm_unpacklo_epi16(w3, zero));
+            _mm_storeu_si128(dst.add(28).cast(), _mm_unpackhi_epi16(w3, zero));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u4_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "sse4.1")]
+unsafe fn unpack_u4_to_u32_sse41(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    let mask0f = _mm_set1_epi8(0x0F);
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); all loads/stores are unaligned and `sse4.1` is enabled.
+        unsafe {
+            let raw = _mm_loadu_si128(w_chunk.as_ptr().cast());
+            let lo = _mm_and_si128(raw, mask0f);
+            let hi = _mm_and_si128(_mm_srli_epi16::<4>(raw), mask0f);
+            let b0 = _mm_unpacklo_epi8(lo, hi);
+            let b1 = _mm_unpackhi_epi8(lo, hi);
+
+            let dst = o_chunk.as_mut_ptr();
+            _mm_storeu_si128(dst.cast(), _mm_cvtepu8_epi32(b0));
+            _mm_storeu_si128(
+                dst.add(4).cast(),
+                _mm_cvtepu8_epi32(_mm_srli_si128::<4>(b0)),
+            );
+            _mm_storeu_si128(
+                dst.add(8).cast(),
+                _mm_cvtepu8_epi32(_mm_srli_si128::<8>(b0)),
+            );
+            _mm_storeu_si128(
+                dst.add(12).cast(),
+                _mm_cvtepu8_epi32(_mm_srli_si128::<12>(b0)),
+            );
+            _mm_storeu_si128(dst.add(16).cast(), _mm_cvtepu8_epi32(b1));
+            _mm_storeu_si128(
+                dst.add(20).cast(),
+                _mm_cvtepu8_epi32(_mm_srli_si128::<4>(b1)),
+            );
+            _mm_storeu_si128(
+                dst.add(24).cast(),
+                _mm_cvtepu8_epi32(_mm_srli_si128::<8>(b1)),
+            );
+            _mm_storeu_si128(
+                dst.add(28).cast(),
+                _mm_cvtepu8_epi32(_mm_srli_si128::<12>(b1)),
+            );
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u4_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "avx2")]
+unsafe fn unpack_u4_to_u32_avx2(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<64>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
+
+    let mask0f = _mm256_set1_epi8(0x0F);
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u32; 64]` (256
+        // writable bytes); all loads/stores are unaligned and `avx2` is enabled.
+        unsafe {
+            let raw = _mm256_loadu_si256(w_chunk.as_ptr().cast());
+            let lo = _mm256_and_si256(raw, mask0f);
+            let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(raw), mask0f);
+            let p0 = _mm256_unpacklo_epi8(lo, hi);
+            let p1 = _mm256_unpackhi_epi8(lo, hi);
+
+            let b0 = _mm256_castsi256_si128(p0);
+            let b1 = _mm256_castsi256_si128(p1);
+            let b2 = _mm256_extracti128_si256::<1>(p0);
+            let b3 = _mm256_extracti128_si256::<1>(p1);
+
+            let dst = o_chunk.as_mut_ptr();
+            _mm256_storeu_si256(dst.cast(), _mm256_cvtepu8_epi32(b0));
+            _mm256_storeu_si256(
+                dst.add(8).cast(),
+                _mm256_cvtepu8_epi32(_mm_srli_si128::<8>(b0)),
+            );
+            _mm256_storeu_si256(dst.add(16).cast(), _mm256_cvtepu8_epi32(b1));
+            _mm256_storeu_si256(
+                dst.add(24).cast(),
+                _mm256_cvtepu8_epi32(_mm_srli_si128::<8>(b1)),
+            );
+            _mm256_storeu_si256(dst.add(32).cast(), _mm256_cvtepu8_epi32(b2));
+            _mm256_storeu_si256(
+                dst.add(40).cast(),
+                _mm256_cvtepu8_epi32(_mm_srli_si128::<8>(b2)),
+            );
+            _mm256_storeu_si256(dst.add(48).cast(), _mm256_cvtepu8_epi32(b3));
+            _mm256_storeu_si256(
+                dst.add(56).cast(),
+                _mm256_cvtepu8_epi32(_mm_srli_si128::<8>(b3)),
+            );
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u4_to_u32_scalar(&words[n * 4..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "avx512f,avx2")]
+unsafe fn unpack_u4_to_u32_avx512f(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    let mask0f = _mm_set1_epi8(0x0F);
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); all loads/stores are unaligned and `avx512f,avx2` are enabled.
+        unsafe {
+            let raw = _mm_loadu_si128(w_chunk.as_ptr().cast());
+            let lo = _mm_and_si128(raw, mask0f);
+            let hi = _mm_and_si128(_mm_srli_epi16::<4>(raw), mask0f);
+            let b0 = _mm_unpacklo_epi8(lo, hi);
+            let b1 = _mm_unpackhi_epi8(lo, hi);
+
+            let dst = o_chunk.as_mut_ptr();
+            _mm512_storeu_si512(dst.cast(), _mm512_cvtepu8_epi32(b0));
+            _mm512_storeu_si512(dst.add(16).cast(), _mm512_cvtepu8_epi32(b1));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u4_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "sse2")]
+unsafe fn unpack_u8_to_u32_sse2(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<16>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    let zero = _mm_setzero_si128();
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 16]` (64
+        // writable bytes); all loads/stores are unaligned and `sse2` is enabled.
+        unsafe {
+            let raw = _mm_loadu_si128(w_chunk.as_ptr().cast());
+            let w0 = _mm_unpacklo_epi8(raw, zero);
+            let w1 = _mm_unpackhi_epi8(raw, zero);
+            let dst = o_chunk.as_mut_ptr();
+            _mm_storeu_si128(dst.cast(), _mm_unpacklo_epi16(w0, zero));
+            _mm_storeu_si128(dst.add(4).cast(), _mm_unpackhi_epi16(w0, zero));
+            _mm_storeu_si128(dst.add(8).cast(), _mm_unpacklo_epi16(w1, zero));
+            _mm_storeu_si128(dst.add(12).cast(), _mm_unpackhi_epi16(w1, zero));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u8_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "sse4.1")]
+unsafe fn unpack_u8_to_u32_sse41(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<16>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 16]` (64
+        // writable bytes); all loads/stores are unaligned and `sse4.1` is enabled.
+        unsafe {
+            let src = w_chunk.as_ptr().cast::<i32>();
+            let dst = o_chunk.as_mut_ptr();
+            _mm_storeu_si128(
+                dst.cast(),
+                _mm_cvtepu8_epi32(_mm_cvtsi32_si128(src.read_unaligned())),
+            );
+            _mm_storeu_si128(
+                dst.add(4).cast(),
+                _mm_cvtepu8_epi32(_mm_cvtsi32_si128(src.add(1).read_unaligned())),
+            );
+            _mm_storeu_si128(
+                dst.add(8).cast(),
+                _mm_cvtepu8_epi32(_mm_cvtsi32_si128(src.add(2).read_unaligned())),
+            );
+            _mm_storeu_si128(
+                dst.add(12).cast(),
+                _mm_cvtepu8_epi32(_mm_cvtsi32_si128(src.add(3).read_unaligned())),
+            );
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u8_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "avx2")]
+unsafe fn unpack_u8_to_u32_avx2(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); all loads/stores are unaligned and `avx2` is enabled.
+        unsafe {
+            let src = w_chunk.as_ptr().cast::<u8>();
+            let dst = o_chunk.as_mut_ptr();
+            _mm256_storeu_si256(
+                dst.cast(),
+                _mm256_cvtepu8_epi32(_mm_loadl_epi64(src.cast())),
+            );
+            _mm256_storeu_si256(
+                dst.add(8).cast(),
+                _mm256_cvtepu8_epi32(_mm_loadl_epi64(src.add(8).cast())),
+            );
+            _mm256_storeu_si256(
+                dst.add(16).cast(),
+                _mm256_cvtepu8_epi32(_mm_loadl_epi64(src.add(16).cast())),
+            );
+            _mm256_storeu_si256(
+                dst.add(24).cast(),
+                _mm256_cvtepu8_epi32(_mm_loadl_epi64(src.add(24).cast())),
+            );
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u8_to_u32_scalar(&words[n * 4..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
+#[target_feature(enable = "avx512f,avx2")]
+unsafe fn unpack_u8_to_u32_avx512f(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); all loads/stores are unaligned and `avx512f,avx2` are enabled.
+        unsafe {
+            let src = w_chunk.as_ptr().cast::<u8>();
+            let dst = o_chunk.as_mut_ptr();
+            _mm512_storeu_si512(
+                dst.cast(),
+                _mm512_cvtepu8_epi32(_mm_loadu_si128(src.cast())),
+            );
+            _mm512_storeu_si512(
+                dst.add(16).cast(),
+                _mm512_cvtepu8_epi32(_mm_loadu_si128(src.add(16).cast())),
+            );
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u8_to_u32_scalar(&words[n * 4..], out_tail);
+    }
+}
+
+#[cfg(all(
+    any(target_arch = "x86", target_arch = "x86_64"),
+    target_endian = "little"
+))]
 #[inline(always)]
 unsafe fn scan_u4_plane_hits_sse41_inline(
     words: &[u64; 16],
@@ -1428,63 +2017,176 @@ unsafe fn scan_u4_section_heights_avx2(
 }
 
 // ============================================================================
-// ARM64 NEON Backend (Little-Endian)
+// ARM64 NEON Backend (Little-Endian, 2× Unrolled for Cortex-A53/A55)
 // ============================================================================
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 unsafe fn unpack_u4_to_u16_neon(words: &[u64], out: &mut [u16]) {
-    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let (out_chunks, out_tail) = out.as_chunks_mut::<64>();
     let n = out_chunks.len();
-    assert!(words.len() >= n * 2);
-    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
 
     let mask0f = vdupq_n_u8(0x0F);
 
     for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
-        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u16; 32]` (64
-        // writable bytes); all loads/stores are unaligned and `neon` is enabled.
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u16; 64]` (128
+        // writable bytes); 2× unrolled streams hide load-use latency on in-order Cortex-A53/A55.
         unsafe {
-            let raw = vld1q_u8(w_chunk.as_ptr().cast());
-            let lo = vandq_u8(raw, mask0f);
-            let hi = vshrq_n_u8::<4>(raw);
-            let b0 = vzip1q_u8(lo, hi);
-            let b1 = vzip2q_u8(lo, hi);
+            let src = w_chunk.as_ptr().cast::<u8>();
+            let raw0 = vld1q_u8(src);
+            let raw1 = vld1q_u8(src.add(16));
+            let lo0 = vandq_u8(raw0, mask0f);
+            let hi0 = vshrq_n_u8::<4>(raw0);
+            let lo1 = vandq_u8(raw1, mask0f);
+            let hi1 = vshrq_n_u8::<4>(raw1);
+            let b0 = vzip1q_u8(lo0, hi0);
+            let b1 = vzip2q_u8(lo0, hi0);
+            let b2 = vzip1q_u8(lo1, hi1);
+            let b3 = vzip2q_u8(lo1, hi1);
 
             let dst = o_chunk.as_mut_ptr();
             vst1q_u16(dst, vmovl_u8(vget_low_u8(b0)));
             vst1q_u16(dst.add(8), vmovl_high_u8(b0));
             vst1q_u16(dst.add(16), vmovl_u8(vget_low_u8(b1)));
             vst1q_u16(dst.add(24), vmovl_high_u8(b1));
+            vst1q_u16(dst.add(32), vmovl_u8(vget_low_u8(b2)));
+            vst1q_u16(dst.add(40), vmovl_high_u8(b2));
+            vst1q_u16(dst.add(48), vmovl_u8(vget_low_u8(b3)));
+            vst1q_u16(dst.add(56), vmovl_high_u8(b3));
         }
     }
 
     if !out_tail.is_empty() {
-        unpack_u4_to_u16_scalar(&words[n * 2..], out_tail);
+        unpack_u4_to_u16_scalar(&words[n * 4..], out_tail);
     }
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[target_feature(enable = "neon")]
 unsafe fn unpack_u8_to_u16_neon(words: &[u64], out: &mut [u16]) {
-    let (out_chunks, out_tail) = out.as_chunks_mut::<16>();
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
     let n = out_chunks.len();
-    assert!(words.len() >= n * 2);
-    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
 
     for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
-        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u16; 16]` (32
-        // writable bytes); all loads/stores are unaligned and `neon` is enabled.
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u16; 32]` (64
+        // writable bytes); 2× unrolled streams hide load-use latency on in-order Cortex-A53/A55.
         unsafe {
-            let raw = vld1q_u8(w_chunk.as_ptr().cast());
+            let src = w_chunk.as_ptr().cast::<u8>();
+            let raw0 = vld1q_u8(src);
+            let raw1 = vld1q_u8(src.add(16));
             let dst = o_chunk.as_mut_ptr();
-            vst1q_u16(dst, vmovl_u8(vget_low_u8(raw)));
-            vst1q_u16(dst.add(8), vmovl_high_u8(raw));
+            vst1q_u16(dst, vmovl_u8(vget_low_u8(raw0)));
+            vst1q_u16(dst.add(8), vmovl_high_u8(raw0));
+            vst1q_u16(dst.add(16), vmovl_u8(vget_low_u8(raw1)));
+            vst1q_u16(dst.add(24), vmovl_high_u8(raw1));
         }
     }
 
     if !out_tail.is_empty() {
-        unpack_u8_to_u16_scalar(&words[n * 2..], out_tail);
+        unpack_u8_to_u16_scalar(&words[n * 4..], out_tail);
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+unsafe fn unpack_u4_to_u32_neon(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<64>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
+
+    let mask0f = vdupq_n_u8(0x0F);
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u32; 64]` (256
+        // writable bytes); 2× unrolled streams hide load-use latency on in-order Cortex-A53/A55.
+        unsafe {
+            let src = w_chunk.as_ptr().cast::<u8>();
+            let raw0 = vld1q_u8(src);
+            let raw1 = vld1q_u8(src.add(16));
+            let lo0 = vandq_u8(raw0, mask0f);
+            let hi0 = vshrq_n_u8::<4>(raw0);
+            let lo1 = vandq_u8(raw1, mask0f);
+            let hi1 = vshrq_n_u8::<4>(raw1);
+            let b0 = vzip1q_u8(lo0, hi0);
+            let b1 = vzip2q_u8(lo0, hi0);
+            let b2 = vzip1q_u8(lo1, hi1);
+            let b3 = vzip2q_u8(lo1, hi1);
+
+            let dst = o_chunk.as_mut_ptr();
+            let w0 = vmovl_u8(vget_low_u8(b0));
+            let w1 = vmovl_high_u8(b0);
+            vst1q_u32(dst, vmovl_u16(vget_low_u16(w0)));
+            vst1q_u32(dst.add(4), vmovl_high_u16(w0));
+            vst1q_u32(dst.add(8), vmovl_u16(vget_low_u16(w1)));
+            vst1q_u32(dst.add(12), vmovl_high_u16(w1));
+
+            let w2 = vmovl_u8(vget_low_u8(b1));
+            let w3 = vmovl_high_u8(b1);
+            vst1q_u32(dst.add(16), vmovl_u16(vget_low_u16(w2)));
+            vst1q_u32(dst.add(20), vmovl_high_u16(w2));
+            vst1q_u32(dst.add(24), vmovl_u16(vget_low_u16(w3)));
+            vst1q_u32(dst.add(28), vmovl_high_u16(w3));
+
+            let w4 = vmovl_u8(vget_low_u8(b2));
+            let w5 = vmovl_high_u8(b2);
+            vst1q_u32(dst.add(32), vmovl_u16(vget_low_u16(w4)));
+            vst1q_u32(dst.add(36), vmovl_high_u16(w4));
+            vst1q_u32(dst.add(40), vmovl_u16(vget_low_u16(w5)));
+            vst1q_u32(dst.add(44), vmovl_high_u16(w5));
+
+            let w6 = vmovl_u8(vget_low_u8(b3));
+            let w7 = vmovl_high_u8(b3);
+            vst1q_u32(dst.add(48), vmovl_u16(vget_low_u16(w6)));
+            vst1q_u32(dst.add(52), vmovl_high_u16(w6));
+            vst1q_u32(dst.add(56), vmovl_u16(vget_low_u16(w7)));
+            vst1q_u32(dst.add(60), vmovl_high_u16(w7));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u4_to_u32_scalar(&words[n * 4..], out_tail);
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[target_feature(enable = "neon")]
+unsafe fn unpack_u8_to_u32_neon(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 4);
+    let word_chunks = words[..n * 4].as_chunks::<4>().0;
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 4]` (32 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); 2× unrolled streams hide load-use latency on in-order Cortex-A53/A55.
+        unsafe {
+            let src = w_chunk.as_ptr().cast::<u8>();
+            let raw0 = vld1q_u8(src);
+            let raw1 = vld1q_u8(src.add(16));
+            let w0 = vmovl_u8(vget_low_u8(raw0));
+            let w1 = vmovl_high_u8(raw0);
+            let w2 = vmovl_u8(vget_low_u8(raw1));
+            let w3 = vmovl_high_u8(raw1);
+
+            let dst = o_chunk.as_mut_ptr();
+            vst1q_u32(dst, vmovl_u16(vget_low_u16(w0)));
+            vst1q_u32(dst.add(4), vmovl_high_u16(w0));
+            vst1q_u32(dst.add(8), vmovl_u16(vget_low_u16(w1)));
+            vst1q_u32(dst.add(12), vmovl_high_u16(w1));
+            vst1q_u32(dst.add(16), vmovl_u16(vget_low_u16(w2)));
+            vst1q_u32(dst.add(20), vmovl_high_u16(w2));
+            vst1q_u32(dst.add(24), vmovl_u16(vget_low_u16(w3)));
+            vst1q_u32(dst.add(28), vmovl_high_u16(w3));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u8_to_u32_scalar(&words[n * 4..], out_tail);
     }
 }
 
@@ -1793,6 +2495,85 @@ fn unpack_u8_to_u16_wasm128(words: &[u64], out: &mut [u16]) {
     target_feature = "simd128",
     target_endian = "little"
 ))]
+fn unpack_u4_to_u32_wasm128(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<32>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    let mask0f = u8x16_splat(0x0F);
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 32]` (128
+        // writable bytes); `v128_load` and `v128_store` are unaligned.
+        unsafe {
+            let raw = v128_load(w_chunk.as_ptr().cast());
+            let lo = v128_and(raw, mask0f);
+            let hi = u8x16_shr(raw, 4);
+            let b0 =
+                u8x16_shuffle::<0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23>(lo, hi);
+            let b1 = u8x16_shuffle::<8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31>(
+                lo, hi,
+            );
+
+            let w0 = u16x8_extend_low_u8x16(b0);
+            let w1 = u16x8_extend_high_u8x16(b0);
+            let w2 = u16x8_extend_low_u8x16(b1);
+            let w3 = u16x8_extend_high_u8x16(b1);
+
+            let dst = o_chunk.as_mut_ptr();
+            v128_store(dst.cast(), u32x4_extend_low_u16x8(w0));
+            v128_store(dst.add(4).cast(), u32x4_extend_high_u16x8(w0));
+            v128_store(dst.add(8).cast(), u32x4_extend_low_u16x8(w1));
+            v128_store(dst.add(12).cast(), u32x4_extend_high_u16x8(w1));
+            v128_store(dst.add(16).cast(), u32x4_extend_low_u16x8(w2));
+            v128_store(dst.add(20).cast(), u32x4_extend_high_u16x8(w2));
+            v128_store(dst.add(24).cast(), u32x4_extend_low_u16x8(w3));
+            v128_store(dst.add(28).cast(), u32x4_extend_high_u16x8(w3));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u4_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    target_endian = "little"
+))]
+fn unpack_u8_to_u32_wasm128(words: &[u64], out: &mut [u32]) {
+    let (out_chunks, out_tail) = out.as_chunks_mut::<16>();
+    let n = out_chunks.len();
+    assert!(words.len() >= n * 2);
+    let word_chunks = words[..n * 2].as_chunks::<2>().0;
+
+    for (w_chunk, o_chunk) in word_chunks.iter().zip(out_chunks.iter_mut()) {
+        // SAFETY: `w_chunk` is `[u64; 2]` (16 readable bytes) and `o_chunk` is `[u32; 16]` (64
+        // writable bytes); `v128_load` and `v128_store` are unaligned.
+        unsafe {
+            let raw = v128_load(w_chunk.as_ptr().cast());
+            let w0 = u16x8_extend_low_u8x16(raw);
+            let w1 = u16x8_extend_high_u8x16(raw);
+            let dst = o_chunk.as_mut_ptr();
+            v128_store(dst.cast(), u32x4_extend_low_u16x8(w0));
+            v128_store(dst.add(4).cast(), u32x4_extend_high_u16x8(w0));
+            v128_store(dst.add(8).cast(), u32x4_extend_low_u16x8(w1));
+            v128_store(dst.add(12).cast(), u32x4_extend_high_u16x8(w1));
+        }
+    }
+
+    if !out_tail.is_empty() {
+        unpack_u8_to_u32_scalar(&words[n * 2..], out_tail);
+    }
+}
+
+#[cfg(all(
+    target_arch = "wasm32",
+    target_feature = "simd128",
+    target_endian = "little"
+))]
 #[inline(always)]
 fn scan_u4_plane_hits_wasm128_inline(
     words: &[u64; 16],
@@ -1932,6 +2713,7 @@ fn scan_u4_section_heights_wasm128(
 // ============================================================================
 
 mod u16_map;
+
 pub use u16_map::{unpack_u4_mapped_u16, unpack_u4_mapped_u16_with_isa};
 
 #[cfg(test)]

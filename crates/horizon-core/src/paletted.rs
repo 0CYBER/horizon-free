@@ -129,9 +129,12 @@ enum Palette {
     Global,
 }
 /// Words of `bits`-wide values: `entries.div_ceil(64 / bits)`.
+#[inline]
 pub fn storage_len(bits: u8, entries: usize) -> usize {
     if bits == 0 {
         0
+    } else if bits <= 32 {
+        crate::storage::PackedStorage::word_count(bits, entries)
     } else {
         entries.div_ceil(64 / usize::from(bits))
     }
@@ -276,6 +279,14 @@ fn pack_words(bits: u8, entries: usize, mut ids: impl Iterator<Item = u32>) -> V
         remaining -= count;
     }
     words
+}
+/// Slice-specialized [`pack_words`]: delegates to [`crate::storage::PackedStorage::pack_words`]
+/// for SIMD 4/8-bit packing and fixed-shift word assembly with zero division.
+fn pack_words_slice(bits: u8, ids: &[u32]) -> Vec<u64> {
+    if bits == 0 || ids.is_empty() {
+        return Vec::new();
+    }
+    crate::storage::PackedStorage::pack_words(bits, ids).expect("palette bit width must be 1..=32")
 }
 /// The saved form: distinct values in index order, and the packed indices
 /// when there is more than one value.
@@ -1135,7 +1146,7 @@ impl PalettedContainer {
                 Self {
                     strategy,
                     bits,
-                    words: pack_words(bits, ids.len(), ids.iter().copied()),
+                    words: pack_words_slice(bits, ids),
                     packed: None,
                     identity: Identity::default(),
                     palette: Palette::List(palette),
@@ -1299,7 +1310,7 @@ impl PalettedContainer {
             Config::List(bits) => bits,
             Config::Global => ceil_log2(palette.len()),
         };
-        let data = (bits != 0).then(|| pack_words(bits, entries, ids.iter().copied()));
+        let data = (bits != 0).then(|| pack_words_slice(bits, &ids));
         Packed {
             palette,
             bits,
@@ -1405,6 +1416,39 @@ impl PalettedContainer {
                 data: Some(all.to_vec()),
             };
         }
+        // Fast path: 4-bit -> 4-bit single-pass nibble remap directly in packed form without
+        // unpacking to a 16 KiB scratch buffer.
+        if self.bits == 4 && bits == 4 && list.len() <= 16 {
+            let mut remap16 = [0u8; 16];
+            for (dst, &canon) in remap16.iter_mut().zip(&remap) {
+                if canon != u32::MAX {
+                    *dst = canon as u8;
+                }
+            }
+            let word_count = storage_len(4, entries);
+            let mut words = vec![0u64; word_count];
+            horizon_simd::pack::remap_u4_words(&all[..word_count], &remap16, &mut words);
+            let rem = entries % 16;
+            if rem != 0
+                && let Some(last) = words.last_mut()
+            {
+                *last &= (1u64 << (rem * 4)) - 1;
+            }
+            return Packed {
+                palette,
+                bits,
+                data: Some(words),
+            };
+        }
+        // Fast path: 8-bit -> 4-bit or 8-bit -> 8-bit bulk SIMD repack (avoids variable-shift
+        // loop; keeps the 8 KiB scratch buffer off the 4-bit/identity stack frame).
+        if self.bits == 8 && (bits == 4 || bits == 8) && entries <= 4096 {
+            return Packed {
+                palette,
+                bits,
+                data: Some(Self::repack_u8_list(&all, entries, &remap, bits)),
+            };
+        }
         let out_bits = usize::from(bits);
         let out_per = 64 / out_bits;
         let mut words: Vec<u64> = Vec::with_capacity(storage_len(bits, entries));
@@ -1436,6 +1480,23 @@ impl PalettedContainer {
             bits,
             data: Some(words),
         }
+    }
+
+    #[inline(never)]
+    fn repack_u8_list(all: &[u64], entries: usize, remap: &[u32], out_bits: u8) -> Vec<u64> {
+        let mut buf = [0u16; 4096];
+        let slice = &mut buf[..entries];
+        horizon_simd::unpack::unpack_u8_to_u16(all, slice);
+        for slot in slice.iter_mut() {
+            *slot = remap[*slot as usize] as u16;
+        }
+        let mut words = vec![0u64; storage_len(out_bits, entries)];
+        if out_bits == 4 {
+            horizon_simd::pack::pack_u16_to_u4(slice, &mut words);
+        } else {
+            horizon_simd::pack::pack_u16_to_u8(slice, &mut words);
+        }
+        words
     }
 
     fn pack_nbt_fields(
@@ -1745,14 +1806,40 @@ impl PalettedContainer {
         let per = 64 / bits;
         // The words whose fields all hold entries; the last may be partial.
         let full = entries / per;
+        if self.bits == 4 && list.len() <= 16 && count > 4 {
+            let mut mask16 = [0u8; 16];
+            for (dst, &m) in mask16.iter_mut().zip(&matching) {
+                *dst = u8::from(m);
+            }
+            let all = self.words_cow();
+            if all[..full]
+                .chunks(64)
+                .any(|chunk| horizon_simd::pack::count_u4_mask(chunk, &mask16) != 0)
+            {
+                return true;
+            }
+            return (full * per..entries).any(|i| matching[self.raw(i)]);
+        }
         if count <= 4 {
+            let all = self.words_cow();
+            let words = &all[..full];
+            if self.bits == 4 {
+                let found = matching
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| **m)
+                    .any(|(i, _)| {
+                        words
+                            .iter()
+                            .any(|&w| horizon_simd::swar::Swar4x16::from_raw(w).any_of(i as u8))
+                    });
+                return found || (full * per..entries).any(|i| matching[self.raw(i)]);
+            }
             // A field-wise zero test of each word XORed with the matching
             // index in every field: `(v - lo) & !v & hi` is non-zero exactly
             // when some field of `v` is zero.
             let lo = (0..per).fold(0u64, |a, f| a | 1 << (f * bits));
             let hi = lo << (bits - 1);
-            let all = self.words_cow();
-            let words = &all[..full];
             let found = matching
                 .iter()
                 .enumerate()
