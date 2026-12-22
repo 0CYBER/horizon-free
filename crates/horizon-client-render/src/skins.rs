@@ -360,9 +360,8 @@ pub fn services_profile_textures(profile: &serde_json::Value) -> Textures {
 /// the same `properties` list, held as a compound. A name-only profile (a
 /// string tag) has no properties and no skin URL.
 pub fn profile_skin_url_nbt(profile: &horizon_core::nbt::Tag) -> Option<String> {
-    let properties = match profile.get("properties")? {
-        horizon_core::nbt::Tag::List(list) => list,
-        _ => return None,
+    let horizon_core::nbt::Tag::List(properties) = profile.get("properties")? else {
+        return None;
     };
     let value = properties.iter().find_map(|p| {
         let name = nbt_text(p.get("name"))?;
