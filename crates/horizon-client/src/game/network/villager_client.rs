@@ -41,7 +41,7 @@ pub(super) fn receive(
     let sound = super::remote_mob_data::apply(m, values, builtin, entity);
     let index = match m.species() {
         Species::Villager => 19,
-        Species::ZombieVillager => 20,
+        Species::ZombieVillager => 21,
         _ => return sound,
     };
     for (field, kind, value) in values {
@@ -105,7 +105,7 @@ pub(super) fn server_meta_sync(
     super::lan::mob_meta_sync(m, sync, effects, player, time, meta, defaults);
     let index = match m.species() {
         Species::Villager => 19,
-        Species::ZombieVillager => 20,
+        Species::ZombieVillager => 21,
         _ => return,
     };
     for (field, _, value) in meta {

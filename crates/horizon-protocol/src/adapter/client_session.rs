@@ -943,8 +943,8 @@ impl ClientSession {
     }
 
     /// Keeps the entities the client is sent (`add_entity`, `remove_entities`), and writes a pinned
-    /// `set_entity_data` in 1.21.11's or 1.21.10's entity data (still in pinned ids, which [`down`]
-    /// renumbers): `Some` when it changed.
+    /// `set_entity_data` in 26.3's, 1.21.11's or 1.21.10's entity data (still in pinned ids, which
+    /// [`down`] renumbers): `Some` when it changed.
     fn track_entities(&self, state: State, id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
         use packet_ids::play::clientbound as cb;
         if state != State::Play
@@ -983,45 +983,48 @@ impl ClientSession {
                     (crate::adapter::pinned_ids::entity_type::PLAYER, 0),
                 );
             }
-            play::Clientbound::SetEntityData(d)
-                if self.version.at_most(ServerVersion::V1_21_11) =>
-            {
+            play::Clientbound::SetEntityData(d) if self.version.at_most(ServerVersion::V26_3) => {
                 let kind = entities.get(&d.id).map(|&(kind, _)| kind);
-                step_1_21_11::entity_data(kind, d);
-                if self.version.at_most(ServerVersion::V1_21_10) {
-                    step_1_21_10::entity_data(kind, d);
-                }
-                if self.version.at_most(ServerVersion::V1_21_8) {
-                    step_1_21_8::entity_data(kind, d);
-                }
-                if self.version.at_most(ServerVersion::V1_21_5) {
-                    step_1_21_5::entity_data(kind, d);
-                }
-                // 1.21.5's indexes go back to 1.21.4's last.
-                if self.version.at_most(ServerVersion::V1_21_4) {
-                    step_1_21_4::entity_data(kind, d, self.version.ids());
-                }
-                // A horse's saddle is a bit of its flags: keep the other bits and set that one while it is saddled.
-                if self.version.at_most(ServerVersion::V1_21_4)
-                    && step_1_21_4::is_saddled_by_flags(kind)
-                {
-                    let mut horses = self.horse_saddles.lock().unwrap();
-                    let entry = horses.entry(d.id).or_insert((0, false));
-                    for (index, _, value) in &mut d.values {
-                        if let (17, Value::Byte(flags)) = (*index, &mut *value) {
-                            entry.0 = *flags & !step_1_21_4::HORSE_SADDLED_BIT;
-                            if entry.1 {
-                                *flags |= step_1_21_4::HORSE_SADDLED_BIT;
+                // 26.4 moved ZombieVillager's entries one index up; every older
+                // client reads 26.3's layout, which the later steps expect.
+                step_26_3::entity_data(kind, d);
+                if self.version.at_most(ServerVersion::V1_21_11) {
+                    step_1_21_11::entity_data(kind, d);
+                    if self.version.at_most(ServerVersion::V1_21_10) {
+                        step_1_21_10::entity_data(kind, d);
+                    }
+                    if self.version.at_most(ServerVersion::V1_21_8) {
+                        step_1_21_8::entity_data(kind, d);
+                    }
+                    if self.version.at_most(ServerVersion::V1_21_5) {
+                        step_1_21_5::entity_data(kind, d);
+                    }
+                    // 1.21.5's indexes go back to 1.21.4's last.
+                    if self.version.at_most(ServerVersion::V1_21_4) {
+                        step_1_21_4::entity_data(kind, d, self.version.ids());
+                    }
+                    // A horse's saddle is a bit of its flags: keep the other bits and set that one while it is saddled.
+                    if self.version.at_most(ServerVersion::V1_21_4)
+                        && step_1_21_4::is_saddled_by_flags(kind)
+                    {
+                        let mut horses = self.horse_saddles.lock().unwrap();
+                        let entry = horses.entry(d.id).or_insert((0, false));
+                        for (index, _, value) in &mut d.values {
+                            if let (17, Value::Byte(flags)) = (*index, &mut *value) {
+                                entry.0 = *flags & !step_1_21_4::HORSE_SADDLED_BIT;
+                                if entry.1 {
+                                    *flags |= step_1_21_4::HORSE_SADDLED_BIT;
+                                }
                             }
                         }
                     }
-                }
-                if self.version.at_most(ServerVersion::V1_21_3) {
-                    step_1_21_3::entity_data(kind, d);
-                }
-                if self.version.at_most(ServerVersion::V1_21_1) {
-                    step_1_21_1::boat_data(kind, d);
-                    step_1_21_1::entity_data(kind, d);
+                    if self.version.at_most(ServerVersion::V1_21_3) {
+                        step_1_21_3::entity_data(kind, d);
+                    }
+                    if self.version.at_most(ServerVersion::V1_21_1) {
+                        step_1_21_1::boat_data(kind, d);
+                        step_1_21_1::entity_data(kind, d);
+                    }
                 }
                 return Ok(Some(strip_id(p.encode())));
             }

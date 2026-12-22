@@ -25,6 +25,7 @@ pub(super) mod v1_21_1;
 mod v1_21_3;
 mod v1_21_4;
 mod v1_21_5;
+mod v26_3;
 mod v26_4;
 
 pub(super) fn game_rule_up(payload: &[u8]) -> Result<Vec<u8>> {
@@ -213,7 +214,7 @@ pub fn clientbound(
     // A release at a time: an older server's packets are brought to 26.2's layout first, oldest step first.
     let mut before: Option<Vec<u8>> = None;
     type Step = fn(&Session, State, i32, &[u8]) -> Result<Option<Vec<u8>>>;
-    let steps: [(ServerVersion, Step); 10] = [
+    let steps: [(ServerVersion, Step); 11] = [
         (ServerVersion::V1_20_2, v1_20_2::clientbound),
         (ServerVersion::V1_20_3, v1_20_3::clientbound),
         (ServerVersion::V1_20_6, v1_20_5::clientbound),
@@ -224,6 +225,7 @@ pub fn clientbound(
         (ServerVersion::V1_21_8, v1_21_8::clientbound),
         (ServerVersion::V1_21_11, v1_21_11::clientbound),
         (ServerVersion::V26_1, v26_1::clientbound),
+        (ServerVersion::V26_3, v26_3::clientbound),
     ];
     for (from, step) in steps {
         if session.version.at_most(from)
@@ -412,35 +414,40 @@ pub fn clientbound(
             }
             strip_id(p.encode())
         }
-        (State::Play, cb::SET_ENTITY_DATA) if session.version.at_most(ServerVersion::V1_21_11) => {
+        (State::Play, cb::SET_ENTITY_DATA) if session.version.at_most(ServerVersion::V26_3) => {
             let mut p = {
                 let _legacy = session.legacy_item_context();
                 decode_play(ids, id, payload)?
             };
             if let play::Clientbound::SetEntityData(d) = &mut p {
-                if session.version.at_most(ServerVersion::V1_20_3) {
-                    v1_20_3::entity_data(session, d);
+                if session.version.at_most(ServerVersion::V1_21_11) {
+                    if session.version.at_most(ServerVersion::V1_20_3) {
+                        v1_20_3::entity_data(session, d);
+                    }
+                    if session.version.at_most(ServerVersion::V1_21_1) {
+                        v1_21_1::boats::metadata(session, d);
+                        v1_21_1::entity_data(session, d);
+                    }
+                    if session.version.at_most(ServerVersion::V1_21_3) {
+                        v1_21_3::entity_data(session, d);
+                    }
+                    if session.version.at_most(ServerVersion::V1_21_4) {
+                        v1_21_4::entity_data(session, d);
+                    }
+                    if session.version.at_most(ServerVersion::V1_21_5) {
+                        v1_21_5::entity_data(session, d);
+                    }
+                    if session.version.at_most(ServerVersion::V1_21_8) {
+                        v1_21_8::entity_data(session, d);
+                    }
+                    if session.version.at_most(ServerVersion::V1_21_10) {
+                        v1_21_10::entity_data(session, d);
+                    }
+                    v1_21_11::entity_data(session, d);
                 }
-                if session.version.at_most(ServerVersion::V1_21_1) {
-                    v1_21_1::boats::metadata(session, d);
-                    v1_21_1::entity_data(session, d);
-                }
-                if session.version.at_most(ServerVersion::V1_21_3) {
-                    v1_21_3::entity_data(session, d);
-                }
-                if session.version.at_most(ServerVersion::V1_21_4) {
-                    v1_21_4::entity_data(session, d);
-                }
-                if session.version.at_most(ServerVersion::V1_21_5) {
-                    v1_21_5::entity_data(session, d);
-                }
-                if session.version.at_most(ServerVersion::V1_21_8) {
-                    v1_21_8::entity_data(session, d);
-                }
-                if session.version.at_most(ServerVersion::V1_21_10) {
-                    v1_21_10::entity_data(session, d);
-                }
-                v1_21_11::entity_data(session, d);
+                // 26.4 moved ZombieVillager's converting, villager data and
+                // finalized entries from 19/20/21 to 20/21/22.
+                v26_3::entity_data(session, d);
             }
             strip_id(p.encode())
         }

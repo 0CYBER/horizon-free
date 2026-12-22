@@ -242,7 +242,7 @@ fn villager_client_packet_slots_and_unresolved_identity() {
             let field = if species == "minecraft:villager" {
                 19
             } else {
-                20
+                21
             };
             assert!(meta.iter().any(|(index, _, value)| *index == field
                 && matches!(value, Value::Ids(ids) if ids == &[0, expected_slot, 1])));
