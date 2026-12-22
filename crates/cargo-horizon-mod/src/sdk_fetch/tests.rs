@@ -328,8 +328,14 @@ fn a_project_inside_a_game_checkout_builds_against_it_and_a_pinned_one_does_not(
     assert_eq!(game_tree(&outside).unwrap(), None);
 }
 
-/// URL downloads in `sdk_fetch` go through `horizon_port_pack::net::agent`, so a configured proxy
-/// receives requests for non-local hosts (`.invalid` never resolves without the proxy).
+fn proxy_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// URL downloads in `sdk_fetch` re-decide their proxy route via `horizon_port_pack::net`, so a
+/// configured proxy receives requests for non-local hosts (`.invalid` never resolves without the
+/// proxy).
 #[test]
 fn url_fetch_routes_through_configured_proxy() {
     use std::io::{BufRead, BufReader, Write};
@@ -342,6 +348,7 @@ fn url_fetch_routes_through_configured_proxy() {
         }
     }
 
+    let _turn = proxy_test_guard();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = std::thread::spawn(move || {
@@ -372,6 +379,232 @@ fn url_fetch_routes_through_configured_proxy() {
         request_line.starts_with("GET http://horizon.invalid/releases/sdk-test/sdk.json "),
         "unexpected proxy request line: {request_line:?}"
     );
+}
+
+/// A redirect from a proxied host to a loopback (direct) host switches to the direct agent on the
+/// second hop instead of sending the loopback request back through the proxy.
+#[test]
+fn url_redirect_from_proxied_host_to_loopback_goes_direct() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    struct ResetProxy;
+    impl Drop for ResetProxy {
+        fn drop(&mut self) {
+            horizon_port_pack::net::set_proxy(None);
+        }
+    }
+
+    let _turn = proxy_test_guard();
+    let direct_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let direct_port = direct_listener.local_addr().unwrap().port();
+    let direct_server = std::thread::spawn(move || {
+        let (mut stream, _) = direct_listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line).unwrap();
+        let mut header = String::new();
+        while reader.read_line(&mut header).unwrap() > 2 {
+            header.clear();
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\ndirect-sdk",
+            )
+            .unwrap();
+        request_line
+    });
+
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_port = proxy_listener.local_addr().unwrap().port();
+    let proxy_server = std::thread::spawn(move || {
+        let (mut stream, _) = proxy_listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request_line = String::new();
+        reader.read_line(&mut request_line).unwrap();
+        let mut header = String::new();
+        while reader.read_line(&mut header).unwrap() > 2 {
+            header.clear();
+        }
+        let response = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{direct_port}/final/sdk.json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(response.as_bytes()).unwrap();
+        request_line
+    });
+
+    let _reset = ResetProxy;
+    horizon_port_pack::net::set_proxy(Some(format!("http://127.0.0.1:{proxy_port}")));
+    let body = Host::Url("http://horizon.invalid/releases")
+        .read("sdk-test", "sdk.json", 64)
+        .unwrap();
+    assert_eq!(body, b"direct-sdk");
+    let proxy_line = proxy_server.join().unwrap();
+    assert!(
+        proxy_line.starts_with("GET http://horizon.invalid/releases/sdk-test/sdk.json "),
+        "unexpected proxy request line: {proxy_line:?}"
+    );
+    let direct_line = direct_server.join().unwrap();
+    assert!(
+        direct_line.starts_with("GET /final/sdk.json "),
+        "unexpected direct request line: {direct_line:?}"
+    );
+}
+
+#[test]
+fn redirects_redecide_proxy_route_per_hop() {
+    let route = |url: &str| {
+        let parsed = url::Url::parse(url).unwrap();
+        if parsed.host_str() == Some("direct.example") {
+            None
+        } else {
+            Some("http://proxy.example:3128".to_owned())
+        }
+    };
+
+    // Proxied host -> NO_PROXY (direct) host switches to direct on the second hop.
+    let mut seen = Vec::new();
+    let response = follow_with("https://cdn.example/a", true, route, |url, proxy| {
+        seen.push((url.to_owned(), proxy.map(str::to_owned)));
+        let raw = if seen.len() == 1 {
+            "HTTP/1.1 302 Found\r\nLocation: https://direct.example/b\r\n\r\n"
+        } else {
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        };
+        Ok(raw.parse().unwrap())
+    })
+    .unwrap();
+    assert_eq!(response.into_string().unwrap(), "ok");
+    assert_eq!(
+        seen,
+        [
+            (
+                "https://cdn.example/a".to_owned(),
+                Some("http://proxy.example:3128".to_owned())
+            ),
+            ("https://direct.example/b".to_owned(), None),
+        ]
+    );
+
+    // Reverse: direct host -> proxied host switches to the proxy on the second hop.
+    let mut seen = Vec::new();
+    let response = follow_with("https://direct.example/a", true, route, |url, proxy| {
+        seen.push((url.to_owned(), proxy.map(str::to_owned)));
+        let raw = if seen.len() == 1 {
+            "HTTP/1.1 302 Found\r\nLocation: https://cdn.example/b\r\n\r\n"
+        } else {
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+        };
+        Ok(raw.parse().unwrap())
+    })
+    .unwrap();
+    assert_eq!(response.into_string().unwrap(), "ok");
+    assert_eq!(
+        seen,
+        [
+            ("https://direct.example/a".to_owned(), None),
+            (
+                "https://cdn.example/b".to_owned(),
+                Some("http://proxy.example:3128".to_owned())
+            ),
+        ]
+    );
+}
+
+#[test]
+fn redirects_enforce_https_drop_cross_origin_userinfo_and_preserve_errors() {
+    let direct = |_: &str| None;
+
+    // Non-HTTPS redirect target is refused before contacting it.
+    let mut seen = Vec::new();
+    let err = follow_with("https://cdn.example/a", true, direct, |url, _| {
+        seen.push(url.to_owned());
+        Ok(
+            "HTTP/1.1 302 Found\r\nLocation: http://cdn.example/b\r\n\r\n"
+                .parse()
+                .unwrap(),
+        )
+    })
+    .unwrap_err();
+    assert!(!err.missing);
+    assert_eq!(seen, ["https://cdn.example/a"]);
+
+    // An HTTP mirror may redirect to HTTPS, but not back.
+    let mut seen = Vec::new();
+    follow_with("http://mirror.example/a", false, direct, |url, _| {
+        seen.push(url.to_owned());
+        let next = if seen.len() == 1 { "https" } else { "http" };
+        Ok(
+            format!("HTTP/1.1 302 Found\r\nLocation: {next}://mirror.example/b\r\n\r\n")
+                .parse()
+                .unwrap(),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(seen.len(), 2);
+
+    // Cross-origin redirect drops URL userinfo; same-origin relative redirect keeps it.
+    let mut seen = Vec::new();
+    follow_with(
+        "https://alice:secret@a.example/dir/1",
+        true,
+        direct,
+        |url, _| {
+            seen.push(url.to_owned());
+            let raw = match seen.len() {
+                1 => "HTTP/1.1 302 Found\r\nLocation: /dir/2\r\n\r\n",
+                2 => "HTTP/1.1 302 Found\r\nLocation: https://b.example/3\r\n\r\n",
+                _ => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+            };
+            Ok(raw.parse().unwrap())
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        seen,
+        [
+            "https://alice:secret@a.example/dir/1",
+            "https://alice:secret@a.example/dir/2",
+            "https://b.example/3",
+        ]
+    );
+
+    // Redirect without Location is a hard error.
+    let err = follow_with("https://cdn.example/a", true, direct, |_, _| {
+        Ok("HTTP/1.1 302 Found\r\n\r\n".parse().unwrap())
+    })
+    .unwrap_err();
+    assert!(!err.missing);
+
+    // Too many redirects is a hard error.
+    let mut count = 0;
+    let err = follow_with("https://cdn.example/a", true, direct, |_, _| {
+        count += 1;
+        Ok("HTTP/1.1 302 Found\r\nLocation: /a\r\n\r\n"
+            .parse()
+            .unwrap())
+    })
+    .unwrap_err();
+    assert!(!err.missing);
+    assert_eq!(count, MAX_REDIRECTS + 1);
+
+    // A final 404 after a redirect still counts as missing.
+    let mut hop = 0;
+    let err = follow_with("https://cdn.example/a", true, direct, |url, _| {
+        hop += 1;
+        if hop == 1 {
+            Ok("HTTP/1.1 302 Found\r\nLocation: /missing\r\n\r\n"
+                .parse()
+                .unwrap())
+        } else {
+            Err(Unread {
+                missing: true,
+                why: format!("{url}: 404"),
+            })
+        }
+    })
+    .unwrap_err();
+    assert!(err.missing);
 }
 
 pub(crate) fn prepare_project_with_surface(project: &Path, surface_json: &[u8]) -> Trust {
@@ -545,3 +778,26 @@ fn prepared_sdk_refuses_missing_stale_corrupt_or_linked_sdk_without_writing() {
 // The signed lists' tests, in a `tests/` folder as horizon-release-sign keeps dist_store's.
 #[path = "../tests/sdk_fetch_dist.rs"]
 mod signed;
+
+/// An error response from a mirror with credentials in its URL never repeats them.
+#[test]
+fn error_responses_do_not_reveal_url_credentials() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let _turn = proxy_test_guard();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        stream
+            .write_all(b"HTTP/1.1 500 Oops\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    let url = format!("http://alice:secret@127.0.0.1:{port}/a");
+    let err = open_url(&url, RouteKind::Url { https_only: false }).unwrap_err();
+    server.join().unwrap();
+    assert!(err.why.contains("500"), "{}", err.why);
+    assert!(!err.why.contains("secret"), "{}", err.why);
+}

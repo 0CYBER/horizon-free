@@ -29,6 +29,7 @@ horizon-release-sign = { path = "../horizon-release-sign" }
 horizon-port-pack = { path = "../horizon-port-pack" }
 # Horizon's hosts over https only, redirects included (already a dependency of `horizon-port-pack`).
 ureq = { version = "2", default-features = false, features = ["tls"] }
+url = "2"
 rustc-demangle = "0.1"
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

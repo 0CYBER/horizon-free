@@ -37,7 +37,7 @@ pub fn set_proxy(spec: Option<String>) {
 
 /// The proxy address `url` is fetched through: what the launcher set, else the environment's for
 /// its scheme, unless `url` is a host that must be reached directly.
-fn spec_for(url: &str) -> Option<String> {
+pub fn spec_for(url: &str) -> Option<String> {
     if direct(url) {
         return None;
     }

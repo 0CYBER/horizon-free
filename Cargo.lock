@@ -764,6 +764,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "ureq",
+ "url",
  "wasm-encoder 0.261.0",
  "wasmparser 0.261.0",
  "wat",

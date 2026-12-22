@@ -761,10 +761,15 @@ impl Host<'_> {
 
     fn open(&self, release: &str, file: &str) -> Result<Box<dyn Read>, Unread> {
         let url = self.url(release, file);
-        let agent = match self {
+        let kind = match self {
             // Tests serve plain http on the loopback.
-            Self::Template(_) => dist_agent(&url, !cfg!(test)),
-            Self::Url(_) => horizon_port_pack::net::agent(&url),
+            Self::Template(_) => RouteKind::Dist {
+                https_only: !cfg!(test),
+            },
+            Self::Url(_) => RouteKind::Url {
+                https_only: horizon_port_pack::net::scheme_of(&url)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https")),
+            },
             Self::Folder(base) => {
                 let path = base.join(release).join(file);
                 // A base folder that isn't there (mistyped, unmounted) answers nothing.
@@ -775,10 +780,7 @@ impl Host<'_> {
                 return Ok(Box::new(file));
             }
         };
-        let response = agent.get(&url).call().map_err(|e| Unread {
-            missing: matches!(e, ureq::Error::Status(404, _)),
-            why: format!("{url}: {e}"),
-        })?;
+        let response = open_url(&url, kind)?;
         Ok(Box::new(response.into_reader()))
     }
 
@@ -871,13 +873,120 @@ fn agrees(listed: Option<&dist::Tag>, index: &Index, name: &str) -> Result<(), S
     Ok(())
 }
 
+/// Maximum redirect hops followed for an SDK download.
+const MAX_REDIRECTS: usize = 5;
+
+#[derive(Clone, Copy)]
+enum RouteKind {
+    /// Horizon's distribution hosts (signed lists and release templates).
+    Dist { https_only: bool },
+    /// Plain URL override (`HORIZON_SDK_BASE`).
+    Url { https_only: bool },
+}
+
 /// `url` from Horizon's hosts, refused past `limit` bytes.
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let response = dist_agent(url, !cfg!(test))
-        .get(url)
-        .call()
-        .map_err(|e| format!("{url}: {e}"))?;
+    let response = open_url(
+        url,
+        RouteKind::Dist {
+            https_only: !cfg!(test),
+        },
+    )
+    .map_err(String::from)?;
     capped(response.into_reader(), url, limit)
+}
+
+fn open_url(url: &str, kind: RouteKind) -> Result<ureq::Response, Unread> {
+    let https_only = match kind {
+        RouteKind::Dist { https_only } | RouteKind::Url { https_only } => https_only,
+    };
+    follow_with(
+        url,
+        https_only,
+        horizon_port_pack::net::spec_for,
+        |hop, proxy| {
+            let agent = match kind {
+                RouteKind::Dist { https_only } => dist_agent_for(proxy, https_only),
+                RouteKind::Url { https_only } => url_agent_for(proxy, https_only),
+            };
+            agent.get(hop).call().map_err(|e| Unread {
+                missing: matches!(e, ureq::Error::Status(404, _)),
+                // Not `{e}`: ureq's message carries the URL with its userinfo.
+                why: format!("{}: {}", display_url_str(hop), describe(&e)),
+            })
+        },
+    )
+}
+
+/// Follows up to [`MAX_REDIRECTS`] redirects manually, re-deciding the proxy route and checking
+/// the URL scheme on every hop. Cross-origin redirects drop any URL userinfo from the previous hop.
+fn follow_with(
+    url: &str,
+    https_only: bool,
+    mut route: impl FnMut(&str) -> Option<String>,
+    mut send: impl FnMut(&str, Option<&str>) -> Result<ureq::Response, Unread>,
+) -> Result<ureq::Response, Unread> {
+    let mut current = url::Url::parse(url).map_err(|e| format!("{}: {e}", display_url_str(url)))?;
+    checked_hop(&current, https_only)?;
+    for _ in 0..=MAX_REDIRECTS {
+        let proxy = route(current.as_str());
+        let response = send(current.as_str(), proxy.as_deref())?;
+        if !(300..400).contains(&response.status()) {
+            return Ok(response);
+        }
+        let location = response
+            .header("Location")
+            .ok_or_else(|| format!("{}: redirect without Location", display_url(&current)))?;
+        let next = current
+            .join(location)
+            .map_err(|e| format!("{}: invalid redirect Location: {e}", display_url(&current)))?;
+        // Never back to plaintext once a hop was HTTPS, even on an HTTP mirror.
+        checked_hop(&next, https_only || current.scheme() == "https")?;
+        current = next;
+    }
+    Err(format!("{}: too many redirects", display_url(&current)).into())
+}
+
+/// A request failure without its URL.
+fn describe(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(code, _) => format!("status code {code}"),
+        ureq::Error::Transport(t) => match t.message() {
+            Some(message) => format!("{}: {message}", t.kind()),
+            None => t.kind().to_string(),
+        },
+    }
+}
+
+fn checked_hop(url: &url::Url, https_only: bool) -> Result<(), String> {
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if !https_only => Ok(()),
+        _ if https_only => Err(format!(
+            "{}: refused non-HTTPS download URL",
+            display_url(url)
+        )),
+        scheme => Err(format!(
+            "{}: refused unsupported URL scheme `{scheme}`",
+            display_url(url)
+        )),
+    }
+}
+
+fn display_url(url: &url::Url) -> String {
+    if url.username().is_empty() && url.password().is_none() {
+        return url.as_str().to_owned();
+    }
+    let mut redacted = url.clone();
+    let _ = redacted.set_username("");
+    let _ = redacted.set_password(None);
+    redacted.into()
+}
+
+fn display_url_str(url: &str) -> String {
+    url::Url::parse(url)
+        .map(|parsed| display_url(&parsed))
+        .unwrap_or_else(|_| url.to_owned())
 }
 
 fn capped(body: impl Read, url: &str, limit: u64) -> Result<Vec<u8>, String> {
@@ -891,20 +1000,40 @@ fn capped(body: impl Read, url: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The agent for Horizon's hosts: the environment's proxy, and `https_only` for every redirect too.
+/// The agent for Horizon's hosts: the environment's proxy, redirects disabled (followed per hop
+/// in [`follow_with`]), and `https_only` enforced on every hop.
+#[cfg(test)]
 fn dist_agent(url: &str, https_only: bool) -> ureq::Agent {
-    use horizon_port_pack::net;
-    let proxy = (!net::direct(url)).then(|| net::env_for("https")).flatten();
+    let proxy = horizon_port_pack::net::spec_for(url);
+    dist_agent_for(proxy.as_deref(), https_only)
+}
+
+fn dist_agent_for(proxy: Option<&str>, https_only: bool) -> ureq::Agent {
     let slot = if https_only {
         "sdk-dist"
     } else {
         "sdk-dist-any"
     };
-    net::keep(slot, proxy.as_deref(), |proxy| {
+    horizon_port_pack::net::keep(slot, proxy, |proxy| {
         let builder = ureq::AgentBuilder::new()
             .https_only(https_only)
+            .redirects(0)
             .timeout_connect(std::time::Duration::from_secs(15))
             .timeout_read(std::time::Duration::from_secs(60));
+        match proxy {
+            Some(proxy) => builder.proxy(proxy).build(),
+            None => builder.build(),
+        }
+    })
+}
+
+fn url_agent_for(proxy: Option<&str>, https_only: bool) -> ureq::Agent {
+    let slot = if https_only { "sdk-url" } else { "sdk-url-any" };
+    horizon_port_pack::net::keep(slot, proxy, |proxy| {
+        let builder = ureq::AgentBuilder::new()
+            .https_only(https_only)
+            .redirects(0)
+            .timeout_read(std::time::Duration::from_secs(30));
         match proxy {
             Some(proxy) => builder.proxy(proxy).build(),
             None => builder.build(),
