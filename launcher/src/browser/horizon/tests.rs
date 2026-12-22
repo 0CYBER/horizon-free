@@ -211,7 +211,7 @@ fn searches_by_kind_and_words() {
     let order: Vec<(&str, u64)> = first.iter().map(|p| (p.id.as_str(), p.downloads)).collect();
     assert_eq!(order, [("zoom", 12_345), ("coords_hud", 80)]);
     // Newest orders by the day a project's first version came out, Updated by its latest.
-    let mut dated = counted.clone();
+    let mut dated = counted;
     let base = dated.projects[0].versions[0].clone();
     let version_on = |day: &str| index::Version {
         native_binaries: Vec::new(),
