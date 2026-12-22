@@ -792,6 +792,22 @@ fn a_wolfs_save_keeps_its_armour_and_a_helmet_apart() {
     assert_eq!(m.extra.head_id(), Some("minecraft:iron_helmet"));
 }
 
+fn legacy_wolf_loader() -> impl Fn(&str) -> Mob {
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let ty = Arc::make_mut(&mut kind);
+    ty.id = "minecraft:wolf".into();
+    ty.species = crate::mobs::Species::Wolf;
+    let types = [("minecraft:wolf".into(), kind)].into();
+    move |owner: &str| {
+        let raw = Tag::compound([
+            ("id", string("minecraft:wolf")),
+            ("Pos", doubles(&[4.5, 220.0, 4.5])),
+            ("Owner", string(owner)),
+        ]);
+        mob_from_nbt(&raw, &types, 1, None).unwrap()
+    }
+}
+
 /// `TamableAnimal.readAdditionalSaveData` on a legacy save whose `Owner` is
 /// a player name: the name converts to that player's UUID (here, with no
 /// dedicated server's cache, the offline player of the name as written), a
@@ -799,19 +815,7 @@ fn a_wolfs_save_keeps_its_armour_and_a_helmet_apart() {
 /// nobody — the mob comes up untamed.
 #[test]
 fn a_legacy_owner_name_converts_to_its_player() {
-    let mut kind = crate::mobs::sensor_scan_tests::kind();
-    let ty = Arc::make_mut(&mut kind);
-    ty.id = "minecraft:wolf".into();
-    ty.species = crate::mobs::Species::Wolf;
-    let types = [("minecraft:wolf".into(), kind)].into();
-    let load = |owner: &str| {
-        let raw = Tag::compound([
-            ("id", string("minecraft:wolf")),
-            ("Pos", doubles(&[4.5, 220.0, 4.5])),
-            ("Owner", string(owner)),
-        ]);
-        mob_from_nbt(&raw, &types, 1, None).unwrap()
-    };
+    let load = legacy_wolf_loader();
     let alex = horizon_protocol::crypto::offline_uuid("Alex");
     let wolf = load("Alex");
     assert_eq!(
@@ -841,19 +845,7 @@ fn a_legacy_owner_name_converts_to_its_player() {
 /// offline player.
 #[test]
 fn a_cached_owner_name_converts_to_the_cached_uuid_before_offline() {
-    let mut kind = crate::mobs::sensor_scan_tests::kind();
-    let ty = Arc::make_mut(&mut kind);
-    ty.id = "minecraft:wolf".into();
-    ty.species = crate::mobs::Species::Wolf;
-    let types = [("minecraft:wolf".into(), kind)].into();
-    let load = |owner: &str| {
-        let raw = Tag::compound([
-            ("id", string("minecraft:wolf")),
-            ("Pos", doubles(&[4.5, 220.0, 4.5])),
-            ("Owner", string(owner)),
-        ]);
-        mob_from_nbt(&raw, &types, 1, None).unwrap()
-    };
+    let load = legacy_wolf_loader();
     let cached = 0x069a79f444e94726a5befca90e38aaf5u128;
     crate::save::note_known_player("CachedOwnerMike", cached);
     for owner in ["CachedOwnerMike", "cachedownermike"] {
@@ -896,19 +888,7 @@ fn no_legacy_owner_cache(_name: &str) -> Option<u128> {
 /// the file's entry for it, as vanilla adds the join to that same cache.
 #[test]
 fn a_usercache_owner_name_converts_to_the_cached_uuid_before_offline() {
-    let mut kind = crate::mobs::sensor_scan_tests::kind();
-    let ty = Arc::make_mut(&mut kind);
-    ty.id = "minecraft:wolf".into();
-    ty.species = crate::mobs::Species::Wolf;
-    let types = [("minecraft:wolf".into(), kind)].into();
-    let load = |owner: &str| {
-        let raw = Tag::compound([
-            ("id", string("minecraft:wolf")),
-            ("Pos", doubles(&[4.5, 220.0, 4.5])),
-            ("Owner", string(owner)),
-        ]);
-        mob_from_nbt(&raw, &types, 1, None).unwrap()
-    };
+    let load = legacy_wolf_loader();
     crate::save::install_legacy_owner_cache(file_cached_owner);
     for owner in ["FileCacheMike", "filecachemike"] {
         let wolf = load(owner);
