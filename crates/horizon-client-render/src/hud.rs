@@ -437,39 +437,28 @@ fn orphaned_companions(
     suffix: &str,
 ) -> HashSet<String> {
     let png = format!("{suffix}.png");
-    let png = png.as_str();
-    let mut dropped: HashSet<String> = named
-        .keys()
-        .filter(|p| !kept.contains(*p))
-        .cloned()
-        .collect();
-    let mut orphans: HashSet<String> = HashSet::new();
-    loop {
-        let fresh: Vec<String> = dropped
-            .iter()
-            .filter_map(|p| p.strip_suffix(".png"))
-            .flat_map(|stem| {
-                ["", "_blink", "_blink2"]
-                    .into_iter()
-                    .flat_map(move |frame| {
-                        [format!("{stem}{frame}.png"), format!("{stem}{frame}{png}")]
-                    })
-            })
-            .filter(|p| !named.contains_key(p) || companions.contains(p))
-            .filter(|p| orphans.insert(p.clone()))
-            .collect();
-        // A companion the budget kept is dropped now, so its companions are orphans too.
-        // Every kept companion is dropped now, not just the first `.any` reaches: each one's
-        // own companions leave with it in the next round.
-        if fresh
-            .iter()
-            .filter(|p| kept.contains(*p) && dropped.insert((*p).clone()))
-            .count()
-            == 0
-        {
-            return orphans;
+    let mut dropped: Vec<_> = named.keys().filter(|p| !kept.contains(*p)).collect();
+    let mut orphans = HashSet::new();
+    while let Some(path) = dropped.pop() {
+        let Some(stem) = path.strip_suffix(".png") else {
+            continue;
+        };
+        for frame in ["", "_blink", "_blink2"] {
+            for child in [format!("{stem}{frame}.png"), format!("{stem}{frame}{png}")] {
+                if named.contains_key(&child) && !companions.contains(&child) {
+                    continue;
+                }
+                // Visit each kept companion once to find its own companions.
+                let next = kept.get(&child);
+                if orphans.insert(child)
+                    && let Some(next) = next
+                {
+                    dropped.push(next);
+                }
+            }
         }
     }
+    orphans
 }
 /// The widest image `pack` puts in the atlas, but GUI sprites (and fonts, which may be taller).
 const MAX_PACKED_WIDTH: u32 = 1024;
