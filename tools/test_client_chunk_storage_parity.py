@@ -3,7 +3,7 @@
 
 Drives the real game packet handlers (SetChunkCacheRadius, SetChunkCacheCenter,
 LevelChunkWithLight, ForgetLevelChunk) over a fixed script and compares the
-sorted resident column coordinates after each operation against vanilla 26.3's
+sorted resident column coordinates after each operation against vanilla's
 ClientChunkCache$Storage.
 
 Note: Vanilla ignores ForgetLevelChunk for out-of-range columns while Horizon

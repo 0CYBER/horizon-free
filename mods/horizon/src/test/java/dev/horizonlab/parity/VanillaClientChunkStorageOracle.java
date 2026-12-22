@@ -19,7 +19,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 /**
- * Replays ops.txt through vanilla 26.3's ClientChunkCache: its own updateViewCenter,
+ * Replays ops.txt through vanilla's ClientChunkCache: its own updateViewCenter,
  * updateViewRadius, drop and Storage.replace. Only the packet parsing of a load is left out.
  * Compares which columns stay resident; per-column cleanup on unload is not compared.
  */
@@ -27,7 +27,7 @@ public final class VanillaClientChunkStorageOracle {
     /** Never constructed: allocated bare, so unload's lighting and entity teardown is skipped. */
     private static final class QuietLevel extends ClientLevel {
         private QuietLevel() {
-            super(null, null, null, null, 0, 0, null, false, 0L, 0);
+            super(null, null, null, null, 0, 0, null, 0);
         }
 
         @Override
