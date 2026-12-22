@@ -386,6 +386,37 @@ impl Launcher {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.import_build(cx)))
                 .into_any_element()
         };
+        // Asks the bases for the list now, instead of at the next half-hourly check: a Nightly
+        // published minutes after the last one shows (and installs, with the switch on) at once.
+        let refresh = ui::quiet_icon(
+            "versions-refresh",
+            Some("refresh"),
+            if self.checking_updates {
+                tr("Checking…")
+            } else {
+                tr("Refresh")
+            },
+            36.,
+            &t,
+        )
+        .map(|b| {
+            if self.checking_updates {
+                // Dimmed and inert, as the other busy buttons (glass_servers.rs, glass_mods.rs).
+                b.opacity(0.4).cursor_default()
+            } else {
+                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.check_updates(true);
+                    cx.notify();
+                }))
+            }
+        });
+        let actions = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .child(refresh)
+            .child(import);
         let mut page = div().flex().flex_col().child(head).child(
             div()
                 .flex()
@@ -401,7 +432,7 @@ impl Launcher {
                         ))
                     }),
                 )
-                .child(import),
+                .child(actions),
         );
         page = page
             .children(self.import_error.clone().map(|e| notice(e, &t).mb(px(10.))))

@@ -194,7 +194,7 @@ impl Launcher {
                     &t,
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.check_updates();
+                    this.check_updates(true);
                     cx.notify();
                 }))
                 .into_any_element(),

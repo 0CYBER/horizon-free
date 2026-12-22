@@ -836,7 +836,7 @@ impl Launcher {
                 .checked
                 .is_some_and(|at| at.elapsed() > backend::CHECK_EVERY)
         {
-            self.check_updates();
+            self.check_updates(false);
             // The tiles switch to "Checking…": redraw without waiting for
             // the answer.
             changed = true;
