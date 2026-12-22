@@ -226,6 +226,9 @@ impl Game<'_> {
         {
             return p;
         }
+        if let Some(slot) = self.inventory_extra_slot(i) {
+            return (f32::from(slot.x), f32::from(slot.y));
+        }
         let table = self.craft_size == 3;
         // ContainerScreen (3 rows) shifts the player inventory down by one pixel.
         // ChestMenu: the inventory sits `18 * (rows - 3) + 1` lower than the
@@ -300,14 +303,23 @@ impl Game<'_> {
         }
         match self.built_container(batch) {
             Some(layout) => {
+                let hit =
+                    |r: &[f32; 4]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+                // Extras draw last, so the last overlapping extra gets the click.
                 layout
                     .slots
                     .iter()
-                    .find(|(_, r)| {
-                        // AbstractContainerScreen.isHovering: the 16x16 slot
-                        // grows by one pixel on every side, so the gaps
-                        // between slots still hover one.
-                        x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]
+                    .rev()
+                    .find(|(slot, r)| {
+                        self.shows_inventory_extra_slots()
+                            && Self::is_inventory_extra_slot(*slot)
+                            && hit(r)
+                    })
+                    .or_else(|| {
+                        layout
+                            .slots
+                            .iter()
+                            .find(|(slot, r)| !Self::is_inventory_extra_slot(*slot) && hit(r))
                     })
                     .map(|&(slot, _)| slot)
             }
@@ -317,12 +329,19 @@ impl Game<'_> {
     /// `slot_at` from the game's state alone, without a build.
     fn slot_at_unbuilt(&self, batch: &HudBatch, x: f32, y: f32) -> Option<usize> {
         let (ox, oy) = self.inventory_origin_unbuilt(batch);
-        self.slots().into_iter().find(|&i| {
+        let slots = self.slots();
+        let hit = |i: usize| {
             let (sx, sy) = self.slot_position(i);
-            // AbstractContainerScreen.isHovering: the 16x16 slot grows by one
-            // pixel on every side, so the gaps between slots still hover one.
             x >= ox + sx - 1.0 && x < ox + sx + 17.0 && y >= oy + sy - 1.0 && y < oy + sy + 17.0
-        })
+        };
+        slots
+            .iter()
+            .rev()
+            .copied()
+            .find(|&i| {
+                self.shows_inventory_extra_slots() && Self::is_inventory_extra_slot(i) && hit(i)
+            })
+            .or_else(|| slots.into_iter().find(|&i| hit(i)))
     }
     /// `AbstractContainerScreen.extractSlotHighlightBack` and
     /// `AbstractContainerScreen.extractSlotHighlightFront`: the 24 x 24
@@ -393,10 +412,13 @@ impl Game<'_> {
             309 if matches!(self.container_kind(), Some(BlockEntity::Crafter(_))) => {
                 self.crafter_result()
             }
-            i if i >= mount_menu::SADDLE => self.mount_slot(i).clone(),
-            i if i >= stations::INPUT => self.station_slot(i).clone(),
             560..=563 => self.armor[i - 560].clone(),
             564 => self.offhand.clone(),
+            i if self.inventory_extra_slot(i).is_some() => self
+                .inventory_extra_slot(i)
+                .and_then(|slot| slot.stack.clone()),
+            i if i >= mount_menu::SADDLE => self.mount_slot(i).clone(),
+            i if i >= stations::INPUT => self.station_slot(i).clone(),
             i if i >= 300 => self.container_slot(i - 300).clone(),
             100..=108 => self.craft_grid[i - 100].clone(),
             _ => self.inventory[i].clone(),
@@ -441,6 +463,9 @@ impl Game<'_> {
     }
     pub(super) fn draw_inventory_slots(&mut self, batch: &mut HudBatch, ox: f32, oy: f32) {
         let drag = self.drag_view();
+        let hovered_extra = self
+            .slot_at(batch, self.cursor.pixel().0, self.cursor.pixel().1)
+            .filter(|&slot| self.inventory_extra_slot(slot).is_some());
         for i in self.slots() {
             let (sx, sy) = self.slot_position(i);
             if i == 564 && self.offhand.is_none() {
@@ -458,6 +483,33 @@ impl Game<'_> {
                     &format!("gui/sprites/container/slot/{icon}"),
                     ox + sx,
                     oy + sy,
+                );
+            }
+            if self.inventory_extra_slot(i).is_some() {
+                batch.sprite(
+                    &self.gui.atlas,
+                    "gui/sprites/container/slot",
+                    ox + sx - 1.0,
+                    oy + sy - 1.0,
+                );
+                if hovered_extra == Some(i) {
+                    self.draw_slot_highlight(batch, false, ox + sx, oy + sy);
+                }
+            }
+            if let Some(extra) = self.inventory_extra_slot(i)
+                && extra.stack.is_none()
+                && let Some(sprite) = extra.empty_sprite.as_deref()
+                && let Some(key) =
+                    super::native_inventory_slots::resolve_gui_sprite(&self.gui.atlas, sprite)
+            {
+                batch.sprite_scaled(
+                    &self.gui.atlas,
+                    &key,
+                    ox + sx,
+                    oy + sy,
+                    16.0,
+                    16.0,
+                    u32::MAX,
                 );
             }
             let stack = self.slot_view(i);
@@ -643,7 +695,12 @@ impl Game<'_> {
         if self.container.is_none() && self.craft_size != 3 && !self.mount_active() {
             self.draw_inventory_player(batch, ox, oy);
         }
-        self.draw_hovered_slot_highlight(batch, false, ox, oy);
+        if !self
+            .slot_at(batch, self.cursor.pixel().0, self.cursor.pixel().1)
+            .is_some_and(|slot| self.inventory_extra_slot(slot).is_some())
+        {
+            self.draw_hovered_slot_highlight(batch, false, ox, oy);
+        }
         self.draw_inventory_slots(batch, ox, oy);
         self.draw_hovered_slot_highlight(batch, true, ox, oy);
         let book_tip = self.draw_recipe_book(batch);
@@ -739,7 +796,10 @@ impl Game<'_> {
                 | BlockEntity::TestInstanceBlock(_),
             ) => 0,
             None => {
-                self.craft_size * self.craft_size + 1 + if self.craft_size == 2 { 5 } else { 0 }
+                self.craft_size * self.craft_size
+                    + 1
+                    + if self.craft_size == 2 { 5 } else { 0 }
+                    + self.inventory_extra_slot_count()
             }
         };
         inventory + container
@@ -813,6 +873,11 @@ impl Game<'_> {
                 v.push(200);
                 if self.craft_size == 2 {
                     v.extend(560..565);
+                }
+                let extra = self.inventory_extra_slot_count();
+                if extra > 0 {
+                    let base = super::native_inventory_slots::INVENTORY_EXTRA_SLOT_BASE;
+                    v.extend(base..base + extra);
                 }
             }
         }

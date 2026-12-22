@@ -359,7 +359,10 @@ pub(super) fn chest_connected_pos(
 impl Game<'_> {
     /// The other half of the open double chest and whether the open one is
     /// the right half (`ChestBlock.getConnectedDirection`).
-    pub(super) fn chest_partner(&self, key: (i32, i32, i32)) -> Option<((i32, i32, i32), bool)> {
+    pub(in crate::game) fn chest_partner(
+        &self,
+        key: (i32, i32, i32),
+    ) -> Option<((i32, i32, i32), bool)> {
         let registry = self.pack.assets.registry;
         let state = registry.state(self.world.block(key.0, key.1, key.2))?;
         if !is_chest_block(&state.name) {

@@ -52,6 +52,10 @@ impl Game<'_> {
             .remote
             .as_ref()
             .map_or(0, |r| r.registries.menu_extra_revision);
+        if revision >= 2 && data.first() == Some(&0) {
+            self.receive_inventory_extra_snapshot(data);
+            return;
+        }
         let decoded = if revision >= 1 {
             horizon_protocol::menu_extra::decode(data)
         } else {

@@ -2808,7 +2808,9 @@ fn configure(
             }
             cfg::Clientbound::CustomPayload(p) if crate::menu_extra_net::asked(&p) => {
                 reply(crate::menu_extra_net::answer(&p.data).map_err(Reason::plain)?)?;
-                registries.menu_extra_revision = horizon_protocol::menu_extra::REVISION;
+                registries.menu_extra_revision =
+                    horizon_protocol::menu_extra::negotiated_revision(&p.data)
+                        .map_err(|error| Reason::plain(error.to_string()))?;
             }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::datapack_net::CHANNEL => {
                 crate::datapack_net::accept_chunk(&p.data).map_err(Reason::plain)?;

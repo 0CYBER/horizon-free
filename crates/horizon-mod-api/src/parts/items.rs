@@ -755,6 +755,7 @@ pub mod tests {
             self.slots[slot] = split.remainder;
             split.taken
         }
+        fn notice_place_write(&mut self, _: &ItemPlace, _: &Transaction) {}
     }
     #[cfg(test)]
     impl BackendMut for Shelf {}
@@ -1898,6 +1899,7 @@ pub mod tests {
         fn game_stack(&mut self, place: &ItemPlace) -> Option<ItemStack> {
             (*place == HAND).then(|| self.0.clone())
         }
+        fn notice_place_write(&mut self, _: &ItemPlace, _: &Transaction) {}
     }
     #[cfg(test)]
     impl BackendMut for HeldItem {}

@@ -473,3 +473,19 @@ or outside a world. Creative returns the underlying inventory menu's 46 slots,
 never creative tab wrappers; read the screen type to distinguish them.
 The answer is stable for one open menu. Cache it: each read builds one Vec
 from the layout table and content declaration, with one allocation.
+
+## Slots in the player's inventory
+
+A native mod can register a survival inventory slot with `Registrar::inventory_slot`, using an
+`InventorySlotDefinition` to set its position relative to the inventory origin and its optional
+empty-slot sprite. Implement `InventorySlot::place` to resolve an `ItemPlace::Mod` provider
+and key for each player, and `may_place` to check the stack being inserted. Provider writes must
+participate in the supplied transaction so a refused or redirected transfer can be rolled back.
+
+When provenance tracking is active, implement `provenance_place` with the concrete player slot
+or same-level block-entity slot holding that stack. A click is refused if the backing place is
+unavailable, unsupported, or does not match the mod place. Slots are sent only to clients that
+negotiate the extension; without a registration the inventory remains vanilla. Shift-click,
+creative inventory and controller support are follow-up work.
+
+A provider whose physical storage changes must change its key, unless `provenance_place` exposes the new physical place. With provenance tracking active, compound chest backing is currently refused.

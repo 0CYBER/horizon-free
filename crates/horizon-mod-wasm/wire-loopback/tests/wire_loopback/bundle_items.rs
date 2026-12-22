@@ -69,6 +69,7 @@ impl ItemsBackendMut for World {
     fn game_stack(&mut self, _: &mod_api::ItemPlace) -> Option<mod_api::ItemStack> {
         mod_api::ItemStack::new(REGISTERED_ITEM.get().unwrap(), 3)
     }
+    fn notice_place_write(&mut self, _: &mod_api::ItemPlace, _: &mod_api::Transaction) {}
 }
 impl mod_api::ServerHost for World {
     fn backend_mut(&mut self) -> Option<mod_api::BackendMutRef<'_>> {

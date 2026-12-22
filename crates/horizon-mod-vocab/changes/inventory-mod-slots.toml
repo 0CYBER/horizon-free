@@ -1,0 +1,8 @@
+ids = [
+    "method:MenusRegistrar::inventory_slot",
+    "call:BackendMut::notice_place_write",
+    "type:InventorySlotDefinition",
+    "trait:InventorySlot",
+]
+why = "Native mods can register survival inventory slots backed by a per-player mod place. Direct mod-place writes notify menus backed by the changed place."
+migrate = "Inventory slot providers expose their concrete player or block-entity backing place when provenance tracking is active; providers that cannot do so have slot clicks refused while tracking is enabled."

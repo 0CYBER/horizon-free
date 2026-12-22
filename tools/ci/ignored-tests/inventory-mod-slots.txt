@@ -1,0 +1,9 @@
+horizon-client game::native_inventory_slots::tests::server_syncs_per_player_slots_enforces_accept_rule_and_blocks_provider_redirect lib daily game-boot
+horizon-client game::native_inventory_slots::tests::client_shows_slots_only_in_survival_inventory_and_sends_menu_extra_pickup lib daily game-boot
+horizon-client game::native_inventory_slots::tests::inventory_mod_slot_backpack_backs_mod_menu_via_mod_item lib daily game-boot
+horizon-client game::native_inventory_slots::tests::quarantine_blocks_held_cursor_or_slot_stack_and_resyncs_mod_slot_pickup lib daily game-boot
+horizon-client game::native_inventory_slots::tests::mod_slot_pickup_reconciles_state_id_so_concurrent_outside_throw_keeps_no_phantom_cursor lib daily game-boot
+horizon-client game::native_inventory_slots::tests::block_backed_slot_pickup_records_the_real_ledger_move lib daily game-boot
+horizon-client game::native_inventory_slots::tests::provenance_rolls_back_when_provider_writes_a_different_empty_place lib daily game-boot
+horizon-client game::native_inventory_slots::tests::safety::zero_insert_report_rolls_back_writes_made_elsewhere lib daily game-boot
+horizon-client game::native_inventory_slots::tests::safety::swapping_a_look_alike_container_closes_another_players_backed_menu lib daily game-boot

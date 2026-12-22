@@ -716,4 +716,9 @@ pub trait ItemsBackendMut {
     /// what it can't put back.
     #[access(WorldOnly)]
     fn drop_at(&mut self, pos: [i32; 3], stack: ItemStack) -> Result<(), StackWriteError>;
+    /// Side: server.
+    /// Records a committed-if-root mod-place write for `place` (`ItemPlace::Mod` or nested within
+    /// one) in `tx` so open menus backed by `MenuSlotPlace::ModItem` can refresh after commit.
+    #[access(WorldOnly)]
+    fn notice_place_write(&mut self, place: &ItemPlace, tx: &Transaction);
 }

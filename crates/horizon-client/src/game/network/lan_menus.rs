@@ -31,6 +31,13 @@ pub(in crate::game) struct GuestMenus {
     /// The crafting table or workstation a mod opened with no block
     /// (game/modding/native_stations.rs); None for every other menu.
     pub(in crate::game) portable: Option<super::native_stations::PortableStation>,
+    /// Last `horizon:menu_extra` inventory mod-slot snapshot sent to this guest.
+    pub(in crate::game) inventory_extra_slots:
+        Option<Vec<horizon_protocol::menu_extra_inventory::Slot>>,
+    /// Bindings in the last advertised snapshot and its generation.
+    pub(in crate::game) inventory_extra_bindings:
+        Option<Vec<(String, &'static str, u64, Option<mod_api::ItemPlace>)>>,
+    pub(in crate::game) inventory_extra_generation: i64,
     /// The guest's crafting table or workstation is asking the mods, while a mod opens one with
     /// no block or it takes a click: those hooks (`prepare_item_craft`...) can't open another,
     /// which would take this one's place and lose its inputs.

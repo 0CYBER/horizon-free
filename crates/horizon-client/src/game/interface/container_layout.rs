@@ -24,6 +24,7 @@ pub(super) struct SlotInputs {
     native: Option<(u64, Option<f32>, Option<f32>)>,
     /// The mods' slot moves the builds took (`set_screen_slot`).
     moves: u64,
+    inventory_extra: Option<u64>,
 }
 
 impl Game<'_> {
@@ -135,6 +136,7 @@ impl Game<'_> {
                 rows: self.chest_rows(),
                 native: self.native_slot_inputs(),
                 moves: self.screen_slot_revision(),
+                inventory_extra: self.inventory_extra_geometry_rev(),
             },
             image,
             origin,

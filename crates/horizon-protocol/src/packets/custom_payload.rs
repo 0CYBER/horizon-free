@@ -85,8 +85,8 @@ fn uses_registered_payload_codec(channel: &str, play: bool, clientbound: bool) -
         | crate::passage_sync::CHANNEL
         | "horizon:recipe_content"
         | "horizon:selector_tokens" => play && clientbound,
-        // Configuration both ways (the capability), play clientbound only.
-        crate::menu_extra::CHANNEL => !play || clientbound,
+        // Configuration both ways (the capability), play both ways (menu_extra & inventory slots).
+        crate::menu_extra::CHANNEL => true,
         "horizon:recipe_transfer" => play,
         crate::passage_sync::CROSS_CHANNEL => play && !clientbound,
         crate::player_displacement::CHANNEL => play,
@@ -140,6 +140,15 @@ impl<const CLIENTBOUND: bool, const PLAY: bool> PayloadCodec<CLIENTBOUND, PLAY> 
         }
         if PLAY && !CLIENTBOUND && channel == crate::viewed_levels::CHANNEL {
             return Err(Error::new(format!("{channel} is clientbound only in play")));
+        }
+        // Configuration and play both ways keep the serverbound custom payload cap for
+        // `horizon:menu_extra` (config capability answer and rev 2 inventory slot pickups).
+        if !CLIENTBOUND && channel == crate::menu_extra::CHANNEL && body.len() > SERVERBOUND_LIMIT {
+            return Err(Error::payload_too_large(
+                channel,
+                body.len(),
+                SERVERBOUND_LIMIT,
+            ));
         }
         validate_brand(channel, body)
     }
@@ -237,7 +246,7 @@ mod tests {
             ("horizon:attachment_sync", [false, false, false, true]),
             ("horizon:head_rotation_sync", [false, false, false, true]),
             ("horizon:general_entity", [false, false, false, true]),
-            ("horizon:menu_extra", [true, true, false, true]),
+            ("horizon:menu_extra", [true, true, true, true]),
             ("horizon:anvil_cost", [false, false, false, true]),
             ("horizon:map_custom_data", [false, false, false, true]),
             ("horizon:mod_particle_data", [false, false, false, true]),

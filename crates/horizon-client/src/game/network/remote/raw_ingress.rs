@@ -354,6 +354,9 @@ impl Game<'_> {
                     // own features again.
                     if let Some(remote) = &mut self.remote {
                         remote.viewed.clear();
+                        remote.inventory_extra_slots.clear();
+                        remote.inventory_extra_geometry_rev =
+                            remote.inventory_extra_geometry_rev.wrapping_add(1);
                         remote.far_terrain = None;
                         remote.initial_data_maps = None;
                         remote.data_map_transfer = Default::default();

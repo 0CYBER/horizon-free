@@ -722,6 +722,14 @@ pub(super) struct Remote {
     /// A mod menu's extra data, kept for the `OpenScreen` of its window that
     /// follows (`horizon:menu_extra`).
     pub(in crate::game) menu_extra: Option<horizon_protocol::menu_extra::Message>,
+    /// Mod inventory slots shown on the survival inventory screen (`horizon:menu_extra` rev 2).
+    pub(in crate::game) inventory_extra_slots:
+        Vec<super::native_inventory_slots::ClientInventoryExtraSlot>,
+    /// Server generation attached to the current inventory slot bindings.
+    pub(in crate::game) inventory_extra_generation: i64,
+    pub(in crate::game) inventory_extra_press: Option<(String, i64)>,
+    /// Bumped whenever `inventory_extra_slots` geometry (count, id, position) changes.
+    pub(in crate::game) inventory_extra_geometry_rev: u64,
     pub(super) entities: HashMap<i32, Tracked>,
     /// Per-tick remote entity scratch retained between frames.
     tick_fluids: Vec<Option<horizon_client::mobs::living::Fluids>>,

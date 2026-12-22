@@ -797,7 +797,13 @@ impl ItemPlace {
             }
             ItemPlace::Nested { parent, slot } => {
                 let handler = parent.capability(host, &ITEM_ITEMS).ok_or(())?;
-                through(handler, host, tx, *slot, spills)
+                let moved = through(handler, host, tx, *slot, spills)?;
+                if moved > 0
+                    && let Some(backend) = backend_mut_of(host)
+                {
+                    backend.notice_place_write(self, tx);
+                }
+                Ok(moved)
             }
             // The game's own write spreads; a strict one goes through the entity's handler.
             ItemPlace::EntitySlot { entity, slot } if !spills => {
@@ -849,6 +855,11 @@ impl ItemPlace {
                 if moved > amount {
                     warn_broken(Some(owner), self);
                     return Err(());
+                }
+                if moved > 0
+                    && let Some(backend) = backend_mut_of(host)
+                {
+                    backend.notice_place_write(self, tx);
                 }
                 Ok(moved)
             }

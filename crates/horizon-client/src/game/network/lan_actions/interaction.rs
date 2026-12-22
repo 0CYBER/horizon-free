@@ -402,6 +402,50 @@ impl Game<'_> {
         Some(observation)
     }
 
+    /// Add a concrete block-backed mod slot to both sides of the player observation.
+    pub(in crate::game) fn provenance_inventory_block_before(
+        &mut self,
+        observation: &mut PlayerObservation,
+        pos: [i32; 3],
+        slot: usize,
+    ) -> bool {
+        let key = (pos[0], pos[1], pos[2]);
+        // Combined chest capabilities use indices spanning two physical block entities.
+        // Until those indices are mapped, observing one half would corrupt the ledger.
+        if self.chest_partner(key).is_some() {
+            return false;
+        }
+        let Some(block) = self.world.block_entities.get(&key) else {
+            return false;
+        };
+        if slot >= block.slots().len() || block.slots().len() > u16::MAX as usize {
+            return false;
+        }
+        let dim = horizon_client::lan::provenance::dimension_id(self.dim.id());
+        let max = |stack: &ItemStack| stack.max_stack_size(world_items!(self));
+        let Some(host) = self
+            .lan
+            .as_mut()
+            .and_then(|lan| lan.hub.provenance_host_mut())
+        else {
+            return false;
+        };
+        let mut view = host.snapshot(&max);
+        for (index, stack) in block.slots().iter().enumerate() {
+            view.slot(
+                Location::Block {
+                    dim,
+                    pos,
+                    slot: index as u16,
+                },
+                &mut stack.clone(),
+            );
+        }
+        observation.before.extend(view.finish());
+        observation.blocks.push(key);
+        true
+    }
+
     pub(in crate::game) fn provenance_mount_before(
         &mut self,
         observation: &mut PlayerObservation,

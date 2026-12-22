@@ -11,9 +11,9 @@ pub fn asked(payload: &cfg::CustomPayload) -> bool {
 
 /// The answer to the query `data`, or the reason that closes the connection.
 pub fn answer(data: &[u8]) -> Result<cfg::Serverbound, String> {
-    menu_extra::read_query(data).map_err(|error| error.to_string())?;
+    let revision = menu_extra::negotiated_revision(data).map_err(|error| error.to_string())?;
     Ok(cfg::Serverbound::CustomPayload(cfg::CustomPayload {
         channel: menu_extra::CHANNEL.into(),
-        data: menu_extra::answer(),
+        data: menu_extra::answer_revision(revision),
     }))
 }

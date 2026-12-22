@@ -24,7 +24,7 @@ use crate::{
 /// The custom payload channel.
 pub const CHANNEL: &str = "horizon:menu_extra";
 /// The payload layout's revision: a boolean, then optionally the axes.
-pub const REVISION: u8 = 1;
+pub const REVISION: u8 = 2;
 /// Bytes a mod may write at most.
 pub const MAX_DATA: usize = 32_768;
 
@@ -39,36 +39,46 @@ pub fn query() -> Vec<u8> {
 /// Reads the server's query. A query of another revision is still answered
 /// (with this one's), so its bytes after the revision are not read.
 pub fn read_query(data: &[u8]) -> Result<()> {
+    negotiated_revision(data).map(|_| ())
+}
+
+/// The highest layout both peers support, or zero for an unknown query.
+pub fn negotiated_revision(data: &[u8]) -> Result<u8> {
     let mut r = Reader::new(data);
     if r.u8()? != QUERY {
         return Err(Error::new("menu extra revision: not a query"));
     }
-    if r.u8()? == REVISION && r.remaining() > 0 {
+    let revision = r.u8()?;
+    if revision <= REVISION && r.remaining() > 0 {
         return Err(Error::new("menu extra revision: trailing bytes"));
     }
-    Ok(())
+    Ok(revision.min(REVISION))
 }
 
-/// The client's answer, configuration serverbound: it reads this revision's layout.
+/// The client's answer naming the latest layout it reads.
 pub fn answer() -> Vec<u8> {
     vec![ANSWER, REVISION]
 }
 
-/// Reads a client's answer: the revision whose layout it reads, 0 for one of
-/// another revision (an older build: the legacy layout). Its bytes after the
-/// revision are not read.
+/// The answer for a specific negotiated revision.
+pub fn answer_revision(revision: u8) -> Vec<u8> {
+    vec![ANSWER, revision]
+}
+
+/// Reads a client's answer, retaining known older layouts.
 pub fn read_answer(data: &[u8]) -> Result<u8> {
     let mut r = Reader::new(data);
     if r.u8()? != ANSWER {
         return Err(Error::new("menu extra revision: not an answer"));
     }
-    if r.u8()? != REVISION {
+    let revision = r.u8()?;
+    if revision > REVISION {
         return Ok(0);
     }
     if r.remaining() > 0 {
         return Err(Error::new("menu extra revision: trailing bytes"));
     }
-    Ok(REVISION)
+    Ok(revision)
 }
 
 /// A menu's extra data as it travels.
@@ -195,15 +205,27 @@ mod tests {
     fn the_revision_exchange_round_trips() {
         assert_eq!(read_query(&query()).unwrap(), ());
         assert_eq!(read_answer(&answer()).unwrap(), REVISION);
-        // Another revision's exchange is still answered, and reads as none.
+        // A future query is answered with our revision; an unknown answer reads as none.
         let other = [QUERY, REVISION + 1, 9];
         assert_eq!(read_query(&other).unwrap(), ());
+        assert_eq!(negotiated_revision(&other).unwrap(), REVISION);
         let answer_of_another = [ANSWER, REVISION + 1, 9];
         assert_eq!(read_answer(&answer_of_another).unwrap(), 0);
         assert!(read_query(&[ANSWER, REVISION]).is_err());
         assert!(read_answer(&[QUERY, REVISION]).is_err());
         assert!(read_query(&[QUERY, REVISION, 0]).is_err(), "trailing bytes");
         assert!(read_query(&[]).is_err());
+    }
+
+    #[test]
+    fn revision_two_keeps_revision_one_compatible() {
+        // Revision 1 knows the blockless menu layout, but not inventory extras.
+        assert_eq!(read_answer(&[ANSWER, 1]).unwrap(), 1);
+        assert_eq!(negotiated_revision(&[QUERY, 1]).unwrap(), 1);
+        assert_eq!(negotiated_revision(&[QUERY, 2]).unwrap(), 2);
+        assert_eq!(read_answer(&[ANSWER, 2]).unwrap(), 2);
+        assert_eq!(read_answer(&[ANSWER, 0]).unwrap(), 0);
+        assert!(negotiated_revision(&[QUERY, 1, 0]).is_err());
     }
 
     #[test]

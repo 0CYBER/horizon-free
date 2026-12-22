@@ -2967,6 +2967,7 @@ impl Game<'_> {
                         let (uuid, name) = (g.uuid, g.name.clone());
                         self.native_player_client_loaded_world(uuid, &name);
                     }
+                    self.sync_guest_inventory_extra_slots(conn, true);
                 }
                 HostEvent::RecipeBookSettings {
                     conn,
@@ -3594,6 +3595,7 @@ impl Game<'_> {
         self.brake_far_work();
         // Sounds first, so a watched sound packet is ruled on in this tick too.
         self.flush_native_sounds();
+        self.flush_inventory_extra_slots();
         self.rule_outgoing_packets();
         if let Some(host) = self.lan.as_ref() {
             lan::flush_all(host.hub.guests.iter().map(|g| &g.sender));
