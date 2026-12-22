@@ -720,13 +720,7 @@ impl Game<'_> {
                     if self.slot_accepts(&slot, item.as_ref())
                         && self.slot_set_minted_by_command(&slot, item.clone(), None)
                     {
-                        used.push(item.unwrap_or(ItemStack {
-                            stack_id: horizon_core::provenance::StackId::NONE,
-                            item: "minecraft:air".into(),
-                            count: 0,
-                            damage: 0,
-                            extra: None,
-                        }));
+                        used.push(item.unwrap_or_else(|| ItemStack::new("minecraft:air", 0)));
                     }
                 }
             }
